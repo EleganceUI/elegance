@@ -59,6 +59,7 @@ add_executable(elegance_tests
         render_pixels.cpp
         pointer_style_tests.cpp
         required_callback_tests.cpp
+        secret_tests.cpp
         separator_tests.cpp
         shape_hit_tests.cpp
         size_observer_tests.cpp
