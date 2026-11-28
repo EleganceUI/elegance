@@ -110,7 +110,7 @@ TEST_CASE("a secure field overwrites the copies it reads from its binding", "[te
     detail::Scope scope;
     const detail::Scope::Use use(scope);
     const State<std::string> password;
-    Window window(TextField("Password", password.binding(), {.secure = true}).frame(200, 30));
+    const Window window(TextField("Password", password.binding(), {.secure = true}).frame(200, 30));
     const elg_tests::Wiped wiped;
     password.set("from-the-app");
     detail::flush_effects();

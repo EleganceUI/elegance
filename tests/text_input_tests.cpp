@@ -221,7 +221,7 @@ TEST_CASE("a secure field takes pasted, committed and assistive-technology text 
     detail::Scope scope;
     const detail::Scope::Use use(scope);
     detail::TextSystem text;
-    State<std::string> value;
+    const State<std::string> value;
     Clipboard clipboard;
     TextEditor editor(text, value.binding(), [] {}, &clipboard, nullptr, {}, false);
     editor.set_font(Font::system(15));
@@ -308,7 +308,7 @@ TEST_CASE("a secure field overwrites the copies of what it takes in", "[text-inp
     detail::Scope scope;
     const detail::Scope::Use use(scope);
     detail::TextSystem text;
-    State<std::string> value;
+    const State<std::string> value;
     Clipboard clipboard;
     TextEditor editor(text, value.binding(), [] {}, &clipboard, nullptr, {}, false);
     editor.set_font(Font::system(15));
@@ -342,7 +342,7 @@ TEST_CASE("a secure field repairs malformed pasted text and overwrites what it r
     detail::Scope scope;
     const detail::Scope::Use use(scope);
     detail::TextSystem text;
-    State<std::string> value;
+    const State<std::string> value;
     Clipboard clipboard;
     TextEditor editor(text, value.binding(), [] {}, &clipboard, nullptr, {}, false);
     editor.set_font(Font::system(15));
@@ -360,7 +360,7 @@ TEST_CASE("clearing a secure field that is already empty changes nothing", "[tex
     const detail::Scope::Use use(scope);
     detail::TextSystem text;
     int writes = 0;
-    const Binding<std::string> binding([] { return std::string(); }, [&](std::string) { ++writes; });
+    const Binding<std::string> binding([] { return std::string(); }, [&](const std::string&) { ++writes; });
     TextEditor editor(text, binding, [] {}, nullptr, nullptr, {}, false);
     editor.set_font(Font::system(15));
     editor.set_secure(true);

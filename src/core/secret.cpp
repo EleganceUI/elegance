@@ -29,7 +29,7 @@ void wipe(std::string& text) noexcept {
     // allocates nothing) brings them in, without writing past what the string owns.
     text.resize(text.capacity());
     // Volatile writes: the compiler may not drop them, as it does a memset of memory that is freed next.
-    volatile unsigned char* bytes = reinterpret_cast<volatile unsigned char*>(text.data());
+    auto* bytes = reinterpret_cast<volatile unsigned char*>(text.data());
     for (std::size_t i = 0; i < text.size(); ++i) {
         bytes[i] = 0;
     }
