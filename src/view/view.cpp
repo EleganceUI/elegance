@@ -8,6 +8,7 @@
 #include "view/view_node.h"
 
 #include "core/crash.h"
+#include "core/secret.h"
 #include "reactive/timers.h"
 #include "view/accessibility.h"
 #include "view/text_field.h"
@@ -24,6 +25,8 @@
 #include <elg/shapes.h>
 #include <elg/text.h>
 #include <elg/views.h>
+
+#include <type_traits>
 
 namespace elg {
 
@@ -1226,8 +1229,16 @@ std::unique_ptr<Element> TextFieldNode::lower(const LowerContext& context) const
     }
     // The text follows the binding (when changed elsewhere). The font is bound where the style
     // places the field (TextEditorNode).
-    detail::bind(Prop<std::string>(text_), context, nullptr,
-         [editor](const std::string& value) { editor->set_text(value); });
+    // A secure field wipes the copy that it reads from the binding (ELGSPEC-0043.R4): the one in the effect and
+    // the one made for the call.
+    detail::bind(Prop<std::string>(text_), context, nullptr, [editor](auto&& value) {
+        editor->set_text(value); // copies it for the call; a secure field wipes that copy
+        if constexpr (!std::is_const_v<std::remove_reference_t<decltype(value)>>) {
+            if (editor->secure()) {
+                wipe(value);
+            }
+        }
+    });
 
     const State<bool> focused(false);
     const State<bool> hovered(false);

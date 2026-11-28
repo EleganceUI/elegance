@@ -10,6 +10,7 @@
 #include "view/focus.h"
 #include "view/view_node.h"
 #include "view/window_services.h"
+#include "wipe_observer.h"
 
 #include <elg/views.h>
 
@@ -103,4 +104,19 @@ TEST_CASE("revealing a focused password switches its text input", "[text-input][
     // Focus leaving stops it.
     window.focus.focus(nullptr, false);
     CHECK(window.services.calls.back() == "stop");
+}
+
+TEST_CASE("a secure field overwrites the copies it reads from its binding", "[text-input][secure]") {
+    detail::Scope scope;
+    const detail::Scope::Use use(scope);
+    const State<std::string> password;
+    const Window window(TextField("Password", password.binding(), {.secure = true}).frame(200, 30));
+    const elg_tests::Wiped wiped;
+    password.set("from-the-app");
+    detail::flush_effects();
+    // The copy the effect read, and the one made for the call that sets the text.
+    CHECK(wiped.count("from-the-app") >= 2);
+    password.set("");
+    detail::flush_effects();
+    CHECK(wiped.has("from-the-app")); // the field's own text, replaced
 }

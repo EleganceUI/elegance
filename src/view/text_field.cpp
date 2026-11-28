@@ -5,6 +5,7 @@
 #include "view/text_field.h"
 
 #include "core/numeric.h"
+#include "core/secret.h"
 #include "core/utf8.h"
 #include "platform/platform.h"
 #include "view/glyph_draw.h"
@@ -31,10 +32,14 @@ bool contains(const Rect& rect, Point point) {
 }
 
 // A single line: line breaks and tabs become spaces.
-std::string single_line(std::string text) {
+void single_line_in_place(std::string& text) {
     std::erase(text, '\r');
     std::ranges::replace(text, '\n', ' ');
     std::ranges::replace(text, '\t', ' ');
+}
+
+std::string single_line(std::string text) {
+    single_line_in_place(text);
     return text;
 }
 
@@ -60,6 +65,16 @@ TextEditor::TextEditor(TextSystem& text, Binding<std::string> binding, std::func
     : text_system_(&text), area_(area), binding_(std::move(binding)), on_submit_(std::move(on_submit)), services_(services),
       focus_(focus), environment_(std::move(environment)) {}
 
+TextEditor::~TextEditor() {
+    if (secure_) {
+        // The text, what was typed and the earlier texts are overwritten before their storage is released
+        // (ELGSPEC-0043.R4). A moved-from editor too: a short string keeps its characters after a move.
+        wipe(text_);
+        wipe(composition_);
+        discard_history();
+    }
+}
+
 bool TextEditor::enabled() const {
     return !untrack([&] { return environment_.get<DisabledKey>(); });
 }
@@ -78,8 +93,15 @@ void TextEditor::set_secure(bool secure) {
         return;
     }
     secure_ = secure;
-    composition_.clear(); // no IME in secure fields
     composition_cursor_ = 0;
+    if (secure_) {
+        wipe(composition_); // no IME in secure fields
+        discard_history();  // a secure field keeps no earlier texts
+        typing_ = false;
+        wipe(shown_);       // what was shown is rebuilt as bullets
+    } else {
+        composition_.clear();
+    }
     lines_changed();
 }
 
@@ -93,16 +115,17 @@ void TextEditor::set_line_limit(int lines) {
 }
 
 void TextEditor::lines_changed() {
-    std::string cleaned = clean(text_);
+    std::string cleaned = text_;
+    const WipeAtExit wipe_cleaned(cleaned, secure_); // a copy of the text
+    clean_in_place(cleaned);
     if (cleaned == text_) {
         reshape();
         return;
     }
     // A multiline text in a field that's now one line: it becomes that line.
-    text_ = std::move(cleaned);
+    install(std::move(cleaned));
     caret_ = anchor_ = text_.size();
-    undo_.clear();
-    redo_.clear();
+    discard_history();
     changed();
 }
 
@@ -111,14 +134,44 @@ void TextEditor::set_styler(std::function<std::vector<TextSpan>(std::string_view
     reshape();
 }
 
-std::string TextEditor::clean(std::string text) const {
-    make_valid_utf8(text);
+void TextEditor::clean_in_place(std::string& text) const {
+    if (secure_) {
+        make_valid_utf8_secret(text); // wipes what it replaces
+    } else {
+        make_valid_utf8(text);
+    }
     if (!multiline()) {
-        return single_line(std::move(text));
+        single_line_in_place(text);
+        return;
     }
     std::erase(text, '\r');
     std::ranges::replace(text, '\t', ' ');
-    return text;
+}
+
+void TextEditor::install(std::string&& fresh) {
+    if (!secure_) {
+        text_ = std::move(fresh);
+        return;
+    }
+    wipe(text_); // before its storage is reused or released
+    text_.assign(fresh); // copied, not moved: a string moved from keeps its characters, and `fresh` is wiped whole
+    wipe(fresh);
+}
+
+void TextEditor::splice(std::size_t begin, std::size_t end, std::string_view insert) {
+    if (!secure_) {
+        text_.replace(begin, end - begin, insert);
+        return;
+    }
+    // Built in new storage, so that the old storage, which would be released as it is when the text grows and
+    // keeps what it held when the text shrinks, is wiped by install().
+    std::string fresh;
+    const WipeAtExit wipe_fresh(fresh, true);
+    fresh.reserve(text_.size() - (end - begin) + insert.size());
+    fresh.append(text_, 0, begin);
+    fresh.append(insert);
+    fresh.append(text_, end, std::string::npos);
+    install(std::move(fresh));
 }
 
 void TextEditor::set_font(const Font& font) {
@@ -141,15 +194,17 @@ void TextEditor::shape_placeholder() {
 }
 
 void TextEditor::set_text(std::string value) {
-    value = clean(std::move(value));
+    const WipeAtExit wipe_value(value, secure_); // the copy of the bound text
+    clean_in_place(value);
     if (value == text_) {
         return; // our own write coming back
     }
-    text_ = std::move(value);
+    install(std::move(value));
     // Replaced from outside (a completion, a reset, text to edit): the caret goes to the end,
     // where typing carries on.
     caret_ = anchor_ = text_.size();
     composition_.clear();
+    composition_cursor_ = 0;
     typing_ = false;
     reshape();
 }
@@ -623,7 +678,23 @@ void TextEditor::move_caret(std::size_t byte, bool extend) {
     restart_blink();
 }
 
+void TextEditor::discard_history() {
+    if (secure_) {
+        for (Snapshot& snapshot : undo_) {
+            wipe(snapshot.text);
+        }
+        for (Snapshot& snapshot : redo_) {
+            wipe(snapshot.text);
+        }
+    }
+    undo_.clear();
+    redo_.clear();
+}
+
 void TextEditor::remember(bool typing) {
+    if (secure_) {
+        return; // no history: a password's earlier texts are not kept
+    }
     if (!(typing && typing_)) {
         undo_.push_back({text_, caret_, anchor_});
         if (undo_.size() > kUndoLimit) {
@@ -635,7 +706,7 @@ void TextEditor::remember(bool typing) {
 }
 
 void TextEditor::restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to) {
-    if (from.empty()) {
+    if (secure_ || from.empty()) {
         return;
     }
     to.push_back({text_, caret_, anchor_});
@@ -649,7 +720,9 @@ void TextEditor::restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to)
 }
 
 void TextEditor::replace_all(std::string value) {
-    text_ = clean(std::move(value));
+    const WipeAtExit wipe_value(value, secure_); // the copy of the text to set
+    clean_in_place(value);
+    install(std::move(value));
     caret_ = anchor_ = text_.size();
     changed();
 }
@@ -682,14 +755,15 @@ void TextEditor::changed() {
 }
 
 void TextEditor::replace_selection(std::string text, bool typing) {
-    text = clean(std::move(text));
+    const WipeAtExit wipe_text(text, secure_); // the copy of what was typed, committed or pasted
+    clean_in_place(text);
     const std::size_t begin = selection_start();
     const std::size_t end = selection_end();
     if (text.empty() && begin == end) {
         return;
     }
     remember(typing && begin == end);
-    text_.replace(begin, end - begin, text);
+    splice(begin, end, text);
     caret_ = anchor_ = begin + text.size();
     changed();
 }
@@ -699,7 +773,7 @@ void TextEditor::erase(std::size_t begin, std::size_t end) {
         return;
     }
     remember(false);
-    text_.erase(begin, end - begin);
+    splice(begin, end, {});
     caret_ = anchor_ = begin;
     changed();
 }
@@ -823,13 +897,13 @@ EventResult TextEditor::key(const KeyEvent& event) {
         case Key::z:
             if (primary) {
                 shift ? restore(redo_, undo_) : restore(undo_, redo_);
-                return handled;
+                return secure_ ? EventResult{.consumed = true} : handled; // restore() does nothing when secure
             }
             break;
         case Key::y:
             if (primary) {
                 restore(redo_, undo_);
-                return handled;
+                return secure_ ? EventResult{.consumed = true} : handled;
             }
             break;
         default: break;

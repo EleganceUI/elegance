@@ -74,9 +74,7 @@ bool is_valid_utf8(std::string_view text) noexcept {
     return true;
 }
 
-std::string valid_utf8(std::string_view text) {
-    std::string out;
-    out.reserve(text.size());
+void valid_utf8_into(std::string_view text, std::string& out) {
     for (std::size_t at = 0; at < text.size();) {
         const std::size_t start = at;
         if (decode(text, at) == kInvalid) {
@@ -85,6 +83,12 @@ std::string valid_utf8(std::string_view text) {
             out += text.substr(start, at - start);
         }
     }
+}
+
+std::string valid_utf8(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    valid_utf8_into(text, out);
     return out;
 }
 

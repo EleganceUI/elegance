@@ -200,6 +200,14 @@ struct TextFieldOptions {
     /// @code
     /// TextField("Password", password.binding(), {.secure = [=] { return !reveal(); }})
     /// @endcode
+    ///
+    /// A secure field keeps no undo or redo history (the undo keys leave its text as it is), and gives
+    /// assistive technologies an empty value, though it takes text that they set. It overwrites with zeros
+    /// the text it holds, the earlier texts it discards and the copies it makes of typed, pasted and bound
+    /// text, when they are replaced or the field goes (only while `secure` is true). Clear it by setting
+    /// the text that it's bound to to empty: nothing is written back. The copies that your code holds (the
+    /// bound text, what each change writes to it) and those that the system makes (the clipboard, input
+    /// events) are not the field's to overwrite.
     Prop<bool> secure = false;
     /// More than 1: the field wraps and grows up to this many lines, then scrolls. Enter submits;
     /// Shift+Enter starts a new line. For longer text (notes, documents), use TextArea.
