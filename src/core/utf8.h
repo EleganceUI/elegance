@@ -28,6 +28,8 @@ bool is_valid_utf8(std::string_view text) noexcept;
 
 // `text` with each maximal subpart replaced by U+FFFD (EF BF BD).
 std::string valid_utf8(std::string_view text);
+// The same, appended to `out`, which grows if it has to (reserve text.size() * 3 to keep it where it is).
+void valid_utf8_into(std::string_view text, std::string& out);
 // The same, in place; leaves well-formed text untouched (and unallocated).
 void make_valid_utf8(std::string& text);
 

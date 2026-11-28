@@ -89,5 +89,5 @@ TEST_CASE("malformed text is replaced and the text it replaced is wiped", "[secr
     CHECK(bad == "ab\xEF\xBF\xBD" "cd");
     REQUIRE(observed.seen.size() == 2);
     CHECK(observed.seen[0] == "ab\xFF" "cd"); // the original, before it was released
-    CHECK(observed.seen[1].empty()); // the copy the new text was moved from: its storage, not its characters, was wiped
+    CHECK(observed.seen[1] == "ab\xEF\xBF\xBD" "cd"); // the copy the new text was made from
 }

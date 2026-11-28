@@ -44,6 +44,12 @@ public:
     // `area`: a TextArea (Enter starts a new line, and it takes the height it's offered).
     TextEditor(TextSystem& text, Binding<std::string> binding, std::function<void()> on_submit,
                WindowServices* services, FocusManager* focus, EnvironmentValues environment, bool area = false);
+    // A secure field overwrites its text and the earlier texts when it goes (ELGSPEC-0043.R4).
+    ~TextEditor();
+    TextEditor(const TextEditor&) = delete;
+    TextEditor& operator=(const TextEditor&) = delete;
+    TextEditor(TextEditor&&) = default;
+    TextEditor& operator=(TextEditor&&) = delete; // it would drop the secret of the editor it assigns to
 
     // TextFieldOptions (and TextAreaOptions) as they change.
     void set_placeholder(std::string placeholder);
@@ -101,7 +107,13 @@ private:
     [[nodiscard]] bool composing() const noexcept { return !composition_.empty(); }
     [[nodiscard]] std::size_t selection_start() const noexcept { return std::min(caret_, anchor_); }
     [[nodiscard]] std::size_t selection_end() const noexcept { return std::max(caret_, anchor_); }
-    [[nodiscard]] std::string clean(std::string text) const; // what the field takes: one line, unless multiline
+    // `text` as the field takes it: one line, unless multiline. A secure field's text is cleaned where it is: a
+    // copy that it moved or returned would leave its characters behind.
+    void clean_in_place(std::string& text) const;
+    // The text becomes `fresh`; a secure field overwrites the text it had and the characters `fresh` leaves.
+    void install(std::string&& fresh);
+    // Replaces [begin, end) of the text with `insert`, for a secure field in new storage (see install()).
+    void splice(std::size_t begin, std::size_t end, std::string_view insert);
     void lines_changed(); // secure or the line limit changed: the text may have to become one line
     void shape_placeholder();
 

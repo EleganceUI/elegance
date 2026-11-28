@@ -8,18 +8,24 @@
 #include "view/text_field.h"
 #include "view/view_node.h"
 #include "view/window_services.h"
+#include "wipe_observer.h"
 
 #include <elg/error.h>
 #include <elg/views.h>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
 using namespace elg;
 using detail::TextEditor;
+using elg_tests::Wiped;
 
 namespace {
 
@@ -236,5 +242,130 @@ TEST_CASE("a secure field takes pasted, committed and assistive-technology text 
     CHECK(editor.accessible_text().empty());
     editor.replace_all("from a screen reader");
     CHECK(value() == "from a screen reader");
+    CHECK(editor.accessible_text().empty());
+}
+
+TEST_CASE("a secure field overwrites its text when the text is replaced, erased or cleared", "[text-input][secure]") {
+    Fixture f;
+    const Wiped wiped;
+    TextEditor editor = f.editor();
+    editor.set_secure(true);
+    for (const char letter : std::string("hunter2")) {
+        type(editor, std::string(1, letter));
+    }
+    CHECK(wiped.has("hunter")); // each text was overwritten as typing replaced it
+    const auto before_erasing = wiped.count("hunter2"); // the copy that made it
+    press(editor, Key::backspace);
+    CHECK(wiped.count("hunter2") > before_erasing); // the text itself, erased
+    editor.set_text("");
+    CHECK(wiped.has("hunter")); // cleared from outside
+    editor.set_text("other");
+    editor.set_text("changed");
+    CHECK(wiped.has("other")); // replaced from outside
+    editor.replace_all("from a screen reader");
+    CHECK(wiped.has("changed")); // replaced by an assistive technology
+}
+
+TEST_CASE("a secure field overwrites its text when it goes", "[text-input][secure]") {
+    Fixture f;
+    const Wiped wiped;
+    std::ptrdiff_t before_destroying = 0;
+    {
+        TextEditor editor = f.editor();
+        editor.set_secure(true);
+        type(editor, "hunter2");
+        before_destroying = wiped.count("hunter2"); // the copy that made it
+    }
+    CHECK(wiped.count("hunter2") > before_destroying); // the text itself, when the field went
+}
+
+TEST_CASE("a text that grew past a short string's storage leaves no copy behind", "[text-input][secure]") {
+    Fixture f;
+    const Wiped wiped;
+    TextEditor editor = f.editor();
+    editor.set_secure(true);
+    const std::string password = "correct horse battery staple";
+    for (const char letter : password) {
+        type(editor, std::string(1, letter));
+    }
+    CHECK(f.value() == password);
+    // Every earlier text was overwritten as the next replaced it, the long ones in storage that was released.
+    CHECK(wiped.has(password.substr(0, 10)));
+    CHECK(wiped.has(password.substr(0, password.size() - 1)));
+}
+
+TEST_CASE("a field that becomes secure overwrites the earlier texts it held", "[text-input][secure]") {
+    Fixture f;
+    TextEditor editor = f.editor();
+    type(editor, "abc");
+    press(editor, Key::backspace); // the history holds "abc"
+    const Wiped wiped;
+    editor.set_secure(true);
+    CHECK(wiped.has("abc"));
+}
+
+TEST_CASE("a secure field overwrites the copies of what it takes in", "[text-input][secure]") {
+    detail::Scope scope;
+    const detail::Scope::Use use(scope);
+    detail::TextSystem text;
+    State<std::string> value;
+    Clipboard clipboard;
+    TextEditor editor(text, value.binding(), [] {}, &clipboard, nullptr, {}, false);
+    editor.set_font(Font::system(15));
+    editor.set_secure(true);
+    const Wiped wiped;
+    clipboard.content = "pasted-secret";
+    press(editor, Key::v, primary_modifier());
+    CHECK(wiped.has("pasted-secret")); // the clipboard's text
+    type(editor, "typed-secret");
+    CHECK(wiped.has("typed-secret")); // the committed text
+    editor.replace_all("set-by-a-screen-reader");
+    CHECK(wiped.has("set-by-a-screen-reader"));
+    editor.set_text("from-the-binding");
+    CHECK(wiped.has("from-the-binding")); // the copy that was read from the bound text
+}
+
+TEST_CASE("a field that is not secure overwrites nothing", "[text-input][secure]") {
+    Fixture f;
+    const Wiped wiped;
+    {
+        TextEditor editor = f.editor();
+        type(editor, "visible");
+        press(editor, Key::backspace);
+        editor.set_text("replaced");
+        editor.replace_all("again");
+    }
+    CHECK(wiped.seen.empty());
+}
+
+TEST_CASE("a secure field repairs malformed pasted text and overwrites what it replaced", "[text-input][secure]") {
+    detail::Scope scope;
+    const detail::Scope::Use use(scope);
+    detail::TextSystem text;
+    State<std::string> value;
+    Clipboard clipboard;
+    TextEditor editor(text, value.binding(), [] {}, &clipboard, nullptr, {}, false);
+    editor.set_font(Font::system(15));
+    editor.set_secure(true);
+    const Wiped wiped;
+    clipboard.content = "0123456789abcdefghijklmnopqrstuv\xFF" "tail";
+    press(editor, Key::v, primary_modifier());
+    CHECK(value() == "0123456789abcdefghijklmnopqrstuv\xEF\xBF\xBD" "tail");
+    CHECK(wiped.has(clipboard.content)); // the malformed copy, before it was replaced
+    CHECK(wiped.has("0123456789abcdefghijklmnopqrstuv\xEF\xBF\xBD" "tail")); // the repaired copy
+}
+
+TEST_CASE("clearing a secure field that is already empty changes nothing", "[text-input][secure]") {
+    detail::Scope scope;
+    const detail::Scope::Use use(scope);
+    detail::TextSystem text;
+    int writes = 0;
+    const Binding<std::string> binding([] { return std::string(); }, [&](std::string) { ++writes; });
+    TextEditor editor(text, binding, [] {}, nullptr, nullptr, {}, false);
+    editor.set_font(Font::system(15));
+    editor.set_secure(true);
+    editor.set_text("");
+    editor.set_text("");
+    CHECK(writes == 0);
     CHECK(editor.accessible_text().empty());
 }

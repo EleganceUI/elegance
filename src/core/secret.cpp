@@ -41,10 +41,14 @@ void make_valid_utf8_secret(std::string& text) {
     if (is_valid_utf8(text)) {
         return;
     }
-    std::string fixed = valid_utf8(text);
+    // Each malformed byte becomes three, so this storage is big enough: growing it would release the part built so
+    // far as it is.
+    std::string fixed;
+    fixed.reserve(text.size() * 3);
+    valid_utf8_into(text, fixed);
     wipe(text);
-    text = std::move(fixed);
-    wipe(fixed); // a short string moved from keeps its characters
+    text.assign(fixed); // copied, not moved: a string moved from keeps its characters
+    wipe(fixed);
 }
 
 } // namespace elg::detail
