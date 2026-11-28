@@ -34,7 +34,7 @@ namespace elg::detail {
 class TextEditorElement;
 
 // The editable text: the text (synced with the binding), caret and selection (byte offsets on
-// cluster boundaries), the IME composition, undo history, and its styled, wrapped layout.
+// cluster boundaries), the IME composition, undo history (none in a secure field), and its styled, wrapped layout.
 //
 // What's shown can differ from the text: spans with a label (TextFieldOptions::styler) show the
 // label and are edited as one unit, and secure fields show a bullet per character. Segments map
@@ -129,6 +129,7 @@ private:
     void replace_selection(std::string text, bool typing);
     void erase(std::size_t begin, std::size_t end);
     void remember(bool typing);
+    void discard_history(); // the earlier texts, undo and redo
     void restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to);
     void changed(); // the text changed: write the binding, reshape, show the caret
     void restart_blink();

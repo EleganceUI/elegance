@@ -80,6 +80,9 @@ void TextEditor::set_secure(bool secure) {
     secure_ = secure;
     composition_.clear(); // no IME in secure fields
     composition_cursor_ = 0;
+    if (secure_) {
+        discard_history(); // a secure field keeps no earlier texts
+    }
     lines_changed();
 }
 
@@ -101,8 +104,7 @@ void TextEditor::lines_changed() {
     // A multiline text in a field that's now one line: it becomes that line.
     text_ = std::move(cleaned);
     caret_ = anchor_ = text_.size();
-    undo_.clear();
-    redo_.clear();
+    discard_history();
     changed();
 }
 
@@ -150,6 +152,7 @@ void TextEditor::set_text(std::string value) {
     // where typing carries on.
     caret_ = anchor_ = text_.size();
     composition_.clear();
+    composition_cursor_ = 0;
     typing_ = false;
     reshape();
 }
@@ -623,7 +626,16 @@ void TextEditor::move_caret(std::size_t byte, bool extend) {
     restart_blink();
 }
 
+void TextEditor::discard_history() {
+    undo_.clear();
+    redo_.clear();
+    typing_ = false;
+}
+
 void TextEditor::remember(bool typing) {
+    if (secure_) {
+        return; // no history: a password's earlier texts are not kept
+    }
     if (!(typing && typing_)) {
         undo_.push_back({text_, caret_, anchor_});
         if (undo_.size() > kUndoLimit) {
@@ -635,7 +647,7 @@ void TextEditor::remember(bool typing) {
 }
 
 void TextEditor::restore(std::vector<Snapshot>& from, std::vector<Snapshot>& to) {
-    if (from.empty()) {
+    if (secure_ || from.empty()) {
         return;
     }
     to.push_back({text_, caret_, anchor_});
@@ -823,13 +835,13 @@ EventResult TextEditor::key(const KeyEvent& event) {
         case Key::z:
             if (primary) {
                 shift ? restore(redo_, undo_) : restore(undo_, redo_);
-                return handled;
+                return secure_ ? EventResult{.consumed = true} : handled; // restore() does nothing when secure
             }
             break;
         case Key::y:
             if (primary) {
                 restore(redo_, undo_);
-                return handled;
+                return secure_ ? EventResult{.consumed = true} : handled;
             }
             break;
         default: break;
