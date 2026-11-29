@@ -4,6 +4,7 @@
 
 find_package(Catch2 3 CONFIG REQUIRED)
 find_package(Dawn CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
 find_package(boost_beast CONFIG REQUIRED) # fetch_tests.cpp's local server
 find_package(OpenSSL REQUIRED)
 include(Catch)
@@ -84,6 +85,12 @@ target_include_directories(elegance_tests SYSTEM PRIVATE
 get_target_property(elg_dawn_type dawn::webgpu_dawn TYPE)
 if (elg_dawn_type STREQUAL "SHARED_LIBRARY")
     target_link_libraries(elegance_tests PRIVATE dawn::webgpu_dawn)
+endif ()
+# inspector_tests.cpp pushes key events to the windows through SDL. SDL is inside Elegance, which exports none of it:
+# a shared SDL (vcpkg's on Windows) is a DLL the tests link themselves, the same one that Elegance uses.
+get_target_property(elg_sdl_type SDL3::SDL3 TYPE)
+if (elg_sdl_type STREQUAL "SHARED_LIBRARY")
+    target_link_libraries(elegance_tests PRIVATE SDL3::SDL3)
 endif ()
 
 elegance_warnings(elegance_tests)
