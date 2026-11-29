@@ -225,3 +225,13 @@ if (Python3_Interpreter_FOUND)
 else ()
     message(STATUS "Elegance: Python 3 not found: the layer check (tools/layer-check.py) isn't a test")
 endif ()
+
+# Built without the inspector, the static library has none of its code (ELGSPEC-0044.R1). The shared library exports
+# only elg_ symbols, so it can't show that; nm is how the static one is read.
+if (NOT ELG_INSPECTOR AND NOT ELG_BUILD_SHARED AND Python3_Interpreter_FOUND AND CMAKE_NM)
+    add_test(NAME inspector_absent
+             COMMAND Python3::Interpreter "${Elegance_SOURCE_DIR}/tools/inspector-symbols-check.py" "${CMAKE_NM}"
+                     "$<TARGET_FILE:elegance>")
+elseif (NOT ELG_INSPECTOR)
+    message(STATUS "Elegance: the inspector_absent test needs a static library, Python 3 and nm: it isn't a test here")
+endif ()

@@ -286,6 +286,14 @@
                 "ELG_TRACY": true,
                 "VCPKG_MANIFEST_FEATURES": "tests;profiling"
             }
+        },
+        {
+            "name": "linux-no-inspector",
+            "displayName": "Linux, without the inspector (ELGSPEC-0044)",
+            "inherits": "linux-release",
+            "cacheVariables": {
+                "ELG_INSPECTOR": false
+            }
         }
     ]
 }

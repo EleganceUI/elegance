@@ -44,6 +44,11 @@ jobs:
                     # The profiling build (ELGSPEC-0042.R11). It reads gcc-x64's dependencies and
                     # only builds Tracy: saving its fewer packages would replace that cache.
                     - { name: tracy, runner: ubuntu-24.04, toolchain: gcc, cache: gcc-14, presets: linux-tracy, restore-only: true }
+                    # The library without the inspector (ELGSPEC-0044.R1): it builds, its tests pass, and its static
+                    # library has none of the inspector's symbols (the inspector_absent test). Reads gcc-x64's
+                    # dependencies; the option changes none of them. The tests of F12 need a display, so it runs
+                    # those under Xvfb as well.
+                    - { name: no-inspector, runner: ubuntu-24.04, toolchain: gcc, cache: gcc-14, presets: linux-no-inspector, restore-only: true, inspector-gpu: true }
         runs-on: ${{ matrix.runner }}
         env:
             VCPKG_ROOT: ${{ github.workspace }}/../vcpkg
@@ -83,7 +88,7 @@ jobs:
                     echo "CC=clang-19" >> "$GITHUB_ENV"
                     echo "CXX=clang++-19" >> "$GITHUB_ENV"
                   fi
-                  if [ "${{ matrix.gpu }}" = true ]; then
+                  if [ "${{ matrix.gpu }}" = true ] || [ "${{ matrix.inspector-gpu }}" = true ]; then
                     sudo apt-get install -y --no-install-recommends xvfb mesa-vulkan-drivers libvulkan1
                   fi
                   pipx install 'cmake>=4.3'
@@ -188,6 +193,15 @@ jobs:
                     ctest --test-dir "build/$preset" --output-on-failure || status=1
                   done
                   exit $status
+
+            # What F12 does in the build without the inspector, under Xvfb on lavapipe (ELGSPEC-0044.R3).
+            - name: GPU tests of the inspector setting
+              if: ${{ matrix.inspector-gpu == true && !cancelled() && steps.configure.outcome == 'success' }}
+              timeout-minutes: 10
+              env:
+                  ELG_GPU_BACKEND: vulkan
+              run: |
+                  xvfb-run -a -s "-screen 0 1280x1024x24" build/linux-no-inspector/bin/elegance_tests "[.gpu][inspector]"
 
             # Under Xvfb, on Mesa's software Vulkan driver (lavapipe); then the tests that need the
             # internet.
