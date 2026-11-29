@@ -107,6 +107,7 @@ const ElgAnyFunction elg_c_api_functions[] = {
     (ElgAnyFunction)&elg_app_window,
     (ElgAnyFunction)&elg_app_run,
     (ElgAnyFunction)&elg_app_on_error,
+    (ElgAnyFunction)&elg_app_inspector,
     (ElgAnyFunction)&elg_app_quit,
     (ElgAnyFunction)&elg_post_to_ui_thread,
     (ElgAnyFunction)&elg_version,

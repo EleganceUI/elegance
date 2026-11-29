@@ -72,6 +72,7 @@ View* elg_empty_view();
 App* elg_app_new();
 void elg_app_free(App* app);
 void elg_app_on_error(App* app, ElgClosure handler);
+void elg_app_inspector(App* app, int enabled);
 View* elg_view_component(ElgClosure body);
 void elg_view_free(View* view);
 View* elg_vstack(int32_t alignment, ElgOptLen spacing, View** children, size_t count);
@@ -701,6 +702,31 @@ TEST_CASE("each Rust module's entry builds that module's views, however many pre
 
 TEST_CASE("the C API reports its ABI version", "[c-api]") {
     CHECK(elg_abi_version() >= 1);
+}
+
+TEST_CASE("the inspector setting is taken from any int, and is no error before a run", "[c-api]") {
+    App* const app = elg_app_new();
+    elg_app_inspector(app, 0);
+    CHECK(take_error() == 0);
+    elg_app_inspector(app, 7); // any value but 0 is true
+    CHECK(take_error() == 0);
+    elg_app_inspector(app, 1);
+    CHECK(take_error() == 0);
+    elg_app_free(app);
+}
+
+TEST_CASE("the inspector setting is a usage error in the C API while the app runs", "[.gpu][inspector][c-api]") {
+    int32_t error = 0;
+    App app;
+    app.window({.title = "inspector", .width = 100, .height = 100}, [&] {
+        return elg::Text("x").on_appear([&] {
+            elg_app_inspector(&app, 0);
+            error = take_error();
+            app.quit();
+        });
+    });
+    app.run();
+    CHECK(error == 2); // the usage error kind, and the call returned
 }
 
 TEST_CASE("the error handler's closure is dropped once: when replaced, or with the app", "[c-api]") {

@@ -1247,6 +1247,20 @@ ELG_EXPORT void elg_app_on_error(App* app, ElgClosure handler) {
     ELG_CATCH_VOID
 }
 
+/// Wraps `App::inspector()`: sets whether the inspector, the developer tool that F12 opens, may open in the app's
+/// windows. It is true until set, and holds for every run of the app. With it false, F12 doesn't open the inspector
+/// and reaches your key handlers and menu shortcuts like any key. In a build of the library without the inspector
+/// the call has no effect, and is still a usage error while elg_app_run() runs (see elg_take_error()). Call it on the
+/// UI thread, outside the run.
+///
+/// @param app The app (borrowed).
+/// @param enabled Whether the inspector may open: true for any value other than 0.
+ELG_EXPORT void elg_app_inspector(App* app, int enabled) {
+    ELG_TRY
+    app->inspector(enabled != 0);
+    ELG_CATCH_VOID
+}
+
 /// Wraps `App::quit()`: makes elg_app_run() return after the current event. Call it on the UI
 /// thread.
 ///
@@ -1282,7 +1296,7 @@ ELG_EXPORT const char* elg_version() {
 
 // The C API's ABI version. It goes up by one whenever an exported function's signature, a struct
 // passed across the API, or the value of a documented constant changes.
-constexpr std::uint32_t kAbiVersion = 4;
+constexpr std::uint32_t kAbiVersion = 5;
 
 /// The C API's ABI version: a binding checks it when it loads the library, and refuses to run
 /// with a version it wasn't built for. It changes whenever an exported function's signature, a

@@ -48,6 +48,7 @@ add_executable(elegance_tests
         fetch_tests.cpp
         image_decode_tests.cpp
         image_tests.cpp
+        inspector_tests.cpp
         internal_error_tests.cpp
         navigation_tests.cpp
         number_input_tests.cpp
@@ -102,6 +103,11 @@ if (TARGET elegance_c_api)
 endif ()
 if (MSVC)
     target_compile_options(elegance_tests PRIVATE /utf-8)
+endif ()
+
+# The tests of F12 are for a library that has the inspector (ELGSPEC-0044).
+if (ELG_INSPECTOR)
+    target_compile_definitions(elegance_tests PRIVATE ELG_HAVE_INSPECTOR)
 endif ()
 
 # Hot reload, which needs a shared Elegance: views modules built as an app's are, for the tests to

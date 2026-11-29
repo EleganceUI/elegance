@@ -128,6 +128,7 @@ option(ELG_ACCESSKIT_SHARED "Link AccessKit's shared library instead of its stat
 option(ELG_STATIC_EXPORTS "Static build only: keep ELG_API exported, for linking into a shared library that re-exports it"
        OFF)
 option(ELG_C_API "Compile the C API (c/), so a change that breaks it fails the build" ${PROJECT_IS_TOP_LEVEL})
+option(ELG_INSPECTOR "The inspector, the developer tool that F12 opens (App::inspector() can still switch it off); off leaves its code out of the library" ON)
 option(ELG_TRACY "Build for the Tracy profiler, which collects once a profiler connects (needs the vcpkg \"profiling\" feature)"
        OFF)
 if (ELG_TRACY)

@@ -189,6 +189,17 @@ public:
     /// @return This app, for chaining.
     App& on_error(std::function<ErrorAction(const AppError&)> handler);
 
+    /// Sets whether the inspector, the developer tool that F12 opens, may open in this app's windows. It is true
+    /// until you set it, and the setting holds for every run of this App. With it false, F12 doesn't open the
+    /// inspector, and your key handlers and menu shortcuts get it like any key. Set it to false in an app that
+    /// you ship if nobody at the keyboard should see the view tree. In a build of the library made without the
+    /// inspector (the CMake option ELG_INSPECTOR off) the call has no effect, and still throws while the app runs.
+    ///
+    /// @param enabled Whether the inspector may open.
+    /// @return This app, for chaining.
+    /// @throws UsageError While the app runs (the setting can't change then), also from its callbacks.
+    App& inspector(bool enabled);
+
     /// Opens the windows and runs the event loop until the last window closes or quit() is
     /// called. Call it on the main thread, which is the UI thread until it returns. One App runs
     /// at a time.
