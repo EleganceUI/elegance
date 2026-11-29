@@ -5,6 +5,7 @@
 #ifndef ELG_APP_INSPECTOR_H
 #define ELG_APP_INSPECTOR_H
 
+#include "app/element_path.h"
 #include "display/display_list.h"
 #include "view/element.h"
 
@@ -18,10 +19,6 @@
 #include <vector>
 
 namespace elg::detail {
-
-// Where an element is in a tree: child indexes from the root (for_each_child order). Paths, not
-// pointers, so the inspector never holds on to elements that may be gone.
-using ElementPath = std::vector<int>;
 
 // One element of an inspected tree, flattened depth first.
 struct InspectRow {
@@ -51,8 +48,6 @@ struct FrameStats {
 };
 
 std::vector<InspectRow> inspect_tree(Element& root);
-Element* element_at(Element& root, const ElementPath& path);
-std::optional<ElementPath> path_of(Element& root, const Element& target);
 FrameStats count_frame(const DisplayList& list, double build_ms, std::size_t elements);
 
 // The inspector's state (design.md §16): one inspected window at a time. The App drives it: it

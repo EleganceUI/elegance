@@ -59,6 +59,7 @@ elg::Animation::spring(double, double) => elg_animation_spring
 elg::Animation::timing_curve(double, double, double, double, double) => elg_animation_timing_curve
 elg::App => ElgApp
 elg::App::App() => elg_app_new
+elg::App::inspector(bool) => elg_app_inspector
 elg::App::menu_bar(std::vector<MenuBarItem>) => elg_app_menu_bar
 elg::App::on_error(std::function<ErrorAction (const AppError &)>) => elg_app_on_error
 elg::App::quit() => elg_app_quit

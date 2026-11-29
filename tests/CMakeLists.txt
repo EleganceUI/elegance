@@ -4,6 +4,7 @@
 
 find_package(Catch2 3 CONFIG REQUIRED)
 find_package(Dawn CONFIG REQUIRED)
+find_package(SDL3 CONFIG REQUIRED)
 find_package(boost_beast CONFIG REQUIRED) # fetch_tests.cpp's local server
 find_package(OpenSSL REQUIRED)
 include(Catch)
@@ -48,6 +49,7 @@ add_executable(elegance_tests
         fetch_tests.cpp
         image_decode_tests.cpp
         image_tests.cpp
+        inspector_tests.cpp
         internal_error_tests.cpp
         navigation_tests.cpp
         number_input_tests.cpp
@@ -84,6 +86,12 @@ get_target_property(elg_dawn_type dawn::webgpu_dawn TYPE)
 if (elg_dawn_type STREQUAL "SHARED_LIBRARY")
     target_link_libraries(elegance_tests PRIVATE dawn::webgpu_dawn)
 endif ()
+# inspector_tests.cpp pushes key events to the windows through SDL. SDL is inside Elegance, which exports none of it:
+# a shared SDL (vcpkg's on Windows) is a DLL the tests link themselves, the same one that Elegance uses.
+get_target_property(elg_sdl_type SDL3::SDL3 TYPE)
+if (elg_sdl_type STREQUAL "SHARED_LIBRARY")
+    target_link_libraries(elegance_tests PRIVATE SDL3::SDL3)
+endif ()
 
 elegance_warnings(elegance_tests)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -102,6 +110,11 @@ if (TARGET elegance_c_api)
 endif ()
 if (MSVC)
     target_compile_options(elegance_tests PRIVATE /utf-8)
+endif ()
+
+# The tests of F12 are for a library that has the inspector (ELGSPEC-0044).
+if (ELG_INSPECTOR)
+    target_compile_definitions(elegance_tests PRIVATE ELG_HAVE_INSPECTOR)
 endif ()
 
 # Hot reload, which needs a shared Elegance: views modules built as an app's are, for the tests to
@@ -218,4 +231,14 @@ if (Python3_Interpreter_FOUND)
     add_test(NAME layer_check COMMAND Python3::Interpreter "${Elegance_SOURCE_DIR}/tools/layer-check.py")
 else ()
     message(STATUS "Elegance: Python 3 not found: the layer check (tools/layer-check.py) isn't a test")
+endif ()
+
+# Built without the inspector, the static library has none of its code (ELGSPEC-0044.R1). The shared library exports
+# only elg_ symbols, so it can't show that; nm is how the static one is read.
+if (NOT ELG_INSPECTOR AND NOT ELG_BUILD_SHARED AND Python3_Interpreter_FOUND AND CMAKE_NM)
+    add_test(NAME inspector_absent
+             COMMAND Python3::Interpreter "${Elegance_SOURCE_DIR}/tools/inspector-symbols-check.py" "${CMAKE_NM}"
+                     "$<TARGET_FILE:elegance>")
+elseif (NOT ELG_INSPECTOR)
+    message(STATUS "Elegance: the inspector_absent test needs a static library, Python 3 and nm: it isn't a test here")
 endif ()

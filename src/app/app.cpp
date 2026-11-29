@@ -28,7 +28,10 @@
 #include "platform/accessibility_adapter.h"
 #include "view/accessibility.h"
 #include "view/drop.h"
+#include "app/element_path.h"
+#if defined(ELG_HAVE_INSPECTOR)
 #include "app/inspector.h"
+#endif // ELG_HAVE_INSPECTOR
 #include "core/ui_tasks.h"
 #include "view/view_node.h"
 
@@ -428,6 +431,9 @@ struct App::Impl {
     std::map<std::uint32_t, bool> menu_checks;
     std::function<void()> show_menus;
     std::function<ErrorAction(const AppError&)> error_handler;
+#if defined(ELG_HAVE_INSPECTOR)
+    bool inspector_enabled = true; // App::inspector(): whether F12 may open the inspector
+#endif
 };
 
 App::App() : impl_(std::make_unique<Impl>()) {}
@@ -503,6 +509,16 @@ std::string AppError::message() const {
 
 App& App::on_error(std::function<ErrorAction(const AppError&)> handler) {
     impl_->error_handler = std::move(handler);
+    return *this;
+}
+
+App& App::inspector([[maybe_unused]] bool enabled) {
+    if (impl_->running) {
+        throw UsageError("App::inspector(): the setting can't change while the app runs");
+    }
+#if defined(ELG_HAVE_INSPECTOR)
+    impl_->inspector_enabled = enabled;
+#endif
     return *this;
 }
 
@@ -793,12 +809,14 @@ int App::run() {
                                       live->window.native_handle()});
     }
 
-    // The inspector (design.md §16): F12 opens it for the focused window.
+    PointerStyle pointer_style = PointerStyle::arrow; // the shape last shown
+#if defined(ELG_HAVE_INSPECTOR)
+    // The inspector (design.md §16): F12 opens it for the focused window, unless the app switched it off
+    // (ELGSPEC-0044). A build without it (ELG_INSPECTOR off) has none of this.
     std::shared_ptr<Inspector> inspector;
     std::unique_ptr<WindowEntry> inspector_entry;
     std::uint32_t inspector_window = 0;
     bool inspector_changed = false; // its states were written outside an event: flush and draw
-    PointerStyle pointer_style = PointerStyle::arrow; // the shape last shown
     double inspector_rows_at = -1;   // when its tree was last refreshed
     bool inspector_rows_stale = false;
     std::optional<ElementPath> inspector_seen_selection;
@@ -812,6 +830,7 @@ int App::run() {
         inspector_rows_stale = false;
         inspector_changed = true;
     };
+#endif // ELG_HAVE_INSPECTOR
 
     // Screen readers (design.md §12): the window's tree, built when asked for, and their requests.
     // Carried out between events, like an event: what it writes takes effect after it.
@@ -912,8 +931,10 @@ int App::run() {
         // ScrollPosition requests settling), and that request must survive.
         live.dirty = false;
         fit_popup(live);
+#if defined(ELG_HAVE_INSPECTOR)
         const bool inspected = inspector && live.window.id() == inspector->target;
         const double build_start = inspected ? seconds_now() : 0;
+#endif // ELG_HAVE_INSPECTOR
         const std::uint64_t glyphs_requested = text.atlas.requested();
         if (std::exchange(live.atlas_layout, text.atlas.layout()) != text.atlas.layout()) {
             ++live.paint_epoch; // the glyphs the elements drew moved
@@ -923,6 +944,7 @@ int App::run() {
 #if defined(ELG_HAVE_TRACY)
         plot_frame(frame.list, take_frame_work(), text.atlas);
 #endif
+#if defined(ELG_HAVE_INSPECTOR)
         if (inspected) {
             const double now = seconds_now();
             if (now - inspector->last_stats >= kInspectorStats) {
@@ -938,6 +960,7 @@ int App::run() {
             }
             paint_inspector_overlay(*inspector, *live.root, frame.list);
         }
+#endif // ELG_HAVE_INSPECTOR
         if (std::exchange(live.tree_changed, false)) {
             if (live.events.revalidate()) { // layout added or removed elements (lazy stacks)
                 live.dirty = true;
@@ -1053,6 +1076,7 @@ int App::run() {
             windows.erase(it);
         }
     };
+#if defined(ELG_HAVE_INSPECTOR)
     const auto close_inspector = [&] {
         if (inspector) {
             const std::uint32_t target = inspector->target;
@@ -1102,6 +1126,7 @@ int App::run() {
         opened = true;
         target.dirty = true;
     };
+#endif // ELG_HAVE_INSPECTOR
 
     // Closes a popup's window: at once, or after its content animates out by its motion.
     const auto retire = [&](OpenPopup popup) {
@@ -1401,6 +1426,7 @@ int App::run() {
                 // Popups belong to a window; destroying it would destroy them under us.
                 close_menus_from(0);
                 close_tooltip_now();
+#if defined(ELG_HAVE_INSPECTOR)
                 if (event.window_id == inspector_window) {
                     close_inspector();
                     break;
@@ -1408,6 +1434,7 @@ int App::run() {
                 if (inspector && event.window_id == inspector->target) {
                     close_inspector();
                 }
+#endif // ELG_HAVE_INSPECTOR
                 const auto regular = std::ranges::count_if(windows, [](const auto& live) { return !live->is_popup; });
                 if (regular == 1) {
                     self.quit_requested = true;
@@ -1437,6 +1464,7 @@ int App::run() {
                     break;
                 }
                 const Point location = live.window.to_logical(event.x, event.y);
+#if defined(ELG_HAVE_INSPECTOR)
                 if (inspector && inspector->picking.peek() && live.window.id() == inspector->target) {
                     std::vector<Element*> hits;
                     std::optional<ElementPath> hovered;
@@ -1457,6 +1485,7 @@ int App::run() {
                     }
                     break;
                 }
+#endif // ELG_HAVE_INSPECTOR
                 bool redraw = false;
                 switch (event.type) {
                 case platform::EventType::pointer_move: redraw = live.events.pointer_moved(location); break;
@@ -1539,7 +1568,9 @@ int App::run() {
             pending.close_tooltip = pending.close_tooltip || tooltip.has_value();
             const KeyEvent key{event.type == platform::EventType::key_down ? KeyEvent::Kind::down : KeyEvent::Kind::up,
                                event.key, event.modifiers, event.repeat};
-            if (key.kind == KeyEvent::Kind::down && key.key == Key::f12 && !key.repeat && menus.empty()) {
+#if defined(ELG_HAVE_INSPECTOR)
+            if (self.inspector_enabled && key.kind == KeyEvent::Kind::down && key.key == Key::f12 && !key.repeat &&
+                menus.empty()) {
                 if (inspector && (event.window_id == inspector_window || event.window_id == inspector->target)) {
                     close_inspector();
                 } else if (auto it = find_window(event.window_id); it != windows.end() && !(*it)->is_popup) {
@@ -1553,6 +1584,7 @@ int App::run() {
                 inspector_changed = true;
                 break;
             }
+#endif // ELG_HAVE_INSPECTOR
             if (LiveWindow* menu = top_menu()) {
                 // The open menu takes the keyboard: Esc closes it, Left leaves a submenu.
                 if (menu->events.key(key)) {
@@ -1680,9 +1712,11 @@ int App::run() {
             // Wake for the next timer or pending hover change (hover delays), else sleep until an
             // event.
             std::optional<double> deadline = next_timer_due();
+#if defined(ELG_HAVE_INSPECTOR)
             if (inspector && inspector_rows_stale) {
                 deadline = inspector_rows_at + kInspectorRefresh;
             }
+#endif // ELG_HAVE_INSPECTOR
             for (const auto& live : windows) {
                 const std::optional<double> accessibility =
                     live->accessibility_stale ? std::optional(live->accessibility_next) : std::nullopt;
@@ -1743,6 +1777,7 @@ int App::run() {
         flush_effects(); // hover and other effects may ask for popups
         forget_removed();
         process_popups();
+#if defined(ELG_HAVE_INSPECTOR)
         if (inspector) {
             auto target = find_window(inspector->target);
             if (target != windows.end()) {
@@ -1766,6 +1801,7 @@ int App::run() {
                 }
             }
         }
+#endif // ELG_HAVE_INSPECTOR
         if (callback_error) {
             std::rethrow_exception(callback_error);
         }
@@ -1815,6 +1851,7 @@ int App::run() {
                 break;
             }
         }
+#if defined(ELG_HAVE_INSPECTOR)
         // Frames of the inspected window update the inspector's states: show them now, not at the
         // next event.
         if (std::exchange(inspector_changed, false)) {
@@ -1827,6 +1864,7 @@ int App::run() {
             }
             end_update();
         }
+#endif // ELG_HAVE_INSPECTOR
         for (const auto& live : windows) {
             if (live->animating) {
                 mailbox.wait_until_done(live->last_frame, kAnimationFrameTimeout);

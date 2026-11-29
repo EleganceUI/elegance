@@ -130,6 +130,9 @@ endif ()
 if (ELG_GIO_FOUND)
     target_compile_definitions(elegance_settings INTERFACE ELG_HAVE_GIO)
 endif ()
+if (ELG_INSPECTOR)
+    target_compile_definitions(elegance_settings INTERFACE ELG_HAVE_INSPECTOR)
+endif ()
 if (ELG_TRACY)
     target_compile_definitions(elegance_settings INTERFACE ELG_HAVE_TRACY)
 endif ()
@@ -449,8 +452,12 @@ if (ELG_ICONS)
 endif ()
 
 elg_layer(hot_reload SOURCES hot_reload/hot_reload.cpp DEPENDS core reactive view platform)
+set(elg_app_sources app/app.cpp app/element_path.cpp)
+if (ELG_INSPECTOR)
+    list(APPEND elg_app_sources app/inspector.cpp)
+endif ()
 elg_layer(app
-        SOURCES app/app.cpp app/inspector.cpp
+        SOURCES ${elg_app_sources}
         DEPENDS core geometry reactive animation text media net display gpu render platform view hot_reload)
 
 # --- The library: every layer ---

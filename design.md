@@ -1726,7 +1726,9 @@ Separate render thread from day one (decided).
 - **Hot reload / previews**: see §9.6.
 - **Inspector** (first version done, see M5): toggled with F12, in its own window, with the view tree, each view's modifier
   chain (and what it fused into), environment values, layout proposals and sizes, the signal
-  dependency graph, offscreen-pass warnings (`mask`, `blur`), and per-frame timings.
+  dependency graph, offscreen-pass warnings (`mask`, `blur`), and per-frame timings. An app turns it off with
+  `App::inspector(false)` (ELGSPEC-0044), and a build made with the CMake option `ELG_INSPECTOR` off has none of its
+  code; F12 is then an ordinary key.
 - **Profiling** (ELGSPEC-0042): a build for the Tracy profiler, with the `ELG_TRACY` option and the
   `profiling` vcpkg feature, which the `linux-tracy`, `windows-tracy` and `macos-tracy` presets turn on.
   Other builds compile no Tracy code. The client is built on demand: the app sends nothing until a

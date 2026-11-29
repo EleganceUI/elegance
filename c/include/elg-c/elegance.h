@@ -27,7 +27,7 @@ extern "C" {
 
 /// The ABI version this header declares: what elg_abi_version() returns for a library that
 /// matches it. A binding refuses to run with a library whose version differs.
-#define ELG_ABI_VERSION 4u
+#define ELG_ABI_VERSION 5u
 
 /// The kinds of error elg_take_error() returns.
 #define ELG_NO_ERROR 0
@@ -1793,6 +1793,16 @@ int32_t elg_app_run(ElgApp* app);
 ///   `int32_t*`, which it sets to 1 to end the run (elg_app_run() then fails with that error) or
 ///   leaves 0 to go on. A null `call` removes the handler. What it panics with is only logged.
 void elg_app_on_error(ElgApp* app, ElgClosure handler);
+
+/// Wraps `App::inspector()`: sets whether the inspector, the developer tool that F12 opens, may open in the app's
+/// windows. It is true until set, and holds for every run of the app. With it false, F12 doesn't open the inspector
+/// and reaches your key handlers and menu shortcuts like any key. In a build of the library without the inspector
+/// the call has no effect, and is still a usage error while elg_app_run() runs (see elg_take_error()). Call it on the
+/// UI thread, outside the run.
+///
+/// @param app The app (borrowed).
+/// @param enabled Whether the inspector may open: true for any value other than 0.
+void elg_app_inspector(ElgApp* app, int enabled);
 
 /// Wraps `App::quit()`: makes elg_app_run() return after the current event. Call it on the UI
 /// thread.
