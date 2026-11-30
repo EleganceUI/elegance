@@ -1,0 +1,133 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+#include "app/window_presentation.h"
+
+#include "core/app_errors.h"
+#include "core/scope_exit.h"
+
+#include <elg/error.h>
+
+#include <algorithm>
+#include <utility>
+
+namespace elg::detail {
+
+namespace {
+
+bool g_calling = false; // UI thread
+
+} // namespace
+
+bool WindowPresentation::calling_callbacks() noexcept {
+    return g_calling;
+}
+
+void WindowPresentation::ask(Callback callback) {
+    if (closed_) {
+        return;
+    }
+    entries_.push_back({std::move(callback), g_calling ? State::deferred : State::unbound, 0});
+}
+
+void WindowPresentation::begin_turn() {
+    for (Entry& entry : entries_) {
+        if (entry.state == State::deferred) {
+            entry.state = State::unbound;
+        }
+    }
+}
+
+void WindowPresentation::posted(std::uint64_t sequence) {
+    posted_ = std::max(posted_, sequence);
+    for (Entry& entry : entries_) {
+        if (entry.state == State::unbound) {
+            entry.state = State::bound;
+            entry.frame = sequence;
+        }
+    }
+}
+
+void WindowPresentation::resulted(std::uint64_t sequence, FrameOutcome outcome) {
+    if (sequence <= resulted_) {
+        return; // what a replay on a new device reports again
+    }
+    resulted_ = sequence;
+    const bool presented = was_presented(outcome);
+    if (outcome != FrameOutcome::no_damage) {
+        last_ = presented; // a frame with no damage is not the last frame drawn
+    }
+    for (Entry& entry : entries_) {
+        if (entry.state == State::bound && entry.frame <= sequence) {
+            entry.state = presented ? State::called_yes : State::called_no;
+        }
+    }
+}
+
+void WindowPresentation::settle(bool scheduled) {
+    if (scheduled) {
+        return; // the frame that draws it is posted next, and binds them
+    }
+    for (Entry& entry : entries_) {
+        if (entry.state != State::unbound) {
+            continue;
+        }
+        if (posted_ > resulted_) {
+            entry.state = State::bound; // the latest frame that is posted, and has no outcome yet
+            entry.frame = posted_;
+        } else if (last_) {
+            entry.state = *last_ ? State::called_yes : State::called_no;
+        }
+        // Otherwise no frame was drawn yet: the first one that is, answers.
+    }
+}
+
+void WindowPresentation::take_ready(std::vector<Call>& out) {
+    std::erase_if(entries_, [&](Entry& entry) {
+        if (entry.state != State::called_yes && entry.state != State::called_no) {
+            return false;
+        }
+        out.push_back({std::move(entry.callback), entry.state == State::called_yes});
+        return true;
+    });
+}
+
+void WindowPresentation::close(std::vector<Callback>& out) {
+    for (Entry& entry : entries_) {
+        out.push_back(std::move(entry.callback));
+    }
+    entries_.clear();
+    closed_ = true;
+}
+
+void WindowPresentation::end() noexcept {
+    entries_.clear();
+    closed_ = true;
+}
+
+bool WindowPresentation::ready() const noexcept {
+    return std::ranges::any_of(entries_, [](const Entry& entry) {
+        return entry.state == State::called_yes || entry.state == State::called_no;
+    });
+}
+
+bool WindowPresentation::waiting() const noexcept {
+    return std::ranges::any_of(entries_, [](const Entry& entry) { return entry.state == State::bound; });
+}
+
+bool WindowPresentation::deferred() const noexcept {
+    return std::ranges::any_of(entries_, [](const Entry& entry) { return entry.state == State::deferred; });
+}
+
+void call_presented(std::vector<WindowPresentation::Call>& calls) {
+    g_calling = true;
+    const ScopeExit done([] { g_calling = false; });
+    for (WindowPresentation::Call& call : calls) {
+        run_app_code(AppCode::callback, [&] { call.callback(call.presented); });
+        call.callback = nullptr; // dropped now: what it holds goes with it
+    }
+    calls.clear();
+}
+
+} // namespace elg::detail
