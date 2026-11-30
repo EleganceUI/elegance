@@ -10,6 +10,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -238,4 +240,58 @@ TEST_CASE("a scroll view's content is drawn from tiles under what shows of it", 
         CHECK(tile_passes(plan).empty());
         CHECK(plan.tiles.empty());
     }
+}
+
+namespace {
+
+// The radii a single rect, box shadow, inner shadow and clip get in the plan: each corner clamped on its own.
+constexpr CornerRadii kHuge{9999, 4, 9999, 40};
+
+} // namespace
+
+TEST_CASE("a rect's corner radii are each at most half the shorter side", "[render][radius]") {
+    detail::DisplayList list;
+    list.commands.emplace_back(
+        detail::RectCommand{.rect = {0, 0, 100, 30}, .radii = kHuge, .fill = ShapeStyle(Color::black)});
+    const detail::FramePlan plan = detail::plan_frame(list, 100, 30);
+    REQUIRE(plan.instances.size() == 1);
+    CHECK(plan.instances[0].shape == std::array<float, 4>{15, 4, 15, 15});
+
+    SECTION("at twice the scale the half is of the pixels") {
+        detail::DisplayList scaled;
+        scaled.scale = 2;
+        scaled.commands.emplace_back(
+            detail::RectCommand{.rect = {0, 0, 100, 30}, .radii = kHuge, .fill = ShapeStyle(Color::black)});
+        const detail::FramePlan big = detail::plan_frame(scaled, 200, 60);
+        REQUIRE(big.instances.size() == 1);
+        CHECK(big.instances[0].shape == std::array<float, 4>{30, 8, 30, 30});
+    }
+}
+
+TEST_CASE("a shadow's corner radii are each at most half the shorter side", "[render][radius]") {
+    detail::DisplayList list;
+    list.commands.emplace_back(detail::BoxShadowCommand{.rect = {10, 10, 80, 20}, .radii = kHuge, .color = Color::black, .blur_radius = 4});
+    list.commands.emplace_back(detail::InnerShadowCommand{.rect = {10, 10, 80, 20}, .radii = kHuge, .color = Color::black, .blur_radius = 4});
+    const detail::FramePlan plan = detail::plan_frame(list, 100, 40);
+    REQUIRE(plan.instances.size() == 2);
+    // The box shadow rect is the shape grown by its blur; its corners follow the shape's, so each is at most half of
+    // the shorter side of that rect.
+    for (const detail::gpu::QuadInstance& instance : plan.instances) {
+        const float half = std::min(instance.rect[2], instance.rect[3]) / 2;
+        for (const float radius : instance.shape) {
+            CHECK(radius <= half + 1e-4f);
+        }
+    }
+    // The inner shadow is the shape itself: 10 high at the sharp corner, half of 20.
+    CHECK(plan.instances[1].shape == std::array<float, 4>{10, 4, 10, 10});
+}
+
+TEST_CASE("a clip's corner radii are each at most half the shorter side", "[render][radius]") {
+    detail::DisplayList list;
+    list.commands.emplace_back(detail::PushClipCommand{{0, 0, 100, 30}, kHuge});
+    list.commands.emplace_back(detail::RectCommand{.rect = {0, 0, 100, 30}, .fill = ShapeStyle(Color::black)});
+    list.commands.emplace_back(detail::PopClipCommand{});
+    const detail::FramePlan plan = detail::plan_frame(list, 100, 30);
+    REQUIRE(plan.instances.size() == 1);
+    CHECK(plan.instances[0].clip_radii == std::array<float, 4>{15, 4, 15, 15});
 }
