@@ -365,11 +365,23 @@ fn gaussian(x: f32, sigma: f32) -> f32 {
     return exp(-(x * x) / (2.0 * sigma * sigma)) / (2.5066282746310002 * sigma);
 }
 
+// How far the edge of a rounded rect is drawn in at the row `y` from its center, by the corner
+// of radius `r` (at most half of its shorter side) on that side.
+fn corner_inset(r: f32, y: f32, half_height: f32) -> f32 {
+    let delta = min(half_height - r - abs(y), 0.0);
+    return r - sqrt(max(0.0, r * r - delta * delta));
+}
+
+fn max_radius(radii: vec4f) -> f32 {
+    return max(max(radii.x, radii.y), max(radii.z, radii.w));
+}
+
 // The Gaussian blur, of `sigma`, of a rounded rect centered at `center`, at the pixel at
 // `position` (both in window pixels): exact for a plain rect, whose shares across and down
 // multiply; with corners, summed down at 16 rows within 4 sigma, each row's share across exact.
-fn rounded_box_shadow(position: vec2f, center: vec2f, half_size: vec2f, sigma: f32, corner: f32) -> f32 {
-    if (corner <= 0.0) {
+// `radii` (top left, top right, bottom right, bottom left) are each at most half of the shorter side.
+fn rounded_box_shadow(position: vec2f, center: vec2f, half_size: vec2f, sigma: f32, radii: vec4f) -> f32 {
+    if (max_radius(radii) <= 0.0) {
         return square_share(position.x, center.x - half_size.x, center.x + half_size.x, sigma) *
                square_share(position.y, center.y - half_size.y, center.y + half_size.y, sigma);
     }
@@ -382,24 +394,21 @@ fn rounded_box_shadow(position: vec2f, center: vec2f, half_size: vec2f, sigma: f
     var value = 0.0;
     for (var i = 0; i < 16; i++) {
         let y = point.y - t; // the row, from the center
-        let delta = min(half_size.y - corner - abs(y), 0.0);
-        let half_width = half_size.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
-        let across = square_share(position.x, center.x - half_width, center.x + half_width, sigma);
+        let upper = y < 0.0;
+        let left = center.x - half_size.x + corner_inset(select(radii.w, radii.x, upper), y, half_size.y);
+        let right = center.x + half_size.x - corner_inset(select(radii.z, radii.y, upper), y, half_size.y);
+        let across = square_share(position.x, left, right, sigma);
         value += across * gaussian(t, max(sigma, 0.25)) * step_size;
         t += step_size;
     }
     return value;
 }
 
-fn max_radius(radii: vec4f) -> f32 {
-    return max(max(radii.x, radii.y), max(radii.z, radii.w));
-}
-
 fn shade_box_shadow(in: Varyings) -> vec4f {
     let sigma = max(in.extra.y, 1e-4);
-    let corner = min(max_radius(in.shape), min(in.half_size.x, in.half_size.y));
+    let radii = min(in.shape, vec4f(min(in.half_size.x, in.half_size.y)));
     let position = in.position.xy;
-    return in.color * rounded_box_shadow(position, position - in.local, in.half_size, sigma, corner);
+    return in.color * rounded_box_shadow(position, position - in.local, in.half_size, sigma, radii);
 }
 
 // Inside the shape, the part a blurred copy of it (moved, shrunk by the spread) doesn't light.
@@ -408,10 +417,10 @@ fn shade_inner_shadow(in: Varyings) -> vec4f {
     let sigma = max(in.extra.y, 1e-4);
     let spread = in.params.x;
     let half_size = max(in.half_size - spread, vec2f(0.0));
-    let corner = clamp(max_radius(in.shape) - spread, 0.0, min(half_size.x, half_size.y));
+    let radii = clamp(in.shape - vec4f(spread), vec4f(0.0), vec4f(min(half_size.x, half_size.y)));
     // The blurred copy is moved by the offset; the pixels stay where they are.
     let position = in.position.xy;
-    let lit = rounded_box_shadow(position, position - in.local + in.border_color.xy, half_size, sigma, corner);
+    let lit = rounded_box_shadow(position, position - in.local + in.border_color.xy, half_size, sigma, radii);
     return in.color * (1.0 - clamp(lit, 0.0, 1.0)) * inside;
 }
 

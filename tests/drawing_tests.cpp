@@ -362,4 +362,17 @@ TEST_CASE("a corner radius larger than the shape draws as half the shorter side,
         CHECK(pixels.at(50, 30) == black);
         CHECK(pixels.at(15, 30) == black);
     }
+
+    SECTION("a shadow follows each corner: the sharp corner casts more than the round one") {
+        list.commands.emplace_back(detail::BoxShadowCommand{.rect = {20, 15, 60, 40},
+                                                            .radii = CornerRadii{9999, 0, 0, 0},
+                                                            .color = Color::black,
+                                                            .blur_radius = 8});
+        const Pixels pixels = renderer.draw(list, 100, 70);
+        // Just inside two opposite corners of the shape, the same way: the shadow is darker at the square one, and
+        // lighter at the one that is as round as the shape allows.
+        const int square = pixels.at(79, 54)[0]; // the bottom right
+        const int round = pixels.at(21, 16)[0];  // the top left
+        CHECK(square + 30 < round);
+    }
 }
