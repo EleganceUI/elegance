@@ -175,6 +175,22 @@ TEST_CASE("a frame in which nothing changed is neither drawn nor presented", "[.
     CHECK(renderer.frames_presented() == 2);
 }
 
+TEST_CASE("a frame says whether it was presented: drawn, shown again, or with nothing to show", "[.gpu][damage]") {
+    PixelRenderer renderer;
+    if (!renderer.draws()) {
+        SKIP("the GPU here draws nothing");
+    }
+    const detail::DisplayList list = scene(0);
+    renderer.draw(list, 200, 160);
+    CHECK(renderer.last_outcome() == detail::FrameOutcome::presented);
+    renderer.draw(list, 200, 160); // the same again
+    CHECK(renderer.last_outcome() == detail::FrameOutcome::no_damage);
+    renderer.draw(list, 200, 160, 1, true); // the same, and asked to be shown again
+    CHECK(renderer.last_outcome() == detail::FrameOutcome::presented);
+    renderer.draw(list, 200, 160);
+    CHECK(renderer.last_outcome() == detail::FrameOutcome::no_damage);
+}
+
 TEST_CASE("a frame in which nothing changed shows the window again when it asks to", "[.gpu][damage]") {
     PixelRenderer renderer;
     if (!renderer.draws()) {

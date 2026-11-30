@@ -10,6 +10,7 @@
 #include "render/frame_mailbox.h"
 
 #include <memory>
+#include <optional>
 #include <span>
 
 namespace elg::detail {
@@ -55,8 +56,10 @@ public:
     WindowTarget(WindowTarget&&) = delete;
     WindowTarget& operator=(WindowTarget&&) = delete;
 
-    // Renders and presents the frame. Does nothing while the window is minimized.
-    void render(const WindowFrame& frame, const RenderResources& resources);
+    // Renders and presents the frame. Does nothing while the window is minimized. Returns what became of the frame:
+    // nothing when it was neither drawn nor shown (the window gave no image to draw on, or there was no kept image to
+    // show again), for which the render thread reports no outcome.
+    std::optional<FrameOutcome> render(const WindowFrame& frame, const RenderResources& resources);
     // Tells it that these glyphs' pixels were put in the atlas. The glyphs of its frames that show them are drawn again
     // in the next frame: a glyph's quad is in the frames from the one that asks for it, and its pixels may reach the
     // atlas after the frame that was drawn without them, which has nothing else to tell the two frames apart by.

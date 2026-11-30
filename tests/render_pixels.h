@@ -9,6 +9,7 @@
 // frames, into an offscreen image, and reads its pixels back.
 
 #include "display/display_list.h"
+#include "render/frame_outcome.h"
 #include "text/atlas.h"
 
 #include <webgpu/webgpu_cpp.h>
@@ -16,6 +17,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace elg_tests {
@@ -58,6 +60,8 @@ public:
     [[nodiscard]] int tiles_drawn() const;
     // How many frames showed the kept image again and drew nothing.
     [[nodiscard]] int kept_shown() const;
+    // What the window target said became of the last frame drawn: nothing if it said none.
+    [[nodiscard]] std::optional<elg::detail::FrameOutcome> last_outcome() const;
 
 private:
     struct Objects;

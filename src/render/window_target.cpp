@@ -129,7 +129,7 @@ class WindowTarget::State {
 public:
     State(const gpu::Device& device, std::unique_ptr<gpu::Presenter> presenter);
 
-    void render(const WindowFrame& frame, const RenderResources& resources);
+    std::optional<FrameOutcome> render(const WindowFrame& frame, const RenderResources& resources);
     void atlas_uploaded(std::span<const GlyphUpload> uploads);
     [[nodiscard]] int frames_presented() const noexcept { return frames_presented_; }
     [[nodiscard]] int tiles_drawn() const noexcept { return tiles_drawn_; }
@@ -209,7 +209,8 @@ private:
                             wgpu::TextureFormat format, std::uint32_t width, std::uint32_t height,
                             std::span<const Rect> damage, const RenderResources& resources, const RenderImage& kept);
     // Presents the kept image again onto `view`, drawing nothing (WindowFrame::show_again).
-    void show_kept(const wgpu::TextureView& view, const RenderResources& resources);
+    // Returns whether there was an image to show.
+    bool show_kept(const wgpu::TextureView& view, const RenderResources& resources);
     // Records the plan of one drawn rect into `target`, the kept image.
     void record_plan(const wgpu::CommandEncoder& encoder, const FramePlan& plan, PlanBuffers& buffers,
                      const PassTarget& target, const RenderResources& resources,
@@ -297,8 +298,8 @@ std::size_t WindowTarget::intermediate_bytes() const noexcept {
     return state_->intermediate_bytes();
 }
 
-void WindowTarget::render(const WindowFrame& frame, const RenderResources& resources) {
-    state_->render(frame, resources);
+std::optional<FrameOutcome> WindowTarget::render(const WindowFrame& frame, const RenderResources& resources) {
+    return state_->render(frame, resources);
 }
 
 void WindowTarget::atlas_uploaded(std::span<const GlyphUpload> uploads) {
@@ -323,7 +324,7 @@ void WindowTarget::State::atlas_uploaded(std::span<const GlyphUpload> uploads) {
     }
 }
 
-void WindowTarget::State::render(const WindowFrame& frame, const RenderResources& resources) {
+std::optional<FrameOutcome> WindowTarget::State::render(const WindowFrame& frame, const RenderResources& resources) {
     ELG_ZONE("Render window");
     const std::uint32_t width = window_side(frame.pixel_width);
     const std::uint32_t height = window_side(frame.pixel_height);
@@ -356,12 +357,12 @@ void WindowTarget::State::render(const WindowFrame& frame, const RenderResources
         path_hashes_.end_frame();
         // The areas stay for the next frame that is drawn: the tiles of its scroll views have not seen them.
         device_.tick();
-        return;
+        return FrameOutcome::no_damage;
     }
     const wgpu::TextureView view = presenter_->begin_frame(width, height, {clear.r, clear.g, clear.b, 1});
     if (!view) {
         path_hashes_.end_frame();
-        return; // minimized, or skipped: the kept image still holds the last frame drawn
+        return std::nullopt; // minimized, or skipped: the kept image still holds the last frame drawn
     }
     if (presenter_->surfaces_made() != shown.surfaces && !whole) {
         whole = true; // a new surface, made just now
@@ -370,8 +371,7 @@ void WindowTarget::State::render(const WindowFrame& frame, const RenderResources
     show_again_ = false; // this frame presents
     if (damage.empty()) {
         // A frame without damage, with WindowFrame::show_again: the kept image is shown as it is (ELGSPEC-0040.R25).
-        show_kept(view, resources);
-        return;
+        return show_kept(view, resources) ? std::optional(FrameOutcome::presented) : std::nullopt;
     }
     const std::vector<Rect> drawn = whole ? std::vector<Rect>{window} : drawn_area(damage);
     update_tiles(frame.list);
@@ -387,6 +387,7 @@ void WindowTarget::State::render(const WindowFrame& frame, const RenderResources
     fresh_glyphs_.clear();
     shown_ = Shown{width, height, frame.list.scale, clear, presenter_->surfaces_made()};
     ++frames_presented_;
+    return FrameOutcome::presented;
 }
 
 void WindowTarget::State::update_tiles(const DisplayList& list) {
@@ -695,7 +696,7 @@ void WindowTarget::State::record_window_pass(const wgpu::CommandEncoder& encoder
     pass.End();
 }
 
-void WindowTarget::State::show_kept(const wgpu::TextureView& view, const RenderResources& resources) {
+bool WindowTarget::State::show_kept(const wgpu::TextureView& view, const RenderResources& resources) {
     ELG_ZONE("Show kept image");
     path_hashes_.end_frame();
     // The image the last frame left, as it is: no plan is drawn over it, and the images that no plan used this time
@@ -703,7 +704,7 @@ void WindowTarget::State::show_kept(const wgpu::TextureView& view, const RenderR
     // without it.
     const auto* kept = images_.find({ImageRole::kept, 0});
     if (!kept) {
-        return;
+        return false;
     }
     const std::uint32_t width = presenter_->width();
     const std::uint32_t height = presenter_->height();
@@ -715,6 +716,7 @@ void WindowTarget::State::show_kept(const wgpu::TextureView& view, const RenderR
     device_.tick();
     ++frames_presented_;
     ++kept_shown_;
+    return true;
 }
 
 void WindowTarget::State::record_plan(const wgpu::CommandEncoder& encoder, const FramePlan& plan,

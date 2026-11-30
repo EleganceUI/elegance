@@ -33,6 +33,8 @@ public:
     // Hidden or minimized windows (`visible` false) neither draw again nor have their sources
     // updated, polled or woken for. Windows are visible until told otherwise.
     void set_visible(std::uint32_t window_id, bool visible);
+    // Whether the window is visible: one it knows nothing of is.
+    [[nodiscard]] bool visible(std::uint32_t window_id) const;
 
     // The visible windows whose last frame shows a source with a frame newer than the one drawn.
     [[nodiscard]] std::vector<std::uint32_t> stale() const;
