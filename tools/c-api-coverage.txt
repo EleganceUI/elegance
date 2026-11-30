@@ -2094,3 +2094,7 @@ elg::DesignTokens::font_weight(std::string_view) => elg_env_get_token_font_weigh
 elg::DesignTokens::number(std::string_view) => elg_env_get_token_number
 elg::DesignTokens::shadow(std::string_view) => elg_env_get_token_shadow
 elg::DesignTokens::DesignTokens(EnvironmentValues) => elg_env_get_token_color, elg_env_get_token_number, elg_env_get_token_font_weight, elg_env_get_token_shadow
+elg::TokensModifier => missing
+elg::TokensModifier::TokensModifier(Prop<TokenSet>) => missing
+elg::TokensModifier::apply(EnvironmentValues &) => missing
+elg::View::tokens(Prop<TokenSet>) => missing

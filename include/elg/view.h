@@ -12,6 +12,7 @@
 #include <elg/gestures.h>
 #include <elg/gradient.h>
 #include <elg/prop.h>
+#include <elg/tokens.h>
 
 #include <concepts>
 #include <cstdint>
@@ -1402,6 +1403,15 @@ public:
     /// @param theme The color and blur tokens.
     /// @return This view, in `theme`.
     [[nodiscard]] ELG_API View theme(Theme theme) const;
+    /// Replaces design tokens for the views inside (elg/tokens.h): each token that `tokens` has gets its value there,
+    /// in both color schemes, and every other token keeps the value it has outside. The nearest replacement of a
+    /// token counts. Views read tokens with DesignTokens.
+    ///
+    /// @param tokens The tokens to replace or add. Reactive.
+    /// @return This view, with the tokens replaced.
+    /// @throws UsageError When the views below are built, if a token that an app added outside has another kind in
+    ///   `tokens`.
+    [[nodiscard]] ELG_API View tokens(Prop<TokenSet> tokens) const;
     /// Controls inside stop responding and look disabled.
     ///
     /// @param disabled Whether they're disabled. Reactive.

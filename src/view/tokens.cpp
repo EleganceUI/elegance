@@ -5,6 +5,7 @@
 #include "view/tokens.h"
 
 #include <elg/error.h>
+#include <elg/modifiers/environment.h>
 #include <elg/reactive.h>
 
 #include <algorithm>
@@ -268,6 +269,17 @@ TokenValue value_of(const EnvironmentValues& environment, std::string_view name,
 } // namespace elg::detail
 
 namespace elg {
+
+TokensModifier::TokensModifier(Prop<TokenSet> set) : set_(std::move(set)) {}
+
+void TokensModifier::apply(EnvironmentValues& values) const {
+    // Checked now, against the sets above, so that a token that changes kind fails when the views are built; a set that
+    // follows state is checked again each time it is read.
+    (void)detail::layer_tokens(values.get<detail::TokensKey>(), set_.get(values));
+    values.set<detail::TokensKey>(Prop<detail::TokenLayers>([set = set_](const EnvironmentValues& above) {
+        return detail::layer_tokens(above.get<detail::TokensKey>(), set.get(above));
+    }));
+}
 
 DesignTokens::DesignTokens() {
     detail::check_ui_thread();
