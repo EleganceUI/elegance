@@ -8,6 +8,7 @@
 // Design tokens: named values of colors, fills, opacities, lengths, font sizes, font weights and shadows.
 
 #include <elg/color.h>
+#include <elg/environment.h>
 #include <elg/export.h>
 
 #include <memory>
@@ -165,6 +166,62 @@ private:
 
     ELG_PRIVATE_MEMBERS_BEGIN
     std::shared_ptr<detail::TokenSetData> data_;
+    ELG_PRIVATE_MEMBERS_END
+};
+
+/// Reads design tokens by name, in the environment it captured: the token set of the default design with what the
+/// views above replaced, for the color scheme of that environment. Each read is a tracked read, as the read of an
+/// environment key is, so it can be used in a reactive argument. The functions are for the UI thread.
+///
+/// @code
+/// const DesignTokens tokens;                       // in a body: the environment where the view is placed
+/// Rectangle().fill([=] { return tokens.color("color.accent"); }).frame(100, tokens.number("spacing.24"))
+/// @endcode
+class ELG_API DesignTokens {
+public:
+    /// Captures the environment of the views being built.
+    ///
+    /// @throws UsageError When no views are being built, or off the UI thread while an App runs.
+    DesignTokens();
+    /// Captures an environment, for a closure that is given one.
+    ///
+    /// @param environment The environment to read in.
+    /// @throws UsageError Off the UI thread while an App runs.
+    explicit DesignTokens(EnvironmentValues environment);
+
+    /// Reads a color or a fill token.
+    ///
+    /// @param name The token's name.
+    /// @return The color; for a fill, the one color that its layers make, drawn one over the other from the bottom
+    ///   to the top (source-over, with straight alpha, on the sRGB values): transparent black if its alpha is 0.
+    /// @throws UsageError If there is no token of that name, or if it is of another kind, or off the UI thread while
+    ///   an App runs.
+    [[nodiscard]] Color color(std::string_view name) const;
+    /// Reads an opacity, a length or a font size token.
+    ///
+    /// @param name The token's name.
+    /// @return The number: an opacity from 0 to 1, or points.
+    /// @throws UsageError If there is no token of that name, or if it is of another kind, or off the UI thread while
+    ///   an App runs.
+    [[nodiscard]] float number(std::string_view name) const;
+    /// Reads a font weight token.
+    ///
+    /// @param name The token's name.
+    /// @return The weight, an integer from 100 to 900.
+    /// @throws UsageError If there is no token of that name, or if it is of another kind, or off the UI thread while
+    ///   an App runs.
+    [[nodiscard]] int font_weight(std::string_view name) const;
+    /// Reads a shadow token.
+    ///
+    /// @param name The token's name.
+    /// @return The shadow's offset, blur radius, color and opacity.
+    /// @throws UsageError If there is no token of that name, or if it is of another kind, or off the UI thread while
+    ///   an App runs.
+    [[nodiscard]] TokenShadow shadow(std::string_view name) const;
+
+private:
+    ELG_PRIVATE_MEMBERS_BEGIN
+    EnvironmentValues environment_;
     ELG_PRIVATE_MEMBERS_END
 };
 

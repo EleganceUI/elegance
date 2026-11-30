@@ -7,6 +7,7 @@
 
 // What a token set holds, and the default token set the library is built with.
 
+#include <elg/environment.h>
 #include <elg/tokens.h>
 
 #include <cstdint>
@@ -34,16 +35,34 @@ struct TokenEntry {
     TokenValue dark; // the same as `light` for a token with one value
 };
 
-// The tokens of a set, sorted by name. A set made to replace the tokens below a view has the set above it as `parent`.
+// The tokens of a set, sorted by name.
 struct TokenSetData {
     std::vector<TokenEntry> entries;
-    std::shared_ptr<const TokenSetData> parent;
 };
+
+// The sets that views above replaced tokens with, the nearest first: what the environment holds for TokensKey.
+struct TokenLayer {
+    std::shared_ptr<const TokenSetData> data;
+    std::shared_ptr<const TokenLayer> next;
+};
+using TokenLayers = std::shared_ptr<const TokenLayer>;
+
+// The environment key of the replacements; there are none by default.
+struct TokensKey {
+    using Value = TokenLayers;
+    static constexpr std::string_view name = "elg.tokens";
+    static TokenLayers default_value(const EnvironmentValues&) { return nullptr; }
+};
+
+// `set` laid over `above`.
+// @throws UsageError If a token of `set` that is not a default token has another kind than the one of that name in
+//   `above`.
+[[nodiscard]] TokenLayers layer_tokens(const TokenLayers& above, const TokenSet& set);
 
 // The default token set (built on first use).
 [[nodiscard]] const TokenSetData& default_tokens();
 
-// The entry of `name` in `data`, not in its parent; null when it has none.
+// The entry of `name` in `data`; null when it has none.
 [[nodiscard]] const TokenEntry* find_token(const TokenSetData& data, std::string_view name) noexcept;
 
 // Whether `name` is made of lowercase letters, digits, `_` and `.`, in parts that aren't empty.

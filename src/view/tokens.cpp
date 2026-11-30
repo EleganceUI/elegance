@@ -5,9 +5,11 @@
 #include "view/tokens.h"
 
 #include <elg/error.h>
+#include <elg/reactive.h>
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 #include <format>
 #include <utility>
 
@@ -110,6 +112,8 @@ const TokenSetData& default_tokens() {
 
 // What a TokenSet adds with: the checks that every token goes through, and the insertion.
 struct TokenSetAccess {
+    static std::shared_ptr<const TokenSetData> data(const TokenSet& set) { return set.data_; }
+
     static void add(TokenSet& set, std::string_view caller, std::string_view name, TokenKind kind, TokenValue light,
                     TokenValue dark) {
         if (!valid_token_name(name)) {
@@ -190,9 +194,115 @@ struct TokenSetAccess {
     }
 };
 
+TokenLayers layer_tokens(const TokenLayers& above, const TokenSet& set) {
+    const std::shared_ptr<const TokenSetData> data = TokenSetAccess::data(set);
+    for (const TokenEntry& entry : data->entries) {
+        if (find_token(default_tokens(), entry.name)) {
+            continue; // kept to its kind when it was added
+        }
+        for (const TokenLayer* layer = above.get(); layer; layer = layer->next.get()) {
+            if (const TokenEntry* earlier = find_token(*layer->data, entry.name)) {
+                if (earlier->kind != entry.kind) {
+                    fail("TokenSet", std::format("'{}' is a token of kind {} in the views above, not {}", entry.name,
+                                                 kind_name(earlier->kind), kind_name(entry.kind)));
+                }
+                break; // the nearest set that has it is the one that counts
+            }
+        }
+    }
+    return std::make_shared<const TokenLayer>(TokenLayer{data, above});
+}
+
+namespace {
+
+// A fill's value: its layers drawn one over the other from the bottom, with the source-over rule on straight alpha.
+Color flatten(const std::vector<FillLayer>& layers) {
+    float r = 0;
+    float g = 0;
+    float b = 0;
+    float a = 0;
+    for (const FillLayer& layer : layers) {
+        const float source = layer.color.a * layer.opacity;
+        const float alpha = source + a * (1 - source);
+        if (alpha <= 0) {
+            r = g = b = a = 0;
+            continue;
+        }
+        r = (layer.color.r * source + r * a * (1 - source)) / alpha;
+        g = (layer.color.g * source + g * a * (1 - source)) / alpha;
+        b = (layer.color.b * source + b * a * (1 - source)) / alpha;
+        a = alpha;
+    }
+    return {r, g, b, a};
+}
+
+// The token of that name that counts under `layers`: from the nearest set that has it, else the default one.
+const TokenEntry& token_in(const TokenLayers& layers, std::string_view name) {
+    for (const TokenLayer* layer = layers.get(); layer; layer = layer->next.get()) {
+        if (const TokenEntry* entry = find_token(*layer->data, name)) {
+            return *entry;
+        }
+    }
+    if (const TokenEntry* entry = find_token(default_tokens(), name)) {
+        return *entry;
+    }
+    throw UsageError(std::format("DesignTokens: there is no design token named '{}' here", name));
+}
+
+// The value of a token in the color scheme of `environment`, of the kinds in `kinds`.
+TokenValue value_of(const EnvironmentValues& environment, std::string_view name,
+                    std::initializer_list<TokenKind> kinds) {
+    check_ui_thread();
+    const ColorScheme scheme = environment.get<ColorSchemeKey>();
+    const TokenLayers layers = environment.get<TokensKey>(); // keeps the sets alive while the entry is read
+    const TokenEntry& entry = token_in(layers, name);
+    if (std::ranges::find(kinds, entry.kind) == kinds.end()) {
+        throw UsageError(std::format("DesignTokens: '{}' is a token of kind {}, which this function doesn't read", name,
+                                     kind_name(entry.kind)));
+    }
+    return scheme == ColorScheme::dark ? entry.dark : entry.light;
+}
+
+} // namespace
+
 } // namespace elg::detail
 
 namespace elg {
+
+DesignTokens::DesignTokens() {
+    detail::check_ui_thread();
+    const EnvironmentValues* current = detail::current_environment();
+    if (!current) {
+        detail::throw_no_environment();
+    }
+    environment_ = *current;
+}
+
+DesignTokens::DesignTokens(EnvironmentValues environment) : environment_(std::move(environment)) {
+    detail::check_ui_thread();
+}
+
+Color DesignTokens::color(std::string_view name) const {
+    const detail::TokenValue value =
+        detail::value_of(environment_, name, {detail::TokenKind::colour, detail::TokenKind::fill});
+    if (const auto* layers = std::get_if<std::vector<FillLayer>>(&value)) {
+        return detail::flatten(*layers);
+    }
+    return std::get<Color>(value);
+}
+
+float DesignTokens::number(std::string_view name) const {
+    return std::get<float>(detail::value_of(
+        environment_, name, {detail::TokenKind::opacity, detail::TokenKind::length, detail::TokenKind::font_size}));
+}
+
+int DesignTokens::font_weight(std::string_view name) const {
+    return std::get<int>(detail::value_of(environment_, name, {detail::TokenKind::font_weight}));
+}
+
+TokenShadow DesignTokens::shadow(std::string_view name) const {
+    return std::get<TokenShadow>(detail::value_of(environment_, name, {detail::TokenKind::shadow}));
+}
 
 TokenSet::TokenSet() : data_(std::make_shared<detail::TokenSetData>()) {}
 
