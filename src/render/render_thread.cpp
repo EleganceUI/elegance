@@ -201,13 +201,23 @@ void RenderThread::draw(const gpu::Instance& instance, const std::shared_ptr<gpu
     for (const auto& entry : kept.windows) {
         add_window(entry.second);
     }
-    const auto render = [&](const WindowFrame& frame) {
+    // The outcomes of the frames the UI thread built that this pass renders; handed over with mark_done.
+    std::vector<FrameResult> results;
+    // Renders the frame in its window. Returns false when the window is gone. `report` is false for a frame that is
+    // drawn again for the sources it shows: the UI thread built that one before, and has its result.
+    const auto render = [&](const WindowFrame& frame, bool report = true) {
         const auto it = windows.find(frame.window_id);
         if (it == windows.end()) {
             return false;
         }
-        it->second->render(frame, resources);
+        std::optional<FrameOutcome> outcome = it->second->render(frame, resources);
         frames_drawn_.fetch_add(1);
+        if (outcome != FrameOutcome::no_damage && !kept.sources.visible(frame.window_id)) {
+            outcome = FrameOutcome::hidden; // drawn or not, nobody sees it
+        }
+        if (report && outcome && frame.sequence != 0) {
+            results.push_back({frame.window_id, frame.sequence, *outcome});
+        }
         return true;
     };
 
@@ -223,7 +233,8 @@ void RenderThread::draw(const gpu::Instance& instance, const std::shared_ptr<gpu
             render(entry.second);
         }
         if (kept.unfinished) {
-            mailbox_.mark_done(*kept.unfinished);
+            mailbox_.mark_done(*kept.unfinished, results);
+            results.clear();
             kept.unfinished.reset();
         }
     }
@@ -283,11 +294,12 @@ void RenderThread::draw(const gpu::Instance& instance, const std::shared_ptr<gpu
             kept.sources.drew(last);
         }
         for (const std::uint32_t id : kept.sources.stale()) {
-            if (render(*kept.sources.frame(id))) {
+            if (render(*kept.sources.frame(id), false)) {
                 kept.sources.redrew(id);
             }
         }
-        mailbox_.mark_done(batch.sequence);
+        mailbox_.mark_done(batch.sequence, results);
+        results.clear();
         kept.unfinished.reset();
         ELG_PLOT("Decoded image bytes", textures.bytes());
         ELG_PLOT("Video texture bytes", videos.bytes());

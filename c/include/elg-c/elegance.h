@@ -27,7 +27,7 @@ extern "C" {
 
 /// The ABI version this header declares: what elg_abi_version() returns for a library that
 /// matches it. A binding refuses to run with a library whose version differs.
-#define ELG_ABI_VERSION 5u
+#define ELG_ABI_VERSION 6u
 
 /// The kinds of error elg_take_error() returns.
 #define ELG_NO_ERROR 0
@@ -1735,6 +1735,21 @@ int32_t elg_window_title_bar(const ElgWindowHandle* window);
 /// @param window The window's handle (borrowed).
 /// @return The frame; empty where the system doesn't draw over the content, and on failure.
 ElgRect elg_window_system_controls_frame(const ElgWindowHandle* window);
+
+/// Wraps `WindowHandle::on_presented()`: asks to be told whether a frame of the window was presented. The
+/// closure is called once, on the UI thread, at a turn between events after the outcome is known, and never
+/// inside this call; the doc of `WindowHandle::on_presented()` says which frame it is about. Callbacks of a
+/// window that closes are called at the next turn, with the result of their frame if it is known and 0 if not,
+/// and those of a window that is still open when elg_app_run() returns are dropped, not called. No platform layer reports presentation yet, Mikros's
+/// included: on every platform the result is 1 once the frame was submitted for presentation, which doesn't mean
+/// that it is on the screen. A null handle, one whose window has closed, one made outside a window, and any
+/// handle while no app runs: the closure is dropped and not called, and it is no error. UI thread only.
+///
+/// @param window The window's handle (borrowed).
+/// @param on_presented The callback. Args: `int32_t*`: 1 if the frame was presented, 0 if not. Elegance keeps it
+///   until it is called, so it needs a `drop`: a closure with a null `call`, or with a null `drop`, is a usage
+///   error, and is dropped (a borrowed one has nothing to drop).
+void elg_window_on_presented(const ElgWindowHandle* window, ElgClosure on_presented);
 
 /// Wraps `WindowControls()`: minimize, maximize/restore, and close buttons for a custom title bar.
 /// They act on the window they're in, and dim while it isn't active.

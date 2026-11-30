@@ -1997,6 +1997,7 @@ elg::WindowHandle::close() => elg_window_close
 elg::WindowHandle::is_active() => elg_window_is_active
 elg::WindowHandle::is_maximized() => elg_window_is_maximized
 elg::WindowHandle::minimize() => elg_window_minimize
+elg::WindowHandle::on_presented(std::function<void (bool)>) => elg_window_on_presented
 elg::WindowHandle::system_controls_frame() => elg_window_system_controls_frame
 elg::WindowHandle::title_bar() => elg_window_title_bar
 elg::WindowHandle::toggle_maximized() => elg_window_toggle_maximized

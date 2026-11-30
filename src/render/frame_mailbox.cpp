@@ -26,6 +26,7 @@ std::uint64_t FrameMailbox::post(WindowFrame frame) {
     if (closed_) {
         return done_;
     }
+    frame.sequence = posted_ + 1;
     auto pending = std::ranges::find(frames_, frame.window_id, &WindowFrame::window_id);
     if (pending != frames_.end()) {
         frame.show_again = frame.show_again || pending->show_again; // the one it replaces asked for it
@@ -86,10 +87,31 @@ bool FrameMailbox::take_for(RenderBatch& batch, std::chrono::milliseconds timeou
     return true;
 }
 
-void FrameMailbox::mark_done(std::uint64_t sequence) {
+std::uint64_t FrameMailbox::take_results(std::vector<FrameResult>& out, bool waiting) {
     const std::lock_guard lock(mutex_);
-    done_ = std::max(done_, sequence);
-    work_done_.notify_all();
+    out.insert(out.end(), results_.begin(), results_.end());
+    results_.clear();
+    waiting_ = waiting;
+    return done_;
+}
+
+void FrameMailbox::set_results_waker(std::function<void()> waker) {
+    const std::lock_guard lock(mutex_);
+    results_waker_ = std::move(waker);
+}
+
+void FrameMailbox::mark_done(std::uint64_t sequence, std::span<const FrameResult> results) {
+    bool wake_results = false;
+    {
+        const std::lock_guard lock(mutex_);
+        done_ = std::max(done_, sequence);
+        results_.insert(results_.end(), results.begin(), results.end());
+        wake_results = waiting_ && !results.empty() && results_waker_;
+        work_done_.notify_all();
+    }
+    if (wake_results) {
+        results_waker_(); // set before this thread started, and not changed since
+    }
 }
 
 void FrameMailbox::close() {

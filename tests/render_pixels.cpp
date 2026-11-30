@@ -24,6 +24,7 @@
 
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <span>
 #include <utility>
 
@@ -95,6 +96,7 @@ struct PixelRenderer::Objects {
     RenderResources resources{quads, textures, videos, blur, paths, layout, atlas.group()};
     OffscreenPresenter* presenter = nullptr; // the target's
     std::unique_ptr<WindowTarget> target;
+    std::optional<FrameOutcome> outcome; // of the last frame drawn
 };
 
 PixelRenderer::PixelRenderer() : objects_(std::make_unique<Objects>()) {
@@ -134,6 +136,10 @@ int PixelRenderer::kept_shown() const {
     return objects_->target->kept_shown();
 }
 
+std::optional<FrameOutcome> PixelRenderer::last_outcome() const {
+    return objects_->outcome;
+}
+
 Pixels PixelRenderer::draw(const DisplayList& list, int width, int height, float scale, bool show_again) {
     WindowFrame frame;
     frame.window_id = 1;
@@ -143,7 +149,7 @@ Pixels PixelRenderer::draw(const DisplayList& list, int width, int height, float
     frame.show_again = show_again;
     frame.list = list;
     frame.list.scale = scale;
-    objects_->target->render(frame, objects_->resources);
+    objects_->outcome = objects_->target->render(frame, objects_->resources);
 
     const gpu::Device& device = objects_->device;
     const auto w = static_cast<std::uint32_t>(width);

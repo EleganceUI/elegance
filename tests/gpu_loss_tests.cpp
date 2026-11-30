@@ -24,6 +24,7 @@
 #include <chrono>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace {
 
@@ -122,4 +123,55 @@ TEST_CASE("a lost device is made again and every window is drawn again on the ne
     CHECK(renderer.frames_drawn() == 3);
     CHECK(renderer.error() == nullptr);
     CHECK(stopped == 0);
+}
+
+TEST_CASE("the render thread tells the outcome of each frame, with the sequence the frame carried", "[.gpu]") {
+    using namespace std::chrono_literals;
+    const std::unique_ptr<platform::Platform> platform = platform::create_platform();
+    elg::WindowDesc desc;
+    desc.title = "frame outcomes";
+    desc.width = 64;
+    desc.height = 64;
+    const std::unique_ptr<platform::Window> window = platform::create_window(desc);
+    const platform::PixelSize size = window->pixel_size();
+
+    FrameMailbox mailbox;
+    const RenderThread renderer(mailbox, [] {});
+    mailbox.post(AddWindowCommand{.window_id = 1, .surface = gpu_surface(window->surface_source())});
+    const auto frame_of_width = [&](int width) {
+        return WindowFrame{.window_id = 1, .pixel_width = width, .pixel_height = size.height, .scale = 1};
+    };
+    // Posts the frame and waits for it; gives the results taken since the last call.
+    std::uint64_t sequence = 0;
+    const auto render = [&](WindowFrame frame) {
+        sequence = mailbox.post(std::move(frame));
+        REQUIRE(mailbox.wait_until_done(sequence, 10s));
+        std::vector<FrameResult> results;
+        CHECK(mailbox.take_results(results, false) >= sequence);
+        return results;
+    };
+
+    auto results = render(frame_of_width(size.width));
+    REQUIRE(results.size() == 1);
+    CHECK(results[0].window_id == 1);
+    CHECK(results[0].sequence == sequence);
+    CHECK(results[0].outcome == FrameOutcome::presented);
+
+    results = render(frame_of_width(size.width)); // the same: nothing changed
+    REQUIRE(results.size() == 1);
+    CHECK(results[0].sequence == sequence);
+    CHECK(results[0].outcome == FrameOutcome::no_damage);
+
+    // Hidden, a window that changed is drawn, and nobody sees it.
+    mailbox.post(WindowVisibilityCommand{.window_id = 1, .visible = false});
+    results = render(frame_of_width(size.width + 1));
+    REQUIRE(results.size() == 1);
+    CHECK(results[0].sequence == sequence);
+    CHECK(results[0].outcome == FrameOutcome::hidden);
+
+    mailbox.post(WindowVisibilityCommand{.window_id = 1, .visible = true});
+    results = render(frame_of_width(size.width));
+    REQUIRE(results.size() == 1);
+    CHECK(results[0].outcome == FrameOutcome::presented);
+    CHECK(renderer.error() == nullptr);
 }

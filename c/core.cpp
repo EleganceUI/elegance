@@ -1139,6 +1139,32 @@ ELG_EXPORT ElgRect elg_window_system_controls_frame(const WindowHandle* window) 
     return c_rect(window->system_controls_frame());
     ELG_CATCH(ElgRect{})
 }
+/// Wraps `WindowHandle::on_presented()`: asks to be told whether a frame of the window was presented. The
+/// closure is called once, on the UI thread, at a turn between events after the outcome is known, and never
+/// inside this call; the doc of `WindowHandle::on_presented()` says which frame it is about. Callbacks of a
+/// window that closes are called at the next turn, with the result of their frame if it is known and 0 if not,
+/// and those of a window that is still open when elg_app_run() returns are dropped, not called. No platform layer reports presentation yet, Mikros's
+/// included: on every platform the result is 1 once the frame was submitted for presentation, which doesn't mean
+/// that it is on the screen. A null handle, one whose window has closed, one made outside a window, and any
+/// handle while no app runs: the closure is dropped and not called, and it is no error. UI thread only.
+///
+/// @param window The window's handle (borrowed).
+/// @param on_presented The callback. Args: `int32_t*`: 1 if the frame was presented, 0 if not. Elegance keeps it
+///   until it is called, so it needs a `drop`: a closure with a null `call`, or with a null `drop`, is a usage
+///   error, and is dropped (a borrowed one has nothing to drop).
+ELG_EXPORT void elg_window_on_presented(const WindowHandle* window, ElgClosure on_presented) {
+    const Consumed consumed(on_presented);
+    ELG_TRY
+    if (on_presented.call && !on_presented.drop) {
+        throw UsageError("elg_window_on_presented(): the closure needs a drop, since Elegance keeps it until it calls it");
+    }
+    const SharedFn callback = required(on_presented, "on_presented");
+    if (!window) {
+        return; // dropped with `callback`
+    }
+    window->on_presented([call = consumer<std::int32_t>(callback)](bool presented) { call(presented ? 1 : 0); });
+    ELG_CATCH_VOID
+}
 
 /// Wraps `WindowControls()`: minimize, maximize/restore, and close buttons for a custom title bar.
 /// They act on the window they're in, and dim while it isn't active.
@@ -1296,7 +1322,7 @@ ELG_EXPORT const char* elg_version() {
 
 // The C API's ABI version. It goes up by one whenever an exported function's signature, a struct
 // passed across the API, or the value of a documented constant changes.
-constexpr std::uint32_t kAbiVersion = 5;
+constexpr std::uint32_t kAbiVersion = 6;
 
 /// The C API's ABI version: a binding checks it when it loads the library, and refuses to run
 /// with a version it wasn't built for. It changes whenever an exported function's signature, a

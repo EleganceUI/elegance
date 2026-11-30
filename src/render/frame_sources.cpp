@@ -96,6 +96,11 @@ void FrameSources::set_visible(std::uint32_t window_id, bool visible) {
     refresh();
 }
 
+bool FrameSources::visible(std::uint32_t window_id) const {
+    const auto it = windows_.find(window_id);
+    return it == windows_.end() || it->second.visible;
+}
+
 std::vector<std::uint32_t> FrameSources::stale() const {
     std::vector<std::uint32_t> result;
     for (const auto& [id, window] : windows_) {
