@@ -1877,6 +1877,14 @@ Separate render thread from day one (decided).
 - [x] Themes (`elg/theme.h`): `Theme` with light and dark `ColorTokens`. `ThemeColor` tokens
   work anywhere a color does and resolve where they're used. Windows follow the system light/dark
   setting reactively; `.color_scheme()` and `.theme()` override it.
+- [x] Design tokens (`elg/tokens.h`, ELGSPEC-0047): named colours, fills (layers, read as one color),
+  opacities, lengths, font sizes, font weights and shadows. The default set is built into the
+  library from `src/view/design-tokens.json`, a copy of the token file of the specification that
+  `tools/design-tokens.py` checks and turns into `src/view/default_tokens.inc`. `DesignTokens`
+  reads one by name for the color scheme of an environment (a tracked read); `TokenSet` and
+  `.tokens(set)` replace tokens or add the app's own (names that start with `app`) for the views
+  below, the nearest set counting. In the C API a token set is an `ElgTokenSet` handle and the reads are
+  `elg_env_get_token_*`. The built-in controls don't read tokens yet.
 - [x] Reactive arguments can also be closures taking `const EnvironmentValues&`, to mix state
   with theme colors: `[=](const EnvironmentValues& env) { ... env.color(ThemeColor::outline) }`.
 - [x] `ButtonStyle` protocol (`elg/styles.h`): the button owns hover/press/enabled state; the
