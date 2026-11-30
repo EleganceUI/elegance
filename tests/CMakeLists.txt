@@ -42,6 +42,7 @@ add_executable(elegance_tests
         frame_plan_tests.cpp
         frame_result_tests.cpp
         token_set_tests.cpp
+        design_tokens_tests.cpp
         window_presentation_tests.cpp
         presented_tests.cpp
         modifier_shorthand_tests.cpp
