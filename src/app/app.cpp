@@ -29,6 +29,7 @@
 #include "view/accessibility.h"
 #include "view/drop.h"
 #include "app/element_path.h"
+#include "app/window_presentation.h"
 #if defined(ELG_HAVE_INSPECTOR)
 #include "app/inspector.h"
 #endif // ELG_HAVE_INSPECTOR
@@ -203,6 +204,7 @@ struct WindowState {
     State<bool> maximized{false};
     State<bool> active{true};
     State<Rect> system_controls{Rect{}};
+    WindowPresentation presented; // what the app asked of WindowHandle::on_presented
 };
 
 // Makes the handles of windows, whose constructor is private.
@@ -244,6 +246,7 @@ struct LiveWindow {
     LiveWindow& operator=(LiveWindow&&) = delete;
     ~LiveWindow() {
         state->window = nullptr; // handles kept by the app now do nothing
+        state->presented.end();  // the callbacks that were not called with it are dropped
         scope.reset();
     }
 
@@ -470,6 +473,16 @@ TitleBar WindowHandle::title_bar() const {
 
 Rect WindowHandle::system_controls_frame() const {
     return state_ ? state_->system_controls() : Rect{};
+}
+
+void WindowHandle::on_presented(std::function<void(bool)> callback) const {
+    if (!callback) {
+        throw UsageError("WindowHandle::on_presented(): the callback is empty");
+    }
+    if (!state_ || !state_->window) {
+        return; // no window: a default handle, one whose window closed, or no App runs; the callback goes uncalled
+    }
+    state_->presented.ask(std::move(callback));
 }
 
 App::~App() = default;
@@ -800,6 +813,51 @@ int App::run() {
     }
 
     FrameMailbox mailbox;
+    // The render thread's outcomes for the frames, and the app's callbacks for them. The mailbox wakes the UI thread
+    // when it has some for callbacks that wait. A closed window's callbacks wait here for their turn, to be called with
+    // false.
+    mailbox.set_results_waker([&platform] { platform.wake(); });
+    std::vector<FrameResult> frame_results;
+    std::vector<WindowPresentation::Callback> closed_presented;
+    // Sends what the render thread reported to the windows it is about, and tells it whether callbacks wait.
+    const auto collect_results = [&] {
+        const bool waiting = std::ranges::any_of(windows, [](const auto& live) { return live->state->presented.waiting(); });
+        mailbox.take_results(frame_results, waiting);
+        for (const FrameResult& result : frame_results) {
+            if (const auto it = find_window(result.window_id); it != windows.end()) {
+                (*it)->state->presented.resulted(result.sequence, result.outcome);
+            }
+        }
+        frame_results.clear();
+    };
+    // Whether a callback can be called now, or a turn of its own would settle one.
+    const auto presented_pending = [&] {
+        return !closed_presented.empty() || std::ranges::any_of(windows, [](const auto& live) {
+                   return live->state->presented.ready() || live->state->presented.deferred();
+               });
+    };
+    // The callbacks of a closed window wait to be called with false.
+    const auto close_presented = [&](LiveWindow& live) {
+        std::vector<WindowPresentation::Callback> gone;
+        live.state->presented.close(gone);
+        std::ranges::move(gone, std::back_inserter(closed_presented));
+    };
+    // A turn: the callbacks that have an outcome are called, those of closed windows with false. `closed_only`: only
+    // the latter (the run ends).
+    const auto run_presented = [&](bool closed_only) {
+        std::vector<WindowPresentation::Call> calls;
+        for (WindowPresentation::Callback& callback : std::exchange(closed_presented, {})) {
+            calls.push_back({std::move(callback), false});
+        }
+        if (!closed_only) {
+            for (const auto& live : windows) {
+                live->state->presented.take_ready(calls);
+            }
+        }
+        const bool any = !calls.empty();
+        call_presented(calls);
+        return any;
+    };
     // The render thread lets go of the video sources it drew: once it's stopped, they go before
     // the windows and the platform.
     const ScopeExit release_rendered([] { run_ui_releases(); });
@@ -990,6 +1048,7 @@ int App::run() {
                 mailbox.post(AtlasUploadCommand{std::move(uploads), layout});
             }
             live.last_frame = mailbox.post(std::move(frame));
+            live.state->presented.posted(live.last_frame);
         }
         return live.last_frame;
     };
@@ -1069,6 +1128,7 @@ int App::run() {
             }
         }
         if (auto it = find_window(id); it != windows.end()) {
+            close_presented(**it);
             // The render thread must release the window's surface before the window goes.
             if (!mailbox.wait_until_done(mailbox.post(RemoveWindowCommand{id}), kRenderWorkTimeout)) {
                 log_warning("the renderer didn't release window {} in time", id);
@@ -1438,6 +1498,7 @@ int App::run() {
                 const auto regular = std::ranges::count_if(windows, [](const auto& live) { return !live->is_popup; });
                 if (regular == 1) {
                     self.quit_requested = true;
+                    close_presented(**it); // it has closed: its callbacks are called with false before the run returns
                 } else {
                     destroy_window(event.window_id);
                 }
@@ -1702,13 +1763,32 @@ int App::run() {
         forget_removed();
     };
 
+    // Before the run returns, for whatever reason, the callbacks of the windows that closed are called with false, in
+    // one more turn: below when the loop ends, and here when an exception ends it.
+    bool presented_finished = false;
+    const ScopeExit finish_presented([&] {
+        if (!presented_finished) {
+            try {
+                run_presented(true);
+            } catch (...) { // NOLINT(bugprone-empty-catch): the exception that ends the run is the one that matters
+            }
+        }
+    });
     set_frame_time(seconds_now());
     while (!self.quit_requested) {
+        // What the render thread reported is known before the turn; callbacks asked while callbacks were called join it.
+        collect_results();
+        // Whether a callback can be called, or one asked from a callback waits for a turn of its own: the loop does not
+        // sleep then. Taken before begin_turn() makes the latter ordinary.
+        const bool presented_due = presented_pending();
+        for (const auto& live : windows) {
+            live->state->presented.begin_turn();
+        }
         // Idle: block until something happens. Animating: keep drawing, picking up events as
         // they come.
         const bool animating = std::ranges::any_of(windows, [](const auto& live) { return live->animating; });
         std::optional<platform::Event> waited;
-        if (!animating && !pending.any() && !has_lifecycle_actions() && !has_scheduled_effects()) {
+        if (!animating && !pending.any() && !has_lifecycle_actions() && !has_scheduled_effects() && !presented_due) {
             // Wake for the next timer or pending hover change (hover delays), else sleep until an
             // event.
             std::optional<double> deadline = next_timer_due();
@@ -1763,6 +1843,9 @@ int App::run() {
         run_ui_releases(); // what other threads let go of
         run_ui_tasks();    // e.g. a hot reload
         flush_effects();
+        if (run_presented(false)) {
+            flush_effects(); // what the callbacks wrote
+        }
         // What escaped app code goes to the error handler, between events (App::on_error). It
         // may end the run, and so does running out of memory in app code.
         const AppErrorHandler handler = [&self](const std::exception_ptr& error, AppCode code) {
@@ -1865,6 +1948,10 @@ int App::run() {
             end_update();
         }
 #endif // ELG_HAVE_INSPECTOR
+        // The turn is over: what was asked in it is about the frame that is scheduled, or the last one drawn.
+        for (const auto& live : windows) {
+            live->state->presented.settle(live->dirty || live->animating);
+        }
         for (const auto& live : windows) {
             if (live->animating) {
                 mailbox.wait_until_done(live->last_frame, kAnimationFrameTimeout);
@@ -1872,6 +1959,18 @@ int App::run() {
         }
         if (std::exchange(frame_built, false)) {
             ELG_FRAME();
+        }
+    }
+    // The callbacks of the windows that closed, called with false in one more turn; those of windows that are still open
+    // are dropped as the windows go.
+    presented_finished = true;
+    if (run_presented(true)) {
+        flush_effects();
+        const AppErrorHandler handler = [&self](const std::exception_ptr& error, AppCode code) {
+            return self.error_handler ? self.error_handler(AppError{error, code}) : ErrorAction::resume;
+        };
+        if (const std::exception_ptr end = handle_app_errors(handler); end && !exit_error) {
+            exit_error = end;
         }
     }
     if (exit_error) {

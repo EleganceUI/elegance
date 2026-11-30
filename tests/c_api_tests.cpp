@@ -48,6 +48,7 @@ using elg::Text;
 using elg::Timer;
 using elg::Transition;
 using elg::View;
+using elg::WindowHandle;
 namespace detail = elg::detail;
 
 // elg_rust_module_entry()'s preview, as views.cpp declares it (ElgPreviewDesc).
@@ -73,6 +74,7 @@ App* elg_app_new();
 void elg_app_free(App* app);
 void elg_app_on_error(App* app, ElgClosure handler);
 void elg_app_inspector(App* app, int enabled);
+void elg_window_on_presented(const WindowHandle* window, ElgClosure on_presented);
 View* elg_view_component(ElgClosure body);
 void elg_view_free(View* view);
 View* elg_vstack(int32_t alignment, ElgOptLen spacing, View** children, size_t count);
@@ -727,6 +729,92 @@ TEST_CASE("the inspector setting is a usage error in the C API while the app run
     });
     app.run();
     CHECK(error == 2); // the usage error kind, and the call returned
+}
+
+namespace {
+
+// What the closure of a presented callback was called with.
+struct Presented {
+    int calls = 0;
+    int drops = 0;
+    int32_t with = -1;
+};
+
+bool presented_call(void* data, void* args, void*) {
+    auto* const seen = static_cast<Presented*>(data);
+    ++seen->calls;
+    seen->with = *static_cast<int32_t*>(args);
+    return true;
+}
+
+void presented_drop(void* data) {
+    ++static_cast<Presented*>(data)->drops;
+}
+
+ElgClosure presented_closure(Presented& seen) {
+    return {&seen, presented_call, presented_drop};
+}
+
+} // namespace
+
+TEST_CASE("a presented callback with no call or no drop is a usage error, and is dropped when it can be", "[c-api]") {
+    (void)take_error();
+    const WindowHandle handle;
+    Presented none_seen;
+    elg_window_on_presented(&handle, {&none_seen, nullptr, presented_drop});
+    CHECK(take_error() == 2);
+    CHECK(none_seen.drops == 1);
+
+    // Borrowed (no drop): Elegance can't keep it until it calls it. Before anything else is looked at, also for a null
+    // window.
+    Presented borrowed;
+    elg_window_on_presented(&handle, {&borrowed, presented_call, nullptr});
+    CHECK(take_error() == 2);
+    elg_window_on_presented(nullptr, {&borrowed, presented_call, nullptr});
+    CHECK(take_error() == 2);
+    CHECK(borrowed.calls == 0);
+}
+
+TEST_CASE("a presented callback of a handle that has no window is dropped, uncalled, with no error", "[c-api]") {
+    (void)take_error();
+    const WindowHandle handle; // outside any window
+    Presented seen;
+    elg_window_on_presented(&handle, presented_closure(seen));
+    CHECK(take_error() == 0);
+    CHECK(seen.drops == 1);
+    CHECK(seen.calls == 0);
+
+    Presented for_null;
+    elg_window_on_presented(nullptr, presented_closure(for_null));
+    CHECK(take_error() == 0);
+    CHECK(for_null.drops == 1);
+    CHECK(for_null.calls == 0);
+}
+
+TEST_CASE("a presented callback in a running window is called with 1 or 0, once, and dropped once", "[.gpu][c-api][presented]") {
+    (void)take_error();
+    Presented seen;
+    std::optional<elg::Timer> finish;
+    double waited = 0;
+    App app;
+    app.window({.title = "presented", .width = 120, .height = 80}, [&] {
+        const auto window = elg::Environment<elg::WindowKey>();
+        return Text("x").on_appear([&, window] {
+            const WindowHandle handle = window();
+            elg_window_on_presented(&handle, presented_closure(seen));
+            CHECK(take_error() == 0);
+            finish = elg::every(0.02, [&] {
+                waited += 0.02;
+                if (seen.calls > 0 || waited > 30) {
+                    app.quit();
+                }
+            });
+        });
+    });
+    app.run();
+    CHECK(seen.calls == 1);
+    CHECK((seen.with == 0 || seen.with == 1));
+    CHECK(seen.drops == 1);
 }
 
 TEST_CASE("the error handler's closure is dropped once: when replaced, or with the app", "[c-api]") {

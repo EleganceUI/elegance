@@ -100,6 +100,7 @@ const ElgAnyFunction elg_c_api_functions[] = {
     (ElgAnyFunction)&elg_window_is_active,
     (ElgAnyFunction)&elg_window_title_bar,
     (ElgAnyFunction)&elg_window_system_controls_frame,
+    (ElgAnyFunction)&elg_window_on_presented,
     (ElgAnyFunction)&elg_window_controls,
     (ElgAnyFunction)&elg_app_new,
     (ElgAnyFunction)&elg_app_free,

@@ -1663,6 +1663,14 @@ Separate render thread from day one (decided).
 - Every post returns a sequence number. The UI thread can wait on it (with a timeout) when a
   frame must be on screen first: the first frame before showing a window, and each frame
   during live resize.
+- Every frame carries the sequence its post returned, and the render thread reports what became of
+  the newest frame of each window it renders (`FrameOutcome`: presented, no damage, hidden) with
+  `mark_done`; that report stands for the older frames of the window that the mailbox replaced.
+  A frame that couldn't be drawn (its surface or the device was lost, or the surface was out of
+  date) reports nothing, and the next frame that is drawn answers for it. The UI thread keeps the
+  callbacks of `WindowHandle::on_presented` per window (`app/window_presentation.h`), binds them
+  to the frame that is posted or scheduled by the end of the turn they were asked in, and calls
+  them between events (ELGSPEC-0045).
 - Every wait has a timeout:
   - The UI thread waits at most 100 ms for a frame during live resize, 1 s for a new window's
     first frame, 50 ms for the previous frame while animating, and 5 s for other work of the
