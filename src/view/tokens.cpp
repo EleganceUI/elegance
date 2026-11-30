@@ -274,8 +274,9 @@ TokensModifier::TokensModifier(Prop<TokenSet> set) : set_(std::move(set)) {}
 
 void TokensModifier::apply(EnvironmentValues& values) const {
     // Checked now, against the sets above, so that a token that changes kind fails when the views are built; a set that
-    // follows state is checked again each time it is read.
-    (void)detail::layer_tokens(values.get<detail::TokensKey>(), set_.get(values));
+    // follows state is checked again each time it is read. This read doesn't track: apply runs while views are built,
+    // and what builds them would otherwise be built again when the state changes.
+    untrack([&] { return detail::layer_tokens(values.get<detail::TokensKey>(), set_.get(values)); });
     values.set<detail::TokensKey>(Prop<detail::TokenLayers>([set = set_](const EnvironmentValues& above) {
         return detail::layer_tokens(above.get<detail::TokensKey>(), set.get(above));
     }));

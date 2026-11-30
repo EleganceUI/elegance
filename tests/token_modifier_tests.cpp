@@ -140,3 +140,22 @@ TEST_CASE("a set that follows state replaces tokens as the state changes", "[tok
     detail::flush_effects();
     CHECK(spacing_when_read == 8);
 }
+
+TEST_CASE("building views below tokens from state doesn't subscribe what builds them to the state", "[tokens][modifier]") {
+    detail::Scope scope;
+    const detail::Scope::Use use(scope);
+    const State<TokenSet> set(TokenSet{});
+    int builds = 0;
+    // The views are built inside an effect, as a component's body is: reading the set while they are built must not
+    // make that effect run again when the set changes.
+    effect([&] {
+        ++builds;
+        const auto root = detail::lower(VStack(EmptyView()).tokens(set), {});
+    });
+    CHECK(builds == 1);
+    TokenSet replaced;
+    replaced.length("spacing.8", 30);
+    set = replaced;
+    detail::flush_effects();
+    CHECK(builds == 1);
+}
