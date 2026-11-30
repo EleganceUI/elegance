@@ -86,8 +86,9 @@ TEST_CASE("every default token reads as the token file has it, in both color sch
     for (const detail::TokenEntry& entry : defaults.entries) {
         INFO(entry.name);
         CHECK(names.contains(entry.name));
-        CHECK(std::string(detail::kind_name(entry.kind)) ==
-              std::ranges::find_if(tokens, [&](const Json& t) { return t.at("name").text() == entry.name; })->at("kind").text());
+        const auto in_file = std::ranges::find_if(tokens, [&](const Json& t) { return t.at("name").text() == entry.name; });
+        REQUIRE(in_file != tokens.end());
+        CHECK(std::string(detail::kind_name(entry.kind)) == in_file->at("kind").text());
     }
 }
 

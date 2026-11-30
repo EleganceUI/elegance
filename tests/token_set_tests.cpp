@@ -16,6 +16,7 @@
 #include <cmath>
 #include <limits>
 #include <string>
+#include <utility>
 
 using namespace elg;
 
@@ -132,6 +133,15 @@ TEST_CASE("a value that can't be read back is a usage error", "[tokens]") {
     CHECK_NOTHROW(set.font_weight("app.w", 450));
     CHECK_NOTHROW(set.fill("app.f", {{Color::black, 1}}));
     CHECK_NOTHROW(set.shadow("app.h", TokenShadow{}));
+}
+
+TEST_CASE("a set that was moved from is an empty set that can still be added to", "[tokens]") {
+    TokenSet first;
+    first.length("app.a", 1);
+    const TokenSet second = std::move(first);
+    (void)second;
+    CHECK_NOTHROW(first.length("app.a", 2)); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move): that is the case
+    CHECK_THROWS_AS(first.length("app.a", 3), UsageError);
 }
 
 TEST_CASE("copies of a set don't see what is added to the other", "[tokens]") {

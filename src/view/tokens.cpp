@@ -113,7 +113,10 @@ const TokenSetData& default_tokens() {
 
 // What a TokenSet adds with: the checks that every token goes through, and the insertion.
 struct TokenSetAccess {
-    static std::shared_ptr<const TokenSetData> data(const TokenSet& set) { return set.data_; }
+    // A set that was moved from has no data: it is an empty set.
+    static std::shared_ptr<const TokenSetData> data(const TokenSet& set) {
+        return set.data_ ? set.data_ : std::make_shared<const TokenSetData>();
+    }
 
     static void add(TokenSet& set, std::string_view caller, std::string_view name, TokenKind kind, TokenValue light,
                     TokenValue dark) {

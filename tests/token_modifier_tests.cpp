@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
 
 using namespace elg;
 
@@ -114,6 +115,16 @@ TEST_CASE("a token that an app added can't change its kind below the set that ad
     CHECK_THROWS_AS(build(VStack(VStack(View(Probe{&seen})).tokens(inner)).tokens(outer)), UsageError);
     CHECK_NOTHROW(build(VStack(VStack(View(Probe{&seen})).tokens(other)).tokens(outer)));
     CHECK_NOTHROW(build(VStack(View(Probe{&seen})).tokens(inner))); // nothing above has it
+}
+
+TEST_CASE("a set that was moved from replaces nothing", "[tokens][modifier]") {
+    TokenSet set;
+    set.length("spacing.8", 100);
+    const TokenSet taken = std::move(set);
+    (void)taken;
+    Seen seen;
+    CHECK_NOTHROW(build(VStack(View(Probe{&seen})).tokens(set))); // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move): that is the case
+    CHECK(seen.spacing == 8);
 }
 
 TEST_CASE("a set that follows state replaces tokens as the state changes", "[tokens][modifier]") {

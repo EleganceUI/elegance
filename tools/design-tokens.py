@@ -66,6 +66,8 @@ def check_value(kind, value, what):
     if kind == "fill":
         if not isinstance(value, list) or not value:
             raise Invalid(f"{what}: a fill needs layers")
+        if not all(isinstance(layer, dict) for layer in value):
+            raise Invalid(f"{what}: a layer is an object with base and opacity")
         return [(check_colour(layer.get("base"), what), check_opacity(layer.get("opacity"), what)) for layer in value]
     if kind == "opacity":
         return check_opacity(value, what)
@@ -104,6 +106,8 @@ def parse(document):
                 "color": check_colour(token["color"], what), "opacity": check_opacity(token["opacity"], what),
             }
             tokens.append((name, kind, value, value))
+        elif "value" in token and ("light" in token or "dark" in token):
+            raise Invalid(f"{what}: value, or light and dark, not both")
         elif "value" in token:
             value = check_value(kind, token["value"], what)
             tokens.append((name, kind, value, value))
