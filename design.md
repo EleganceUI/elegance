@@ -1669,8 +1669,8 @@ Separate render thread from day one (decided).
   A frame that couldn't be drawn (its surface or the device was lost, or the surface was out of
   date) reports nothing, and the next frame that is drawn answers for it. The UI thread keeps the
   callbacks of `WindowHandle::on_presented` per window (`app/window_presentation.h`), binds them
-  to the frame that is posted or scheduled by the end of the turn they were asked in, and calls
-  them between events (ELGSPEC-0045).
+  to the latest frame that is scheduled by the end of the turn they were asked in (a frame with no
+  damage answers none), and calls them between events (ELGSPEC-0045).
 - Every wait has a timeout:
   - The UI thread waits at most 100 ms for a frame during live resize, 1 s for a new window's
     first frame, 50 ms for the previous frame while animating, and 5 s for other work of the

@@ -814,11 +814,10 @@ int App::run() {
 
     FrameMailbox mailbox;
     // The render thread's outcomes for the frames, and the app's callbacks for them. The mailbox wakes the UI thread
-    // when it has some for callbacks that wait. A closed window's callbacks wait here for their turn, to be called with
-    // false.
+    // when it has some for callbacks that wait. A closed window's callbacks wait here for their turn.
     mailbox.set_results_waker([&platform] { platform.wake(); });
     std::vector<FrameResult> frame_results;
-    std::vector<WindowPresentation::Callback> closed_presented;
+    std::vector<WindowPresentation::Call> closed_presented;
     // Sends what the render thread reported to the windows it is about, and tells it whether callbacks wait.
     const auto collect_results = [&] {
         const bool waiting = std::ranges::any_of(windows, [](const auto& live) { return live->state->presented.waiting(); });
@@ -836,19 +835,15 @@ int App::run() {
                    return live->state->presented.ready() || live->state->presented.deferred();
                });
     };
-    // The callbacks of a closed window wait to be called with false.
+    // The callbacks of a closed window wait to be called, with the outcome of their frame if it is known, and false if not.
     const auto close_presented = [&](LiveWindow& live) {
-        std::vector<WindowPresentation::Callback> gone;
-        live.state->presented.close(gone);
-        std::ranges::move(gone, std::back_inserter(closed_presented));
+        live.state->presented.close(closed_presented);
     };
-    // A turn: the callbacks that have an outcome are called, those of closed windows with false. `closed_only`: only
-    // the latter (the run ends).
+    // A turn: the callbacks that have an outcome are called, and those of closed windows with the outcome of their frame
+    // if it is known, or false. `closed_only`: only the latter (the run ends).
     const auto run_presented = [&](bool closed_only) {
         std::vector<WindowPresentation::Call> calls;
-        for (WindowPresentation::Callback& callback : std::exchange(closed_presented, {})) {
-            calls.push_back({std::move(callback), false});
-        }
+        calls = std::exchange(closed_presented, {});
         if (!closed_only) {
             for (const auto& live : windows) {
                 live->state->presented.take_ready(calls);
@@ -1498,7 +1493,7 @@ int App::run() {
                 const auto regular = std::ranges::count_if(windows, [](const auto& live) { return !live->is_popup; });
                 if (regular == 1) {
                     self.quit_requested = true;
-                    close_presented(**it); // it has closed: its callbacks are called with false before the run returns
+                    close_presented(**it); // it has closed: its callbacks are called before the run returns
                 } else {
                     destroy_window(event.window_id);
                 }
@@ -1763,8 +1758,8 @@ int App::run() {
         forget_removed();
     };
 
-    // Before the run returns, for whatever reason, the callbacks of the windows that closed are called with false, in
-    // one more turn: below when the loop ends, and here when an exception ends it.
+    // Before the run returns, for whatever reason, the callbacks of the windows that closed are called, in one more
+    // turn: below when the loop ends, and here when an exception ends it.
     bool presented_finished = false;
     const ScopeExit finish_presented([&] {
         if (!presented_finished) {
@@ -1961,8 +1956,8 @@ int App::run() {
             ELG_FRAME();
         }
     }
-    // The callbacks of the windows that closed, called with false in one more turn; those of windows that are still open
-    // are dropped as the windows go.
+    // The callbacks of the windows that closed, called in one more turn; those of windows that are still open are
+    // dropped as the windows go.
     presented_finished = true;
     if (run_presented(true)) {
         flush_effects();

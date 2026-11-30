@@ -1142,8 +1142,8 @@ ELG_EXPORT ElgRect elg_window_system_controls_frame(const WindowHandle* window) 
 /// Wraps `WindowHandle::on_presented()`: asks to be told whether a frame of the window was presented. The
 /// closure is called once, on the UI thread, at a turn between events after the outcome is known, and never
 /// inside this call; the doc of `WindowHandle::on_presented()` says which frame it is about. Callbacks of a
-/// window that closes are called with 0 at the next turn, and those of a window that is still open when
-/// elg_app_run() returns are dropped, not called. No platform layer reports presentation yet, Mikros's
+/// window that closes are called at the next turn, with the result of their frame if it is known and 0 if not,
+/// and those of a window that is still open when elg_app_run() returns are dropped, not called. No platform layer reports presentation yet, Mikros's
 /// included: on every platform the result is 1 once the frame was submitted for presentation, which doesn't mean
 /// that it is on the screen. A null handle, one whose window has closed, one made outside a window, and any
 /// handle while no app runs: the closure is dropped and not called, and it is no error. UI thread only.

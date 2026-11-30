@@ -42,9 +42,10 @@ void WindowPresentation::begin_turn() {
 void WindowPresentation::posted(std::uint64_t sequence) {
     posted_ = std::max(posted_, sequence);
     for (Entry& entry : entries_) {
-        if (entry.state == State::unbound) {
-            entry.state = State::bound;
+        if (entry.state == State::awaiting || (entry.state == State::bound && entry.fresh)) {
+            entry.state = State::bound; // the latest frame of the turn after the one that asked, which left it scheduled
             entry.frame = sequence;
+            entry.fresh = true;
         }
     }
 }
@@ -54,26 +55,33 @@ void WindowPresentation::resulted(std::uint64_t sequence, FrameOutcome outcome) 
         return; // what a replay on a new device reports again
     }
     resulted_ = sequence;
-    const bool presented = was_presented(outcome);
-    if (outcome != FrameOutcome::no_damage) {
-        last_ = presented; // a frame with no damage is not the last frame drawn
+    // A frame with no damage answers no callback, and is not the last frame drawn: the callbacks about it get what the
+    // last frame that had damage got, or wait for the first one.
+    const bool drawn = outcome != FrameOutcome::no_damage;
+    if (drawn) {
+        last_ = was_presented(outcome);
     }
     for (Entry& entry : entries_) {
-        if (entry.state == State::bound && entry.frame <= sequence) {
-            entry.state = presented ? State::called_yes : State::called_no;
+        if (entry.state != State::bound || entry.frame > sequence) {
+            continue;
+        }
+        if (drawn || last_) {
+            entry.state = *last_ ? State::called_yes : State::called_no;
+        } else {
+            entry.state = State::unbound;
         }
     }
 }
 
 void WindowPresentation::settle(bool scheduled) {
-    if (scheduled) {
-        return; // the frame that draws it is posted next, and binds them
-    }
     for (Entry& entry : entries_) {
+        entry.fresh = false; // the turn is over: a frame posted from now on is for the callbacks asked after it
         if (entry.state != State::unbound) {
             continue;
         }
-        if (posted_ > resulted_) {
+        if (scheduled) {
+            entry.state = State::awaiting; // damage or an animation that a frame has yet to draw: the next one posted
+        } else if (posted_ > resulted_) {
             entry.state = State::bound; // the latest frame that is posted, and has no outcome yet
             entry.frame = posted_;
         } else if (last_) {
@@ -93,9 +101,12 @@ void WindowPresentation::take_ready(std::vector<Call>& out) {
     });
 }
 
-void WindowPresentation::close(std::vector<Callback>& out) {
+void WindowPresentation::close(std::vector<Call>& out) {
     for (Entry& entry : entries_) {
-        out.push_back(std::move(entry.callback));
+        // The outcome of its frame if that is known, false if not. One with no frame yet is about the last frame that
+        // had damage, if there was one.
+        const bool unplaced = entry.state == State::deferred || entry.state == State::unbound;
+        out.push_back({std::move(entry.callback), entry.state == State::called_yes || (unplaced && last_.value_or(false))});
     }
     entries_.clear();
     closed_ = true;

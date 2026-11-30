@@ -17,8 +17,10 @@ namespace elg::detail {
 // The callbacks that an app asked a window for (WindowHandle::on_presented), and the frames they wait for. UI thread
 // only; knows nothing of the GPU or the platform, so its rules can be tried with plain numbers.
 //
-// A callback starts unbound. It is bound to a frame, by its sequence number, when that frame is posted or is the one
-// already posted, and gets the frame's outcome once the render thread reported it.
+// A callback starts unbound. The turn that asked it ends in settle(), which binds it to the latest frame posted that
+// has no outcome yet, or gives it the outcome of the last frame drawn, or leaves it waiting for a frame that is about to
+// be posted (awaiting). A frame is named by its sequence number; the callback gets the outcome that the render thread
+// reports for it.
 class WindowPresentation {
 public:
     using Callback = std::function<void(bool)>;
@@ -32,19 +34,22 @@ public:
     void ask(Callback callback);
     // A new turn starts: what was asked while callbacks were called now counts as asked in it.
     void begin_turn();
-    // A frame with this sequence was posted: the callbacks that no frame was found for are about it.
+    // A frame with this sequence was posted: the callbacks that a turn left waiting for the frame that is scheduled are
+    // about it.
     void posted(std::uint64_t sequence);
     // The render thread reported the outcome of the frame with this sequence, and of the frames before it that have no
-    // outcome of their own. A frame with no damage is not remembered as the last one that was drawn.
+    // outcome of their own. A frame with no damage answers no callback: they get the outcome of the last frame that was
+    // drawn, or wait for the first.
     void resulted(std::uint64_t sequence, FrameOutcome outcome);
-    // The end of a turn. `scheduled`: the window has damage or an animation that a frame will draw. Binds what is
-    // asked to a frame already posted, or gives it the outcome of the last frame drawn; otherwise it waits for the
-    // next frame that is posted.
+    // The end of a turn. `scheduled`: the window has damage or an animation that a frame will draw, which the callbacks
+    // asked in the turn wait for. Otherwise they are bound to the latest frame that has no outcome yet, or get the
+    // outcome of the last frame drawn, or wait until a frame is.
     void settle(bool scheduled);
     // Moves the callbacks that have an outcome to `out`, in the order they were asked.
     void take_ready(std::vector<Call>& out);
-    // The window closed: moves every callback, called or not, to `out`.
-    void close(std::vector<Callback>& out);
+    // The window closed: moves every callback that was not called to `out`, with the outcome of its frame if that is
+    // known, and false if not.
+    void close(std::vector<Call>& out);
     // The run ends: drops every callback uncalled.
     void end() noexcept;
 
@@ -59,11 +64,12 @@ public:
     [[nodiscard]] static bool calling_callbacks() noexcept;
 
 private:
-    enum class State : std::uint8_t { deferred, unbound, bound, called_yes, called_no };
+    enum class State : std::uint8_t { deferred, unbound, awaiting, bound, called_yes, called_no };
     struct Entry {
         Callback callback;
         State state = State::unbound;
         std::uint64_t frame = 0; // when bound
+        bool fresh = false;      // bound in the turn that is not settled yet: a later frame of it takes its place
     };
 
     std::vector<Entry> entries_;

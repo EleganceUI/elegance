@@ -78,20 +78,19 @@ public:
     /// Asks to be told whether a frame of this window was presented. `callback` is called once, on the UI thread, at
     /// the next turn between events once the outcome is known, and never inside this call.
     ///
-    /// The frame is the one that is scheduled at the end of the turn in which you ask: a frame already posted for
-    /// drawing that has no outcome yet, one built after the ask in that turn, or the one that damage or a running
-    /// animation that nothing has drawn yet will make; the latest of them if there are several. With none scheduled
-    /// it is the last frame that had damage or was shown again, and while the window has had none, the first frame
-    /// with damage that it draws. A frame that is replaced before it is drawn, because a later one took its place, or
-    /// its surface or the device was lost, or the surface was out of date, counts as presented when the frame that
-    /// replaces it is.
+    /// Which frame it is about is settled when the turn in which you ask ends. It is the latest frame that is waiting
+    /// to be drawn then: one already posted that has no outcome yet, one built after the ask in that turn, or the next
+    /// one if the window has changes or a running animation that no frame has drawn. A frame that changes nothing on
+    /// the screen and isn't shown again is passed over, and its callbacks get what the last frame that did change
+    /// something got; a window with no such frame yet waits for its first. A frame that is replaced before it is drawn
+    /// (a later one took its place, the surface or the device was lost, or the surface was out of date) shares the
+    /// result of the frame that replaces it.
     ///
-    /// The result is false for a frame with no damage and nothing to show again, for a window that is hidden or
-    /// minimized, and when the window closes, or the run of the app ends, before the frame was presented. The callbacks
-    /// of a window that closes are called with false at the next turn between events, and those of a window that
-    /// closed are called with false in one more turn before App::run returns (the last window's too); those of windows
-    /// that are still open then are dropped uncalled. Callbacks for one frame are called in the order they were asked
-    /// for, and each is called when one throws.
+    /// The result is false for a window that is hidden or minimized. A window that closes has its callbacks that were
+    /// not called, at the next turn between events, with the result of their frame if it is known and false if not.
+    /// A window that closed has them called that way in one more turn before App::run returns, the last window's too;
+    /// the callbacks of windows that are still open then are dropped uncalled. Callbacks for one frame are called in
+    /// the order they were asked for, and each one is called even when another throws.
     ///
     /// No platform layer reports presentation yet, Mikros's included: on every platform the result is true once
     /// Elegance has submitted the frame for presentation. That doesn't mean that the frame is on the screen.

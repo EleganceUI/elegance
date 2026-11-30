@@ -109,7 +109,9 @@ TEST_CASE("callbacks asked in a window's content are called once each, in order,
     const std::thread::id ui = std::this_thread::get_id();
     app.run();
     CHECK(notes.called == std::vector<int>{1, 2, 3});
-    CHECK(notes.with.back()); // the callback that was asked with nothing scheduled
+    // Submitted is presented, on every platform. The first two were asked in a turn that rebuilt a frame in which nothing
+    // changed, which answers no callback: the frame before it does.
+    CHECK(notes.with == std::vector<bool>{true, true, true});
     CHECK(notes.asked_inside == 0);
     CHECK(notes.thread == ui);
     CHECK(notes.dropped == 3);
