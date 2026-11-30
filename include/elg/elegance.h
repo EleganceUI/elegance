@@ -43,6 +43,7 @@
 #include <elg/gpu_image.h>
 #include <elg/theme.h>
 #include <elg/timer.h>
+#include <elg/tokens.h>
 #include <elg/view.h>
 #include <elg/views.h>
 #include <elg/window.h>
