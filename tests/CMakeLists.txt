@@ -232,6 +232,9 @@ endif ()
 find_package(Python3 COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
     add_test(NAME layer_check COMMAND Python3::Interpreter "${Elegance_SOURCE_DIR}/tools/layer-check.py")
+    # The default token set built into the library is the one of its source file (and the copy is the specification's
+    # file, when that is checked out).
+    add_test(NAME design_tokens_check COMMAND Python3::Interpreter "${Elegance_SOURCE_DIR}/tools/design-tokens.py" --check)
 else ()
     message(STATUS "Elegance: Python 3 not found: the layer check (tools/layer-check.py) isn't a test")
 endif ()
