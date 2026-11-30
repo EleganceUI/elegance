@@ -2204,6 +2204,47 @@ bool elg_token_set_add_font_weight(ElgTokenSet* set, ElgStr name, int32_t light,
 /// @return true when the token was added; false on failure.
 bool elg_token_set_add_shadow(ElgTokenSet* set, ElgStr name, const ElgTokenShadow* light, const ElgTokenShadow* dark);
 
+/// Wraps `DesignTokens::color()`: reads a color or a fill token in an environment, in the color scheme of the
+/// environment. A fill is read as the one color that its layers make. A name that no token set has, and a token of another kind, are usage errors (see
+/// elg_take_error()); so is a call off the UI thread. A failed read leaves `value` as it was.
+///
+/// @param environment The environment (borrowed), e.g. the one of elg_env_current().
+/// @param name The token's name, read during the call.
+/// @param value Receives the color; written only when this returns true.
+/// @return true when `value` was written; false on failure.
+bool elg_env_get_token_color(const ElgEnvironmentValues* environment, ElgStr name, ElgColor* value);
+
+/// Wraps `DesignTokens::number()`: reads an opacity, a length or a font size token, in the color scheme of the
+/// environment; the rules of elg_env_get_token_color() apply.
+///
+/// @param environment The environment (borrowed).
+/// @param name The token's name, read during the call.
+/// @param value Receives the number: an opacity from 0 to 1, or points; written only when this returns true.
+/// @return true when `value` was written; false on failure.
+bool elg_env_get_token_number(const ElgEnvironmentValues* environment, ElgStr name, float* value);
+
+/// Wraps `DesignTokens::font_weight()`: reads a font weight token, in the color scheme of the environment; the rules
+/// of elg_env_get_token_color() apply.
+///
+/// @param environment The environment (borrowed).
+/// @param name The token's name, read during the call.
+/// @param value Receives the weight, an integer from 100 to 900; written only when this returns true.
+/// @return true when `value` was written; false on failure.
+bool elg_env_get_token_font_weight(const ElgEnvironmentValues* environment, ElgStr name, int32_t* value);
+
+/// Wraps `DesignTokens::shadow()`: reads a shadow token, in the color scheme of the environment; the rules of
+/// elg_env_get_token_color() apply. No pointer is written unless all of them are.
+///
+/// @param environment The environment (borrowed).
+/// @param name The token's name, read during the call.
+/// @param x Receives the offset in x, in points.
+/// @param y Receives the offset in y, in points.
+/// @param blur Receives the blur radius, in points.
+/// @param color Receives the shadow's color.
+/// @param opacity Receives the shadow's opacity, from 0 to 1.
+/// @return true when the values were written; false on failure.
+bool elg_env_get_token_shadow(const ElgEnvironmentValues* environment, ElgStr name, float* x, float* y, float* blur, ElgColor* color, float* opacity);
+
 // --- ABI layout (shim.h's structs and this file's) ---
 
 /// Describes the layout of shim.h's structs and this file's, for a binding's layout test: one line

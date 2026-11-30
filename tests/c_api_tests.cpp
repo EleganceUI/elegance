@@ -88,6 +88,12 @@ bool elg_token_set_add_length(TokenSet* set, ElgStr name, float light, const flo
 bool elg_token_set_add_font_size(TokenSet* set, ElgStr name, float light, const float* dark);
 bool elg_token_set_add_font_weight(TokenSet* set, ElgStr name, int32_t light, const int32_t* dark);
 bool elg_token_set_add_shadow(TokenSet* set, ElgStr name, const ElgTokenShadow* light, const ElgTokenShadow* dark);
+bool elg_env_get_token_color(const EnvironmentValues* environment, ElgStr name, ElgColor* value);
+bool elg_env_get_token_number(const EnvironmentValues* environment, ElgStr name, float* value);
+bool elg_env_get_token_font_weight(const EnvironmentValues* environment, ElgStr name, int32_t* value);
+bool elg_env_get_token_shadow(const EnvironmentValues* environment, ElgStr name, float* x, float* y, float* blur,
+                              ElgColor* color, float* opacity);
+void elg_env_set_color_scheme(EnvironmentValues* environment, ElgProp value);
 View* elg_view_component(ElgClosure body);
 void elg_view_free(View* view);
 View* elg_vstack(int32_t alignment, ElgOptLen spacing, View** children, size_t count);
@@ -907,6 +913,121 @@ TEST_CASE("a token that can't be added is a usage error, and the set stays as it
     CHECK_FALSE(elg_token_set_add_length(set, name_of("app.a"), 1, nullptr)); // twice, with another kind
     CHECK(take_error() == 2);
     elg_token_set_free(set);
+}
+
+namespace {
+
+// An environment in the light color scheme, or the dark one.
+EnvironmentValues* token_environment(bool dark) {
+    EnvironmentValues* const environment = elg_env_new();
+    REQUIRE(environment);
+    const int32_t scheme = dark ? 1 : 0;
+    elg_env_set_color_scheme(environment, {.kind = 0, .theme = 0, .value = &scheme, .fn = {}});
+    return environment;
+}
+
+bool near(float a, float b) {
+    return std::fabs(a - b) < 1e-6f;
+}
+
+} // namespace
+
+TEST_CASE("tokens are read by name from an environment, in its color scheme", "[c-api][tokens]") {
+    (void)take_error();
+    EnvironmentValues* const light = token_environment(false);
+    EnvironmentValues* const dark = token_environment(true);
+    ElgColor color{};
+    CHECK(elg_env_get_token_color(light, name_of("color.accent"), &color));
+    CHECK(near(color.r, 0.f));
+    CHECK(near(color.g, 0x66 / 255.f));
+    CHECK(near(color.b, 1.f));
+    CHECK(near(color.a, 1.f));
+    CHECK(elg_env_get_token_color(dark, name_of("color.accent"), &color));
+    CHECK(near(color.r, 0x22 / 255.f));
+    CHECK(near(color.g, 0x79 / 255.f));
+    CHECK(near(color.b, 0xFB / 255.f));
+    // A fill reads as its one color.
+    CHECK(elg_env_get_token_color(light, name_of("color.text_secondary"), &color));
+    CHECK(near(color.a, 0.6f));
+    CHECK(near(color.r, 0.f));
+    float number = 0;
+    CHECK(elg_env_get_token_number(light, name_of("spacing.12"), &number));
+    CHECK(number == 12);
+    CHECK(elg_env_get_token_number(dark, name_of("opacity.inactive_window_buttons"), &number));
+    CHECK(near(number, 0.5f));
+    CHECK(elg_env_get_token_number(light, name_of("font.size.display"), &number));
+    CHECK(number == 26);
+    int32_t weight = 0;
+    CHECK(elg_env_get_token_font_weight(dark, name_of("font.weight.black"), &weight));
+    CHECK(weight == 900);
+    float x = 0;
+    float y = 0;
+    float blur = 0;
+    float opacity = 0;
+    CHECK(elg_env_get_token_shadow(light, name_of("shadow.card"), &x, &y, &blur, &color, &opacity));
+    CHECK(x == 3);
+    CHECK(y == 3);
+    CHECK(blur == 10);
+    CHECK(near(opacity, 0.08f));
+    CHECK(near(color.a, 1.f));
+    CHECK(take_error() == 0);
+    elg_env_free(light);
+    elg_env_free(dark);
+}
+
+TEST_CASE("a token that can't be read is a usage error, and the pointers stay as they were", "[c-api][tokens]") {
+    (void)take_error();
+    EnvironmentValues* const environment = token_environment(false);
+    ElgColor color{0.1f, 0.2f, 0.3f, 0.4f};
+    float number = 7;
+    int32_t weight = 5;
+    float x = 1;
+    float y = 2;
+    float blur = 3;
+    float opacity = 4;
+
+    CHECK_FALSE(elg_env_get_token_color(environment, name_of("color.nothing"), &color));
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_env_get_token_color(environment, name_of("spacing.8"), &color)); // another kind
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_env_get_token_number(environment, name_of("color.accent"), &number));
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_env_get_token_font_weight(environment, name_of("font.size.body"), &weight));
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_env_get_token_shadow(environment, name_of("color.accent"), &x, &y, &blur, &color, &opacity));
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_env_get_token_number(environment, name_of(""), &number));
+    CHECK(take_error() == 2);
+    CHECK(color.r == 0.1f);
+    CHECK(color.a == 0.4f);
+    CHECK(number == 7);
+    CHECK(weight == 5);
+    CHECK(x == 1);
+    CHECK(y == 2);
+    CHECK(blur == 3);
+    CHECK(opacity == 4);
+    elg_env_free(environment);
+}
+
+TEST_CASE("a token is not read off the UI thread of a running App", "[c-api][tokens][threads]") {
+    (void)take_error();
+    EnvironmentValues* const environment = token_environment(false);
+    detail::set_ui_thread(std::this_thread::get_id()); // as App::run does
+    float number = 7;
+    bool read = true;
+    int32_t kind = 0;
+    std::thread other([&] {
+        read = elg_env_get_token_number(environment, name_of("spacing.8"), &number);
+        kind = take_error();
+    });
+    other.join();
+    CHECK_FALSE(read);
+    CHECK(kind == 2);
+    CHECK(number == 7);
+    CHECK(elg_env_get_token_number(environment, name_of("spacing.8"), &number)); // on the UI thread
+    CHECK(number == 8);
+    detail::set_ui_thread(std::nullopt);
+    elg_env_free(environment);
 }
 
 TEST_CASE("a token set clone changes on its own, and a null set is freed without an error", "[c-api][tokens]") {
