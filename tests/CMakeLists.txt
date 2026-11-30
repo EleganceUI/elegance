@@ -40,6 +40,7 @@ add_executable(elegance_tests
         floating_tests.cpp
         float_to_int_tests.cpp
         frame_plan_tests.cpp
+        frame_result_tests.cpp
         modifier_shorthand_tests.cpp
         picker_slider_style_tests.cpp
         menu_style_tests.cpp

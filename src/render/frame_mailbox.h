@@ -7,12 +7,15 @@
 
 #include "display/display_list.h"
 #include "gpu/surface_source.h"
+#include "render/frame_outcome.h"
 #include "text/atlas.h"
 
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
+#include <functional>
 #include <mutex>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -27,6 +30,8 @@ struct WindowFrame {
     // Presents the window's kept image again when this frame has no damage (ELGSPEC-0040.R25); one without
     // damage presents nothing otherwise.
     bool show_again = false;
+    // The sequence number that FrameMailbox::post gave this frame; set by it.
+    std::uint64_t sequence = 0;
     DisplayList list;
 };
 
@@ -75,6 +80,13 @@ public:
     // Waits until the render thread finished everything up to `sequence`.
     // Returns false on timeout.
     bool wait_until_done(std::uint64_t sequence, std::chrono::milliseconds timeout);
+    // Takes the results that mark_done() was given since the last call, appended to `out` in the order given, and
+    // returns how far the render thread is done, as read together with them. `waiting`: the caller waits for results,
+    // so a mark_done() that is given some calls the waker.
+    std::uint64_t take_results(std::vector<FrameResult>& out, bool waiting);
+    // Called, without any lock held, from the render thread when a mark_done() is given results while
+    // take_results() was told that the caller waits. Set it before the render thread starts.
+    void set_results_waker(std::function<void()> waker);
     void request_stop();
 
     // --- Any thread ---
@@ -88,7 +100,9 @@ public:
     // Like take(), but gives up after `timeout`: then `batch` is empty. Returns false once a stop
     // was requested.
     bool take_for(RenderBatch& batch, std::chrono::milliseconds timeout);
-    void mark_done(std::uint64_t sequence);
+    // Marks everything up to `sequence` done, with the outcome of the frames rendered for it. The results are queued
+    // in the same step, so they are there for whoever sees `sequence` done.
+    void mark_done(std::uint64_t sequence, std::span<const FrameResult> results = {});
     // The render thread is exiting: drops pending work and releases all waiters.
     void close();
 
@@ -103,6 +117,9 @@ private:
     bool stop_ = false;
     bool closed_ = false;
     bool woken_ = false; // since the last take
+    std::vector<FrameResult> results_;
+    bool waiting_ = false; // as take_results() was last told
+    std::function<void()> results_waker_;
 };
 
 } // namespace elg::detail
