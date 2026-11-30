@@ -432,6 +432,20 @@ struct ElgShadow {
     float spread;       ///< Grows (negative: shrinks) a single shape before blurring, in points.
 };
 
+/// An elg::FillLayer: a layer of a fill token.
+struct ElgFillLayer {
+    ElgColor color; ///< The layer's color, with an alpha of its own if it has one.
+    float opacity;  ///< From 0 to 1; multiplies the color's alpha.
+};
+
+/// An elg::TokenShadow: the value of a shadow token.
+struct ElgTokenShadow {
+    float x, y;         ///< The offset, in points.
+    float blur;         ///< The blur radius, in points.
+    ElgColor color;     ///< The shadow's color.
+    float opacity;      ///< From 0 to 1; multiplies the color's alpha.
+};
+
 /// An elg::StrokeStyle.
 struct ElgStrokeStyle {
     float width;       ///< Line width in points.

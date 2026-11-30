@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <memory>
 #include <optional>
@@ -46,6 +47,7 @@ using elg::ModuleEntry;
 using elg::Rectangle;
 using elg::Text;
 using elg::Timer;
+using elg::TokenSet;
 using elg::Transition;
 using elg::View;
 using elg::WindowHandle;
@@ -75,6 +77,17 @@ void elg_app_free(App* app);
 void elg_app_on_error(App* app, ElgClosure handler);
 void elg_app_inspector(App* app, int enabled);
 void elg_window_on_presented(const WindowHandle* window, ElgClosure on_presented);
+TokenSet* elg_token_set_new();
+TokenSet* elg_token_set_clone(const TokenSet* set);
+void elg_token_set_free(TokenSet* set);
+bool elg_token_set_add_color(TokenSet* set, ElgStr name, const ElgColor* light, const ElgColor* dark);
+bool elg_token_set_add_fill(TokenSet* set, ElgStr name, const ElgFillLayer* light, size_t light_count,
+                            const ElgFillLayer* dark, size_t dark_count);
+bool elg_token_set_add_opacity(TokenSet* set, ElgStr name, float light, const float* dark);
+bool elg_token_set_add_length(TokenSet* set, ElgStr name, float light, const float* dark);
+bool elg_token_set_add_font_size(TokenSet* set, ElgStr name, float light, const float* dark);
+bool elg_token_set_add_font_weight(TokenSet* set, ElgStr name, int32_t light, const int32_t* dark);
+bool elg_token_set_add_shadow(TokenSet* set, ElgStr name, const ElgTokenShadow* light, const ElgTokenShadow* dark);
 View* elg_view_component(ElgClosure body);
 void elg_view_free(View* view);
 View* elg_vstack(int32_t alignment, ElgOptLen spacing, View** children, size_t count);
@@ -815,6 +828,102 @@ TEST_CASE("a presented callback in a running window is called with 1 or 0, once,
     CHECK(seen.calls == 1);
     CHECK((seen.with == 0 || seen.with == 1));
     CHECK(seen.drops == 1);
+}
+
+namespace {
+
+ElgStr name_of(const char* text) {
+    return {text, std::strlen(text)};
+}
+
+} // namespace
+
+TEST_CASE("a token set made through the C API takes tokens of every kind", "[c-api][tokens]") {
+    (void)take_error();
+    TokenSet* const set = elg_token_set_new();
+    REQUIRE(set);
+    const ElgColor black{0, 0, 0, 1};
+    const ElgColor white{1, 1, 1, 1};
+    const ElgFillLayer layer{black, 0.5f};
+    const ElgFillLayer other{white, 1};
+    const float half = 0.5f;
+    const float eight = 8;
+    const int32_t bold = 700;
+    const ElgTokenShadow shadow{1, 2, 3, black, 0.25f};
+    CHECK(elg_token_set_add_color(set, name_of("app.a"), &black, nullptr));
+    CHECK(elg_token_set_add_color(set, name_of("app.b"), &black, &white));
+    CHECK(elg_token_set_add_fill(set, name_of("app.c"), &layer, 1, nullptr, 0));
+    CHECK(elg_token_set_add_fill(set, name_of("app.d"), &layer, 1, &other, 1));
+    CHECK(elg_token_set_add_opacity(set, name_of("app.e"), 0.25f, nullptr));
+    CHECK(elg_token_set_add_opacity(set, name_of("app.f"), 0.25f, &half));
+    CHECK(elg_token_set_add_length(set, name_of("app.g"), 4, &eight));
+    CHECK(elg_token_set_add_font_size(set, name_of("app.h"), 13, &eight));
+    CHECK(elg_token_set_add_font_weight(set, name_of("app.i"), 450, &bold));
+    CHECK(elg_token_set_add_shadow(set, name_of("app.j"), &shadow, nullptr));
+    CHECK(elg_token_set_add_shadow(set, name_of("app.k"), &shadow, &shadow));
+    // A token of the default set, with a value of its kind.
+    CHECK(elg_token_set_add_color(set, name_of("color.accent"), &black, nullptr));
+    CHECK(take_error() == 0);
+    elg_token_set_free(set);
+}
+
+TEST_CASE("a token that can't be added is a usage error, and the set stays as it was", "[c-api][tokens]") {
+    (void)take_error();
+    TokenSet* const set = elg_token_set_new();
+    REQUIRE(set);
+    const ElgColor black{0, 0, 0, 1};
+    const ElgColor beyond{2, 0, 0, 1};
+    const ElgFillLayer layer{black, 0.5f};
+    const float too_much = 1.5f;
+    const int32_t light = 99;
+
+    CHECK_FALSE(elg_token_set_add_color(set, name_of("mine"), &black, nullptr)); // neither default nor app
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_color(set, name_of("app..x"), &black, nullptr)); // malformed
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_length(set, name_of("color.accent"), 1, nullptr)); // another kind
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_color(set, name_of("app.a"), &beyond, nullptr)); // out of range
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_opacity(set, name_of("app.a"), 0.5f, &too_much)); // the dark value too
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_font_weight(set, name_of("app.a"), light, nullptr));
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_color(set, name_of("app.a"), nullptr, nullptr)); // a required pointer
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_fill(set, name_of("app.a"), &layer, 0, nullptr, 0)); // no layer
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_fill(set, name_of("app.a"), nullptr, 1, nullptr, 0));
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_fill(set, name_of("app.a"), &layer, 1, &layer, 0)); // dark has none
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_shadow(set, name_of("app.a"), nullptr, nullptr));
+    CHECK(take_error() == 2);
+
+    // None of them added the name: it is free for each kind, and then taken.
+    CHECK(elg_token_set_add_color(set, name_of("app.a"), &black, nullptr));
+    CHECK_FALSE(elg_token_set_add_color(set, name_of("app.a"), &black, nullptr)); // twice
+    CHECK(take_error() == 2);
+    CHECK_FALSE(elg_token_set_add_length(set, name_of("app.a"), 1, nullptr)); // twice, with another kind
+    CHECK(take_error() == 2);
+    elg_token_set_free(set);
+}
+
+TEST_CASE("a token set clone changes on its own, and a null set is freed without an error", "[c-api][tokens]") {
+    (void)take_error();
+    TokenSet* const set = elg_token_set_new();
+    REQUIRE(set);
+    CHECK(elg_token_set_add_length(set, name_of("app.a"), 1, nullptr));
+    TokenSet* const copy = elg_token_set_clone(set);
+    REQUIRE(copy);
+    CHECK(elg_token_set_add_length(copy, name_of("app.b"), 2, nullptr));
+    CHECK(elg_token_set_add_length(set, name_of("app.b"), 3, nullptr)); // not in the set, though in the copy
+    CHECK_FALSE(elg_token_set_add_length(copy, name_of("app.a"), 4, nullptr)); // in the copy, from the set
+    CHECK(take_error() == 2);
+    elg_token_set_free(set);
+    elg_token_set_free(copy);
+    elg_token_set_free(nullptr);
+    CHECK(take_error() == 0);
 }
 
 TEST_CASE("the error handler's closure is dropped once: when replaced, or with the app", "[c-api]") {

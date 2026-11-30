@@ -27,7 +27,7 @@ extern "C" {
 
 /// The ABI version this header declares: what elg_abi_version() returns for a library that
 /// matches it. A binding refuses to run with a library whose version differs.
-#define ELG_ABI_VERSION 6u
+#define ELG_ABI_VERSION 7u
 
 /// The kinds of error elg_take_error() returns.
 #define ELG_NO_ERROR 0
@@ -155,6 +155,8 @@ typedef struct ElgTimer ElgTimer;
 typedef struct ElgToggleConfiguration ElgToggleConfiguration;
 /// A handle to a std::shared_ptr<const ToggleStyle>.
 typedef struct ElgToggleStyle ElgToggleStyle;
+/// A handle to an elg::TokenSet.
+typedef struct ElgTokenSet ElgTokenSet;
 /// A handle to an elg::TooltipConfiguration.
 typedef struct ElgTooltipConfiguration ElgTooltipConfiguration;
 /// A handle to a std::shared_ptr<const TooltipStyle>.
@@ -704,6 +706,20 @@ typedef struct ElgShadow {
     float radius, x, y; ///< The blur radius and the offset, in points.
     float spread;       ///< Grows (negative: shrinks) a single shape before blurring, in points.
 } ElgShadow;
+
+/// An elg::FillLayer: a layer of a fill token.
+typedef struct ElgFillLayer {
+    ElgColor color; ///< The layer's color, with an alpha of its own if it has one.
+    float opacity;  ///< From 0 to 1; multiplies the color's alpha.
+} ElgFillLayer;
+
+/// An elg::TokenShadow: the value of a shadow token.
+typedef struct ElgTokenShadow {
+    float x, y;     ///< The offset, in points.
+    float blur;     ///< The blur radius, in points.
+    ElgColor color; ///< The shadow's color.
+    float opacity;  ///< From 0 to 1; multiplies the color's alpha.
+} ElgTokenShadow;
 
 /// An elg::StrokeStyle.
 typedef struct ElgStrokeStyle {
@@ -2101,6 +2117,92 @@ ElgTransition* elg_transition_clone(const ElgTransition* transition);
 ///
 /// @param transition The transition (consumed); may be null.
 void elg_transition_free(ElgTransition* transition);
+
+// --- Design tokens ---
+
+/// Makes an empty set of design tokens, to add tokens to and give to elg_env_set_tokens() or elg_mod_tokens().
+///
+/// @return The token set, owned by the caller. Null on failure.
+ElgTokenSet* elg_token_set_new(void);
+
+/// Copies a token set; the copy holds what the set holds and changes on its own.
+///
+/// @param set The set (borrowed).
+/// @return The copy, owned by the caller. Null on failure.
+ElgTokenSet* elg_token_set_clone(const ElgTokenSet* set);
+
+/// Frees a token set.
+///
+/// @param set The set (consumed); may be null.
+void elg_token_set_free(ElgTokenSet* set);
+
+/// Wraps `TokenSet::color()`: adds a color token. A name is made of lowercase letters, digits, `_` and `.`; a token
+/// of the default token set keeps its kind, and any other name starts with the part `app`. A failure leaves the set
+/// as it was, and is a usage error (see elg_take_error()).
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The color in the light color scheme (borrowed), with components from 0 to 1.
+/// @param dark The color in the dark color scheme (borrowed); null: `light` is the color in both.
+/// @return true when the token was added; false on failure.
+bool elg_token_set_add_color(ElgTokenSet* set, ElgStr name, const ElgColor* light, const ElgColor* dark);
+
+/// Wraps `TokenSet::fill()`: adds a fill token, whose layers go from the bottom to the top. The rules of
+/// elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The layers in the light color scheme, read during the call.
+/// @param light_count How many; at least 1.
+/// @param dark The layers in the dark color scheme; null: `light` are the layers in both.
+/// @param dark_count How many `dark` has; at least 1 when `dark` is not null.
+/// @return true when the token was added; false on failure.
+bool elg_token_set_add_fill(ElgTokenSet* set, ElgStr name, const ElgFillLayer* light, size_t light_count, const ElgFillLayer* dark, size_t dark_count);
+
+/// Wraps `TokenSet::opacity()`: adds an opacity token. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The opacity in the light color scheme, from 0 to 1.
+/// @param dark The opacity in the dark color scheme (borrowed); null: `light` is the opacity in both.
+/// @return true when the token was added; false on failure.
+bool elg_token_set_add_opacity(ElgTokenSet* set, ElgStr name, float light, const float* dark);
+
+/// Wraps `TokenSet::length()`: adds a length token, in points. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The length in the light color scheme; a finite number.
+/// @param dark The length in the dark color scheme (borrowed); null: `light` is the length in both.
+/// @return true when the token was added; false on failure.
+bool elg_token_set_add_length(ElgTokenSet* set, ElgStr name, float light, const float* dark);
+
+/// Wraps `TokenSet::font_size()`: adds a font size token, in points. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The font size in the light color scheme; a finite number.
+/// @param dark The font size in the dark color scheme (borrowed); null: `light` is the size in both.
+/// @return true when the token was added; false on failure.
+bool elg_token_set_add_font_size(ElgTokenSet* set, ElgStr name, float light, const float* dark);
+
+/// Wraps `TokenSet::font_weight()`: adds a font weight token. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The weight in the light color scheme, an integer from 100 to 900.
+/// @param dark The weight in the dark color scheme (borrowed); null: `light` is the weight in both.
+/// @return true when the token was added; false on failure.
+bool elg_token_set_add_font_weight(ElgTokenSet* set, ElgStr name, int32_t light, const int32_t* dark);
+
+/// Wraps `TokenSet::shadow()`: adds a shadow token. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The shadow in the light color scheme (borrowed).
+/// @param dark The shadow in the dark color scheme (borrowed); null: `light` is the shadow in both.
+/// @return true when the token was added; false on failure.
+bool elg_token_set_add_shadow(ElgTokenSet* set, ElgStr name, const ElgTokenShadow* light, const ElgTokenShadow* dark);
 
 // --- ABI layout (shim.h's structs and this file's) ---
 
