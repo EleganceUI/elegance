@@ -94,6 +94,9 @@ bool elg_env_get_token_font_weight(const EnvironmentValues* environment, ElgStr 
 bool elg_env_get_token_shadow(const EnvironmentValues* environment, ElgStr name, float* x, float* y, float* blur,
                               ElgColor* color, float* opacity);
 void elg_env_set_color_scheme(EnvironmentValues* environment, ElgProp value);
+void elg_env_set_tokens(EnvironmentValues* environment, TokenSet* take_tokens);
+View* elg_mod_tokens(const View* v, TokenSet* take_tokens);
+EnvironmentValues* elg_env_clone(const EnvironmentValues* environment);
 View* elg_view_component(ElgClosure body);
 void elg_view_free(View* view);
 View* elg_vstack(int32_t alignment, ElgOptLen spacing, View** children, size_t count);
@@ -1007,6 +1010,73 @@ TEST_CASE("a token that can't be read is a usage error, and the pointers stay as
     CHECK(blur == 3);
     CHECK(opacity == 4);
     elg_env_free(environment);
+}
+
+TEST_CASE("tokens replaced in an environment: the nearest set counts, the others keep their value", "[c-api][tokens]") {
+    (void)take_error();
+    EnvironmentValues* const environment = token_environment(false);
+    EnvironmentValues* const before = elg_env_clone(environment);
+
+    TokenSet* const outer = elg_token_set_new();
+    const float hundred = 100;
+    const ElgColor red{1, 0, 0, 1};
+    REQUIRE(elg_token_set_add_length(outer, name_of("spacing.8"), hundred, nullptr));
+    REQUIRE(elg_token_set_add_color(outer, name_of("app.color"), &red, nullptr));
+    elg_env_set_tokens(environment, outer); // consumed
+    TokenSet* const inner = elg_token_set_new();
+    const float two_hundred = 200;
+    REQUIRE(elg_token_set_add_length(inner, name_of("spacing.8"), two_hundred, nullptr));
+    EnvironmentValues* const below = elg_env_clone(environment);
+    elg_env_set_tokens(below, inner);
+    CHECK(take_error() == 0);
+
+    float number = 0;
+    ElgColor color{};
+    CHECK(elg_env_get_token_number(environment, name_of("spacing.8"), &number));
+    CHECK(number == 100);
+    CHECK(elg_env_get_token_number(below, name_of("spacing.8"), &number));
+    CHECK(number == 200);                                                    // the nearest set
+    CHECK(elg_env_get_token_color(below, name_of("app.color"), &color));       // only the outer set has it
+    CHECK(near(color.r, 1.f));
+    CHECK(elg_env_get_token_number(below, name_of("spacing.12"), &number));  // neither: the default
+    CHECK(number == 12);
+    CHECK(elg_env_get_token_number(before, name_of("spacing.8"), &number));  // what was copied earlier didn't change
+    CHECK(number == 8);
+    CHECK_FALSE(elg_env_get_token_color(before, name_of("app.color"), &color));
+    CHECK(take_error() == 2);
+    elg_env_free(before);
+    elg_env_free(below);
+    elg_env_free(environment);
+}
+
+TEST_CASE("a token that changes kind below the set that added it is a usage error, and sets nothing", "[c-api][tokens]") {
+    (void)take_error();
+    EnvironmentValues* const environment = token_environment(false);
+    TokenSet* const outer = elg_token_set_new();
+    REQUIRE(elg_token_set_add_length(outer, name_of("app.size"), 1, nullptr));
+    elg_env_set_tokens(environment, outer);
+    TokenSet* const inner = elg_token_set_new();
+    const ElgColor black{0, 0, 0, 1};
+    REQUIRE(elg_token_set_add_color(inner, name_of("app.size"), &black, nullptr));
+    elg_env_set_tokens(environment, inner); // consumed, also here
+    CHECK(take_error() == 2);
+    float number = 0;
+    CHECK(elg_env_get_token_number(environment, name_of("app.size"), &number)); // still the length
+    CHECK(number == 1);
+    elg_env_free(environment);
+}
+
+TEST_CASE("tokens replaced below a view: the modifier takes the set", "[c-api][tokens]") {
+    (void)take_error();
+    TokenSet* const set = elg_token_set_new();
+    REQUIRE(set);
+    REQUIRE(elg_token_set_add_length(set, name_of("spacing.8"), 100, nullptr));
+    View* const empty = elg_empty_view();
+    View* const view = elg_mod_tokens(empty, set);
+    REQUIRE(view);
+    CHECK(take_error() == 0);
+    elg_view_free(view);
+    elg_view_free(empty);
 }
 
 TEST_CASE("a token is not read off the UI thread of a running App", "[c-api][tokens][threads]") {

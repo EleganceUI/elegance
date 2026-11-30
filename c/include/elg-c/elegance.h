@@ -2204,6 +2204,15 @@ bool elg_token_set_add_font_weight(ElgTokenSet* set, ElgStr name, int32_t light,
 /// @return true when the token was added; false on failure.
 bool elg_token_set_add_shadow(ElgTokenSet* set, ElgStr name, const ElgTokenShadow* light, const ElgTokenShadow* dark);
 
+/// Wraps `TokensModifier`: replaces design tokens in an environment, as View::tokens() does for the views below
+/// one: each token of the set gets its value there, and every other token keeps its value in the environment. A token
+/// that an app added with another kind than the one it has in the environment is a usage error (see
+/// elg_take_error()), and then nothing is set.
+///
+/// @param environment The environment to change (borrowed).
+/// @param take_tokens The tokens (consumed, also on failure).
+void elg_env_set_tokens(ElgEnvironmentValues* environment, ElgTokenSet* take_tokens);
+
 /// Wraps `DesignTokens::color()`: reads a color or a fill token in an environment, in the color scheme of the
 /// environment. A fill is read as the one color that its layers make. A name that no token set has, and a token of another kind, are usage errors (see
 /// elg_take_error()); so is a call off the UI thread. A failed read leaves `value` as it was.
@@ -3848,6 +3857,15 @@ ElgView* elg_mod_color_scheme(const ElgView* v, ElgProp scheme);
 /// @param theme The theme (borrowed; copied).
 /// @return `v` with the theme set inside (a new view, owned by the caller), or null on failure.
 ElgView* elg_mod_theme(const ElgView* v, const ElgTheme* theme);
+
+/// Wraps `View::tokens()`: replaces design tokens inside. The nearest replacement of a token counts, and a token
+/// that the set does not have keeps its value. A token that an app added with another kind than it has outside is a
+/// usage error when the views below are built.
+///
+/// @param v The view (borrowed).
+/// @param take_tokens The tokens (consumed, also on failure).
+/// @return `v` with the tokens replaced inside (a new view, owned by the caller), or null on failure.
+ElgView* elg_mod_tokens(const ElgView* v, ElgTokenSet* take_tokens);
 
 /// Wraps `View::disabled()`: controls inside stop responding and look disabled.
 ///

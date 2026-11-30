@@ -1890,6 +1890,21 @@ ELG_EXPORT bool elg_token_set_add_shadow(TokenSet* set, ElgStr name, const ElgTo
     ELG_CATCH(false)
 }
 
+/// Wraps `TokensModifier`: replaces design tokens in an environment, as View::tokens() does for the views below
+/// one: each token of the set gets its value there, and every other token keeps its value in the environment. A token
+/// that an app added with another kind than the one it has in the environment is a usage error (see
+/// elg_take_error()), and then nothing is set.
+///
+/// @param environment The environment to change (borrowed).
+/// @param take_tokens The tokens (consumed, also on failure).
+ELG_EXPORT void elg_env_set_tokens(EnvironmentValues* environment, TokenSet* take_tokens) {
+    const Consumed consumed(take_tokens);
+    ELG_TRY
+    const std::unique_ptr<TokenSet> set = own(take_tokens);
+    TokensModifier(*set).apply(*environment);
+    ELG_CATCH_VOID
+}
+
 /// Wraps `DesignTokens::color()`: reads a color or a fill token in an environment, in the color scheme of the
 /// environment. A fill is read as the one color that its layers make. A name that no token set has, and a token of another kind, are usage errors (see
 /// elg_take_error()); so is a call off the UI thread. A failed read leaves `value` as it was.
