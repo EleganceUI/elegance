@@ -353,6 +353,7 @@ int threads_of_process() {
 
 TEST_CASE("the render side and the last UI leave no thread of Elegance's running", "[embedded][.gpu]") {
     std::atomic<int> wakes = 0;
+    std::thread([] {}).join(); // a sanitizer may start a thread of its own at the first one: it stays
     const int before = threads_of_process();
     {
         EmbeddedHost host({.wake = [&wakes] { ++wakes; }});

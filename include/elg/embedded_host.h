@@ -191,7 +191,9 @@ public:
 
 private:
     struct Impl;
+    ELG_PRIVATE_MEMBERS_BEGIN
     std::unique_ptr<Impl> impl_;
+    ELG_PRIVATE_MEMBERS_END
 };
 
 } // namespace elg::detail

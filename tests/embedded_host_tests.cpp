@@ -108,6 +108,8 @@ TEST_CASE("input reaches an embedded UI and reports whether it was handled", "[e
 
 TEST_CASE("embedded UIs exclude App::run, and the last one's destruction stops what Elegance started", "[embedded]") {
     std::atomic<int> wakes = 0;
+    // A sanitizer may start a thread of its own at the first thread that a process starts: it is there from then on.
+    std::thread([] {}).join();
     const int before = threads_of_process();
     {
         EmbeddedHost host(quiet_host(wakes));
