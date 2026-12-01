@@ -45,7 +45,9 @@ public:
 
     // Makes the device and blocks until it exists. `mailbox` has the frames of the UIs, `kept` what a new device starts
     // from; both outlive the renderer. Throws elg::GpuError (or UsageError) when no device can be made.
-    EmbeddedRenderer(FrameMailbox& mailbox, RenderKept& kept);
+    // The device is made on the adapter with these PCI ids (0: any).
+    EmbeddedRenderer(FrameMailbox& mailbox, RenderKept& kept, std::uint32_t adapter_vendor_id = 0,
+                     std::uint32_t adapter_device_id = 0);
     // Ends the device, and the threads that it started.
     ~EmbeddedRenderer();
 

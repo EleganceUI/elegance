@@ -212,6 +212,7 @@ struct EmbeddedHost::Impl {
     RenderKept kept; // what the render side keeps for a new device
     std::unique_ptr<EmbeddedRenderer> renderer;
     std::optional<std::thread::id> render_thread;
+    std::optional<std::pair<std::uint32_t, std::uint32_t>> adapter; // the PCI ids of the adapter of the first device
     std::uint64_t generation = 0; // of the renderer: what was shared with an earlier one is stale
     std::shared_ptr<const Animation> transaction; // of the last update, for the next frame
     bool running = false;
@@ -273,6 +274,7 @@ void EmbeddedHost::Impl::end_run_now() {
     text.reset();
     end_app_errors();
     end_ui_releases();
+    set_frame_time(0); // no frame is going on: as before the first update
     set_ui_thread(std::nullopt);
     ui_thread = std::thread::id{};
     running = false;
@@ -603,7 +605,13 @@ EmbeddedRenderCaps EmbeddedHost::render_begin(std::uint32_t adapter_vendor_id, s
     }
     self.renderer.reset(); // a device before it, lost: ends with what was shared with it
     ++self.generation;
-    auto renderer = std::make_unique<EmbeddedRenderer>(self.mailbox, self.kept);
+    // After a lost device the new one is on the adapter the host's images are on: the one the host named, or the one
+    // the first device was made on.
+    if (adapter_vendor_id == 0 && adapter_device_id == 0 && self.adapter) {
+        adapter_vendor_id = self.adapter->first;
+        adapter_device_id = self.adapter->second;
+    }
+    auto renderer = std::make_unique<EmbeddedRenderer>(self.mailbox, self.kept, adapter_vendor_id, adapter_device_id);
     const std::uint32_t vendor = renderer->adapter_vendor_id();
     const std::uint32_t device = renderer->adapter_device_id();
     if ((adapter_vendor_id != 0 && adapter_vendor_id != vendor) ||
@@ -618,6 +626,7 @@ EmbeddedRenderCaps EmbeddedHost::render_begin(std::uint32_t adapter_vendor_id, s
     caps.max_texture_side = renderer->device().max_texture_side();
     caps.adapter_vendor_id = vendor;
     caps.adapter_device_id = device;
+    self.adapter = std::pair{vendor, device};
     self.renderer = std::move(renderer);
     self.render_thread = std::this_thread::get_id();
     return caps;

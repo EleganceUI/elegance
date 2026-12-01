@@ -44,6 +44,7 @@ std::shared_ptr<gpu::PipelineCache> make_pipeline_cache() {
 } // namespace
 
 struct EmbeddedRenderer::Objects {
+    explicit Objects(gpu::AdapterIds ids) : instance(ids) {}
     gpu::Instance instance;
     std::shared_ptr<gpu::PipelineCache> cache = make_pipeline_cache();
     std::unique_ptr<RenderSession> session;
@@ -56,8 +57,10 @@ struct EmbeddedRenderer::Objects {
     RenderBatch batch;
 };
 
-EmbeddedRenderer::EmbeddedRenderer(FrameMailbox& mailbox, RenderKept& kept)
-    : mailbox_(mailbox), kept_(kept), objects_(std::make_unique<Objects>()) {
+EmbeddedRenderer::EmbeddedRenderer(FrameMailbox& mailbox, RenderKept& kept, std::uint32_t adapter_vendor_id,
+                                   std::uint32_t adapter_device_id)
+    : mailbox_(mailbox), kept_(kept),
+      objects_(std::make_unique<Objects>(gpu::AdapterIds{adapter_vendor_id, adapter_device_id})) {
     std::promise<void> ready;
     std::future<void> made = ready.get_future();
     // The device is made on a thread that ends as soon as it has, with the setup of Elegance's other threads.

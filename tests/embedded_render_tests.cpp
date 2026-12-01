@@ -253,6 +253,8 @@ TEST_CASE("every embedded UI that was framed can be drawn, whichever is drawn fi
     host.destroy_ui(first);
 }
 
+namespace {
+
 // Fills a local image with one color, as a host's backdrop is drawn.
 void fill(const gpu::Device& device, LocalImage& image, wgpu::Color color) {
     wgpu::RenderPassColorAttachment attachment;
@@ -267,6 +269,8 @@ void fill(const gpu::Device& device, LocalImage& image, wgpu::Color color) {
     encoder.BeginRenderPass(&descriptor).End();
     device.submit(encoder.Finish());
 }
+
+} // namespace
 
 TEST_CASE("backdrop blurs in an embedded UI see the host's backdrop, or the background color without one",
           "[embedded][.gpu]") {
@@ -313,6 +317,27 @@ TEST_CASE("backdrop blurs in an embedded UI see the host's backdrop, or the back
     // An image can't be its own backdrop.
     CHECK_THROWS_AS(renderer.render(id, later, {}, &later, {}), UsageError);
     host.destroy_ui(ui);
+}
+
+TEST_CASE("the device is made on the adapter with the ids the host names", "[embedded][.gpu]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host({.wake = [&wakes] { ++wakes; }});
+    const EmbeddedRenderCaps first = host.render_begin(0, 0);
+    if (first.adapter_vendor_id == 0 && first.adapter_device_id == 0) {
+        SKIP("the GPU reports no ids");
+    }
+    // The same ids again: the same adapter.
+    const EmbeddedRenderCaps again = host.render_begin(first.adapter_vendor_id, first.adapter_device_id);
+    CHECK(again.adapter_vendor_id == first.adapter_vendor_id);
+    CHECK(again.adapter_device_id == first.adapter_device_id);
+    // None named after a device before: the new one is on the adapter of the first (a lost device's).
+    const EmbeddedRenderCaps kept = host.render_begin(0, 0);
+    CHECK(kept.adapter_vendor_id == first.adapter_vendor_id);
+    CHECK(kept.adapter_device_id == first.adapter_device_id);
+    // An adapter that isn't there is an error.
+    host.render_end();
+    EmbeddedHost other({.wake = [&wakes] { ++wakes; }});
+    CHECK_THROWS_AS(other.render_begin(0xFFFE, 0xFFFD), GpuError);
 }
 
 #if defined(__linux__)

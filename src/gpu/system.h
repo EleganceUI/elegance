@@ -11,15 +11,22 @@
 #include "gpu/webgpu_types.h"
 
 #include <array>
+#include <memory>
 #include <cstdint>
 #include <optional>
 #include <span>
+
+namespace dawn::native {
+class Instance;
+} // namespace dawn::native
 
 namespace elg::detail::gpu {
 
 // The instance `descriptor` describes, with what Dawn needs to find the system's graphics
 // libraries (Windows: System32, for the Direct3D 11 shader compiler and the Vulkan loader).
 wgpu::Instance create_instance(const wgpu::InstanceDescriptor& descriptor);
+// The same instance, made through Dawn's native API, whose adapters can be listed (to choose one by its ids).
+std::unique_ptr<dawn::native::Instance> create_native_instance(const wgpu::InstanceDescriptor& descriptor);
 
 // The Dawn toggles to disable on adapters (Windows: the DirectX shader compiler, when it isn't
 // there to load). Logs why.

@@ -42,9 +42,9 @@ struct ElgEmbedHostDesc {
     /// Called on the UI thread when a view writes the clipboard; args: `ElgStr*` (valid during the call), ret: null.
     /// A null `call`: writing does nothing.
     ElgClosure clipboard_set;
-    /// The GPU the host's images are on, by its PCI ids; 0 and 0: any. Known gap: Elegance can't yet choose the adapter
-    /// by these ids, so it makes its device on the adapter Dawn picks and elg_embed_render_begin() fails when that is
-    /// another one.
+    /// The GPU the host's images are on, by its PCI ids; 0 and 0: any. elg_embed_render_begin() makes its device on the
+    /// adapter with these ids, or fails when there is none. After a lost device it makes the new one on the same
+    /// adapter as the first.
     uint32_t adapter_vendor_id;
     uint32_t adapter_device_id; ///< Its device id, with the vendor id above.
 };

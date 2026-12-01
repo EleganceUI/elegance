@@ -7,12 +7,17 @@
 
 #include "gpu/system.h"
 
+#include <dawn/native/DawnNative.h>
 #include <webgpu/webgpu_cpp.h>
 
 namespace elg::detail::gpu {
 
 wgpu::Instance create_instance(const wgpu::InstanceDescriptor& descriptor) {
     return wgpu::CreateInstance(&descriptor);
+}
+
+std::unique_ptr<dawn::native::Instance> create_native_instance(const wgpu::InstanceDescriptor& descriptor) {
+    return std::make_unique<dawn::native::Instance>(&descriptor);
 }
 
 std::span<const char* const> disabled_adapter_toggles() {

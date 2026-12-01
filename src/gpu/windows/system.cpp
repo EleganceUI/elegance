@@ -69,6 +69,19 @@ wgpu::Instance create_instance(const wgpu::InstanceDescriptor& descriptor) {
     return wgpu::CreateInstance(&chained);
 }
 
+std::unique_ptr<dawn::native::Instance> create_native_instance(const wgpu::InstanceDescriptor& descriptor) {
+    // As create_instance(), through the native API.
+    char system[MAX_PATH];
+    const UINT length = GetSystemDirectoryA(system, MAX_PATH);
+    std::string system_dir = length > 0 && length < MAX_PATH ? std::string(system, length) + '\\' : std::string();
+    std::string_view search_paths[] = {system_dir};
+    dawn::native::DawnInstanceDescriptor dawn_descriptor;
+    dawn_descriptor.additionalRuntimeSearchPaths = std::span(search_paths, system_dir.empty() ? 0 : 1);
+    wgpu::InstanceDescriptor chained = descriptor;
+    chained.nextInChain = &dawn_descriptor;
+    return std::make_unique<dawn::native::Instance>(&chained);
+}
+
 std::span<const char* const> disabled_adapter_toggles() {
     static const char* const no_dxc[] = {"use_dxc"};
     if (dxc_available()) {

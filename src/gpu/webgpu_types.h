@@ -38,6 +38,7 @@ class TextureView;
 struct DeviceDescriptor;
 struct Future;
 struct InstanceDescriptor;
+struct RequestAdapterOptions;
 struct StringView;
 
 enum class BackendType : std::uint32_t;
