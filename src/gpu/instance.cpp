@@ -12,6 +12,7 @@
 
 #include <webgpu/webgpu_cpp.h>
 
+#include <atomic>
 #include <cstdint>
 #include <iterator>
 
@@ -29,8 +30,17 @@ Instance::Instance() : instance_(std::make_unique<wgpu::Instance>()) {
     }
 }
 
+namespace {
+std::atomic<std::uint64_t> g_waits{0};
+} // namespace
+
+std::uint64_t Instance::waits() noexcept {
+    return g_waits.load();
+}
+
 void Instance::wait(wgpu::Future future) const {
     ELG_ZONE("Wait for GPU");
+    g_waits.fetch_add(1);
     constexpr std::uint64_t kTimeout = 5'000'000'000; // nanoseconds
     const wgpu::WaitStatus status = instance_->WaitAny(future, kTimeout);
     if (status == wgpu::WaitStatus::TimedOut) {

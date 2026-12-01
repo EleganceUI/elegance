@@ -6,6 +6,8 @@
 #define ELG_GPU_INSTANCE_H
 
 #include "gpu/webgpu_types.h"
+
+#include <cstdint>
 #include "gpu/surface_source.h"
 
 #include <elg/error.h>
@@ -38,6 +40,8 @@ public:
     // Blocks until `future` (from a WaitAnyOnly callback) has completed, for at most 5 seconds:
     // after that, throws DeviceLost.
     void wait(wgpu::Future future) const;
+    // How many times any instance has waited for the GPU (wait()), for tests that check that a call doesn't.
+    [[nodiscard]] static std::uint64_t waits() noexcept;
 
     // A surface for a window. The window must outlive it.
     [[nodiscard]] wgpu::Surface create_surface(const SurfaceSource& source) const;

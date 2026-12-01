@@ -106,6 +106,11 @@ void QuadRenderer::draw(const wgpu::RenderPassEncoder& pass, std::uint32_t first
     }
 }
 
+void QuadRenderer::prepare(wgpu::TextureFormat format) {
+    (void)pipeline_for(format, false);
+    (void)pipeline_for(format, true);
+}
+
 const wgpu::RenderPipeline& QuadRenderer::pipeline_for(wgpu::TextureFormat format, bool masking) {
     for (const Pipelines::Cached& cached : pipelines_->cached) {
         if (cached.format == format && cached.masking == masking) {

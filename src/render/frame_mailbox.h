@@ -97,6 +97,9 @@ public:
     // --- Render thread ---
     // Blocks until there is work, or a wake(). Returns false once a stop was requested.
     bool take(RenderBatch& batch);
+    // Takes what was posted since the last take, without waiting. Returns false when nothing was posted (then `batch`
+    // is empty) or when a stop was requested.
+    bool try_take(RenderBatch& batch);
     // Like take(), but gives up after `timeout`: then `batch` is empty. Returns false once a stop
     // was requested.
     bool take_for(RenderBatch& batch, std::chrono::milliseconds timeout);

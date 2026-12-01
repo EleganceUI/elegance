@@ -75,6 +75,8 @@ public:
     // target only where the drawn quad's alpha covers it (masking a layer).
     void set_masking(const wgpu::RenderPassEncoder& pass, wgpu::TextureFormat format, bool masking);
     static void draw(const wgpu::RenderPassEncoder& pass, std::uint32_t first_instance, std::uint32_t count);
+    // Makes the pipelines for drawing into targets of `format`, which are otherwise made when first drawn with.
+    void prepare(wgpu::TextureFormat format);
 
 private:
     struct Immediates {

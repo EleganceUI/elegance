@@ -72,6 +72,20 @@ bool FrameMailbox::take(RenderBatch& batch) {
     return true;
 }
 
+bool FrameMailbox::try_take(RenderBatch& batch) {
+    batch.commands.clear();
+    batch.frames.clear();
+    const std::lock_guard lock(mutex_);
+    if (stop_ || (commands_.empty() && frames_.empty())) {
+        return false;
+    }
+    woken_ = false;
+    batch.commands = std::exchange(commands_, {});
+    batch.frames = std::exchange(frames_, {});
+    batch.sequence = posted_;
+    return true;
+}
+
 bool FrameMailbox::take_for(RenderBatch& batch, std::chrono::milliseconds timeout) {
     batch.commands.clear(); // as in take()
     batch.frames.clear();
