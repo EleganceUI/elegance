@@ -626,7 +626,9 @@ EmbeddedRenderCaps EmbeddedHost::render_begin(std::uint32_t adapter_vendor_id, s
     caps.max_texture_side = renderer->device().max_texture_side();
     caps.adapter_vendor_id = vendor;
     caps.adapter_device_id = device;
-    self.adapter = std::pair{vendor, device};
+    if (!self.adapter) {
+        self.adapter = std::pair{vendor, device}; // the first device's: a later one after a loss stays on it
+    }
     self.renderer = std::move(renderer);
     self.render_thread = std::this_thread::get_id();
     return caps;
@@ -640,6 +642,7 @@ void EmbeddedHost::render_end() {
     self.renderer.reset();
     ++self.generation;
     self.render_thread.reset();
+    self.adapter.reset(); // the host ended the render side on purpose: the next device may be on another adapter
 }
 
 EmbeddedImage* EmbeddedHost::share_image(const EmbeddedImageDesc& desc) {
