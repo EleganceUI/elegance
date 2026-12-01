@@ -18,7 +18,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <thread>
 
@@ -120,7 +122,18 @@ TEST_CASE("embedded UIs exclude App::run, and the last one's destruction stops w
         }
         host.destroy_ui(ui);
     }
-    // Threads that exit are gone from /proc once joined; the glyph workers too.
+    // Threads that ended are gone from /proc; the glyph workers too. (Under a sanitizer it takes a moment.)
+    for (int i = 0; i < 100 && threads_of_process() > before; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    if (threads_of_process() != before) {
+        for (const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+            std::ifstream comm(entry.path() / "comm");
+            std::string name;
+            std::getline(comm, name);
+            WARN("thread " << entry.path().filename().string() << ": " << name);
+        }
+    }
     CHECK(threads_of_process() == before);
 }
 
@@ -199,5 +212,49 @@ TEST_CASE("the clipboard of an embedded UI goes through the host's functions", "
     }
     host.key(ui, {.kind = KeyEvent::Kind::down, .key = Key::c, .modifiers = primary_modifier()});
     CHECK(clipboard == "selected");
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("a popover of an embedded UI opens nothing and its binding goes back to false", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    const State<bool> shown(true);
+    EmbeddedUi& ui = host.create_ui({.content = [shown] {
+                                         return Rectangle().fill(Color::black).frame(40, 40).popover(
+                                             shown.binding(), [] { return Text("never shown"); });
+                                     },
+                                     .scale = 1,
+                                     .size = Size{40, 40}});
+    host.update();
+    host.frame();
+    host.update();
+    CHECK_FALSE(shown());
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("a request to end the run fails while embedded UIs exist, and destroys nothing", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::black); }, .scale = 1, .size = Size{10, 10}});
+    App app;
+    CHECK_THROWS_AS(app.quit(), UsageError);
+    // The UI is still there, and the host updates and frames as before.
+    host.update();
+    CHECK(host.frame().size() == 1);
+    host.destroy_ui(ui);
+    CHECK_NOTHROW(app.quit()); // no embedded UIs left: before run() it has no effect
+}
+
+TEST_CASE("the size of an embedded UI in pixels is its points times its scale, rounded up", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::black); },
+                                     .scale = 1.5f,
+                                     .size = Size{33, 20.1f}});
+    host.update();
+    const std::vector<EmbeddedUiChange> changed = host.frame();
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0].pixel_width == 50);  // 33 * 1.5 = 49.5
+    CHECK(changed[0].pixel_height == 31); // 20.1 * 1.5 = 30.15
     host.destroy_ui(ui);
 }

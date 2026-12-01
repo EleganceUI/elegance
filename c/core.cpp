@@ -1288,7 +1288,7 @@ ELG_EXPORT void elg_app_inspector(App* app, int enabled) {
 }
 
 /// Wraps `App::quit()`: makes elg_app_run() return after the current event. Call it on the UI
-/// thread.
+/// thread. A UsageError while the process has embedded UIs (elg_embed_ui_new()): nothing is destroyed.
 ///
 /// @param app The app (borrowed).
 ELG_EXPORT void elg_app_quit(App* app) {

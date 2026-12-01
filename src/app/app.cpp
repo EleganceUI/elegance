@@ -508,6 +508,9 @@ App& App::menu_bar(std::vector<MenuBarItem> menus) {
 }
 
 void App::quit() {
+    if (current_run() == RunKind::embedded) {
+        throw UsageError("App::quit(): the process has embedded UIs, which a request to end the run doesn't end");
+    }
     impl_->quit_requested = true;
     if (impl_->platform) {
         impl_->platform->wake();

@@ -3,3 +3,6 @@
 leak:libfontconfig.so
 # libdbus, which SDL uses once a window opens, keeps a buffer it allocated.
 leak:libdbus-1.so
+# SDL keeps the environment it reads settings from until SDL_Quit(), which a process with only embedded UIs never calls
+# (the pipeline cache reads its settings from it): the buffer of its list of variables.
+leak:SDL_realloc_REAL

@@ -527,6 +527,12 @@ static void embedded_render_side(void) {
     ElgEmbedUi* ui = elg_embed_ui_new(host, &good, view_closure(&content));
     CHECK(ui != NULL);
 
+    // A request to end the run fails while the UI exists, and destroys nothing.
+    ElgApp* app = elg_app_new();
+    elg_app_quit(app);
+    CHECK(take_error() == ELG_USAGE_ERROR);
+    elg_app_free(app);
+
     // The render side can't be the UI thread, and must be one thread.
     ElgEmbedCaps caps = {0, 0, 0, 0, 0};
     CHECK(elg_embed_render_begin(host, &caps) == 0);
@@ -552,7 +558,7 @@ static void embedded_uis(void) {
     Counts set = {0, 0};
 
     // A host needs a wake function; the closures it was given are dropped once when it isn't made.
-    ElgEmbedHostDesc none_wake = {none(&wake), none(&get), closure(&set)};
+    ElgEmbedHostDesc none_wake = {none(&wake), none(&get), closure(&set), 0, 0};
     CHECK(elg_embed_host_new(&none_wake) == NULL);
     CHECK(take_error() == ELG_USAGE_ERROR);
     CHECK(wake.drops == 1);
@@ -562,7 +568,7 @@ static void embedded_uis(void) {
     CHECK(take_error() == ELG_USAGE_ERROR);
 
     wake = (Counts){0, 0};
-    ElgEmbedHostDesc desc = {closure(&wake), none(&get), none(&set)};
+    ElgEmbedHostDesc desc = {closure(&wake), none(&get), none(&set), 0, 0};
     ElgEmbedHost* host = elg_embed_host_new(&desc);
     CHECK(host != NULL);
     CHECK(take_error() == ELG_NO_ERROR);
@@ -614,7 +620,7 @@ static void embedded_uis(void) {
 
     // Freeing the host frees the UI that is left; freeing a UI then ends the run and a new one can be made.
     elg_embed_host_free(host);
-    host = elg_embed_host_new(&(ElgEmbedHostDesc){closure(&wake), none(&get), none(&set)});
+    host = elg_embed_host_new(&(ElgEmbedHostDesc){closure(&wake), none(&get), none(&set), 0, 0});
     CHECK(host != NULL);
     content = (Counts){0, 0};
     ui = elg_embed_ui_new(host, &good, view_closure(&content));
@@ -629,7 +635,7 @@ static void embedded_uis(void) {
     elg_test_on_another_thread(free_from_another_thread, &elsewhere_free);
     elg_embed_update(host, NULL); // the host is freed as this returns
     CHECK(take_error() == ELG_NO_ERROR);
-    host = elg_embed_host_new(&(ElgEmbedHostDesc){closure(&wake), none(&get), none(&set)});
+    host = elg_embed_host_new(&(ElgEmbedHostDesc){closure(&wake), none(&get), none(&set), 0, 0});
     CHECK(host != NULL); // the run ended with the last UI
     ui = elg_embed_ui_new(host, &good, view_closure(&content));
     CHECK(ui != NULL);

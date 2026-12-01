@@ -1078,6 +1078,8 @@ public:
     /// innermost view under the pointer that takes that kind of thing gets it. A disabled view
     /// takes nothing.
     ///
+    /// Drops come from the window system: in an embedded UI (elg/embedded_host.h) nothing is dropped here.
+    ///
     /// @param options The handlers for files and text, and for a drag over the view.
     /// @return This view, a drop target.
     /// @throws UsageError if `options` has neither a `files` nor a `text` handler.
@@ -1166,6 +1168,8 @@ public:
     ///                                                MenuItem("Delete", remove, {.destructive = true})); })
     /// @endcode
     ///
+    /// In an embedded UI (elg/embedded_host.h) no menu opens: there is no window system for it.
+    ///
     /// @param menu Builds the menu.
     /// @return This view, with the context menu.
     /// @throws UsageError if `menu` is empty.
@@ -1177,6 +1181,8 @@ public:
     /// Avatar(user).tooltip([=] { return HStack(Image("user"), Text(user.name)); })
     /// @endcode
     ///
+    /// In an embedded UI (elg/embedded_host.h) no tooltip opens: there is no window system for it.
+    ///
     /// @param content Builds the tooltip's content.
     /// @param options Where it goes, how long the pointer rests first, and how it moves.
     /// @return This view, with the tooltip.
@@ -1187,6 +1193,8 @@ public:
     /// @code
     /// Button(Image("gear"), settings).tooltip("Settings")
     /// @endcode
+    ///
+    /// In an embedded UI (elg/embedded_host.h) no tooltip opens: there is no window system for it.
     ///
     /// @param text The tooltip's text. Reactive.
     /// @param options Where it goes, how long the pointer rests first, and how it moves.
@@ -1201,6 +1209,8 @@ public:
     ///                   {.placement = {.edge = FloatingEdge::trailing, .spacing = 8},
     ///                    .boundary = FloatingBoundary::window})
     /// @endcode
+    ///
+    /// In an embedded UI (elg/embedded_host.h) nothing floats outside the UI: there is no window system for it, and `is_presented` is set back to false.
     ///
     /// @param is_presented Whether it shows; set back to false when it's dismissed.
     /// @param content Builds what floats.
@@ -1227,6 +1237,8 @@ public:
     /// Button("Details", [=] { showing = true; })
     ///     .popover(showing.binding(), [=] { return VStack(Text("Release notes"), ...); })
     /// @endcode
+    ///
+    /// In an embedded UI (elg/embedded_host.h) no popover opens: there is no window system for it, and `is_presented` is set back to false.
     ///
     /// @param is_presented Whether it shows; set back to false when it's dismissed.
     /// @param content Builds the panel's content.
