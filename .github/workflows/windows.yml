@@ -102,10 +102,8 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   CURRENT: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-              run: |
-                  gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "vcpkg-v2-windows-2025-msvc-" \
-                    --limit 100 --json id,key --jq ".[] | select(.key != \"$CURRENT\") | .id" |
-                    while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+              shell: bash
+              run: tools/prune-caches.sh "vcpkg-v2-windows-2025-msvc-" "$CURRENT"
 
             # The library, the sandbox, the preview host (the shared build) and the tests.
             - name: Build

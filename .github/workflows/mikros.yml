@@ -159,12 +159,8 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
                   CURRENT: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
               run: |
-                  gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "vcpkg-v3-mikros-${{ env.MIKROS_COMMIT }}-" \
-                    --limit 100 --json id,key --jq ".[] | select(.key != \"$CURRENT\") | .id" |
-                    while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
-                  gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "mikros-sysroot-" \
-                    --limit 100 --json id,key --jq ".[] | select(.key != \"mikros-sysroot-${{ env.MIKROS_COMMIT }}\") | .id" |
-                    while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+                  tools/prune-caches.sh "vcpkg-v3-mikros-${{ env.MIKROS_COMMIT }}-" "$CURRENT"
+                  POOL='[0-9a-f]+' tools/prune-caches.sh "mikros-sysroot-" "mikros-sysroot-${{ env.MIKROS_COMMIT }}"
 
             # Every preset builds even when one fails, so a run reports all of their errors.
             - name: Build
