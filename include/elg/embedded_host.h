@@ -159,8 +159,9 @@ public:
 
     // The render side, on one thread of the host's that is not the UI thread: the first call of render_begin() names
     // it, and the others must come from it. They never wait for the UI thread.
-    // Makes the GPU device, on the adapter named by the ids (0: any), on a thread of Elegance's that ends with the
-    // call, and blocks until it exists. Again after the device was lost, which ends the one before and every image and
+    // Makes the GPU device, on a thread of Elegance's that ends with the call, and blocks until it exists. Known gap: the
+    // adapter named by the ids (0: any) is not chosen by them: the device is on the adapter Dawn picks, and the call
+    // fails when that is not the one named. Again after the device was lost, which ends the one before and every image and
     // timeline shared with it. Throws elg::GpuError when no device can be made, or the adapter isn't the one named.
     EmbeddedRenderCaps render_begin(std::uint32_t adapter_vendor_id, std::uint32_t adapter_device_id);
     // Ends the device, and the threads it started. Images and timelines of it are stale after.
