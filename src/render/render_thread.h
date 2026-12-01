@@ -7,6 +7,7 @@
 
 #include "core/threads.h"
 #include "render/frame_mailbox.h"
+#include "render/render_session.h"
 
 #include <elg/move_only_function.h>
 
@@ -52,13 +53,10 @@ public:
     [[nodiscard]] int frames_drawn() const noexcept { return frames_drawn_.load(); }
 
 private:
-    // What a new device starts from: what the UI thread sent that outlives a device.
-    struct Kept;
-
     void run(std::promise<void> ready) noexcept;
     // Draws with a device of its own until the mailbox closes; throws gpu::DeviceLost when the
     // device is lost. The first device signals `ready` once it can draw (`started`).
-    void draw(const gpu::Instance& instance, const std::shared_ptr<gpu::PipelineCache>& cache, Kept& kept,
+    void draw(const gpu::Instance& instance, const std::shared_ptr<gpu::PipelineCache>& cache, RenderKept& kept,
               std::promise<void>& ready, bool& started);
 
     FrameMailbox& mailbox_;
