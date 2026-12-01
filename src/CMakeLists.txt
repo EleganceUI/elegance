@@ -363,16 +363,16 @@ elg_layer(gpu_os
         DEPENDS core)
 elg_layer(gpu
         SOURCES gpu/atlas_texture.cpp gpu/blur_renderer.cpp gpu/buffer.cpp gpu/device.cpp gpu/external_image.cpp
-                gpu/instance.cpp gpu/path_renderer.cpp gpu/quad_renderer.cpp gpu/render_image.cpp gpu/swapchain.cpp
+                gpu/instance.cpp gpu/path_renderer.cpp gpu/quad_renderer.cpp gpu/render_image.cpp gpu/shared_image_presenter.cpp gpu/swapchain.cpp
                 gpu/dawn_cache.cpp gpu/pipeline_cache.cpp gpu/pipeline_cache_format.cpp gpu/texture_cache.cpp
                 gpu/webgpu.cpp
         # Each OS's interop with its graphics APIs (gpu/<os>), and what stands in for it elsewhere.
-        WINDOWS gpu/native_image.cpp gpu/windows/composition.cpp gpu/windows/system.cpp
-        APPLE gpu/macos/native_image.mm gpu/presenter.cpp gpu/system.cpp
-        LINUX gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp
+        WINDOWS gpu/native_image.cpp gpu/windows/composition.cpp gpu/windows/system.cpp gpu/shared_image_unsupported.cpp
+        APPLE gpu/macos/native_image.mm gpu/presenter.cpp gpu/system.cpp gpu/shared_image_unsupported.cpp
+        LINUX gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp gpu/shared_image_unsupported.cpp
         # Mikros presents through WebGPU's surface of the window's wl_surface, as Linux does, and has nothing of
         # the system's to import images from yet.
-        MIKROS gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp
+        MIKROS gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp gpu/mikros/shared_image.cpp
         DEPENDS core geometry gpu_os
         LIBRARIES dawn::webgpu_dawn)
 # What this build's WebGPU implementation is, for the identity of the pipeline cache's entries: a hash of the
@@ -401,7 +401,7 @@ elg_add_shaders(elegance_gpu
 elg_layer(render
         SOURCES render/damage.cpp render/frame_mailbox.cpp render/frame_plan.cpp render/frame_sources.cpp
                 render/gpu_image.cpp render/render_settings.cpp
-                render/render_thread.cpp render/video_textures.cpp render/window_target.cpp
+                render/embedded_renderer.cpp render/render_session.cpp render/render_thread.cpp render/video_textures.cpp render/window_target.cpp
         DEPENDS core geometry display gpu text media
         LIBRARIES dawn::webgpu_dawn)
 elg_add_shaders(elegance_render ${PROJECT_SOURCE_DIR}/shaders/video_convert.wgsl)
@@ -452,7 +452,7 @@ if (ELG_ICONS)
 endif ()
 
 elg_layer(hot_reload SOURCES hot_reload/hot_reload.cpp DEPENDS core reactive view platform)
-set(elg_app_sources app/app.cpp app/element_path.cpp app/window_presentation.cpp)
+set(elg_app_sources app/app.cpp app/element_path.cpp app/embedded_host.cpp app/run_state.cpp app/window_presentation.cpp)
 if (ELG_INSPECTOR)
     list(APPEND elg_app_sources app/inspector.cpp)
 endif ()

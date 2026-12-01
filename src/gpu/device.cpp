@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 #include "gpu/device.h"
+#include "gpu/shared_image_import.h"
 
 #include "core/log.h"
 #include "core/os_backend.h"
@@ -104,15 +105,22 @@ Device::Device(const Instance& instance, std::shared_ptr<PipelineCache> cache)
         options.nextInChain = &toggles;
     }
     std::string adapter_error;
-    instance.wait(instance.handle().RequestAdapter(
-        &options, wgpu::CallbackMode::WaitAnyOnly,
-        [&](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter, wgpu::StringView message) {
-            if (status == wgpu::RequestAdapterStatus::Success) {
-                objects_->adapter = std::move(adapter);
-            } else {
-                adapter_error = to_string(message);
-            }
-        }));
+    if (!instance.adapter_ids().named()) {
+        instance.wait(instance.handle().RequestAdapter(
+            &options, wgpu::CallbackMode::WaitAnyOnly,
+            [&](wgpu::RequestAdapterStatus status, wgpu::Adapter adapter, wgpu::StringView message) {
+                if (status == wgpu::RequestAdapterStatus::Success) {
+                    objects_->adapter = std::move(adapter);
+                } else {
+                    adapter_error = to_string(message);
+                }
+            }));
+    } else if (std::optional<wgpu::Adapter> named = instance.find_adapter(options)) {
+        objects_->adapter = std::move(*named);
+    } else {
+        throw GpuError(std::format("no GPU with the ids {:#x}:{:#x} can run WebGPU", instance.adapter_ids().vendor,
+                                   instance.adapter_ids().device));
+    }
     if (!objects_->adapter) {
         throw GpuError(std::format("no GPU can run WebGPU{}{}",
                                    options.backendType == wgpu::BackendType::Undefined
@@ -147,6 +155,7 @@ Device::Device(const Instance& instance, std::shared_ptr<PipelineCache> cache)
             features.push_back(feature);
         }
     }
+    add_shared_features(objects_->adapter, features); // what embedded UIs' shared images need
 
     // As much as the GPU allows of what large images and video frames need.
     wgpu::Limits supported;

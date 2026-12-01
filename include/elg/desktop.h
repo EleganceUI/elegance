@@ -14,7 +14,8 @@
 //   notify({.title = "Export finished", .body = "Saved 12 photos", .on_click = [=] { show_folder(); }});
 //   const TrayIcon tray({.tooltip = "Sync", .menu = {{.title = "Pause", .action = pause}, {.title = "Quit", .action = quit}}});
 //
-// Callbacks run on the UI thread. Call these on the UI thread of a running App.
+// Callbacks run on the UI thread. Call these on the UI thread of a running App. In a process with embedded UIs
+// (elg/embedded_host.h) there is no window system for them: each fails with a UsageError.
 
 #include <elg/export.h>
 #include <elg/image.h>

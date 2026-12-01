@@ -1288,7 +1288,7 @@ ELG_EXPORT void elg_app_inspector(App* app, int enabled) {
 }
 
 /// Wraps `App::quit()`: makes elg_app_run() return after the current event. Call it on the UI
-/// thread.
+/// thread. A UsageError while the process has embedded UIs (elg_embed_ui_new()): nothing is destroyed.
 ///
 /// @param app The app (borrowed).
 ELG_EXPORT void elg_app_quit(App* app) {
@@ -1322,7 +1322,7 @@ ELG_EXPORT const char* elg_version() {
 
 // The C API's ABI version. It goes up by one whenever an exported function's signature, a struct
 // passed across the API, or the value of a documented constant changes.
-constexpr std::uint32_t kAbiVersion = 7;
+constexpr std::uint32_t kAbiVersion = 8;
 
 /// The C API's ABI version: a binding checks it when it loads the library, and refuses to run
 /// with a version it wasn't built for. It changes whenever an exported function's signature, a

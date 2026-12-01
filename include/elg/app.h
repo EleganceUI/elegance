@@ -215,6 +215,9 @@ public:
 
     /// Makes run() return after the current event. Call from the UI thread. Before run(), it has
     /// no effect.
+    ///
+    /// @throws UsageError while the process has embedded UIs (elg/embedded_host.h), which no app's end ends: nothing
+    ///   is destroyed and the host goes on.
     void quit();
 
 private:

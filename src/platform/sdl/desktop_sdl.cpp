@@ -37,7 +37,7 @@ using detail::log_warning;
 
 void detail::platform::require_app(const char* what) {
     if (!SDL_WasInit(SDL_INIT_VIDEO)) {
-        throw UsageError(std::format("{}: call it while an App runs", what));
+        throw UsageError(std::format("{}: call it while an App runs; embedded UIs have no window system for it", what));
     }
 }
 using detail::platform::require_app;

@@ -30,6 +30,9 @@ struct WindowFrame {
     // Presents the window's kept image again when this frame has no damage (ELGSPEC-0040.R25); one without
     // damage presents nothing otherwise.
     bool show_again = false;
+    // Embedded UIs: the color (sRGB) that backdrop blurs see under what was drawn before them when the host shares no
+    // backdrop (ThemeColor::background of the UI's color scheme).
+    Color background = Color::clear;
     // The sequence number that FrameMailbox::post gave this frame; set by it.
     std::uint64_t sequence = 0;
     DisplayList list;
@@ -97,6 +100,9 @@ public:
     // --- Render thread ---
     // Blocks until there is work, or a wake(). Returns false once a stop was requested.
     bool take(RenderBatch& batch);
+    // Takes what was posted since the last take, without waiting. Returns false when nothing was posted (then `batch`
+    // is empty) or when a stop was requested.
+    bool try_take(RenderBatch& batch);
     // Like take(), but gives up after `timeout`: then `batch` is empty. Returns false once a stop
     // was requested.
     bool take_for(RenderBatch& batch, std::chrono::milliseconds timeout);

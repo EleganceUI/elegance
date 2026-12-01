@@ -23,6 +23,11 @@ void add_reads(ReactiveNode& observer, const std::function<void()>& function);
 // Pins reactive state to the App's UI thread while it runs (nullopt: no restriction).
 void set_ui_thread(std::optional<std::thread::id> thread) noexcept;
 
+// Called, on the UI thread, when an effect is scheduled while none was, so that a host that has no event loop learns that
+// a flush has work (ELGSPEC-0038.R6). It must only signal: it runs inside the write that scheduled the effect, and
+// must not call Elegance. An empty function removes it. UI thread.
+void set_effects_waker(std::function<void()> waker);
+
 } // namespace elg::detail
 
 #endif // ELG_REACTIVE_RUNTIME_H

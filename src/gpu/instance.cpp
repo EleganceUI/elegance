@@ -10,8 +10,10 @@
 
 #include <elg/error.h>
 
+#include <dawn/native/DawnNative.h>
 #include <webgpu/webgpu_cpp.h>
 
+#include <atomic>
 #include <cstdint>
 #include <iterator>
 
@@ -29,8 +31,58 @@ Instance::Instance() : instance_(std::make_unique<wgpu::Instance>()) {
     }
 }
 
+Instance::Instance(AdapterIds ids) : ids_(ids), instance_(std::make_unique<wgpu::Instance>()) {
+    if (ids.named()) {
+        // Dawn's native API lists the adapters of an instance it makes itself, so the instance is made through it: to
+        // choose among the system's GPUs by their ids.
+        const wgpu::InstanceFeatureName features[] = {wgpu::InstanceFeatureName::TimedWaitAny};
+        wgpu::InstanceDescriptor descriptor;
+        descriptor.requiredFeatureCount = std::size(features);
+        descriptor.requiredFeatures = features;
+        native_ = create_native_instance(descriptor);
+        WGPUInstance raw = native_->Get();
+        wgpuInstanceAddRef(raw);
+        *instance_ = wgpu::Instance::Acquire(raw);
+    } else {
+        const wgpu::InstanceFeatureName features[] = {wgpu::InstanceFeatureName::TimedWaitAny};
+        wgpu::InstanceDescriptor descriptor;
+        descriptor.requiredFeatureCount = std::size(features);
+        descriptor.requiredFeatures = features;
+        *instance_ = create_instance(descriptor);
+    }
+    if (!*instance_) {
+        throw GpuError("WebGPU is not available: the instance could not be created");
+    }
+}
+
+std::optional<wgpu::Adapter> Instance::find_adapter(const wgpu::RequestAdapterOptions& options) const {
+    if (!native_) {
+        return std::nullopt;
+    }
+    for (const dawn::native::Adapter& candidate : native_->EnumerateAdapters(&options)) {
+        WGPUAdapter raw = candidate.Get();
+        wgpuAdapterAddRef(raw);
+        wgpu::Adapter adapter = wgpu::Adapter::Acquire(raw);
+        wgpu::AdapterInfo info;
+        adapter.GetInfo(&info);
+        if ((ids_.vendor == 0 || ids_.vendor == info.vendorID) && (ids_.device == 0 || ids_.device == info.deviceID)) {
+            return adapter;
+        }
+    }
+    return std::nullopt;
+}
+
+namespace {
+std::atomic<std::uint64_t> g_waits{0};
+} // namespace
+
+std::uint64_t Instance::waits() noexcept {
+    return g_waits.load();
+}
+
 void Instance::wait(wgpu::Future future) const {
     ELG_ZONE("Wait for GPU");
+    g_waits.fetch_add(1);
     constexpr std::uint64_t kTimeout = 5'000'000'000; // nanoseconds
     const wgpu::WaitStatus status = instance_->WaitAny(future, kTimeout);
     if (status == wgpu::WaitStatus::TimedOut) {

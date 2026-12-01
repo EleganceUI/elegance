@@ -48,6 +48,11 @@ public:
     // (or along the view a press is captured by), else the arrow.
     [[nodiscard]] bool pointer_inside() const noexcept { return pointer_inside_; }
     PointerStyle pointer_style();
+    // Whether the event of the last call of an entry point that delivers one (pointer, key, text input or scroll) was
+    // handled: a handler took it, or Elegance acted on it itself (Tab moving focus, Copy and Select All on selected
+    // text, menu navigation). False when nothing heard it. A call that ends in an exception from a handler counts as
+    // handled.
+    [[nodiscard]] bool consumed() const noexcept { return consumed_; }
     bool key(const KeyEvent& event);
     // Menus: unhandled Up/Down move focus like Shift+Tab/Tab, Home/End to the first/last item.
     void set_menu_navigation(bool enabled) noexcept { menu_navigation_ = enabled; }
@@ -135,6 +140,7 @@ private:
 
     Element* root_;
     FocusManager* focus_;
+    bool consumed_ = false; // see consumed()
     bool menu_navigation_ = false;
     std::vector<Hover> hovers_; // outermost first
     Element* captured_ = nullptr;

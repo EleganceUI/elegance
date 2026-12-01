@@ -45,14 +45,16 @@ set(ELG_DAWN_PATCHES
 )
 if (VCPKG_CMAKE_SYSTEM_NAME STREQUAL "Mikros")
     # Mikros's fork is the same tag with Mikros's build changes, and with the patch that the other branch
-    # applies as the last one (ELGSPEC-0040.R16). The branch mikros-shared also has the Vulkan backend's timeline
-    # semaphores for shared textures, which the fence of a published GPU image on Mikros needs (ELGSPEC-0040.R6).
+    # applies as the last one (ELGSPEC-0040.R16). The branch mikros also has the Vulkan backend's timeline
+    # semaphores for shared textures, which the fence of a published GPU image on Mikros needs (ELGSPEC-0040.R6),
+    # and the import of textures and fences by Mikros kernel handles, which embedding mode shares images with
+    # (ELGSPEC-0038.R10).
     vcpkg_from_github(
         OUT_SOURCE_PATH SOURCE_PATH
         REPO GetMikros/dawn
-        REF ab53c47f8d3b0f7d3460822c33e895e61a75eea5
-        SHA512 319adb1551bff6bf06637b4a922f1b1047ac94cabf7903e12b4924eb32b0dd0ab48969956f2382b5083000147c2262f1444744009163fb10ff301a537f892c2d
-        HEAD_REF mikros-shared
+        REF db5dd255dd93185a67eef70ae00a347b16bd5462
+        SHA512 0ccde17fb1875efff3a407385b80c8a27d09f69b9912952a83d36206fc31f2e8f190824e2f9ec0fb63f4d92cb45c5c2ca8899849c03b2fa0cd55c555017d750f
+        HEAD_REF mikros
         PATCHES ${ELG_DAWN_PATCHES}
     )
 else ()
