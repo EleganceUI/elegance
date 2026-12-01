@@ -17,6 +17,7 @@
 #include <elg/geometry.h>
 #include <elg/view.h>
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -31,12 +32,16 @@ struct Interaction {
     bool at_first_frame = false; // draw the first frame at the fixed time, for a scene that animates forever
 };
 
-// Draws `view` in a window of `window` points, in `scheme`, after `interaction`; returns the dump of its display list.
-[[nodiscard]] std::string paint(const View& view, Size window, ColorScheme scheme, const Interaction& interaction = {});
+// What a scene is: a function that makes the view. It runs inside the scene's own reactive scope, so the view can
+// own State.
+using Scene = std::function<View()>;
+
+// Draws the scene in a window of `window` points, in `scheme`, after `interaction`; returns the dump of its display list.
+[[nodiscard]] std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction = {});
 
 // Draws the scene in both color schemes, and compares each with its reference file, `<name>.light.txt` and
 // `<name>.dark.txt`, or records them. A difference fails the running test case.
-void check(std::string_view name, const View& view, Size window, const Interaction& interaction = {});
+void check(std::string_view name, const Scene& scene, Size window, const Interaction& interaction = {});
 
 } // namespace elg::golden
 

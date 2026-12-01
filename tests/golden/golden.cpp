@@ -71,7 +71,7 @@ std::string read_file(const std::filesystem::path& path) {
 
 } // namespace
 
-std::string paint(const View& view, Size window, ColorScheme scheme, const Interaction& interaction) {
+std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction) {
     const GoldenFont font;
     detail::Scope scope;
     const detail::Scope::Use use(scope);
@@ -79,6 +79,7 @@ std::string paint(const View& view, Size window, ColorScheme scheme, const Inter
     EnvironmentValues environment;
     environment.set<ColorSchemeKey>(scheme);
 
+    const View view = scene();
     detail::FocusManager focus; // outlives the tree: its elements let go of it when destroyed
     std::unique_ptr<detail::Element> root =
         detail::lower(view, {.text = &text_system(), .environment = environment, .focus = &focus});
@@ -122,11 +123,11 @@ std::string paint(const View& view, Size window, ColorScheme scheme, const Inter
     return dump(list);
 }
 
-void check(std::string_view name, const View& view, Size window, const Interaction& interaction) {
+void check(std::string_view name, const Scene& scene, Size window, const Interaction& interaction) {
     // NOLINTNEXTLINE(concurrency-mt-unsafe): the tests run on one thread
     const bool record = std::getenv("ELG_GOLDEN_RECORD") != nullptr;
     for (const ColorScheme scheme : {ColorScheme::light, ColorScheme::dark}) {
-        const std::string actual = paint(view, window, scheme, interaction);
+        const std::string actual = paint(scene, window, scheme, interaction);
         const std::filesystem::path file = reference_file(name, scheme);
         if (record) {
             std::filesystem::create_directories(file.parent_path());
