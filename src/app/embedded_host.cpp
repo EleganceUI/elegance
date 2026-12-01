@@ -12,6 +12,9 @@
 #include "core/ui_tasks.h"
 #include "reactive/runtime.h"
 #include "reactive/timers.h"
+#include "gpu/device.h"
+#include "gpu/shared_image_import.h"
+#include "render/embedded_renderer.h"
 #include "render/frame_mailbox.h"
 #include "render/render_session.h"
 #include "text/text_system.h"
@@ -26,10 +29,13 @@
 #include <elg/error.h>
 #include <elg/reactive.h>
 
+#include <webgpu/webgpu_cpp.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <format>
 #include <mutex>
 #include <thread>
 
@@ -153,6 +159,22 @@ public:
     EventDispatcher events{*root, focus};
 };
 
+class EmbeddedImage {
+public:
+    EmbeddedImage(std::unique_ptr<gpu::SharedImage> made, std::uint64_t generation_)
+        : image(std::move(made)), generation(generation_) {}
+    std::unique_ptr<gpu::SharedImage> image;
+    std::uint64_t generation;
+};
+
+class EmbeddedTimeline {
+public:
+    EmbeddedTimeline(std::unique_ptr<gpu::SharedTimeline> made, std::uint64_t generation_)
+        : timeline(std::move(made)), generation(generation_) {}
+    std::unique_ptr<gpu::SharedTimeline> timeline;
+    std::uint64_t generation;
+};
+
 struct EmbeddedHost::Impl {
     explicit Impl(EmbeddedHostDesc desc_) : desc(std::move(desc_)) {}
 
@@ -174,6 +196,8 @@ struct EmbeddedHost::Impl {
     void touched(EmbeddedUi& ui, bool redraw);
     void timer_loop();
     void check_thread() const;
+    // The render side runs on the thread that began it, which is not the UI thread (ELGSPEC-0038.R4).
+    void check_render_thread() const;
 
     EmbeddedHostDesc desc;
     std::vector<std::unique_ptr<EmbeddedUi>> uis;
@@ -182,6 +206,9 @@ struct EmbeddedHost::Impl {
     std::unique_ptr<TextSystem> text;
     FrameMailbox mailbox;
     RenderKept kept; // what the render side keeps for a new device
+    std::unique_ptr<EmbeddedRenderer> renderer;
+    std::optional<std::thread::id> render_thread;
+    std::uint64_t generation = 0; // of the renderer: what was shared with an earlier one is stale
     std::shared_ptr<const Animation> transaction; // of the last update, for the next frame
     bool running = false;
 
@@ -254,6 +281,15 @@ void EmbeddedHost::Impl::check_thread() const {
     }
 }
 
+void EmbeddedHost::Impl::check_render_thread() const {
+    if (!renderer || !render_thread) {
+        throw UsageError("embedded UIs: render_begin() must be called first");
+    }
+    if (*render_thread != std::this_thread::get_id()) {
+        throw UsageError("embedded UIs: the render calls must all be made on the thread that called render_begin()");
+    }
+}
+
 std::optional<double> EmbeddedHost::Impl::next_deadline() const {
     std::optional<double> deadline = next_timer_due();
     for (const auto& ui : uis) {
@@ -310,6 +346,7 @@ EmbeddedHost::EmbeddedHost(EmbeddedHostDesc desc) : impl_(std::make_unique<Impl>
 }
 
 EmbeddedHost::~EmbeddedHost() {
+    impl_->renderer.reset(); // the render side ends first: it draws what the UIs posted
     if (impl_->running) { // on the UI thread: the C layer checks before it frees a host
         impl_->uis.clear();
         impl_->end_run_now();
@@ -546,6 +583,105 @@ bool EmbeddedHost::focus(EmbeddedUi& ui, bool focused) {
 PointerStyle EmbeddedHost::pointer_style(EmbeddedUi& ui) {
     impl_->check_thread();
     return ui.events.pointer_inside() ? ui.events.pointer_style() : PointerStyle::arrow;
+}
+
+EmbeddedRenderCaps EmbeddedHost::render_begin(std::uint32_t adapter_vendor_id, std::uint32_t adapter_device_id) {
+    Impl& self = *impl_;
+    if (self.ui_thread && *self.ui_thread == std::this_thread::get_id()) {
+        throw UsageError("embedded UIs: the render calls can't be made on the UI thread");
+    }
+    if (self.render_thread && *self.render_thread != std::this_thread::get_id()) {
+        throw UsageError("embedded UIs: the render calls must all be made on the thread that called render_begin()");
+    }
+    self.renderer.reset(); // a device before it, lost: ends with what was shared with it
+    ++self.generation;
+    auto renderer = std::make_unique<EmbeddedRenderer>(self.mailbox, self.kept);
+    wgpu::AdapterInfo info;
+    renderer->device().adapter().GetInfo(&info);
+    if ((adapter_vendor_id != 0 && adapter_vendor_id != info.vendorID) ||
+        (adapter_device_id != 0 && adapter_device_id != info.deviceID)) {
+        throw GpuError(std::format("the GPU is {:#x}:{:#x}, not the adapter {:#x}:{:#x} that the host named",
+                                   info.vendorID, info.deviceID, adapter_vendor_id, adapter_device_id));
+    }
+    const gpu::SharedCapabilities shared = gpu::shared_capabilities(renderer->device());
+    EmbeddedRenderCaps caps;
+    caps.image_kinds = shared.image_kinds;
+    caps.sync_kinds = shared.sync_kinds;
+    caps.max_texture_side = renderer->device().max_texture_side();
+    caps.adapter_vendor_id = info.vendorID;
+    caps.adapter_device_id = info.deviceID;
+    self.renderer = std::move(renderer);
+    self.render_thread = std::this_thread::get_id();
+    return caps;
+}
+
+void EmbeddedHost::render_end() {
+    Impl& self = *impl_;
+    if (self.render_thread && *self.render_thread != std::this_thread::get_id()) {
+        throw UsageError("embedded UIs: the render calls must all be made on the thread that called render_begin()");
+    }
+    self.renderer.reset();
+    ++self.generation;
+    self.render_thread.reset();
+}
+
+EmbeddedImage* EmbeddedHost::share_image(const EmbeddedImageDesc& desc) {
+    Impl& self = *impl_;
+    self.check_render_thread();
+    gpu::SharedImageDescriptor descriptor;
+    descriptor.kind = desc.kind;
+    descriptor.format = desc.format;
+    descriptor.width = desc.width;
+    descriptor.height = desc.height;
+    descriptor.memory_handle = desc.memory_handle;
+    descriptor.vk_image_create_info = desc.vk_image_create_info;
+    descriptor.vk_memory_type_index = desc.vk_memory_type_index;
+    descriptor.vk_dedicated_allocation = desc.vk_dedicated_allocation;
+    descriptor.vk_allocation_size = desc.vk_allocation_size;
+    return new EmbeddedImage(gpu::import_shared_image(self.renderer->device(), descriptor), self.generation);
+}
+
+EmbeddedTimeline* EmbeddedHost::share_timeline(std::uint32_t kind, std::uint32_t handle) {
+    Impl& self = *impl_;
+    self.check_render_thread();
+    return new EmbeddedTimeline(gpu::import_shared_timeline(self.renderer->device(), kind, handle), self.generation);
+}
+
+void EmbeddedHost::free_image(EmbeddedImage* image) noexcept {
+    delete image;
+}
+
+void EmbeddedHost::free_timeline(EmbeddedTimeline* timeline) noexcept {
+    delete timeline;
+}
+
+EmbeddedRenderResult EmbeddedHost::render(const EmbeddedRenderRequest& request) {
+    Impl& self = *impl_;
+    self.check_render_thread();
+    EmbeddedRenderResult result;
+    if (request.ui == nullptr || request.target == nullptr) {
+        throw UsageError("EmbeddedHost::render(): a UI and an image to draw into are needed");
+    }
+    if (request.target->generation != self.generation ||
+        (request.acquire.timeline != nullptr && request.acquire.timeline->generation != self.generation)) {
+        result.status = EmbeddedRenderStatus::stale_handle;
+        return result;
+    }
+    gpu::SyncPoint acquire;
+    acquire.timeline = request.acquire.timeline != nullptr ? request.acquire.timeline->timeline.get() : nullptr;
+    acquire.value = request.acquire.value;
+    acquire.vk_old_layout = request.acquire.vk_old_layout;
+    acquire.vk_new_layout = request.acquire.vk_new_layout;
+    const EmbeddedRenderer::Result drawn = self.renderer->render(request.ui->id, *request.target->image, acquire);
+    switch (drawn.status) {
+    case EmbeddedRenderer::Status::ok: result.status = EmbeddedRenderStatus::ok; break;
+    case EmbeddedRenderer::Status::device_lost: result.status = EmbeddedRenderStatus::device_lost; break;
+    case EmbeddedRenderer::Status::size_mismatch: result.status = EmbeddedRenderStatus::size_mismatch; break;
+    case EmbeddedRenderer::Status::no_frame: result.status = EmbeddedRenderStatus::no_frame; break;
+    }
+    result.target = {drawn.target.kind, drawn.target.handle, drawn.target.value, drawn.target.vk_old_layout,
+                     drawn.target.vk_new_layout};
+    return result;
 }
 
 std::uint32_t EmbeddedHost::id(const EmbeddedUi& ui) noexcept {

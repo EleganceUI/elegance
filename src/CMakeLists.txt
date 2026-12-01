@@ -367,12 +367,12 @@ elg_layer(gpu
                 gpu/dawn_cache.cpp gpu/pipeline_cache.cpp gpu/pipeline_cache_format.cpp gpu/texture_cache.cpp
                 gpu/webgpu.cpp
         # Each OS's interop with its graphics APIs (gpu/<os>), and what stands in for it elsewhere.
-        WINDOWS gpu/native_image.cpp gpu/windows/composition.cpp gpu/windows/system.cpp
-        APPLE gpu/macos/native_image.mm gpu/presenter.cpp gpu/system.cpp
-        LINUX gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp
+        WINDOWS gpu/native_image.cpp gpu/windows/composition.cpp gpu/windows/system.cpp gpu/shared_image_unsupported.cpp
+        APPLE gpu/macos/native_image.mm gpu/presenter.cpp gpu/system.cpp gpu/shared_image_unsupported.cpp
+        LINUX gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp gpu/shared_image_unsupported.cpp
         # Mikros presents through WebGPU's surface of the window's wl_surface, as Linux does, and has nothing of
         # the system's to import images from yet.
-        MIKROS gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp
+        MIKROS gpu/native_image.cpp gpu/presenter.cpp gpu/system.cpp gpu/mikros/shared_image.cpp
         DEPENDS core geometry gpu_os
         LIBRARIES dawn::webgpu_dawn)
 # What this build's WebGPU implementation is, for the identity of the pipeline cache's entries: a hash of the

@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 #include "gpu/device.h"
+#include "gpu/shared_image_import.h"
 
 #include "core/log.h"
 #include "core/os_backend.h"
@@ -147,6 +148,7 @@ Device::Device(const Instance& instance, std::shared_ptr<PipelineCache> cache)
             features.push_back(feature);
         }
     }
+    add_shared_features(objects_->adapter, features); // what embedded UIs' shared images need
 
     // As much as the GPU allows of what large images and video frames need.
     wgpu::Limits supported;

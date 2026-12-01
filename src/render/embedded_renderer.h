@@ -7,13 +7,17 @@
 
 #include "render/frame_mailbox.h"
 #include "render/render_session.h"
-#include "render/shared_image.h"
+#include "gpu/shared_image.h"
 
 #include <atomic>
 #include <cstdint>
 #include <memory>
 
 namespace elg::detail {
+
+using gpu::ReleasePoint;
+using gpu::SharedImage;
+using gpu::SyncPoint;
 
 namespace gpu {
 class Instance;

@@ -2,19 +2,19 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-#ifndef ELG_RENDER_SHARED_IMAGE_H
-#define ELG_RENDER_SHARED_IMAGE_H
+#ifndef ELG_GPU_SHARED_IMAGE_H
+#define ELG_GPU_SHARED_IMAGE_H
 
 // The images and the synchronization points that a host shares with Elegance to draw embedded UIs into
 // (ELGSPEC-0038.R8, ELGSPEC-0038.R10). What they are depends on the platform: on Mikros, memory objects and kernel
-// timelines (src/platform/mikros/shared_image.cpp); the tests use images of their own device and no points.
+// timelines (gpu/mikros/shared_image.cpp); the tests use images of their own device and no points.
 
 #include "gpu/webgpu_types.h"
 
 #include <cstdint>
 #include <memory>
 
-namespace elg::detail {
+namespace elg::detail::gpu {
 
 // A timeline that the host's acquire points and Elegance's release points are on.
 class SharedTimeline {
@@ -34,10 +34,14 @@ public:
 struct SyncPoint {
     const SharedTimeline* timeline = nullptr;
     std::uint64_t value = 0;
+    // Vulkan: the layouts of the image's ownership transfer from the host to Elegance (as the host released it).
+    std::int32_t vk_old_layout = 0;
+    std::int32_t vk_new_layout = 0;
 };
 
-// What the host waits for after a render: the kind of its handle (0: nothing to wait for), the handle (a duplicate that
-// the host closes), and the timeline value.
+// What the host waits for after a render: the kind of its handle (0: nothing to wait for), the handle (borrowed from
+// the image, which keeps it until its next access ends or it is freed; the host duplicates it), the timeline value,
+// and, for Vulkan, the layouts of the ownership transfer back to the host.
 struct ReleasePoint {
     std::uint32_t kind = 0;
     std::uint32_t handle = 0;
@@ -63,6 +67,6 @@ public:
     virtual ReleasePoint end_access() = 0;
 };
 
-} // namespace elg::detail
+} // namespace elg::detail::gpu
 
-#endif // ELG_RENDER_SHARED_IMAGE_H
+#endif // ELG_GPU_SHARED_IMAGE_H

@@ -57,6 +57,64 @@ struct EmbeddedUiChange {
     std::uint32_t flags = 0;
 };
 
+// What the device can share with the host (ELGSPEC-0038.R10), and the adapter it is on.
+struct EmbeddedRenderCaps {
+    std::uint32_t image_kinds = 0; // bit (kind - 1) for each kind of image it imports
+    std::uint32_t sync_kinds = 0;  // bit (kind - 1) for each kind of timeline
+    std::uint32_t max_texture_side = 0;
+    std::uint32_t adapter_vendor_id = 0;
+    std::uint32_t adapter_device_id = 0;
+};
+
+class EmbeddedImage;    // an image the host shared; made and freed by the host object, for its current device
+class EmbeddedTimeline; // a timeline the host shared
+
+struct EmbeddedImageDesc {
+    std::uint32_t kind = 0;
+    std::uint32_t format = 0; // 1: RGBA8, 2: BGRA8
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    std::uint32_t memory_handle = 0;
+    const void* vk_image_create_info = nullptr; // read during the call
+    std::uint32_t vk_memory_type_index = 0;
+    std::uint32_t vk_dedicated_allocation = 0;
+    std::uint64_t vk_allocation_size = 0;
+};
+
+struct EmbeddedPoint {
+    const EmbeddedTimeline* timeline = nullptr; // none: already reached
+    std::uint64_t value = 0;
+    std::int32_t vk_old_layout = 0; // for the acquire point of an image: the layouts of its ownership transfer
+    std::int32_t vk_new_layout = 0;
+};
+
+struct EmbeddedRenderRequest {
+    EmbeddedUi* ui = nullptr;
+    EmbeddedImage* target = nullptr;
+    EmbeddedPoint acquire;
+};
+
+enum class EmbeddedRenderStatus : std::uint8_t {
+    ok,
+    device_lost,   // the device is lost: render_begin() again, share the images again, render again
+    size_mismatch, // the target is not the size of the UI's last frame
+    stale_handle,  // an image or timeline of a device before the current one
+    no_frame,      // the UI has no frame yet
+};
+
+struct EmbeddedRelease {
+    std::uint32_t kind = 0; // 0: nothing to wait for
+    std::uint32_t handle = 0;
+    std::uint64_t value = 0;
+    std::int32_t vk_old_layout = 0;
+    std::int32_t vk_new_layout = 0;
+};
+
+struct EmbeddedRenderResult {
+    EmbeddedRenderStatus status = EmbeddedRenderStatus::ok;
+    EmbeddedRelease target;
+};
+
 struct EmbeddedUpdate {
     std::optional<double> next_due; // steady clock seconds: when to call update() again if nothing wakes the host first
     bool frame_needed = false;      // an embedded UI needs a frame
@@ -98,6 +156,23 @@ public:
     bool focus(EmbeddedUi& ui, bool focused);
     // The pointer's style over the UI after the last event (the arrow when it isn't inside).
     [[nodiscard]] PointerStyle pointer_style(EmbeddedUi& ui);
+
+    // The render side, on one thread of the host's that is not the UI thread: the first call of render_begin() names
+    // it, and the others must come from it. They never wait for the UI thread.
+    // Makes the GPU device, on the adapter named by the ids (0: any), on a thread of Elegance's that ends with the
+    // call, and blocks until it exists. Again after the device was lost, which ends the one before and every image and
+    // timeline shared with it. Throws elg::GpuError when no device can be made, or the adapter isn't the one named.
+    EmbeddedRenderCaps render_begin(std::uint32_t adapter_vendor_id, std::uint32_t adapter_device_id);
+    // Ends the device, and the threads it started. Images and timelines of it are stale after.
+    void render_end();
+    // Imports an image or a timeline of the host's into the device; blocks until the device accepted it.
+    [[nodiscard]] EmbeddedImage* share_image(const EmbeddedImageDesc& desc);
+    [[nodiscard]] EmbeddedTimeline* share_timeline(std::uint32_t kind, std::uint32_t handle);
+    void free_image(EmbeddedImage* image) noexcept;
+    void free_timeline(EmbeddedTimeline* timeline) noexcept;
+    // Draws the latest frame of a UI into an image, once the acquire point is reached, and returns when the GPU work is
+    // submitted, with the point to wait for before reading the image. It does not wait for the GPU.
+    EmbeddedRenderResult render(const EmbeddedRenderRequest& request);
 
     // The identity of a UI among the frames that the host posts to the render side.
     [[nodiscard]] static std::uint32_t id(const EmbeddedUi& ui) noexcept;
