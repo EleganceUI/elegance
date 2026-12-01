@@ -83,6 +83,7 @@ add_executable(elegance_tests
         golden/golden_button_tests.cpp
         golden/golden_font_tests.cpp
         golden/golden_input_tests.cpp
+        golden/golden_layout_tests.cpp
         golden/golden_text_tests.cpp
 )
 target_link_libraries(elegance_tests PRIVATE Elegance::Elegance Catch2::Catch2 Boost::beast OpenSSL::SSL)
