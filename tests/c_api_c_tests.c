@@ -487,6 +487,34 @@ static void render_from_another_thread(void* context) {
     side->other_thread_error = take_error();
 }
 
+static void free_ui_from_another_thread(void* context) {
+    elg_embed_ui_free(((FreeFromElsewhere*)context)->ui);
+}
+
+// A UI that another thread freed is freed once, also when its host is freed before the queue runs.
+static void embedded_ui_freed_before_its_host(void) {
+    Counts wake = {0, 0};
+    Counts get = {0, 0};
+    Counts set = {0, 0};
+    Counts content = {0, 0};
+    ElgEmbedHostDesc desc = {closure(&wake), none(&get), none(&set), 0, 0};
+    ElgEmbedHost* host = elg_embed_host_new(&desc);
+    CHECK(host != NULL);
+    ElgEmbedUiDesc good = {1.0f, 1, {40, 20}, 0};
+    ElgEmbedUi* ui = elg_embed_ui_new(host, &good, view_closure(&content));
+    CHECK(ui != NULL);
+    FreeFromElsewhere elsewhere = {host, ui};
+    elg_test_on_another_thread(free_ui_from_another_thread, &elsewhere);
+    elg_embed_host_free(host); // frees the UI too
+    Counts wake_b = {0, 0};
+    ElgEmbedHostDesc desc_b = {closure(&wake_b), none(&get), none(&set), 0, 0};
+    ElgEmbedHost* other = elg_embed_host_new(&desc_b);
+    CHECK(other != NULL);
+    elg_embed_update(other, NULL); // runs the queue: the UI must not be freed again
+    CHECK(take_error() == ELG_NO_ERROR);
+    elg_embed_host_free(other);
+}
+
 static void embedded_render_side(void) {
     Counts wake = {0, 0};
     Counts get = {0, 0};
@@ -621,6 +649,7 @@ int main(void) {
     handles_to_ended_state();
     embedded_uis();
     embedded_render_side();
+    embedded_ui_freed_before_its_host();
     if (failures) {
         fprintf(stderr, "%d C API checks failed\n", failures);
         return 1;

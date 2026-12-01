@@ -30,6 +30,7 @@
 #include <elg/reactive.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
@@ -179,7 +180,11 @@ struct EmbeddedHost::Impl {
     // Any thread, also inside Elegance calls: what the host's function throws goes to the UI thread, as from other
     // foreign threads.
     void wake() const {
-        if (desc.wake) {
+        // Not again from inside itself: a failure of the host's function is posted to the UI thread, which wakes it.
+        thread_local bool waking = false;
+        if (desc.wake && !waking) {
+            waking = true;
+            const ScopeExit done([] { waking = false; });
             run_foreign_callback([this] { desc.wake(); });
         }
     }
@@ -197,7 +202,8 @@ struct EmbeddedHost::Impl {
     EmbeddedHostDesc desc;
     std::vector<std::unique_ptr<EmbeddedUi>> uis;
     std::uint32_t next_id = 1;
-    std::optional<std::thread::id> ui_thread;
+    // The thread that made the first UI; the default id when there is none. Read on the render thread too.
+    std::atomic<std::thread::id> ui_thread{};
     std::unique_ptr<TextSystem> text;
     FrameMailbox mailbox;
     RenderKept kept; // what the render side keeps for a new device
@@ -228,7 +234,7 @@ void EmbeddedHost::Impl::begin_run() {
         }
     });
     ui_thread = std::this_thread::get_id();
-    set_ui_thread(ui_thread);
+    set_ui_thread(std::this_thread::get_id());
     begin_ui_releases();
     begin_app_errors();
     text = std::make_unique<TextSystem>();
@@ -265,13 +271,14 @@ void EmbeddedHost::Impl::end_run_now() {
     end_app_errors();
     end_ui_releases();
     set_ui_thread(std::nullopt);
-    ui_thread.reset();
+    ui_thread = std::thread::id{};
     running = false;
     end_run();
 }
 
 void EmbeddedHost::Impl::check_thread() const {
-    if (ui_thread && *ui_thread != std::this_thread::get_id()) {
+    const std::thread::id ui = ui_thread;
+    if (ui != std::thread::id{} && ui != std::this_thread::get_id()) {
         throw UsageError("embedded UIs: this function must be called on the UI thread, the one that made the first UI");
     }
 }
@@ -501,7 +508,9 @@ std::vector<EmbeddedUiChange> EmbeddedHost::frame() {
         if (!ui.first_frame_done) {
             change.flags |= EmbeddedUiChange::first;
         }
-        if (ui.first_frame_done && (size.width != ui.last_size.width || size.height != ui.last_size.height)) {
+        if (ui.first_frame_done && (size.width != ui.last_size.width || size.height != ui.last_size.height ||
+                                    change.pixel_width != ui.last_pixel_width ||
+                                    change.pixel_height != ui.last_pixel_height)) {
             change.flags |= EmbeddedUiChange::size_changed;
         }
         ui.first_frame_done = true;
@@ -582,7 +591,7 @@ PointerStyle EmbeddedHost::pointer_style(EmbeddedUi& ui) {
 
 EmbeddedRenderCaps EmbeddedHost::render_begin(std::uint32_t adapter_vendor_id, std::uint32_t adapter_device_id) {
     Impl& self = *impl_;
-    if (self.ui_thread && *self.ui_thread == std::this_thread::get_id()) {
+    if (self.ui_thread.load() == std::this_thread::get_id()) {
         throw UsageError("embedded UIs: the render calls can't be made on the UI thread");
     }
     if (self.render_thread && *self.render_thread != std::this_thread::get_id()) {

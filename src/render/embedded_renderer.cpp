@@ -140,7 +140,7 @@ EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedIma
             }
         });
         o.session->draw_embedded(ui_id);
-        ended = true;
+        ended = true; // ended below, once, whether that works or not
         result.target = target.end_access();
         return result;
     } catch (const gpu::DeviceLost&) {

@@ -182,7 +182,21 @@ struct EmbedTimeline {
     detail::EmbeddedTimeline* timeline;
 };
 
+// Hosts and UIs that another thread than the UI thread freed: they are freed at the end of the next update on the UI
+// thread, not inside it, because update() itself runs what other threads hand to the UI thread and would otherwise free
+// the host it is running in.
+std::mutex g_freed_mutex;
+std::vector<EmbedHost*> g_freed_hosts;
+std::vector<EmbedUi*> g_freed_uis;
+
 EmbedHost::~EmbedHost() {
+    {
+        // A UI queued for freeing is freed with its host, not again.
+        const std::lock_guard lock(g_freed_mutex);
+        std::erase_if(g_freed_uis, [this](const EmbedUi* queued) {
+            return std::ranges::find(uis, queued) != uis.end();
+        });
+    }
     while (!uis.empty()) {
         delete uis.back(); // removes itself
     }
@@ -206,12 +220,6 @@ EmbedUi::~EmbedUi() {
 }
 
 namespace {
-
-// Hosts and UIs that another thread than the UI thread freed: they are freed at the end of the next update on the UI
-// thread, not inside it, because update() itself runs what other threads hand to the UI thread.
-std::mutex g_freed_mutex;
-std::vector<EmbedHost*> g_freed_hosts;
-std::vector<EmbedUi*> g_freed_uis;
 
 // Frees what was queued. UI thread, with no call into a host going on.
 void free_queued() noexcept {
@@ -343,7 +351,8 @@ ELG_EXPORT EmbedUi* elg_embed_ui_new(EmbedHost* host, const ElgEmbedUiDesc* desc
 }
 
 /// Frees an embedded UI. The last one's freeing ends what the first one started. Callable from any thread: from
-/// another thread than the UI thread, the UI is freed at the end of the next elg_embed_update().
+/// another thread than the UI thread, the UI is freed at the end of the next elg_embed_update(). Don't free a UI, or
+/// its host, while elg_embed_render() draws it on the render thread: the host orders the two.
 ///
 /// @param take_ui The UI (consumed); may be null.
 ELG_EXPORT void elg_embed_ui_free(EmbedUi* take_ui) {
