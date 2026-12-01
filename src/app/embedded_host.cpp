@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-#include "app/embedded_host.h"
+#include <elg/embedded_host.h>
 
 #include "animation/frame_clock.h"
 #include "app/run_state.h"
@@ -98,7 +98,9 @@ class EmbeddedUi {
 public:
     EmbeddedUi(std::uint32_t id_, const EmbeddedUiDesc& desc_, const EmbeddedHostDesc& host, TextSystem& text)
         : id(id_), content(desc_.content), scale(desc_.scale), size(desc_.size), scheme(desc_.dark ? ColorScheme::dark : ColorScheme::light),
-          services(host), root(mount(text)) {}
+          services(host), root(mount(text)) {
+        content = nullptr; // it ran once: what it captured is let go of
+    }
 
     EmbeddedUi(const EmbeddedUi&) = delete;
     EmbeddedUi& operator=(const EmbeddedUi&) = delete;
@@ -525,6 +527,16 @@ bool EmbeddedHost::text_input(EmbeddedUi& ui, const TextInputEvent& event) {
     const bool redraw = ui.events.text_input(event);
     impl_->touched(ui, redraw);
     return ui.events.consumed();
+}
+
+bool EmbeddedHost::focus(EmbeddedUi& ui, bool focused) {
+    impl_->check_thread();
+    if (focused) {
+        return false;
+    }
+    const bool redraw = ui.events.focus(nullptr);
+    impl_->touched(ui, redraw);
+    return redraw;
 }
 
 PointerStyle EmbeddedHost::pointer_style(EmbeddedUi& ui) {

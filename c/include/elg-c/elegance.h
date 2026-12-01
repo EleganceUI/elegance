@@ -27,7 +27,7 @@ extern "C" {
 
 /// The ABI version this header declares: what elg_abi_version() returns for a library that
 /// matches it. A binding refuses to run with a library whose version differs.
-#define ELG_ABI_VERSION 7u
+#define ELG_ABI_VERSION 8u
 
 /// The kinds of error elg_take_error() returns.
 #define ELG_NO_ERROR 0
@@ -79,6 +79,10 @@ typedef struct ElgCppShapeStyle ElgCppShapeStyle;
 typedef struct ElgCppString ElgCppString;
 /// A handle to an elg::Effects.
 typedef struct ElgEffects ElgEffects;
+/// The host of a process's embedded UIs: the UIs' owner, with the functions the host gave Elegance.
+typedef struct ElgEmbedHost ElgEmbedHost;
+/// An embedded UI: a root view that the host lays out and paints without a window; its host owns it.
+typedef struct ElgEmbedUi ElgEmbedUi;
 /// A handle to an elg::EnvironmentValues.
 typedef struct ElgEnvironmentValues ElgEnvironmentValues;
 /// A handle to a std::vector<ForEachItem>.
@@ -1168,6 +1172,54 @@ typedef struct ElgHighlightRowStyleOptions {
     float corner_radius;     ///< The highlight's corner radius, in points.
     ElgEdgeInsets padding;   ///< Around the content, inside the highlight.
 } ElgHighlightRowStyleOptions;
+
+/// What a host gives Elegance when it is made.
+typedef struct ElgEmbedHostDesc {
+    /// Called on any thread when the host should call elg_embed_update(): after a task was posted, a timer or delay
+    /// came due, an effect was scheduled, glyphs finished, or a UI changed. It runs inside Elegance calls too. It
+    /// must only signal (wake the host's own loop) and not call Elegance. Args: null, ret: null. Required.
+    ElgClosure wake;
+    /// Called on the UI thread when a view reads the clipboard; args: null, ret: `ElgCppString*` (set it with
+    /// elg_string_assign()). A null `call`: there is no clipboard, and reading it gives the empty text.
+    ElgClosure clipboard_get;
+    /// Called on the UI thread when a view writes the clipboard; args: `ElgStr*` (valid during the call), ret: null.
+    /// A null `call`: writing does nothing.
+    ElgClosure clipboard_set;
+} ElgEmbedHostDesc;
+
+/// How an embedded UI is made.
+typedef struct ElgEmbedUiDesc {
+    float scale;       ///< Pixels per point; above 0.
+    uint32_t has_size; ///< 0: the UI is as big as its root view asks, and elg_embed_frame() reports the size.
+    ElgSize size;      ///< The UI's size in points, if `has_size`.
+    uint32_t dark;     ///< 1: the dark color scheme; 0: the light one.
+} ElgEmbedUiDesc;
+
+/// What elg_embed_update() found.
+typedef struct ElgEmbedUpdate {
+    uint64_t next_due_in_ns; ///< If `has_next_due`: when to call elg_embed_update() again if nothing wakes the host first.
+    uint32_t has_next_due;   ///< 1 when `next_due_in_ns` is set.
+    uint32_t frame_needed;   ///< 1 when a UI needs elg_embed_frame().
+} ElgEmbedUpdate;
+
+/// A UI that elg_embed_frame() laid out and painted.
+typedef struct ElgEmbedUiChange {
+    ElgEmbedUi* ui;       ///< The UI (borrowed).
+    ElgSize size;         ///< Its size in points.
+    uint32_t pixel_width; ///< Its size in pixels at its scale.
+    uint32_t pixel_height;
+    uint32_t flags;       ///< Bit 0: its first frame. Bit 1: its size changed since the frame before.
+} ElgEmbedUiChange;
+
+/// What an embedded UI answers to an input event.
+typedef struct ElgEmbedInputResult {
+    uint32_t handled; ///< 1 when a handler took the event or Elegance acted on it (Tab moving focus, Copy).
+    /// The pointer's style that the UI wants over the pointer after the event, as an elg::PointerStyle: 1 arrow, 2
+    /// pointer (a hand), 3 text (the I-beam), 4 crosshair, 5 move, 6 wait, 7 progress, 8 resize horizontal, 9 resize
+    /// vertical, 10 resize top-left to bottom-right, 11 resize top-right to bottom-left, 12 not allowed. The arrow
+    /// when the pointer isn't inside the UI; never 0.
+    uint32_t pointer_style;
+} ElgEmbedInputResult;
 
 // --- Errors ---
 
@@ -6290,6 +6342,116 @@ bool elg_row_config_state(const ElgRowConfiguration* c, int32_t which);
 /// @param out Receives each line.
 /// @param ctx Passed to `out`.
 void elg_layouts_styles(ElgStrSink out, void* ctx);
+
+/// Makes the host of a process's embedded UIs, which is where UIs are made, updated and framed. The thread that
+/// makes the first UI is the UI thread until the last one is freed. Only one host at a time can have UIs, and none
+/// can while an app runs. Callable from any thread.
+///
+/// @param desc The host's functions (borrowed); their closures are consumed.
+/// @return The host, owned by the caller (elg_embed_host_free()), or nullptr with a UsageError if `desc` is null or
+///   `wake` has no call.
+ElgEmbedHost* elg_embed_host_new(const ElgEmbedHostDesc* desc);
+
+/// Frees a host and every UI that is left. Call it on the UI thread, once the render side is done.
+///
+/// @param take_host The host (consumed); may be null.
+void elg_embed_host_free(ElgEmbedHost* take_host);
+
+/// Makes an embedded UI, the first of them starting what the host's update and frame calls need. The calling thread
+/// becomes the UI thread, and every later call except the render ones must come from it.
+///
+/// @param host The host (borrowed).
+/// @param desc The UI's scale, size and color scheme (borrowed).
+/// @param content Consumed closure, called once on the UI thread before this returns; args: null, ret: `View*` (set
+///   it with elg_view_move_into()). Required: none is a usage error.
+/// @return The UI, owned by the host and freed by elg_embed_ui_free() or with the host, or nullptr with a
+///   UsageError (an app runs, another thread is the UI thread, a bad scale, no content).
+ElgEmbedUi* elg_embed_ui_new(ElgEmbedHost* host, const ElgEmbedUiDesc* desc, ElgClosure content);
+
+/// Frees an embedded UI. The last one's freeing ends what the first one started.
+///
+/// @param take_ui The UI (consumed); may be null.
+void elg_embed_ui_free(ElgEmbedUi* take_ui);
+
+/// Changes a UI's scale.
+///
+/// @param ui The UI (borrowed).
+/// @param scale Pixels per point; above 0, else a usage error.
+void elg_embed_ui_set_scale(ElgEmbedUi* ui, float scale);
+
+/// Changes a UI's size.
+///
+/// @param ui The UI (borrowed).
+/// @param has_size 0: the UI is as big as its root view asks.
+/// @param size The size in points, if `has_size`.
+void elg_embed_ui_set_size(ElgEmbedUi* ui, uint32_t has_size, ElgSize size);
+
+/// Changes a UI's color scheme.
+///
+/// @param ui The UI (borrowed).
+/// @param dark 1: the dark color scheme; 0: the light one.
+void elg_embed_ui_set_dark(ElgEmbedUi* ui, uint32_t dark);
+
+/// Runs the work that the host was woken for: posted tasks, timers that are due, effects, and what the UIs' views
+/// started. It never waits for the GPU or the render side.
+///
+/// @param host The host (borrowed).
+/// @param out Receives whether a frame is needed and when to come back; may be null.
+void elg_embed_update(ElgEmbedHost* host, ElgEmbedUpdate* out);
+
+/// Lays out and paints each UI that needs it, and reports it with its size, which for a UI without one is the size
+/// its root view asks for.
+///
+/// @param host The host (borrowed).
+/// @param changed Consumed closure, called once for each UI before this returns; args: `ElgEmbedUiChange*` (valid
+///   during the call), ret: null. Required: none is a usage error.
+void elg_embed_frame(ElgEmbedHost* host, ElgClosure changed);
+
+/// Gives a UI a pointer event, in the UI's points: a press or release (kinds 0 and 1), a move (2 or 4), or the pointer
+/// leaving (3, cancel). A press on a `.window_drag_area()` is not handled, so the host can move its window.
+///
+/// @param ui The UI (borrowed).
+/// @param event The event (borrowed).
+/// @param out Receives the answer; may be null.
+void elg_embed_pointer(ElgEmbedUi* ui, const ElgPointerEvent* event, ElgEmbedInputResult* out);
+
+/// Gives a UI a scroll event, in the UI's points.
+///
+/// @param ui The UI (borrowed).
+/// @param event The event (borrowed); `location` is where the pointer is.
+/// @param out Receives the answer; may be null.
+void elg_embed_scroll(ElgEmbedUi* ui, const ElgScrollEvent* event, ElgEmbedInputResult* out);
+
+/// Tells a UI that its keyboard focus moved away from it or came back. Moving away takes focus from the view that has
+/// it; coming back gives it to no view.
+///
+/// @param ui The UI (borrowed).
+/// @param focused 1: the UI has the host's keyboard focus; 0: it lost it.
+/// @param out Receives the answer (handled: 1 when a view lost focus); may be null.
+void elg_embed_focus(ElgEmbedUi* ui, uint32_t focused, ElgEmbedInputResult* out);
+
+/// Gives a UI a key event.
+///
+/// @param ui The UI (borrowed).
+/// @param event The event (borrowed).
+/// @param out Receives the answer; may be null.
+void elg_embed_key(ElgEmbedUi* ui, const ElgKeyEvent* event, ElgEmbedInputResult* out);
+
+/// Gives a UI text from the keyboard or an input method.
+///
+/// @param ui The UI (borrowed).
+/// @param event The event (borrowed); its text is copied.
+/// @param out Receives the answer; may be null.
+void elg_embed_text(ElgEmbedUi* ui, const ElgTextInputEvent* event, ElgEmbedInputResult* out);
+
+// --- ABI layout ---
+
+/// Describes the layout of this file's structs, for a binding's layout test: one line per struct,
+/// "name size align", then " field:offset" for each of its fields, in order.
+///
+/// @param out Receives each line.
+/// @param ctx Passed to `out`.
+void elg_layouts_embed(ElgStrSink out, void* ctx);
 
 #ifdef __cplusplus
 } // extern "C"

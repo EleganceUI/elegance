@@ -2,13 +2,15 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-#ifndef ELG_APP_EMBEDDED_HOST_H
-#define ELG_APP_EMBEDDED_HOST_H
+#ifndef ELG_EMBEDDED_HOST_H
+#define ELG_EMBEDDED_HOST_H
 
-// Embedded UIs (ELGSPEC-0038): UIs that a host program lays out and paints through this class, from threads of its own,
+// The bridge that the C API reaches embedded UIs through, as gpu_image.h is for GPU images; not part of the public C++
+// API. Embedded UIs (ELGSPEC-0038): UIs that a host program lays out and paints through this class, from threads of its own,
 // without App::run, platform windows or swapchains.
 
 #include <elg/events.h>
+#include <elg/export.h>
 #include <elg/geometry.h>
 #include <elg/view.h>
 
@@ -61,7 +63,7 @@ struct EmbeddedUpdate {
 // The embedded UIs of a process: they share the UI thread and the glyph atlas. A process has at most one host at a
 // time. Making the first UI starts what App::run starts for the UI thread (posted tasks, app errors, releases) and a
 // thread that wakes the host for timers; destroying the last UI stops them.
-class EmbeddedHost {
+class ELG_API EmbeddedHost {
 public:
     explicit EmbeddedHost(EmbeddedHostDesc desc);
     ~EmbeddedHost(); // destroys every UI left
@@ -89,6 +91,9 @@ public:
     bool scroll(EmbeddedUi& ui, const ScrollEvent& event);
     bool key(EmbeddedUi& ui, const KeyEvent& event);
     bool text_input(EmbeddedUi& ui, const TextInputEvent& event);
+    // The UI's keyboard focus: the host's focus moved to another UI or program (false), which takes focus from the
+    // view that has it, or came back to this one (true), which gives it to no view.
+    bool focus(EmbeddedUi& ui, bool focused);
     // The pointer's style over the UI after the last event (the arrow when it isn't inside).
     [[nodiscard]] PointerStyle pointer_style(EmbeddedUi& ui);
 
@@ -103,4 +108,4 @@ private:
 
 } // namespace elg::detail
 
-#endif // ELG_APP_EMBEDDED_HOST_H
+#endif // ELG_EMBEDDED_HOST_H

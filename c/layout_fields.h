@@ -97,5 +97,10 @@
 #define ELG_FIELDS_ElgKnobSliderStyleOptions(X) X(ElgKnobSliderStyleOptions, track) X(ElgKnobSliderStyleOptions, fill) X(ElgKnobSliderStyleOptions, track_thickness) X(ElgKnobSliderStyleOptions, knob_size)
 #define ELG_FIELDS_ElgBarNavigationStackStyleOptions(X) X(ElgBarNavigationStackStyleOptions, height) X(ElgBarNavigationStackStyleOptions, background) X(ElgBarNavigationStackStyleOptions, title_font) X(ElgBarNavigationStackStyleOptions, back_color) X(ElgBarNavigationStackStyleOptions, shows_divider)
 #define ELG_FIELDS_ElgHighlightRowStyleOptions(X) X(ElgHighlightRowStyleOptions, selected) X(ElgHighlightRowStyleOptions, on_selected) X(ElgHighlightRowStyleOptions, hovered) X(ElgHighlightRowStyleOptions, corner_radius) X(ElgHighlightRowStyleOptions, padding)
+#define ELG_FIELDS_ElgEmbedHostDesc(X) X(ElgEmbedHostDesc, wake) X(ElgEmbedHostDesc, clipboard_get) X(ElgEmbedHostDesc, clipboard_set)
+#define ELG_FIELDS_ElgEmbedUiDesc(X) X(ElgEmbedUiDesc, scale) X(ElgEmbedUiDesc, has_size) X(ElgEmbedUiDesc, size) X(ElgEmbedUiDesc, dark)
+#define ELG_FIELDS_ElgEmbedUpdate(X) X(ElgEmbedUpdate, next_due_in_ns) X(ElgEmbedUpdate, has_next_due) X(ElgEmbedUpdate, frame_needed)
+#define ELG_FIELDS_ElgEmbedUiChange(X) X(ElgEmbedUiChange, ui) X(ElgEmbedUiChange, size) X(ElgEmbedUiChange, pixel_width) X(ElgEmbedUiChange, pixel_height) X(ElgEmbedUiChange, flags)
+#define ELG_FIELDS_ElgEmbedInputResult(X) X(ElgEmbedInputResult, handled) X(ElgEmbedInputResult, pointer_style)
 
 #endif // ELG_C_LAYOUT_FIELDS_H

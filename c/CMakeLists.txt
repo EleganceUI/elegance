@@ -63,6 +63,7 @@ set(C_API_SOURCES
         ext.cpp
         platform.cpp
         styles.cpp
+        embed.cpp
 )
 
 if (ELG_C_STATIC)

@@ -119,6 +119,7 @@ static void layouts_match(void) {
     elg_layouts_ext(append, &text);
     elg_layouts_platform(append, &text);
     elg_layouts_styles(append, &text);
+    elg_layouts_embed(append, &text);
     Text error = {NULL, 0};
     CHECK(elg_take_error(append, &error) == ELG_NO_ERROR);
     free(error.data);
@@ -414,6 +415,111 @@ static void handles_to_ended_state(void) {
     CHECK(take_error() == ELG_USAGE_ERROR);
 }
 
+// --- Embedded UIs ---
+
+static bool root_view(void* data, void* args, void* ret) {
+    (void)args;
+    ++((Counts*)data)->calls;
+    elg_view_move_into((ElgView*)ret, elg_empty_view());
+    return true;
+}
+
+static ElgClosure view_closure(Counts* counts) {
+    const ElgClosure made = {counts, root_view, count_drop};
+    return made;
+}
+
+typedef struct {
+    ElgEmbedHost* host;
+    int32_t error;
+} UpdateFromElsewhere;
+
+static void update_from_another_thread(void* context) {
+    UpdateFromElsewhere* update = (UpdateFromElsewhere*)context;
+    elg_embed_update(update->host, NULL);
+    update->error = take_error();
+}
+
+static void embedded_uis(void) {
+    Counts wake = {0, 0};
+    Counts get = {0, 0};
+    Counts set = {0, 0};
+
+    // A host needs a wake function; the closures it was given are dropped once when it isn't made.
+    ElgEmbedHostDesc none_wake = {none(&wake), none(&get), closure(&set)};
+    CHECK(elg_embed_host_new(&none_wake) == NULL);
+    CHECK(take_error() == ELG_USAGE_ERROR);
+    CHECK(wake.drops == 1);
+    CHECK(get.drops == 1);
+    CHECK(set.drops == 1);
+    CHECK(elg_embed_host_new(NULL) == NULL);
+    CHECK(take_error() == ELG_USAGE_ERROR);
+
+    wake = (Counts){0, 0};
+    ElgEmbedHostDesc desc = {closure(&wake), none(&get), none(&set)};
+    ElgEmbedHost* host = elg_embed_host_new(&desc);
+    CHECK(host != NULL);
+    CHECK(take_error() == ELG_NO_ERROR);
+
+    // A UI with a scale of 0 isn't made, and its content is dropped once; the next one is.
+    Counts content = {0, 0};
+    ElgEmbedUiDesc bad = {0.0f, 0, {0, 0}, 0};
+    CHECK(elg_embed_ui_new(host, &bad, view_closure(&content)) == NULL);
+    CHECK(take_error() == ELG_USAGE_ERROR);
+    CHECK(content.drops == 1);
+
+    content = (Counts){0, 0};
+    ElgEmbedUiDesc good = {1.0f, 1, {40, 20}, 0};
+    ElgEmbedUi* ui = elg_embed_ui_new(host, &good, view_closure(&content));
+    CHECK(ui != NULL);
+    CHECK(take_error() == ELG_NO_ERROR);
+    CHECK(content.calls == 1);
+    CHECK(content.drops == 1);
+
+    ElgEmbedUpdate update = {0, 0, 0};
+    elg_embed_update(host, &update);
+    CHECK(update.frame_needed == 1);
+
+    // The frame's closure is called once for the UI, and dropped once.
+    Counts changed = {0, 0};
+    elg_embed_frame(host, closure(&changed));
+    CHECK(changed.calls == 1);
+    CHECK(changed.drops == 1);
+    elg_embed_frame(host, closure(&changed));
+    CHECK(changed.calls == 1); // nothing changed since
+    CHECK(changed.drops == 2);
+    Counts no_frame = {0, 0};
+    elg_embed_frame(host, none(&no_frame));
+    CHECK(take_error() == ELG_USAGE_ERROR);
+    CHECK(no_frame.drops == 1);
+
+    // Input on a UI with nothing to take it is not handled, and the pointer is an arrow.
+    ElgEmbedInputResult input = {1, 0};
+    const ElgPointerEvent move = {2, {5, 5}, 0, 1, 0, {5, 5}};
+    elg_embed_pointer(ui, &move, &input);
+    CHECK(take_error() == ELG_NO_ERROR);
+    CHECK(input.handled == 0);
+    CHECK(input.pointer_style == 1);
+
+    // Another thread than the UI thread can't update the host.
+    UpdateFromElsewhere elsewhere = {host, ELG_NO_ERROR};
+    elg_test_on_another_thread(update_from_another_thread, &elsewhere);
+    CHECK(elsewhere.error == ELG_USAGE_ERROR);
+
+    // Freeing the host frees the UI that is left; freeing a UI then ends the run and a new one can be made.
+    elg_embed_host_free(host);
+    host = elg_embed_host_new(&(ElgEmbedHostDesc){closure(&wake), none(&get), none(&set)});
+    CHECK(host != NULL);
+    content = (Counts){0, 0};
+    ui = elg_embed_ui_new(host, &good, view_closure(&content));
+    CHECK(ui != NULL);
+    elg_embed_ui_free(ui);
+    ui = elg_embed_ui_new(host, &good, view_closure(&content));
+    CHECK(ui != NULL);
+    CHECK(take_error() == ELG_NO_ERROR);
+    elg_embed_host_free(host);
+}
+
 int main(void) {
     CHECK(elg_abi_version() == ELG_ABI_VERSION);
     CHECK(elg_c_api_function_count > 0);
@@ -425,6 +531,7 @@ int main(void) {
     closures_are_dropped_once();
     calls_from_the_wrong_thread();
     handles_to_ended_state();
+    embedded_uis();
     if (failures) {
         fprintf(stderr, "%d C API checks failed\n", failures);
         return 1;

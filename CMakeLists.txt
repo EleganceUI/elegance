@@ -151,7 +151,7 @@ add_subdirectory(src)
 # The C API as Elegance's own builds see it: compiled, not linked into anything (c/CMakeLists.txt
 # builds the shared library bindings use).
 if (ELG_C_API)
-    add_library(elegance_c_api OBJECT c/core.cpp c/views.cpp c/ext.cpp c/platform.cpp c/styles.cpp)
+    add_library(elegance_c_api OBJECT c/core.cpp c/views.cpp c/ext.cpp c/platform.cpp c/styles.cpp c/embed.cpp)
     target_link_libraries(elegance_c_api PRIVATE elegance)
     elegance_c_api_warnings(elegance_c_api)
     if (MSVC)

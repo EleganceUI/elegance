@@ -4,7 +4,7 @@
 
 // Embedded UIs (ELGSPEC-0038): created, updated and framed by a host with no window system.
 
-#include "app/embedded_host.h"
+#include <elg/embedded_host.h>
 
 #include <elg/app.h>
 #include <elg/error.h>

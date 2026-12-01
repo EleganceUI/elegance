@@ -97,6 +97,11 @@ static const ElgFieldReference fields_ElgProgressStyleOptions[] = {{"track", off
 static const ElgFieldReference fields_ElgKnobSliderStyleOptions[] = {{"track", offsetof(ElgKnobSliderStyleOptions, track)}, {"fill", offsetof(ElgKnobSliderStyleOptions, fill)}, {"track_thickness", offsetof(ElgKnobSliderStyleOptions, track_thickness)}, {"knob_size", offsetof(ElgKnobSliderStyleOptions, knob_size)}};
 static const ElgFieldReference fields_ElgBarNavigationStackStyleOptions[] = {{"height", offsetof(ElgBarNavigationStackStyleOptions, height)}, {"background", offsetof(ElgBarNavigationStackStyleOptions, background)}, {"title_font", offsetof(ElgBarNavigationStackStyleOptions, title_font)}, {"back_color", offsetof(ElgBarNavigationStackStyleOptions, back_color)}, {"shows_divider", offsetof(ElgBarNavigationStackStyleOptions, shows_divider)}};
 static const ElgFieldReference fields_ElgHighlightRowStyleOptions[] = {{"selected", offsetof(ElgHighlightRowStyleOptions, selected)}, {"on_selected", offsetof(ElgHighlightRowStyleOptions, on_selected)}, {"hovered", offsetof(ElgHighlightRowStyleOptions, hovered)}, {"corner_radius", offsetof(ElgHighlightRowStyleOptions, corner_radius)}, {"padding", offsetof(ElgHighlightRowStyleOptions, padding)}};
+static const ElgFieldReference fields_ElgEmbedHostDesc[] = {{"wake", offsetof(ElgEmbedHostDesc, wake)}, {"clipboard_get", offsetof(ElgEmbedHostDesc, clipboard_get)}, {"clipboard_set", offsetof(ElgEmbedHostDesc, clipboard_set)}};
+static const ElgFieldReference fields_ElgEmbedUiDesc[] = {{"scale", offsetof(ElgEmbedUiDesc, scale)}, {"has_size", offsetof(ElgEmbedUiDesc, has_size)}, {"size", offsetof(ElgEmbedUiDesc, size)}, {"dark", offsetof(ElgEmbedUiDesc, dark)}};
+static const ElgFieldReference fields_ElgEmbedUpdate[] = {{"next_due_in_ns", offsetof(ElgEmbedUpdate, next_due_in_ns)}, {"has_next_due", offsetof(ElgEmbedUpdate, has_next_due)}, {"frame_needed", offsetof(ElgEmbedUpdate, frame_needed)}};
+static const ElgFieldReference fields_ElgEmbedUiChange[] = {{"ui", offsetof(ElgEmbedUiChange, ui)}, {"size", offsetof(ElgEmbedUiChange, size)}, {"pixel_width", offsetof(ElgEmbedUiChange, pixel_width)}, {"pixel_height", offsetof(ElgEmbedUiChange, pixel_height)}, {"flags", offsetof(ElgEmbedUiChange, flags)}};
+static const ElgFieldReference fields_ElgEmbedInputResult[] = {{"handled", offsetof(ElgEmbedInputResult, handled)}, {"pointer_style", offsetof(ElgEmbedInputResult, pointer_style)}};
 
 const ElgLayoutReference elg_c_api_layouts[] = {
     {"ElgGpuImageFence", sizeof(ElgGpuImageFence), _Alignof(ElgGpuImageFence), fields_ElgGpuImageFence, 4},
@@ -187,5 +192,10 @@ const ElgLayoutReference elg_c_api_layouts[] = {
     {"ElgKnobSliderStyleOptions", sizeof(ElgKnobSliderStyleOptions), _Alignof(ElgKnobSliderStyleOptions), fields_ElgKnobSliderStyleOptions, 4},
     {"ElgBarNavigationStackStyleOptions", sizeof(ElgBarNavigationStackStyleOptions), _Alignof(ElgBarNavigationStackStyleOptions), fields_ElgBarNavigationStackStyleOptions, 5},
     {"ElgHighlightRowStyleOptions", sizeof(ElgHighlightRowStyleOptions), _Alignof(ElgHighlightRowStyleOptions), fields_ElgHighlightRowStyleOptions, 5},
+    {"ElgEmbedHostDesc", sizeof(ElgEmbedHostDesc), _Alignof(ElgEmbedHostDesc), fields_ElgEmbedHostDesc, 3},
+    {"ElgEmbedUiDesc", sizeof(ElgEmbedUiDesc), _Alignof(ElgEmbedUiDesc), fields_ElgEmbedUiDesc, 4},
+    {"ElgEmbedUpdate", sizeof(ElgEmbedUpdate), _Alignof(ElgEmbedUpdate), fields_ElgEmbedUpdate, 3},
+    {"ElgEmbedUiChange", sizeof(ElgEmbedUiChange), _Alignof(ElgEmbedUiChange), fields_ElgEmbedUiChange, 5},
+    {"ElgEmbedInputResult", sizeof(ElgEmbedInputResult), _Alignof(ElgEmbedInputResult), fields_ElgEmbedInputResult, 2},
 };
 const size_t elg_c_api_layout_count = sizeof(elg_c_api_layouts) / sizeof(elg_c_api_layouts[0]);

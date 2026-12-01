@@ -29,7 +29,7 @@ LAYOUT_FIELDS = ROOT / "c" / "layout_fields.h"
 LAYOUTS = ROOT / "tests" / "c_api_layouts.c"
 GPU_IMAGE = ROOT / "include" / "elg" / "gpu_image.h"
 SHIM = ROOT / "c" / "shim.h"
-SOURCES = [ROOT / "c" / name for name in ("core.cpp", "views.cpp", "ext.cpp", "platform.cpp", "styles.cpp")]
+SOURCES = [ROOT / "c" / name for name in ("core.cpp", "views.cpp", "ext.cpp", "platform.cpp", "styles.cpp", "embed.cpp")]
 
 LICENSE = """// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
 // If a copy of the MPL was not distributed with this file, You can obtain one at
@@ -50,7 +50,8 @@ OPAQUE = {
     "AudioStream": "ElgAudioStream", "AudioRecorder": "ElgAudioRecorder", "Camera": "ElgCamera",
     "VideoPlayer": "ElgVideoPlayer", "VideoFeed": "ElgVideoFeed", "TrayIcon": "ElgTrayIcon",
     "ModuleEntry": "ElgModuleEntry", "Timer": "ElgTimer", "TokenSet": "ElgTokenSet",
-    "Prop<float>": "ElgPropF32", "Prop<Color>": "ElgPropColor",
+    "Prop<float>": "ElgPropF32", "Prop<Color>": "ElgPropColor", "EmbedHost": "ElgEmbedHost",
+    "EmbedUi": "ElgEmbedUi",
     # Closures' results, written through the C API (elg_string_assign(), ...).
     "std::string": "ElgCppString", "Font": "ElgCppFont", "ShapeStyle": "ElgCppShapeStyle",
     "std::optional<float>": "ElgOptFloat", "std::vector<TextSpan>": "ElgTextSpans",
@@ -62,6 +63,8 @@ OPAQUE_DOCS = {
     "ElgCppFont": "an elg::Font: a closure's font result",
     "ElgCppShapeStyle": "an elg::ShapeStyle: a closure's style result",
     "ElgOptFloat": "a std::optional<float>: a closure's optional result",
+    "ElgEmbedHost": "the host of a process's embedded UIs: the UIs' owner, with the functions the host gave Elegance",
+    "ElgEmbedUi": "an embedded UI: a root view that the host lays out and paints without a window; its host owns it",
 }
 
 
