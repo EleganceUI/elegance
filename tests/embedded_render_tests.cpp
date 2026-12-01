@@ -21,9 +21,12 @@
 #include <webgpu/webgpu_cpp.h>
 
 #include <algorithm>
+#include <filesystem>
 #include <atomic>
 #include <cstring>
+#include <chrono>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace elg;
@@ -214,3 +217,75 @@ TEST_CASE("a lost device says so, and a new one draws every embedded UI again", 
     renderer.reset();
     host.destroy_ui(ui);
 }
+
+TEST_CASE("every embedded UI that was framed can be drawn, whichever is drawn first", "[embedded][.gpu]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host({.wake = [&wakes] { ++wakes; }});
+    EmbeddedUi& first = host.create_ui({.content = [] { return Rectangle().fill(Color(0.8f, 0.1f, 0.1f, 1)); },
+                                        .scale = 1,
+                                        .size = Size{20, 10}});
+    EmbeddedUi& second = host.create_ui({.content = [] { return Rectangle().fill(Color(0.1f, 0.1f, 0.8f, 1)); },
+                                         .scale = 1,
+                                         .size = Size{30, 12}});
+    host.update();
+    REQUIRE(host.frame().size() == 2);
+
+    EmbeddedRenderer renderer(host.frame_mailbox(), host.render_kept());
+    if (renderer.device().backend() == wgpu::BackendType::Null) {
+        SKIP("no GPU draws here");
+    }
+    // The first draw takes the frames of both UIs from the mailbox: the second's must be kept for its own draw.
+    LocalImage a(renderer.device(), 20, 10);
+    LocalImage b(renderer.device(), 30, 12);
+    REQUIRE(renderer.render(EmbeddedHost::id(first), a, {}).status == EmbeddedRenderer::Status::ok);
+    REQUIRE(renderer.render(EmbeddedHost::id(second), b, {}).status == EmbeddedRenderer::Status::ok);
+    const std::vector<std::uint8_t> red = a.read();
+    const std::vector<std::uint8_t> blue = b.read();
+    CHECK(red[0] > 150);
+    CHECK(red[2] < 100);
+    CHECK(blue[2] > 150);
+    CHECK(blue[0] < 100);
+
+    // A UI that is freed is gone from the renderer too: it has no frame to draw any more.
+    const std::uint32_t gone = EmbeddedHost::id(second);
+    host.destroy_ui(second);
+    CHECK(renderer.render(gone, b, {}).status == EmbeddedRenderer::Status::no_frame);
+    host.destroy_ui(first);
+}
+
+#if defined(__linux__)
+namespace {
+int threads_of_process() {
+    int count = 0;
+    for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+        ++count;
+    }
+    return count;
+}
+} // namespace
+
+TEST_CASE("the render side and the last UI leave no thread of Elegance's running", "[embedded][.gpu]") {
+    std::atomic<int> wakes = 0;
+    const int before = threads_of_process();
+    {
+        EmbeddedHost host({.wake = [&wakes] { ++wakes; }});
+        EmbeddedUi& ui = host.create_ui({.content = [] { return sample_content(); }, .scale = 1, .size = Size{20, 20}});
+        host.update();
+        host.frame();
+        {
+            EmbeddedRenderer renderer(host.frame_mailbox(), host.render_kept());
+            if (renderer.device().backend() == wgpu::BackendType::Null) {
+                SKIP("no GPU draws here");
+            }
+            LocalImage image(renderer.device(), 20, 20);
+            REQUIRE(renderer.render(EmbeddedHost::id(ui), image, {}).status == EmbeddedRenderer::Status::ok);
+        } // the render side ends first
+        host.destroy_ui(ui);
+    }
+    // The device's own threads (Dawn's) may take a moment to end after their owner; Elegance's don't outlive it.
+    for (int i = 0; i < 100 && threads_of_process() > before; ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    CHECK(threads_of_process() <= before);
+}
+#endif

@@ -25,6 +25,7 @@
 
 #include <functional>
 #include <numeric>
+#include <unordered_set>
 #include <variant>
 
 namespace elg::detail {
@@ -85,6 +86,7 @@ struct RenderSession::Impl {
 
     // Runs the commands of a batch.
     void apply_commands(RenderBatch& batch) {
+        removed.clear();
         for (RenderCommand& command : batch.commands) {
             std::visit(Overloaded{
                            [&](const AddWindowCommand& add) {
@@ -92,6 +94,7 @@ struct RenderSession::Impl {
                                add_window(add);
                            },
                            [&](const RemoveWindowCommand& remove) {
+                               removed.insert(remove.window_id);
                                windows.erase(remove.window_id);
                                embedded.erase(remove.window_id);
                                kept.windows.erase(remove.window_id);
@@ -133,6 +136,8 @@ struct RenderSession::Impl {
     VideoTextures videos;
     RenderResources resources;
     std::unordered_map<std::uint32_t, std::unique_ptr<WindowTarget>> windows;
+    // The windows that the commands of the batch last run removed: a frame of the batch for one is dropped.
+    std::unordered_set<std::uint32_t> removed;
     // The presenters of the windows of embedded UIs, which the windows own.
     std::unordered_map<std::uint32_t, gpu::SharedImagePresenter*> embedded;
 };
@@ -204,8 +209,9 @@ void RenderSession::stage(RenderBatch& batch) {
     Impl& s = *impl_;
     s.apply_commands(batch);
     for (WindowFrame& frame : batch.frames) {
-        // A frame for a UI that was removed in the meantime is dropped.
-        if (!s.embedded.contains(frame.window_id)) {
+        // A frame for a UI that was removed in the meantime is dropped. The others are kept, also those of UIs that
+        // have no target yet: a host renders its UIs one after the other.
+        if (s.removed.contains(frame.window_id)) {
             continue;
         }
         const std::uint32_t id = frame.window_id;

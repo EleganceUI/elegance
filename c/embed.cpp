@@ -654,6 +654,9 @@ ELG_EXPORT void elg_embed_timeline_free(EmbedTimeline* take_timeline) {
 ///   it was. A usage error or GPU error records an error and returns 5.
 ELG_EXPORT uint32_t elg_embed_render(EmbedHost* host, EmbedUi* ui, const ElgEmbedRender* render, ElgEmbedRendered* out) {
     ELG_TRY_ANY_THREAD
+    if (ui == nullptr || render == nullptr) {
+        throw UsageError("elg_embed_render(): a UI and what to draw are needed");
+    }
     detail::EmbeddedRenderRequest request;
     request.ui = ui->ui;
     request.target = render->target != nullptr ? render->target->image : nullptr;
