@@ -208,6 +208,9 @@ ELG_API void begin_batch() noexcept;
 // Ends a batch; the outermost one runs the scheduled effects when `flush` is true and a flush may
 // run now (see flush_effects()).
 ELG_API void end_batch(bool flush);
+// Whether something observes reads (an effect, a computed value or a paint read is running): what untrack hides.
+// For the UI thread: it reads state that the runtime writes without a lock.
+ELG_API bool is_tracking() noexcept;
 ELG_API void begin_untracked() noexcept;
 ELG_API void end_untracked() noexcept;
 // Runs scheduled effects, until none are left. Does nothing inside a batch or a DeferEffects, while

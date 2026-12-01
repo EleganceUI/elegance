@@ -929,6 +929,16 @@ EnvironmentValues* token_environment(bool dark) {
     return environment;
 }
 
+// Sets the UI thread as App::run does, and clears it when the test ends, also when a check ended it.
+struct UiThreadScope {
+    UiThreadScope() { detail::set_ui_thread(std::this_thread::get_id()); }
+    ~UiThreadScope() { detail::set_ui_thread(std::nullopt); }
+    UiThreadScope(const UiThreadScope&) = delete;
+    UiThreadScope& operator=(const UiThreadScope&) = delete;
+    UiThreadScope(UiThreadScope&&) = delete;
+    UiThreadScope& operator=(UiThreadScope&&) = delete;
+};
+
 bool near(float a, float b) {
     return std::fabs(a - b) < 1e-6f;
 }
@@ -1082,7 +1092,7 @@ TEST_CASE("tokens replaced below a view: the modifier takes the set", "[c-api][t
 TEST_CASE("a token is not read off the UI thread of a running App", "[c-api][tokens][threads]") {
     (void)take_error();
     EnvironmentValues* const environment = token_environment(false);
-    detail::set_ui_thread(std::this_thread::get_id()); // as App::run does
+    const UiThreadScope ui_thread; // as App::run does, cleared also when a check ends the test
     float number = 7;
     bool read = true;
     int32_t kind = 0;
@@ -1096,7 +1106,6 @@ TEST_CASE("a token is not read off the UI thread of a running App", "[c-api][tok
     CHECK(number == 7);
     CHECK(elg_env_get_token_number(environment, name_of("spacing.8"), &number)); // on the UI thread
     CHECK(number == 8);
-    detail::set_ui_thread(std::nullopt);
     elg_env_free(environment);
 }
 
