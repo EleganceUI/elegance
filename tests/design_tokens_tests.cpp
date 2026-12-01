@@ -39,6 +39,16 @@ bool same(Color a, Color b) {
            a.a == Approx(b.a).margin(1e-6);
 }
 
+// Sets the UI thread as App::run does, and clears it when the test ends, also when a REQUIRE ended it.
+struct UiThread {
+    UiThread() { detail::set_ui_thread(std::this_thread::get_id()); }
+    ~UiThread() { detail::set_ui_thread(std::nullopt); }
+    UiThread(const UiThread&) = delete;
+    UiThread& operator=(const UiThread&) = delete;
+    UiThread(UiThread&&) = delete;
+    UiThread& operator=(UiThread&&) = delete;
+};
+
 } // namespace
 
 TEST_CASE("a token is read by name in the color scheme of the environment", "[tokens][read]") {
@@ -157,7 +167,7 @@ TEST_CASE("DesignTokens needs views to be built, and the UI thread of a running 
 
     // Another thread while an App runs: in every build, for a token of a plain environment, whose read has no
     // reactive value to catch it.
-    detail::set_ui_thread(std::this_thread::get_id());
+    const UiThread ui_thread;
     const EnvironmentValues environment = environment_in(ColorScheme::light);
     const DesignTokens tokens(environment);
     bool made_threw = false;
@@ -178,5 +188,4 @@ TEST_CASE("DesignTokens needs views to be built, and the UI thread of a running 
     CHECK(made_threw);
     CHECK(read_threw);
     CHECK(tokens.number("spacing.8") == 8); // on the UI thread
-    detail::set_ui_thread(std::nullopt);
 }

@@ -10,10 +10,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <atomic>
+#include <exception>
+#include <latch>
 #include <map>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
+#include <vector>
 
 using namespace elg;
 
@@ -169,4 +174,38 @@ TEST_CASE("building views below tokens from state doesn't subscribe what builds 
     set = replaced;
     detail::flush_effects();
     CHECK(builds == 1);
+}
+
+TEST_CASE("tokens are applied to environments from several threads at once", "[tokens][modifier][threads]") {
+    // No App runs and no views are built: a program may apply tokens to environments of its own, as the C API's
+    // callers do. Applying them must not write what the runtime of the UI thread keeps.
+    constexpr int kThreads = 8;
+    constexpr int kRounds = 400;
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    std::atomic<int> failures{0};
+    std::latch start(kThreads); // they all start applying at once
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&] {
+            start.arrive_and_wait();
+            for (int round = 0; round < kRounds; ++round) {
+                try {
+                    TokenSet set;
+                    set.length("spacing.8", static_cast<float>(round));
+                    EnvironmentValues environment;
+                    TokensModifier(set).apply(environment);
+                    TokensModifier(TokenSet{}).apply(environment);
+                    if (DesignTokens(environment).number("spacing.8") != static_cast<float>(round)) {
+                        ++failures;
+                    }
+                } catch (const std::exception&) {
+                    ++failures; // not to end the process: it is a failure of the test
+                }
+            }
+        });
+    }
+    for (std::thread& thread : threads) {
+        thread.join();
+    }
+    CHECK(failures == 0);
 }

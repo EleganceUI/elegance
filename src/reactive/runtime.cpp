@@ -292,6 +292,10 @@ void end_batch(bool flush) {
     }
 }
 
+bool is_tracking() noexcept {
+    return g_observer != nullptr;
+}
+
 // Untracked code runs with no current observer. Effects created inside it still track their own
 // reads, since each effect makes itself the observer while it runs.
 void begin_untracked() noexcept {
