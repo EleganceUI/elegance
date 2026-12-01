@@ -222,17 +222,13 @@ jobs:
                   path: ${{ github.workspace }}/.vcpkg-cache
                   key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
 
-            # Each run saves under a new key: drop this target's older ones, so main keeps one per
-            # target.
+            # Each run saves under a new key: drop this target's older ones, so main keeps one per target.
             - name: Delete superseded vcpkg caches
               if: ${{ steps.save.outcome == 'success' && github.ref == 'refs/heads/main' }}
               env:
                   GH_TOKEN: ${{ github.token }}
                   CURRENT: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
-              run: |
-                  gh cache list --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF" --key "vcpkg-c-" --limit 100 --json id,key \
-                    --jq ".[] | select(.key != \"$CURRENT\" and (.key | contains(\"-${{ matrix.target }}-\"))) | .id" |
-                    while read -r id; do gh cache delete "$id" --repo "$GITHUB_REPOSITORY"; done
+              run: tools/prune-caches.sh "vcpkg-c-v1-${{ matrix.target }}-${{ matrix.runner }}-" "$CURRENT"
 
             - name: Build
               run: |
