@@ -1,0 +1,148 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+#include "golden.h"
+
+#include "display_dump.h"
+#include "text/font_library.h"
+#include "animation/frame_clock.h"
+#include "text/text_system.h"
+#include "view/event_dispatcher.h"
+#include "view/focus.h"
+#include "view/view_node.h"
+
+#include <elg/font.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <sstream>
+
+namespace elg::golden {
+
+namespace {
+
+constexpr const char* kFamily = "elg.golden";
+
+// The checked-in font, registered once. While one of these is alive Font::system() resolves to it.
+class GoldenFont {
+public:
+    GoldenFont() {
+        static const bool registered = [] {
+            const std::filesystem::path folder = ELG_GOLDEN_FONT_DIR;
+            register_font(kFamily, folder / "NotoSans-Regular-golden.ttf", Weight::regular);
+            register_font(kFamily, folder / "NotoSans-Bold-golden.ttf", Weight::bold);
+            return true;
+        }();
+        static_cast<void>(registered);
+        detail::set_system_font_override(kFamily);
+    }
+    ~GoldenFont() { detail::set_system_font_override({}); }
+    GoldenFont(const GoldenFont&) = delete;
+    GoldenFont& operator=(const GoldenFont&) = delete;
+    GoldenFont(GoldenFont&&) = delete;
+    GoldenFont& operator=(GoldenFont&&) = delete;
+};
+
+// Only used with the font above, so that nothing else's text is measured in it.
+detail::TextSystem& text_system() {
+    static detail::TextSystem system;
+    return system;
+}
+
+const char* scheme_name(ColorScheme scheme) {
+    return scheme == ColorScheme::dark ? "dark" : "light";
+}
+
+std::filesystem::path reference_file(std::string_view name, ColorScheme scheme) {
+    return std::filesystem::path(ELG_GOLDEN_REFERENCE_DIR) / (std::string(name) + "." + scheme_name(scheme) + ".txt");
+}
+
+std::string read_file(const std::filesystem::path& path) {
+    const std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+
+} // namespace
+
+std::string paint(const View& view, Size window, ColorScheme scheme, const Interaction& interaction) {
+    const GoldenFont font;
+    detail::Scope scope;
+    const detail::Scope::Use use(scope);
+
+    EnvironmentValues environment;
+    environment.set<ColorSchemeKey>(scheme);
+
+    detail::FocusManager focus; // outlives the tree: its elements let go of it when destroyed
+    std::unique_ptr<detail::Element> root =
+        detail::lower(view, {.text = &text_system(), .environment = environment, .focus = &focus});
+    const auto lay_out = [&] {
+        root->size_that_fits({window.width, window.height});
+        root->place({}, {window.width, window.height});
+    };
+    lay_out();
+    detail::EventDispatcher events(*root, focus);
+    if (interaction.hover) {
+        events.pointer_moved(*interaction.hover);
+    }
+    if (interaction.press) {
+        events.pointer_moved(*interaction.press);
+        events.pointer_button(PointerEvent::Kind::down, *interaction.press, MouseButton::left, 1, KeyModifiers::none);
+    }
+    if (interaction.tab_focus) {
+        events.key({.kind = KeyEvent::Kind::down, .key = Key::tab});
+    }
+    detail::flush_effects();
+
+    // The frame time is fixed, and moved on until nothing animates: what the scene shows is where its animations end.
+    // A scene that never settles (an indeterminate progress bar) stays at the first frame instead.
+    double now = 1000;
+    detail::DisplayList list;
+    for (int frame = 0; frame < 8; ++frame) {
+        detail::set_frame_time(now);
+        lay_out();
+        list = {};
+        list.clear_color = environment.color(ThemeColor::background);
+        root->paint(list);
+        if (!list.animating || interaction.at_first_frame) {
+            break;
+        }
+        now += 5;
+        detail::flush_effects();
+    }
+    if (!interaction.at_first_frame) {
+        CHECK_FALSE(list.animating);
+    }
+    return dump(list);
+}
+
+void check(std::string_view name, const View& view, Size window, const Interaction& interaction) {
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): the tests run on one thread
+    const bool record = std::getenv("ELG_GOLDEN_RECORD") != nullptr;
+    for (const ColorScheme scheme : {ColorScheme::light, ColorScheme::dark}) {
+        const std::string actual = paint(view, window, scheme, interaction);
+        const std::filesystem::path file = reference_file(name, scheme);
+        if (record) {
+            std::filesystem::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << actual;
+            continue;
+        }
+        if (!std::filesystem::is_regular_file(file)) {
+            FAIL_CHECK("no reference for " << name << " in the " << scheme_name(scheme) << " scheme: " << file.string());
+            continue;
+        }
+        const std::string difference = compare(read_file(file), actual, tolerance());
+        if (!difference.empty()) {
+            FAIL_CHECK(name << " in the " << scheme_name(scheme) << " scheme differs from " << file.string() << ": "
+                            << difference);
+        }
+    }
+}
+
+} // namespace elg::golden
