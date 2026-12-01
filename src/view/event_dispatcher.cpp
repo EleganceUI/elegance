@@ -276,6 +276,7 @@ bool EventDispatcher::bubble(const std::vector<Element*>& path, const PointerEve
         if (!result.consumed) {
             return false;
         }
+        consumed_ = true;
         if (event.kind == PointerEvent::Kind::down) {
             // A second press taken while another view holds the pointer: that view hears
             // that its press is over first.
@@ -324,7 +325,9 @@ bool EventDispatcher::pointer_moved_unguarded(Point location) {
     redraw |= expire_watchers();
     const PointerEvent move{.kind = PointerEvent::Kind::move, .location = location, .window_location = location};
     if (captured_) {
-        redraw |= deliver(move, *captured_).redraw;
+        const EventResult result = deliver(move, *captured_);
+        redraw |= result.redraw;
+        consumed_ |= result.consumed;
     } else {
         redraw |= bubble(path, PointerEvent{.kind = PointerEvent::Kind::hover, .location = location, .window_location = location});
     }
@@ -375,7 +378,9 @@ bool EventDispatcher::pointer_button_unguarded(PointerEvent::Kind kind, Point lo
         // A long press that came due before the release takes it.
         redraw |= expire_watchers();
         if (Element* target = std::exchange(captured_, nullptr)) {
-            redraw |= deliver(event, *target).redraw;
+            const EventResult result = deliver(event, *target);
+            redraw |= result.redraw;
+            consumed_ |= result.consumed;
         } else {
             redraw |= bubble(path, event);
         }
@@ -505,6 +510,7 @@ bool EventDispatcher::key_unguarded(const KeyEvent& event) {
         }
         const EventResult result = drawn(*element, handler->key(event));
         redraw |= result.redraw;
+        consumed_ |= result.consumed;
         return result.consumed;
     };
     for (Element* element : std::ranges::reverse_view(route)) {
@@ -525,10 +531,12 @@ bool EventDispatcher::key_unguarded(const KeyEvent& event) {
             if (WindowServices* services = focus_->services()) {
                 services->set_clipboard_text(selected->selected_text());
             }
+            consumed_ = true;
             return true;
         }
         if (event.key == Key::a) {
             selected->select_all();
+            consumed_ = true;
             return true;
         }
     }
@@ -558,6 +566,7 @@ bool EventDispatcher::focus_edge(bool first) {
     if (order.empty()) {
         return false;
     }
+    consumed_ = true; // Elegance moved focus on its own
     return focus_->focus(first ? order.front() : order.back(), true, true);
 }
 
@@ -578,6 +587,7 @@ bool EventDispatcher::move_focus(bool forward) {
         const std::size_t index = static_cast<std::size_t>(current - order.begin());
         next = order[(index + (forward ? 1 : order.size() - 1)) % order.size()];
     }
+    consumed_ = true; // Elegance moved focus on its own
     const bool redraw = focus_->focus(next, true, true);
     for (Element* ancestor = next->parent(); ancestor; ancestor = ancestor->parent()) {
         ancestor->reveal(next->frame());
@@ -627,6 +637,7 @@ bool EventDispatcher::scroll_unguarded(ScrollEvent event) {
         if (result.consumed && !wheel_latched_) {
             wheel_latched_ = element;
         }
+        consumed_ |= result.consumed;
         return result.consumed;
     };
     for (Element* element : path) {
@@ -722,6 +733,7 @@ bool EventDispatcher::text_input_unguarded(const TextInputEvent& event) {
         }
         const EventResult result = drawn(*element, handler->text_input(event));
         redraw |= result.redraw;
+        consumed_ |= result.consumed;
         return result.consumed;
     };
     for (Element* element : std::ranges::reverse_view(route)) {
@@ -939,6 +951,7 @@ bool EventDispatcher::in_press() const noexcept {
 // action of its own for it (Tab, a menu shortcut). During a press, the press ends too.
 template <class F>
 bool EventDispatcher::guarded(bool press, F&& work) {
+    consumed_ = false;
     try {
         return std::forward<F>(work)();
     } catch (...) {
@@ -946,6 +959,7 @@ bool EventDispatcher::guarded(bool press, F&& work) {
         if (press) {
             end_press();
         }
+        consumed_ = true;
         return true;
     }
 }
