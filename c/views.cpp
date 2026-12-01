@@ -3195,6 +3195,20 @@ ELG_EXPORT View* elg_mod_color_scheme(const View* v, ElgProp scheme) {
 ELG_EXPORT View* elg_mod_theme(const View* v, const ElgTheme* theme) {
     MOD_TRY(v->theme(cpp_theme(*theme)))
 }
+/// Wraps `View::tokens()`: replaces design tokens inside. The nearest replacement of a token counts, and a token
+/// that the set does not have keeps its value. A token that an app added with another kind than it has outside is a
+/// usage error when the views below are built.
+///
+/// @param v The view (borrowed).
+/// @param take_tokens The tokens (consumed, also on failure).
+/// @return `v` with the tokens replaced inside (a new view, owned by the caller), or null on failure.
+ELG_EXPORT View* elg_mod_tokens(const View* v, TokenSet* take_tokens) {
+    const Consumed consumed(take_tokens);
+    ELG_TRY
+    const std::unique_ptr<TokenSet> set = own(take_tokens);
+    return out(v->tokens(*set));
+    ELG_CATCH(nullptr)
+}
 /// Wraps `View::disabled()`: controls inside stop responding and look disabled.
 ///
 /// @param v The view (borrowed).

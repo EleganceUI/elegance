@@ -1322,7 +1322,7 @@ ELG_EXPORT const char* elg_version() {
 
 // The C API's ABI version. It goes up by one whenever an exported function's signature, a struct
 // passed across the API, or the value of a documented constant changes.
-constexpr std::uint32_t kAbiVersion = 6;
+constexpr std::uint32_t kAbiVersion = 7;
 
 /// The C API's ABI version: a binding checks it when it loads the library, and refuses to run
 /// with a version it wasn't built for. It changes whenever an exported function's signature, a
@@ -1727,6 +1727,251 @@ ELG_EXPORT void elg_transition_free(Transition* transition) {
     ELG_CATCH_VOID
 }
 
+// --- Design tokens ---
+
+namespace {
+
+// A pointer a function needs, or a usage error that names it.
+template <class T>
+const T& needed(const T* pointer, const char* name) {
+    if (!pointer) {
+        throw UsageError(std::string(name) + " is required, but it is null");
+    }
+    return *pointer;
+}
+
+std::vector<FillLayer> fill_layers(const ElgFillLayer* layers, size_t count, const char* name) {
+    if (count == 0) {
+        throw UsageError(std::string(name) + " has no layer");
+    }
+    needed(layers, name);
+    std::vector<FillLayer> result;
+    result.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        result.push_back({color(layers[i].color), layers[i].opacity});
+    }
+    return result;
+}
+
+TokenShadow token_shadow(const ElgTokenShadow& shadow) {
+    return {shadow.x, shadow.y, shadow.blur, color(shadow.color), shadow.opacity};
+}
+
+} // namespace
+
+/// Makes an empty set of design tokens, to add tokens to and give to elg_env_set_tokens() or elg_mod_tokens().
+///
+/// @return The token set, owned by the caller. Null on failure.
+ELG_EXPORT TokenSet* elg_token_set_new() {
+    ELG_TRY
+    return new TokenSet();
+    ELG_CATCH(nullptr)
+}
+/// Copies a token set; the copy holds what the set holds and changes on its own.
+///
+/// @param set The set (borrowed).
+/// @return The copy, owned by the caller. Null on failure.
+ELG_EXPORT TokenSet* elg_token_set_clone(const TokenSet* set) {
+    ELG_TRY
+    return new TokenSet(*set);
+    ELG_CATCH(nullptr)
+}
+/// Frees a token set.
+///
+/// @param set The set (consumed); may be null.
+ELG_EXPORT void elg_token_set_free(TokenSet* set) {
+    const Consumed consumed(set); // freed as the call ends
+    ELG_TRY
+    ELG_CATCH_VOID
+}
+/// Wraps `TokenSet::color()`: adds a color token. A name is made of lowercase letters, digits, `_` and `.`; a token
+/// of the default token set keeps its kind, and any other name starts with the part `app`. A failure leaves the set
+/// as it was, and is a usage error (see elg_take_error()).
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The color in the light color scheme (borrowed), with components from 0 to 1.
+/// @param dark The color in the dark color scheme (borrowed); null: `light` is the color in both.
+/// @return true when the token was added; false on failure.
+ELG_EXPORT bool elg_token_set_add_color(TokenSet* set, ElgStr name, const ElgColor* light, const ElgColor* dark) {
+    ELG_TRY
+    const Color first = color(needed(light, "light"));
+    set->color(view(name), first, dark ? color(*dark) : first);
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `TokenSet::fill()`: adds a fill token, whose layers go from the bottom to the top. The rules of
+/// elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The layers in the light color scheme, read during the call.
+/// @param light_count How many; at least 1.
+/// @param dark The layers in the dark color scheme; null: `light` are the layers in both.
+/// @param dark_count How many `dark` has; at least 1 when `dark` is not null.
+/// @return true when the token was added; false on failure.
+ELG_EXPORT bool elg_token_set_add_fill(TokenSet* set, ElgStr name, const ElgFillLayer* light, size_t light_count,
+                                       const ElgFillLayer* dark, size_t dark_count) {
+    ELG_TRY
+    std::vector<FillLayer> first = fill_layers(light, light_count, "light");
+    if (dark) {
+        set->fill(view(name), std::move(first), fill_layers(dark, dark_count, "dark"));
+    } else {
+        set->fill(view(name), std::move(first));
+    }
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `TokenSet::opacity()`: adds an opacity token. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The opacity in the light color scheme, from 0 to 1.
+/// @param dark The opacity in the dark color scheme (borrowed); null: `light` is the opacity in both.
+/// @return true when the token was added; false on failure.
+ELG_EXPORT bool elg_token_set_add_opacity(TokenSet* set, ElgStr name, float light, const float* dark) {
+    ELG_TRY
+    set->opacity(view(name), light, dark ? *dark : light);
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `TokenSet::length()`: adds a length token, in points. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The length in the light color scheme; a finite number.
+/// @param dark The length in the dark color scheme (borrowed); null: `light` is the length in both.
+/// @return true when the token was added; false on failure.
+ELG_EXPORT bool elg_token_set_add_length(TokenSet* set, ElgStr name, float light, const float* dark) {
+    ELG_TRY
+    set->length(view(name), light, dark ? *dark : light);
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `TokenSet::font_size()`: adds a font size token, in points. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The font size in the light color scheme; a finite number.
+/// @param dark The font size in the dark color scheme (borrowed); null: `light` is the size in both.
+/// @return true when the token was added; false on failure.
+ELG_EXPORT bool elg_token_set_add_font_size(TokenSet* set, ElgStr name, float light, const float* dark) {
+    ELG_TRY
+    set->font_size(view(name), light, dark ? *dark : light);
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `TokenSet::font_weight()`: adds a font weight token. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The weight in the light color scheme, an integer from 100 to 900.
+/// @param dark The weight in the dark color scheme (borrowed); null: `light` is the weight in both.
+/// @return true when the token was added; false on failure.
+ELG_EXPORT bool elg_token_set_add_font_weight(TokenSet* set, ElgStr name, int32_t light, const int32_t* dark) {
+    ELG_TRY
+    set->font_weight(view(name), light, dark ? *dark : light);
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `TokenSet::shadow()`: adds a shadow token. The rules of elg_token_set_add_color() apply.
+///
+/// @param set The set (borrowed).
+/// @param name The token's name, read during the call.
+/// @param light The shadow in the light color scheme (borrowed).
+/// @param dark The shadow in the dark color scheme (borrowed); null: `light` is the shadow in both.
+/// @return true when the token was added; false on failure.
+ELG_EXPORT bool elg_token_set_add_shadow(TokenSet* set, ElgStr name, const ElgTokenShadow* light,
+                                         const ElgTokenShadow* dark) {
+    ELG_TRY
+    const TokenShadow first = token_shadow(needed(light, "light"));
+    set->shadow(view(name), first, dark ? token_shadow(*dark) : first);
+    return true;
+    ELG_CATCH(false)
+}
+
+/// Wraps `TokensModifier`: replaces design tokens in an environment, as View::tokens() does for the views below
+/// one: each token of the set gets its value there, and every other token keeps its value in the environment. A token
+/// that an app added with another kind than the one it has in the environment is a usage error (see
+/// elg_take_error()), and then nothing is set.
+///
+/// @param environment The environment to change (borrowed).
+/// @param take_tokens The tokens (consumed, also on failure).
+ELG_EXPORT void elg_env_set_tokens(EnvironmentValues* environment, TokenSet* take_tokens) {
+    const Consumed consumed(take_tokens);
+    ELG_TRY
+    const std::unique_ptr<TokenSet> set = own(take_tokens);
+    TokensModifier(*set).apply(*environment);
+    ELG_CATCH_VOID
+}
+
+/// Wraps `DesignTokens::color()`: reads a color or a fill token in an environment, in the color scheme of the
+/// environment. A fill is read as the one color that its layers make. A name that no token set has, and a token of another kind, are usage errors (see
+/// elg_take_error()); so is a call off the UI thread. A failed read leaves `value` as it was.
+///
+/// @param environment The environment (borrowed), e.g. the one of elg_env_current().
+/// @param name The token's name, read during the call.
+/// @param value Receives the color; written only when this returns true.
+/// @return true when `value` was written; false on failure.
+ELG_EXPORT bool elg_env_get_token_color(const EnvironmentValues* environment, ElgStr name, ElgColor* value) {
+    ELG_TRY
+    const Color result = DesignTokens(*environment).color(view(name));
+    *value = c_color(result);
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `DesignTokens::number()`: reads an opacity, a length or a font size token, in the color scheme of the
+/// environment; the rules of elg_env_get_token_color() apply.
+///
+/// @param environment The environment (borrowed).
+/// @param name The token's name, read during the call.
+/// @param value Receives the number: an opacity from 0 to 1, or points; written only when this returns true.
+/// @return true when `value` was written; false on failure.
+ELG_EXPORT bool elg_env_get_token_number(const EnvironmentValues* environment, ElgStr name, float* value) {
+    ELG_TRY
+    const float result = DesignTokens(*environment).number(view(name));
+    *value = result;
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `DesignTokens::font_weight()`: reads a font weight token, in the color scheme of the environment; the rules
+/// of elg_env_get_token_color() apply.
+///
+/// @param environment The environment (borrowed).
+/// @param name The token's name, read during the call.
+/// @param value Receives the weight, an integer from 100 to 900; written only when this returns true.
+/// @return true when `value` was written; false on failure.
+ELG_EXPORT bool elg_env_get_token_font_weight(const EnvironmentValues* environment, ElgStr name, int32_t* value) {
+    ELG_TRY
+    const int result = DesignTokens(*environment).font_weight(view(name));
+    *value = result;
+    return true;
+    ELG_CATCH(false)
+}
+/// Wraps `DesignTokens::shadow()`: reads a shadow token, in the color scheme of the environment; the rules of
+/// elg_env_get_token_color() apply. No pointer is written unless all of them are.
+///
+/// @param environment The environment (borrowed).
+/// @param name The token's name, read during the call.
+/// @param x Receives the offset in x, in points.
+/// @param y Receives the offset in y, in points.
+/// @param blur Receives the blur radius, in points.
+/// @param color Receives the shadow's color.
+/// @param opacity Receives the shadow's opacity, from 0 to 1.
+/// @return true when the values were written; false on failure.
+ELG_EXPORT bool elg_env_get_token_shadow(const EnvironmentValues* environment, ElgStr name, float* x, float* y,
+                                         float* blur, ElgColor* color, float* opacity) {
+    ELG_TRY
+    const TokenShadow result = DesignTokens(*environment).shadow(view(name));
+    *x = result.x;
+    *y = result.y;
+    *blur = result.blur;
+    *color = c_color(result.color);
+    *opacity = result.opacity;
+    return true;
+    ELG_CATCH(false)
+}
+
 // --- ABI layout (shim.h's structs and this file's) ---
 
 /// Describes the layout of shim.h's structs and this file's, for a binding's layout test: one line
@@ -1766,6 +2011,8 @@ ELG_EXPORT void elg_layouts_core(ElgStrSink out, void* ctx) {
     ELG_LAYOUT(ElgPopupMotion);
     ELG_LAYOUT(ElgHoverDelay);
     ELG_LAYOUT(ElgShadow);
+    ELG_LAYOUT(ElgFillLayer);
+    ELG_LAYOUT(ElgTokenShadow);
     ELG_LAYOUT(ElgStrokeStyle);
     ELG_LAYOUT(ElgRunStyle);
     ELG_LAYOUT(ElgImageSource);

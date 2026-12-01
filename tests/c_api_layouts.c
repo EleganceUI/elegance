@@ -46,6 +46,8 @@ static const ElgFieldReference fields_ElgFloatingPlacement[] = {{"edge", offseto
 static const ElgFieldReference fields_ElgPopupMotion[] = {{"has", offsetof(ElgPopupMotion, has)}, {"transition", offsetof(ElgPopupMotion, transition)}, {"animation", offsetof(ElgPopupMotion, animation)}};
 static const ElgFieldReference fields_ElgHoverDelay[] = {{"enter", offsetof(ElgHoverDelay, enter)}, {"exit", offsetof(ElgHoverDelay, exit)}};
 static const ElgFieldReference fields_ElgShadow[] = {{"color", offsetof(ElgShadow, color)}, {"radius", offsetof(ElgShadow, radius)}, {"x", offsetof(ElgShadow, x)}, {"y", offsetof(ElgShadow, y)}, {"spread", offsetof(ElgShadow, spread)}};
+static const ElgFieldReference fields_ElgFillLayer[] = {{"color", offsetof(ElgFillLayer, color)}, {"opacity", offsetof(ElgFillLayer, opacity)}};
+static const ElgFieldReference fields_ElgTokenShadow[] = {{"x", offsetof(ElgTokenShadow, x)}, {"y", offsetof(ElgTokenShadow, y)}, {"blur", offsetof(ElgTokenShadow, blur)}, {"color", offsetof(ElgTokenShadow, color)}, {"opacity", offsetof(ElgTokenShadow, opacity)}};
 static const ElgFieldReference fields_ElgStrokeStyle[] = {{"width", offsetof(ElgStrokeStyle, width)}, {"cap", offsetof(ElgStrokeStyle, cap)}, {"join", offsetof(ElgStrokeStyle, join)}, {"miter_limit", offsetof(ElgStrokeStyle, miter_limit)}, {"dash", offsetof(ElgStrokeStyle, dash)}, {"dash_count", offsetof(ElgStrokeStyle, dash_count)}, {"dash_phase", offsetof(ElgStrokeStyle, dash_phase)}};
 static const ElgFieldReference fields_ElgRunStyle[] = {{"has_weight", offsetof(ElgRunStyle, has_weight)}, {"weight", offsetof(ElgRunStyle, weight)}, {"italic", offsetof(ElgRunStyle, italic)}, {"family", offsetof(ElgRunStyle, family)}, {"has_color", offsetof(ElgRunStyle, has_color)}, {"color", offsetof(ElgRunStyle, color)}, {"has_background", offsetof(ElgRunStyle, has_background)}, {"background", offsetof(ElgRunStyle, background)}, {"underline", offsetof(ElgRunStyle, underline)}, {"strikethrough", offsetof(ElgRunStyle, strikethrough)}, {"keep_together", offsetof(ElgRunStyle, keep_together)}};
 static const ElgFieldReference fields_ElgImageSource[] = {{"system_name", offsetof(ElgImageSource, system_name)}, {"file", offsetof(ElgImageSource, file)}, {"data", offsetof(ElgImageSource, data)}, {"scale", offsetof(ElgImageSource, scale)}, {"max_pixels", offsetof(ElgImageSource, max_pixels)}, {"max_side", offsetof(ElgImageSource, max_side)}};
@@ -134,6 +136,8 @@ const ElgLayoutReference elg_c_api_layouts[] = {
     {"ElgPopupMotion", sizeof(ElgPopupMotion), _Alignof(ElgPopupMotion), fields_ElgPopupMotion, 3},
     {"ElgHoverDelay", sizeof(ElgHoverDelay), _Alignof(ElgHoverDelay), fields_ElgHoverDelay, 2},
     {"ElgShadow", sizeof(ElgShadow), _Alignof(ElgShadow), fields_ElgShadow, 5},
+    {"ElgFillLayer", sizeof(ElgFillLayer), _Alignof(ElgFillLayer), fields_ElgFillLayer, 2},
+    {"ElgTokenShadow", sizeof(ElgTokenShadow), _Alignof(ElgTokenShadow), fields_ElgTokenShadow, 5},
     {"ElgStrokeStyle", sizeof(ElgStrokeStyle), _Alignof(ElgStrokeStyle), fields_ElgStrokeStyle, 7},
     {"ElgRunStyle", sizeof(ElgRunStyle), _Alignof(ElgRunStyle), fields_ElgRunStyle, 11},
     {"ElgImageSource", sizeof(ElgImageSource), _Alignof(ElgImageSource), fields_ElgImageSource, 6},

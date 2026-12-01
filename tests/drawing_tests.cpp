@@ -329,3 +329,50 @@ TEST_CASE("blurs and shadows are Gaussian blurs of half their radius times the s
               4);
     }
 }
+
+TEST_CASE("a corner radius larger than the shape draws as half the shorter side, per corner", "[.gpu][radius]") {
+    PixelRenderer renderer;
+    if (!renderer.draws()) {
+        SKIP("the GPU here draws nothing");
+    }
+    constexpr std::array<int, 4> black{0, 0, 0, 255};
+    constexpr std::array<int, 4> white{255, 255, 255, 255};
+    detail::DisplayList list;
+    list.clear_color = Color::white;
+
+    SECTION("a fill: only the top left corner is round") {
+        list.commands.emplace_back(detail::RectCommand{.rect = {10, 10, 80, 40},
+                                                       .radii = CornerRadii{9999, 0, 0, 0},
+                                                       .fill = ShapeStyle(Color::black)});
+        const Pixels pixels = renderer.draw(list, 100, 60);
+        CHECK(pixels.at(11, 11) == white); // the round corner
+        CHECK(pixels.at(88, 11) == black); // the three square ones
+        CHECK(pixels.at(11, 48) == black);
+        CHECK(pixels.at(88, 48) == black);
+        CHECK(pixels.at(50, 30) == black);
+    }
+
+    SECTION("a clip: content shows only inside a pill") {
+        list.commands.emplace_back(detail::PushClipCommand{{10, 10, 80, 40}, CornerRadii::all(9999)});
+        list.commands.emplace_back(detail::RectCommand{.rect = {0, 0, 100, 60}, .fill = ShapeStyle(Color::black)});
+        list.commands.emplace_back(detail::PopClipCommand{});
+        const Pixels pixels = renderer.draw(list, 100, 60);
+        CHECK(pixels.at(11, 11) == white);
+        CHECK(pixels.at(88, 48) == white);
+        CHECK(pixels.at(50, 30) == black);
+        CHECK(pixels.at(15, 30) == black);
+    }
+
+    SECTION("a shadow follows each corner: the sharp corner casts more than the round one") {
+        list.commands.emplace_back(detail::BoxShadowCommand{.rect = {20, 15, 60, 40},
+                                                            .radii = CornerRadii{9999, 0, 0, 0},
+                                                            .color = Color::black,
+                                                            .blur_radius = 8});
+        const Pixels pixels = renderer.draw(list, 100, 70);
+        // Just inside two opposite corners of the shape, the same way: the shadow is darker at the square one, and
+        // lighter at the one that is as round as the shape allows.
+        const int square = pixels.at(79, 54)[0]; // the bottom right
+        const int round = pixels.at(21, 16)[0];  // the top left
+        CHECK(square + 30 < round);
+    }
+}

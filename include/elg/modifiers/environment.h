@@ -13,6 +13,7 @@
 #include <elg/font.h>
 #include <elg/modifier.h>
 #include <elg/prop.h>
+#include <elg/tokens.h>
 
 #include <memory>
 #include <utility>
@@ -80,6 +81,26 @@ using NavigationStackStyleModifier = EnvironmentKeyModifier<NavigationStackStyle
 using TextFieldStyleModifier = EnvironmentKeyModifier<TextFieldStyleKey>;
 /// Sets RowStyleKey: View::row_style().
 using RowStyleModifier = EnvironmentKeyModifier<RowStyleKey>;
+
+/// Replaces design tokens for the views inside: View::tokens(). The tokens of the set that the views above replaced
+/// keep their value, and the set here is laid over them, so the nearest replacement of a token is the one that counts.
+class ELG_API TokensModifier final : public EnvironmentModifier {
+public:
+    /// Replaces the tokens that `set` has.
+    ///
+    /// @param set The tokens for everything inside. Reactive.
+    explicit TokensModifier(Prop<TokenSet> set);
+    /// Lays the set over the tokens in `values`.
+    ///
+    /// @param values A copy of the environment from outside the view, to change.
+    /// @throws UsageError If a token that an app added in the views above has another kind in the set here.
+    void apply(EnvironmentValues& values) const override;
+
+private:
+    ELG_PRIVATE_MEMBERS_BEGIN
+    Prop<TokenSet> set_;
+    ELG_PRIVATE_MEMBERS_END
+};
 
 } // namespace elg
 

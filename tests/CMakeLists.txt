@@ -41,6 +41,10 @@ add_executable(elegance_tests
         float_to_int_tests.cpp
         frame_plan_tests.cpp
         frame_result_tests.cpp
+        token_set_tests.cpp
+        design_tokens_tests.cpp
+        design_token_file_tests.cpp
+        token_modifier_tests.cpp
         window_presentation_tests.cpp
         presented_tests.cpp
         modifier_shorthand_tests.cpp
@@ -96,6 +100,10 @@ if (elg_sdl_type STREQUAL "SHARED_LIBRARY")
     target_link_libraries(elegance_tests PRIVATE SDL3::SDL3)
 endif ()
 
+# The tests of the default design tokens read the file that the library's tokens are made from.
+target_compile_definitions(elegance_tests PRIVATE
+        ELG_TEST_DESIGN_TOKENS="${PROJECT_SOURCE_DIR}/src/view/design-tokens.json")
+
 elegance_warnings(elegance_tests)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_sources(elegance_tests PRIVATE unwinder_tests.cpp)
@@ -107,7 +115,7 @@ endif ()
 
 # The C API's contract with bindings, tested against its objects (only in builds that compile it).
 if (TARGET elegance_c_api)
-    target_sources(elegance_tests PRIVATE c_api_tests.cpp)
+    target_sources(elegance_tests PRIVATE c_api_tests.cpp design_token_file_c_tests.cpp)
     target_link_libraries(elegance_tests PRIVATE elegance_c_api)
     target_include_directories(elegance_tests PRIVATE ${PROJECT_SOURCE_DIR}/c)
 endif ()
@@ -232,6 +240,9 @@ endif ()
 find_package(Python3 COMPONENTS Interpreter)
 if (Python3_Interpreter_FOUND)
     add_test(NAME layer_check COMMAND Python3::Interpreter "${Elegance_SOURCE_DIR}/tools/layer-check.py")
+    # The default token set built into the library is the one of its source file (and the copy is the specification's
+    # file, when that is checked out).
+    add_test(NAME design_tokens_check COMMAND Python3::Interpreter "${Elegance_SOURCE_DIR}/tools/design-tokens.py" --check)
 else ()
     message(STATUS "Elegance: Python 3 not found: the layer check (tools/layer-check.py) isn't a test")
 endif ()

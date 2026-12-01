@@ -88,3 +88,30 @@ TEST_CASE("a button takes its whole frame unless a content shape narrows it", "[
     CHECK(hits(Button(label, [] {}).button_style(PlainButtonStyle{}), {2, 2}));
     CHECK_FALSE(hits(Button(label, [] {}).button_style(PlainButtonStyle{}).content_shape(Capsule()), {2, 2}));
 }
+
+TEST_CASE("a corner radius larger than the shape is hit as half the shorter side, each corner on its own", "[hit-test][radius]") {
+    detail::Scope scope;
+    const detail::Scope::Use use(scope);
+    // Only the top left corner is that round: it is a quarter circle of 30 points of a 100 x 60 shape.
+    const View corner = RoundedRectangle(CornerRadii{9999, 0, 0, 0}).fill(Color::white).frame(100, 60);
+    CHECK_FALSE(hits(corner, {1, 1}));
+    CHECK(hits(corner, {99, 1}));
+    CHECK(hits(corner, {1, 59}));
+    CHECK(hits(corner, {99, 59}));
+    CHECK(hits(corner, {50, 30}));
+
+    // Two corners on a side, as large as they can be: that side is a half circle.
+    const View side = RoundedRectangle(CornerRadii{0, 9999, 9999, 0}).fill(Color::white).frame(100, 60);
+    CHECK(hits(side, {1, 1}));
+    CHECK_FALSE(hits(side, {99, 1}));
+    CHECK_FALSE(hits(side, {99, 59}));
+    CHECK(hits(side, {1, 59}));
+
+    // All four: a pill, as a capsule is.
+    const View pill = RoundedRectangle(9999).fill(Color::white).frame(100, 60);
+    CHECK_FALSE(hits(pill, {1, 1}));
+    CHECK_FALSE(hits(pill, {99, 59}));
+    CHECK(hits(pill, {50, 1}));
+    CHECK(hits(pill, {5, 30}));
+    CHECK(hits(pill, {95, 30}));
+}

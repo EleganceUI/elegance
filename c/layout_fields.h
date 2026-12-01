@@ -46,6 +46,8 @@
 #define ELG_FIELDS_ElgPopupMotion(X) X(ElgPopupMotion, has) X(ElgPopupMotion, transition) X(ElgPopupMotion, animation)
 #define ELG_FIELDS_ElgHoverDelay(X) X(ElgHoverDelay, enter) X(ElgHoverDelay, exit)
 #define ELG_FIELDS_ElgShadow(X) X(ElgShadow, color) X(ElgShadow, radius) X(ElgShadow, x) X(ElgShadow, y) X(ElgShadow, spread)
+#define ELG_FIELDS_ElgFillLayer(X) X(ElgFillLayer, color) X(ElgFillLayer, opacity)
+#define ELG_FIELDS_ElgTokenShadow(X) X(ElgTokenShadow, x) X(ElgTokenShadow, y) X(ElgTokenShadow, blur) X(ElgTokenShadow, color) X(ElgTokenShadow, opacity)
 #define ELG_FIELDS_ElgStrokeStyle(X) X(ElgStrokeStyle, width) X(ElgStrokeStyle, cap) X(ElgStrokeStyle, join) X(ElgStrokeStyle, miter_limit) X(ElgStrokeStyle, dash) X(ElgStrokeStyle, dash_count) X(ElgStrokeStyle, dash_phase)
 #define ELG_FIELDS_ElgRunStyle(X) X(ElgRunStyle, has_weight) X(ElgRunStyle, weight) X(ElgRunStyle, italic) X(ElgRunStyle, family) X(ElgRunStyle, has_color) X(ElgRunStyle, color) X(ElgRunStyle, has_background) X(ElgRunStyle, background) X(ElgRunStyle, underline) X(ElgRunStyle, strikethrough) X(ElgRunStyle, keep_together)
 #define ELG_FIELDS_ElgImageSource(X) X(ElgImageSource, system_name) X(ElgImageSource, file) X(ElgImageSource, data) X(ElgImageSource, scale) X(ElgImageSource, max_pixels) X(ElgImageSource, max_side)

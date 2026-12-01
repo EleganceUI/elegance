@@ -648,6 +648,10 @@ View View::theme(Theme theme) const {
     return modifier(ThemeModifier(theme));
 }
 
+View View::tokens(Prop<TokenSet> tokens) const {
+    return modifier(TokensModifier(std::move(tokens)));
+}
+
 View View::disabled(Prop<bool> disabled) const {
     return modifier(DisabledModifier(std::move(disabled)));
 }

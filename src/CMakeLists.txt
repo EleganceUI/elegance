@@ -430,7 +430,7 @@ elg_layer(view
                 view/menu_bar_view.cpp view/menus.cpp view/modifiers.cpp view/navigation_stack.cpp view/number_input.cpp
                 view/path_cache.cpp view/progress.cpp view/raster_image.cpp view/scroll.cpp view/selection.cpp
                 view/separator.cpp view/shapes.cpp view/split_view.cpp view/stack_layout.cpp view/styled_draw.cpp
-                view/styled_text.cpp view/styles.cpp view/text.cpp view/text_field.cpp view/tray_icon.cpp
+                view/styled_text.cpp view/styles.cpp view/text.cpp view/text_field.cpp view/tokens.cpp view/tray_icon.cpp
                 view/video_view.cpp view/view.cpp view/window_controls.cpp
         # The platform interface's implementation comes along: View calls what it declares.
         DEPENDS core geometry reactive animation text media net display platform)
