@@ -15,9 +15,24 @@
 
 using namespace elg;
 
+namespace {
+
+// Clears the override when the test ends, also when an assertion throws.
+struct ClearOverride {
+    ClearOverride() = default;
+    ~ClearOverride() { detail::set_system_font_override({}); }
+    ClearOverride(const ClearOverride&) = delete;
+    ClearOverride& operator=(const ClearOverride&) = delete;
+    ClearOverride(ClearOverride&&) = delete;
+    ClearOverride& operator=(ClearOverride&&) = delete;
+};
+
+} // namespace
+
 TEST_CASE("the system font is a registered family while the override is set, and the system's after", "[golden][text]") {
     register_font("elg.golden.override", std::filesystem::path(ELG_GOLDEN_FONT_DIR) / "NotoSans-Regular-golden.ttf");
     detail::FontLibrary fonts;
+    const ClearOverride clear;
     const detail::FontFace& registered = fonts.resolve(Font::custom("elg.golden.override", 14));
     const detail::FontFace& system_before = fonts.resolve(Font::system(14));
     CHECK(&system_before != &registered);

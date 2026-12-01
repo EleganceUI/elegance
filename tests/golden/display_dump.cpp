@@ -7,6 +7,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <locale>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -175,10 +177,10 @@ bool parse_number(std::string_view text, double& out) {
     if (text.empty()) {
         return false;
     }
-    const std::string copy(text);
-    char* end = nullptr;
-    out = std::strtod(copy.c_str(), &end);
-    return end == copy.c_str() + copy.size();
+    std::istringstream in{std::string(text)};
+    in.imbue(std::locale::classic());
+    in >> out;
+    return !in.fail() && in.peek() == std::istringstream::traits_type::eof() && std::isfinite(out);
 }
 
 // Splits a token's value into the numbers and the text around them: "linear(0.500,0.000>...)" has its numbers
@@ -212,7 +214,7 @@ bool values_match(std::string_view expected, std::string_view actual, double tol
         const std::string_view left = expected.substr(i, ie - i);
         const std::string_view right = actual.substr(j, je - j);
         if (parse_number(left, a) && parse_number(right, b)) {
-            if (std::abs(a - b) > tolerance) {
+            if (!(std::abs(a - b) <= tolerance)) {
                 return false;
             }
         } else if (left != right) {
@@ -222,6 +224,17 @@ bool values_match(std::string_view expected, std::string_view actual, double tol
         j = je;
     }
     return i == expected.size() && j == actual.size();
+}
+
+std::string without_returns(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (const char c : text) {
+        if (c != '\r') {
+            out += c;
+        }
+    }
+    return out;
 }
 
 double env_number(const char* name, double fallback) {
@@ -252,8 +265,11 @@ Tolerance tolerance() {
 }
 
 std::string compare(std::string_view expected, std::string_view actual, const Tolerance& tolerance) {
-    const std::vector<std::string_view> want = split(expected, '\n');
-    const std::vector<std::string_view> got = split(actual, '\n');
+    // A file checked out with CR LF line endings is the same file.
+    const std::string want_text = without_returns(expected);
+    const std::string got_text = without_returns(actual);
+    const std::vector<std::string_view> want = split(want_text, '\n');
+    const std::vector<std::string_view> got = split(got_text, '\n');
     if (want.size() != got.size()) {
         return std::format("the dump has {} lines, expected {}", got.size(), want.size());
     }

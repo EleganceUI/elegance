@@ -123,7 +123,7 @@ RegisteredFont find_font(const Font& font) {
         override_family = g_system_font_override;
     }
     if (!override_family.empty()) {
-        return registered_font(Font::custom(std::move(override_family), font.size(), font.weight()));
+        return registered_font(Font::custom(std::move(override_family), font.size(), font.weight()).italic(font.is_italic()));
     }
     for (const std::filesystem::path& file : system_font_candidates(static_cast<int>(font.weight()), font.is_italic())) {
         if (std::filesystem::is_regular_file(file)) {

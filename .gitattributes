@@ -1,6 +1,8 @@
 # Store text files with LF in the repository; check out with the platform's line endings.
 * text=auto
 *.ttf binary
+# The recorded drawings of tests/golden, byte for byte.
+tests/golden/data/reference/*.txt -text
 *.otf binary
 # The fuzzers' seed inputs, byte for byte (HTTP responses keep their CR LF).
 fuzz/corpus/** binary

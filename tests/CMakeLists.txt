@@ -79,6 +79,7 @@ add_executable(elegance_tests
         video_tests.cpp
         test_setup.cpp
         golden/display_dump.cpp
+        golden/display_dump_tests.cpp
         golden/golden.cpp
         golden/golden_button_tests.cpp
         golden/golden_font_tests.cpp

@@ -50,6 +50,20 @@ public:
     GoldenFont& operator=(GoldenFont&&) = delete;
 };
 
+// Puts the frame time back as it was: other tests start from the time they find.
+class FrameTimeGuard {
+public:
+    FrameTimeGuard() : saved_(detail::frame_time()) {}
+    ~FrameTimeGuard() { detail::set_frame_time(saved_); }
+    FrameTimeGuard(const FrameTimeGuard&) = delete;
+    FrameTimeGuard& operator=(const FrameTimeGuard&) = delete;
+    FrameTimeGuard(FrameTimeGuard&&) = delete;
+    FrameTimeGuard& operator=(FrameTimeGuard&&) = delete;
+
+private:
+    double saved_;
+};
+
 // Only used with the font above, so that nothing else's text is measured in it.
 detail::TextSystem& text_system() {
     static detail::TextSystem system;
@@ -75,6 +89,10 @@ std::string read_file(const std::filesystem::path& path) {
 
 std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction) {
     const GoldenFont font;
+    // The events below read the frame time too (a caret's blink starts when a press or focus arrives): it is the same in
+    // every scene, and put back as it was after.
+    const FrameTimeGuard frame_time_guard;
+    detail::set_frame_time(1000);
     detail::Scope scope;
     const detail::Scope::Use use(scope);
 
