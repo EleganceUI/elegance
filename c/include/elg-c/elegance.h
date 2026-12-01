@@ -81,6 +81,10 @@ typedef struct ElgCppString ElgCppString;
 typedef struct ElgEffects ElgEffects;
 /// The host of a process's embedded UIs: the UIs' owner, with the functions the host gave Elegance.
 typedef struct ElgEmbedHost ElgEmbedHost;
+/// An image of the host's that is shared with the device that draws embedded UIs; its host owns it.
+typedef struct ElgEmbedImage ElgEmbedImage;
+/// A timeline of the host's that is shared with the device; its host owns it.
+typedef struct ElgEmbedTimeline ElgEmbedTimeline;
 /// An embedded UI: a root view that the host lays out and paints without a window; its host owns it.
 typedef struct ElgEmbedUi ElgEmbedUi;
 /// A handle to an elg::EnvironmentValues.
@@ -1185,7 +1189,67 @@ typedef struct ElgEmbedHostDesc {
     /// Called on the UI thread when a view writes the clipboard; args: `ElgStr*` (valid during the call), ret: null.
     /// A null `call`: writing does nothing.
     ElgClosure clipboard_set;
+    /// The GPU the host's images are on, by its PCI ids; 0 and 0: any. elg_embed_render_begin() fails when its device
+    /// is on another adapter.
+    uint32_t adapter_vendor_id;
+    uint32_t adapter_device_id;
 } ElgEmbedHostDesc;
+
+/// What the device that elg_embed_render_begin() made can share with the host, and the adapter it is on.
+typedef struct ElgEmbedCaps {
+    /// Bit (kind - 1) is set for each kind of image the device imports: bit 0, kind 1, is a memory object of the Mikros
+    /// kernel (ElgEmbedImageDesc::memory_handle).
+    uint32_t image_kinds;
+    /// Bit (kind - 1) is set for each kind of timeline: bit 0, kind 1, is a timeline of the Mikros kernel.
+    uint32_t sync_kinds;
+    uint32_t max_texture_side;  ///< The longest side of an image, in pixels.
+    uint32_t adapter_vendor_id; ///< The adapter the device is on.
+    uint32_t adapter_device_id;
+} ElgEmbedCaps;
+
+/// An image to share, for elg_embed_image_share().
+typedef struct ElgEmbedImageDesc {
+    uint32_t kind;                    ///< 1: a memory object of the Mikros kernel.
+    uint32_t format;                  ///< 1: RGBA8, 2: BGRA8; the UNORM format, drawn through its sRGB view.
+    uint32_t width;                   ///< In pixels; the size of the UI's frame, from ElgEmbedUiChange.
+    uint32_t height;
+    uint32_t memory_handle;           ///< The kernel handle of the memory object; Elegance duplicates it.
+    /// The VkImageCreateInfo of the image the memory is bound to, as for a GPU image's frame (ElgGpuImageFrame): with
+    /// COLOR_ATTACHMENT usage, the memory-object handle type, the mutable-format bit and a format list that names the
+    /// UNORM and sRGB formats. Borrowed for the call.
+    const void* vk_image_create_info;
+    uint32_t vk_memory_type_index;    ///< The allocation's memory type index.
+    uint32_t vk_dedicated_allocation; ///< 0 or 1.
+    uint64_t vk_allocation_size;      ///< The allocation's size in bytes; not 0.
+} ElgEmbedImageDesc;
+
+/// A point on a timeline that Elegance waits for before it writes an image.
+typedef struct ElgEmbedPoint {
+    ElgEmbedTimeline* timeline; ///< A timeline from elg_embed_timeline_share(), or null: the point has been reached.
+    uint64_t value;             ///< The value that the host signals on it.
+    int32_t vk_old_layout;      ///< The old layout of the host's release of the image to Elegance.
+    int32_t vk_new_layout;      ///< The new layout.
+} ElgEmbedPoint;
+
+/// What elg_embed_render() draws, and where.
+typedef struct ElgEmbedRender {
+    ElgEmbedImage* target; ///< The image to draw the UI's latest frame into; of the size of that frame.
+    ElgEmbedPoint acquire; ///< Elegance's GPU work waits for it before it writes the image.
+} ElgEmbedRender;
+
+/// What the host waits for before it reads the image after elg_embed_render().
+typedef struct ElgEmbedRelease {
+    uint32_t kind;         ///< 0: nothing to wait for; 1: a timeline of the Mikros kernel.
+    uint32_t handle;       ///< Kind 1: the timeline's kernel handle, borrowed: valid until the image's next render or its free; duplicate it to keep it.
+    uint64_t value;        ///< The timeline value that Elegance's GPU work signals when the image holds the whole frame.
+    int32_t vk_old_layout; ///< The old layout of the image's release back to the host.
+    int32_t vk_new_layout; ///< The new layout.
+} ElgEmbedRelease;
+
+/// The answer of elg_embed_render().
+typedef struct ElgEmbedRendered {
+    ElgEmbedRelease target; ///< Valid when the status is 0.
+} ElgEmbedRendered;
 
 /// How an embedded UI is made.
 typedef struct ElgEmbedUiDesc {
@@ -6445,6 +6509,66 @@ void elg_embed_key(ElgEmbedUi* ui, const ElgKeyEvent* event, ElgEmbedInputResult
 /// @param event The event (borrowed); its text is copied.
 /// @param out Receives the answer; may be null.
 void elg_embed_text(ElgEmbedUi* ui, const ElgTextInputEvent* event, ElgEmbedInputResult* out);
+
+/// The render side starts here: makes the GPU device, on the adapter the host named, on a thread of Elegance's that ends
+/// before this returns, and blocks until it exists. Call it on the host's render thread, which can't be the UI thread,
+/// and make every other render call from it. Callable from any thread that isn't the UI thread. Again after
+/// elg_embed_render() says the device was lost: that ends the device, and the images and timelines shared with it.
+///
+/// @param host The host (borrowed).
+/// @param out Receives what the device shares; may be null.
+/// @return 1 on success; 0 with a UsageError (the UI thread, or another render thread) or a GpuError (no device, or not
+///   the adapter named).
+uint32_t elg_embed_render_begin(ElgEmbedHost* host, ElgEmbedCaps* out);
+
+/// Ends the device, and what it started. The images and timelines shared with it are stale: free them. Callable from
+/// any thread that isn't the UI thread; the render thread that began.
+///
+/// @param host The host (borrowed).
+void elg_embed_render_end(ElgEmbedHost* host);
+
+/// Shares an image of the host's with the device, which Elegance then draws a UI's frames into. Blocks until the device
+/// accepted it. Callable from any thread that isn't the UI thread; the render thread.
+///
+/// @param host The host (borrowed).
+/// @param desc The image (borrowed).
+/// @return The image, owned by the host and freed by elg_embed_image_free() or with the host, or nullptr with a
+///   UsageError (a kind that isn't offered, a bad description) or a GpuError (the device refused it).
+ElgEmbedImage* elg_embed_image_share(ElgEmbedHost* host, const ElgEmbedImageDesc* desc);
+
+/// Frees an image shared with the device. Callable from any thread that isn't the UI thread; the render thread.
+///
+/// @param take_image The image (consumed); may be null.
+void elg_embed_image_free(ElgEmbedImage* take_image);
+
+/// Shares a timeline of the host's, for the acquire points of its images. Callable from any thread that isn't the UI
+/// thread; the render thread.
+///
+/// @param host The host (borrowed).
+/// @param kind The kind of timeline: 1, a timeline of the Mikros kernel.
+/// @param handle The kernel handle of the timeline; Elegance duplicates it.
+/// @return The timeline, owned by the host and freed by elg_embed_timeline_free() or with the host, or nullptr with a
+///   UsageError or a GpuError.
+ElgEmbedTimeline* elg_embed_timeline_share(ElgEmbedHost* host, uint32_t kind, uint32_t handle);
+
+/// Frees a timeline shared with the device. Callable from any thread that isn't the UI thread; the render thread.
+///
+/// @param take_timeline The timeline (consumed); may be null.
+void elg_embed_timeline_free(ElgEmbedTimeline* take_timeline);
+
+/// Draws the latest frame of a UI into an image, once the acquire point is reached. It returns when the GPU work is
+/// submitted, and waits for neither the GPU nor the UI thread. Callable from any thread that isn't the UI thread; the
+/// render thread.
+///
+/// @param host The host (borrowed).
+/// @param ui The UI to draw (borrowed).
+/// @param render The image and its acquire point (borrowed).
+/// @param out Receives the release point, when the status is 0; may be null.
+/// @return The status: 0 drawn; 1 the device is lost (call elg_embed_render_begin() again, share the images again, and
+///   render again); 2 the image is not the size of the UI's last frame; 3 an image or timeline of a device before the
+///   current one; 4 the UI has no frame yet. After a status that is not 0, nothing was drawn and the host's image is as
+///   it was. A usage error or GPU error records an error and returns 5.
+uint32_t elg_embed_render(ElgEmbedHost* host, ElgEmbedUi* ui, const ElgEmbedRender* render, ElgEmbedRendered* out);
 
 // --- ABI layout ---
 

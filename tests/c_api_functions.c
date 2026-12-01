@@ -747,6 +747,13 @@ const ElgAnyFunction elg_c_api_functions[] = {
     (ElgAnyFunction)&elg_embed_focus,
     (ElgAnyFunction)&elg_embed_key,
     (ElgAnyFunction)&elg_embed_text,
+    (ElgAnyFunction)&elg_embed_render_begin,
+    (ElgAnyFunction)&elg_embed_render_end,
+    (ElgAnyFunction)&elg_embed_image_share,
+    (ElgAnyFunction)&elg_embed_image_free,
+    (ElgAnyFunction)&elg_embed_timeline_share,
+    (ElgAnyFunction)&elg_embed_timeline_free,
+    (ElgAnyFunction)&elg_embed_render,
     (ElgAnyFunction)&elg_layouts_embed,
 };
 const size_t elg_c_api_function_count = sizeof(elg_c_api_functions) / sizeof(elg_c_api_functions[0]);

@@ -51,7 +51,7 @@ OPAQUE = {
     "VideoPlayer": "ElgVideoPlayer", "VideoFeed": "ElgVideoFeed", "TrayIcon": "ElgTrayIcon",
     "ModuleEntry": "ElgModuleEntry", "Timer": "ElgTimer", "TokenSet": "ElgTokenSet",
     "Prop<float>": "ElgPropF32", "Prop<Color>": "ElgPropColor", "EmbedHost": "ElgEmbedHost",
-    "EmbedUi": "ElgEmbedUi",
+    "EmbedUi": "ElgEmbedUi", "EmbedImage": "ElgEmbedImage", "EmbedTimeline": "ElgEmbedTimeline",
     # Closures' results, written through the C API (elg_string_assign(), ...).
     "std::string": "ElgCppString", "Font": "ElgCppFont", "ShapeStyle": "ElgCppShapeStyle",
     "std::optional<float>": "ElgOptFloat", "std::vector<TextSpan>": "ElgTextSpans",
@@ -64,6 +64,8 @@ OPAQUE_DOCS = {
     "ElgCppShapeStyle": "an elg::ShapeStyle: a closure's style result",
     "ElgOptFloat": "a std::optional<float>: a closure's optional result",
     "ElgEmbedHost": "the host of a process's embedded UIs: the UIs' owner, with the functions the host gave Elegance",
+    "ElgEmbedImage": "an image of the host's that is shared with the device that draws embedded UIs; its host owns it",
+    "ElgEmbedTimeline": "a timeline of the host's that is shared with the device; its host owns it",
     "ElgEmbedUi": "an embedded UI: a root view that the host lays out and paints without a window; its host owns it",
 }
 

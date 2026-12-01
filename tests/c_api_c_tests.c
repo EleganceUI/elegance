@@ -451,6 +451,73 @@ static void free_from_another_thread(void* context) {
     elg_embed_host_free(free_these->host);
 }
 
+typedef struct {
+    ElgEmbedHost* host;
+    ElgEmbedUi* ui;
+    uint32_t began;
+    ElgEmbedCaps caps;
+    int32_t share_error;
+    int32_t render_error;
+    uint32_t status;
+    int32_t other_thread_error;
+} RenderSide;
+
+static void begin_on_another_thread(void* context) {
+    RenderSide* side = (RenderSide*)context;
+    side->began = elg_embed_render_begin(side->host, &side->caps);
+    CHECK(take_error() == ELG_NO_ERROR);
+    // A kind that no platform here offers is a usage error, and an image is needed to render.
+    const ElgEmbedImageDesc image = {99, 1, 4, 4, 1, NULL, 0, 0, 64};
+    CHECK(elg_embed_image_share(side->host, &image) == NULL);
+    side->share_error = take_error();
+    CHECK(elg_embed_timeline_share(side->host, 99, 1) == NULL);
+    CHECK(take_error() == ELG_USAGE_ERROR);
+    const ElgEmbedRender render = {NULL, {NULL, 0, 0, 0}};
+    ElgEmbedRendered rendered;
+    side->status = elg_embed_render(side->host, side->ui, &render, &rendered);
+    side->render_error = take_error();
+    elg_embed_render_end(side->host);
+}
+
+static void render_from_another_thread(void* context) {
+    RenderSide* side = (RenderSide*)context;
+    const ElgEmbedRender render = {NULL, {NULL, 0, 0, 0}};
+    ElgEmbedRendered rendered;
+    side->status = elg_embed_render(side->host, side->ui, &render, &rendered);
+    side->other_thread_error = take_error();
+}
+
+static void embedded_render_side(void) {
+    Counts wake = {0, 0};
+    Counts get = {0, 0};
+    Counts set = {0, 0};
+    Counts content = {0, 0};
+    ElgEmbedHostDesc desc = {closure(&wake), none(&get), none(&set), 0, 0};
+    ElgEmbedHost* host = elg_embed_host_new(&desc);
+    CHECK(host != NULL);
+    ElgEmbedUiDesc good = {1.0f, 1, {40, 20}, 0};
+    ElgEmbedUi* ui = elg_embed_ui_new(host, &good, view_closure(&content));
+    CHECK(ui != NULL);
+
+    // The render side can't be the UI thread, and must be one thread.
+    ElgEmbedCaps caps = {0, 0, 0, 0, 0};
+    CHECK(elg_embed_render_begin(host, &caps) == 0);
+    CHECK(take_error() == ELG_USAGE_ERROR);
+
+    RenderSide side = {host, ui, 0, {0, 0, 0, 0, 0}, 0, 0, 0, 0};
+    elg_test_on_another_thread(begin_on_another_thread, &side);
+    CHECK(side.began == 1);
+    CHECK(side.caps.max_texture_side > 0);
+    CHECK(side.share_error == ELG_USAGE_ERROR || side.share_error == ELG_GPU_ERROR);
+    CHECK(side.render_error != ELG_NO_ERROR); // no image
+    CHECK(side.status == 5);
+
+    // After render_end(), render calls need render_begin() first, wherever they come from.
+    elg_test_on_another_thread(render_from_another_thread, &side);
+    CHECK(side.other_thread_error == ELG_USAGE_ERROR);
+    elg_embed_host_free(host);
+}
+
 static void embedded_uis(void) {
     Counts wake = {0, 0};
     Counts get = {0, 0};
@@ -553,6 +620,7 @@ int main(void) {
     calls_from_the_wrong_thread();
     handles_to_ended_state();
     embedded_uis();
+    embedded_render_side();
     if (failures) {
         fprintf(stderr, "%d C API checks failed\n", failures);
         return 1;
