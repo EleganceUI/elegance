@@ -464,6 +464,54 @@ std::vector<EmbeddedUiChange> EmbeddedHost::frame() {
     return changed;
 }
 
+bool EmbeddedHost::pointer_moved(EmbeddedUi& ui, Point location) {
+    impl_->check_thread();
+    const bool redraw = ui.events.pointer_moved(location);
+    ui.dirty = ui.dirty || redraw;
+    return ui.events.consumed();
+}
+
+bool EmbeddedHost::pointer_button(EmbeddedUi& ui, PointerEvent::Kind kind, Point location, MouseButton button,
+                                  int click_count, KeyModifiers modifiers) {
+    impl_->check_thread();
+    const bool redraw = ui.events.pointer_button(kind, location, button, click_count, modifiers);
+    ui.dirty = ui.dirty || redraw;
+    return ui.events.consumed();
+}
+
+bool EmbeddedHost::pointer_left(EmbeddedUi& ui) {
+    impl_->check_thread();
+    const bool redraw = ui.events.pointer_left();
+    ui.dirty = ui.dirty || redraw;
+    return ui.events.consumed();
+}
+
+bool EmbeddedHost::scroll(EmbeddedUi& ui, const ScrollEvent& event) {
+    impl_->check_thread();
+    const bool redraw = ui.events.scroll(event);
+    ui.dirty = ui.dirty || redraw;
+    return ui.events.consumed();
+}
+
+bool EmbeddedHost::key(EmbeddedUi& ui, const KeyEvent& event) {
+    impl_->check_thread();
+    const bool redraw = ui.events.key(event);
+    ui.dirty = ui.dirty || redraw;
+    return ui.events.consumed();
+}
+
+bool EmbeddedHost::text_input(EmbeddedUi& ui, const TextInputEvent& event) {
+    impl_->check_thread();
+    const bool redraw = ui.events.text_input(event);
+    ui.dirty = ui.dirty || redraw;
+    return ui.events.consumed();
+}
+
+PointerStyle EmbeddedHost::pointer_style(EmbeddedUi& ui) {
+    impl_->check_thread();
+    return ui.events.pointer_inside() ? ui.events.pointer_style() : PointerStyle::arrow;
+}
+
 void EmbeddedHost::set_scale(EmbeddedUi& ui, float scale) {
     impl_->check_thread();
     if (!(scale > 0)) {

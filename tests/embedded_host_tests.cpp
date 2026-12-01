@@ -79,6 +79,23 @@ TEST_CASE("an embedded UI without a size takes the size of its content, and tell
     host.destroy_ui(ui);
 }
 
+TEST_CASE("input reaches an embedded UI and reports whether it was handled", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    int clicks = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [&clicks] { return Rectangle().fill(Color::black).frame(50, 50).on_click([&clicks] { ++clicks; }); },
+                                     .scale = 1});
+    host.update();
+    host.frame();
+    CHECK_FALSE(host.pointer_moved(ui, {200, 200}));
+    host.pointer_moved(ui, {25, 25});
+    CHECK(host.pointer_button(ui, PointerEvent::Kind::down, {25, 25}, MouseButton::left, 1, KeyModifiers::none));
+    host.pointer_button(ui, PointerEvent::Kind::up, {25, 25}, MouseButton::left, 1, KeyModifiers::none);
+    host.update();
+    CHECK(clicks == 1);
+    host.destroy_ui(ui);
+}
+
 TEST_CASE("embedded UIs exclude App::run, and the last one's destruction stops what Elegance started", "[embedded]") {
     std::atomic<int> wakes = 0;
     const int before = threads_of_process();

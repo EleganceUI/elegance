@@ -81,6 +81,17 @@ public:
     // UI thread. Lays out and paints every UI that needs it; returns those that changed (ELGSPEC-0038.R7).
     std::vector<EmbeddedUiChange> frame();
 
+    // UI thread. Input, in the UI's points; each tells whether the event was handled (EventDispatcher::consumed()).
+    bool pointer_moved(EmbeddedUi& ui, Point location);
+    bool pointer_button(EmbeddedUi& ui, PointerEvent::Kind kind, Point location, MouseButton button, int click_count,
+                        KeyModifiers modifiers);
+    bool pointer_left(EmbeddedUi& ui);
+    bool scroll(EmbeddedUi& ui, const ScrollEvent& event);
+    bool key(EmbeddedUi& ui, const KeyEvent& event);
+    bool text_input(EmbeddedUi& ui, const TextInputEvent& event);
+    // The pointer's style over the UI after the last event (the arrow when it isn't inside).
+    [[nodiscard]] PointerStyle pointer_style(EmbeddedUi& ui);
+
     void set_scale(EmbeddedUi& ui, float scale);
     void set_size(EmbeddedUi& ui, std::optional<Size> size);
     void set_dark(EmbeddedUi& ui, bool dark);
