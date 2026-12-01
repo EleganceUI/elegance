@@ -13,6 +13,7 @@
 #include "reactive/runtime.h"
 #include "reactive/timers.h"
 #include "render/frame_mailbox.h"
+#include "render/render_session.h"
 #include "text/text_system.h"
 #include "view/event_dispatcher.h"
 #include "view/floating.h"
@@ -180,6 +181,7 @@ struct EmbeddedHost::Impl {
     std::optional<std::thread::id> ui_thread;
     std::unique_ptr<TextSystem> text;
     FrameMailbox mailbox;
+    RenderKept kept; // what the render side keeps for a new device
     std::shared_ptr<const Animation> transaction; // of the last update, for the next frame
     bool running = false;
 
@@ -544,6 +546,18 @@ bool EmbeddedHost::focus(EmbeddedUi& ui, bool focused) {
 PointerStyle EmbeddedHost::pointer_style(EmbeddedUi& ui) {
     impl_->check_thread();
     return ui.events.pointer_inside() ? ui.events.pointer_style() : PointerStyle::arrow;
+}
+
+std::uint32_t EmbeddedHost::id(const EmbeddedUi& ui) noexcept {
+    return ui.id;
+}
+
+FrameMailbox& EmbeddedHost::frame_mailbox() noexcept {
+    return impl_->mailbox;
+}
+
+RenderKept& EmbeddedHost::render_kept() noexcept {
+    return impl_->kept;
 }
 
 void EmbeddedHost::set_scale(EmbeddedUi& ui, float scale) {

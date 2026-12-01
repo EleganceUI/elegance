@@ -24,6 +24,8 @@
 namespace elg::detail {
 
 class EmbeddedUi;
+class FrameMailbox;
+struct RenderKept;
 
 // What the host gives Elegance, once.
 struct EmbeddedHostDesc {
@@ -96,6 +98,12 @@ public:
     bool focus(EmbeddedUi& ui, bool focused);
     // The pointer's style over the UI after the last event (the arrow when it isn't inside).
     [[nodiscard]] PointerStyle pointer_style(EmbeddedUi& ui);
+
+    // The identity of a UI among the frames that the host posts to the render side.
+    [[nodiscard]] static std::uint32_t id(const EmbeddedUi& ui) noexcept;
+    // Where frame() posts the UIs' frames, and what a new GPU device starts from: for the render side.
+    [[nodiscard]] FrameMailbox& frame_mailbox() noexcept;
+    [[nodiscard]] RenderKept& render_kept() noexcept;
 
     void set_scale(EmbeddedUi& ui, float scale);
     void set_size(EmbeddedUi& ui, std::optional<Size> size);

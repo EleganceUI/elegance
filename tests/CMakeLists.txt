@@ -34,6 +34,7 @@ add_executable(elegance_tests
         click_tests.cpp
         consumed_event_tests.cpp
         embedded_host_tests.cpp
+        embedded_render_tests.cpp
         raw_input_tests.cpp
         gesture_tests.cpp
         disabled_tests.cpp

@@ -10,6 +10,7 @@
 #include "gpu/device.h"
 #include "gpu/instance.h"
 #include "gpu/path_renderer.h"
+#include "gpu/shared_image_presenter.h"
 #include "gpu/quad_renderer.h"
 #include "gpu/texture_cache.h"
 #include "gpu/webgpu.h"
@@ -82,6 +83,44 @@ struct RenderSession::Impl {
         return true;
     }
 
+    // Runs the commands of a batch.
+    void apply_commands(RenderBatch& batch) {
+        for (RenderCommand& command : batch.commands) {
+            std::visit(Overloaded{
+                           [&](const AddWindowCommand& add) {
+                               kept.windows.insert_or_assign(add.window_id, add);
+                               add_window(add);
+                           },
+                           [&](const RemoveWindowCommand& remove) {
+                               windows.erase(remove.window_id);
+                               embedded.erase(remove.window_id);
+                               kept.windows.erase(remove.window_id);
+                               kept.last_frames.erase(remove.window_id);
+                               kept.sources.remove(remove.window_id);
+                           },
+                           [&](AtlasUploadCommand& upload) {
+                               ELG_ZONE("Atlas upload");
+                               if (upload.layout != kept.atlas_layout) {
+                                   kept.atlas.clear(); // the glyphs of the layout before
+                                   kept.atlas_layout = upload.layout;
+                               }
+                               // The windows' next frames draw the glyphs that show what is new in the atlas.
+                               for (auto& window : windows) {
+                                   window.second->atlas_uploaded(upload.uploads);
+                               }
+                               for (GlyphUpload& glyphs : upload.uploads) {
+                                   atlas.upload(glyphs.x, glyphs.y, glyphs.width, glyphs.height, glyphs.rgba);
+                                   kept.atlas.push_back(std::move(glyphs));
+                               }
+                           },
+                           [&](const WindowVisibilityCommand& visibility) {
+                               kept.sources.set_visible(visibility.window_id, visibility.visible);
+                           },
+                       },
+                       command);
+        }
+    }
+
     RenderKept& kept;
     std::atomic<int>& frames_drawn;
     gpu::Device device;
@@ -94,6 +133,8 @@ struct RenderSession::Impl {
     VideoTextures videos;
     RenderResources resources;
     std::unordered_map<std::uint32_t, std::unique_ptr<WindowTarget>> windows;
+    // The presenters of the windows of embedded UIs, which the windows own.
+    std::unordered_map<std::uint32_t, gpu::SharedImagePresenter*> embedded;
 };
 
 RenderSession::RenderSession(const gpu::Instance& instance, const std::shared_ptr<gpu::PipelineCache>& cache,
@@ -115,39 +156,7 @@ void RenderSession::run(RenderBatch& batch, std::vector<FrameResult>& results) {
     Impl& s = *impl_;
     RenderKept& kept = s.kept;
     kept.unfinished = batch.sequence;
-    for (RenderCommand& command : batch.commands) {
-        std::visit(Overloaded{
-                       [&](const AddWindowCommand& add) {
-                           kept.windows.insert_or_assign(add.window_id, add);
-                           s.add_window(add);
-                       },
-                       [&](const RemoveWindowCommand& remove) {
-                           s.windows.erase(remove.window_id);
-                           kept.windows.erase(remove.window_id);
-                           kept.last_frames.erase(remove.window_id);
-                           kept.sources.remove(remove.window_id);
-                       },
-                       [&](AtlasUploadCommand& upload) {
-                           ELG_ZONE("Atlas upload");
-                           if (upload.layout != kept.atlas_layout) {
-                               kept.atlas.clear(); // the glyphs of the layout before
-                               kept.atlas_layout = upload.layout;
-                           }
-                           // The windows' next frames draw the glyphs that show what is new in the atlas.
-                           for (auto& window : s.windows) {
-                               window.second->atlas_uploaded(upload.uploads);
-                           }
-                           for (GlyphUpload& glyphs : upload.uploads) {
-                               s.atlas.upload(glyphs.x, glyphs.y, glyphs.width, glyphs.height, glyphs.rgba);
-                               kept.atlas.push_back(std::move(glyphs));
-                           }
-                       },
-                       [&](const WindowVisibilityCommand& visibility) {
-                           kept.sources.set_visible(visibility.window_id, visibility.visible);
-                       },
-                   },
-                   command);
-    }
+    s.apply_commands(batch);
     // New frames of the sources shown, taken once for all windows; then the new frames from the UI thread, and every
     // other window showing a source that has a new frame.
     kept.sources.update(batch.frames);
@@ -173,6 +182,56 @@ void RenderSession::run(RenderBatch& batch, std::vector<FrameResult>& results) {
              std::transform_reduce(s.windows.begin(), s.windows.end(), std::size_t{0}, std::plus<>(),
                                    [](const auto& entry) { return entry.second->intermediate_bytes(); }));
     ELG_FRAME_NAMED("Render");
+}
+
+void RenderSession::prepare_embedded() {
+    for (const wgpu::TextureFormat format :
+         {wgpu::TextureFormat::RGBA8UnormSrgb, wgpu::TextureFormat::BGRA8UnormSrgb}) {
+        impl_->quads.prepare(format);
+    }
+}
+
+gpu::SharedImagePresenter& RenderSession::add_embedded(std::uint32_t id) {
+    Impl& s = *impl_;
+    auto presenter = std::make_unique<gpu::SharedImagePresenter>();
+    gpu::SharedImagePresenter& result = *presenter;
+    s.windows.insert_or_assign(id, std::make_unique<WindowTarget>(s.device, std::move(presenter)));
+    s.embedded.insert_or_assign(id, &result);
+    return result;
+}
+
+void RenderSession::stage(RenderBatch& batch) {
+    Impl& s = *impl_;
+    s.apply_commands(batch);
+    for (WindowFrame& frame : batch.frames) {
+        // A frame for a UI that was removed in the meantime is dropped.
+        if (!s.embedded.contains(frame.window_id)) {
+            continue;
+        }
+        const std::uint32_t id = frame.window_id;
+        frame.show_again = true; // a frame with no damage still fills the image that the host shares
+        s.kept.last_frames.insert_or_assign(id, std::move(frame));
+    }
+}
+
+std::optional<FrameOutcome> RenderSession::draw_embedded(std::uint32_t id) {
+    Impl& s = *impl_;
+    const auto frame = s.kept.last_frames.find(id);
+    const auto window = s.windows.find(id);
+    if (frame == s.kept.last_frames.end() || window == s.windows.end() || !s.embedded.contains(id)) {
+        return std::nullopt;
+    }
+    s.frames_drawn.fetch_add(1);
+    return window->second->render(frame->second, s.resources);
+}
+
+const WindowFrame* RenderSession::last_frame(std::uint32_t id) const {
+    const auto frame = impl_->kept.last_frames.find(id);
+    return frame == impl_->kept.last_frames.end() ? nullptr : &frame->second;
+}
+
+const gpu::Device& RenderSession::device() const {
+    return impl_->device;
 }
 
 } // namespace elg::detail

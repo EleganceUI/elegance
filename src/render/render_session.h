@@ -19,8 +19,10 @@
 namespace elg::detail {
 
 namespace gpu {
+class Device;
 class Instance;
 class PipelineCache;
+class SharedImagePresenter;
 } // namespace gpu
 
 // What the UI thread sent that a new device starts from: the windows, the glyphs of the atlas's layout, each window's
@@ -55,6 +57,24 @@ public:
     // Runs a batch: its commands, then its frames, and the windows whose sources have new frames. The outcomes of the
     // frames the UI thread built are added to `results`. Sets `kept.unfinished` to the batch's sequence while it runs.
     void run(RenderBatch& batch, std::vector<FrameResult>& results);
+
+    // Embedded UIs (ELGSPEC-0038): their targets are shared images that the host gives for each frame, so a frame is
+    // kept until the host asks for it to be drawn. Their windows are not kept for a new device: the host shares its
+    // images again.
+    // Makes the pipelines that embedded UIs draw with into images of the formats that hosts share, so that a render
+    // doesn't compile them on the host's thread, which has no stack for the drivers to do that on.
+    void prepare_embedded();
+    // Makes the target of embedded UI `id`, replacing the one it had, and returns its presenter.
+    gpu::SharedImagePresenter& add_embedded(std::uint32_t id);
+    // Runs the commands of a batch, and keeps its frames as the last of their UIs, without drawing them.
+    void stage(RenderBatch& batch);
+    // Draws the last frame of embedded UI `id` whole into the image its presenter has, and returns what became of it,
+    // or nothing when the UI has no frame or no target. Throws gpu::DeviceLost when the device is lost.
+    std::optional<FrameOutcome> draw_embedded(std::uint32_t id);
+    // Whether a frame was kept for UI `id`, and its size in pixels.
+    [[nodiscard]] const WindowFrame* last_frame(std::uint32_t id) const;
+    // The device, for what has to be made on it (shared images).
+    [[nodiscard]] const gpu::Device& device() const;
 
 private:
     struct Impl;
