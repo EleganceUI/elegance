@@ -10,6 +10,7 @@
 
 #include <elg/grid.h>
 #include <elg/navigation.h>
+#include <elg/platform.h>
 #include <elg/shapes.h>
 #include <elg/styles.h>
 #include <elg/text.h>
@@ -106,9 +107,16 @@ TEST_CASE("window controls: the caption buttons and the traffic lights", "[golde
     const auto controls = [](WindowControlsStyle style) {
         return [style] { return top_leading(HStack(Spacer(), WindowControls({.style = style})).frame(kWindow.width, 40)); };
     };
-    check("window_controls.caption", controls(WindowControlsStyle::caption), kWindow);
-    check("window_controls.caption.hover", controls(WindowControlsStyle::caption), kWindow, {.hover = Point{kWindow.width - 20, 12}});
-    check("window_controls.caption.pressed", controls(WindowControlsStyle::caption), kWindow, {.press = Point{kWindow.width - 20, 12}});
+    // The caption glyphs come from Segoe MDL2 where Windows has it, and from the built-in icons elsewhere: the drawing
+    // recorded here is the second, so on Windows these scenes are left out, with the colors of the buttons hovered and
+    // pressed (the traffic lights are drawn the same everywhere).
+    if (current_platform() != Platform::windows) {
+        check("window_controls.caption", controls(WindowControlsStyle::caption), kWindow);
+        check("window_controls.caption.hover", controls(WindowControlsStyle::caption), kWindow,
+              {.hover = Point{kWindow.width - 20, 12}});
+        check("window_controls.caption.pressed", controls(WindowControlsStyle::caption), kWindow,
+              {.press = Point{kWindow.width - 20, 12}});
+    }
     check("window_controls.traffic_lights", controls(WindowControlsStyle::traffic_lights), kWindow);
     check("window_controls.traffic_lights.pressed", controls(WindowControlsStyle::traffic_lights), kWindow, {.press = Point{142, 20}});
 }
