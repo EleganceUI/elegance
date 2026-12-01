@@ -158,18 +158,20 @@ public:
 
 class EmbeddedImage {
 public:
-    EmbeddedImage(std::unique_ptr<gpu::SharedImage> made, std::uint64_t generation_)
-        : image(std::move(made)), generation(generation_) {}
+    EmbeddedImage(std::unique_ptr<gpu::SharedImage> made, std::uint64_t generation_, const void* owner_)
+        : image(std::move(made)), generation(generation_), owner(owner_) {}
     std::unique_ptr<gpu::SharedImage> image;
     std::uint64_t generation;
+    const void* owner; // the host that shared it
 };
 
 class EmbeddedTimeline {
 public:
-    EmbeddedTimeline(std::unique_ptr<gpu::SharedTimeline> made, std::uint64_t generation_)
-        : timeline(std::move(made)), generation(generation_) {}
+    EmbeddedTimeline(std::unique_ptr<gpu::SharedTimeline> made, std::uint64_t generation_, const void* owner_)
+        : timeline(std::move(made)), generation(generation_), owner(owner_) {}
     std::unique_ptr<gpu::SharedTimeline> timeline;
     std::uint64_t generation;
+    const void* owner;
 };
 
 struct EmbeddedHost::Impl {
@@ -182,10 +184,10 @@ struct EmbeddedHost::Impl {
     // foreign threads.
     void wake() const {
         // Not again from inside itself: a failure of the host's function is posted to the UI thread, which wakes it.
-        thread_local bool waking = false;
-        if (desc.wake && !waking) {
-            waking = true;
-            const ScopeExit done([] { waking = false; });
+        thread_local const Impl* waking = nullptr;
+        if (desc.wake && waking != this) {
+            const Impl* const outer = std::exchange(waking, this);
+            const ScopeExit done([outer] { waking = outer; });
             run_foreign_callback([this] { desc.wake(); });
         }
     }
@@ -644,13 +646,14 @@ EmbeddedImage* EmbeddedHost::share_image(const EmbeddedImageDesc& desc) {
     descriptor.vk_memory_type_index = desc.vk_memory_type_index;
     descriptor.vk_dedicated_allocation = desc.vk_dedicated_allocation;
     descriptor.vk_allocation_size = desc.vk_allocation_size;
-    return new EmbeddedImage(gpu::import_shared_image(self.renderer->device(), descriptor), self.generation);
+    return new EmbeddedImage(gpu::import_shared_image(self.renderer->device(), descriptor), self.generation, &self);
 }
 
 EmbeddedTimeline* EmbeddedHost::share_timeline(std::uint32_t kind, std::uint32_t handle) {
     Impl& self = *impl_;
     self.check_render_thread();
-    return new EmbeddedTimeline(gpu::import_shared_timeline(self.renderer->device(), kind, handle), self.generation);
+    return new EmbeddedTimeline(gpu::import_shared_timeline(self.renderer->device(), kind, handle), self.generation,
+                                &self);
 }
 
 void EmbeddedHost::free_image(EmbeddedImage* image) noexcept {
@@ -667,6 +670,11 @@ EmbeddedRenderResult EmbeddedHost::render(const EmbeddedRenderRequest& request) 
     EmbeddedRenderResult result;
     if (request.ui == nullptr || request.target == nullptr) {
         throw UsageError("EmbeddedHost::render(): a UI and an image to draw into are needed");
+    }
+    const auto foreign = [&](const auto* shared) { return shared != nullptr && shared->owner != &self; };
+    if (foreign(request.target) || foreign(request.backdrop) || foreign(request.acquire.timeline) ||
+        foreign(request.backdrop_acquire.timeline)) {
+        throw UsageError("EmbeddedHost::render(): an image or timeline of another host");
     }
     if (request.target->generation != self.generation ||
         (request.acquire.timeline != nullptr && request.acquire.timeline->generation != self.generation)) {

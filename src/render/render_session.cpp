@@ -5,6 +5,7 @@
 #include "render/render_session.h"
 
 #include "core/profile.h"
+#include "core/scope_exit.h"
 #include "gpu/atlas_texture.h"
 #include "gpu/blur_renderer.h"
 #include "gpu/device.h"
@@ -229,6 +230,8 @@ std::optional<FrameOutcome> RenderSession::draw_embedded(std::uint32_t id, const
     }
     s.frames_drawn.fetch_add(1);
     window->second->set_backdrop_source(true, backdrop);
+    // The host may free its image after the render: it isn't kept alive until the UI is drawn again.
+    const ScopeExit forget([&] { window->second->set_backdrop_source(true, wgpu::Texture()); });
     return window->second->render(frame->second, s.resources);
 }
 

@@ -305,6 +305,13 @@ TEST_CASE("backdrop blurs in an embedded UI see the host's backdrop, or the back
     // Over nothing: the theme's background color, which isn't that red.
     CHECK(without[center + 1] > 100);
     CHECK(without != over_red);
+
+    // The host stops sharing a backdrop: the blur shows the background again, though the UI didn't change.
+    LocalImage later(renderer.device(), 32, 32);
+    REQUIRE(renderer.render(id, later, {}).status == EmbeddedRenderer::Status::ok);
+    CHECK(later.read() == without);
+    // An image can't be its own backdrop.
+    CHECK_THROWS_AS(renderer.render(id, later, {}, &later, {}), UsageError);
     host.destroy_ui(ui);
 }
 

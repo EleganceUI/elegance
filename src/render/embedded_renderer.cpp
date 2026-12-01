@@ -123,7 +123,14 @@ EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedIma
             result.status = Status::no_frame;
             return result;
         }
+        if (backdrop == &target) {
+            throw UsageError("embedded UIs: the backdrop can't be the image that is drawn into");
+        }
         const wgpu::Texture backdrop_texture = backdrop != nullptr ? backdrop->texture() : wgpu::Texture();
+        if (backdrop_texture && (backdrop_texture.GetUsage() & wgpu::TextureUsage::TextureBinding) ==
+                                    wgpu::TextureUsage::None) {
+            throw UsageError("embedded UIs: the backdrop image was shared without being sampled");
+        }
         if (static_cast<std::uint32_t>(frame->pixel_width) != texture.GetWidth() ||
             static_cast<std::uint32_t>(frame->pixel_height) != texture.GetHeight() ||
             (backdrop_texture && (backdrop_texture.GetWidth() != texture.GetWidth() ||
@@ -137,15 +144,20 @@ EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedIma
         bool backdrop_begun = false;
         bool backdrop_ended = false;
         const ScopeExit end([&] {
-            try {
-                if (!ended) {
+            // Each access ends on its own, also when the other one's end failed.
+            if (!ended) {
+                try {
                     (void)target.end_access();
+                } catch (...) {
+                    // Swallowed: the frame failed, and that is what the caller hears.
                 }
-                if (backdrop_begun && !backdrop_ended) {
+            }
+            if (backdrop_begun && !backdrop_ended) {
+                try {
                     (void)backdrop->end_access();
+                } catch (...) {
+                    // Swallowed: as above.
                 }
-            } catch (...) {
-                // Swallowed: the frame failed, and that is what the caller hears.
             }
         });
         if (backdrop != nullptr) {
@@ -153,10 +165,10 @@ EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedIma
             backdrop_begun = true;
         }
         o.session->draw_embedded(ui_id, backdrop_texture);
-        ended = true; // ended below, once, whether that works or not
-        backdrop_ended = true;
+        ended = true; // ended here, once, whether that works or not
         result.target = target.end_access();
         if (backdrop != nullptr) {
+            backdrop_ended = true;
             result.backdrop = backdrop->end_access();
         }
         return result;

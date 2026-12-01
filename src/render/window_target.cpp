@@ -174,6 +174,8 @@ private:
         float scale = 0;
         Color clear;
         std::uint64_t surfaces = 0; // the presenter's surfaces made
+        bool host_backdrop = false; // embedded UIs: the backdrop blurs saw the host's image
+        Color background;           // embedded UIs: and the color they saw under the content without one
         bool operator==(const Shown&) const = default;
     };
 
@@ -344,9 +346,10 @@ std::optional<FrameOutcome> WindowTarget::State::render(const WindowFrame& frame
     const Color clear = frame.list.clear_color;
     // What changed since the last frame drawn, which the kept image holds; all of it when that's
     // no longer what the window shows (ELGSPEC-0029.R6).
-    const Shown shown{width, height, frame.list.scale, clear, presenter_->surfaces_made()};
-    const Rect window{0, 0, static_cast<float>(width), static_cast<float>(height)};
     background_ = frame.background;
+    const Shown shown{width, height, frame.list.scale, clear, presenter_->surfaces_made(),
+                      backdrop_source_ && bool(host_backdrop_), backdrop_source_ ? frame.background : Color{}};
+    const Rect window{0, 0, static_cast<float>(width), static_cast<float>(height)};
     // A host's backdrop changes without the UI doing so: what the backdrop blurs show is drawn again each time.
     bool whole = shown_ != shown || !images_.contains({ImageRole::kept, 0}) || render_settings().full_redraw ||
                  (backdrop_source_ && host_backdrop_);
@@ -401,7 +404,8 @@ std::optional<FrameOutcome> WindowTarget::State::render(const WindowFrame& frame
     device_.tick();
     previous_ = std::move(now);
     fresh_glyphs_.clear();
-    shown_ = Shown{width, height, frame.list.scale, clear, presenter_->surfaces_made()};
+    shown_ = shown;
+    shown_->surfaces = presenter_->surfaces_made();
     ++frames_presented_;
     return FrameOutcome::presented;
 }
@@ -575,7 +579,8 @@ wgpu::BindGroup WindowTarget::State::take_backdrop(const wgpu::CommandEncoder& e
         } else {
             // Nothing drawn: the background, which the content then goes over.
             const wgpu::RenderPassEncoder pass =
-                begin_pass(encoder, base.view(), wgpu::Color{color[0], color[1], color[2], color[3]}, "backdrop base");
+                begin_pass(encoder, base.view(), wgpu::Color{static_cast<double>(color[0]), static_cast<double>(color[1]), static_cast<double>(color[2]),
+                                                                        static_cast<double>(color[3])}, "backdrop base");
             pass.End();
         }
         draw_image(base_overlay_, overlay.size(), image_group(resources, kept->image.view()), std::nullopt);
