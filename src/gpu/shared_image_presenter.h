@@ -7,7 +7,7 @@
 
 #include "gpu/presenter.h"
 
-#include <webgpu/webgpu_cpp.h>
+#include <memory>
 
 namespace elg::detail::gpu {
 
@@ -16,7 +16,8 @@ namespace elg::detail::gpu {
 // the frame; this class only makes the view to draw into. Render thread only.
 class SharedImagePresenter final : public Presenter {
 public:
-    SharedImagePresenter() = default;
+    SharedImagePresenter();
+    ~SharedImagePresenter() override;
 
     // The image the next frame is drawn into: its size and format are those of the frame. It is sampled and drawn
     // through its sRGB view, as the images of windows are, so its format must be the UNORM one with the sRGB one
@@ -25,20 +26,15 @@ public:
 
     wgpu::TextureView begin_frame(std::uint32_t width, std::uint32_t height,
                                   const std::array<float, 4>& background) override;
-    [[nodiscard]] wgpu::TextureFormat view_format() const noexcept override { return view_format_; }
-    [[nodiscard]] std::uint32_t width() const noexcept override { return width_; }
-    [[nodiscard]] std::uint32_t height() const noexcept override { return height_; }
+    [[nodiscard]] wgpu::TextureFormat view_format() const noexcept override;
+    [[nodiscard]] std::uint32_t width() const noexcept override;
+    [[nodiscard]] std::uint32_t height() const noexcept override;
     [[nodiscard]] wgpu::Texture copy_source() const override;
     void end_frame(bool reads_backdrops, std::span<const Rect> drawn) override;
 
-    // The sRGB format that views of `format` draw with, or Undefined when the format isn't one a shared image has.
-    static wgpu::TextureFormat srgb_view_format(wgpu::TextureFormat format) noexcept;
-
 private:
-    wgpu::Texture texture_;
-    wgpu::TextureFormat view_format_ = wgpu::TextureFormat::RGBA8UnormSrgb;
-    std::uint32_t width_ = 0;
-    std::uint32_t height_ = 0;
+    struct State;
+    std::unique_ptr<State> state_;
 };
 
 } // namespace elg::detail::gpu

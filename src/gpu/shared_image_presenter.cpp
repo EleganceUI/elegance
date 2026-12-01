@@ -8,7 +8,17 @@
 
 namespace elg::detail::gpu {
 
-wgpu::TextureFormat SharedImagePresenter::srgb_view_format(wgpu::TextureFormat format) noexcept {
+struct SharedImagePresenter::State {
+    wgpu::Texture texture;
+    wgpu::TextureFormat view_format = wgpu::TextureFormat::RGBA8UnormSrgb;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+namespace {
+
+// The sRGB format that views of `format` draw with, or Undefined when the format isn't one a shared image has.
+wgpu::TextureFormat srgb_view_format(wgpu::TextureFormat format) noexcept {
     switch (format) {
     case wgpu::TextureFormat::RGBA8Unorm:
     case wgpu::TextureFormat::RGBA8UnormSrgb: return wgpu::TextureFormat::RGBA8UnormSrgb;
@@ -18,12 +28,31 @@ wgpu::TextureFormat SharedImagePresenter::srgb_view_format(wgpu::TextureFormat f
     }
 }
 
+} // namespace
+
+SharedImagePresenter::SharedImagePresenter() : state_(std::make_unique<State>()) {}
+
+SharedImagePresenter::~SharedImagePresenter() = default;
+
+wgpu::TextureFormat SharedImagePresenter::view_format() const noexcept {
+    return state_->view_format;
+}
+
+std::uint32_t SharedImagePresenter::width() const noexcept {
+    return state_->width;
+}
+
+std::uint32_t SharedImagePresenter::height() const noexcept {
+    return state_->height;
+}
+
 void SharedImagePresenter::set_target(const wgpu::Texture& texture) {
-    texture_ = texture;
-    width_ = texture ? texture.GetWidth() : 0;
-    height_ = texture ? texture.GetHeight() : 0;
+    State& s = *state_;
+    s.texture = texture;
+    s.width = texture ? texture.GetWidth() : 0;
+    s.height = texture ? texture.GetHeight() : 0;
     if (texture) {
-        view_format_ = srgb_view_format(texture.GetFormat());
+        s.view_format = srgb_view_format(texture.GetFormat());
     }
 }
 
@@ -31,18 +60,20 @@ wgpu::TextureView SharedImagePresenter::begin_frame(std::uint32_t width, std::ui
                                                     const std::array<float, 4>& /*background*/) {
     // The host's image is the frame's size or the frame isn't drawn: the host resizes its images after a frame says
     // that its UI's size changed.
-    if (!texture_ || width != width_ || height != height_) {
+    const State& s = *state_;
+    if (!s.texture || width != s.width || height != s.height) {
         return nullptr;
     }
     wgpu::TextureViewDescriptor descriptor;
     descriptor.label = "embedded UI";
-    descriptor.format = view_format_;
-    return texture_.CreateView(&descriptor);
+    descriptor.format = s.view_format;
+    return s.texture.CreateView(&descriptor);
 }
 
 wgpu::Texture SharedImagePresenter::copy_source() const {
-    return (texture_ && (texture_.GetUsage() & wgpu::TextureUsage::CopySrc) != wgpu::TextureUsage::None) ? texture_
-                                                                                                         : nullptr;
+    const State& s = *state_;
+    return (s.texture && (s.texture.GetUsage() & wgpu::TextureUsage::CopySrc) != wgpu::TextureUsage::None) ? s.texture
+                                                                                                          : nullptr;
 }
 
 void SharedImagePresenter::end_frame(bool /*reads_backdrops*/, std::span<const Rect> /*drawn*/) {

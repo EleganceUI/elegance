@@ -67,7 +67,7 @@ TEST_CASE("an embedded UI is laid out and drawn without a window", "[embedded]")
 
 TEST_CASE("an embedded UI without a size takes the size of its content, and tells when it changes", "[embedded]") {
     std::atomic<int> wakes = 0;
-    State<std::string> label("Hi");
+    const State<std::string> label("Hi");
     EmbeddedHost host(quiet_host(wakes));
     EmbeddedUi& ui = host.create_ui({.content = [label] { return Text([label] { return label(); }); }, .scale = 1});
     host.update();
@@ -174,7 +174,7 @@ TEST_CASE("what needs a window system fails with a usage error in embedded UIs",
     EmbeddedHost host(quiet_host(wakes));
     EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle(); }, .scale = 1, .size = Size{10, 10}});
     CHECK_THROWS_AS(notify({.title = "x"}), UsageError);
-    CHECK_THROWS_AS(choose_files({}, [](std::vector<std::filesystem::path>) {}), UsageError);
+    CHECK_THROWS_AS(choose_files({}, [](const std::vector<std::filesystem::path>&) {}), UsageError);
     CHECK_THROWS_AS(request_attention(), UsageError);
     host.destroy_ui(ui);
 }
@@ -185,7 +185,7 @@ TEST_CASE("the clipboard of an embedded UI goes through the host's functions", "
                           .clipboard_get = [&] { return clipboard; },
                           .clipboard_set = [&](const std::string& text) { clipboard = text; }};
     EmbeddedHost host(std::move(desc));
-    State<std::string> text("selected");
+    const State<std::string> text("selected");
     EmbeddedUi& ui = host.create_ui({.content = [text] { return Text([text] { return text(); }).selectable(); },
                                      .scale = 1,
                                      .size = Size{200, 40}});

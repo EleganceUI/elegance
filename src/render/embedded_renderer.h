@@ -57,6 +57,9 @@ public:
     // is submitted, with the point to wait for before reading the image. The render thread only.
     Result render(std::uint32_t ui_id, SharedImage& target, const SyncPoint& acquire);
 
+    // The PCI ids of the adapter that the device is on.
+    [[nodiscard]] std::uint32_t adapter_vendor_id() const;
+    [[nodiscard]] std::uint32_t adapter_device_id() const;
     // The device of the session, for the images that are shared with it.
     [[nodiscard]] const gpu::Device& device() const;
     // How many frames of UIs it drew.

@@ -45,7 +45,7 @@ struct ElgEmbedHostDesc {
     /// The GPU the host's images are on, by its PCI ids; 0 and 0: any. elg_embed_render_begin() fails when its device
     /// is on another adapter.
     uint32_t adapter_vendor_id;
-    uint32_t adapter_device_id;
+    uint32_t adapter_device_id; ///< Its device id, with the vendor id above.
 };
 
 /// What the device that elg_embed_render_begin() made can share with the host, and the adapter it is on.
@@ -57,7 +57,7 @@ struct ElgEmbedCaps {
     uint32_t sync_kinds;
     uint32_t max_texture_side;   ///< The longest side of an image, in pixels.
     uint32_t adapter_vendor_id;  ///< The adapter the device is on.
-    uint32_t adapter_device_id;
+    uint32_t adapter_device_id;  ///< Its device id.
 };
 
 /// An image to share, for elg_embed_image_share().
@@ -65,7 +65,7 @@ struct ElgEmbedImageDesc {
     uint32_t kind;                    ///< 1: a memory object of the Mikros kernel.
     uint32_t format;                  ///< 1: RGBA8, 2: BGRA8; the UNORM format, drawn through its sRGB view.
     uint32_t width;                   ///< In pixels; the size of the UI's frame, from ElgEmbedUiChange.
-    uint32_t height;
+    uint32_t height;                  ///< In pixels.
     uint32_t memory_handle;           ///< The kernel handle of the memory object; Elegance duplicates it.
     /// The VkImageCreateInfo of the image the memory is bound to, as for a GPU image's frame (ElgGpuImageFrame): with
     /// COLOR_ATTACHMENT usage, the memory-object handle type, the mutable-format bit and a format list that names the
@@ -124,7 +124,7 @@ struct ElgEmbedUiChange {
     EmbedUi* ui;               ///< The UI (borrowed).
     ElgSize size;              ///< Its size in points.
     uint32_t pixel_width;      ///< Its size in pixels at its scale.
-    uint32_t pixel_height;
+    uint32_t pixel_height;     ///< Its height in pixels.
     uint32_t flags;            ///< Bit 0: its first frame. Bit 1: its size changed since the frame before.
 };
 
@@ -199,7 +199,8 @@ EmbedUi::~EmbedUi() {
     std::erase(host->uis, this);
     try {
         host->host->destroy_ui(*ui);
-    } catch (...) { // off the UI thread: Consumed hands the free to the UI thread, so this is a UI that is gone already
+    } catch (...) {
+        // Swallowed: a UI that is gone already (freed again), and a destructor can't say so.
     }
 }
 
@@ -328,7 +329,7 @@ ELG_EXPORT EmbedUi* elg_embed_ui_new(EmbedHost* host, const ElgEmbedUiDesc* desc
         ui.size = size(desc->size);
     }
     ui.dark = desc->dark != 0;
-    EmbeddedUi& made = host->host->create_ui(std::move(ui));
+    EmbeddedUi& made = host->host->create_ui(ui);
     try {
         auto wrapper = std::make_unique<EmbedUi>(*host, made);
         host->uis.push_back(wrapper.get());

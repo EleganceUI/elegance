@@ -83,6 +83,18 @@ EmbeddedRenderer::EmbeddedRenderer(FrameMailbox& mailbox, RenderKept& kept)
 
 EmbeddedRenderer::~EmbeddedRenderer() = default;
 
+std::uint32_t EmbeddedRenderer::adapter_vendor_id() const {
+    wgpu::AdapterInfo info;
+    objects_->session->device().adapter().GetInfo(&info);
+    return info.vendorID;
+}
+
+std::uint32_t EmbeddedRenderer::adapter_device_id() const {
+    wgpu::AdapterInfo info;
+    objects_->session->device().adapter().GetInfo(&info);
+    return info.deviceID;
+}
+
 const gpu::Device& EmbeddedRenderer::device() const {
     return objects_->session->device();
 }
@@ -122,7 +134,8 @@ EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedIma
             if (!ended) {
                 try {
                     (void)target.end_access();
-                } catch (...) { // the frame failed: nothing more is said of it
+                } catch (...) {
+                    // Swallowed: the frame failed, and that is what the caller hears.
                 }
             }
         });

@@ -134,7 +134,7 @@ public:
 
     // UI thread: the thread that creates the first UI, until the last is destroyed (ELGSPEC-0038.R4). Throws UsageError
     // when an App runs, or when called from another thread than the UI thread while UIs exist.
-    EmbeddedUi& create_ui(EmbeddedUiDesc desc);
+    EmbeddedUi& create_ui(const EmbeddedUiDesc& desc);
     void destroy_ui(EmbeddedUi& ui);
 
     // UI thread. Runs the work that the host was woken for; never waits for the render thread or the GPU
@@ -168,8 +168,8 @@ public:
     // Imports an image or a timeline of the host's into the device; blocks until the device accepted it.
     [[nodiscard]] EmbeddedImage* share_image(const EmbeddedImageDesc& desc);
     [[nodiscard]] EmbeddedTimeline* share_timeline(std::uint32_t kind, std::uint32_t handle);
-    void free_image(EmbeddedImage* image) noexcept;
-    void free_timeline(EmbeddedTimeline* timeline) noexcept;
+    static void free_image(EmbeddedImage* image) noexcept;
+    static void free_timeline(EmbeddedTimeline* timeline) noexcept;
     // Draws the latest frame of a UI into an image, once the acquire point is reached, and returns when the GPU work is
     // submitted, with the point to wait for before reading the image. It does not wait for the GPU.
     EmbeddedRenderResult render(const EmbeddedRenderRequest& request);

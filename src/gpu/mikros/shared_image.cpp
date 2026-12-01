@@ -149,7 +149,8 @@ public:
         if (begun_) {
             try {
                 (void)end_access();
-            } catch (...) { // the device is going: nothing more to say of it
+            } catch (...) {
+                // Swallowed: the device is going, and a destructor can't say so.
             }
         }
     }

@@ -29,8 +29,6 @@
 #include <elg/error.h>
 #include <elg/reactive.h>
 
-#include <webgpu/webgpu_cpp.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -104,10 +102,8 @@ private:
 class EmbeddedUi {
 public:
     EmbeddedUi(std::uint32_t id_, const EmbeddedUiDesc& desc_, const EmbeddedHostDesc& host, TextSystem& text)
-        : id(id_), content(desc_.content), scale(desc_.scale), size(desc_.size), scheme(desc_.dark ? ColorScheme::dark : ColorScheme::light),
-          services(host), root(mount(text)) {
-        content = nullptr; // it ran once: what it captured is let go of
-    }
+        : id(id_), scale(desc_.scale), size(desc_.size), scheme(desc_.dark ? ColorScheme::dark : ColorScheme::light),
+          services(host), root(mount(text, desc_.content)) {}
 
     EmbeddedUi(const EmbeddedUi&) = delete;
     EmbeddedUi& operator=(const EmbeddedUi&) = delete;
@@ -115,7 +111,7 @@ public:
     EmbeddedUi& operator=(EmbeddedUi&&) = delete;
     ~EmbeddedUi() { scope.reset(); }
 
-    std::unique_ptr<Element> mount(TextSystem& text) {
+    std::unique_ptr<Element> mount(TextSystem& text, const std::function<View()>& content) {
         const Scope::Use use(*scope);
         // State that elements read while they paint, which they don't track themselves (colors of the environment): when
         // it changes, they all paint again.
@@ -126,7 +122,7 @@ public:
         start_effect(paint_reads);
         environment.set<ColorSchemeKey>(scheme);
         const EnvironmentScope environment_scope(environment);
-        View view = content();
+        const View view = content();
         return std::make_unique<FloatingLayerElement>(lower(view, LowerContext{.text = &text,
                                                                               .needs_frame = &dirty,
                                                                               .tree_changed = &tree_changed,
@@ -136,7 +132,6 @@ public:
     }
 
     std::uint32_t id;
-    std::function<View()> content;
     float scale;
     std::optional<Size> size;
     State<ColorScheme> scheme;
@@ -189,7 +184,7 @@ struct EmbeddedHost::Impl {
         }
     }
     // The next time the host must be woken with nothing else happening: a timer, a hover delay, a caret blink.
-    std::optional<double> next_deadline() const;
+    [[nodiscard]] std::optional<double> next_deadline() const;
     void publish_deadline();
     // After a call that may have changed a UI: the host is woken when it needs a frame, and the timer thread learns of
     // the delays that the call started (a hover delay, a long press).
@@ -353,7 +348,7 @@ EmbeddedHost::~EmbeddedHost() {
     }
 }
 
-EmbeddedUi& EmbeddedHost::create_ui(EmbeddedUiDesc desc) {
+EmbeddedUi& EmbeddedHost::create_ui(const EmbeddedUiDesc& desc) {
     Impl& self = *impl_;
     if (!desc.content) {
         throw UsageError("EmbeddedHost::create_ui(): the UI needs content");
@@ -596,20 +591,20 @@ EmbeddedRenderCaps EmbeddedHost::render_begin(std::uint32_t adapter_vendor_id, s
     self.renderer.reset(); // a device before it, lost: ends with what was shared with it
     ++self.generation;
     auto renderer = std::make_unique<EmbeddedRenderer>(self.mailbox, self.kept);
-    wgpu::AdapterInfo info;
-    renderer->device().adapter().GetInfo(&info);
-    if ((adapter_vendor_id != 0 && adapter_vendor_id != info.vendorID) ||
-        (adapter_device_id != 0 && adapter_device_id != info.deviceID)) {
-        throw GpuError(std::format("the GPU is {:#x}:{:#x}, not the adapter {:#x}:{:#x} that the host named",
-                                   info.vendorID, info.deviceID, adapter_vendor_id, adapter_device_id));
+    const std::uint32_t vendor = renderer->adapter_vendor_id();
+    const std::uint32_t device = renderer->adapter_device_id();
+    if ((adapter_vendor_id != 0 && adapter_vendor_id != vendor) ||
+        (adapter_device_id != 0 && adapter_device_id != device)) {
+        throw GpuError(std::format("the GPU is {:#x}:{:#x}, not the adapter {:#x}:{:#x} that the host named", vendor,
+                                   device, adapter_vendor_id, adapter_device_id));
     }
     const gpu::SharedCapabilities shared = gpu::shared_capabilities(renderer->device());
     EmbeddedRenderCaps caps;
     caps.image_kinds = shared.image_kinds;
     caps.sync_kinds = shared.sync_kinds;
     caps.max_texture_side = renderer->device().max_texture_side();
-    caps.adapter_vendor_id = info.vendorID;
-    caps.adapter_device_id = info.deviceID;
+    caps.adapter_vendor_id = vendor;
+    caps.adapter_device_id = device;
     self.renderer = std::move(renderer);
     self.render_thread = std::this_thread::get_id();
     return caps;
