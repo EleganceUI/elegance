@@ -1,0 +1,113 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+// Embedded UIs (ELGSPEC-0038): created, updated and framed by a host with no window system.
+
+#include "app/embedded_host.h"
+
+#include <elg/app.h>
+#include <elg/error.h>
+#include <elg/reactive.h>
+#include <elg/shapes.h>
+#include <elg/styles.h>
+#include <elg/views.h>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <atomic>
+#include <filesystem>
+#include <string>
+#include <thread>
+
+using namespace elg;
+using namespace elg::detail;
+
+namespace {
+
+int threads_of_process() {
+    int count = 0;
+    for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
+        ++count;
+    }
+    return count;
+}
+
+EmbeddedHostDesc quiet_host(std::atomic<int>& wakes) {
+    return {.wake = [&wakes] { ++wakes; }};
+}
+
+} // namespace
+
+TEST_CASE("an embedded UI is laid out and drawn without a window", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::black).frame(40, 20); },
+                                     .scale = 2,
+                                     .size = Size{100, 50}});
+    const EmbeddedUpdate update = host.update();
+    CHECK(update.frame_needed);
+    const std::vector<EmbeddedUiChange> changed = host.frame();
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0].ui == &ui);
+    CHECK((changed[0].flags & EmbeddedUiChange::first) != 0);
+    CHECK(changed[0].size.width == 100);
+    CHECK(changed[0].pixel_width == 200);
+    CHECK(changed[0].pixel_height == 100);
+    CHECK(host.frame().empty()); // nothing changed since
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("an embedded UI without a size takes the size of its content, and tells when it changes", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    State<std::string> label("Hi");
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [label] { return Text([label] { return label(); }); }, .scale = 1});
+    host.update();
+    const std::vector<EmbeddedUiChange> first = host.frame();
+    REQUIRE(first.size() == 1);
+    const float width = first[0].size.width;
+    CHECK(width > 0);
+
+    label = "A much longer text";
+    CHECK(wakes > 0); // the effect that updates the text woke the host
+    host.update();
+    const std::vector<EmbeddedUiChange> second = host.frame();
+    REQUIRE(second.size() == 1);
+    CHECK(second[0].size.width > width);
+    CHECK((second[0].flags & EmbeddedUiChange::size_changed) != 0);
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("embedded UIs exclude App::run, and the last one's destruction stops what Elegance started", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    const int before = threads_of_process();
+    {
+        EmbeddedHost host(quiet_host(wakes));
+        EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::black); }, .scale = 1, .size = Size{10, 10}});
+        App app;
+        app.window({.title = "x"}, [] { return Rectangle(); });
+        CHECK_THROWS_AS(app.run(), UsageError);
+        CHECK(threads_of_process() > before); // the host's timer thread
+        host.destroy_ui(ui);
+    }
+    // Threads that exit are gone from /proc once joined.
+    CHECK(threads_of_process() == before);
+}
+
+TEST_CASE("functions of an embedded host must be called on its UI thread", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle(); }, .scale = 1, .size = Size{10, 10}});
+    bool threw = false;
+    std::thread other([&] {
+        try {
+            host.update();
+        } catch (const UsageError&) {
+            threw = true;
+        }
+    });
+    other.join();
+    CHECK(threw);
+    host.destroy_ui(ui);
+}

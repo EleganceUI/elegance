@@ -1,0 +1,488 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+#include "app/embedded_host.h"
+
+#include "animation/frame_clock.h"
+#include "app/run_state.h"
+#include "core/app_errors.h"
+#include "core/profile.h"
+#include "core/scope_exit.h"
+#include "core/ui_tasks.h"
+#include "reactive/runtime.h"
+#include "reactive/timers.h"
+#include "render/frame_mailbox.h"
+#include "text/text_system.h"
+#include "view/event_dispatcher.h"
+#include "view/floating.h"
+#include "view/path_cache.h"
+#include "view/view_node.h"
+#include "view/window_services.h"
+
+#include <elg/animation.h>
+#include <elg/environment.h>
+#include <elg/error.h>
+#include <elg/reactive.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <mutex>
+#include <thread>
+
+namespace elg::detail {
+
+namespace {
+
+double seconds_now() {
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// What an embedded UI's elements need from the host (ELGSPEC-0038.R12): the clipboard goes through the host's functions;
+// popups, tooltips and text input need a window system, and do nothing.
+class EmbeddedServices final : public WindowServices {
+public:
+    explicit EmbeddedServices(const EmbeddedHostDesc& host) noexcept : host_(&host) {}
+
+    void start_text_input(bool) override {}
+    void stop_text_input() override {}
+    void set_text_input_area(Rect, float) override {}
+    std::string clipboard_text() override { return host_->clipboard_get ? host_->clipboard_get() : std::string(); }
+    void set_clipboard_text(const std::string& text) override {
+        if (host_->clipboard_set) {
+            host_->clipboard_set(text);
+        }
+    }
+    void wake_at(double seconds) override {
+        if (!wake_ || seconds < *wake_) {
+            wake_ = seconds;
+        }
+    }
+    void open_popup(PopupRequest request) override {
+        if (request.on_close) {
+            request.on_close(); // never opened: closed as far as its view is concerned
+        }
+    }
+    void close_menus(int) override {}
+    void close_menus_then(std::function<void()> action) override {
+        if (action) {
+            action();
+        }
+    }
+    void close_tooltip() override {}
+    void close_popup(std::uint64_t) override {}
+    void move_popup(std::uint64_t, Rect) override {}
+    [[nodiscard]] int menu_level() const override { return -1; }
+
+    [[nodiscard]] std::optional<double> wake() const noexcept { return wake_; }
+    bool take_due(double now) noexcept {
+        if (wake_ && *wake_ <= now) {
+            wake_.reset();
+            return true;
+        }
+        return false;
+    }
+
+private:
+    const EmbeddedHostDesc* host_;
+    std::optional<double> wake_;
+};
+
+} // namespace
+
+// An embedded UI. Member order matters as in a window of App::run: `scope` and `dirty` exist before mounting, and the
+// scope ends first, in the destructor, so effects and timers are disposed before the elements they update.
+class EmbeddedUi {
+public:
+    EmbeddedUi(std::uint32_t id_, const EmbeddedUiDesc& desc_, const EmbeddedHostDesc& host, TextSystem& text)
+        : id(id_), content(desc_.content), scale(desc_.scale), size(desc_.size), scheme(desc_.dark ? ColorScheme::dark : ColorScheme::light),
+          services(host), root(mount(text)) {}
+
+    EmbeddedUi(const EmbeddedUi&) = delete;
+    EmbeddedUi& operator=(const EmbeddedUi&) = delete;
+    EmbeddedUi(EmbeddedUi&&) = delete;
+    EmbeddedUi& operator=(EmbeddedUi&&) = delete;
+    ~EmbeddedUi() { scope.reset(); }
+
+    std::unique_ptr<Element> mount(TextSystem& text) {
+        const Scope::Use use(*scope);
+        // State that elements read while they paint, which they don't track themselves (colors of the environment): when
+        // it changes, they all paint again.
+        paint_reads = std::make_shared<EffectNode>([this] {
+            ++paint_epoch;
+            dirty = true;
+        });
+        start_effect(paint_reads);
+        environment.set<ColorSchemeKey>(scheme);
+        const EnvironmentScope environment_scope(environment);
+        View view = content();
+        return std::make_unique<FloatingLayerElement>(lower(view, LowerContext{.text = &text,
+                                                                              .needs_frame = &dirty,
+                                                                              .tree_changed = &tree_changed,
+                                                                              .environment = environment,
+                                                                              .focus = &focus,
+                                                                              .services = &services}));
+    }
+
+    std::uint32_t id;
+    std::function<View()> content;
+    float scale;
+    std::optional<Size> size;
+    State<ColorScheme> scheme;
+    EnvironmentValues environment;
+    bool dirty = true;
+    bool tree_changed = false; // If/ForEach added or removed elements
+    bool animating = false;    // the last frame had animations in progress
+    bool first_frame_done = false;
+    Size last_size;
+    std::uint32_t last_pixel_width = 0;
+    std::uint32_t last_pixel_height = 0;
+    EmbeddedServices services;
+    FocusManager focus{&services}; // outlives the tree (elements let go of it when destroyed)
+    std::unique_ptr<Scope> scope = std::make_unique<Scope>();
+    std::uint64_t paint_epoch = 0;
+    std::uint64_t atlas_layout = 0;
+    std::shared_ptr<EffectNode> paint_reads;
+    std::unique_ptr<Element> root;
+    PathCache paths;
+    EventDispatcher events{*root, focus};
+};
+
+struct EmbeddedHost::Impl {
+    explicit Impl(EmbeddedHostDesc desc_) : desc(std::move(desc_)) {}
+
+    // Starts the run that the first UI begins (ELGSPEC-0038.R5): what App::run does for the UI thread.
+    void begin_run();
+    void end_run_now();
+    void wake() const {
+        if (desc.wake) {
+            desc.wake();
+        }
+    }
+    // The next time the host must be woken with nothing else happening: a timer, a hover delay, a caret blink.
+    std::optional<double> next_deadline() const;
+    void publish_deadline();
+    void timer_loop();
+    void check_thread() const;
+
+    EmbeddedHostDesc desc;
+    std::vector<std::unique_ptr<EmbeddedUi>> uis;
+    std::uint32_t next_id = 1;
+    std::optional<std::thread::id> ui_thread;
+    std::unique_ptr<TextSystem> text;
+    FrameMailbox mailbox;
+    std::shared_ptr<const Animation> transaction; // of the last update, for the next frame
+    bool running = false;
+
+    // The thread that wakes the host when a timer or a delay is due (timers only run when the UI thread asks).
+    std::thread timer_thread;
+    std::mutex timer_mutex;
+    std::condition_variable timer_cv;
+    std::optional<double> timer_deadline;
+    bool timer_stop = false;
+};
+
+void EmbeddedHost::Impl::begin_run() {
+    if (!try_begin_run(RunKind::embedded)) {
+        throw UsageError(current_run() == RunKind::app ? "embedded UIs can't be made while an App runs"
+                                                        : "the process has embedded UIs of another host already");
+    }
+    ui_thread = std::this_thread::get_id();
+    set_ui_thread(ui_thread);
+    begin_ui_releases();
+    begin_app_errors();
+    text = std::make_unique<TextSystem>();
+    text->atlas.set_on_ready([this] { wake(); });
+    set_ui_task_waker([this] { wake(); });
+    begin_ui_tasks();
+    set_effects_waker([this] { wake(); });
+    timer_stop = false;
+    timer_deadline.reset();
+    timer_thread = std::thread([this] { timer_loop(); });
+    running = true;
+}
+
+void EmbeddedHost::Impl::end_run_now() {
+    {
+        const std::lock_guard lock(timer_mutex);
+        timer_stop = true;
+    }
+    timer_cv.notify_all();
+    if (timer_thread.joinable()) {
+        timer_thread.join();
+    }
+    set_effects_waker({});
+    set_ui_task_waker({});
+    end_ui_tasks();
+    text->atlas.set_on_ready({});
+    // After the UIs are gone: their views' timers and on_disappear actions end with them.
+    cancel_all_timers();
+    clear_lifecycle_actions();
+    text.reset();
+    end_app_errors();
+    end_ui_releases();
+    set_ui_thread(std::nullopt);
+    ui_thread.reset();
+    running = false;
+    end_run();
+}
+
+void EmbeddedHost::Impl::check_thread() const {
+    if (ui_thread && *ui_thread != std::this_thread::get_id()) {
+        throw UsageError("embedded UIs: this function must be called on the UI thread, the one that made the first UI");
+    }
+}
+
+std::optional<double> EmbeddedHost::Impl::next_deadline() const {
+    std::optional<double> deadline = next_timer_due();
+    for (const auto& ui : uis) {
+        for (const std::optional<double> due : {ui->events.next_deadline(), ui->services.wake()}) {
+            if (due && (!deadline || *due < *deadline)) {
+                deadline = due;
+            }
+        }
+    }
+    return deadline;
+}
+
+void EmbeddedHost::Impl::publish_deadline() {
+    const std::optional<double> deadline = next_deadline();
+    {
+        const std::lock_guard lock(timer_mutex);
+        timer_deadline = deadline;
+    }
+    timer_cv.notify_all();
+}
+
+void EmbeddedHost::Impl::timer_loop() {
+    std::unique_lock lock(timer_mutex);
+    while (!timer_stop) {
+        if (!timer_deadline) {
+            timer_cv.wait(lock);
+            continue;
+        }
+        const double now = seconds_now();
+        if (*timer_deadline <= now) {
+            timer_deadline.reset(); // the host calls update(), which publishes the next one
+            lock.unlock();
+            wake();
+            lock.lock();
+            continue;
+        }
+        const double wait = *timer_deadline - now;
+        timer_cv.wait_for(lock, std::chrono::duration<double>(wait));
+    }
+}
+
+EmbeddedHost::EmbeddedHost(EmbeddedHostDesc desc) : impl_(std::make_unique<Impl>(std::move(desc))) {
+    if (!impl_->desc.wake) {
+        throw UsageError("EmbeddedHost: the host must give a function that wakes it");
+    }
+}
+
+EmbeddedHost::~EmbeddedHost() {
+    if (impl_->running) {
+        impl_->check_thread();
+        impl_->uis.clear();
+        impl_->end_run_now();
+    }
+}
+
+EmbeddedUi& EmbeddedHost::create_ui(EmbeddedUiDesc desc) {
+    Impl& self = *impl_;
+    if (!desc.content) {
+        throw UsageError("EmbeddedHost::create_ui(): the UI needs content");
+    }
+    if (!(desc.scale > 0)) {
+        throw UsageError("EmbeddedHost::create_ui(): the scale must be above 0");
+    }
+    const bool first = !self.running;
+    if (first) {
+        self.begin_run();
+    } else {
+        self.check_thread();
+    }
+    try {
+        self.uis.push_back(std::make_unique<EmbeddedUi>(self.next_id, desc, self.desc, *self.text));
+    } catch (...) {
+        if (first) {
+            self.end_run_now();
+        }
+        throw;
+    }
+    ++self.next_id;
+    self.wake(); // it needs its first frame
+    return *self.uis.back();
+}
+
+void EmbeddedHost::destroy_ui(EmbeddedUi& ui) {
+    Impl& self = *impl_;
+    self.check_thread();
+    const auto found = std::ranges::find_if(self.uis, [&](const auto& entry) { return entry.get() == &ui; });
+    if (found == self.uis.end()) {
+        throw UsageError("EmbeddedHost::destroy_ui(): not a UI of this host");
+    }
+    self.mailbox.post(RemoveWindowCommand{ui.id});
+    self.uis.erase(found);
+    if (self.uis.empty()) {
+        self.end_run_now();
+    }
+}
+
+EmbeddedUpdate EmbeddedHost::update() {
+    Impl& self = *impl_;
+    self.check_thread();
+    if (!self.running) {
+        return {};
+    }
+    for (const auto& ui : self.uis) {
+        if (self.text->atlas.has_uploads()) {
+            ui->dirty = true; // glyphs finished on the workers: draw them
+        }
+        if (ui->events.tick()) { // hover changes whose delay has passed
+            ui->dirty = true;
+        }
+        if (ui->services.take_due(seconds_now())) { // e.g. the caret blinking
+            ui->dirty = true;
+        }
+    }
+    flush_effects();
+    run_ui_releases(); // what other threads let go of
+    run_ui_tasks();
+    flush_effects();
+    // What escaped app code is reported and the host goes on; running out of memory in app code ends it.
+    const AppErrorHandler handler = [](const std::exception_ptr&, AppCode) { return ErrorAction::resume; };
+    const std::exception_ptr end = handle_app_errors(handler);
+    flush_effects();
+    run_due_timers(seconds_now());
+    flush_effects();
+    if (end) {
+        std::rethrow_exception(end);
+    }
+    set_frame_time(seconds_now());
+    flush_effects();
+    // Views just added appear, and views gone disappear; what they write takes effect in the next frame too.
+    while (run_lifecycle_actions()) {
+        flush_effects();
+    }
+    for (const auto& ui : self.uis) {
+        if (ui->events.release_disabled()) {
+            ui->dirty = true;
+        }
+    }
+    self.transaction = take_flush_animation();
+    EmbeddedUpdate result;
+    result.frame_needed = std::ranges::any_of(self.uis, [](const auto& ui) { return ui->dirty || ui->animating; });
+    self.publish_deadline();
+    result.next_due = self.next_deadline();
+    return result;
+}
+
+std::vector<EmbeddedUiChange> EmbeddedHost::frame() {
+    Impl& self = *impl_;
+    self.check_thread();
+    std::vector<EmbeddedUiChange> changed;
+    if (!self.running) {
+        return changed;
+    }
+    const LayoutAnimationScope layout_animation(self.transaction.get());
+    for (const auto& entry : self.uis) {
+        EmbeddedUi& ui = *entry;
+        if (!ui.dirty && !ui.animating) {
+            continue;
+        }
+        ELG_ZONE("Embedded frame");
+        const DeferEffects drawing; // what layout and paint write waits for the next flush
+        ui.dirty = false;
+        if (std::exchange(ui.atlas_layout, self.text->atlas.layout()) != self.text->atlas.layout()) {
+            ++ui.paint_epoch; // the glyphs the elements drew moved
+        }
+        // Lays out the root view in the UI, at the size given or, without one, at the size it asks for.
+        WindowFrame frame;
+        frame.window_id = ui.id;
+        frame.scale = ui.scale;
+        frame.list.clear_color = Color::clear;
+        frame.list.scale = ui.scale;
+        const LayoutScaleScope layout_scale(ui.scale);
+        Size size;
+        {
+            ELG_ZONE("Layout");
+            const Size fitted = ui.root->size_that_fits({});
+            size = ui.size.value_or(fitted);
+            const ProposedSize proposal{size.width, size.height};
+            ui.root->place(aligned_position({0, 0, size.width, size.height}, ui.size ? ui.root->size_that_fits(proposal) : fitted,
+                                            Alignment::center),
+                           proposal);
+            ui.root->notify_render_size(ui.scale);
+        }
+        frame.pixel_width = static_cast<int>(std::ceil(size.width * ui.scale));
+        frame.pixel_height = static_cast<int>(std::ceil(size.height * ui.scale));
+        {
+            ELG_ZONE("Paint");
+            const PathCache::Use paths(ui.paths);
+            const PaintScope paint(ui.paint_epoch);
+            add_reads(*ui.paint_reads, [&] { ui.root->paint(frame.list); });
+        }
+        ui.paths.end_frame();
+        if (std::exchange(ui.tree_changed, false) && ui.events.revalidate()) {
+            ui.dirty = true; // layout added or removed elements (lazy stacks)
+        }
+        ui.animating = frame.list.animating;
+        {
+            const std::uint64_t layout = self.text->atlas.layout(); // what the uploads taken now are for
+            if (std::vector<GlyphUpload> uploads = self.text->atlas.take_uploads(); !uploads.empty()) {
+                self.mailbox.post(AtlasUploadCommand{std::move(uploads), layout});
+            }
+        }
+        EmbeddedUiChange change{.ui = &ui,
+                                .size = size,
+                                .pixel_width = static_cast<std::uint32_t>(frame.pixel_width),
+                                .pixel_height = static_cast<std::uint32_t>(frame.pixel_height)};
+        if (!ui.first_frame_done) {
+            change.flags |= EmbeddedUiChange::first;
+        }
+        if (ui.first_frame_done && (size.width != ui.last_size.width || size.height != ui.last_size.height)) {
+            change.flags |= EmbeddedUiChange::size_changed;
+        }
+        ui.first_frame_done = true;
+        ui.last_size = size;
+        ui.last_pixel_width = change.pixel_width;
+        ui.last_pixel_height = change.pixel_height;
+        self.mailbox.post(std::move(frame));
+        changed.push_back(change);
+        // Content may have moved under the pointer (scrolling, animations).
+        if (ui.events.refresh_hover()) {
+            ui.dirty = true;
+        }
+    }
+    // What this frame's flushes changed is laid out: the next flush starts a new update.
+    end_update();
+    app_frame_ended();
+    self.publish_deadline();
+    return changed;
+}
+
+void EmbeddedHost::set_scale(EmbeddedUi& ui, float scale) {
+    impl_->check_thread();
+    if (!(scale > 0)) {
+        throw UsageError("EmbeddedHost::set_scale(): the scale must be above 0");
+    }
+    ui.scale = scale;
+    ui.dirty = true;
+    ++ui.paint_epoch;
+}
+
+void EmbeddedHost::set_size(EmbeddedUi& ui, std::optional<Size> size) {
+    impl_->check_thread();
+    ui.size = size;
+    ui.dirty = true;
+}
+
+void EmbeddedHost::set_dark(EmbeddedUi& ui, bool dark) {
+    impl_->check_thread();
+    ui.scheme = dark ? ColorScheme::dark : ColorScheme::light;
+}
+
+} // namespace elg::detail

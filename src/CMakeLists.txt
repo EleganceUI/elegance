@@ -452,7 +452,7 @@ if (ELG_ICONS)
 endif ()
 
 elg_layer(hot_reload SOURCES hot_reload/hot_reload.cpp DEPENDS core reactive view platform)
-set(elg_app_sources app/app.cpp app/element_path.cpp app/run_state.cpp app/window_presentation.cpp)
+set(elg_app_sources app/app.cpp app/element_path.cpp app/embedded_host.cpp app/run_state.cpp app/window_presentation.cpp)
 if (ELG_INSPECTOR)
     list(APPEND elg_app_sources app/inspector.cpp)
 endif ()
