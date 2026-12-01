@@ -164,6 +164,9 @@ struct EmbeddedHost::Impl {
     // The next time the host must be woken with nothing else happening: a timer, a hover delay, a caret blink.
     std::optional<double> next_deadline() const;
     void publish_deadline();
+    // After a call that may have changed a UI: the host is woken when it needs a frame, and the timer thread learns of
+    // the delays that the call started (a hover delay, a long press).
+    void touched(EmbeddedUi& ui, bool redraw);
     void timer_loop();
     void check_thread() const;
 
@@ -189,6 +192,13 @@ void EmbeddedHost::Impl::begin_run() {
         throw UsageError(current_run() == RunKind::app ? "embedded UIs can't be made while an App runs"
                                                         : "the process has embedded UIs of another host already");
     }
+    // What it started is ended again if a later step fails.
+    bool started = false;
+    const ScopeExit rollback([&] {
+        if (!started) {
+            end_run_now();
+        }
+    });
     ui_thread = std::this_thread::get_id();
     set_ui_thread(ui_thread);
     begin_ui_releases();
@@ -202,6 +212,7 @@ void EmbeddedHost::Impl::begin_run() {
     timer_deadline.reset();
     timer_thread = std::thread([this] { timer_loop(); });
     running = true;
+    started = true;
 }
 
 void EmbeddedHost::Impl::end_run_now() {
@@ -216,7 +227,9 @@ void EmbeddedHost::Impl::end_run_now() {
     set_effects_waker({});
     set_ui_task_waker({});
     end_ui_tasks();
-    text->atlas.set_on_ready({});
+    if (text) {
+        text->atlas.set_on_ready({});
+    }
     // After the UIs are gone: their views' timers and on_disappear actions end with them.
     cancel_all_timers();
     clear_lifecycle_actions();
@@ -256,6 +269,14 @@ void EmbeddedHost::Impl::publish_deadline() {
     timer_cv.notify_all();
 }
 
+void EmbeddedHost::Impl::touched(EmbeddedUi& ui, bool redraw) {
+    if (redraw) {
+        ui.dirty = true;
+        wake();
+    }
+    publish_deadline();
+}
+
 void EmbeddedHost::Impl::timer_loop() {
     std::unique_lock lock(timer_mutex);
     while (!timer_stop) {
@@ -283,8 +304,7 @@ EmbeddedHost::EmbeddedHost(EmbeddedHostDesc desc) : impl_(std::make_unique<Impl>
 }
 
 EmbeddedHost::~EmbeddedHost() {
-    if (impl_->running) {
-        impl_->check_thread();
+    if (impl_->running) { // on the UI thread: the C layer checks before it frees a host
         impl_->uis.clear();
         impl_->end_run_now();
     }
@@ -467,7 +487,7 @@ std::vector<EmbeddedUiChange> EmbeddedHost::frame() {
 bool EmbeddedHost::pointer_moved(EmbeddedUi& ui, Point location) {
     impl_->check_thread();
     const bool redraw = ui.events.pointer_moved(location);
-    ui.dirty = ui.dirty || redraw;
+    impl_->touched(ui, redraw);
     return ui.events.consumed();
 }
 
@@ -475,35 +495,35 @@ bool EmbeddedHost::pointer_button(EmbeddedUi& ui, PointerEvent::Kind kind, Point
                                   int click_count, KeyModifiers modifiers) {
     impl_->check_thread();
     const bool redraw = ui.events.pointer_button(kind, location, button, click_count, modifiers);
-    ui.dirty = ui.dirty || redraw;
+    impl_->touched(ui, redraw);
     return ui.events.consumed();
 }
 
 bool EmbeddedHost::pointer_left(EmbeddedUi& ui) {
     impl_->check_thread();
     const bool redraw = ui.events.pointer_left();
-    ui.dirty = ui.dirty || redraw;
+    impl_->touched(ui, redraw);
     return ui.events.consumed();
 }
 
 bool EmbeddedHost::scroll(EmbeddedUi& ui, const ScrollEvent& event) {
     impl_->check_thread();
     const bool redraw = ui.events.scroll(event);
-    ui.dirty = ui.dirty || redraw;
+    impl_->touched(ui, redraw);
     return ui.events.consumed();
 }
 
 bool EmbeddedHost::key(EmbeddedUi& ui, const KeyEvent& event) {
     impl_->check_thread();
     const bool redraw = ui.events.key(event);
-    ui.dirty = ui.dirty || redraw;
+    impl_->touched(ui, redraw);
     return ui.events.consumed();
 }
 
 bool EmbeddedHost::text_input(EmbeddedUi& ui, const TextInputEvent& event) {
     impl_->check_thread();
     const bool redraw = ui.events.text_input(event);
-    ui.dirty = ui.dirty || redraw;
+    impl_->touched(ui, redraw);
     return ui.events.consumed();
 }
 
@@ -518,19 +538,19 @@ void EmbeddedHost::set_scale(EmbeddedUi& ui, float scale) {
         throw UsageError("EmbeddedHost::set_scale(): the scale must be above 0");
     }
     ui.scale = scale;
-    ui.dirty = true;
     ++ui.paint_epoch;
+    impl_->touched(ui, true);
 }
 
 void EmbeddedHost::set_size(EmbeddedUi& ui, std::optional<Size> size) {
     impl_->check_thread();
     ui.size = size;
-    ui.dirty = true;
+    impl_->touched(ui, true);
 }
 
 void EmbeddedHost::set_dark(EmbeddedUi& ui, bool dark) {
     impl_->check_thread();
-    ui.scheme = dark ? ColorScheme::dark : ColorScheme::light;
+    ui.scheme = dark ? ColorScheme::dark : ColorScheme::light; // its effects schedule the frame and wake the host
 }
 
 } // namespace elg::detail

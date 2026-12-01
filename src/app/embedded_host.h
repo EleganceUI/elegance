@@ -5,8 +5,8 @@
 #ifndef ELG_APP_EMBEDDED_HOST_H
 #define ELG_APP_EMBEDDED_HOST_H
 
-// Embedded UIs (ELGSPEC-0038): root views that Elegance lays out and draws for a host program, which drives them from its own
-// threads, without App::run, windows or a swapchain.
+// Embedded UIs (ELGSPEC-0038): UIs that a host program lays out and paints through this class, from threads of its own,
+// without App::run, platform windows or swapchains.
 
 #include <elg/events.h>
 #include <elg/geometry.h>
@@ -25,8 +25,8 @@ class EmbeddedUi;
 
 // What the host gives Elegance, once.
 struct EmbeddedHostDesc {
-    // Called on any thread when the UI thread has work: a posted task, a timer that is due, an effect to run, or a frame
-    // to draw (ELGSPEC-0038.R6). It must only signal; it must not call Elegance.
+    // Called, on any thread, when update() or frame() has something to do: after a task was posted, a timer or delay
+    // came due, an effect was scheduled, glyphs finished, or a UI changed. It must only signal, not call Elegance.
     std::function<void()> wake;
     // The clipboard, through the host (ELGSPEC-0038.R12). With none, reading it gives the empty text and writing it does
     // nothing.
@@ -58,9 +58,9 @@ struct EmbeddedUpdate {
     bool frame_needed = false;      // an embedded UI needs a frame
 };
 
-// The embedded UIs of a process: they share the UI thread, the glyph atlas and, later, the GPU device. A process has
-// at most one host at a time. From the creation of its first UI to the destruction of its last, the process is as while
-// App::run runs (ELGSPEC-0038.R5), with update() in place of the event loop.
+// The embedded UIs of a process: they share the UI thread and the glyph atlas. A process has at most one host at a
+// time. Making the first UI starts what App::run starts for the UI thread (posted tasks, app errors, releases) and a
+// thread that wakes the host for timers; destroying the last UI stops them.
 class EmbeddedHost {
 public:
     explicit EmbeddedHost(EmbeddedHostDesc desc);

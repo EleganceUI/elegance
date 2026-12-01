@@ -25,12 +25,17 @@ using namespace elg::detail;
 
 namespace {
 
+// The threads of the process; -1 where it can't be counted.
 int threads_of_process() {
+#if defined(__linux__)
     int count = 0;
     for ([[maybe_unused]] const auto& entry : std::filesystem::directory_iterator("/proc/self/task")) {
         ++count;
     }
     return count;
+#else
+    return -1;
+#endif
 }
 
 EmbeddedHostDesc quiet_host(std::atomic<int>& wakes) {
@@ -69,8 +74,9 @@ TEST_CASE("an embedded UI without a size takes the size of its content, and tell
     const float width = first[0].size.width;
     CHECK(width > 0);
 
+    const int woken = wakes;
     label = "A much longer text";
-    CHECK(wakes > 0); // the effect that updates the text woke the host
+    CHECK(wakes > woken); // the effect that updates the text woke the host
     host.update();
     const std::vector<EmbeddedUiChange> second = host.frame();
     REQUIRE(second.size() == 1);
@@ -101,14 +107,18 @@ TEST_CASE("embedded UIs exclude App::run, and the last one's destruction stops w
     const int before = threads_of_process();
     {
         EmbeddedHost host(quiet_host(wakes));
-        EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::black); }, .scale = 1, .size = Size{10, 10}});
+        EmbeddedUi& ui = host.create_ui({.content = [] { return Text("Hello"); }, .scale = 1, .size = Size{10, 10}});
+        host.update();
+        host.frame();
         App app;
         app.window({.title = "x"}, [] { return Rectangle(); });
         CHECK_THROWS_AS(app.run(), UsageError);
-        CHECK(threads_of_process() > before); // the host's timer thread
+        if (before >= 0) {
+            CHECK(threads_of_process() > before); // the host's timer thread
+        }
         host.destroy_ui(ui);
     }
-    // Threads that exit are gone from /proc once joined.
+    // Threads that exit are gone from /proc once joined; the glyph workers too.
     CHECK(threads_of_process() == before);
 }
 
@@ -126,5 +136,33 @@ TEST_CASE("functions of an embedded host must be called on its UI thread", "[emb
     });
     other.join();
     CHECK(threw);
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("a press on a window drag area is left to the host, which moves the window", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::black).frame(50, 50).window_drag_area(); },
+                                     .scale = 1});
+    host.update();
+    host.frame();
+    host.pointer_moved(ui, {25, 25});
+    CHECK_FALSE(host.pointer_button(ui, PointerEvent::Kind::down, {25, 25}, MouseButton::left, 1, KeyModifiers::none));
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("a host woken by a setter gets the frame it needs", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::black).frame(50, 50); }, .scale = 1});
+    host.update();
+    host.frame();
+    const int woken = wakes;
+    host.set_size(ui, Size{80, 80});
+    CHECK(wakes > woken);
+    host.update();
+    const std::vector<EmbeddedUiChange> changed = host.frame();
+    REQUIRE(changed.size() == 1);
+    CHECK(changed[0].size.width == 80);
     host.destroy_ui(ui);
 }
