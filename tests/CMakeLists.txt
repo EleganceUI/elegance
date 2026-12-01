@@ -78,6 +78,7 @@ add_executable(elegance_tests
         utf8_tests.cpp
         video_tests.cpp
         test_setup.cpp
+        golden/golden_font_tests.cpp
 )
 target_link_libraries(elegance_tests PRIVATE Elegance::Elegance Catch2::Catch2 Boost::beast OpenSSL::SSL)
 if (WIN32)
@@ -102,7 +103,8 @@ endif ()
 
 # The tests of the default design tokens read the file that the library's tokens are made from.
 target_compile_definitions(elegance_tests PRIVATE
-        ELG_TEST_DESIGN_TOKENS="${PROJECT_SOURCE_DIR}/src/view/design-tokens.json")
+        ELG_TEST_DESIGN_TOKENS="${PROJECT_SOURCE_DIR}/src/view/design-tokens.json"
+        ELG_GOLDEN_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/data")
 
 elegance_warnings(elegance_tests)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")

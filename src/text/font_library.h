@@ -120,6 +120,11 @@ private:
 // Marks a register_font() family as an icon set's font (register_icon_set does this).
 void mark_icon_font_family(std::string family);
 
+// Makes Font::system() resolve to a register_font() family (its closest weight), whatever the platform has, so that
+// a test's text is laid out and drawn the same on every machine. An empty family undoes it. Glyphs the family lacks
+// still come from the system's fallback fonts. For tests.
+void set_system_font_override(std::string family);
+
 // Resolves Font descriptions to loaded faces (system fonts and register_font() families).
 // UI thread only.
 class FontLibrary {
