@@ -7,6 +7,8 @@
 #include <elg/embedded_host.h>
 
 #include <elg/app.h>
+#include <elg/desktop.h>
+#include <elg/events.h>
 #include <elg/error.h>
 #include <elg/reactive.h>
 #include <elg/shapes.h>
@@ -164,5 +166,38 @@ TEST_CASE("a host woken by a setter gets the frame it needs", "[embedded]") {
     const std::vector<EmbeddedUiChange> changed = host.frame();
     REQUIRE(changed.size() == 1);
     CHECK(changed[0].size.width == 80);
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("what needs a window system fails with a usage error in embedded UIs", "[embedded]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host(quiet_host(wakes));
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle(); }, .scale = 1, .size = Size{10, 10}});
+    CHECK_THROWS_AS(notify({.title = "x"}), UsageError);
+    CHECK_THROWS_AS(choose_files({}, [](std::vector<std::filesystem::path>) {}), UsageError);
+    CHECK_THROWS_AS(request_attention(), UsageError);
+    host.destroy_ui(ui);
+}
+
+TEST_CASE("the clipboard of an embedded UI goes through the host's functions", "[embedded]") {
+    std::string clipboard = "from the host";
+    EmbeddedHostDesc desc{.wake = [] {},
+                          .clipboard_get = [&] { return clipboard; },
+                          .clipboard_set = [&](const std::string& text) { clipboard = text; }};
+    EmbeddedHost host(std::move(desc));
+    State<std::string> text("selected");
+    EmbeddedUi& ui = host.create_ui({.content = [text] { return Text([text] { return text(); }).selectable(); },
+                                     .scale = 1,
+                                     .size = Size{200, 40}});
+    host.update();
+    host.frame();
+    // Double-click the text to select a word, then Copy as the keyboard does it.
+    host.pointer_moved(ui, {100, 20});
+    for (const int count : {1, 2}) {
+        host.pointer_button(ui, PointerEvent::Kind::down, {100, 20}, MouseButton::left, count, KeyModifiers::none);
+        host.pointer_button(ui, PointerEvent::Kind::up, {100, 20}, MouseButton::left, count, KeyModifiers::none);
+    }
+    host.key(ui, {.kind = KeyEvent::Kind::down, .key = Key::c, .modifiers = primary_modifier()});
+    CHECK(clipboard == "selected");
     host.destroy_ui(ui);
 }
