@@ -18,8 +18,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <system_error>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <utility>
 
@@ -149,6 +151,30 @@ std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Int
     return dump(list);
 }
 
+namespace {
+
+// Where the drawing of a scene that differs from its reference, or has none, is written: ELG_GOLDEN_ACTUAL_DIR names
+// the folder (CI uploads it, so that the reference can be made from what another platform drew).
+// The failure of the test is reported either way: one that couldn't write the drawing says so beside it.
+std::string write_actual(std::string_view name, ColorScheme scheme, const std::string& actual) {
+    const std::optional<std::string> folder = environment_variable("ELG_GOLDEN_ACTUAL_DIR");
+    if (!folder || folder->empty()) {
+        return {};
+    }
+    const std::filesystem::path file = std::filesystem::path(*folder) / (std::string(name) + "." + scheme_name(scheme) + ".txt");
+    std::error_code error;
+    std::filesystem::create_directories(file.parent_path(), error);
+    std::ofstream out(file, std::ios::binary);
+    out << actual;
+    out.close();
+    if (error || !out) {
+        return " (the drawing could not be written to " + file.string() + ")";
+    }
+    return {};
+}
+
+} // namespace
+
 void check(std::string_view name, const Scene& scene, Size window, const Interaction& interaction) {
     const bool record = environment_variable("ELG_GOLDEN_RECORD").has_value();
     for (const ColorScheme scheme : {ColorScheme::light, ColorScheme::dark}) {
@@ -160,13 +186,14 @@ void check(std::string_view name, const Scene& scene, Size window, const Interac
             continue;
         }
         if (!std::filesystem::is_regular_file(file)) {
-            FAIL_CHECK("no reference for " << name << " in the " << scheme_name(scheme) << " scheme: " << file.string());
+            FAIL_CHECK("no reference for " << name << " in the " << scheme_name(scheme) << " scheme: " << file.string()
+                                           << write_actual(name, scheme, actual));
             continue;
         }
         const std::string difference = compare(read_file(file), actual, tolerance());
         if (!difference.empty()) {
             FAIL_CHECK(name << " in the " << scheme_name(scheme) << " scheme differs from " << file.string() << ": "
-                            << difference);
+                            << difference << write_actual(name, scheme, actual));
         }
     }
 }
