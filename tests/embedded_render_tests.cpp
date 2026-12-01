@@ -182,3 +182,35 @@ TEST_CASE("rendering an embedded UI says when it has no frame or the image has t
     CHECK(renderer.render(id, image, {}).status == EmbeddedRenderer::Status::ok);
     host.destroy_ui(ui);
 }
+
+TEST_CASE("a lost device says so, and a new one draws every embedded UI again", "[embedded][.gpu]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host({.wake = [&wakes] { ++wakes; }});
+    EmbeddedUi& ui = host.create_ui({.content = [] { return sample_content(); }, .scale = 1, .size = Size{40, 30}});
+    const std::uint32_t id = EmbeddedHost::id(ui);
+    host.update();
+    host.frame();
+
+    auto renderer = std::make_unique<EmbeddedRenderer>(host.frame_mailbox(), host.render_kept());
+    if (renderer->device().backend() == wgpu::BackendType::Null) {
+        SKIP("no GPU draws here");
+    }
+    LocalImage first(renderer->device(), 40, 30);
+    REQUIRE(renderer->render(id, first, {}).status == EmbeddedRenderer::Status::ok);
+    const std::vector<std::uint8_t> before = first.read();
+
+    renderer->device().handle().ForceLoss(wgpu::DeviceLostReason::Unknown, "lost on purpose");
+    // Dawn reports the loss to the device's callbacks, which run when it is next ticked.
+    CHECK_THROWS_AS(renderer->device().tick(), gpu::DeviceLost);
+    LocalImage lost(renderer->device(), 40, 30);
+    CHECK(renderer->render(id, lost, {}).status == EmbeddedRenderer::Status::device_lost);
+    CHECK(renderer->render(id, lost, {}).status == EmbeddedRenderer::Status::device_lost); // it stays lost
+
+    // A new device: the UI is drawn again from its kept frame, with nothing new from the UI thread.
+    renderer = std::make_unique<EmbeddedRenderer>(host.frame_mailbox(), host.render_kept());
+    LocalImage again(renderer->device(), 40, 30);
+    REQUIRE(renderer->render(id, again, {}).status == EmbeddedRenderer::Status::ok);
+    CHECK(again.read() == before);
+    renderer.reset();
+    host.destroy_ui(ui);
+}
