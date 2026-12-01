@@ -45,6 +45,7 @@ bool g_flushing = false;
 // dangling pointer, even when running one effect disposes others (e.g. If unmounting a branch).
 std::deque<ReactiveNode*> g_priority_pending;
 std::deque<ReactiveNode*> g_pending;
+std::function<void()> g_effects_waker; // see set_effects_waker()
 // The running App's UI thread; none (a default id) while no App runs. Other threads read it.
 std::atomic<std::thread::id> g_ui_thread;
 
@@ -87,7 +88,11 @@ struct Runtime {
             }
             if (!node->queued_) {
                 node->queued_ = true;
+                const bool was_idle = g_priority_pending.empty() && g_pending.empty();
                 (node->priority_ ? g_priority_pending : g_pending).push_back(node);
+                if (was_idle && g_effects_waker) {
+                    g_effects_waker();
+                }
             }
         }
         if (was_clean) {
@@ -370,6 +375,10 @@ void flush_effects() {
         g_running_animation = previous;
     }
     ELG_PLOT("Effects per flush", runs);
+}
+
+void set_effects_waker(std::function<void()> waker) {
+    g_effects_waker = std::move(waker);
 }
 
 bool has_scheduled_effects() noexcept {

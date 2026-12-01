@@ -29,6 +29,7 @@
 #include "view/accessibility.h"
 #include "view/drop.h"
 #include "app/element_path.h"
+#include "app/run_state.h"
 #include "app/window_presentation.h"
 #if defined(ELG_HAVE_INSPECTOR)
 #include "app/inspector.h"
@@ -58,9 +59,6 @@ using namespace detail;
 using namespace std::chrono_literals;
 
 namespace {
-
-// Whether an App is running, on whichever thread (App::run).
-std::atomic<bool> g_app_running{false};
 
 // A window's native handles, as the platform gives them, in the form the GPU layer takes.
 gpu::SurfaceSource gpu_surface(const platform::SurfaceSource& source) {
@@ -548,10 +546,12 @@ int App::run() {
         throw UsageError("App::run(): no windows; call App::window() first");
     }
     // One App runs at a time, so the UI thread can't change while one runs.
-    if (g_app_running.exchange(true)) {
-        throw UsageError("App::run(): another App is running; only one App runs at a time");
+    if (!try_begin_run(RunKind::app)) {
+        throw UsageError(current_run() == RunKind::embedded
+                             ? "App::run(): the process has embedded UIs; an App doesn't run while they exist"
+                             : "App::run(): another App is running; only one App runs at a time");
     }
-    const ScopeExit app_done([] { g_app_running = false; });
+    const ScopeExit app_done([] { end_run(); });
     self.running = true;
     self.quit_requested = false;
     const ScopeExit reset([&] {
