@@ -7,6 +7,7 @@
 
 #include "render/frame_mailbox.h"
 #include "render/frame_outcome.h"
+#include "gpu/webgpu_types.h"
 #include "render/frame_sources.h"
 
 #include <atomic>
@@ -70,7 +71,9 @@ public:
     void stage(RenderBatch& batch);
     // Draws the last frame of embedded UI `id` whole into the image its presenter has, and returns what became of it,
     // or nothing when the UI has no frame or no target. Throws gpu::DeviceLost when the device is lost.
-    std::optional<FrameOutcome> draw_embedded(std::uint32_t id);
+    // `backdrop`, a texture of the UI's size or null, is what its backdrop blurs see under the content drawn before them
+    // (ELGSPEC-0038.R15); without one, the UI's background color is.
+    std::optional<FrameOutcome> draw_embedded(std::uint32_t id, const wgpu::Texture& backdrop);
     // Whether a frame was kept for UI `id`, and its size in pixels.
     [[nodiscard]] const WindowFrame* last_frame(std::uint32_t id) const;
     // The device, for what has to be made on it (shared images).

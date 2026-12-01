@@ -27,6 +27,7 @@
 #include <elg/animation.h>
 #include <elg/environment.h>
 #include <elg/error.h>
+#include <elg/prop.h>
 #include <elg/reactive.h>
 
 #include <algorithm>
@@ -469,6 +470,7 @@ std::vector<EmbeddedUiChange> EmbeddedHost::frame() {
         frame.window_id = ui.id;
         frame.scale = ui.scale;
         frame.list.clear_color = Color::clear;
+        frame.background = resolve_theme_color(ui.environment, ThemeColor::background);
         frame.list.scale = ui.scale;
         const LayoutScaleScope layout_scale(ui.scale);
         Size size;
@@ -676,7 +678,24 @@ EmbeddedRenderResult EmbeddedHost::render(const EmbeddedRenderRequest& request) 
     acquire.value = request.acquire.value;
     acquire.vk_old_layout = request.acquire.vk_old_layout;
     acquire.vk_new_layout = request.acquire.vk_new_layout;
-    const EmbeddedRenderer::Result drawn = self.renderer->render(request.ui->id, *request.target->image, acquire);
+    if (request.backdrop != nullptr && request.backdrop->generation != self.generation) {
+        result.status = EmbeddedRenderStatus::stale_handle;
+        return result;
+    }
+    gpu::SyncPoint backdrop_acquire;
+    if (request.backdrop_acquire.timeline != nullptr) {
+        if (request.backdrop_acquire.timeline->generation != self.generation) {
+            result.status = EmbeddedRenderStatus::stale_handle;
+            return result;
+        }
+        backdrop_acquire.timeline = request.backdrop_acquire.timeline->timeline.get();
+    }
+    backdrop_acquire.value = request.backdrop_acquire.value;
+    backdrop_acquire.vk_old_layout = request.backdrop_acquire.vk_old_layout;
+    backdrop_acquire.vk_new_layout = request.backdrop_acquire.vk_new_layout;
+    const EmbeddedRenderer::Result drawn =
+        self.renderer->render(request.ui->id, *request.target->image, acquire,
+                              request.backdrop != nullptr ? request.backdrop->image.get() : nullptr, backdrop_acquire);
     switch (drawn.status) {
     case EmbeddedRenderer::Status::ok: result.status = EmbeddedRenderStatus::ok; break;
     case EmbeddedRenderer::Status::device_lost: result.status = EmbeddedRenderStatus::device_lost; break;
@@ -685,6 +704,8 @@ EmbeddedRenderResult EmbeddedHost::render(const EmbeddedRenderRequest& request) 
     }
     result.target = {drawn.target.kind, drawn.target.handle, drawn.target.value, drawn.target.vk_old_layout,
                      drawn.target.vk_new_layout};
+    result.backdrop = {drawn.backdrop.kind, drawn.backdrop.handle, drawn.backdrop.value, drawn.backdrop.vk_old_layout,
+                       drawn.backdrop.vk_new_layout};
     return result;
 }
 

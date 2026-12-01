@@ -101,9 +101,9 @@ static const ElgFieldReference fields_ElgEmbedHostDesc[] = {{"wake", offsetof(El
 static const ElgFieldReference fields_ElgEmbedCaps[] = {{"image_kinds", offsetof(ElgEmbedCaps, image_kinds)}, {"sync_kinds", offsetof(ElgEmbedCaps, sync_kinds)}, {"max_texture_side", offsetof(ElgEmbedCaps, max_texture_side)}, {"adapter_vendor_id", offsetof(ElgEmbedCaps, adapter_vendor_id)}, {"adapter_device_id", offsetof(ElgEmbedCaps, adapter_device_id)}};
 static const ElgFieldReference fields_ElgEmbedImageDesc[] = {{"kind", offsetof(ElgEmbedImageDesc, kind)}, {"format", offsetof(ElgEmbedImageDesc, format)}, {"width", offsetof(ElgEmbedImageDesc, width)}, {"height", offsetof(ElgEmbedImageDesc, height)}, {"memory_handle", offsetof(ElgEmbedImageDesc, memory_handle)}, {"vk_image_create_info", offsetof(ElgEmbedImageDesc, vk_image_create_info)}, {"vk_memory_type_index", offsetof(ElgEmbedImageDesc, vk_memory_type_index)}, {"vk_dedicated_allocation", offsetof(ElgEmbedImageDesc, vk_dedicated_allocation)}, {"vk_allocation_size", offsetof(ElgEmbedImageDesc, vk_allocation_size)}};
 static const ElgFieldReference fields_ElgEmbedPoint[] = {{"timeline", offsetof(ElgEmbedPoint, timeline)}, {"value", offsetof(ElgEmbedPoint, value)}, {"vk_old_layout", offsetof(ElgEmbedPoint, vk_old_layout)}, {"vk_new_layout", offsetof(ElgEmbedPoint, vk_new_layout)}};
-static const ElgFieldReference fields_ElgEmbedRender[] = {{"target", offsetof(ElgEmbedRender, target)}, {"acquire", offsetof(ElgEmbedRender, acquire)}};
+static const ElgFieldReference fields_ElgEmbedRender[] = {{"target", offsetof(ElgEmbedRender, target)}, {"acquire", offsetof(ElgEmbedRender, acquire)}, {"backdrop", offsetof(ElgEmbedRender, backdrop)}, {"backdrop_acquire", offsetof(ElgEmbedRender, backdrop_acquire)}};
 static const ElgFieldReference fields_ElgEmbedRelease[] = {{"kind", offsetof(ElgEmbedRelease, kind)}, {"handle", offsetof(ElgEmbedRelease, handle)}, {"value", offsetof(ElgEmbedRelease, value)}, {"vk_old_layout", offsetof(ElgEmbedRelease, vk_old_layout)}, {"vk_new_layout", offsetof(ElgEmbedRelease, vk_new_layout)}};
-static const ElgFieldReference fields_ElgEmbedRendered[] = {{"target", offsetof(ElgEmbedRendered, target)}};
+static const ElgFieldReference fields_ElgEmbedRendered[] = {{"target", offsetof(ElgEmbedRendered, target)}, {"backdrop", offsetof(ElgEmbedRendered, backdrop)}};
 static const ElgFieldReference fields_ElgEmbedUiDesc[] = {{"scale", offsetof(ElgEmbedUiDesc, scale)}, {"has_size", offsetof(ElgEmbedUiDesc, has_size)}, {"size", offsetof(ElgEmbedUiDesc, size)}, {"dark", offsetof(ElgEmbedUiDesc, dark)}};
 static const ElgFieldReference fields_ElgEmbedUpdate[] = {{"next_due_in_ns", offsetof(ElgEmbedUpdate, next_due_in_ns)}, {"has_next_due", offsetof(ElgEmbedUpdate, has_next_due)}, {"frame_needed", offsetof(ElgEmbedUpdate, frame_needed)}};
 static const ElgFieldReference fields_ElgEmbedUiChange[] = {{"ui", offsetof(ElgEmbedUiChange, ui)}, {"size", offsetof(ElgEmbedUiChange, size)}, {"pixel_width", offsetof(ElgEmbedUiChange, pixel_width)}, {"pixel_height", offsetof(ElgEmbedUiChange, pixel_height)}, {"flags", offsetof(ElgEmbedUiChange, flags)}};
@@ -202,9 +202,9 @@ const ElgLayoutReference elg_c_api_layouts[] = {
     {"ElgEmbedCaps", sizeof(ElgEmbedCaps), _Alignof(ElgEmbedCaps), fields_ElgEmbedCaps, 5},
     {"ElgEmbedImageDesc", sizeof(ElgEmbedImageDesc), _Alignof(ElgEmbedImageDesc), fields_ElgEmbedImageDesc, 9},
     {"ElgEmbedPoint", sizeof(ElgEmbedPoint), _Alignof(ElgEmbedPoint), fields_ElgEmbedPoint, 4},
-    {"ElgEmbedRender", sizeof(ElgEmbedRender), _Alignof(ElgEmbedRender), fields_ElgEmbedRender, 2},
+    {"ElgEmbedRender", sizeof(ElgEmbedRender), _Alignof(ElgEmbedRender), fields_ElgEmbedRender, 4},
     {"ElgEmbedRelease", sizeof(ElgEmbedRelease), _Alignof(ElgEmbedRelease), fields_ElgEmbedRelease, 5},
-    {"ElgEmbedRendered", sizeof(ElgEmbedRendered), _Alignof(ElgEmbedRendered), fields_ElgEmbedRendered, 1},
+    {"ElgEmbedRendered", sizeof(ElgEmbedRendered), _Alignof(ElgEmbedRendered), fields_ElgEmbedRendered, 2},
     {"ElgEmbedUiDesc", sizeof(ElgEmbedUiDesc), _Alignof(ElgEmbedUiDesc), fields_ElgEmbedUiDesc, 4},
     {"ElgEmbedUpdate", sizeof(ElgEmbedUpdate), _Alignof(ElgEmbedUpdate), fields_ElgEmbedUpdate, 3},
     {"ElgEmbedUiChange", sizeof(ElgEmbedUiChange), _Alignof(ElgEmbedUiChange), fields_ElgEmbedUiChange, 5},

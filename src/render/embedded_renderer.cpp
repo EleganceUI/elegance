@@ -99,7 +99,8 @@ const gpu::Device& EmbeddedRenderer::device() const {
     return objects_->session->device();
 }
 
-EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedImage& target, const SyncPoint& acquire) {
+EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedImage& target, const SyncPoint& acquire,
+                                                  SharedImage* backdrop, const SyncPoint& backdrop_acquire) {
     Result result;
     if (lost_) {
         result.status = Status::device_lost;
@@ -122,26 +123,42 @@ EmbeddedRenderer::Result EmbeddedRenderer::render(std::uint32_t ui_id, SharedIma
             result.status = Status::no_frame;
             return result;
         }
+        const wgpu::Texture backdrop_texture = backdrop != nullptr ? backdrop->texture() : wgpu::Texture();
         if (static_cast<std::uint32_t>(frame->pixel_width) != texture.GetWidth() ||
-            static_cast<std::uint32_t>(frame->pixel_height) != texture.GetHeight()) {
+            static_cast<std::uint32_t>(frame->pixel_height) != texture.GetHeight() ||
+            (backdrop_texture && (backdrop_texture.GetWidth() != texture.GetWidth() ||
+                                  backdrop_texture.GetHeight() != texture.GetHeight()))) {
             result.status = Status::size_mismatch;
             return result;
         }
         entry.presenter->set_target(texture);
         target.begin_access(acquire);
         bool ended = false;
+        bool backdrop_begun = false;
+        bool backdrop_ended = false;
         const ScopeExit end([&] {
-            if (!ended) {
-                try {
+            try {
+                if (!ended) {
                     (void)target.end_access();
-                } catch (...) {
-                    // Swallowed: the frame failed, and that is what the caller hears.
                 }
+                if (backdrop_begun && !backdrop_ended) {
+                    (void)backdrop->end_access();
+                }
+            } catch (...) {
+                // Swallowed: the frame failed, and that is what the caller hears.
             }
         });
-        o.session->draw_embedded(ui_id);
+        if (backdrop != nullptr) {
+            backdrop->begin_access(backdrop_acquire);
+            backdrop_begun = true;
+        }
+        o.session->draw_embedded(ui_id, backdrop_texture);
         ended = true; // ended below, once, whether that works or not
+        backdrop_ended = true;
         result.target = target.end_access();
+        if (backdrop != nullptr) {
+            result.backdrop = backdrop->end_access();
+        }
         return result;
     } catch (const gpu::DeviceLost&) {
         lost_ = true;

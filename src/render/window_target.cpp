@@ -131,6 +131,10 @@ public:
 
     std::optional<FrameOutcome> render(const WindowFrame& frame, const RenderResources& resources);
     void atlas_uploaded(std::span<const GlyphUpload> uploads);
+    void set_backdrop_source(bool enabled, const wgpu::Texture& backdrop) {
+        backdrop_source_ = enabled;
+        host_backdrop_ = backdrop;
+    }
     [[nodiscard]] int frames_presented() const noexcept { return frames_presented_; }
     [[nodiscard]] int tiles_drawn() const noexcept { return tiles_drawn_; }
     [[nodiscard]] int kept_shown() const noexcept { return kept_shown_; }
@@ -256,6 +260,11 @@ private:
     wgpu::Sampler sampler_; // for sampling layers
     std::vector<std::unique_ptr<PlanBuffers>> plan_buffers_; // per drawn rect
     gpu::Buffer overlay_; // the kept image onto the window, and the damage tint
+    gpu::Buffer base_overlay_; // the kept image onto the image the backdrops are taken from
+    gpu::Buffer host_overlay_; // the host's backdrop onto it
+    bool backdrop_source_ = false; // embedded UI: see set_backdrop_source()
+    wgpu::Texture host_backdrop_;
+    Color background_ = Color::clear; // sRGB; what backdrops see under the content with no host backdrop
     // The window's last frame drawn, which its kept image holds: its commands' footprints, and
     // what it showed.
     std::vector<Footprint> previous_;
@@ -306,10 +315,14 @@ void WindowTarget::atlas_uploaded(std::span<const GlyphUpload> uploads) {
     state_->atlas_uploaded(uploads);
 }
 
+void WindowTarget::set_backdrop_source(bool enabled, const wgpu::Texture& backdrop) {
+    state_->set_backdrop_source(enabled, backdrop);
+}
+
 WindowTarget::State::State(const gpu::Device& device, std::unique_ptr<gpu::Presenter> presenter)
     : device_(device), presenter_(std::move(presenter)),
-      sampler_(gpu::create_linear_sampler(device.handle())), overlay_(device.handle(), wgpu::BufferUsage::Vertex) {
-}
+      sampler_(gpu::create_linear_sampler(device.handle())), overlay_(device.handle(), wgpu::BufferUsage::Vertex),
+      base_overlay_(device.handle(), wgpu::BufferUsage::Vertex), host_overlay_(device.handle(), wgpu::BufferUsage::Vertex) {}
 
 void WindowTarget::State::atlas_uploaded(std::span<const GlyphUpload> uploads) {
     constexpr std::size_t kMost = 64; // a window that draws no frames doesn't keep them all
@@ -333,7 +346,10 @@ std::optional<FrameOutcome> WindowTarget::State::render(const WindowFrame& frame
     // no longer what the window shows (ELGSPEC-0029.R6).
     const Shown shown{width, height, frame.list.scale, clear, presenter_->surfaces_made()};
     const Rect window{0, 0, static_cast<float>(width), static_cast<float>(height)};
-    bool whole = shown_ != shown || !images_.contains({ImageRole::kept, 0}) || render_settings().full_redraw;
+    background_ = frame.background;
+    // A host's backdrop changes without the UI doing so: what the backdrop blurs show is drawn again each time.
+    bool whole = shown_ != shown || !images_.contains({ImageRole::kept, 0}) || render_settings().full_redraw ||
+                 (backdrop_source_ && host_backdrop_);
     std::vector<Footprint> now;
     std::vector<Rect> damage;
     {
@@ -523,8 +539,48 @@ wgpu::BindGroup WindowTarget::State::blur(const wgpu::CommandEncoder& encoder, c
     return image_group(resources, vertical.view());
 }
 
-wgpu::BindGroup WindowTarget::State::take_backdrop(const wgpu::CommandEncoder& encoder, const wgpu::Texture& texture,
+wgpu::BindGroup WindowTarget::State::take_backdrop(const wgpu::CommandEncoder& encoder, const wgpu::Texture& drawn,
                                                    const PlanBackdrop& backdrop, const RenderResources& resources) {
+    // An embedded UI's content has a window's backdrop only from the host: what is drawn so far is laid over the host's
+    // backdrop, or over the theme's background color, and the region is taken from that (ELGSPEC-0038.R15).
+    wgpu::Texture texture = drawn;
+    const auto* kept = images_.find({ImageRole::kept, 0});
+    if (backdrop_source_ && kept != nullptr && drawn.Get() == kept->image.texture().Get()) {
+        const std::uint32_t width = drawn.GetWidth();
+        const std::uint32_t height = drawn.GetHeight();
+        const RenderImage& base = pooled_image(ImageRole::backdrop_base, 0, kLayerFormat, width, height, 1, kLayerUsage);
+        // The host's backdrop is the size of the window's frame, which the kept image holds in its top left corner.
+        const std::uint32_t frame_width = presenter_->width();
+        const std::uint32_t frame_height = presenter_->height();
+        const bool host = host_backdrop_ && host_backdrop_.GetWidth() == frame_width &&
+                          host_backdrop_.GetHeight() == frame_height;
+        const std::array<float, 4> color = to_linear_premultiplied(Color{background_.r, background_.g, background_.b, 1});
+        const std::vector<gpu::QuadInstance> overlay = window_overlay(width, height, {});
+        base_overlay_.write(std::as_bytes(std::span(overlay)));
+        const wgpu::BindGroup& stops = resources.quads.stops_group(plan_buffers_[0]->stops.handle());
+        const auto draw_image = [&](const gpu::Buffer& quads, std::size_t count, const wgpu::BindGroup& image,
+                                    const std::optional<wgpu::Color>& clear) {
+            const wgpu::RenderPassEncoder pass = begin_pass(encoder, base.view(), clear, "backdrop base");
+            resources.quads.begin(pass, kLayerFormat, width, height, quads.handle(), image, stops, empty_group(resources));
+            resources.quads.draw(pass, 0, static_cast<std::uint32_t>(count));
+            pass.End();
+        };
+        if (host) {
+            const std::vector<gpu::QuadInstance> host_quad = window_overlay(frame_width, frame_height, {});
+            host_overlay_.write(std::as_bytes(std::span(host_quad)));
+            wgpu::TextureViewDescriptor view;
+            view.format = gpu::srgb_variant(host_backdrop_.GetFormat());
+            draw_image(host_overlay_, host_quad.size(), image_group(resources, host_backdrop_.CreateView(&view)),
+                       wgpu::Color{0, 0, 0, 0});
+        } else {
+            // Nothing drawn: the background, which the content then goes over.
+            const wgpu::RenderPassEncoder pass =
+                begin_pass(encoder, base.view(), wgpu::Color{color[0], color[1], color[2], color[3]}, "backdrop base");
+            pass.End();
+        }
+        draw_image(base_overlay_, overlay.size(), image_group(resources, kept->image.view()), std::nullopt);
+        texture = base.texture();
+    }
     // One set of images serves every backdrop: each is read by the pass right after it, before
     // the next is taken (WebGPU keeps the order). A copy's format must match the source's, up
     // to sRGB: layers are kLayerFormat, the window's surface image may differ (e.g. BGRA).

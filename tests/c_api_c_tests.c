@@ -472,7 +472,7 @@ static void begin_on_another_thread(void* context) {
     side->share_error = take_error();
     CHECK(elg_embed_timeline_share(side->host, 99, 1) == NULL);
     CHECK(take_error() == ELG_USAGE_ERROR);
-    const ElgEmbedRender render = {NULL, {NULL, 0, 0, 0}};
+    const ElgEmbedRender render = {NULL, {NULL, 0, 0, 0}, NULL, {NULL, 0, 0, 0}};
     ElgEmbedRendered rendered;
     side->status = elg_embed_render(side->host, side->ui, &render, &rendered);
     side->render_error = take_error();
@@ -481,7 +481,7 @@ static void begin_on_another_thread(void* context) {
 
 static void render_from_another_thread(void* context) {
     RenderSide* side = (RenderSide*)context;
-    const ElgEmbedRender render = {NULL, {NULL, 0, 0, 0}};
+    const ElgEmbedRender render = {NULL, {NULL, 0, 0, 0}, NULL, {NULL, 0, 0, 0}};
     ElgEmbedRendered rendered;
     side->status = elg_embed_render(side->host, side->ui, &render, &rendered);
     side->other_thread_error = take_error();

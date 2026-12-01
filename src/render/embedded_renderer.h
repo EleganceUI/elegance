@@ -40,6 +40,7 @@ public:
     struct Result {
         Status status = Status::ok;
         ReleasePoint target;
+        ReleasePoint backdrop; // when a backdrop was given
     };
 
     // Makes the device and blocks until it exists. `mailbox` has the frames of the UIs, `kept` what a new device starts
@@ -55,7 +56,10 @@ public:
 
     // Draws the latest frame of embedded UI `ui_id` into `target`, once `acquire` is reached. Returns when the GPU work
     // is submitted, with the point to wait for before reading the image. The render thread only.
-    Result render(std::uint32_t ui_id, SharedImage& target, const SyncPoint& acquire);
+    // `backdrop`, when given, is an image of the target's size that the UI's backdrop blurs see under the content drawn
+    // before them, with its own acquire point (ELGSPEC-0038.R15); the result has its release point.
+    Result render(std::uint32_t ui_id, SharedImage& target, const SyncPoint& acquire, SharedImage* backdrop = nullptr,
+                  const SyncPoint& backdrop_acquire = {});
 
     // The PCI ids of the adapter that the device is on.
     [[nodiscard]] std::uint32_t adapter_vendor_id() const;

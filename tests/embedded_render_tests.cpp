@@ -253,6 +253,61 @@ TEST_CASE("every embedded UI that was framed can be drawn, whichever is drawn fi
     host.destroy_ui(first);
 }
 
+// Fills a local image with one color, as a host's backdrop is drawn.
+void fill(const gpu::Device& device, LocalImage& image, wgpu::Color color) {
+    wgpu::RenderPassColorAttachment attachment;
+    attachment.view = image.texture().CreateView();
+    attachment.loadOp = wgpu::LoadOp::Clear;
+    attachment.storeOp = wgpu::StoreOp::Store;
+    attachment.clearValue = color;
+    wgpu::RenderPassDescriptor descriptor;
+    descriptor.colorAttachmentCount = 1;
+    descriptor.colorAttachments = &attachment;
+    const wgpu::CommandEncoder encoder = device.handle().CreateCommandEncoder();
+    encoder.BeginRenderPass(&descriptor).End();
+    device.submit(encoder.Finish());
+}
+
+TEST_CASE("backdrop blurs in an embedded UI see the host's backdrop, or the background color without one",
+          "[embedded][.gpu]") {
+    std::atomic<int> wakes = 0;
+    EmbeddedHost host({.wake = [&wakes] { ++wakes; }});
+    // A pane that blurs what lies behind it, over nothing else.
+    EmbeddedUi& ui = host.create_ui({.content = [] { return Rectangle().fill(Color::clear).backdrop_blur(4); },
+                                     .scale = 1,
+                                     .size = Size{32, 32}});
+    const std::uint32_t id = EmbeddedHost::id(ui);
+    host.update();
+    host.frame();
+    EmbeddedRenderer renderer(host.frame_mailbox(), host.render_kept());
+    if (renderer.device().backend() == wgpu::BackendType::Null) {
+        SKIP("no GPU draws here");
+    }
+
+    LocalImage plain(renderer.device(), 32, 32);
+    REQUIRE(renderer.render(id, plain, {}).status == EmbeddedRenderer::Status::ok);
+    const std::vector<std::uint8_t> without = plain.read();
+
+    LocalImage red(renderer.device(), 32, 32);
+    fill(renderer.device(), red, wgpu::Color{1, 0, 0, 1});
+    LocalImage with(renderer.device(), 32, 32);
+    const EmbeddedRenderer::Result result = renderer.render(id, with, {}, &red, {});
+    REQUIRE(result.status == EmbeddedRenderer::Status::ok);
+    CHECK(red.begun == 1);
+    CHECK(red.ended == 1);
+    const std::vector<std::uint8_t> over_red = with.read();
+
+    const auto center = static_cast<std::size_t>((16 * 32 + 16) * 4);
+    // Over the host's red backdrop: red, blurred, and the backdrop itself is not drawn into the target elsewhere.
+    CHECK(over_red[center] > 200);
+    CHECK(over_red[center + 1] < 60);
+    CHECK(over_red[center + 2] < 60);
+    // Over nothing: the theme's background color, which isn't that red.
+    CHECK(without[center + 1] > 100);
+    CHECK(without != over_red);
+    host.destroy_ui(ui);
+}
+
 #if defined(__linux__)
 namespace {
 int threads_of_process() {

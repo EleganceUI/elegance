@@ -92,6 +92,10 @@ struct EmbeddedRenderRequest {
     EmbeddedUi* ui = nullptr;
     EmbeddedImage* target = nullptr;
     EmbeddedPoint acquire;
+    // What the UI's backdrop blurs see under the content drawn before them (ELGSPEC-0038.R15): an image of the target's
+    // size with its own acquire point, or none.
+    EmbeddedImage* backdrop = nullptr;
+    EmbeddedPoint backdrop_acquire;
 };
 
 enum class EmbeddedRenderStatus : std::uint8_t {
@@ -113,6 +117,7 @@ struct EmbeddedRelease {
 struct EmbeddedRenderResult {
     EmbeddedRenderStatus status = EmbeddedRenderStatus::ok;
     EmbeddedRelease target;
+    EmbeddedRelease backdrop; // when a backdrop was given
 };
 
 struct EmbeddedUpdate {

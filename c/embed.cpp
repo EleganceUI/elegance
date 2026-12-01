@@ -89,6 +89,11 @@ struct ElgEmbedPoint {
 struct ElgEmbedRender {
     EmbedImage* target;       ///< The image to draw the UI's latest frame into; of the size of that frame.
     ElgEmbedPoint acquire;    ///< Elegance's GPU work waits for it before it writes the image.
+    /// An image of what lies behind the UI, of the target's size and scale, or null: the UI's backdrop blurs show it,
+    /// blurred, under the content drawn before them, and Elegance does not draw it into the target. Without one they
+    /// see the UI's background color under the content.
+    EmbedImage* backdrop;
+    ElgEmbedPoint backdrop_acquire; ///< Elegance's GPU work waits for it before it reads the backdrop.
 };
 
 /// What the host waits for before it reads the image after elg_embed_render().
@@ -103,6 +108,7 @@ struct ElgEmbedRelease {
 /// The answer of elg_embed_render().
 struct ElgEmbedRendered {
     ElgEmbedRelease target;   ///< Valid when the status is 0.
+    ElgEmbedRelease backdrop; ///< Valid when the status is 0 and a backdrop was given.
 };
 
 /// How an embedded UI is made.
@@ -675,11 +681,20 @@ ELG_EXPORT uint32_t elg_embed_render(EmbedHost* host, EmbedUi* ui, const ElgEmbe
     request.acquire.value = render->acquire.value;
     request.acquire.vk_old_layout = render->acquire.vk_old_layout;
     request.acquire.vk_new_layout = render->acquire.vk_new_layout;
+    request.backdrop = render->backdrop != nullptr ? render->backdrop->image : nullptr;
+    if (render->backdrop_acquire.timeline != nullptr) {
+        request.backdrop_acquire.timeline = render->backdrop_acquire.timeline->timeline;
+    }
+    request.backdrop_acquire.value = render->backdrop_acquire.value;
+    request.backdrop_acquire.vk_old_layout = render->backdrop_acquire.vk_old_layout;
+    request.backdrop_acquire.vk_new_layout = render->backdrop_acquire.vk_new_layout;
     const detail::EmbeddedRenderResult result = host->host->render(request);
     if (out != nullptr) {
         *out = {};
         out->target = {result.target.kind, result.target.handle, result.target.value, result.target.vk_old_layout,
-                      result.target.vk_new_layout};
+                       result.target.vk_new_layout};
+        out->backdrop = {result.backdrop.kind, result.backdrop.handle, result.backdrop.value,
+                         result.backdrop.vk_old_layout, result.backdrop.vk_new_layout};
     }
     return static_cast<uint32_t>(result.status);
     ELG_CATCH(5)

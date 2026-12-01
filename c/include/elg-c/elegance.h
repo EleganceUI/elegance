@@ -1234,8 +1234,13 @@ typedef struct ElgEmbedPoint {
 
 /// What elg_embed_render() draws, and where.
 typedef struct ElgEmbedRender {
-    ElgEmbedImage* target; ///< The image to draw the UI's latest frame into; of the size of that frame.
-    ElgEmbedPoint acquire; ///< Elegance's GPU work waits for it before it writes the image.
+    ElgEmbedImage* target;          ///< The image to draw the UI's latest frame into; of the size of that frame.
+    ElgEmbedPoint acquire;          ///< Elegance's GPU work waits for it before it writes the image.
+    /// An image of what lies behind the UI, of the target's size and scale, or null: the UI's backdrop blurs show it,
+    /// blurred, under the content drawn before them, and Elegance does not draw it into the target. Without one they
+    /// see the UI's background color under the content.
+    ElgEmbedImage* backdrop;
+    ElgEmbedPoint backdrop_acquire; ///< Elegance's GPU work waits for it before it reads the backdrop.
 } ElgEmbedRender;
 
 /// What the host waits for before it reads the image after elg_embed_render().
@@ -1249,7 +1254,8 @@ typedef struct ElgEmbedRelease {
 
 /// The answer of elg_embed_render().
 typedef struct ElgEmbedRendered {
-    ElgEmbedRelease target; ///< Valid when the status is 0.
+    ElgEmbedRelease target;   ///< Valid when the status is 0.
+    ElgEmbedRelease backdrop; ///< Valid when the status is 0 and a backdrop was given.
 } ElgEmbedRendered;
 
 /// How an embedded UI is made.
@@ -6435,7 +6441,8 @@ void elg_embed_host_free(ElgEmbedHost* take_host);
 ElgEmbedUi* elg_embed_ui_new(ElgEmbedHost* host, const ElgEmbedUiDesc* desc, ElgClosure content);
 
 /// Frees an embedded UI. The last one's freeing ends what the first one started. Callable from any thread: from
-/// another thread than the UI thread, the UI is freed at the end of the next elg_embed_update().
+/// another thread than the UI thread, the UI is freed at the end of the next elg_embed_update(). Don't free a UI, or
+/// its host, while elg_embed_render() draws it on the render thread: the host orders the two.
 ///
 /// @param take_ui The UI (consumed); may be null.
 void elg_embed_ui_free(ElgEmbedUi* take_ui);

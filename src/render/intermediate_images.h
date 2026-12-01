@@ -32,6 +32,7 @@ enum class ImageRole : std::uint8_t {
     color_blurred,     // a color blur's result, by blur
     backdrop_copy,     // a backdrop copied out of a layer
     window_copy,       // a backdrop copied out of the window's image (in its format)
+    backdrop_base,     // an embedded UI's kept image over what lies behind it, which its backdrops are copied out of
     window,            // the window, drawn offscreen
     kept,              // the window's last frame drawn, which the next one draws over
     path_samples,      // a path mask's multisampled coverage

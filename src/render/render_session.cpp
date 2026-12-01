@@ -220,7 +220,7 @@ void RenderSession::stage(RenderBatch& batch) {
     }
 }
 
-std::optional<FrameOutcome> RenderSession::draw_embedded(std::uint32_t id) {
+std::optional<FrameOutcome> RenderSession::draw_embedded(std::uint32_t id, const wgpu::Texture& backdrop) {
     Impl& s = *impl_;
     const auto frame = s.kept.last_frames.find(id);
     const auto window = s.windows.find(id);
@@ -228,6 +228,7 @@ std::optional<FrameOutcome> RenderSession::draw_embedded(std::uint32_t id) {
         return std::nullopt;
     }
     s.frames_drawn.fetch_add(1);
+    window->second->set_backdrop_source(true, backdrop);
     return window->second->render(frame->second, s.resources);
 }
 
