@@ -31,10 +31,6 @@ const Color kRed = Color::rgb(255, 59, 48);
 const Color kGreen = Color::rgb(52, 199, 89);
 const Color kBlue = Color::rgb(10, 132, 255);
 
-View fill_page(View content) {
-    return ZStack({.alignment = Alignment::center}, std::move(content)).frame(kPage.width, kPage.height);
-}
-
 } // namespace
 
 TEST_CASE("navigation: the bar at the root and with a page pushed", "[golden][navigation]") {

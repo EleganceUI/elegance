@@ -17,7 +17,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -151,8 +150,7 @@ std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Int
 }
 
 void check(std::string_view name, const Scene& scene, Size window, const Interaction& interaction) {
-    // NOLINTNEXTLINE(concurrency-mt-unsafe): the tests run on one thread
-    const bool record = std::getenv("ELG_GOLDEN_RECORD") != nullptr;
+    const bool record = environment_variable("ELG_GOLDEN_RECORD").has_value();
     for (const ColorScheme scheme : {ColorScheme::light, ColorScheme::dark}) {
         const std::string actual = paint(scene, window, scheme, interaction);
         const std::filesystem::path file = reference_file(name, scheme);

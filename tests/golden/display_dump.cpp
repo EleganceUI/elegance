@@ -16,16 +16,16 @@ namespace elg::golden {
 
 namespace {
 
-std::string num(double value) {
-    if (std::abs(value) < 0.0005) {
+std::string num(float value) {
+    if (std::abs(value) < 0.0005f) {
         value = 0; // no "-0.000"
     }
     return std::format("{:.3f}", value);
 }
 
-std::string numbers(std::initializer_list<double> values) {
+std::string numbers(std::initializer_list<float> values) {
     std::string out;
-    for (const double value : values) {
+    for (const float value : values) {
         if (!out.empty()) {
             out += ',';
         }
@@ -185,7 +185,7 @@ bool parse_number(std::string_view text, double& out) {
 
 // Splits a token's value into the numbers and the text around them: "linear(0.500,0.000>...)" has its numbers
 // between the separators. Returns false when the texts differ.
-bool values_match(std::string_view expected, std::string_view actual, double tolerance) {
+bool values_match(std::string_view expected, std::string_view actual, double allowed_difference) {
     if (expected == actual) {
         return true;
     }
@@ -214,7 +214,7 @@ bool values_match(std::string_view expected, std::string_view actual, double tol
         const std::string_view left = expected.substr(i, ie - i);
         const std::string_view right = actual.substr(j, je - j);
         if (parse_number(left, a) && parse_number(right, b)) {
-            if (!(std::abs(a - b) <= tolerance)) {
+            if (!(std::abs(a - b) <= allowed_difference)) {
                 return false;
             }
         } else if (left != right) {
@@ -238,9 +238,9 @@ std::string without_returns(std::string_view text) {
 }
 
 double env_number(const char* name, double fallback) {
-    const char* text = std::getenv(name); // NOLINT(concurrency-mt-unsafe): read before any test thread starts
+    const std::optional<std::string> text = environment_variable(name);
     double value = 0;
-    if (text != nullptr && parse_number(text, value) && value >= 0) {
+    if (text && parse_number(*text, value) && value >= 0) {
         return value;
     }
     return fallback;
@@ -257,6 +257,26 @@ std::string dump(const detail::DisplayList& list) {
     return out;
 }
 
+std::optional<std::string> environment_variable(const char* name) {
+#ifdef _WIN32
+    char* buffer = nullptr;
+    std::size_t size = 0;
+    if (_dupenv_s(&buffer, &size, name) != 0 || buffer == nullptr) {
+        return std::nullopt;
+    }
+    std::string value(buffer);
+    std::free(buffer); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory): _dupenv_s allocates it
+    return value;
+#else
+    // NOLINTNEXTLINE(concurrency-mt-unsafe): the tests read it before any thread of theirs starts
+    const char* value = std::getenv(name);
+    if (value == nullptr) {
+        return std::nullopt;
+    }
+    return std::string(value);
+#endif
+}
+
 Tolerance tolerance() {
     Tolerance t;
     t.geometry = env_number("ELG_GOLDEN_GEOMETRY_TOLERANCE", t.geometry);
@@ -264,7 +284,7 @@ Tolerance tolerance() {
     return t;
 }
 
-std::string compare(std::string_view expected, std::string_view actual, const Tolerance& tolerance) {
+std::string compare(std::string_view expected, std::string_view actual, const Tolerance& allowed) {
     // A file checked out with CR LF line endings is the same file.
     const std::string want_text = without_returns(expected);
     const std::string got_text = without_returns(actual);
@@ -288,8 +308,8 @@ std::string compare(std::string_view expected, std::string_view actual, const To
                 return where();
             }
             const std::string_view key = want_tokens[t].substr(0, want_eq);
-            const double allowed = is_color_key(key) ? tolerance.color : tolerance.geometry;
-            if (!values_match(want_tokens[t].substr(want_eq + 1), got_tokens[t].substr(got_eq + 1), allowed)) {
+            const double difference = is_color_key(key) ? allowed.color : allowed.geometry;
+            if (!values_match(want_tokens[t].substr(want_eq + 1), got_tokens[t].substr(got_eq + 1), difference)) {
                 return where();
             }
         }
