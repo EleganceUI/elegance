@@ -9,6 +9,7 @@
 #include "animation/frame_clock.h"
 #include "text/text_system.h"
 #include "view/event_dispatcher.h"
+#include "view/floating.h"
 #include "view/focus.h"
 #include "view/view_node.h"
 
@@ -21,6 +22,7 @@
 #include <fstream>
 #include <memory>
 #include <sstream>
+#include <utility>
 
 namespace elg::golden {
 
@@ -81,16 +83,23 @@ std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Int
 
     const View view = scene();
     detail::FocusManager focus; // outlives the tree: its elements let go of it when destroyed
-    std::unique_ptr<detail::Element> root =
-        detail::lower(view, {.text = &text_system(), .environment = environment, .focus = &focus});
+    bool tree_changed = false;
+    // As the app makes it: the root is the layer that in-window floating content (popovers, tooltips) opens in.
+    std::unique_ptr<detail::Element> root = std::make_unique<detail::FloatingLayerElement>(detail::lower(
+        view, {.text = &text_system(), .tree_changed = &tree_changed, .environment = environment, .focus = &focus}));
+    detail::EventDispatcher events(*root, focus);
     const auto lay_out = [&] {
+        detail::flush_effects();
         root->size_that_fits({window.width, window.height});
         root->place({}, {window.width, window.height});
+        if (std::exchange(tree_changed, false)) {
+            events.revalidate();
+        }
     };
     lay_out();
-    detail::EventDispatcher events(*root, focus);
     if (interaction.hover) {
         events.pointer_moved(*interaction.hover);
+        events.tick(); // a tooltip with no delay shows
     }
     if (interaction.press) {
         events.pointer_moved(*interaction.press);

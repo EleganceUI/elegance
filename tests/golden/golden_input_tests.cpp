@@ -6,6 +6,7 @@
 // golden.h).
 
 #include "golden.h"
+#include "scenes.h"
 
 #include <elg/styles.h>
 #include <elg/views.h>
@@ -19,38 +20,6 @@
 
 using namespace elg;
 using namespace elg::golden;
-
-namespace {
-
-constexpr Size kWindow{200, 60};
-constexpr Point kInside{12, 12};
-
-View top_leading(View view) {
-    return ZStack({.alignment = Alignment::top_leading}, std::move(view));
-}
-
-// The states every control can be in (a control with no look for the pointer resting on it, such as the check box,
-// draws its hover as its rest): `make(disabled)` is the scene, built with the control's value as given.
-struct States {
-    std::string name;
-    std::function<View(bool disabled)> make;
-    Point hover = kInside;
-    Point press = kInside;
-};
-
-void check_states(const States& s) {
-    check(s.name + ".rest", [&] { return s.make(false); }, kWindow);
-    check(s.name + ".hover", [&] { return s.make(false); }, kWindow, {.hover = s.hover});
-    check(s.name + ".pressed", [&] { return s.make(false); }, kWindow, {.press = s.press});
-    check(s.name + ".focus", [&] { return s.make(false); }, kWindow, {.tab_focus = true});
-    check(s.name + ".disabled", [&] { return s.make(true); }, kWindow);
-}
-
-View maybe_disabled(const View& view, bool disabled) {
-    return disabled ? view.disabled(true) : view;
-}
-
-} // namespace
 
 TEST_CASE("switches: off and on, with and without a label", "[golden][switch]") {
     for (const bool on : {false, true}) {
