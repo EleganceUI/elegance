@@ -440,6 +440,17 @@ static void update_from_another_thread(void* context) {
     update->error = take_error();
 }
 
+typedef struct {
+    ElgEmbedHost* host;
+    ElgEmbedUi* ui;
+} FreeFromElsewhere;
+
+static void free_from_another_thread(void* context) {
+    FreeFromElsewhere* free_these = (FreeFromElsewhere*)context;
+    elg_embed_ui_free(free_these->ui);
+    elg_embed_host_free(free_these->host);
+}
+
 static void embedded_uis(void) {
     Counts wake = {0, 0};
     Counts get = {0, 0};
@@ -517,6 +528,16 @@ static void embedded_uis(void) {
     ui = elg_embed_ui_new(host, &good, view_closure(&content));
     CHECK(ui != NULL);
     CHECK(take_error() == ELG_NO_ERROR);
+
+    // Freed from another thread, they are freed at the end of the next update on the UI thread, not inside it.
+    FreeFromElsewhere elsewhere_free = {host, ui};
+    elg_test_on_another_thread(free_from_another_thread, &elsewhere_free);
+    elg_embed_update(host, NULL); // the host is freed as this returns
+    CHECK(take_error() == ELG_NO_ERROR);
+    host = elg_embed_host_new(&(ElgEmbedHostDesc){closure(&wake), none(&get), none(&set)});
+    CHECK(host != NULL); // the run ended with the last UI
+    ui = elg_embed_ui_new(host, &good, view_closure(&content));
+    CHECK(ui != NULL);
     elg_embed_host_free(host);
 }
 

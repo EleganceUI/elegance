@@ -6352,7 +6352,8 @@ void elg_layouts_styles(ElgStrSink out, void* ctx);
 ///   `wake` has no call.
 ElgEmbedHost* elg_embed_host_new(const ElgEmbedHostDesc* desc);
 
-/// Frees a host and every UI that is left. Call it on the UI thread, once the render side is done.
+/// Frees a host and every UI that is left. Call it on the UI thread, once the render side is done. Callable from any
+/// thread: from another thread than the UI thread, the host is freed at the end of the next elg_embed_update().
 ///
 /// @param take_host The host (consumed); may be null.
 void elg_embed_host_free(ElgEmbedHost* take_host);
@@ -6368,7 +6369,8 @@ void elg_embed_host_free(ElgEmbedHost* take_host);
 ///   UsageError (an app runs, another thread is the UI thread, a bad scale, no content).
 ElgEmbedUi* elg_embed_ui_new(ElgEmbedHost* host, const ElgEmbedUiDesc* desc, ElgClosure content);
 
-/// Frees an embedded UI. The last one's freeing ends what the first one started.
+/// Frees an embedded UI. The last one's freeing ends what the first one started. Callable from any thread: from
+/// another thread than the UI thread, the UI is freed at the end of the next elg_embed_update().
 ///
 /// @param take_ui The UI (consumed); may be null.
 void elg_embed_ui_free(ElgEmbedUi* take_ui);

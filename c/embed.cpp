@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <chrono>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 using namespace elg;
@@ -117,6 +118,35 @@ EmbedUi::~EmbedUi() {
 
 namespace {
 
+// Hosts and UIs that another thread than the UI thread freed: they are freed at the end of the next update on the UI
+// thread, not inside it, because update() itself runs what other threads hand to the UI thread.
+std::mutex g_freed_mutex;
+std::vector<EmbedHost*> g_freed_hosts;
+std::vector<EmbedUi*> g_freed_uis;
+
+// Frees what was queued. UI thread, with no call into a host going on.
+void free_queued() noexcept {
+    std::vector<EmbedHost*> hosts;
+    std::vector<EmbedUi*> uis;
+    {
+        const std::lock_guard lock(g_freed_mutex);
+        hosts.swap(g_freed_hosts);
+        uis.swap(g_freed_uis);
+    }
+    for (EmbedUi* ui : uis) {
+        // Not if its host went first: the host freed it.
+        const bool host_gone = std::ranges::any_of(hosts, [&](const EmbedHost* host) {
+            return std::ranges::find(host->uis, ui) != host->uis.end();
+        });
+        if (!host_gone) {
+            delete ui;
+        }
+    }
+    for (EmbedHost* host : hosts) {
+        delete host;
+    }
+}
+
 EmbedUi* find(EmbedHost& host, const EmbeddedUi* ui) {
     const auto found = std::ranges::find_if(host.uis, [&](const EmbedUi* entry) { return entry->ui == ui; });
     return found == host.uis.end() ? nullptr : *found;
@@ -159,11 +189,7 @@ ELG_EXPORT EmbedHost* elg_embed_host_new(const ElgEmbedHostDesc* desc) {
     EmbedHost& host = *result;
     detail::EmbeddedHostDesc embedded;
     embedded.wake = [&host] {
-        // Any thread, inside Elegance calls too: nothing may escape, so a host function that fails is ignored.
-        try {
-            host.wake->call(nullptr, nullptr);
-        } catch (...) {
-        }
+        host.wake->call(nullptr, nullptr); // a failure (a panic) is delivered to the UI thread by the library
     };
     if (result->clipboard_get) {
         embedded.clipboard_get = producer<std::string>(result->clipboard_get);
@@ -180,12 +206,17 @@ ELG_EXPORT EmbedHost* elg_embed_host_new(const ElgEmbedHostDesc* desc) {
     ELG_CATCH(nullptr)
 }
 
-/// Frees a host and every UI that is left. Call it on the UI thread, once the render side is done.
+/// Frees a host and every UI that is left. Call it on the UI thread, once the render side is done. Callable from any
+/// thread: from another thread than the UI thread, the host is freed at the end of the next elg_embed_update().
 ///
 /// @param take_host The host (consumed); may be null.
 ELG_EXPORT void elg_embed_host_free(EmbedHost* take_host) {
     const Consumed consumed(take_host);
-    ELG_TRY
+    ELG_TRY_ANY_THREAD
+    if (take_host != nullptr && off_ui_thread()) {
+        const std::lock_guard lock(g_freed_mutex);
+        g_freed_hosts.push_back(std::exchange(take_host, nullptr));
+    }
     ELG_CATCH_VOID
 }
 
@@ -220,12 +251,17 @@ ELG_EXPORT EmbedUi* elg_embed_ui_new(EmbedHost* host, const ElgEmbedUiDesc* desc
     ELG_CATCH(nullptr)
 }
 
-/// Frees an embedded UI. The last one's freeing ends what the first one started.
+/// Frees an embedded UI. The last one's freeing ends what the first one started. Callable from any thread: from
+/// another thread than the UI thread, the UI is freed at the end of the next elg_embed_update().
 ///
 /// @param take_ui The UI (consumed); may be null.
 ELG_EXPORT void elg_embed_ui_free(EmbedUi* take_ui) {
     const Consumed consumed(take_ui);
-    ELG_TRY
+    ELG_TRY_ANY_THREAD
+    if (take_ui != nullptr && off_ui_thread()) {
+        const std::lock_guard lock(g_freed_mutex);
+        g_freed_uis.push_back(std::exchange(take_ui, nullptr));
+    }
     ELG_CATCH_VOID
 }
 
@@ -277,6 +313,7 @@ ELG_EXPORT void elg_embed_update(EmbedHost* host, ElgEmbedUpdate* out) {
             out->next_due_in_ns = static_cast<uint64_t>(std::max(0.0, (*update.next_due - now) * 1e9));
         }
     }
+    free_queued();
     ELG_CATCH_VOID
 }
 

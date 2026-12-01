@@ -158,9 +158,11 @@ struct EmbeddedHost::Impl {
     // Starts the run that the first UI begins (ELGSPEC-0038.R5): what App::run does for the UI thread.
     void begin_run();
     void end_run_now();
+    // Any thread, also inside Elegance calls: what the host's function throws goes to the UI thread, as from other
+    // foreign threads.
     void wake() const {
         if (desc.wake) {
-            desc.wake();
+            run_foreign_callback([this] { desc.wake(); });
         }
     }
     // The next time the host must be woken with nothing else happening: a timer, a hover delay, a caret blink.
