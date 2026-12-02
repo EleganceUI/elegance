@@ -81,6 +81,7 @@ add_executable(elegance_tests
         golden/display_dump.cpp
         golden/display_dump_tests.cpp
         golden/golden.cpp
+        golden/golden_pixels.cpp
         golden/golden_button_tests.cpp
         golden/golden_font_tests.cpp
         golden/golden_input_tests.cpp
@@ -112,7 +113,8 @@ endif ()
 target_compile_definitions(elegance_tests PRIVATE
         ELG_TEST_DESIGN_TOKENS="${PROJECT_SOURCE_DIR}/src/view/design-tokens.json"
         ELG_GOLDEN_FONT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/data"
-        ELG_GOLDEN_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/data/reference")
+        ELG_GOLDEN_REFERENCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/data/reference"
+        ELG_GOLDEN_IMAGES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/golden/data/images")
 
 elegance_warnings(elegance_tests)
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")

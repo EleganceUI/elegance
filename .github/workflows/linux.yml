@@ -215,6 +215,27 @@ jobs:
                   xvfb-run -a -s "-screen 0 1280x1024x24" build/linux-debug/bin/elegance-preview --smoke-test
                   build/linux-release/bin/elegance_tests "[.network]"
 
+            # The golden scenes again, drawn into images by the GPU and compared with tests/golden/data/images. They
+            # depend on the rasterizer: only this job has them, on Mesa's lavapipe, the one they were recorded on. The
+            # drawings that differ (or have no image yet) are written to golden-actual/ and uploaded.
+            - name: Golden images
+              if: ${{ matrix.gpu == true && !cancelled() && steps.configure.outcome == 'success' }}
+              timeout-minutes: 20
+              env:
+                  ELG_GPU_BACKEND: vulkan
+                  ELG_GOLDEN_PIXELS: "1"
+                  ELG_GOLDEN_ACTUAL_DIR: ${{ github.workspace }}/golden-actual
+              run: |
+                  xvfb-run -a -s "-screen 0 1280x1024x24" build/linux-release/bin/elegance_tests "[golden]"
+
+            - name: Upload the golden images that differ
+              if: ${{ failure() && matrix.gpu == true }}
+              uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  name: golden-actual-linux-${{ matrix.runner }}
+                  path: golden-actual/
+                  if-no-files-found: ignore
+
             # The checks in .clang-tidy, on the static build's compile commands (once: they're the
             # same sources on both architectures). clang-tidy 19 comes from LLVM's apt repository.
             - name: clang-tidy

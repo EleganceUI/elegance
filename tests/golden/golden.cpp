@@ -5,6 +5,7 @@
 #include "golden.h"
 
 #include "display_dump.h"
+#include "golden_pixels.h"
 #include "text/font_library.h"
 #include "animation/frame_clock.h"
 #include "text/text_system.h"
@@ -88,7 +89,8 @@ std::string read_file(const std::filesystem::path& path) {
 
 } // namespace
 
-std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction) {
+std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction,
+                  detail::DisplayList* drawn) {
     const GoldenFont font;
     // The events below read the frame time too (a caret's blink starts when a press or focus arrives): it is the same in
     // every scene, and put back as it was after.
@@ -148,6 +150,9 @@ std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Int
     if (!interaction.at_first_frame) {
         CHECK_FALSE(list.animating);
     }
+    if (drawn != nullptr) {
+        *drawn = list;
+    }
     return dump(list);
 }
 
@@ -177,9 +182,17 @@ std::string write_actual(std::string_view name, ColorScheme scheme, const std::s
 
 void check(std::string_view name, const Scene& scene, Size window, const Interaction& interaction) {
     const bool record = environment_variable("ELG_GOLDEN_RECORD").has_value();
+    const bool pixels = pixels_enabled();
     for (const ColorScheme scheme : {ColorScheme::light, ColorScheme::dark}) {
-        const std::string actual = paint(scene, window, scheme, interaction);
+        detail::DisplayList list;
+        const std::string actual = paint(scene, window, scheme, interaction, pixels ? &list : nullptr);
         const std::filesystem::path file = reference_file(name, scheme);
+        if (pixels) {
+            const std::string wrong = check_pixels(name, scheme, list, window, text_system());
+            if (!wrong.empty()) {
+                FAIL_CHECK(name << " in the " << scheme_name(scheme) << " scheme: " << wrong);
+            }
+        }
         if (record) {
             std::filesystem::create_directories(file.parent_path());
             std::ofstream(file, std::ios::binary) << actual;

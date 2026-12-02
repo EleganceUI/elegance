@@ -22,6 +22,10 @@
 #include <string>
 #include <string_view>
 
+namespace elg::detail {
+class DisplayList;
+} // namespace elg::detail
+
 namespace elg::golden {
 
 // What happens to the scene before it is drawn.
@@ -37,7 +41,9 @@ struct Interaction {
 using Scene = std::function<View()>;
 
 // Draws the scene in a window of `window` points, in `scheme`, after `interaction`; returns the dump of its display list.
-[[nodiscard]] std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction = {});
+// With `list`, also gives the display list the dump is of.
+[[nodiscard]] std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction = {},
+                                detail::DisplayList* list = nullptr);
 
 // Draws the scene in both color schemes, and compares each with its reference file, `<name>.light.txt` and
 // `<name>.dark.txt`, or records them. A difference fails the running test case.
