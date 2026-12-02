@@ -28,6 +28,10 @@ using namespace elg::golden;
 namespace {
 
 constexpr Size kPage{240, 160};
+// Wide enough for the title between the bar's back button and its edge, and for the columns' ideal widths.
+constexpr Size kNavigation{360, 160};
+constexpr Size kTwoColumns{520, 160};
+constexpr Size kThreeColumns{800, 160};
 const Color kRed = Color::rgb(255, 59, 48);
 const Color kGreen = Color::rgb(52, 199, 89);
 const Color kBlue = Color::rgb(10, 132, 255);
@@ -45,9 +49,9 @@ TEST_CASE("navigation: the bar at the root and with a page pushed", "[golden][na
                 .navigation_stack_style(BarNavigationStackStyle{});
         };
     };
-    check("navigation.root", stack({}), kPage);
-    check("navigation.pushed", stack({1}), kPage);
-    check("navigation.pushed.back.focus", stack({1}), kPage, {.tab_focus = true});
+    check("navigation.root", stack({}), kNavigation);
+    check("navigation.pushed", stack({1}), kNavigation);
+    check("navigation.pushed.back.focus", stack({1}), kNavigation, {.tab_focus = true});
 }
 
 TEST_CASE("split views: horizontal, vertical and navigation, the divider at rest and hovered", "[golden][split]") {
@@ -56,11 +60,15 @@ TEST_CASE("split views: horizontal, vertical and navigation, the divider at rest
     check("split.horizontal.hover", [&] { return HSplitView(side("Left"), side("Right")).frame(kPage.width, kPage.height); },
           kPage, {.hover = Point{27.4f, 80}});
     check("split.vertical", [&] { return VSplitView(side("Top"), side("Bottom")).frame(kPage.width, kPage.height); }, kPage);
-    check("split.navigation.two", [&] { return NavigationSplitView(side("Sidebar"), side("Detail")).frame(kPage.width, kPage.height); },
-          kPage);
+    check("split.navigation.two",
+          [&] { return NavigationSplitView(side("Sidebar"), side("Detail")).frame(kTwoColumns.width, kTwoColumns.height); },
+          kTwoColumns);
     check("split.navigation.three",
-          [&] { return NavigationSplitView(side("Sidebar"), side("Content"), side("Detail")).frame(kPage.width, kPage.height); },
-          {420, 160});
+          [&] {
+              return NavigationSplitView(side("Sidebar"), side("Content"), side("Detail"))
+                  .frame(kThreeColumns.width, kThreeColumns.height);
+          },
+          kThreeColumns);
 }
 
 TEST_CASE("scroll views: the indicators while the pointer is over them", "[golden][scroll]") {
