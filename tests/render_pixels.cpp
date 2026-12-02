@@ -120,6 +120,11 @@ void PixelRenderer::upload_glyph(const GlyphUpload& glyph) {
     objects_->target->atlas_uploaded(std::span(&glyph, 1));
 }
 
+void PixelRenderer::clear_glyphs() {
+    static const std::vector<std::uint8_t> zeros(static_cast<std::size_t>(kAtlasSize) * kAtlasSize * 4, 0);
+    objects_->atlas.upload(0, 0, kAtlasSize, kAtlasSize, zeros);
+}
+
 int PixelRenderer::frames_presented() const {
     return objects_->target->frames_presented();
 }

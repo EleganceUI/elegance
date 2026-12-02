@@ -41,6 +41,7 @@ std::mutex g_registry_mutex;
 std::set<std::string, std::less<>> g_icon_families;
 std::map<std::string, std::vector<RegisteredFont>, std::less<>> g_registry;
 std::vector<std::filesystem::path> g_emoji_fonts;
+std::string g_system_font_override; // see detail::set_system_font_override()
 
 } // namespace
 
@@ -86,6 +87,11 @@ void mark_icon_font_family(std::string family) {
     g_icon_families.insert(std::move(family));
 }
 
+void set_system_font_override(std::string family) {
+    const std::lock_guard lock(g_registry_mutex);
+    g_system_font_override = std::move(family);
+}
+
 namespace {
 
 RegisteredFont registered_font(const Font& font) {
@@ -110,6 +116,14 @@ RegisteredFont registered_font(const Font& font) {
 RegisteredFont find_font(const Font& font) {
     if (!font.family().empty()) {
         return registered_font(font);
+    }
+    std::string override_family;
+    {
+        const std::lock_guard lock(g_registry_mutex);
+        override_family = g_system_font_override;
+    }
+    if (!override_family.empty()) {
+        return registered_font(Font::custom(std::move(override_family), font.size(), font.weight()).italic(font.is_italic()));
     }
     for (const std::filesystem::path& file : system_font_candidates(static_cast<int>(font.weight()), font.is_italic())) {
         if (std::filesystem::is_regular_file(file)) {
