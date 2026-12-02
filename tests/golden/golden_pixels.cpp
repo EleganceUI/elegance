@@ -13,11 +13,13 @@
 #include <chrono>
 #include <exception>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <string>
 #include <memory>
 #include <optional>
 #include <system_error>
@@ -32,6 +34,37 @@ namespace {
 constexpr int kChannelTolerance = 2;
 constexpr int kEdgeTolerance = 8;
 constexpr double kEdgeShare = 0.001;
+
+// How close the images came to the tolerance, written to the standard error when the run ends, passed or not: the
+// numbers to judge the tolerance by.
+struct Margins {
+    int compared = 0;
+    int largest = 0;
+    std::string largest_scene;
+    double largest_share = 0; // of the pixels of an image that were off by more than kChannelTolerance
+    std::string largest_share_scene;
+
+    Margins() = default;
+    Margins(const Margins&) = delete;
+    Margins& operator=(const Margins&) = delete;
+    Margins(Margins&&) = delete;
+    Margins& operator=(Margins&&) = delete;
+    ~Margins() {
+        if (compared > 0) {
+            std::fputs(std::format("golden images: {} compared, the largest difference of a channel {} ({}), the largest share of pixels "
+                                   "off by more than {} {:.4f}% ({}); the tolerance is {}, {}% of the pixels, at most {}\n",
+                                   compared, largest, largest_scene, kChannelTolerance, largest_share * 100, largest_share_scene,
+                                   kChannelTolerance, kEdgeShare * 100, kEdgeTolerance)
+                           .c_str(),
+                       stderr);
+        }
+    }
+};
+
+Margins& margins() {
+    static Margins instance;
+    return instance;
+}
 
 const char* scheme_name(ColorScheme scheme) {
     return scheme == ColorScheme::dark ? "dark" : "light";
@@ -149,6 +182,17 @@ std::string check_pixels(std::string_view name, ColorScheme scheme, const detail
         if (pixel_largest > kChannelTolerance) {
             ++over_tolerance;
         }
+    }
+    Margins& seen = margins();
+    ++seen.compared;
+    if (largest > seen.largest) {
+        seen.largest = largest;
+        seen.largest_scene = file;
+    }
+    const double share = static_cast<double>(over_tolerance) / static_cast<double>(pixel_count);
+    if (share > seen.largest_share) {
+        seen.largest_share = share;
+        seen.largest_share_scene = file;
     }
     if (largest > kEdgeTolerance || static_cast<double>(over_tolerance) > kEdgeShare * static_cast<double>(pixel_count)) {
         return std::format("{} differs from the drawing: {} of {} pixels are off by more than {}, the largest difference is {}",
