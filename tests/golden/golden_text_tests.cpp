@@ -65,7 +65,7 @@ TEST_CASE("list rows: selected, hovered and focused", "[golden][row]") {
 }
 
 TEST_CASE("menus: the panel with every kind of item, and the menu button", "[golden][menu]") {
-    constexpr Size window{240, 200};
+    constexpr Size window{240, 260};
     const auto panel = [](bool disabled) {
         return top_leading(maybe_disabled(
             Menu(MenuItem("Open", [] {}, {.shortcut = "Ctrl+O"}),
@@ -76,32 +76,40 @@ TEST_CASE("menus: the panel with every kind of item, and the menu button", "[gol
             disabled));
     };
     check_states({"menu.panel", panel, {20, 20}, {20, 20}, window});
-    check("menu.panel.destructive.hover", [&] { return panel(false); }, window, {.hover = Point{20, 100}});
-    check("menu.panel.submenu.hover", [&] { return panel(false); }, window, {.hover = Point{20, 150}});
+    check("menu.panel.destructive.hover", [&] { return panel(false); }, window, {.hover = Point{20, 128}});
+    check("menu.panel.submenu.hover", [&] { return panel(false); }, window, {.hover = Point{20, 196}});
     check_states({"menu.button", [](bool disabled) {
                       return top_leading(
                           maybe_disabled(MenuButton("File", [] { return Menu(MenuItem("Open", [] {})); }), disabled));
                   }});
 }
 
+// Floating content is placed in the area of the layer it opens in, which is as large as the view that fills it: a scene
+// with floating content fills its window, as an app's root does.
+constexpr Size kFloatingWindow{240, 160};
+
+static View filling(View view) {
+    return top_leading(std::move(view)).frame(kFloatingWindow.width, kFloatingWindow.height);
+}
+
 TEST_CASE("popovers and tooltips open inside the window", "[golden][popover]") {
-    constexpr Size window{240, 160};
+    constexpr Size window = kFloatingWindow;
     check("popover.open", [] {
         const State<bool> shown(true);
-        return top_leading(Button("Anchor", [] {})
+        return filling(Button("Anchor", [] {})
                                .popover(shown.binding(), [] { return Text("Popover content"); },
                                         {.boundary = FloatingBoundary::window}));
     }, window);
     check("popover.open.unpadded", [] {
         const State<bool> shown(true);
-        return top_leading(Button("Anchor", [] {})
+        return filling(Button("Anchor", [] {})
                                .popover(shown.binding(), [] { return Text("Popover content"); },
                                         {.boundary = FloatingBoundary::window, .padded = false}));
     }, window);
     check("tooltip.shown", [] {
-        return top_leading(Button("Anchor", [] {}).tooltip("A short hint", {.boundary = FloatingBoundary::window, .delay = 0}));
-    }, window, {.hover = kInside});
+        return filling(Button("Anchor", [] {}).tooltip("A short hint", {.boundary = FloatingBoundary::window, .delay = 0}));
+    }, window, {.hover = Point{kFloatingWindow.width / 2, kFloatingWindow.height / 2}}); // on the anchor, in the middle
     check("tooltip.hidden", [] {
-        return top_leading(Button("Anchor", [] {}).tooltip("A short hint", {.boundary = FloatingBoundary::window, .delay = 0}));
+        return filling(Button("Anchor", [] {}).tooltip("A short hint", {.boundary = FloatingBoundary::window, .delay = 0}));
     }, window);
 }

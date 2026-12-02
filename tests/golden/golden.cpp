@@ -137,6 +137,7 @@ std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Int
     for (int frame = 0; frame < 8; ++frame) {
         detail::set_frame_time(now);
         lay_out();
+        lay_out(); // floating content that the first pass opened is placed by the second, as the next frame's would
         list = {};
         list.clear_color = environment.color(ThemeColor::background);
         root->paint(list);
