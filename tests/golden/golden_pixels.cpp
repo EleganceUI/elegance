@@ -51,9 +51,11 @@ struct Margins {
     Margins& operator=(Margins&&) = delete;
     ~Margins() {
         if (compared > 0) {
-            std::fputs(std::format("golden images: {} compared, the largest difference of a channel {} ({}), the largest share of pixels "
-                                   "off by more than {} {:.4f}% ({}); the tolerance is {}, {}% of the pixels, at most {}\n",
-                                   compared, largest, largest_scene, kChannelTolerance, largest_share * 100, largest_share_scene,
+            std::fputs(std::format("golden images: {} compared; the largest difference of a channel: {}{}; the largest share of "
+                                   "pixels that are off by more than {}: {:.4f}%{}; tolerance: {} in a channel for all but {}% of "
+                                   "the pixels, and no channel more than {} off\n",
+                                   compared, largest, largest > 0 ? " (" + largest_scene + ")" : std::string(), kChannelTolerance,
+                                   largest_share * 100, largest_share > 0 ? " (" + largest_share_scene + ")" : std::string(),
                                    kChannelTolerance, kEdgeShare * 100, kEdgeTolerance)
                            .c_str(),
                        stderr);
@@ -131,6 +133,11 @@ bool pixels_enabled() {
 
 std::string check_pixels(std::string_view name, ColorScheme scheme, const detail::DisplayList& list, Size window,
                          detail::TextSystem& text) {
+    // Recording writes the dumps only: an image is the drawing of the rasterizer that compares it, and is made from what
+    // the images step uploads, never from a run elsewhere.
+    if (environment_variable("ELG_GOLDEN_RECORD")) {
+        return {};
+    }
     if (!renderer().draws()) {
         return "the images need a GPU that draws, and this one draws nothing";
     }
@@ -142,9 +149,6 @@ std::string check_pixels(std::string_view name, ColorScheme scheme, const detail
     const std::string file = file_name(name, scheme);
     const std::filesystem::path reference = std::filesystem::path(ELG_GOLDEN_IMAGES_DIR) / file;
 
-    if (environment_variable("ELG_GOLDEN_RECORD")) {
-        return write_png(reference, actual) ? std::string() : "could not write " + reference.string();
-    }
     const auto write_actual = [&]() -> std::string {
         const std::optional<std::string> folder = environment_variable("ELG_GOLDEN_ACTUAL_DIR");
         if (!folder || folder->empty()) {

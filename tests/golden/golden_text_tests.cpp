@@ -88,9 +88,13 @@ TEST_CASE("menus: the panel with every kind of item, and the menu button", "[gol
 // with floating content fills its window, as an app's root does.
 constexpr Size kFloatingWindow{240, 160};
 
-static View filling(View view) {
+namespace {
+
+View filling(View view) {
     return top_leading(std::move(view)).frame(kFloatingWindow.width, kFloatingWindow.height);
 }
+
+} // namespace
 
 TEST_CASE("popovers and tooltips open inside the window", "[golden][popover]") {
     constexpr Size window = kFloatingWindow;

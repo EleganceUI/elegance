@@ -6,7 +6,8 @@
 #define ELG_TESTS_GOLDEN_GOLDEN_PIXELS_H
 
 // The images of the golden scenes. With ELG_GOLDEN_PIXELS set, the scenes are also drawn by the GPU into images, and
-// compared with the PNG files under tests/golden/data/images (or written there by ELG_GOLDEN_RECORD). The images depend
+// compared with the PNG files under tests/golden/data/images (which are only made from what the Linux GPU job uploads; see
+// tests/golden/data/README.md). The images depend
 // on the rasterizer that drew them: they are recorded from, and compared on, the Linux GPU job (Mesa's lavapipe), which
 // runs the golden tests with ELG_GOLDEN_PIXELS set; nothing else does.
 
