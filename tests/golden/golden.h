@@ -18,12 +18,14 @@
 #include <elg/view.h>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 
 namespace elg::detail {
 class DisplayList;
+struct TextSystem;
 } // namespace elg::detail
 
 namespace elg::golden {
@@ -41,9 +43,11 @@ struct Interaction {
 using Scene = std::function<View()>;
 
 // Draws the scene in a window of `window` points, in `scheme`, after `interaction`; returns the dump of its display list.
-// With `list`, also gives the display list the dump is of.
+// Each scene has a text system of its own, so that where its glyphs are in the atlas (and so how the GPU samples them)
+// is the same whichever scenes ran before it. With `list` and `text`, also gives the display list the dump is of, and
+// the text system its glyphs are in.
 [[nodiscard]] std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction = {},
-                                detail::DisplayList* list = nullptr);
+                                detail::DisplayList* list = nullptr, std::unique_ptr<detail::TextSystem>* text = nullptr);
 
 // Draws the scene in both color schemes, and compares each with its reference file, `<name>.light.txt` and
 // `<name>.dark.txt`, or records them. A difference fails the running test case.

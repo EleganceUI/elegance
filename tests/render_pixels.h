@@ -52,6 +52,9 @@ public:
     // Puts a glyph's pixels in the glyph atlas, as the render thread does when the UI thread posts them: after the
     // frames that were drawn without them, which draw them in the next.
     void upload_glyph(const elg::detail::GlyphUpload& glyph);
+    // Empties the glyph atlas (every texel zero), as it is before the first glyph: what a later frame samples next to a
+    // glyph then doesn't depend on glyphs an earlier scene had there.
+    void clear_glyphs();
     // How many of those frames were drawn and presented: not those in which nothing changed.
     [[nodiscard]] int frames_presented() const;
     // The parts of the image the last frame presented drew (pixels), as its presenter got them.

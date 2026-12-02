@@ -71,11 +71,17 @@ elg_tests::PixelRenderer& renderer() {
     return instance;
 }
 
-// The scene as the GPU draws it: once without the glyphs that were just asked for, then with them.
+// The scene as the GPU draws it. A renderer draws over its last frame, and draws again only what changed: a frame of
+// another color first makes the whole image change, so that the scene does not depend on the ones drawn before it. Then
+// the scene is drawn without the glyphs it asked for, and again with them.
 elg_tests::Pixels draw(const detail::DisplayList& list, Size window, detail::TextSystem& text, bool& glyphs_ready) {
     elg_tests::PixelRenderer& r = renderer();
     const int width = static_cast<int>(window.width);
     const int height = static_cast<int>(window.height);
+    r.clear_glyphs();
+    detail::DisplayList blank;
+    blank.clear_color = Color{1.f, 0.f, 1.f, 1.f};
+    r.draw(blank, width, height, 1, true);
     r.draw(list, width, height, 1, true);
     glyphs_ready = text.atlas.wait_idle(std::chrono::seconds(10));
     for (const detail::GlyphUpload& glyph : text.atlas.take_uploads()) {

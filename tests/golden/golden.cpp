@@ -66,12 +66,6 @@ private:
     double saved_;
 };
 
-// Only used with the font above, so that nothing else's text is measured in it.
-detail::TextSystem& text_system() {
-    static detail::TextSystem system;
-    return system;
-}
-
 const char* scheme_name(ColorScheme scheme) {
     return scheme == ColorScheme::dark ? "dark" : "light";
 }
@@ -90,7 +84,7 @@ std::string read_file(const std::filesystem::path& path) {
 } // namespace
 
 std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Interaction& interaction,
-                  detail::DisplayList* drawn) {
+                  detail::DisplayList* list_out, std::unique_ptr<detail::TextSystem>* text_out) {
     const GoldenFont font;
     // The events below read the frame time too (a caret's blink starts when a press or focus arrives): it is the same in
     // every scene, and put back as it was after.
@@ -103,11 +97,16 @@ std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Int
     environment.set<ColorSchemeKey>(scheme);
 
     const View view = scene();
+    // The dump doesn't depend on the atlas, and the glyphs of a shared text system are made once: only the images, which
+    // sample the atlas, want one for each scene.
+    static detail::TextSystem shared_text;
+    auto own_text = text_out != nullptr ? std::make_unique<detail::TextSystem>() : nullptr;
+    detail::TextSystem* text = own_text ? own_text.get() : &shared_text;
     detail::FocusManager focus; // outlives the tree: its elements let go of it when destroyed
     bool tree_changed = false;
     // As the app makes it: the root is the layer that in-window floating content (popovers, tooltips) opens in.
     std::unique_ptr<detail::Element> root = std::make_unique<detail::FloatingLayerElement>(detail::lower(
-        view, {.text = &text_system(), .tree_changed = &tree_changed, .environment = environment, .focus = &focus}));
+        view, {.text = text, .tree_changed = &tree_changed, .environment = environment, .focus = &focus}));
     detail::EventDispatcher events(*root, focus);
     const auto lay_out = [&] {
         detail::flush_effects();
@@ -150,8 +149,11 @@ std::string paint(const Scene& scene, Size window, ColorScheme scheme, const Int
     if (!interaction.at_first_frame) {
         CHECK_FALSE(list.animating);
     }
-    if (drawn != nullptr) {
-        *drawn = list;
+    if (list_out != nullptr) {
+        *list_out = list;
+    }
+    if (text_out != nullptr) {
+        *text_out = std::move(own_text);
     }
     return dump(list);
 }
@@ -185,10 +187,11 @@ void check(std::string_view name, const Scene& scene, Size window, const Interac
     const bool pixels = pixels_enabled();
     for (const ColorScheme scheme : {ColorScheme::light, ColorScheme::dark}) {
         detail::DisplayList list;
-        const std::string actual = paint(scene, window, scheme, interaction, pixels ? &list : nullptr);
+        std::unique_ptr<detail::TextSystem> text;
+        const std::string actual = paint(scene, window, scheme, interaction, pixels ? &list : nullptr, pixels ? &text : nullptr);
         const std::filesystem::path file = reference_file(name, scheme);
         if (pixels) {
-            const std::string wrong = check_pixels(name, scheme, list, window, text_system());
+            const std::string wrong = check_pixels(name, scheme, list, window, *text);
             if (!wrong.empty()) {
                 FAIL_CHECK(name << " in the " << scheme_name(scheme) << " scheme: " << wrong);
             }
