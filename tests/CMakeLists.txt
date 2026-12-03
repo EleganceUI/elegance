@@ -49,6 +49,7 @@ add_executable(elegance_tests
         design_token_file_tests.cpp
         token_modifier_tests.cpp
         window_fullscreen_tests.cpp
+        window_state_tests.cpp
         window_presentation_tests.cpp
         presented_tests.cpp
         modifier_shorthand_tests.cpp
