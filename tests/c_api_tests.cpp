@@ -77,6 +77,10 @@ void elg_app_free(App* app);
 void elg_app_on_error(App* app, ElgClosure handler);
 void elg_app_inspector(App* app, int enabled);
 void elg_window_on_presented(const WindowHandle* window, ElgClosure on_presented);
+void elg_window_enter_fullscreen(const WindowHandle* window);
+void elg_window_leave_fullscreen(const WindowHandle* window);
+void elg_window_toggle_fullscreen(const WindowHandle* window);
+bool elg_window_is_fullscreen(const WindowHandle* window);
 TokenSet* elg_token_set_new();
 TokenSet* elg_token_set_clone(const TokenSet* set);
 void elg_token_set_free(TokenSet* set);
@@ -1996,4 +2000,15 @@ TEST_CASE("a float prop of kind 3 is a theme blur", "[c-api][effects]") {
     if (effects.blur) {
         CHECK(effects.blur->get(environment) == elg::detail::resolve_theme_blur(environment, elg::ThemeBlur::xl));
     }
+}
+
+TEST_CASE("the fullscreen functions of a handle that has no window do nothing and report false, with no error", "[c-api]") {
+    (void)take_error();
+    const WindowHandle handle;
+    CHECK_FALSE(elg_window_is_fullscreen(&handle));
+    elg_window_enter_fullscreen(&handle);
+    elg_window_toggle_fullscreen(&handle);
+    elg_window_leave_fullscreen(&handle);
+    CHECK_FALSE(elg_window_is_fullscreen(&handle));
+    CHECK(take_error() == 0);
 }

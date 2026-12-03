@@ -48,6 +48,30 @@ public:
     /// Maximizes, or restores a maximized window.
     void toggle_maximized() const;
 
+    /// Asks the window system to make the window fullscreen: borderless, on the display the window is on, without
+    /// changing any display's mode. It doesn't wait for the window system's answer, and it doesn't fail when the window
+    /// system refuses or can't: read is_fullscreen() for the result, which it reports when it has acted. The call
+    /// returns once the window system has taken the request; when it is still busy with an earlier request, that takes
+    /// as long as it needs to answer it, usually milliseconds. No timeout bounds that wait (it is the window system's,
+    /// as when any window changes size), and it is on the UI thread. It is passed on whatever is_fullscreen()
+    /// gives, so it can be asked again after a refusal. It replaces a request that hasn't been answered. Does nothing
+    /// for a default-constructed handle, a window that closed, the window of a popup (a menu, a popover or a tooltip)
+    /// and an embedded UI.
+    void enter_fullscreen() const;
+    /// Asks the window system to leave fullscreen. The size, position and maximized state the window gets back are
+    /// the window system's. Otherwise like enter_fullscreen().
+    void leave_fullscreen() const;
+    /// Asks for the opposite of the request that hasn't been answered, if there is one, and otherwise of what
+    /// is_fullscreen() gives. Otherwise like enter_fullscreen().
+    void toggle_fullscreen() const;
+    /// Whether the window is fullscreen, as the window system last reported it, whoever changed it: the app, the
+    /// user or the system. It is false until the window system reports that the window is fullscreen, also for a
+    /// window created with WindowDesc::fullscreen. A tracked read.
+    ///
+    /// @return true while it's fullscreen; false for a default-constructed handle, a window that closed, the window
+    ///   of a popup and an embedded UI.
+    [[nodiscard]] bool is_fullscreen() const;
+
     /// Whether the window is maximized. A tracked read.
     ///
     /// @return true while it's maximized; false for a default-constructed handle.

@@ -1099,6 +1099,47 @@ ELG_EXPORT void elg_window_toggle_maximized(const WindowHandle* window) {
     window->toggle_maximized();
     ELG_CATCH_VOID
 }
+/// Wraps `WindowHandle::enter_fullscreen()`: asks the window system to make the window fullscreen. It doesn't wait
+/// for the window system's answer and doesn't fail when the window system refuses or can't: read
+/// elg_window_is_fullscreen() for the result. The call returns once the window system has taken the request; when it
+/// is still busy with an earlier request, that takes as long as it needs to answer it, usually milliseconds. No timeout bounds that wait: it is the window system's. Does nothing outside any window, for a window that closed, a popup and an embedded UI.
+///
+/// @param window The window's handle (borrowed).
+ELG_EXPORT void elg_window_enter_fullscreen(const WindowHandle* window) {
+    ELG_TRY
+    window->enter_fullscreen();
+    ELG_CATCH_VOID
+}
+/// Wraps `WindowHandle::leave_fullscreen()`: asks the window system to leave fullscreen. Otherwise like
+/// elg_window_enter_fullscreen().
+///
+/// @param window The window's handle (borrowed).
+ELG_EXPORT void elg_window_leave_fullscreen(const WindowHandle* window) {
+    ELG_TRY
+    window->leave_fullscreen();
+    ELG_CATCH_VOID
+}
+/// Wraps `WindowHandle::toggle_fullscreen()`: asks for the opposite of the request that hasn't been answered, if
+/// there is one, and otherwise of what elg_window_is_fullscreen() gives. Otherwise like
+/// elg_window_enter_fullscreen().
+///
+/// @param window The window's handle (borrowed).
+ELG_EXPORT void elg_window_toggle_fullscreen(const WindowHandle* window) {
+    ELG_TRY
+    window->toggle_fullscreen();
+    ELG_CATCH_VOID
+}
+/// Wraps `WindowHandle::is_fullscreen()`: whether the window is fullscreen, as the window system last reported it,
+/// whoever changed it. False until it reports fullscreen. A tracked read.
+///
+/// @param window The window's handle (borrowed).
+/// @return true if the window is fullscreen; false outside any window, for a window that closed, a popup, an embedded
+///   UI, and on failure.
+ELG_EXPORT bool elg_window_is_fullscreen(const WindowHandle* window) {
+    ELG_TRY
+    return window->is_fullscreen();
+    ELG_CATCH(false)
+}
 /// Wraps `WindowHandle::is_maximized()`. A tracked read.
 ///
 /// @param window The window's handle (borrowed).
@@ -1322,7 +1363,7 @@ ELG_EXPORT const char* elg_version() {
 
 // The C API's ABI version. It goes up by one whenever an exported function's signature, a struct
 // passed across the API, or the value of a documented constant changes.
-constexpr std::uint32_t kAbiVersion = 8;
+constexpr std::uint32_t kAbiVersion = 9;
 
 /// The C API's ABI version: a binding checks it when it loads the library, and refuses to run
 /// with a version it wasn't built for. It changes whenever an exported function's signature, a

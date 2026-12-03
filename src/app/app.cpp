@@ -30,6 +30,7 @@
 #include "view/drop.h"
 #include "app/element_path.h"
 #include "app/run_state.h"
+#include "app/window_fullscreen.h"
 #include "app/window_presentation.h"
 #if defined(ELG_HAVE_INSPECTOR)
 #include "app/inspector.h"
@@ -199,6 +200,8 @@ namespace detail {
 struct WindowState {
     platform::Window* window = nullptr;
     TitleBar title_bar = TitleBar::system;
+    bool popup = false; // the window of a menu, a popover or a tooltip: it has no fullscreen (ELGSPEC-0051.R6)
+    WindowFullscreen fullscreen;
     State<bool> maximized{false};
     State<bool> active{true};
     State<Rect> system_controls{Rect{}};
@@ -227,6 +230,7 @@ struct LiveWindow {
         : entry(&window_entry), window_owner(platform::create_window(window_entry.desc, popup)), window(*window_owner), is_popup(popup != nullptr),
           state(std::make_shared<WindowState>(WindowState{.window = &window,
                                                           .title_bar = window_entry.desc.title_bar,
+                                                          .popup = popup != nullptr,
                                                           .system_controls = State<Rect>(window.system_controls_frame())})),
           environment(with_window(std::move(base), state)), services(make_services(window, popups, menu_level)),
           root(mount(text)) {
@@ -243,6 +247,7 @@ struct LiveWindow {
     LiveWindow& operator=(const LiveWindow&) = delete;
     LiveWindow& operator=(LiveWindow&&) = delete;
     ~LiveWindow() {
+        state->fullscreen.gone();  // what read it runs again, and finds a window that is gone
         state->window = nullptr; // handles kept by the app now do nothing
         state->presented.end();  // the callbacks that were not called with it are dropped
         scope.reset();
@@ -454,6 +459,38 @@ void WindowHandle::minimize() const {
 void WindowHandle::toggle_maximized() const {
     if (state_ && state_->window) {
         state_->window->toggle_maximized();
+    }
+}
+
+namespace {
+
+// The window of a handle that can be fullscreen: one that is not gone, and not a popup (ELGSPEC-0051.R6). An embedded
+// UI has the handle of no window.
+platform::Window* fullscreen_window(const std::shared_ptr<WindowState>& state) {
+    return state && !state->popup ? state->window : nullptr;
+}
+
+} // namespace
+
+bool WindowHandle::is_fullscreen() const {
+    return fullscreen_window(state_) != nullptr && state_->fullscreen.read();
+}
+
+void WindowHandle::enter_fullscreen() const {
+    if (platform::Window* window = fullscreen_window(state_)) {
+        state_->fullscreen.enter([window](bool enter) { window->set_fullscreen(enter); });
+    }
+}
+
+void WindowHandle::leave_fullscreen() const {
+    if (platform::Window* window = fullscreen_window(state_)) {
+        state_->fullscreen.leave([window](bool enter) { window->set_fullscreen(enter); });
+    }
+}
+
+void WindowHandle::toggle_fullscreen() const {
+    if (platform::Window* window = fullscreen_window(state_)) {
+        state_->fullscreen.toggle([window](bool enter) { window->set_fullscreen(enter); });
     }
 }
 
@@ -1705,6 +1742,7 @@ int App::run() {
         case platform::EventType::window_fullscreen_changed:
             // The traffic lights leave with the title bar in fullscreen.
             if (auto it = find_window(event.window_id); it != windows.end()) {
+                (*it)->state->fullscreen.reported(event.fullscreen);
                 (*it)->state->system_controls = (*it)->window.system_controls_frame();
             }
             break;

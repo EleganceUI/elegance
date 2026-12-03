@@ -27,7 +27,7 @@ extern "C" {
 
 /// The ABI version this header declares: what elg_abi_version() returns for a library that
 /// matches it. A binding refuses to run with a library whose version differs.
-#define ELG_ABI_VERSION 8u
+#define ELG_ABI_VERSION 9u
 
 /// The kinds of error elg_take_error() returns.
 #define ELG_NO_ERROR 0
@@ -1846,6 +1846,35 @@ void elg_window_minimize(const ElgWindowHandle* window);
 ///
 /// @param window The window's handle (borrowed).
 void elg_window_toggle_maximized(const ElgWindowHandle* window);
+
+/// Wraps `WindowHandle::enter_fullscreen()`: asks the window system to make the window fullscreen. It doesn't wait
+/// for the window system's answer and doesn't fail when the window system refuses or can't: read
+/// elg_window_is_fullscreen() for the result. The call returns once the window system has taken the request; when it
+/// is still busy with an earlier request, that takes as long as it needs to answer it, usually milliseconds. No timeout bounds that wait: it is the window system's. Does nothing outside any window, for a window that closed, a popup and an embedded UI.
+///
+/// @param window The window's handle (borrowed).
+void elg_window_enter_fullscreen(const ElgWindowHandle* window);
+
+/// Wraps `WindowHandle::leave_fullscreen()`: asks the window system to leave fullscreen. Otherwise like
+/// elg_window_enter_fullscreen().
+///
+/// @param window The window's handle (borrowed).
+void elg_window_leave_fullscreen(const ElgWindowHandle* window);
+
+/// Wraps `WindowHandle::toggle_fullscreen()`: asks for the opposite of the request that hasn't been answered, if
+/// there is one, and otherwise of what elg_window_is_fullscreen() gives. Otherwise like
+/// elg_window_enter_fullscreen().
+///
+/// @param window The window's handle (borrowed).
+void elg_window_toggle_fullscreen(const ElgWindowHandle* window);
+
+/// Wraps `WindowHandle::is_fullscreen()`: whether the window is fullscreen, as the window system last reported it,
+/// whoever changed it. False until it reports fullscreen. A tracked read.
+///
+/// @param window The window's handle (borrowed).
+/// @return true if the window is fullscreen; false outside any window, for a window that closed, a popup, an embedded
+///   UI, and on failure.
+bool elg_window_is_fullscreen(const ElgWindowHandle* window);
 
 /// Wraps `WindowHandle::is_maximized()`. A tracked read.
 ///

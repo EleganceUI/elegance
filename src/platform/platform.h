@@ -106,6 +106,8 @@ struct Event {
     bool repeat = false;
     // Made by the app (Platform::post_key), not typed.
     bool synthetic = false;
+    // window_fullscreen_changed: whether the window is fullscreen from now on, as the window system reported it.
+    bool fullscreen = false;
 };
 
 // What part of a window a point is, for windows without system decorations.
@@ -168,6 +170,11 @@ public:
 
     virtual void minimize() = 0;
     virtual void toggle_maximized() = 0;
+    // Asks the window system to enter (true) or leave (false) fullscreen. It doesn't wait for the answer, which arrives as
+    // window_fullscreen_changed; a window system that refuses or can't says nothing (ELGSPEC-0051.R3). The call returns
+    // once the window system has taken the request: SDL waits, usually milliseconds and with no timeout, for one that
+    // is still busy with an earlier request: a known gap of ELGSPEC-0002.R12 and ELGSPEC-0051.R3 that the maintainers accepted.
+    virtual void set_fullscreen(bool fullscreen) = 0;
     [[nodiscard]] virtual bool maximized() const = 0;
     // Neither hidden nor minimized.
     [[nodiscard]] virtual bool visible() const = 0;

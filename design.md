@@ -260,7 +260,9 @@ drag & drop, IME composition, cursors, native file dialogs, multi-window, and th
 - `WindowHandle` comes from `Environment<WindowKey>()`:
   - Actions: `close()` (posts a close request, same as the system button), `minimize()`,
     `toggle_maximized()`.
-  - Tracked reads: `is_maximized()` and `is_active()`, fed by SDL window events.
+  - Fullscreen: `enter_fullscreen()`, `leave_fullscreen()` and `toggle_fullscreen()` ask the window system and
+    return; the tracked read `is_fullscreen()` gives what it last reported (ELGSPEC-0051).
+  - Tracked reads: `is_maximized()`, `is_active()` and `is_fullscreen()`, fed by SDL window events.
   - The state outlives the window, so handles kept by an app go inert.
 - `WindowControls({.style, .minimize, .maximize})`:
   - Windows-style caption buttons, 46×32, with a red hover on close. They use Segoe MDL2 Assets

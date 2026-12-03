@@ -49,6 +49,7 @@ public:
     [[nodiscard]] void* native_handle() const override;
     void minimize() override;
     void toggle_maximized() override;
+    void set_fullscreen(bool fullscreen) override;
     [[nodiscard]] bool maximized() const override;
     [[nodiscard]] bool visible() const override;
     void request_close() const override;
@@ -221,7 +222,11 @@ Event translate(const SDL_Event& event, std::uint32_t wake_event) {
     case SDL_EVENT_WINDOW_FOCUS_LOST: return {EventType::window_focus_lost, event.window.windowID};
     case SDL_EVENT_WINDOW_MOVED: return {EventType::window_moved, event.window.windowID};
     case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
-    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: return {EventType::window_fullscreen_changed, event.window.windowID};
+    case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN: {
+        Event changed{EventType::window_fullscreen_changed, event.window.windowID};
+        changed.fullscreen = event.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+        return changed;
+    }
     case SDL_EVENT_SYSTEM_THEME_CHANGED:
         return {EventType::system_theme_changed};
     case SDL_EVENT_DROP_BEGIN:
@@ -481,6 +486,13 @@ void SdlWindow::toggle_maximized() {
     } else {
         SDL_MaximizeWindow(window_);
     }
+}
+
+void SdlWindow::set_fullscreen(bool fullscreen) {
+    // Borderless on the display the window is on: no fullscreen mode is set, so no display changes its mode. SDL says
+    // whether it could ask; a window system that refuses or can't doesn't fail the request (ELGSPEC-0051.R3), and the
+    // read of the window's handle tells what became of it.
+    static_cast<void>(SDL_SetWindowFullscreen(window_, fullscreen));
 }
 
 bool SdlWindow::maximized() const {

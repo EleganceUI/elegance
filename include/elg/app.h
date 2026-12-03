@@ -71,8 +71,10 @@ struct WindowDesc {
     WindowMaterial material = WindowMaterial::none;
     /// The whole window's opacity, 0...1.
     float opacity = 1;
-    /// Covers the whole display it opens on, without a frame (borderless, at the desktop's
-    /// resolution). width/height are its size when it leaves fullscreen.
+    /// Asks the window system, once, when the window is made, to cover the whole display it opens on, without a frame
+    /// (borderless, at the desktop's resolution). Nothing else: whether it is fullscreen is WindowHandle::is_fullscreen(),
+    /// which is false until the window system reports it, and the size and position it has when it leaves fullscreen
+    /// are the window system's.
     bool fullscreen = false;
 };
 
