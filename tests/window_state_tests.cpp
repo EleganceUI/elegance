@@ -138,7 +138,8 @@ TEST_CASE("a window's fullscreen read follows what the window system reports, an
             if (turn - stage_start == 25) {
                 kept.leave_fullscreen();
             }
-            return turn - stage_start > 25 && !kept.is_fullscreen();
+            // Ends once the window has left, or when the window system has had as long as every stage gets.
+            return turn - stage_start > 25 && (!kept.is_fullscreen() || timed_out);
         }
     };
     app.window({.title = "fullscreen", .width = 200, .height = 120}, [&] {
@@ -153,11 +154,56 @@ TEST_CASE("a window's fullscreen read follows what the window system reports, an
     INFO("entered: " << entered << ", left: " << left << ", asked again after a refusal: " << asked_again
                      << ", the slowest request returned after " << slowest_request_ms << " ms");
     CHECK_FALSE(stepper.timed_out);
-    CHECK((entered && left) != asked_again); // either the window system answered both ways, or it never answered
+    // Either the window system answered (the window entered), or it never did and the request was made again: never both.
+    CHECK(entered != asked_again);
+    if (entered) {
+        CHECK(left); // what it let a window enter, it let leave
+    }
     // The window is gone: not fullscreen, and a request does nothing.
     CHECK_FALSE(kept.is_fullscreen());
     CHECK_NOTHROW(kept.enter_fullscreen());
     CHECK_FALSE(kept.is_fullscreen());
+}
+
+TEST_CASE("a window made with WindowDesc::fullscreen is not fullscreen until the window system says so",
+          "[.gpu][fullscreen]") {
+    WindowHandle kept;
+    bool became_fullscreen = false;
+    bool left = false;
+    Stepper stepper;
+    App app;
+    int stage = 0;
+    int stage_start = 0;
+    const std::function<bool(int)> step = [&](int turn) {
+        const bool timed_out = turn - stage_start > 150;
+        if (stage == 0) {
+            if (kept.is_fullscreen()) {
+                became_fullscreen = true; // the window system reported what the window was made to ask for
+                kept.leave_fullscreen();
+                stage = 1;
+                stage_start = turn;
+            } else if (timed_out) {
+                return true; // it never answered (no window manager): the read stayed false
+            }
+            return false;
+        }
+        left = !kept.is_fullscreen();
+        return left || timed_out;
+    };
+    app.window({.title = "made fullscreen", .width = 200, .height = 120, .fullscreen = true}, [&] {
+        const auto window = Environment<WindowKey>();
+        return Text("x").on_appear([&, window] {
+            kept = window();
+            stepper.start(app, step);
+        });
+    });
+    app.run();
+    INFO("became fullscreen: " << became_fullscreen << ", left: " << left);
+    CHECK_FALSE(stepper.timed_out);
+    if (became_fullscreen) {
+        CHECK(left);
+    }
+    CHECK_FALSE(kept.is_fullscreen()); // the window is gone
 }
 
 TEST_CASE("the window of a popover is not fullscreen, and its requests do nothing", "[.gpu][fullscreen]") {
