@@ -141,6 +141,14 @@ impl Renderer {
                     );
                 }
                 Some(id) => {
+                    let limit = context.device.limits().max_texture_dimension_2d;
+                    if pass.size.0 > limit || pass.size.1 > limit {
+                        elg_core::log_error(&format!(
+                            "a layer of {}x{} pixels is too large to draw",
+                            pass.size.0, pass.size.1
+                        ));
+                        continue;
+                    }
                     let image = Target::offscreen(context, pass.size.0, pass.size.1);
                     self.quads.get(context).draw(
                         context,

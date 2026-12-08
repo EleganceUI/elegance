@@ -129,3 +129,97 @@ fn a_layer_outside_the_window_or_fully_transparent_draws_nothing() {
     );
     assert_eq!(frame.at(4, 4)[0], 0);
 }
+
+fn effect_layer(
+    bounds: Rect,
+    matrix: Option<elg_paint::ColorMatrix>,
+    transform: Option<elg_paint::LayerTransform>,
+    children: Vec<Command>,
+) -> Command {
+    Command::Layer(Box::new(elg_display::Layer {
+        bounds,
+        opacity: 1.0,
+        shadow: None,
+        inner_shadow: None,
+        blur: 0.0,
+        blur_opaque: false,
+        color_matrix: matrix,
+        blend: elg_paint::BlendMode::Normal,
+        transform,
+        mask: None,
+        children,
+    }))
+}
+
+#[test]
+fn a_colour_filter_changes_the_layer_as_a_whole() {
+    let Some(context) = context() else { return };
+    let red = rect(
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        CornerRadii::default(),
+        Color::rgb(1.0, 0.0, 0.0),
+    );
+    let inverted = effect_layer(
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        Some(elg_paint::ColorMatrix::invert(1.0)),
+        None,
+        vec![red.clone()],
+    );
+    let frame = draw(&context, &scene(8, 8, Color::BLACK, vec![inverted]));
+    assert_eq!(frame.at(4, 4), [0, 255, 255, 255], "red inverts to cyan");
+    let gray = effect_layer(
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        Some(elg_paint::ColorMatrix::grayscale(1.0)),
+        None,
+        vec![red],
+    );
+    let frame = draw(&context, &scene(8, 8, Color::BLACK, vec![gray]));
+    let p = frame.at(4, 4);
+    assert!(
+        p[0].abs_diff(p[1]) <= 2 && p[1].abs_diff(p[2]) <= 2 && p[0] > 40,
+        "{p:?}"
+    );
+}
+
+#[test]
+fn a_layer_turns_and_scales_about_its_pivot() {
+    let Some(context) = context() else { return };
+    // A wide bar, turned a quarter turn about its centre, stands upright.
+    let bar = rect(
+        Rect::new(0.0, 12.0, 24.0, 4.0),
+        CornerRadii::default(),
+        Color::WHITE,
+    );
+    let turn = elg_paint::LayerTransform::rotate_scale(
+        90.0,
+        1.0,
+        1.0,
+        elg_geometry::Point::new(12.0, 14.0),
+    );
+    let turned = effect_layer(
+        Rect::new(0.0, 0.0, 24.0, 28.0),
+        None,
+        Some(turn),
+        vec![bar.clone()],
+    );
+    let frame = draw(&context, &scene(24, 28, Color::BLACK, vec![turned]));
+    assert_eq!(frame.at(12, 3)[0], 255, "the bar's end is now at the top");
+    assert_eq!(frame.at(12, 25)[0], 255, "and the other at the bottom");
+    assert_eq!(frame.at(3, 14)[0], 0, "where it was, nothing is left");
+    // Doubled about the corner, the bar reaches twice as far.
+    let double =
+        elg_paint::LayerTransform::rotate_scale(0.0, 2.0, 2.0, elg_geometry::Point::new(0.0, 0.0));
+    let doubled = effect_layer(
+        Rect::new(0.0, 0.0, 12.0, 8.0),
+        None,
+        Some(double),
+        vec![rect(
+            Rect::new(0.0, 0.0, 12.0, 4.0),
+            CornerRadii::default(),
+            Color::WHITE,
+        )],
+    );
+    let frame = draw(&context, &scene(24, 16, Color::BLACK, vec![doubled]));
+    assert_eq!(frame.at(20, 4)[0], 255);
+    assert_eq!(frame.at(20, 10)[0], 0);
+}

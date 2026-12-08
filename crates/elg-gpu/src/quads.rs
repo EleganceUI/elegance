@@ -8,8 +8,8 @@ use elg_display::{
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
-    AngularGradient, BlendMode, Color, EllipticalGradient, LinearGradient, RadialGradient,
-    ShapeStyle, Stops,
+    AngularGradient, BlendMode, Color, ColorMatrix, EllipticalGradient, LinearGradient,
+    RadialGradient, ShapeStyle, Stops,
 };
 use std::sync::Arc;
 
@@ -291,14 +291,27 @@ impl Builder {
         self.push(quad, Some(Source::Mask(mask)));
     }
 
+    /// Adds a colour filter to the stop table as six vectors (the rows, the offsets, padding) and
+    /// returns where it starts.
+    fn push_matrix(&mut self, matrix: &ColorMatrix) -> u32 {
+        let m = &matrix.0;
+        let start = self.current.stops.len() as u32;
+        for row in 0..4 {
+            self.current
+                .stops
+                .push([m[row * 5], m[row * 5 + 1], m[row * 5 + 2], m[row * 5 + 3]]);
+        }
+        self.current.stops.push([m[4], m[9], m[14], m[19]]);
+        self.current.stops.push([0.0; 4]);
+        start
+    }
+
     fn layer(&mut self, l: &Layer, clip: &ClipState) {
-        // Effects other than opacity come in later stages.
+        // Shadows, blur, blend modes and masks come in later stages.
         let plain = l.shadow.is_none()
             && l.inner_shadow.is_none()
             && l.blur <= 0.0
-            && l.color_matrix.is_none()
             && l.blend == BlendMode::Normal
-            && l.transform.is_none()
             && l.mask.is_none();
         if l.opacity.is_nan() || l.opacity <= 0.0 {
             return;
@@ -309,7 +322,13 @@ impl Builder {
         }
         // The layer's image covers its bounds where they are visible, however large they are.
         let visible = clip.scissor.intersection(clip.shape);
-        let bounds = self.pixels(l.bounds, clip).intersection(visible);
+        let whole = self.pixels(l.bounds, clip);
+        // A turned or scaled layer is sampled from anywhere in its image, so it is made whole.
+        let bounds = if l.transform.is_some() {
+            whole
+        } else {
+            whole.intersection(visible)
+        };
         if bounds.is_empty() {
             return;
         }
@@ -343,7 +362,20 @@ impl Builder {
         let mut quad = self.instance(Kind::Layer, extent, clip);
         quad.shape = [0.0, 0.0, extent.width, extent.height];
         quad.color = [0.0, 0.0, 0.0, l.opacity.min(1.0)];
-        quad.params[3] = 1.0;
+        if let Some(matrix) = &l.color_matrix {
+            quad.params[0] = self.push_matrix(matrix) as f32 + 1.0;
+        }
+        match &l.transform {
+            // Turned or scaled: sampled with filtering, about a pivot in this pass's pixels.
+            Some(t) => {
+                quad.gradient = [t.a, t.b, t.c, t.d];
+                let pivot = self.pixels(Rect::new(t.pivot.x, t.pivot.y, 0.0, 0.0), clip);
+                quad.extra[2] = pivot.x;
+                quad.extra[3] = pivot.y;
+            }
+            // Copied texel for texel.
+            None => quad.params[3] = 1.0,
+        }
         self.push(quad, Some(Source::Layer(id)));
     }
 
