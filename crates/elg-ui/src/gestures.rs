@@ -503,6 +503,7 @@ impl GestureRecognizer for DragRecognizer {
 
     fn reset(&mut self) {
         self.tracking = false;
+        self.active = false;
     }
 
     /// Hold, then drag: held long enough, it begins where the pointer is.
@@ -657,6 +658,7 @@ impl GestureRecognizer for LongPressRecognizer {
     }
 
     fn reset(&mut self) {
+        self.active = false;
         self.set_pressing(false);
     }
 

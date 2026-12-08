@@ -108,7 +108,11 @@ impl ElementKind for EventElement {
             Self::content(layout, id).is_some_and(|content| layout.hit_test(content, point, path));
 
         // A handler that covers its frame is hit in all of it, where the content is not.
-        hit || (self.binding.handler.borrow().covers_frame()
+        hit || (self
+            .binding
+            .handler
+            .try_borrow()
+            .is_ok_and(|handler| handler.covers_frame())
             && contains(layout.frame_of(id), point))
     }
 }

@@ -914,3 +914,38 @@ fn a_view_that_a_handler_disables_lets_go_of_the_pointer_before_the_next_event()
     assert_eq!(*log.borrow(), ["Hover", "Down", "Cancel"]);
     assert!(beside.borrow().contains(&"Hover".to_owned()), "{beside:?}");
 }
+
+#[test]
+fn the_modifiers_held_as_the_pointer_moves_are_told_with_the_move() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let mut window = Window::new(square().on_pointer({
+        let seen = seen.clone();
+
+        move |event| {
+            seen.borrow_mut().push((event.kind, event.modifiers.shift));
+
+            event.kind == PointerKind::Down
+        }
+    }));
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+
+    window
+        .events
+        .pointer_moved_with(Point::new(50.0, 50.0), shift);
+    window.down(50.0, 50.0);
+    window
+        .events
+        .pointer_moved_with(Point::new(51.0, 50.0), shift);
+
+    assert_eq!(
+        *seen.borrow(),
+        [
+            (PointerKind::Hover, true),
+            (PointerKind::Down, false),
+            (PointerKind::Move, true)
+        ]
+    );
+}

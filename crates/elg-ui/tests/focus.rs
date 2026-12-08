@@ -7,7 +7,7 @@ mod common;
 use common::{Stops, Window, small_square as square};
 use elg_reactive::State;
 use elg_ui::{EventExt, FocusRole, HStack, VStack};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 #[test]
@@ -367,4 +367,58 @@ fn a_watch_of_a_scope_that_is_removed_is_dropped_without_being_told() {
     window.focus.release_gone();
 
     assert_eq!(told.get(), 1);
+}
+
+#[test]
+fn a_handler_that_moves_focus_as_it_loses_it_is_not_told_it_gained_what_it_no_longer_has() {
+    let stops = Stops::new();
+    let focus_of_window: Rc<RefCell<Option<elg_ui::FocusManager>>> = Rc::default();
+    let elsewhere: Rc<Cell<Option<elg_ui::ElementId>>> = Rc::default();
+
+    struct Moves {
+        focus: Rc<RefCell<Option<elg_ui::FocusManager>>>,
+        to: Rc<Cell<Option<elg_ui::ElementId>>>,
+    }
+
+    impl elg_ui::EventHandler for Moves {
+        fn focusable(&self) -> bool {
+            true
+        }
+
+        fn focus(&mut self, focused: bool) -> elg_ui::EventResult {
+            if !focused && let Some(focus) = self.focus.borrow().as_ref() {
+                focus.focus(self.to.get(), false, false);
+            }
+
+            elg_ui::EventResult::NONE
+        }
+    }
+
+    let window = Window::fill(
+        HStack::new()
+            .child(square().with_handler({
+                let (focus, to) = (focus_of_window.clone(), elsewhere.clone());
+
+                move || Moves {
+                    focus: focus.clone(),
+                    to: to.clone(),
+                }
+            }))
+            .child(stops.stop("b"))
+            .child(stops.stop("c")),
+    );
+    let order = window.focus.order(window.root);
+
+    *focus_of_window.borrow_mut() = Some(window.focus.clone());
+    elsewhere.set(Some(order[2]));
+
+    window.focus.focus(Some(order[0]), false, false);
+    window.focus.focus(Some(order[1]), false, false);
+
+    assert_eq!(window.focus.focused(), Some(order[2]));
+    assert_eq!(
+        stops.log(),
+        ["-b", "+c"],
+        "b was not told it gained focus it lost at once"
+    );
 }

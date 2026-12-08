@@ -170,7 +170,12 @@ impl EventDispatcher {
 
     /// The pointer moved over the window.
     pub fn pointer_moved(&mut self, location: Point) -> bool {
-        self.entry(self.in_press(), |this| this.moved(location))
+        self.pointer_moved_with(location, Modifiers::default())
+    }
+
+    /// The pointer moved while the keys of `modifiers` were held.
+    pub fn pointer_moved_with(&mut self, location: Point, modifiers: Modifiers) -> bool {
+        self.entry(self.in_press(), |this| this.moved(location, modifiers))
     }
 
     /// A button of the pointer went down or up. Clicks are counted by the platform.
@@ -244,9 +249,10 @@ impl EventDispatcher {
     /// Gives the dispatcher what the platform says the user did.
     pub fn input(&mut self, event: &InputEvent) -> bool {
         match event {
-            InputEvent::PointerMoved { position, .. } => {
-                self.pointer_moved(Point::new(position.0, position.1))
-            }
+            InputEvent::PointerMoved {
+                position,
+                modifiers,
+            } => self.pointer_moved_with(Point::new(position.0, position.1), *modifiers),
             InputEvent::PointerButton {
                 pressed,
                 position,
@@ -338,12 +344,6 @@ impl EventDispatcher {
         self.entry(self.in_press(), Self::tick_now)
     }
 
-    /// Looks again at what is under the pointer where it was last, as when content moved under
-    /// it.
-    pub fn refresh_hover(&mut self) -> bool {
-        self.entry(false, Self::hover_again)
-    }
-
     /// After elements were added or removed: lets go of what has gone, and looks again at what
     /// is under the pointer.
     pub fn revalidate(&mut self) -> bool {
@@ -428,7 +428,9 @@ impl EventDispatcher {
         }
 
         for companion in std::mem::take(&mut self.companions) {
-            run_app_code(AppCode::EventHandler, || reset(&companion.target));
+            run_app_code(AppCode::EventHandler, || {
+                self.end_companion(&companion);
+            });
         }
     }
 
@@ -714,7 +716,7 @@ impl EventDispatcher {
         redraw
     }
 
-    fn moved(&mut self, location: Point) -> bool {
+    fn moved(&mut self, location: Point, modifiers: Modifiers) -> bool {
         // Moving the mouse ends a wheel gesture, but not right after the wheel, when a hand on the
         // wheel moves it a little.
         let from = self.last_wheel_location;
@@ -741,7 +743,9 @@ impl EventDispatcher {
 
         redraw |= self.expire_watchers();
 
-        let moved = PointerEvent::new(PointerKind::Move, location);
+        let mut moved = PointerEvent::new(PointerKind::Move, location);
+
+        moved.modifiers = modifiers;
 
         match self.captured.clone() {
             Some(captor) => {
@@ -751,7 +755,9 @@ impl EventDispatcher {
                 self.consumed |= result.consumed;
             }
             None => {
-                let hover = PointerEvent::new(PointerKind::Hover, location);
+                let mut hover = PointerEvent::new(PointerKind::Hover, location);
+
+                hover.modifiers = modifiers;
 
                 redraw |= self.bubble(&path, &hover);
             }
@@ -787,6 +793,11 @@ impl EventDispatcher {
             return redraw;
         }
 
+        // A handler of hover that panicked has ended the press this one began.
+        if self.press_dead {
+            return redraw;
+        }
+
         redraw |= self.focus_press(&path);
         redraw |= self.bubble(&path, &event);
 
@@ -806,7 +817,7 @@ impl EventDispatcher {
         }
 
         for companion in std::mem::take(&mut self.companions) {
-            reset(&companion.target);
+            self.end_companion(&companion);
         }
 
         let captor = self.captured.as_ref().map(EventTarget::id);

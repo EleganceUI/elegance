@@ -918,3 +918,104 @@ fn a_two_finger_tap_with_no_view_that_hears_it_is_not_taken() {
 
     assert!(!window.events.consumed());
 }
+
+#[test]
+fn a_gesture_that_went_along_with_a_press_a_handler_panicked_in_is_cancelled_and_works_again() {
+    begin_app_errors();
+
+    let clock = Clock::start();
+    let fired = Rc::new(Cell::new(0));
+    let held = Rc::new(RefCell::new(Vec::new()));
+    let panics = Rc::new(Cell::new(true));
+    let mut window = Window::new(
+        square()
+            .recognize_with(
+                LongPressGesture::with_options(
+                    {
+                        let fired = fired.clone();
+
+                        move || fired.set(fired.get() + 1)
+                    },
+                    LongPressOptions {
+                        duration: 0.1,
+                        pressing: Some(Rc::new({
+                            let held = held.clone();
+
+                            move |now| held.borrow_mut().push(now)
+                        })),
+                        ..LongPressOptions::default()
+                    },
+                ),
+                GestureOptions {
+                    priority: GesturePriority::Normal,
+                    simultaneous: true,
+                },
+            )
+            .on_pointer({
+                let panics = panics.clone();
+
+                move |event| {
+                    if event.kind == PointerKind::Move && panics.replace(false) {
+                        panic!("a move went wrong");
+                    }
+
+                    event.kind == PointerKind::Down
+                }
+            }),
+    );
+
+    window.move_to(50.0, 50.0);
+    window.down(50.0, 50.0);
+    clock.advance(0.2);
+    window.events.tick();
+
+    assert_eq!(fired.get(), 1);
+
+    window.move_to(51.0, 50.0);
+
+    // It had fired, so it hears the press end, and is not stuck as one that has fired.
+    assert_eq!(held.borrow().last(), Some(&false));
+
+    window.up(51.0, 50.0);
+    window.down(50.0, 50.0);
+    clock.advance(0.2);
+    window.events.tick();
+
+    assert_eq!(fired.get(), 2);
+
+    end_app_errors();
+}
+
+#[test]
+fn a_drag_that_went_along_with_a_press_a_handler_panicked_in_hears_it_cancelled() {
+    begin_app_errors();
+
+    let log: Log = Rc::default();
+    let last = Rc::default();
+    let mut window = Window::new(
+        square()
+            .recognize_with(
+                recording_drag(options(4.0), &log, &last),
+                GestureOptions {
+                    priority: GesturePriority::Normal,
+                    simultaneous: true,
+                },
+            )
+            .on_pointer(|event| match event.kind {
+                PointerKind::Move if event.window_location.x > 60.0 => panic!("went wrong"),
+                kind => kind == PointerKind::Down,
+            }),
+    );
+
+    window.move_to(50.0, 50.0);
+    window.down(50.0, 50.0);
+    window.move_to(55.0, 50.0);
+
+    assert_eq!(*log.borrow(), ["began", "changed"]);
+
+    window.move_to(70.0, 50.0);
+
+    assert_eq!(log.borrow().last().map(String::as_str), Some("cancelled"));
+
+    end_app_errors();
+}

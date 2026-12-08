@@ -140,7 +140,10 @@ impl FocusManager {
         if let Some(target) = &gained {
             tree.invalidate_paint(target.id());
 
-            self.tell(&tree, target, true);
+            // A handler told that it lost focus can have moved it again.
+            if self.state.borrow().focused == Some(target.id()) {
+                self.tell(&tree, target, true);
+            }
         }
 
         self.notify_watches();

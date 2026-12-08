@@ -146,7 +146,7 @@ fn each_thing_the_platform_reports_goes_to_the_dispatcher_as_the_event_it_is() {
     assert_eq!(
         *log.borrow(),
         [
-            "pointer Hover Left 1 false",
+            "pointer Hover Left 1 true",
             "pointer Down Right 2 true",
             "pointer Up Right 2 true",
             "scroll 1 2 true Changed true 7",

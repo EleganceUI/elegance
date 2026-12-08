@@ -5,7 +5,7 @@ mod common;
 
 use common::{Window, square};
 use elg_core::{AppCode, ErrorAction, begin_app_errors, end_app_errors, handle_app_errors};
-use elg_ui::{EventExt, PointerKind};
+use elg_ui::{EventExt, PointerKind, ViewExt};
 use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
@@ -140,6 +140,44 @@ fn a_handler_that_panics_is_no_reason_for_the_event_after_it_to_be_lost() {
 
     assert_eq!(*seen.borrow(), 2);
     assert!(!window.events.consumed());
+
+    end_app_errors();
+}
+
+#[test]
+fn a_press_that_begins_while_an_earlier_one_has_no_release_stops_when_hover_panics() {
+    begin_app_errors();
+
+    let log: Log = Rc::default();
+    let mut window = Window::fill(
+        elg_ui::HStack::new()
+            .spacing(0.0)
+            .child(
+                square()
+                    .on_pointer(|event| event.kind == PointerKind::Down)
+                    .frame(20.0, 20.0),
+            )
+            .child(
+                square()
+                    .on_hover_change(|_| panic!("a hover went wrong"))
+                    .on_pointer({
+                        let log = log.clone();
+
+                        move |event| {
+                            log.borrow_mut().push(format!("{:?}", event.kind));
+
+                            false
+                        }
+                    })
+                    .frame(20.0, 20.0),
+            ),
+    );
+
+    window.down(10.0, 10.0);
+    // The release never came. The next press enters a view whose hover handler panics.
+    window.down(30.0, 10.0);
+
+    assert!(log.borrow().is_empty(), "{log:?}");
 
     end_app_errors();
 }
