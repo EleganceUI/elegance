@@ -1,0 +1,646 @@
+//! Laying text out: paragraphs, wrapping, the line limit and its ellipsis, alignment, and where the
+//! caret can go.
+//!
+//! Every distance is in points. Lines are numbered from the top; x is measured from the start of a
+//! line before alignment moves it.
+
+use crate::wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
+use crate::{FontId, FontLibrary, ShapedGlyph};
+use elg_geometry::{Point, Rect, Size};
+
+/// Where the lines of a text sit within its frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TextAlignment {
+    /// Against the leading edge.
+    #[default]
+    Leading,
+    /// Centered.
+    Center,
+    /// Against the trailing edge.
+    Trailing,
+}
+
+impl TextAlignment {
+    fn fraction(self) -> f32 {
+        match self {
+            Self::Leading => 0.0,
+            Self::Center => 0.5,
+            Self::Trailing => 1.0,
+        }
+    }
+}
+
+/// What to lay out text with.
+#[derive(Debug, Clone, Copy)]
+pub struct LayoutOptions {
+    /// The font.
+    pub font: FontId,
+    /// The size in points.
+    pub size: f32,
+    /// The width lines wrap at; `None` means no wrapping.
+    pub max_width: Option<f32>,
+    /// The height that bounds the number of lines; lines past it are cut with an ellipsis.
+    pub max_height: Option<f32>,
+    /// The most lines to show; `None` or 0 means no limit.
+    pub line_limit: Option<usize>,
+}
+
+impl LayoutOptions {
+    /// Options for `font` at `size` with no width, height or line limit.
+    pub fn new(font: FontId, size: f32) -> Self {
+        Self {
+            font,
+            size,
+            max_width: None,
+            max_height: None,
+            line_limit: None,
+        }
+    }
+}
+
+/// A glyph placed on a line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LaidGlyph {
+    /// The glyph index in the font.
+    pub glyph: u32,
+    /// Byte offset in the text of the cluster it belongs to.
+    pub cluster: usize,
+    /// The pen position on the line.
+    pub x: f32,
+    /// Offset of the glyph from the pen, to the right.
+    pub x_offset: f32,
+    /// Offset of the glyph from the pen, upward.
+    pub y_offset: f32,
+    /// How far the pen moves after it.
+    pub advance: f32,
+    /// Whether it is a space or tab.
+    pub is_space: bool,
+}
+
+/// One line of laid-out text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Line {
+    /// The glyphs, including spaces that hang at the end of a wrapped line.
+    pub glyphs: Vec<LaidGlyph>,
+    /// The width without hanging spaces, with the ellipsis if there is one.
+    pub width: f32,
+    /// The ellipsis drawn after the glyphs, when the line limit cut the text here.
+    pub ellipsis: Vec<LaidGlyph>,
+    /// The byte offset where the line's text ends: the next line's text, or the end of the
+    /// paragraph.
+    pub end_byte: usize,
+}
+
+/// A place the caret can stop.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CaretStop {
+    /// The byte offset in the text.
+    pub byte: usize,
+    /// The distance from the start of the line.
+    pub x: f32,
+    /// The line.
+    pub line: usize,
+}
+
+/// Text laid out in a font at a size.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextLayout {
+    lines: Vec<Line>,
+    stops: Vec<CaretStop>,
+    ascent: f32,
+    line_height: f32,
+    text_len: usize,
+}
+
+/// A paragraph, shaped and broken into lines, before the line limit is applied.
+struct Paragraph {
+    /// Byte offset of the paragraph in the text.
+    start: usize,
+    /// Byte offset one past its text, at the line break or the end.
+    end: usize,
+    glyphs: Vec<ShapedGlyph>,
+    breaks: Vec<BreakGlyph>,
+    lines: Vec<LineRange>,
+}
+
+impl Paragraph {
+    /// The byte where a line ending before glyph `end` stops.
+    fn byte_before(&self, end: usize) -> usize {
+        match self.glyphs.get(end) {
+            Some(glyph) => self.start + glyph.cluster,
+            None => self.end,
+        }
+    }
+
+    /// The glyphs `begin..end` placed along a line.
+    fn place(&self, begin: usize, end: usize) -> Vec<LaidGlyph> {
+        let mut x = 0.0;
+        let mut placed = Vec::new();
+
+        for index in begin..end {
+            let glyph = &self.glyphs[index];
+
+            placed.push(LaidGlyph {
+                glyph: glyph.glyph,
+                cluster: self.start + glyph.cluster,
+                x,
+                x_offset: glyph.x_offset,
+                y_offset: glyph.y_offset,
+                advance: glyph.advance,
+                is_space: self.breaks[index].is_space,
+            });
+
+            x += glyph.advance;
+        }
+
+        placed
+    }
+}
+
+/// What a line may do after each glyph, from the character that glyph stands for.
+fn break_glyphs(text: &str, glyphs: &[ShapedGlyph]) -> Vec<BreakGlyph> {
+    let mut breaks = Vec::new();
+
+    for glyph in glyphs {
+        let character = text
+            .get(glyph.cluster..)
+            .and_then(|rest| rest.chars().next());
+
+        let is_space = matches!(character, Some(' ' | '\t'));
+        let is_hyphen = character == Some('-');
+        let is_cjk = character.is_some_and(breaks_anywhere);
+
+        breaks.push(BreakGlyph {
+            advance: glyph.advance,
+            is_space,
+            break_after: is_space || is_hyphen || is_cjk,
+        });
+    }
+
+    breaks
+}
+
+impl FontLibrary {
+    /// Lays out `text`. Returns `None` for an unknown font.
+    ///
+    /// Paragraphs end at line breaks; each wraps at the maximum width. When there are more lines
+    /// than the line limit or the height allows, the extra lines are dropped and the last one is
+    /// shortened to make room for an ellipsis.
+    pub fn layout(&self, text: &str, options: &LayoutOptions) -> Option<TextLayout> {
+        let metrics = self.metrics(options.font)?;
+        let size = sane_size(options.size);
+        let line_height = metrics.line_height(size);
+
+        let max_width = match options.max_width {
+            Some(width) if !width.is_nan() => width.max(0.0),
+            _ => f32::INFINITY,
+        };
+
+        let paragraphs = self.paragraphs(text, options.font, size, max_width)?;
+        let max_lines = allowed_lines(options, line_height);
+
+        let mut lines = keep_lines(&paragraphs, max_lines);
+        let total: usize = paragraphs.iter().map(|p| p.lines.len()).sum();
+
+        if total > max_lines {
+            let (ellipsis, ellipsis_width) = self.ellipsis(options.font, size);
+
+            cut_last_line(
+                &mut lines,
+                &paragraphs,
+                max_lines,
+                &ellipsis,
+                ellipsis_width,
+                max_width,
+            );
+        }
+
+        let stops = caret_stops(&lines, text.len());
+
+        Some(TextLayout {
+            lines,
+            stops,
+            ascent: metrics.ascent * size,
+            line_height,
+            text_len: text.len(),
+        })
+    }
+
+    /// Splits `text` at line breaks, shapes each paragraph and breaks it into lines.
+    fn paragraphs(
+        &self,
+        text: &str,
+        font: FontId,
+        size: f32,
+        max_width: f32,
+    ) -> Option<Vec<Paragraph>> {
+        let mut paragraphs = Vec::new();
+        let mut start = 0;
+
+        for piece in text.split('\n') {
+            let end = start + piece.len();
+            let body = piece.strip_suffix('\r').unwrap_or(piece);
+
+            let shaped = self.shape(font, body, size)?;
+            let breaks = break_glyphs(body, &shaped.glyphs);
+            let lines = wrap(&breaks, max_width);
+
+            paragraphs.push(Paragraph {
+                start,
+                end,
+                glyphs: shaped.glyphs,
+                breaks,
+                lines,
+            });
+
+            start = end + 1;
+        }
+
+        Some(paragraphs)
+    }
+
+    /// The ellipsis in `font`: "…", or three periods when the font has no glyph for it.
+    fn ellipsis(&self, font: FontId, size: f32) -> (Vec<ShapedGlyph>, f32) {
+        let drawable = |text: &str| {
+            let run = self.shape(font, text, size)?;
+
+            let all_present = !run.glyphs.is_empty() && run.glyphs.iter().all(|g| g.glyph != 0);
+
+            all_present.then_some(run.glyphs)
+        };
+
+        let glyphs = drawable("\u{2026}")
+            .or_else(|| drawable("..."))
+            .unwrap_or_default();
+
+        let width = glyphs.iter().map(|g| g.advance).sum();
+
+        (glyphs, width)
+    }
+}
+
+/// A size that is a finite, non-negative number of points.
+fn sane_size(size: f32) -> f32 {
+    if size.is_finite() { size.max(0.0) } else { 0.0 }
+}
+
+/// How many lines may show: the line limit, and as many as the height has room for (at least one).
+fn allowed_lines(options: &LayoutOptions, line_height: f32) -> usize {
+    let mut allowed = options
+        .line_limit
+        .filter(|&limit| limit > 0)
+        .unwrap_or(usize::MAX);
+
+    let height = options.max_height.filter(|h| h.is_finite());
+
+    if let Some(height) = height
+        && line_height > 0.0
+    {
+        let fitting = ((height + 0.01) / line_height).floor().max(1.0);
+
+        allowed = allowed.min(fitting as usize);
+    }
+
+    allowed
+}
+
+/// The first `max_lines` lines of the paragraphs, as they wrapped.
+fn keep_lines(paragraphs: &[Paragraph], max_lines: usize) -> Vec<Line> {
+    let mut lines = Vec::new();
+
+    for paragraph in paragraphs {
+        for range in &paragraph.lines {
+            if lines.len() == max_lines {
+                return lines;
+            }
+
+            lines.push(Line {
+                glyphs: paragraph.place(range.begin, range.end),
+                width: range.width,
+                ellipsis: Vec::new(),
+                end_byte: paragraph.byte_before(range.end),
+            });
+        }
+    }
+
+    lines
+}
+
+/// Shortens the last kept line so an ellipsis fits after it, and draws the ellipsis there.
+fn cut_last_line(
+    lines: &mut [Line],
+    paragraphs: &[Paragraph],
+    max_lines: usize,
+    ellipsis: &[ShapedGlyph],
+    ellipsis_width: f32,
+    max_width: f32,
+) {
+    let Some((paragraph, range)) = nth_line(paragraphs, max_lines - 1) else {
+        return;
+    };
+
+    let drop_trailing_spaces = |end: &mut usize| {
+        while *end > range.begin && paragraph.breaks[*end - 1].is_space {
+            *end -= 1;
+        }
+    };
+
+    let mut end = range.end;
+    drop_trailing_spaces(&mut end);
+
+    // Take glyphs off until the text and the ellipsis fit the width.
+    loop {
+        let visible = trimmed_width(&paragraph.breaks, range.begin, end);
+        let fits = visible + ellipsis_width <= max_width + FIT_TOLERANCE;
+
+        if fits || end == range.begin {
+            break;
+        }
+
+        end -= 1;
+        drop_trailing_spaces(&mut end);
+    }
+
+    let visible = trimmed_width(&paragraph.breaks, range.begin, end);
+    let end_byte = paragraph.byte_before(end);
+
+    let Some(line) = lines.last_mut() else {
+        return;
+    };
+
+    line.glyphs = paragraph.place(range.begin, end);
+    line.width = visible + ellipsis_width;
+    line.end_byte = end_byte;
+    line.ellipsis = place_ellipsis(ellipsis, visible, end_byte);
+}
+
+/// The paragraph and line range of the `index`th line of all the paragraphs.
+fn nth_line(paragraphs: &[Paragraph], index: usize) -> Option<(&Paragraph, LineRange)> {
+    let mut remaining = index;
+
+    for paragraph in paragraphs {
+        if remaining < paragraph.lines.len() {
+            return Some((paragraph, paragraph.lines[remaining]));
+        }
+
+        remaining -= paragraph.lines.len();
+    }
+
+    None
+}
+
+/// The ellipsis glyphs laid after `start_x`, standing for the text from `end_byte` on.
+fn place_ellipsis(ellipsis: &[ShapedGlyph], start_x: f32, end_byte: usize) -> Vec<LaidGlyph> {
+    let mut x = start_x;
+    let mut placed = Vec::new();
+
+    for glyph in ellipsis {
+        placed.push(LaidGlyph {
+            glyph: glyph.glyph,
+            cluster: end_byte,
+            x,
+            x_offset: glyph.x_offset,
+            y_offset: glyph.y_offset,
+            advance: glyph.advance,
+            is_space: false,
+        });
+
+        x += glyph.advance;
+    }
+
+    placed
+}
+
+/// One stop per cluster start, and one at the end of every line.
+fn caret_stops(lines: &[Line], text_len: usize) -> Vec<CaretStop> {
+    let mut stops = Vec::new();
+
+    for (index, line) in lines.iter().enumerate() {
+        let mut x = 0.0;
+        let mut previous_cluster = None;
+
+        for glyph in &line.glyphs {
+            if previous_cluster != Some(glyph.cluster) {
+                stops.push(CaretStop {
+                    byte: glyph.cluster,
+                    x,
+                    line: index,
+                });
+            }
+
+            previous_cluster = Some(glyph.cluster);
+            x += glyph.advance;
+        }
+
+        let end = CaretStop {
+            byte: line.end_byte.min(text_len),
+            x,
+            line: index,
+        };
+
+        let repeats_last = stops
+            .last()
+            .is_some_and(|last| last.line == index && last.byte == end.byte);
+
+        if !repeats_last {
+            stops.push(end);
+        }
+    }
+
+    if stops.is_empty() {
+        stops.push(CaretStop {
+            byte: 0,
+            x: 0.0,
+            line: 0,
+        });
+    }
+
+    stops
+}
+
+impl TextLayout {
+    /// The lines, top to bottom. There is always at least one.
+    pub fn lines(&self) -> &[Line] {
+        &self.lines
+    }
+
+    /// The distance from the top of a line to its baseline.
+    pub fn ascent(&self) -> f32 {
+        self.ascent
+    }
+
+    /// The distance between two baselines.
+    pub fn line_height(&self) -> f32 {
+        self.line_height
+    }
+
+    /// The caret stops, in text order.
+    pub fn caret_stops(&self) -> &[CaretStop] {
+        &self.stops
+    }
+
+    /// The width of the widest line.
+    pub fn width(&self) -> f32 {
+        self.lines.iter().map(|line| line.width).fold(0.0, f32::max)
+    }
+
+    /// The height of all lines.
+    pub fn height(&self) -> f32 {
+        self.lines.len() as f32 * self.line_height
+    }
+
+    /// The size the text takes.
+    pub fn size(&self) -> Size {
+        Size::new(self.width(), self.height())
+    }
+
+    /// The length of the text this layout is of.
+    pub fn text_len(&self) -> usize {
+        self.text_len
+    }
+
+    /// How far line `index` is moved right by `alignment` in a frame `frame_width` wide.
+    pub fn line_offset(&self, index: usize, frame_width: f32, alignment: TextAlignment) -> f32 {
+        let width = self.lines.get(index).map_or(0.0, |line| line.width);
+
+        (frame_width - width) * alignment.fraction()
+    }
+
+    /// The baseline of line `index` for a frame whose top is at `frame_y`, snapped to whole device
+    /// pixels at `scale` pixels per point.
+    pub fn baseline(&self, index: usize, frame_y: f32, scale: f32) -> f32 {
+        let y = frame_y + self.ascent + index as f32 * self.line_height;
+
+        if scale > 0.0 && scale.is_finite() {
+            (y * scale).round() / scale
+        } else {
+            y
+        }
+    }
+
+    /// The byte offset of the caret stop nearest `point`, given relative to the frame's top-left.
+    ///
+    /// The line comes from the height alone, clamped to the first and last line; on it the stop
+    /// nearest in x wins, the earlier on a tie.
+    pub fn offset_at(&self, point: Point, frame_width: f32, alignment: TextAlignment) -> usize {
+        let line = self.line_at(point.y);
+        let x = point.x - self.line_offset(line, frame_width, alignment);
+
+        let mut nearest: Option<(usize, f32)> = None;
+
+        for stop in self.stops.iter().filter(|stop| stop.line == line) {
+            let distance = (stop.x - x).abs();
+
+            let closer = nearest.is_none_or(|(_, best)| distance < best);
+
+            if closer {
+                nearest = Some((stop.byte, distance));
+            }
+        }
+
+        nearest.map_or(0, |(byte, _)| byte)
+    }
+
+    /// The line a height `y` below the frame's top falls on, clamped to the lines there are.
+    fn line_at(&self, y: f32) -> usize {
+        let height = if self.line_height > 0.0 {
+            self.line_height
+        } else {
+            1.0
+        };
+        let last = self.lines.len().saturating_sub(1);
+
+        if y.is_nan() {
+            return 0;
+        }
+
+        let line = (y / height).floor().max(0.0) as usize;
+
+        line.min(last)
+    }
+
+    /// The nearest caret stop's byte at or after `byte` (when `up`), else at or before it. Bytes
+    /// past the last stop clamp to the last stop, so text cut off by a line limit cannot be reached.
+    pub fn snapped(&self, byte: usize, up: bool) -> usize {
+        let stop = if up {
+            self.stops
+                .iter()
+                .find(|stop| stop.byte >= byte)
+                .or(self.stops.last())
+        } else {
+            self.stops
+                .iter()
+                .rev()
+                .find(|stop| stop.byte <= byte)
+                .or(self.stops.first())
+        };
+
+        stop.map_or(0, |stop| stop.byte)
+    }
+
+    /// One rectangle per line for the selection `start..end` (bytes), relative to the frame's
+    /// top-left. A selection that takes in a line break extends its line's rectangle a little.
+    pub fn selection_rects(
+        &self,
+        start: usize,
+        end: usize,
+        text: &str,
+        frame_width: f32,
+        alignment: TextAlignment,
+        size: f32,
+    ) -> Vec<Rect> {
+        let mut rects = Vec::new();
+
+        for index in 0..self.lines.len() {
+            let on_line: Vec<&CaretStop> = self
+                .stops
+                .iter()
+                .filter(|stop| stop.line == index)
+                .collect();
+
+            let (Some(first), Some(last)) = (on_line.first(), on_line.last()) else {
+                continue;
+            };
+
+            let from = start.max(first.byte);
+            let to = end.min(last.byte);
+
+            let ends_at_break = text.as_bytes().get(last.byte) == Some(&b'\n');
+            let takes_break = ends_at_break && start <= last.byte && end > last.byte;
+
+            if from >= to && !takes_break {
+                continue;
+            }
+
+            // The x of the last stop at or before a byte.
+            let x_at = |byte: usize| {
+                on_line
+                    .iter()
+                    .rev()
+                    .find(|stop| stop.byte <= byte)
+                    .map_or(first.x, |stop| stop.x)
+            };
+
+            let (left, mut right) = if from < to {
+                (x_at(from), x_at(to))
+            } else {
+                (last.x, last.x)
+            };
+
+            if takes_break {
+                right += size * 0.3;
+            }
+
+            let offset = self.line_offset(index, frame_width, alignment);
+
+            rects.push(Rect::new(
+                offset + left,
+                index as f32 * self.line_height,
+                right - left,
+                self.line_height,
+            ));
+        }
+
+        rects
+    }
+}

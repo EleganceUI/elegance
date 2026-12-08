@@ -1,0 +1,412 @@
+//! Tests of laying text out, on the Noto Sans subsets.
+
+use crate::tests::library;
+use crate::*;
+use elg_geometry::Point;
+
+const SIZE: f32 = 16.0;
+
+fn options(font: FontId) -> LayoutOptions {
+    LayoutOptions::new(font, SIZE)
+}
+
+/// The text of a line, from the byte offsets of its glyphs.
+fn line_text<'a>(text: &'a str, layout: &TextLayout, index: usize) -> &'a str {
+    let line = &layout.lines()[index];
+    let first = line.glyphs.first().map_or(line.end_byte, |g| g.cluster);
+
+    &text[first..line.end_byte]
+}
+
+#[test]
+fn text_that_fits_is_one_line_as_wide_as_it_shapes() {
+    let (library, regular, _) = library();
+
+    let layout = library.layout("Hello world", &options(regular)).unwrap();
+    let shaped = library.shape(regular, "Hello world", SIZE).unwrap();
+
+    assert_eq!(layout.lines().len(), 1);
+    assert!((layout.width() - shaped.width()).abs() < 1e-3);
+
+    let metrics = library.metrics(regular).unwrap();
+
+    assert!((layout.height() - metrics.line_height(SIZE)).abs() < 1e-3);
+    assert!((layout.ascent() - metrics.ascent * SIZE).abs() < 1e-3);
+}
+
+#[test]
+fn empty_text_and_line_breaks_make_empty_lines() {
+    let (library, regular, _) = library();
+
+    let empty = library.layout("", &options(regular)).unwrap();
+    assert_eq!(empty.lines().len(), 1);
+    assert_eq!(empty.width(), 0.0);
+    assert_eq!(empty.caret_stops().len(), 1);
+
+    let with_gaps = library.layout("a\n\nb\n", &options(regular)).unwrap();
+    assert_eq!(with_gaps.lines().len(), 4, "a, empty, b, empty");
+
+    let crlf = library.layout("a\r\nb", &options(regular)).unwrap();
+    assert_eq!(crlf.lines().len(), 2);
+    assert_eq!(
+        crlf.lines()[0].glyphs.len(),
+        1,
+        "the carriage return is not a glyph"
+    );
+}
+
+#[test]
+fn a_narrow_width_wraps_at_spaces_and_every_line_fits() {
+    let (library, regular, _) = library();
+    let text = "the quick brown fox jumps over the lazy dog";
+
+    let wide = library.layout(text, &options(regular)).unwrap();
+    let narrow_width = wide.width() / 3.0;
+
+    let mut narrow_options = options(regular);
+    narrow_options.max_width = Some(narrow_width);
+
+    let narrow = library.layout(text, &narrow_options).unwrap();
+
+    assert!(narrow.lines().len() >= 3);
+
+    for line in narrow.lines() {
+        assert!(
+            line.width <= narrow_width + FIT_TOLERANCE,
+            "{} against {narrow_width}",
+            line.width
+        );
+    }
+
+    // Every line but the last ends at a word boundary.
+    for index in 0..narrow.lines().len() - 1 {
+        let shown = line_text(text, &narrow, index);
+
+        assert!(shown.ends_with(' '), "{shown:?}");
+    }
+}
+
+#[test]
+fn text_laid_out_at_its_own_width_stays_on_one_line() {
+    let (library, regular, _) = library();
+    let text = "measure then lay out";
+
+    let natural = library.layout(text, &options(regular)).unwrap();
+
+    let mut again = options(regular);
+    again.max_width = Some(natural.width());
+
+    let fitted = library.layout(text, &again).unwrap();
+
+    assert_eq!(fitted.lines().len(), 1);
+}
+
+#[test]
+fn a_height_or_a_line_limit_cuts_the_text_with_an_ellipsis() {
+    let (library, regular, _) = library();
+    let text = "one two three four five six seven eight nine ten eleven twelve";
+
+    let mut limited = options(regular);
+    limited.max_width = Some(120.0);
+    limited.line_limit = Some(1);
+
+    let layout = library.layout(text, &limited).unwrap();
+    let line = &layout.lines()[0];
+
+    assert_eq!(layout.lines().len(), 1);
+    assert!(!line.ellipsis.is_empty());
+    assert!(
+        line.width <= 120.0 + FIT_TOLERANCE,
+        "the ellipsis fits: {}",
+        line.width
+    );
+    assert!(
+        !line.glyphs.last().unwrap().is_space,
+        "no space sits before the ellipsis"
+    );
+
+    // A height that holds two lines of text allows two.
+    let line_height = library.metrics(regular).unwrap().line_height(SIZE);
+
+    let mut tall = options(regular);
+    tall.max_width = Some(120.0);
+    tall.max_height = Some(line_height * 2.0 + 1.0);
+
+    let two = library.layout(text, &tall).unwrap();
+
+    assert_eq!(two.lines().len(), 2);
+    assert!(!two.lines()[1].ellipsis.is_empty());
+    assert!(two.lines()[0].ellipsis.is_empty());
+
+    // Less than a line of height still shows one.
+    tall.max_height = Some(1.0);
+
+    assert_eq!(library.layout(text, &tall).unwrap().lines().len(), 1);
+}
+
+#[test]
+fn an_exact_fit_has_no_ellipsis_and_unlimited_width_cuts_only_at_the_limit() {
+    let (library, regular, _) = library();
+
+    let mut exact = options(regular);
+    exact.line_limit = Some(2);
+
+    let fits = library.layout("one\ntwo", &exact).unwrap();
+
+    assert_eq!(fits.lines().len(), 2);
+    assert!(fits.lines().iter().all(|line| line.ellipsis.is_empty()));
+
+    // With no width to wrap at, the first paragraph stays whole and the ellipsis follows it.
+    let mut cut = options(regular);
+    cut.line_limit = Some(1);
+
+    let first_only = library.layout("one\ntwo", &cut).unwrap();
+    let line = &first_only.lines()[0];
+
+    assert_eq!(first_only.lines().len(), 1);
+    assert_eq!(line.glyphs.len(), 3);
+    assert!(!line.ellipsis.is_empty());
+
+    let natural = library.shape(regular, "one", SIZE).unwrap().width();
+
+    assert!(line.width > natural, "the ellipsis adds its own width");
+}
+
+#[test]
+fn alignment_moves_each_line_by_a_share_of_the_spare_width() {
+    let (library, regular, _) = library();
+
+    let layout = library.layout("mm\nmmmm", &options(regular)).unwrap();
+    let frame_width = layout.width() + 20.0;
+
+    let first = layout.lines()[0].width;
+    let second = layout.lines()[1].width;
+
+    assert!(first < second);
+
+    let leading = layout.line_offset(0, frame_width, TextAlignment::Leading);
+    let center = layout.line_offset(0, frame_width, TextAlignment::Center);
+    let trailing = layout.line_offset(0, frame_width, TextAlignment::Trailing);
+
+    assert_eq!(leading, 0.0);
+    assert!((center - (frame_width - first) / 2.0).abs() < 1e-3);
+    assert!((trailing - (frame_width - first)).abs() < 1e-3);
+
+    let longest_trailing = layout.line_offset(1, frame_width, TextAlignment::Trailing);
+
+    assert!(
+        (longest_trailing - 20.0).abs() < 1e-3,
+        "the widest line ends at the frame's edge"
+    );
+}
+
+#[test]
+fn baselines_snap_to_whole_device_pixels() {
+    let (library, regular, _) = library();
+    let layout = library.layout("a\nb", &options(regular)).unwrap();
+
+    let at_one = layout.baseline(1, 3.3, 1.0);
+    assert_eq!(at_one, at_one.round());
+
+    let at_two = layout.baseline(1, 3.3, 2.0);
+    assert!((at_two * 2.0 - (at_two * 2.0).round()).abs() < 1e-4);
+
+    let unsnapped = layout.baseline(0, 3.3, 0.0);
+    assert!(
+        (unsnapped - (3.3 + layout.ascent())).abs() < 1e-4,
+        "a bad scale does not snap"
+    );
+}
+
+#[test]
+fn the_caret_stops_at_every_cluster_and_at_the_end() {
+    let (library, regular, _) = library();
+    let layout = library.layout("Hello", &options(regular)).unwrap();
+
+    let stops = layout.caret_stops();
+    let bytes: Vec<usize> = stops.iter().map(|stop| stop.byte).collect();
+
+    assert_eq!(bytes, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(stops[0].x, 0.0);
+    assert!(stops.windows(2).all(|pair| pair[1].x > pair[0].x));
+    assert!((stops[5].x - layout.width()).abs() < 1e-3);
+}
+
+#[test]
+fn a_wrapped_line_ends_with_a_stop_and_the_next_starts_after_the_skipped_space() {
+    let (library, regular, _) = library();
+    let text = "aaaa bbbb";
+
+    // Wide enough for either word on its own, too narrow for both.
+    let first_word = library.shape(regular, "aaaa", SIZE).unwrap().width();
+    let second_word = library.shape(regular, "bbbb", SIZE).unwrap().width();
+
+    let mut narrow = options(regular);
+    narrow.max_width = Some(first_word.max(second_word) + 1.0);
+
+    let layout = library.layout(text, &narrow).unwrap();
+
+    assert_eq!(layout.lines().len(), 2);
+
+    let on_first: Vec<usize> = layout
+        .caret_stops()
+        .iter()
+        .filter(|s| s.line == 0)
+        .map(|s| s.byte)
+        .collect();
+    let on_second: Vec<usize> = layout
+        .caret_stops()
+        .iter()
+        .filter(|s| s.line == 1)
+        .map(|s| s.byte)
+        .collect();
+
+    // The hanging space has a stop; the second line starts after it.
+    assert_eq!(on_first, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(on_second[0], 5);
+    assert_eq!(*on_second.last().unwrap(), 9);
+}
+
+#[test]
+fn a_point_finds_the_nearest_stop_on_the_line_its_height_is_on() {
+    let (library, regular, _) = library();
+    let layout = library.layout("Hello\nworld", &options(regular)).unwrap();
+
+    let stops: Vec<CaretStop> = layout
+        .caret_stops()
+        .iter()
+        .copied()
+        .filter(|s| s.line == 0)
+        .collect();
+    let frame_width = layout.width();
+    let height = layout.line_height();
+
+    let between = |a: usize, b: usize| (stops[a].x + stops[b].x) / 2.0;
+    let find =
+        |x: f32, y: f32| layout.offset_at(Point::new(x, y), frame_width, TextAlignment::Leading);
+
+    // Just left of the middle of 'e' is before it, just right of it after it.
+    assert_eq!(find(between(1, 2) - 0.5, 1.0), 1);
+    assert_eq!(find(between(1, 2) + 0.5, 1.0), 2);
+
+    // Left of the text and right of it, on either line.
+    assert_eq!(find(-50.0, 1.0), 0);
+    assert_eq!(find(500.0, 1.0), 5);
+    assert_eq!(find(-50.0, height + 1.0), 6);
+    assert_eq!(find(500.0, height + 1.0), 11);
+
+    // Above the text is the first line, below it the last.
+    assert_eq!(find(500.0, -30.0), 5);
+    assert_eq!(find(500.0, 500.0), 11);
+    assert_eq!(find(f32::NAN, f32::NAN), 0);
+}
+
+#[test]
+fn a_point_is_found_against_the_alignment_offset() {
+    let (library, regular, _) = library();
+    let layout = library.layout("mm\nmmmm", &options(regular)).unwrap();
+
+    let frame_width = layout.width();
+    let offset = layout.line_offset(0, frame_width, TextAlignment::Center);
+
+    assert!(offset > 0.0);
+
+    let middle = frame_width / 2.0;
+    let at = |x: f32| layout.offset_at(Point::new(x, 1.0), frame_width, TextAlignment::Center);
+
+    assert_eq!(
+        at(middle),
+        1,
+        "the middle of the frame is between the two letters"
+    );
+    assert_eq!(at(frame_width + 10.0), 2);
+    assert_eq!(at(-10.0), 0);
+}
+
+#[test]
+fn snapping_a_byte_goes_to_the_nearest_stop_in_the_direction_asked() {
+    let (library, regular, _) = library();
+
+    let mut limited = options(regular);
+    limited.max_width = Some(60.0);
+    limited.line_limit = Some(1);
+
+    let text = "one two three four five";
+    let layout = library.layout(text, &limited).unwrap();
+
+    let last = layout.caret_stops().last().unwrap().byte;
+
+    assert!(last < text.len(), "the cut text has no stops");
+    assert_eq!(
+        layout.snapped(text.len(), true),
+        last,
+        "past the end clamps to the last stop"
+    );
+    assert_eq!(layout.snapped(text.len(), false), last);
+    assert_eq!(layout.snapped(0, true), 0);
+}
+
+#[test]
+fn a_selection_is_one_rectangle_per_line_and_a_line_break_adds_a_sliver() {
+    let (library, regular, _) = library();
+    let text = "Hello\nworld";
+    let layout = library.layout(text, &options(regular)).unwrap();
+
+    let frame_width = layout.width();
+    let height = layout.line_height();
+    let rects = |start, end| {
+        layout.selection_rects(start, end, text, frame_width, TextAlignment::Leading, SIZE)
+    };
+
+    // All of the first line, without its break: the rectangle spans to the line's end.
+    let inside = rects(0, 5);
+
+    assert_eq!(inside.len(), 1);
+    assert_eq!(inside[0].y, 0.0);
+    assert_eq!(inside[0].height, height);
+    assert!((inside[0].width - layout.lines()[0].width).abs() < 1e-3);
+
+    // Taking in the break makes it a little wider.
+    let with_break = rects(0, 6);
+
+    assert_eq!(with_break.len(), 2 - 1);
+    assert!((with_break[0].width - inside[0].width - SIZE * 0.3).abs() < 1e-3);
+
+    // Across both lines there is a rectangle for each.
+    let both = rects(2, 9);
+
+    assert_eq!(both.len(), 2);
+    assert_eq!(both[1].y, height);
+
+    // An empty selection draws nothing.
+    assert!(rects(3, 3).is_empty());
+}
+
+#[test]
+fn unknown_fonts_and_bad_options_do_not_panic() {
+    let (library, regular, _) = library();
+
+    assert!(
+        library
+            .layout("x", &LayoutOptions::new(FontId(9), SIZE))
+            .is_none()
+    );
+
+    for size in [0.0, -3.0, f32::NAN, f32::INFINITY] {
+        let layout = library
+            .layout("some text", &LayoutOptions::new(regular, size))
+            .unwrap();
+
+        assert!(!layout.lines().is_empty());
+        assert_eq!(layout.width(), 0.0);
+    }
+
+    for width in [f32::NAN, -5.0, 0.0] {
+        let mut odd = options(regular);
+        odd.max_width = Some(width);
+
+        let layout = library.layout("some text", &odd).unwrap();
+
+        assert!(!layout.lines().is_empty());
+    }
+}
