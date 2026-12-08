@@ -6,7 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+elg-core.workspace = true
 elg-display.workspace = true
+elg-gpu.workspace = true
+elg-text.workspace = true
+wgpu.workspace = true
 elg-paint.workspace = true
 
 [dev-dependencies]

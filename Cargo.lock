@@ -255,9 +255,13 @@ dependencies = [
 name = "elg-render"
 version = "0.1.0"
 dependencies = [
+ "elg-core",
  "elg-display",
  "elg-geometry",
+ "elg-gpu",
  "elg-paint",
+ "elg-text",
+ "wgpu",
 ]
 
 [[package]]

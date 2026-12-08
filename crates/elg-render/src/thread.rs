@@ -1,0 +1,547 @@
+//! The render thread: takes what the UI thread posts, draws each window's frame, shows it, and says
+//! what became of it.
+
+use crate::{
+    FrameMailbox, FrameOutcome, FrameResult, Presenter, WindowFrame, WindowId, was_presented,
+};
+use elg_core::{Error, log_error};
+use elg_display::PixelRect;
+use elg_gpu::{
+    FrameOutcome as Drew, FrameRenderer, GlyphMode, GpuContext, GpuOptions, RawWindow, Shown,
+    SurfacePresenter,
+};
+use elg_text::FontLibrary;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+/// How long starting the render thread waits for its GPU device, in seconds. Past it the thread is
+/// let go, and a device that comes late is never used.
+pub const START_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long stopping the render thread waits for it to finish, in seconds. Past it the thread is
+/// let go: it holds nothing the UI thread's objects depend on.
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The stack the render thread has, as graphics drivers need a good deal.
+const STACK_SIZE: usize = 8 << 20;
+
+/// How many new devices in a row that draw nothing end the render thread.
+const MOST_FRUITLESS_DEVICES: u32 = 3;
+
+/// Makes a window's presenter, on the render thread, where GPU objects are made.
+pub type PresenterMaker =
+    Box<dyn FnOnce(&GpuContext) -> Result<Box<dyn Presenter>, Error> + Send + 'static>;
+
+/// What the render thread is told to do besides drawing frames.
+pub enum RenderCommand {
+    /// Adds a window, shown by the presenter the maker makes.
+    AddWindow {
+        window: WindowId,
+        make_presenter: PresenterMaker,
+    },
+    /// Removes a window; a frame of it that is still pending is dropped.
+    RemoveWindow(WindowId),
+    /// Says a window is shown or hidden or minimized.
+    SetVisible { window: WindowId, visible: bool },
+    /// Gives every window the fonts its glyph runs refer to.
+    SetFonts(Arc<FontLibrary>),
+}
+
+impl RenderCommand {
+    /// Adds a window shown in the window the handles name.
+    pub fn add_raw_window(window: WindowId, raw: RawWindow) -> Self {
+        Self::AddWindow {
+            window,
+            make_presenter: Box::new(move |context| {
+                let presenter = SurfacePresenter::new(context, raw, None)?;
+
+                Ok(Box::new(presenter) as Box<dyn Presenter>)
+            }),
+        }
+    }
+}
+
+struct Window {
+    renderer: FrameRenderer,
+    presenter: Box<dyn Presenter>,
+    visible: bool,
+    /// The newest frame the UI thread posted, for drawing again without a new one.
+    last: Option<WindowFrame>,
+    /// The surfaces the presenter had when the window was last drawn.
+    surfaces: u64,
+    /// Set when what was drawn could not be shown, so the next frame shows it even if it draws
+    /// nothing of its own.
+    owes_show: bool,
+}
+
+struct Worker {
+    context: GpuContext,
+    mailbox: Arc<FrameMailbox<RenderCommand>>,
+    windows: HashMap<WindowId, Window>,
+    fonts: Option<Arc<FontLibrary>>,
+    /// Devices made in a row that drew nothing.
+    fruitless: u32,
+    turns: Arc<AtomicU64>,
+    failure: Option<Error>,
+}
+
+impl Worker {
+    fn new(
+        context: GpuContext,
+        mailbox: Arc<FrameMailbox<RenderCommand>>,
+        turns: Arc<AtomicU64>,
+    ) -> Self {
+        Self {
+            context,
+            mailbox,
+            windows: HashMap::new(),
+            fonts: None,
+            fruitless: 0,
+            turns,
+            failure: None,
+        }
+    }
+
+    fn add_window(&mut self, id: WindowId, presenter: Box<dyn Presenter>) {
+        let mut renderer = FrameRenderer::new();
+
+        // Fields are made in the background, and the thread is woken when one is.
+        let mailbox = self.mailbox.clone();
+
+        renderer.set_glyph_mode(GlyphMode::Background);
+        renderer.set_glyph_waker(Some(Arc::new(move || mailbox.wake())));
+
+        if let Some(fonts) = &self.fonts {
+            renderer.set_fonts(fonts.clone());
+        }
+
+        let surfaces = presenter.surfaces_made();
+
+        self.windows.insert(
+            id,
+            Window {
+                renderer,
+                presenter,
+                visible: true,
+                last: None,
+                surfaces,
+                owes_show: false,
+            },
+        );
+    }
+
+    fn apply(&mut self, commands: Vec<RenderCommand>) {
+        for command in commands {
+            match command {
+                RenderCommand::AddWindow {
+                    window,
+                    make_presenter,
+                } => match make_presenter(&self.context) {
+                    Ok(presenter) => self.add_window(window, presenter),
+                    Err(error) => {
+                        log_error(&format!("could not show window {}: {error}", window.0))
+                    }
+                },
+                RenderCommand::RemoveWindow(window) => {
+                    self.windows.remove(&window);
+                }
+                RenderCommand::SetVisible { window, visible } => {
+                    if let Some(state) = self.windows.get_mut(&window) {
+                        // What was missed while hidden is shown when it is shown again.
+                        state.owes_show |= visible && !state.visible;
+                        state.visible = visible;
+                    }
+                }
+                RenderCommand::SetFonts(fonts) => {
+                    for state in self.windows.values_mut() {
+                        state.renderer.set_fonts(fonts.clone());
+                    }
+
+                    self.fonts = Some(fonts);
+                }
+            }
+        }
+    }
+
+    /// Draws `frame` in its window and shows it. `None` when the window is unknown or the frame
+    /// could not be drawn or shown: the next one that is answers for it.
+    fn draw(&mut self, id: WindowId, frame: &WindowFrame) -> Option<FrameOutcome> {
+        let context = &self.context;
+        let window = self.windows.get_mut(&id)?;
+        let pixels = frame.pixel_size;
+
+        if !window.visible {
+            let had_something = window.renderer.would_draw(&frame.scene, pixels);
+
+            return Some(if had_something || frame.show_again {
+                FrameOutcome::Hidden
+            } else {
+                FrameOutcome::NoDamage
+            });
+        }
+
+        // A new surface shows nothing of what the window showed: draw the whole window again.
+        let surfaces = window.presenter.surfaces_made();
+
+        if surfaces != window.surfaces {
+            window.surfaces = surfaces;
+            window.renderer.invalidate();
+        }
+
+        let show_again = frame.show_again || window.owes_show;
+
+        match window.renderer.render_sized(context, &frame.scene, pixels) {
+            Drew::Drawn(damage) => {
+                let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
+                let rects: &[PixelRect] = if whole { &[] } else { &damage.rects };
+
+                show(window, context, rects)
+            }
+            Drew::NoDamage if show_again => show(window, context, &[]),
+            Drew::NoDamage => Some(FrameOutcome::NoDamage),
+        }
+    }
+
+    /// Draws again, from its newest frame, every shown window that has glyphs that arrived, or
+    /// tiles to draw ahead, with nothing new from the UI thread.
+    fn redraw_unasked(&mut self) {
+        let due: Vec<WindowId> = self
+            .windows
+            .iter()
+            .filter(|(_, w)| {
+                w.visible
+                    && w.last.is_some()
+                    && (w.renderer.glyphs_arrived()
+                        || w.renderer.glyphs_in_flight()
+                        || w.renderer.tiles_ahead_pending())
+            })
+            .map(|(id, _)| *id)
+            .collect();
+
+        for id in due {
+            let Some(frame) = self.windows.get(&id).and_then(|w| w.last.clone()) else {
+                continue;
+            };
+
+            // What it answers for is nobody's: no frame of the UI thread asked.
+            self.draw(id, &frame);
+        }
+    }
+
+    fn rest_pending(&self) -> bool {
+        self.windows
+            .values()
+            .any(|w| w.visible && w.renderer.tiles_ahead_pending())
+    }
+
+    /// Lets the device deliver its callbacks and free what it is done with, and starts over on a
+    /// new device when this one is lost.
+    fn maintain(&mut self) {
+        // A poll that does not wait: it is how a lost device is noticed.
+        let _ = self.context.device.poll(wgpu::PollType::Poll);
+
+        if !self.context.errors().device_lost() {
+            return;
+        }
+
+        let surface = self
+            .windows
+            .values()
+            .find_map(|w| w.presenter.compatible_surface());
+
+        if let Err(error) = self.context.recover_for(surface) {
+            self.failure = Some(error);
+
+            return;
+        }
+
+        let mut drew = false;
+
+        let ids: Vec<WindowId> = self.windows.keys().copied().collect();
+
+        for id in ids {
+            let Some(frame) = self.windows.get(&id).and_then(|w| w.last.clone()) else {
+                continue;
+            };
+
+            if self.draw(id, &frame).is_some_and(was_presented) {
+                drew = true;
+            }
+        }
+
+        self.fruitless = if drew { 0 } else { self.fruitless + 1 };
+
+        if self.fruitless >= MOST_FRUITLESS_DEVICES {
+            self.failure = Some(Error::gpu(
+                "new graphics devices keep being lost before anything is drawn",
+            ));
+        }
+    }
+
+    fn run(&mut self) {
+        loop {
+            // Rest rounds interleave with whatever the UI thread posts: a take that does not wait.
+            let batch = if self.rest_pending() {
+                self.mailbox.take_for(Duration::ZERO)
+            } else {
+                self.mailbox.take()
+            };
+
+            let Some(batch) = batch else { break };
+
+            self.turns.fetch_add(1, Ordering::Relaxed);
+            self.apply(batch.commands);
+
+            let mut results = Vec::new();
+
+            for frame in batch.frames {
+                let id = frame.window;
+                let outcome = self.draw(id, &frame);
+
+                if let Some(window) = self.windows.get_mut(&id) {
+                    window.last = Some(frame.clone());
+                }
+
+                if let Some(outcome) = outcome {
+                    results.push(FrameResult {
+                        window: id,
+                        sequence: frame.sequence,
+                        outcome,
+                    });
+                }
+            }
+
+            self.redraw_unasked();
+            self.maintain();
+            self.mailbox.mark_done(batch.sequence, &results);
+
+            if self.failure.is_some() {
+                break;
+            }
+        }
+    }
+}
+
+/// Shows the window's image, and what that came to.
+fn show(window: &mut Window, context: &GpuContext, damage: &[PixelRect]) -> Option<FrameOutcome> {
+    let image = window.renderer.image()?;
+
+    match window.presenter.show(context, image, damage) {
+        Shown::Presented => {
+            window.owes_show = false;
+
+            Some(FrameOutcome::Presented)
+        }
+        Shown::Skipped => {
+            window.owes_show = true;
+
+            None
+        }
+    }
+}
+
+/// The render thread and what the UI thread needs of it.
+pub struct RenderThread {
+    mailbox: Arc<FrameMailbox<RenderCommand>>,
+    handle: Option<JoinHandle<()>>,
+    finished: Arc<(Mutex<bool>, Condvar)>,
+    failure: Arc<Mutex<Option<Error>>>,
+    turns: Arc<AtomicU64>,
+}
+
+impl RenderThread {
+    /// Starts the thread, which makes the GPU context itself with `make_context`, and waits until
+    /// the context exists. The mailbox is the one the UI thread posts to.
+    pub fn start_with_context(
+        mailbox: Arc<FrameMailbox<RenderCommand>>,
+        make_context: impl FnOnce() -> Result<Prepared, Error> + Send + 'static,
+    ) -> Result<Self, Error> {
+        let finished = Arc::new((Mutex::new(false), Condvar::new()));
+        let failure = Arc::new(Mutex::new(None));
+        let turns = Arc::new(AtomicU64::new(0));
+        let (ready, started) = std::sync::mpsc::channel::<Result<(), Error>>();
+
+        let spawned = {
+            let (mailbox, finished, failure, turns) = (
+                mailbox.clone(),
+                finished.clone(),
+                failure.clone(),
+                turns.clone(),
+            );
+
+            std::thread::Builder::new()
+                .name("Elegance render".into())
+                .stack_size(STACK_SIZE)
+                .spawn(move || {
+                    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        run_thread(&mailbox, make_context, &ready, &turns)
+                    }));
+
+                    let error = match outcome {
+                        Ok(error) => error,
+                        Err(_) => Some(Error::gpu("the render thread panicked")),
+                    };
+
+                    if let Some(error) = error {
+                        log_error(&format!("the render thread ended: {error}"));
+                        *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
+                    }
+
+                    // Nothing is waited for any more.
+                    mailbox.close();
+
+                    let (flag, signal) = &*finished;
+
+                    *flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
+                    signal.notify_all();
+                })
+        };
+
+        let handle =
+            spawned.map_err(|e| Error::gpu(format!("could not start the render thread: {e}")))?;
+
+        match started.recv_timeout(START_TIMEOUT) {
+            Ok(Ok(())) => Ok(Self {
+                mailbox,
+                handle: Some(handle),
+                finished,
+                failure,
+                turns,
+            }),
+            Ok(Err(error)) => {
+                let _ = handle.join();
+
+                Err(error)
+            }
+            Err(_) => {
+                // Too late is never used: the thread sees the stop when it has its device.
+                mailbox.request_stop();
+
+                Err(Error::gpu("the graphics device took too long to start"))
+            }
+        }
+    }
+
+    /// Starts the thread on a device chosen for the window `first` shows, if there is one. That
+    /// window is added at once.
+    pub fn start(
+        mailbox: Arc<FrameMailbox<RenderCommand>>,
+        options: GpuOptions,
+        first: Option<(WindowId, RawWindow)>,
+    ) -> Result<Self, Error> {
+        Self::start_with_context(mailbox, move || match first {
+            None => Ok(Prepared {
+                context: GpuContext::new(options)?,
+                first: None,
+            }),
+            Some((id, raw)) => {
+                let (context, surface) = GpuContext::new_for_surface(options, |instance| {
+                    raw.make_surface(instance).ok()
+                })?;
+                let presenter = SurfacePresenter::new(&context, raw, surface)?;
+
+                Ok(Prepared {
+                    context,
+                    first: Some((id, Box::new(presenter))),
+                })
+            }
+        })
+    }
+
+    pub fn mailbox(&self) -> &Arc<FrameMailbox<RenderCommand>> {
+        &self.mailbox
+    }
+
+    /// The error the thread ended with, if it did.
+    pub fn error(&self) -> Option<Error> {
+        self.failure
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// How many times the thread has gone round its loop.
+    pub fn turns(&self) -> u64 {
+        self.turns.load(Ordering::Relaxed)
+    }
+
+    /// Whether the thread has finished.
+    pub fn is_finished(&self) -> bool {
+        *self.finished.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Stops the thread and waits for it, for at most [`STOP_TIMEOUT`].
+    pub fn stop(mut self) {
+        self.stop_in_place();
+    }
+
+    fn stop_in_place(&mut self) {
+        let Some(handle) = self.handle.take() else {
+            return;
+        };
+
+        self.mailbox.request_stop();
+
+        let (flag, signal) = &*self.finished;
+        let done = flag.lock().unwrap_or_else(|e| e.into_inner());
+
+        let (done, _) = signal
+            .wait_timeout_while(done, STOP_TIMEOUT, |finished| !*finished)
+            .unwrap_or_else(|e| e.into_inner());
+
+        if *done {
+            let _ = handle.join();
+        } else {
+            log_error("the render thread did not stop in time and is left to finish by itself");
+        }
+    }
+}
+
+impl Drop for RenderThread {
+    fn drop(&mut self) {
+        self.stop_in_place();
+    }
+}
+
+/// What the render thread starts with: its context, and perhaps the window it was made for.
+pub struct Prepared {
+    pub context: GpuContext,
+    pub first: Option<(WindowId, Box<dyn Presenter>)>,
+}
+
+/// The thread's whole life. Returns the error it ended with, if any.
+fn run_thread(
+    mailbox: &Arc<FrameMailbox<RenderCommand>>,
+    make_context: impl FnOnce() -> Result<Prepared, Error>,
+    ready: &std::sync::mpsc::Sender<Result<(), Error>>,
+    turns: &Arc<AtomicU64>,
+) -> Option<Error> {
+    let prepared = match make_context() {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            let _ = ready.send(Err(error));
+
+            return None;
+        }
+    };
+
+    let mut worker = Worker::new(prepared.context, mailbox.clone(), turns.clone());
+
+    if let Some((id, presenter)) = prepared.first {
+        worker.add_window(id, presenter);
+    }
+
+    let _ = ready.send(Ok(()));
+
+    worker.run();
+
+    let failure = worker.failure.take();
+
+    // Presenters, with their surfaces, go before the device.
+    worker.windows.clear();
+
+    failure
+}
