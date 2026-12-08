@@ -14,6 +14,7 @@ mod renderer;
 mod retention;
 mod target;
 mod tiles;
+mod video;
 
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
@@ -32,3 +33,4 @@ pub use renderer::{RenderReport, Renderer};
 pub use retention::{Idle, Limits, Retained, Stamp, evict, share_budget};
 pub use target::{TARGET_FORMAT, Target};
 pub use tiles::{TILE_SIDE, TileCache, TileKey, TileLookup, TileUse};
+pub use video::VideoTextures;
