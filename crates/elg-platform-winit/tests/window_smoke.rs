@@ -299,6 +299,16 @@ fn run() -> Result<(), String> {
     let errors = thread.device_errors();
 
     thread.stop();
+
+    // Events of the window that nobody has taken yet when it is destroyed: one resize is taken,
+    // and what came with it, and a request to close, are left.
+    platform
+        .window(window)
+        .ok_or("no window")?
+        .request_size((150.0, 95.0));
+    platform.wait_event(Some(WAIT));
+    platform.window(window).ok_or("no window")?.request_close();
+
     platform.destroy_window(window);
 
     // Nothing is told of a window that is gone.
