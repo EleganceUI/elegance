@@ -114,17 +114,21 @@ pub fn cancel_all_timers() {
 /// A repeating timer is rescheduled before its action runs, so it stays scheduled if the action
 /// panics. Timers started by an action wait for the next pass.
 pub fn run_due_timers(now: f64) -> bool {
-    let due: Vec<Rc<TimerState>> = TIMERS.with(|timers| {
-        let mut timers = timers.borrow_mut();
-        timers.retain(|t| !t.done.get());
-        let mut due: Vec<_> = timers
+    let (finished, due): (Vec<Rc<TimerState>>, Vec<Rc<TimerState>>) = TIMERS.with(|timers| {
+        let (finished, live): (Vec<_>, Vec<_>) = std::mem::take(&mut *timers.borrow_mut())
+            .into_iter()
+            .partition(|t| t.done.get());
+        let mut due: Vec<_> = live
             .iter()
             .filter(|t| t.due.get() <= now)
             .cloned()
             .collect();
         due.sort_by(|a, b| a.due.get().total_cmp(&b.due.get()));
-        due
+        *timers.borrow_mut() = live;
+        (finished, due)
     });
+    // A finished timer's action may start timers when it drops, so drop it outside the borrow.
+    drop(finished);
     for timer in &due {
         if timer.done.get() {
             continue;

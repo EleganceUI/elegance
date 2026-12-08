@@ -67,7 +67,8 @@ impl<T: 'static> State<T> {
     /// Replaces the value and counts it as a change whether or not it differs. For types that
     /// cannot be compared; see [`set`](State::set) otherwise.
     pub fn set_unconditional(&self, value: T) {
-        *self.inner.value.borrow_mut() = value;
+        let old = std::mem::replace(&mut *self.inner.value.borrow_mut(), value);
+        drop(old);
         with_runtime(|rt| rt.notify_changed(self.inner.id));
     }
 }

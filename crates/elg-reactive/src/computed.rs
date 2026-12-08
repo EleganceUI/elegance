@@ -9,7 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
 struct Cell<T> {
-    value: RefCell<Option<T>>,
+    value: RefCell<Option<Rc<T>>>,
     error: RefCell<Option<Box<dyn Any + Send>>>,
 }
 
@@ -62,7 +62,7 @@ impl<T: 'static> Computed<T> {
                 if !recovered && slot.as_ref().is_some_and(|old| same(old, &new)) {
                     Outcome::Unchanged
                 } else {
-                    let old = slot.replace(new);
+                    let old = slot.replace(Rc::new(new));
                     drop(slot);
                     drop(old);
                     Outcome::Changed
@@ -85,10 +85,10 @@ impl<T: 'static> Computed<T> {
         if let Some(payload) = self.inner.cell.error.borrow().as_ref() {
             resume_unwind(AppException::duplicate_payload(payload.as_ref()));
         }
-        let value = self.inner.cell.value.borrow();
-        f(value
-            .as_ref()
-            .expect("a computed value that did not panic holds a value"))
+        // Holding an `Rc` rather than a borrow lets `f` write what this value depends on and read
+        // it again: the recompute swaps the `Rc` and this one stays valid.
+        let value = self.inner.cell.value.borrow().clone();
+        f(&value.expect("a computed value that did not panic holds a value"))
     }
 
     /// Reads the value through `f`, depending on it. Rethrows what the function panicked with.

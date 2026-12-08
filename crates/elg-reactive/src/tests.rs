@@ -547,3 +547,53 @@ fn an_effect_whose_computed_value_throws_when_checked_runs_again_once_it_recover
     flush_effects();
     assert_eq!(*seen.borrow(), [2, 8]);
 }
+
+#[test]
+fn a_computed_that_starts_throwing_marks_what_depends_on_it() {
+    let source = State::new(0);
+    let s = source.clone();
+    let fragile = Computed::new(move || {
+        assert!(s.get() != 1, "one");
+        s.get()
+    });
+    let f = fragile.clone();
+    let times_ten = Computed::new(move || f.get() * 10);
+    assert_eq!(times_ten.get(), 0);
+    source.set(1);
+    // Refreshing the throwing computed by itself must not leave the dependent stale.
+    assert!(catch_unwind(AssertUnwindSafe(|| fragile.peek())).is_err());
+    assert!(catch_unwind(AssertUnwindSafe(|| times_ten.get())).is_err());
+}
+
+#[test]
+fn effects_dropped_by_the_run_limit_can_be_scheduled_again() {
+    let _owner = owner();
+    let (a, b, runs) = (State::new(0), State::new(0), Rc::new(RefCell::new(0)));
+    let (a1, b1, r) = (a.clone(), b.clone(), runs.clone());
+    effect(move || {
+        *r.borrow_mut() += 1;
+        b1.set(a1.get() + 1);
+    });
+    let (a2, b2) = (a.clone(), b.clone());
+    effect(move || a2.set(b2.get() + 1));
+    assert!(catch_unwind(flush_effects).is_err());
+    let before = *runs.borrow();
+    // Stop the loop by cutting what feeds it, then write again: the effects still react.
+    a.set_unconditional(0);
+    assert!(has_scheduled_effects());
+    let _ = catch_unwind(flush_effects);
+    assert!(*runs.borrow() > before);
+    drop(b);
+}
+
+#[test]
+fn a_computed_can_be_read_again_from_inside_its_own_with() {
+    let source = State::new(1);
+    let s = source.clone();
+    let double = Computed::new(move || s.get() * 2);
+    let seen = double.with(|first| {
+        source.set(5);
+        (*first, double.get())
+    });
+    assert_eq!(seen, (2, 10));
+}

@@ -338,7 +338,7 @@ impl Runtime {
                 resume_unwind(payload)
             }
             Ok(outcome) => {
-                if kind == Kind::Computed && outcome == Outcome::Changed {
+                if kind == Kind::Computed && outcome != Outcome::Unchanged {
                     let observers = self
                         .with_node(id, |n| n.observers.clone())
                         .unwrap_or_default();
@@ -420,7 +420,12 @@ impl Runtime {
             .into_iter()
             .chain(self.pending.take())
         {
-            self.with_node(id, |n| n.queued = false);
+            // Back to clean as well, or a later write would find the effect dirty already and
+            // never schedule it again.
+            self.with_node(id, |n| {
+                n.queued = false;
+                n.status = Status::Clean;
+            });
         }
     }
 
