@@ -137,7 +137,7 @@ fn the_ends_of_a_bar_have_the_distances_the_range_promises() {
     // and its right end is as far from the left as the outline is wide.
     let glyph = library.shape(regular, "-", 48.0).unwrap().glyphs[0].glyph;
     let field = library
-        .glyph_field(regular, glyph)
+        .glyph_field(regular, glyph, FieldKind::Multi)
         .expect("a hyphen has an outline");
     let face = ttf_parser::Face::parse(REGULAR, 0).unwrap();
     let bbox = face
@@ -179,7 +179,9 @@ fn the_ends_of_a_bar_have_the_distances_the_range_promises() {
 fn the_field_is_upright_and_its_geometry_places_it_on_the_baseline() {
     let (library, regular, _) = library();
     let glyph = library.shape(regular, "I", 48.0).unwrap().glyphs[0].glyph;
-    let field = library.glyph_field(regular, glyph).unwrap();
+    let field = library
+        .glyph_field(regular, glyph, FieldKind::Multi)
+        .unwrap();
     // The top of a capital I is its tallest part: the first rows hold no outline beyond padding,
     // then the stem begins. Rows below the baseline are padding only.
     let row_has_ink = |y: u32| (0..field.width).any(|x| pixel(&field, x, y)[3] > 128);
@@ -211,7 +213,9 @@ fn the_field_is_upright_and_its_geometry_places_it_on_the_baseline() {
 fn a_letter_with_a_hole_has_it_outside() {
     let (library, regular, _) = library();
     let glyph = library.shape(regular, "O", 48.0).unwrap().glyphs[0].glyph;
-    let field = library.glyph_field(regular, glyph).unwrap();
+    let field = library
+        .glyph_field(regular, glyph, FieldKind::Multi)
+        .unwrap();
     let centre = pixel(&field, field.width / 2, field.height / 2);
     assert!(
         median(&centre) < 100.0,
@@ -229,7 +233,48 @@ fn a_letter_with_a_hole_has_it_outside() {
 fn glyphs_without_an_outline_have_no_field() {
     let (library, regular, _) = library();
     let space = library.shape(regular, " ", 16.0).unwrap().glyphs[0].glyph;
-    assert!(library.glyph_field(regular, space).is_none());
-    assert!(library.glyph_field(FontId(9), 1).is_none());
-    assert!(library.glyph_field(regular, u32::MAX).is_none());
+    assert!(
+        library
+            .glyph_field(regular, space, FieldKind::Multi)
+            .is_none()
+    );
+    assert!(
+        library
+            .glyph_field(FontId(9), 1, FieldKind::Multi)
+            .is_none()
+    );
+    assert!(
+        library
+            .glyph_field(regular, u32::MAX, FieldKind::Multi)
+            .is_none()
+    );
+}
+
+#[test]
+fn a_single_channel_field_repeats_the_true_distance_in_every_channel() {
+    let (library, regular, _) = library();
+    let glyph = library.shape(regular, "-", 48.0).unwrap().glyphs[0].glyph;
+
+    let multi = library
+        .glyph_field(regular, glyph, FieldKind::Multi)
+        .unwrap();
+    let single = library
+        .glyph_field(regular, glyph, FieldKind::Single)
+        .unwrap();
+
+    assert_eq!((single.width, single.height), (multi.width, multi.height));
+    assert_eq!((single.left, single.top), (multi.left, multi.top));
+
+    for (single_pixel, multi_pixel) in single.rgba.chunks(4).zip(multi.rgba.chunks(4)) {
+        assert!(
+            single_pixel.iter().all(|&c| c == single_pixel[0]),
+            "{single_pixel:?}"
+        );
+
+        // The multi-channel field's alpha is the true distance too.
+        assert!(
+            single_pixel[0].abs_diff(multi_pixel[3]) <= 2,
+            "{single_pixel:?} against {multi_pixel:?}"
+        );
+    }
 }

@@ -1,13 +1,13 @@
-//! Glyph distance fields: a multi-channel signed distance field plus the true distance, as an
-//! RGBA8 image per glyph, from which text of any size is drawn sharp.
+//! Glyph distance fields: signed distances to a glyph's outline as an RGBA8 image, from which text
+//! of any size is drawn sharp.
 
 use crate::{FontId, FontLibrary};
 use fdsm::bezier::scanline::FillRule;
-use fdsm::generate::generate_mtsdf;
-use fdsm::render::correct_sign_mtsdf;
-use fdsm::shape::Shape;
+use fdsm::generate::{generate_mtsdf, generate_sdf};
+use fdsm::render::{correct_sign_mtsdf, correct_sign_sdf};
+use fdsm::shape::{Contour, Shape};
 use fdsm::transform::Transform as _;
-use image::{ImageBuffer, Rgba};
+use image::{ImageBuffer, Luma, Rgba};
 use nalgebra::{Affine2, Similarity2, Vector2};
 
 /// The em size, in pixels, glyph fields are generated at.
@@ -17,11 +17,23 @@ pub const FIELD_RANGE: f32 = 6.0;
 /// Empty pixels kept around the outline so the field's edges are not cut off.
 pub const FIELD_PADDING: f32 = FIELD_RANGE / 2.0 + 1.0;
 
+/// How a font is used, which decides the kind of field its glyphs get.
+///
+/// The kind depends only on the role a font was registered for, never on which role came first for
+/// the same file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FieldKind {
+    /// Text: three channels whose median is the distance (sharp corners), and the true distance in
+    /// alpha.
+    Multi,
+    /// Icons and colour layers: the true distance in all four channels.
+    Single,
+}
+
 /// The distance field of one glyph.
 ///
-/// Each pixel holds four 8-bit channels: three whose median is the signed distance to the outline
-/// (128 on the outline, more inside) and the true single-channel distance in alpha. The image
-/// starts at the top.
+/// The median of the first three channels is the signed distance to the outline, 128 on it and
+/// more inside. The image starts at the top.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GlyphField {
     /// Width in pixels.
@@ -41,6 +53,7 @@ impl GlyphField {
     /// baseline is at y = 0, y growing downward: `(x, y, width, height)`.
     pub fn quad(&self, size: f32) -> (f32, f32, f32, f32) {
         let per_pixel = size / FIELD_EM_PIXELS;
+
         (
             self.left * size,
             -self.top * size,
@@ -50,51 +63,124 @@ impl GlyphField {
     }
 }
 
+/// The largest side of a glyph field, in pixels.
+const MAX_FIELD_SIDE: u32 = 4096;
+
+/// Where a glyph's outline sits in its field: its size in font units and the scale and offset that
+/// take font units to field pixels.
+struct Placement {
+    width: u32,
+    height: u32,
+    scale: f64,
+    shift: Vector2<f64>,
+    x_min: f64,
+    y_max: f64,
+}
+
+impl Placement {
+    fn new(bbox: ttf_parser::Rect, units_per_em: f64) -> Option<Self> {
+        let scale = f64::from(FIELD_EM_PIXELS) / units_per_em;
+        let pad = f64::from(FIELD_PADDING);
+
+        let (x_min, y_min) = (f64::from(bbox.x_min), f64::from(bbox.y_min));
+        let (x_max, y_max) = (f64::from(bbox.x_max), f64::from(bbox.y_max));
+
+        let width = ((x_max - x_min) * scale + 2.0 * pad).ceil() as u32;
+        let height = ((y_max - y_min) * scale + 2.0 * pad).ceil() as u32;
+
+        if width == 0 || height == 0 || width > MAX_FIELD_SIDE || height > MAX_FIELD_SIDE {
+            return None;
+        }
+
+        Some(Self {
+            width,
+            height,
+            scale,
+            shift: Vector2::new(pad - x_min * scale, pad - y_min * scale),
+            x_min,
+            y_max,
+        })
+    }
+
+    fn transform(&self) -> Affine2<f64> {
+        nalgebra::convert(Similarity2::new(self.shift, 0.0, self.scale))
+    }
+}
+
+/// Flips rows, because the generator puts y = 0 at the bottom of the glyph and images start at
+/// the top.
+fn flip_rows(raw: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let row = width as usize * 4;
+    let mut flipped = vec![0_u8; row * height as usize];
+
+    for (y, source) in raw.chunks_exact(row).enumerate() {
+        let target = (height as usize - 1 - y) * row;
+
+        flipped[target..target + row].copy_from_slice(source);
+    }
+
+    flipped
+}
+
+/// A multi-channel field with the true distance in alpha.
+fn multi_channel(shape: Shape<Contour>, place: &Placement) -> Vec<u8> {
+    let colored = Shape::edge_coloring_simple(shape, 0.03, 0x5eed_f00d);
+    let prepared = colored.prepare();
+
+    let mut field: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::new(place.width, place.height);
+
+    generate_mtsdf(&prepared, f64::from(FIELD_RANGE), &mut field);
+    correct_sign_mtsdf(&mut field, &prepared, FillRule::Nonzero);
+
+    flip_rows(field.as_raw(), place.width, place.height)
+}
+
+/// A single-channel field, copied into all four channels.
+fn single_channel(shape: &Shape<Contour>, place: &Placement) -> Vec<u8> {
+    let prepared = shape.prepare();
+
+    let mut field: ImageBuffer<Luma<u8>, Vec<u8>> = ImageBuffer::new(place.width, place.height);
+
+    generate_sdf(&prepared, f64::from(FIELD_RANGE), &mut field);
+    correct_sign_sdf(&mut field, &prepared, FillRule::Nonzero);
+
+    let mut rgba = Vec::with_capacity(field.as_raw().len() * 4);
+
+    for &distance in field.as_raw() {
+        rgba.extend_from_slice(&[distance; 4]);
+    }
+
+    flip_rows(&rgba, place.width, place.height)
+}
+
 impl FontLibrary {
     /// Makes the distance field of `glyph` in `font`, or `None` for a glyph with no outline (a
     /// space), an unknown font or an unreadable glyph.
-    pub fn glyph_field(&self, font: FontId, glyph: u32) -> Option<GlyphField> {
+    pub fn glyph_field(&self, font: FontId, glyph: u32, kind: FieldKind) -> Option<GlyphField> {
         let entry = self.fonts.get(font.0 as usize)?;
         let face = ttf_parser::Face::parse(&entry.data, entry.index).ok()?;
         let id = ttf_parser::GlyphId(u16::try_from(glyph).ok()?);
+
         let bbox = face.glyph_bounding_box(id)?;
-        let upm = f64::from(entry.metrics.units_per_em);
-        let scale = f64::from(FIELD_EM_PIXELS) / upm;
-        let pad = f64::from(FIELD_PADDING);
-        let (x_min, y_min) = (f64::from(bbox.x_min), f64::from(bbox.y_min));
-        let (w, h) = (
-            (f64::from(bbox.x_max) - x_min) * scale + 2.0 * pad,
-            (f64::from(bbox.y_max) - y_min) * scale + 2.0 * pad,
-        );
-        let (width, height) = (w.ceil() as u32, h.ceil() as u32);
-        if width == 0 || height == 0 || width > 4096 || height > 4096 {
-            return None;
-        }
+        let place = Placement::new(bbox, f64::from(entry.metrics.units_per_em))?;
+
         let mut shape = fdsm_ttf_parser::load_shape_from_face(&face, id)?;
-        shape.transform(&nalgebra::convert::<_, Affine2<f64>>(Similarity2::new(
-            Vector2::new(pad - x_min * scale, pad - y_min * scale),
-            0.0,
-            scale,
-        )));
-        let colored = Shape::edge_coloring_simple(shape, 0.03, 0x5eed_f00d);
-        let prepared = colored.prepare();
-        let mut field: ImageBuffer<Rgba<u8>, Vec<u8>> = ImageBuffer::new(width, height);
-        generate_mtsdf(&prepared, f64::from(FIELD_RANGE), &mut field);
-        correct_sign_mtsdf(&mut field, &prepared, FillRule::Nonzero);
-        // The generator puts y = 0 at the bottom of the glyph; the image starts at the top.
-        let row = width as usize * 4;
-        let mut rgba = vec![0_u8; row * height as usize];
-        for (y, source) in field.as_raw().chunks_exact(row).enumerate() {
-            let target = (height as usize - 1 - y) * row;
-            rgba[target..target + row].copy_from_slice(source);
-        }
+        shape.transform(&place.transform());
+
+        let rgba = match kind {
+            FieldKind::Multi => multi_channel(shape, &place),
+            FieldKind::Single => single_channel(&shape, &place),
+        };
+
         let em = FIELD_EM_PIXELS;
+        let pad = f64::from(FIELD_PADDING);
+
         Some(GlyphField {
-            width,
-            height,
+            width: place.width,
+            height: place.height,
             rgba,
-            left: (x_min * scale - pad) as f32 / em,
-            top: ((f64::from(bbox.y_max)) * scale + pad) as f32 / em,
+            left: (place.x_min * place.scale - pad) as f32 / em,
+            top: (place.y_max * place.scale + pad) as f32 / em,
         })
     }
 }
