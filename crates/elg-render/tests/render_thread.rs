@@ -1,0 +1,553 @@
+//! The render thread: what it draws, shows and says about each frame, run on a real device (the CPU
+//! one when `ELG_GPU_SOFTWARE=1`) with presenters that keep what they are shown.
+
+use elg_core::Error;
+use elg_display::{Command, RectCommand, Scene};
+use elg_geometry::{CornerRadii, Rect, Size};
+use elg_gpu::{GpuContext, GpuOptions};
+use elg_paint::{Color, ShapeStyle};
+use elg_render::{
+    FrameMailbox, FrameOutcome, FrameResult, OffscreenPresenter, Prepared, Presenter, Record,
+    RenderCommand, RenderThread, WindowFrame, WindowId,
+};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const LONG: Duration = Duration::from_secs(30);
+
+type LoseDevice = Arc<dyn Fn() + Send + Sync>;
+
+struct Harness {
+    thread: RenderThread,
+    mailbox: Arc<FrameMailbox<RenderCommand>>,
+    lose_device: Arc<Mutex<Option<LoseDevice>>>,
+}
+
+/// A render thread on a real device, or `None` on a machine with no adapter.
+fn start() -> Option<Harness> {
+    let mailbox = Arc::new(FrameMailbox::new());
+    let lose_device = Arc::new(Mutex::new(None));
+    let slot = lose_device.clone();
+
+    let started = RenderThread::start_with_context(mailbox.clone(), move || {
+        let context = GpuContext::new(GpuOptions::from_env())?;
+
+        *slot.lock().unwrap() = Some(context.loss_trigger());
+
+        Ok(Prepared {
+            context,
+            first: None,
+        })
+    });
+
+    match started {
+        Ok(thread) => Some(Harness {
+            thread,
+            mailbox,
+            lose_device,
+        }),
+        Err(error) => {
+            assert!(
+                std::env::var("ELG_GPU_REQUIRED").is_err(),
+                "no adapter, and ELG_GPU_REQUIRED is set: {error}"
+            );
+            eprintln!("skipping: {error}");
+
+            None
+        }
+    }
+}
+
+impl Harness {
+    /// Adds a window shown by a presenter that keeps what it is shown.
+    fn add(&self, id: u32) -> Arc<Mutex<Record>> {
+        let (presenter, record) = OffscreenPresenter::new();
+
+        self.mailbox.post_command(RenderCommand::AddWindow {
+            window: WindowId(id),
+            make_presenter: Box::new(move |_| Ok(Box::new(presenter) as Box<dyn Presenter>)),
+        });
+
+        record
+    }
+
+    fn post(&self, id: u32, scene: &Arc<Scene>, show_again: bool) -> u64 {
+        let size = (scene.size.width as u32, scene.size.height as u32);
+        let mut frame = WindowFrame::new(WindowId(id), size, 1.0, scene.clone());
+
+        frame.show_again = show_again;
+
+        self.mailbox.post_frame(frame)
+    }
+
+    fn wait(&self, sequence: u64) {
+        assert!(
+            self.mailbox.wait_until_done(sequence, LONG),
+            "the render thread did not get to {sequence}"
+        );
+    }
+
+    fn results(&self) -> Vec<FrameResult> {
+        let mut out = Vec::new();
+
+        self.mailbox.take_results(&mut out, false);
+
+        out
+    }
+}
+
+fn result(window: u32, sequence: u64, outcome: FrameOutcome) -> FrameResult {
+    FrameResult {
+        window: WindowId(window),
+        sequence,
+        outcome,
+    }
+}
+
+fn bar(x: f32, color: Color) -> Arc<Scene> {
+    let command = Command::Rect(RectCommand {
+        rect: Rect::new(x, 4.0, 10.0, 12.0),
+        radii: CornerRadii::default(),
+        fill: ShapeStyle::Color(color),
+        border: Color::CLEAR,
+        border_width: 0.0,
+    });
+
+    Arc::new(Scene {
+        size: Size::new(40.0, 20.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![command],
+    })
+}
+
+fn red() -> Color {
+    Color::new(1.0, 0.0, 0.0, 1.0)
+}
+
+fn count(record: &Arc<Mutex<Record>>) -> u64 {
+    record.lock().unwrap().count
+}
+
+#[test]
+fn each_frame_is_answered_with_its_sequence_and_what_became_of_it() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+
+    // The first frame is drawn and shown.
+    let first = h.post(1, &a, false);
+    h.wait(first);
+
+    assert_eq!(h.results(), vec![result(1, first, FrameOutcome::Presented)]);
+    assert_eq!(count(&record), 1);
+    assert_eq!(record.lock().unwrap().size, (40, 20));
+
+    // The same frame again has no damage, and shows nothing.
+    let same = h.post(1, &a, false);
+    h.wait(same);
+
+    assert_eq!(h.results(), vec![result(1, same, FrameOutcome::NoDamage)]);
+    assert_eq!(count(&record), 1);
+
+    // Asked to show the window again, it does.
+    let again = h.post(1, &a, true);
+    h.wait(again);
+
+    assert_eq!(h.results(), vec![result(1, again, FrameOutcome::Presented)]);
+    assert_eq!(count(&record), 2);
+
+    // A frame that was shown gives the window's pixels: red where the bar is.
+    let pixels = record.lock().unwrap().pixels.clone();
+    let at = |x: usize, y: usize| &pixels[(y * 40 + x) * 4..(y * 40 + x) * 4 + 4];
+
+    assert_eq!(at(8, 8), &[255, 0, 0, 255]);
+    assert_eq!(at(30, 8), &[0, 0, 0, 255]);
+
+    assert_eq!(h.thread.error(), None);
+}
+
+#[test]
+fn a_hidden_window_draws_and_shows_nothing_and_says_so() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+    let b = bar(20.0, red());
+
+    let first = h.post(1, &a, false);
+    h.wait(first);
+    h.results();
+
+    h.mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: false,
+    });
+
+    // A frame that differs from the last one drawn is hidden; one that does not has no damage.
+    let changed = h.post(1, &b, false);
+    let unchanged = h.post(1, &a, false);
+
+    h.wait(unchanged);
+
+    // The two were one batch or two: the later answers for the earlier when they were merged.
+    let results = h.results();
+    let last = results.last().unwrap();
+
+    assert_eq!(last.sequence, unchanged);
+    assert_eq!(last.outcome, FrameOutcome::NoDamage);
+    assert!(
+        results
+            .iter()
+            .all(|r| r.sequence == changed || r.sequence == unchanged)
+    );
+    assert_eq!(count(&record), 1, "nothing was shown while hidden");
+
+    // Shown again, the window shows the newest frame.
+    h.mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: true,
+    });
+
+    let back = h.post(1, &b, false);
+    h.wait(back);
+
+    assert_eq!(h.results(), vec![result(1, back, FrameOutcome::Presented)]);
+    assert_eq!(count(&record), 2);
+}
+
+/// Holds the render thread inside the batch that has this command, until the sender is used.
+fn hold(h: &Harness) -> mpsc::Sender<()> {
+    let (release, wait) = mpsc::channel::<()>();
+
+    h.mailbox.post_command(RenderCommand::AddWindow {
+        window: WindowId(1000),
+        make_presenter: Box::new(move |_| {
+            let _ = wait.recv_timeout(LONG);
+            let (presenter, _) = OffscreenPresenter::new();
+
+            Ok(Box::new(presenter) as Box<dyn Presenter>)
+        }),
+    });
+
+    // Let the thread take the batch and get into the command.
+    std::thread::sleep(Duration::from_millis(100));
+
+    release
+}
+
+#[test]
+fn commands_run_before_the_frames_of_their_batch_and_removed_windows_are_not_drawn() {
+    let Some(h) = start() else { return };
+    let eight = h.add(8);
+    let a = bar(5.0, red());
+
+    let first = h.post(8, &a, false);
+    h.wait(first);
+    h.results();
+
+    let release = hold(&h);
+
+    // All of this is one batch. A frame posted before the command that adds its window is drawn.
+    let before_add = h.post(5, &a, false);
+    let five = h.add(5);
+
+    // A window that is added and removed in the batch draws nothing.
+    let six = h.add(6);
+    h.mailbox
+        .post_command(RenderCommand::RemoveWindow(WindowId(6)));
+    h.post(6, &a, false);
+
+    // A window with a pending frame that is removed is not drawn either.
+    h.post(8, &bar(9.0, red()), false);
+    h.mailbox
+        .post_command(RenderCommand::RemoveWindow(WindowId(8)));
+
+    // And a window nobody added has no frames drawn.
+    let last = h.post(77, &a, false);
+
+    release.send(()).unwrap();
+    h.wait(last);
+
+    assert_eq!(
+        h.results(),
+        vec![result(5, before_add, FrameOutcome::Presented)]
+    );
+    assert_eq!(count(&five), 1);
+    assert_eq!(count(&six), 0);
+    assert_eq!(
+        count(&eight),
+        1,
+        "the frame pending when it was removed was dropped"
+    );
+}
+
+#[test]
+fn a_frame_that_could_not_be_shown_has_no_outcome_and_the_next_one_answers_for_it() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+    let b = bar(20.0, red());
+
+    let first = h.post(1, &a, false);
+    h.wait(first);
+    h.results();
+
+    // The surface is lost: the changed frame is drawn and cannot be shown.
+    record.lock().unwrap().lose_surface = true;
+
+    let lost = h.post(1, &b, false);
+    h.wait(lost);
+
+    assert_eq!(h.results(), vec![], "no outcome");
+    assert_eq!(count(&record), 1);
+    assert_eq!(record.lock().unwrap().surfaces, 2, "a new surface was made");
+
+    // The next frame has nothing new, and shows what was drawn, on the new surface, all of it.
+    let next = h.post(1, &b, false);
+    h.wait(next);
+
+    assert_eq!(h.results(), vec![result(1, next, FrameOutcome::Presented)]);
+    assert_eq!(count(&record), 2);
+    assert!(record.lock().unwrap().damage.is_empty(), "the whole window");
+
+    let pixels = record.lock().unwrap().pixels.clone();
+
+    assert_eq!(
+        &pixels[(8 * 40 + 24) * 4..(8 * 40 + 24) * 4 + 4],
+        &[255, 0, 0, 255]
+    );
+}
+
+#[test]
+fn what_was_drawn_but_not_shown_is_shown_by_the_next_frame_even_when_it_draws_nothing() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+    let b = bar(20.0, red());
+
+    let first = h.post(1, &a, false);
+    h.wait(first);
+    h.results();
+
+    // The surface is not ready: the changed frame is drawn and not shown, and no surface is made.
+    record.lock().unwrap().skip_next = true;
+
+    let skipped = h.post(1, &b, false);
+    h.wait(skipped);
+
+    assert_eq!(h.results(), vec![]);
+    assert_eq!(count(&record), 1);
+    assert_eq!(record.lock().unwrap().surfaces, 1);
+
+    // The scene is the same, with nothing to draw, and the window still gets to show it.
+    let next = h.post(1, &b, false);
+    h.wait(next);
+
+    assert_eq!(h.results(), vec![result(1, next, FrameOutcome::Presented)]);
+    assert_eq!(count(&record), 2);
+
+    let pixels = record.lock().unwrap().pixels.clone();
+
+    assert_eq!(
+        &pixels[(8 * 40 + 24) * 4..(8 * 40 + 24) * 4 + 4],
+        &[255, 0, 0, 255]
+    );
+}
+
+#[test]
+fn a_lost_device_is_replaced_and_every_window_is_drawn_again() {
+    let Some(h) = start() else { return };
+    let one = h.add(1);
+    let two = h.add(2);
+
+    let a = h.post(1, &bar(5.0, red()), false);
+    let b = h.post(2, &bar(25.0, Color::new(0.0, 1.0, 0.0, 1.0)), false);
+
+    h.wait(b.max(a));
+    h.results();
+
+    assert_eq!((count(&one), count(&two)), (1, 1));
+
+    let before = (
+        one.lock().unwrap().pixels.clone(),
+        two.lock().unwrap().pixels.clone(),
+    );
+
+    // The device is lost. Nothing is posted: the thread notices when it next goes round.
+    let lose = h.lose_device.lock().unwrap().clone().unwrap();
+
+    lose();
+    h.mailbox.wake();
+
+    let deadline = Instant::now() + LONG;
+
+    while (count(&one) < 2 || count(&two) < 2) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(
+        (count(&one), count(&two)),
+        (2, 2),
+        "both windows were shown again"
+    );
+    assert_eq!(one.lock().unwrap().pixels, before.0);
+    assert_eq!(two.lock().unwrap().pixels, before.1);
+    assert_eq!(h.thread.error(), None);
+    assert!(
+        h.results().is_empty(),
+        "no frame of the UI thread's was answered by it"
+    );
+}
+
+#[test]
+fn a_thread_that_is_asked_to_stop_stops_and_waiters_are_let_go() {
+    let Some(h) = start() else { return };
+
+    h.add(1);
+
+    let started = Instant::now();
+    let Harness {
+        thread, mailbox, ..
+    } = h;
+
+    thread.stop();
+
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    // Closed: a wait for anything returns at once and posts are refused.
+    assert!(mailbox.wait_until_done(u64::MAX, Duration::ZERO));
+    assert_eq!(
+        mailbox.post_command(RenderCommand::RemoveWindow(WindowId(1))),
+        1
+    );
+}
+
+#[test]
+fn a_context_that_cannot_be_made_is_the_error_start_returns() {
+    let mailbox = Arc::new(FrameMailbox::new());
+
+    let started =
+        RenderThread::start_with_context(mailbox, || Err(Error::gpu("no device for you")));
+
+    let Err(error) = started else {
+        panic!("it started");
+    };
+
+    assert_eq!(error.message(), "no device for you");
+}
+
+const REGULAR: &[u8] = include_bytes!("../../elg-text/tests/data/NotoSans-Regular-golden.ttf");
+
+fn word_scene(fonts: &elg_text::FontLibrary, font: elg_text::FontId) -> Arc<Scene> {
+    let layout = fonts
+        .layout("HELLO", &elg_text::LayoutOptions::new(font, 24.0))
+        .expect("the font is registered");
+
+    let run = elg_display::GlyphRun::from_layout(
+        fonts,
+        &layout,
+        font,
+        elg_text::FieldKind::Multi,
+        24.0,
+        Color::WHITE,
+        elg_geometry::Point::new(4.0, 4.0),
+        layout.width(),
+        elg_text::TextAlignment::Leading,
+        1.0,
+    );
+
+    Arc::new(Scene {
+        size: Size::new(120.0, 40.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![Command::Glyphs(run)],
+    })
+}
+
+fn lit(pixels: &[u8]) -> usize {
+    pixels.chunks(4).filter(|p| p[0] > 128).count()
+}
+
+#[test]
+fn text_whose_glyphs_arrive_later_is_drawn_again_without_a_new_frame_and_an_idle_thread_waits() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+
+    let mut library = elg_text::FontLibrary::new();
+    let font = library
+        .register(
+            REGULAR,
+            0,
+            elg_text::FontDescription {
+                family: "Noto Sans".into(),
+                weight: elg_text::Weight::REGULAR,
+                italic: false,
+            },
+        )
+        .expect("the test font loads");
+    let fonts = Arc::new(library);
+
+    h.mailbox
+        .post_command(RenderCommand::SetFonts(fonts.clone()));
+
+    let scene = word_scene(&fonts, font);
+    let sequence = h.post(1, &scene, false);
+
+    h.wait(sequence);
+
+    // The frame the UI thread posted is the only one answered, whatever is drawn after it.
+    assert_eq!(
+        h.results(),
+        vec![result(1, sequence, FrameOutcome::Presented)]
+    );
+
+    // The glyphs are made on other threads; when they are in, the window is drawn again.
+    let deadline = Instant::now() + LONG;
+
+    while lit(&record.lock().unwrap().pixels) < 60 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let drawn = record.lock().unwrap().pixels.clone();
+
+    assert!(
+        lit(&drawn) > 60,
+        "the text is drawn: {} pixels",
+        lit(&drawn)
+    );
+    assert!(h.results().is_empty(), "nothing was asked for the redraw");
+
+    // The same scene, drawn whole by a renderer that waits for its glyphs.
+    let Ok(context) = GpuContext::new(GpuOptions::from_env()) else {
+        return;
+    };
+    let mut reference = elg_gpu::FrameRenderer::new();
+
+    reference.set_fonts(fonts);
+    reference.set_full_redraw(true);
+    reference.render_sized(&context, &scene, (120, 40));
+
+    let expected = reference.image().unwrap().read_pixels(&context);
+    let worst = drawn
+        .iter()
+        .zip(&expected)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+
+    assert!(worst <= 1, "{worst}");
+
+    // With nothing left to do, the thread waits: it does not go round and round.
+    std::thread::sleep(Duration::from_millis(100));
+
+    let before = h.thread.turns();
+
+    std::thread::sleep(Duration::from_millis(300));
+
+    assert!(
+        h.thread.turns() - before <= 1,
+        "{} turns while idle",
+        h.thread.turns() - before
+    );
+}
