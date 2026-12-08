@@ -13,6 +13,8 @@ pub enum Kind {
     Rect = 0,
     /// A box shadow.
     BoxShadow = 4,
+    /// A raster image.
+    Image = 6,
     /// An inner shadow.
     InnerShadow = 7,
 }
@@ -79,6 +81,26 @@ impl QuadInstance {
 
 const _: () = assert!(std::mem::size_of::<QuadInstance>() == 160);
 
+/// What one pass draws: the instances, the gradient stop table they index, and which image each
+/// stretch of them samples.
+#[derive(Clone, Copy)]
+pub struct Draw<'a> {
+    /// The instances, in painter's order.
+    pub instances: &'a [QuadInstance],
+    /// The gradient stops.
+    pub stops: &'a [[f32; 4]],
+    /// Stretches of instances that share an image.
+    pub runs: &'a [Run],
+}
+
+/// A stretch of instances drawn with the same image bound, or none.
+pub struct Run {
+    /// Which instances.
+    pub instances: std::ops::Range<u32>,
+    /// The image's texture and sampler.
+    pub image: Option<wgpu::BindGroup>,
+}
+
 /// The pipeline, created when the first frame needs it.
 pub struct QuadPipeline {
     pipeline: wgpu::RenderPipeline,
@@ -87,6 +109,8 @@ pub struct QuadPipeline {
     /// Layout of group 1: gradient stops and the frame uniform.
     pub frame_layout: wgpu::BindGroupLayout,
     image: wgpu::BindGroup,
+    /// The trilinear sampler images are drawn with.
+    pub sampler: wgpu::Sampler,
 }
 
 fn image_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -243,6 +267,7 @@ impl QuadPipeline {
             pipeline,
             image_layout,
             frame_layout,
+            sampler,
             image,
         }
     }
@@ -255,10 +280,14 @@ impl QuadPipeline {
         target: &wgpu::TextureView,
         size: (u32, u32),
         clear: Option<[f32; 4]>,
-        instances: &[QuadInstance],
-        stops: &[[f32; 4]],
+        draw: &Draw<'_>,
     ) {
         use wgpu::util::DeviceExt;
+        let Draw {
+            instances,
+            stops,
+            runs,
+        } = *draw;
         let device = &context.device;
         let stop_data: &[[f32; 4]] = if stops.is_empty() {
             &[[0.0; 4]; 2]
@@ -328,11 +357,13 @@ impl QuadPipeline {
             });
             if let Some(buffer) = &instance_buffer {
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &self.image, &[]);
                 pass.set_bind_group(1, &frame_group, &[]);
                 pass.set_bind_group(2, &self.image, &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
-                pass.draw(0..4, 0..instances.len() as u32);
+                for run in runs {
+                    pass.set_bind_group(0, run.image.as_ref().unwrap_or(&self.image), &[]);
+                    pass.draw(0..4, run.instances.clone());
+                }
             }
         }
         context.queue.submit([encoder.finish()]);

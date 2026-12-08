@@ -249,9 +249,128 @@ fn a_box_shadow_is_half_strength_at_the_edge_and_fades_outward() {
 #[test]
 fn no_pipeline_exists_before_the_first_frame() {
     let Some(context) = context() else { return };
-    let renderer = Renderer::new();
+    let mut renderer = Renderer::new();
     assert!(!renderer.has_quad_pipeline());
     let target = Target::offscreen(&context, 4, 4);
     renderer.render(&context, &scene(4, 4, vec![]), &target);
     assert!(renderer.has_quad_pipeline());
+}
+
+/// An opaque white texel beside transparent red ones (or a checkerboard of them). Filtered with
+/// straight alpha, the red would tint the pixels between the white texels.
+fn white_beside_clear_red(
+    width: u32,
+    height: u32,
+    checkered: bool,
+) -> std::sync::Arc<elg_display::Image> {
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let white = if checkered { (x + y) % 2 == 0 } else { x == 0 };
+            let v = if white { 255 } else { 0 };
+            rgba.extend_from_slice(&[255, v, v, v]);
+        }
+    }
+    elg_display::Image::new(width, height, rgba)
+}
+
+fn gray(pixel: [u8; 4]) -> bool {
+    pixel[0].abs_diff(pixel[1]) <= 2 && pixel[1].abs_diff(pixel[2]) <= 2
+}
+
+fn image(rect: Rect, image: std::sync::Arc<elg_display::Image>) -> Command {
+    Command::Image(elg_display::ImageCommand {
+        rect,
+        uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+        image,
+        opacity: 1.0,
+    })
+}
+
+#[test]
+fn images_are_filtered_with_premultiplied_alpha_when_drawn_larger() {
+    let Some(context) = context() else { return };
+    let s = scene(
+        100,
+        10,
+        vec![image(
+            Rect::new(0.0, 0.0, 100.0, 10.0),
+            white_beside_clear_red(2, 1, false),
+        )],
+    );
+    let frame = draw(&context, &s);
+    let between = frame.at(50, 5);
+    assert!(
+        between[1] > 60 && between[1] < 240,
+        "partly white: {between:?}"
+    );
+    for x in 0..100 {
+        assert!(gray(frame.at(x, 5)), "x = {x}: {:?}", frame.at(x, 5));
+    }
+}
+
+#[test]
+fn images_are_filtered_with_premultiplied_alpha_when_drawn_smaller_through_their_mipmaps() {
+    let Some(context) = context() else { return };
+    let s = scene(
+        4,
+        4,
+        vec![image(
+            Rect::new(0.0, 0.0, 4.0, 4.0),
+            white_beside_clear_red(64, 64, true),
+        )],
+    );
+    let frame = draw(&context, &s);
+    let average = frame.at(2, 2);
+    assert!(average[1] > 60, "{average:?}");
+    assert!(gray(average), "{average:?}");
+}
+
+#[test]
+fn an_image_draws_with_its_opacity_and_each_image_keeps_its_own_texture() {
+    let Some(context) = context() else { return };
+    let white = elg_display::Image::new(1, 1, vec![255, 255, 255, 255]);
+    let blue = elg_display::Image::new(1, 1, vec![0, 0, 255, 255]);
+    let faded = Command::Image(elg_display::ImageCommand {
+        rect: Rect::new(4.0, 0.0, 4.0, 4.0),
+        uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+        image: white.clone(),
+        opacity: 0.5,
+    });
+    let s = scene(
+        8,
+        4,
+        vec![
+            image(Rect::new(0.0, 0.0, 4.0, 4.0), blue.clone()),
+            faded,
+            image(Rect::new(0.0, 0.0, 2.0, 2.0), white),
+        ],
+    );
+    let target = Target::offscreen(&context, 8, 4);
+    let mut renderer = Renderer::new();
+    renderer.render(&context, &s, &target);
+    let frame = Frame {
+        pixels: target.read_pixels(&context),
+        width: 8,
+    };
+    assert_eq!(frame.at(3, 3), [0, 0, 255, 255]);
+    assert_eq!(frame.at(0, 0), [255, 255, 255, 255]);
+    assert!(
+        near(frame.at(6, 2)[0], 188, 2),
+        "half-opaque white over black: {:?}",
+        frame.at(6, 2)
+    );
+    assert_eq!(
+        renderer.textures().len(),
+        2,
+        "one texture per distinct image"
+    );
+    renderer.render(&context, &s, &target);
+    assert_eq!(renderer.textures().len(), 2, "drawing again reuses them");
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
 }

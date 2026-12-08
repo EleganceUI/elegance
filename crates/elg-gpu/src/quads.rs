@@ -1,17 +1,22 @@
 //! Turning a scene into quad instances.
 
 use crate::{Kind, Paint, QuadInstance};
-use elg_display::{BoxShadowCommand, Command, InnerShadowCommand, RectCommand, Scene};
+use elg_display::{
+    BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, RectCommand, Scene,
+};
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
     AngularGradient, Color, EllipticalGradient, LinearGradient, RadialGradient, ShapeStyle, Stops,
 };
+use std::sync::Arc;
 
 /// Instances in painter's order, the gradient stops they refer to, and what could not be drawn.
 #[derive(Debug, Default)]
 pub struct QuadBatch {
     /// The instances.
     pub instances: Vec<QuadInstance>,
+    /// For each instance, the image it samples, if any.
+    pub images: Vec<Option<Arc<Image>>>,
     /// Pairs of vectors per stop: straight sRGB colour, then `(location, 0, 0, 0)`.
     pub stops: Vec<[f32; 4]>,
     /// How many commands this batch cannot draw yet (glyphs, paths, images, video, layers).
@@ -157,7 +162,7 @@ impl Builder {
             self.batch.unsupported += 1;
             return;
         };
-        self.batch.instances.push(quad);
+        self.push(quad, None);
     }
 
     fn box_shadow(&mut self, c: &BoxShadowCommand, clip: &ClipState) {
@@ -169,7 +174,7 @@ impl Builder {
         quad.shape = radii_in_pixels(c.radii, self.scale, rect);
         quad.color = c.color.to_linear_premultiplied();
         quad.extra[1] = c.radius.max(0.0) * self.scale / 2.0;
-        self.batch.instances.push(quad);
+        self.push(quad, None);
     }
 
     fn inner_shadow(&mut self, c: &InnerShadowCommand, clip: &ClipState) {
@@ -184,7 +189,25 @@ impl Builder {
         quad.params[0] = c.spread * s;
         quad.border_color = [c.offset.x * s, c.offset.y * s, 0.0, 0.0];
         quad.extra[1] = c.radius.max(0.0) * s / 2.0;
+        self.push(quad, None);
+    }
+
+    fn image(&mut self, c: &ImageCommand, clip: &ClipState) {
+        let rect = self.pixels(c.rect, clip);
+        if rect.is_empty() || c.opacity.is_nan() || c.opacity <= 0.0 {
+            return;
+        }
+        let mut quad = self.instance(Kind::Image, rect, clip);
+        let uv = c.uv;
+        quad.shape = [uv.x, uv.y, uv.max_x(), uv.max_y()];
+        quad.color = [0.0, 0.0, 0.0, c.opacity.min(1.0)];
         self.batch.instances.push(quad);
+        self.batch.images.push(Some(c.image.clone()));
+    }
+
+    fn push(&mut self, quad: QuadInstance, image: Option<Arc<Image>>) {
+        self.batch.instances.push(quad);
+        self.batch.images.push(image);
     }
 
     fn commands(&mut self, commands: &[Command], clip: &ClipState) {
@@ -193,6 +216,7 @@ impl Builder {
                 Command::Rect(c) => self.rect(c, clip),
                 Command::BoxShadow(c) => self.box_shadow(c, clip),
                 Command::InnerShadow(c) => self.inner_shadow(c, clip),
+                Command::Image(c) => self.image(c, clip),
                 Command::Clip(c) => {
                     let rect = self.pixels(c.rect, clip);
                     self.clipped(
@@ -214,11 +238,7 @@ impl Builder {
                     );
                     self.clipped(viewport, [0.0; 4], clip, shift, &c.children);
                 }
-                Command::Glyphs(_)
-                | Command::Path(_)
-                | Command::Image(_)
-                | Command::Video(_)
-                | Command::Layer(_) => {
+                Command::Glyphs(_) | Command::Path(_) | Command::Video(_) | Command::Layer(_) => {
                     self.batch.unsupported += 1;
                 }
             }
