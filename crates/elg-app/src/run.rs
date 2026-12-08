@@ -674,6 +674,9 @@ impl Run<'_> {
     fn finish(mut self) -> Result<ExitCode, Error> {
         self.run_presented(true);
 
+        // A run can end in a turn that still builds frames, which ask for things as every frame does.
+        self.give_fullscreen_requests();
+
         // Windows still open when the run ends are gone with it: their callbacks are dropped
         // uncalled, and handles that outlive the run read them as not fullscreen.
         for window in &self.live {

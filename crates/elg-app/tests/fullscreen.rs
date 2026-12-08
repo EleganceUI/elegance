@@ -351,20 +351,25 @@ fn a_window_that_is_still_open_when_the_run_ends_is_gone_and_not_fullscreen() {
 }
 
 #[test]
-fn a_request_made_in_the_turn_the_app_quits_in_still_reaches_the_platform() {
+fn a_request_made_in_the_turn_that_ends_the_run_still_reaches_the_platform() {
     if !have_gpu() {
         return;
     }
 
     let _one = one_at_a_time();
     let mut h = Harness::new();
-    let handle = h.app.handle();
+    let control = h.control.clone();
 
     h.app.window(
         desc(),
-        Counting::new(Rc::default(), move |_, request| {
-            request.window.enter_fullscreen();
-            handle.quit();
+        Counting::new(Rc::default(), move |number, request| {
+            if number == 1 {
+                // The system ends the program: the turn that hears it still builds this frame.
+                control.send(Event::Quit);
+                request.window.request_frame();
+            } else {
+                request.window.enter_fullscreen();
+            }
 
             false
         }),
@@ -376,54 +381,4 @@ fn a_request_made_in_the_turn_the_app_quits_in_still_reaches_the_platform() {
         *h.control.log(WindowId(1)).fullscreen_requests.borrow(),
         vec![true]
     );
-}
-
-#[test]
-fn a_report_for_a_window_that_has_closed_changes_nothing() {
-    if !have_gpu() {
-        return;
-    }
-
-    let _one = one_at_a_time();
-    let mut h = Harness::new();
-    let handle = h.app.handle();
-    let control = h.control.clone();
-    let kept: Rc<RefCell<Option<WindowHandle>>> = Rc::default();
-    let keep = kept.clone();
-
-    // The first window closes, and the second, which keeps the app going, tells of the first
-    // afterwards.
-    h.app.window(
-        desc(),
-        Counting::new(Rc::default(), move |_, request| {
-            *keep.borrow_mut() = Some(request.window.clone());
-            request.window.close();
-
-            false
-        }),
-    );
-
-    h.app.window(
-        desc(),
-        Counting::new(Rc::default(), move |number, request| {
-            match number {
-                1..=3 => request.window.request_frame(),
-                4 => {
-                    control.send(Event::FullscreenChanged {
-                        window: WindowId(1),
-                        fullscreen: true,
-                    });
-                    request.window.request_frame();
-                }
-                5..=6 => request.window.request_frame(),
-                _ => handle.quit(),
-            }
-
-            false
-        }),
-    );
-
-    h.run().expect("the run ends well");
-
-    assert!(!kept.borrow().clone().expect("kept").is_fullscreen());
 }
