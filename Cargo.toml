@@ -10,6 +10,7 @@ members = [
     "crates/elg-display",
     "crates/elg-text",
     "crates/elg-render",
+    "crates/elg-platform",
     "xtask",
 ]
 
@@ -33,6 +34,10 @@ elg-paint = { path = "crates/elg-paint" }
 elg-display = { path = "crates/elg-display" }
 elg-text = { path = "crates/elg-text" }
 elg-render = { path = "crates/elg-render" }
+elg-platform = { path = "crates/elg-platform" }
+
+# The window handle types wgpu uses; one version for the whole workspace.
+raw-window-handle = "0.6"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

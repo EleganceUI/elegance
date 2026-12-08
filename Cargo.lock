@@ -245,6 +245,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "elg-platform"
+version = "0.1.0"
+dependencies = [
+ "elg-core",
+ "raw-window-handle",
+]
+
+[[package]]
 name = "elg-reactive"
 version = "0.1.0"
 dependencies = [

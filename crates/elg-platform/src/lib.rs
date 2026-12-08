@@ -1,0 +1,133 @@
+//! What the rest of Elegance needs of the system's windows: how to ask for one, what happens to it,
+//! and how to wait for that.
+//!
+//! This is the interface; a platform crate implements it. Input events (the pointer, the keyboard,
+//! text input, drag and drop) are not here yet: they arrive with the UI layer that consumes them.
+
+use elg_core::Error;
+use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// Names a window to the platform. Ids are made by the platform and not used again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowId(pub u32);
+
+/// How a window is asked for. Sizes are in points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowDesc {
+    pub title: String,
+    /// The size of the part of the window that has content, `(width, height)`.
+    pub size: (f32, f32),
+    /// The smallest the window may be made, if it has one.
+    pub min_size: Option<(f32, f32)>,
+    pub resizable: bool,
+}
+
+impl Default for WindowDesc {
+    fn default() -> Self {
+        Self {
+            title: "Elegance".into(),
+            size: (1280.0, 720.0),
+            min_size: None,
+            resizable: true,
+        }
+    }
+}
+
+/// Something that happened to a window, or to the program.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// The program is asked to end.
+    Quit,
+    /// A thread asked for a turn of the loop with the waker.
+    Wake,
+    /// The window's content needs to be shown again, whatever the window system's reason.
+    Exposed(WindowId),
+    /// The window's content is this many pixels across and high now.
+    Resized {
+        window: WindowId,
+        pixel_size: (u32, u32),
+    },
+    /// The window has this many pixels to a point now.
+    ScaleChanged { window: WindowId, scale: f32 },
+    /// The user, or the system, asks for the window to close. Nothing has closed yet.
+    CloseRequested(WindowId),
+    /// The window has the keyboard focus, or no longer has it.
+    FocusChanged { window: WindowId, focused: bool },
+    /// The window can be seen, or is hidden or minimized.
+    VisibilityChanged { window: WindowId, visible: bool },
+}
+
+/// What wakes the loop from another thread. Calling it makes the waiting call return with
+/// [`Event::Wake`] at the latest.
+pub type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// The handles of a window, which name it to the graphics system without owning it.
+#[derive(Debug, Clone, Copy)]
+pub struct Handles {
+    pub display: RawDisplayHandle,
+    pub window: RawWindowHandle,
+}
+
+/// A window of the system.
+pub trait Window {
+    fn id(&self) -> WindowId;
+
+    /// The size of the content in pixels.
+    fn pixel_size(&self) -> (u32, u32);
+
+    /// Pixels to a point.
+    fn scale(&self) -> f32;
+
+    /// Whether the window can be seen: it is shown, and not minimized.
+    fn visible(&self) -> bool;
+
+    fn set_title(&self, title: &str);
+
+    /// Shows the window. Windows are made hidden, and shown once their first frame is ready, so
+    /// that none appears blank.
+    fn show(&self);
+
+    fn hide(&self);
+
+    /// Asks for the content to be this many points across and high. The system may do otherwise;
+    /// [`Event::Resized`] says what it did.
+    fn request_size(&self, size: (f32, f32));
+
+    /// Asks for the window to close, as the user does: [`Event::CloseRequested`] follows.
+    fn request_close(&self);
+
+    /// The handles of the window, for making a surface to draw in.
+    fn handles(&self) -> Result<Handles, Error>;
+}
+
+/// The system's windows and the events that happen to them.
+///
+/// There is one platform to a process, made on the thread that is the UI thread. The graphics
+/// system refers to its windows and to the connection to the display by handles that own nothing,
+/// so they must be ended in this order: the graphics system stops drawing in a window (and the
+/// render thread, when it is stopped), then the window is destroyed, then the platform goes.
+pub trait Platform {
+    /// Makes a window, hidden. It is there when this returns.
+    fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error>;
+
+    /// Destroys a window. Whatever draws in it must be done with it first.
+    fn destroy_window(&mut self, window: WindowId);
+
+    fn window(&self, window: WindowId) -> Option<&dyn Window>;
+
+    /// Waits for an event, for `timeout` or for as long as it takes when there is none. `None`
+    /// when the time passed first.
+    fn wait_event(&mut self, timeout: Option<Duration>) -> Option<Event>;
+
+    /// The next event if there is one, without waiting.
+    fn poll_event(&mut self) -> Option<Event>;
+
+    /// What wakes [`wait_event`](Self::wait_event) from another thread.
+    fn waker(&self) -> Waker;
+
+    /// Whether a window must be shown before its first frame is drawn, as on window systems that
+    /// give a window no surface to draw in before it is.
+    fn shows_before_first_frame(&self) -> bool;
+}

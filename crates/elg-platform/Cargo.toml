@@ -1,0 +1,13 @@
+[package]
+name = "elg-platform"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-core.workspace = true
+raw-window-handle.workspace = true
+
+[lints]
+workspace = true
