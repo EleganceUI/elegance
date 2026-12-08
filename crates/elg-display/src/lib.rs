@@ -5,6 +5,7 @@ mod damage;
 mod items;
 mod scrolls;
 mod text_run;
+mod video;
 
 pub use command::{
     BoxShadowCommand, Clip, Command, ContentMode, FrameSource, GlyphRun, Image, ImageCommand,
@@ -15,3 +16,4 @@ pub use items::{Header, Item, Reader, items};
 pub use scrolls::{
     ScrollChanges, content_bounds, duplicate_scroll_ids, scroll_changes, scroll_changes_with,
 };
+pub use video::{PixelFormat, VideoFrame, VideoFrames, YuvMatrix, next_source_id};

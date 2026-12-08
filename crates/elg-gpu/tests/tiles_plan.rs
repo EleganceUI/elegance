@@ -173,6 +173,10 @@ fn drawn_from_tiles_or_directly_the_frame_differs_by_the_rounding_of_a_tile() {
 struct NoFrames;
 
 impl elg_display::FrameSource for NoFrames {
+    fn id(&self) -> u64 {
+        1
+    }
+
     fn version(&self) -> u64 {
         0
     }

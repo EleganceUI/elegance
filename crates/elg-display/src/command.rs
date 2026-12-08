@@ -54,8 +54,18 @@ impl PartialEq for Image {
 
 /// A source of video or GPU image frames that the render thread pulls from.
 pub trait FrameSource: Send + Sync + std::fmt::Debug {
+    /// A number no other source of this process has, for as long as the process runs: textures
+    /// made for one source are never taken for another's. [`next_source_id`](crate::next_source_id)
+    /// makes such numbers.
+    fn id(&self) -> u64;
+
     /// A number that changes whenever a new frame is available.
     fn version(&self) -> u64;
+
+    /// The newest frame, if the source has one in memory.
+    fn frame(&self) -> Option<crate::VideoFrame> {
+        None
+    }
 }
 
 /// How a video frame fits its rectangle.
