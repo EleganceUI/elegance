@@ -1,1 +1,5 @@
-//! elg-animation: see the workspace plan for this crate's scope.
+//! Animation curves, transitions and the frame clock.
+
+mod animation;
+
+pub use animation::Animation;

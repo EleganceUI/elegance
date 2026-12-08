@@ -1,0 +1,343 @@
+//! Animation curves: how far along an animation is after a given time.
+
+use std::f64::consts::PI;
+use std::rc::Rc;
+
+/// How close to the target a spring must be to count as settled.
+const SPRING_TOLERANCE: f64 = 0.0005;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Curve {
+    Linear,
+    EaseIn,
+    EaseOut,
+    EaseInOut,
+    Spring,
+    Custom,
+}
+
+/// A description of how a value moves from where it is to where it is going.
+///
+/// Cloning is cheap: a custom curve is shared.
+#[derive(Clone)]
+pub struct Animation {
+    curve: Curve,
+    /// Seconds, or a spring's response time.
+    duration: f64,
+    damping: f64,
+    delay: f64,
+    /// How many times it plays; negative plays forever.
+    plays: i32,
+    autoreverses: bool,
+    custom: Option<Rc<dyn Fn(f64) -> f64>>,
+}
+
+impl std::fmt::Debug for Animation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Animation")
+            .field("curve", &self.curve)
+            .field("duration", &self.duration)
+            .field("damping", &self.damping)
+            .field("delay", &self.delay)
+            .field("plays", &self.plays)
+            .field("autoreverses", &self.autoreverses)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The y of the cubic Bézier through (0,0), (x1,y1), (x2,y2), (1,1) at `x`, found by bisection.
+fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
+    let sample = |a1: f64, a2: f64, t: f64| {
+        let u = 1.0 - t;
+        3.0 * u * u * t * a1 + 3.0 * u * t * t * a2 + t * t * t
+    };
+    let (mut low, mut high, mut t) = (0.0, 1.0, x);
+    for _ in 0..24 {
+        let current = sample(x1, x2, t);
+        if (current - x).abs() < 1e-6 {
+            break;
+        }
+        if current < x {
+            low = t;
+        } else {
+            high = t;
+        }
+        t = (low + high) / 2.0;
+    }
+    sample(y1, y2, t)
+}
+
+impl Animation {
+    fn new(curve: Curve, duration: f64) -> Self {
+        Self {
+            curve,
+            duration,
+            damping: 1.0,
+            delay: 0.0,
+            plays: 1,
+            autoreverses: false,
+            custom: None,
+        }
+    }
+
+    /// Constant speed over `duration` seconds.
+    pub fn linear(duration: f64) -> Self {
+        Self::new(Curve::Linear, duration.max(0.0))
+    }
+
+    /// Starts slowly, over `duration` seconds.
+    pub fn ease_in(duration: f64) -> Self {
+        Self::new(Curve::EaseIn, duration.max(0.0))
+    }
+
+    /// Ends slowly, over `duration` seconds.
+    pub fn ease_out(duration: f64) -> Self {
+        Self::new(Curve::EaseOut, duration.max(0.0))
+    }
+
+    /// Starts and ends slowly, over `duration` seconds.
+    pub fn ease_in_out(duration: f64) -> Self {
+        Self::new(Curve::EaseInOut, duration.max(0.0))
+    }
+
+    /// A damped spring. `response` is the period of its undamped swing in seconds; a `damping` of
+    /// 1 settles without overshoot, less overshoots. Both are limited to at least 0.01.
+    pub fn spring(response: f64, damping: f64) -> Self {
+        Self {
+            damping: damping.max(0.01),
+            ..Self::new(Curve::Spring, response.max(0.01))
+        }
+    }
+
+    /// A spring that settles without overshoot, with the given response.
+    pub fn smooth(response: f64) -> Self {
+        Self::spring(response, 1.0)
+    }
+
+    /// Maps the fraction of `duration` elapsed to progress with `curve`. A result that is not
+    /// finite is replaced by the fraction itself.
+    pub fn custom(curve: impl Fn(f64) -> f64 + 'static, duration: f64) -> Self {
+        Self {
+            custom: Some(Rc::new(curve)),
+            ..Self::new(Curve::Custom, duration.max(0.0))
+        }
+    }
+
+    /// A cubic Bézier timing curve, like CSS `cubic-bezier`. The x values are limited to 0..=1.
+    pub fn timing_curve(x1: f64, y1: f64, x2: f64, y2: f64, duration: f64) -> Self {
+        let (x1, x2) = (x1.clamp(0.0, 1.0), x2.clamp(0.0, 1.0));
+        Self::custom(move |x| cubic_bezier(x1, y1, x2, y2, x), duration)
+    }
+
+    /// Waits `seconds` before starting. Delays add up; a delay that is not finite counts as zero.
+    pub fn delay(mut self, seconds: f64) -> Self {
+        self.delay += if seconds.is_finite() { seconds } else { 0.0 };
+        self
+    }
+
+    /// Plays `count` times (at least once), running backwards on every second play when
+    /// `autoreverses` is set.
+    pub fn repeat_count(mut self, count: i32, autoreverses: bool) -> Self {
+        self.plays = count.max(1);
+        self.autoreverses = autoreverses;
+        self
+    }
+
+    /// Plays until the animation is replaced, running backwards on every second play when
+    /// `autoreverses` is set.
+    pub fn repeat_forever(mut self, autoreverses: bool) -> Self {
+        self.plays = -1;
+        self.autoreverses = autoreverses;
+        self
+    }
+
+    fn apply_curve(&self, x: f64) -> f64 {
+        match self.curve {
+            Curve::EaseIn => cubic_bezier(0.42, 0.0, 1.0, 1.0, x),
+            Curve::EaseOut => cubic_bezier(0.0, 0.0, 0.58, 1.0, x),
+            Curve::EaseInOut => cubic_bezier(0.42, 0.0, 0.58, 1.0, x),
+            Curve::Custom => match &self.custom {
+                Some(curve) => {
+                    let y = curve(x);
+                    if y.is_finite() { y } else { x }
+                }
+                None => x,
+            },
+            Curve::Linear | Curve::Spring => x,
+        }
+    }
+
+    fn play_progress(&self, t: f64) -> f64 {
+        if self.curve != Curve::Spring {
+            if self.duration <= 0.0 || t >= self.duration {
+                return 1.0;
+            }
+            return self.apply_curve(t / self.duration);
+        }
+        let omega = 2.0 * PI / self.duration;
+        let zeta = self.damping;
+        if zeta < 1.0 - 1e-6 {
+            let damped = omega * (1.0 - zeta * zeta).sqrt();
+            1.0 - (-zeta * omega * t).exp()
+                * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin())
+        } else if zeta <= 1.0 + 1e-6 {
+            1.0 - (-omega * t).exp() * (1.0 + omega * t)
+        } else {
+            let root = (zeta * zeta - 1.0).sqrt();
+            let (r1, r2) = (-omega * (zeta - root), -omega * (zeta + root));
+            1.0 - (r2 * (r1 * t).exp() - r1 * (r2 * t).exp()) / (r2 - r1)
+        }
+    }
+
+    fn play_length(&self) -> f64 {
+        if self.curve != Curve::Spring {
+            return self.duration;
+        }
+        let omega = 2.0 * PI / self.duration;
+        let zeta = self.damping;
+        let decay = if zeta <= 1.0 {
+            zeta * omega
+        } else {
+            omega * (zeta - (zeta * zeta - 1.0).sqrt())
+        };
+        (1.0 / SPRING_TOLERANCE).ln() / decay + if zeta >= 1.0 - 1e-6 { 1.0 / omega } else { 0.0 }
+    }
+
+    /// How far along the animation is `seconds` after it started: 0 at the start, 1 once it is
+    /// done. Springs can overshoot 1, and a repeating animation runs backwards on every second
+    /// play when it autoreverses. Panics if a custom curve does.
+    pub fn progress(&self, seconds: f64) -> f64 {
+        let t = seconds - self.delay;
+        if t <= 0.0 {
+            return 0.0;
+        }
+        if self.plays == 1 {
+            return self.play_progress(t);
+        }
+        let length = self.play_length();
+        if length <= 0.0 || (self.plays > 0 && t >= length * f64::from(self.plays)) {
+            return 1.0;
+        }
+        let play = (t / length).floor();
+        let progress = self.play_progress(t - play * length);
+        if self.autoreverses && play % 2.0 == 1.0 {
+            1.0 - progress
+        } else {
+            progress
+        }
+    }
+
+    /// Whether the animation is over `seconds` after it started. Never true for one that repeats
+    /// forever.
+    pub fn finished(&self, seconds: f64) -> bool {
+        self.plays >= 0 && seconds - self.delay >= self.play_length() * f64::from(self.plays)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-4
+    }
+
+    fn peak(animation: &Animation, until: f64) -> f64 {
+        (0..=(until * 1000.0) as u32)
+            .map(|step| animation.progress(f64::from(step) / 1000.0))
+            .fold(f64::MIN, f64::max)
+    }
+
+    #[test]
+    fn timing_curves_run_from_zero_to_one_over_their_duration() {
+        for animation in [
+            Animation::linear(1.0),
+            Animation::ease_in(1.0),
+            Animation::ease_out(1.0),
+            Animation::ease_in_out(1.0),
+        ] {
+            assert_eq!(animation.progress(0.0), 0.0);
+            assert!(near(animation.progress(1.0), 1.0));
+            assert!(!animation.finished(0.99) && animation.finished(1.0));
+            let samples: Vec<f64> = (0..=100)
+                .map(|i| animation.progress(f64::from(i) / 100.0))
+                .collect();
+            assert!(samples.windows(2).all(|w| w[1] >= w[0] - 1e-9));
+        }
+        assert!(near(Animation::linear(2.0).progress(0.5), 0.25));
+        assert!(Animation::ease_in(1.0).progress(0.25) < 0.25);
+        assert!(Animation::ease_out(1.0).progress(0.25) > 0.25);
+    }
+
+    #[test]
+    fn custom_curves_map_elapsed_time_to_progress() {
+        let squared = Animation::custom(|x| x * x, 2.0);
+        assert!(near(squared.progress(1.0), 0.25));
+        let broken = Animation::custom(|_| f64::NAN, 2.0);
+        assert!(
+            near(broken.progress(1.0), 0.5),
+            "a curve that is not finite falls back to linear"
+        );
+        let bezier = Animation::timing_curve(0.25, 0.1, 0.25, 1.0, 1.0);
+        assert!(near(bezier.progress(1.0), 1.0));
+    }
+
+    #[test]
+    fn delay_holds_the_start() {
+        let animation = Animation::linear(1.0).delay(0.5).delay(0.5);
+        assert_eq!(animation.progress(0.9), 0.0);
+        assert!(near(animation.progress(1.5), 0.5));
+        assert!(
+            Animation::linear(1.0)
+                .delay(f64::NAN)
+                .delay(f64::INFINITY)
+                .progress(0.5)
+                > 0.0
+        );
+    }
+
+    #[test]
+    fn springs_settle_at_the_target_and_damping_one_never_overshoots() {
+        let bouncy = Animation::spring(0.5, 0.4);
+        assert!(peak(&bouncy, 2.0) > 1.01);
+        let smooth = Animation::smooth(0.5);
+        assert!(peak(&smooth, 3.0) <= 1.0 + 1e-9);
+        let overdamped = Animation::spring(0.5, 2.0);
+        assert!(peak(&overdamped, 5.0) <= 1.0 + 1e-9);
+        for animation in [&bouncy, &smooth, &overdamped] {
+            let settled = animation.progress(20.0);
+            assert!((settled - 1.0).abs() < 0.001);
+            assert!(animation.finished(20.0) && !animation.finished(0.01));
+        }
+    }
+
+    #[test]
+    fn repeats_autoreverse_and_forever_never_finishes() {
+        let animation = Animation::linear(1.0).repeat_count(3, true);
+        assert!(near(animation.progress(0.5), 0.5));
+        assert!(
+            near(animation.progress(1.25), 0.75),
+            "the second play runs backwards"
+        );
+        assert!(near(animation.progress(2.25), 0.25));
+        assert_eq!(animation.progress(3.0), 1.0);
+        assert!(animation.finished(3.0) && !animation.finished(2.9));
+        let forever = Animation::linear(1.0).repeat_forever(false);
+        assert!(!forever.finished(1e9));
+        assert!(near(forever.progress(10.25), 0.25));
+    }
+
+    #[test]
+    fn what_a_custom_curve_panics_with_propagates_from_progress() {
+        let animation = Animation::custom(|_| panic!("curve failed"), 1.0);
+        assert!(catch_unwind(AssertUnwindSafe(|| animation.progress(0.5))).is_err());
+    }
+
+    #[test]
+    fn zero_duration_is_done_at_once() {
+        let animation = Animation::linear(0.0);
+        assert_eq!(animation.progress(0.001), 1.0);
+        assert!(animation.finished(0.0));
+    }
+}
