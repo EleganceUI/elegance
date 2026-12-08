@@ -4,11 +4,52 @@
 use crate::{Blit, GpuContext, Target};
 use elg_core::{Error, log_error};
 use elg_display::PixelRect;
-use std::sync::Arc;
+use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
 
-/// What a window's surface is made from. It stays with the presenter, so a surface that is lost can
-/// be made again.
-pub type WindowHandle = Arc<dyn wgpu::WindowHandle>;
+/// A window as the render thread knows it: the handles a surface is made from, which own nothing.
+/// They stay with the presenter, so a surface that is lost can be made again.
+///
+/// The window belongs to the UI thread, which must destroy it. So the render thread holds no
+/// reference to it, only these handles, and the UI thread keeps the window alive until the render
+/// thread has dropped every surface made from them: until it has finished removing the window, and
+/// until the render thread has stopped.
+#[derive(Debug, Clone, Copy)]
+pub struct RawWindow {
+    display: RawDisplayHandle,
+    window: RawWindowHandle,
+}
+
+impl RawWindow {
+    /// The handles of a window.
+    ///
+    /// # Safety
+    ///
+    /// The window and its display must stay valid until after every surface made from these handles
+    /// has been dropped.
+    pub unsafe fn new(display: RawDisplayHandle, window: RawWindowHandle) -> Self {
+        Self { display, window }
+    }
+
+    /// A surface for the window, from `instance`.
+    pub fn make_surface(
+        &self,
+        instance: &wgpu::Instance,
+    ) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> {
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(self.display),
+            raw_window_handle: self.window,
+        };
+
+        // SAFETY: `RawWindow::new` makes its caller keep the handles valid for as long as the
+        // surface lives.
+        unsafe { instance.create_surface_unsafe(target) }
+    }
+}
+
+// SAFETY: the handles are plain values naming a window; nothing is done with the window itself.
+unsafe impl Send for RawWindow {}
+// SAFETY: as above.
+unsafe impl Sync for RawWindow {}
 
 /// What became of an image that was to be shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,7 +121,7 @@ struct Configured {
 
 /// Shows images in one window.
 pub struct SurfacePresenter {
-    window: WindowHandle,
+    window: RawWindow,
     surface: wgpu::Surface<'static>,
     configured: Option<Configured>,
     /// Set when the surface reported that its configuration no longer fits.
@@ -94,7 +135,7 @@ impl SurfacePresenter {
     /// the context was made for this window; otherwise one is made here.
     pub fn new(
         context: &GpuContext,
-        window: WindowHandle,
+        window: RawWindow,
         surface: Option<wgpu::Surface<'static>>,
     ) -> Result<Self, Error> {
         let surface = match surface {
@@ -267,13 +308,9 @@ impl SurfacePresenter {
     }
 }
 
-fn make_surface(
-    context: &GpuContext,
-    window: &WindowHandle,
-) -> Result<wgpu::Surface<'static>, Error> {
-    context
-        .instance
-        .create_surface(wgpu::SurfaceTarget::Window(Box::new(window.clone())))
+fn make_surface(context: &GpuContext, window: &RawWindow) -> Result<wgpu::Surface<'static>, Error> {
+    window
+        .make_surface(&context.instance)
         .map_err(|e| Error::gpu(format!("could not make a surface for the window: {e}")))
 }
 
