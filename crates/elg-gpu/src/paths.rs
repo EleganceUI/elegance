@@ -1,6 +1,6 @@
 //! Filled paths: coverage masks made by stencil-then-cover, then drawn through the quad pipeline.
 
-use crate::GpuContext;
+use crate::{GpuContext, Limits, Stamp, evict};
 use bytemuck::{Pod, Zeroable};
 use elg_geometry::{FillRule, Point, Polyline};
 use std::collections::HashMap;
@@ -79,6 +79,7 @@ impl PathMask {
 }
 
 struct Mask {
+    stamp: Stamp,
     /// Keeps the polygons alive so the key's address is not reused by another path.
     _polygons: Arc<Vec<Polyline>>,
     _texture: wgpu::Texture,
@@ -97,6 +98,8 @@ pub struct PathMasks {
     shared: Option<Shared>,
     pipelines: HashMap<Step, wgpu::RenderPipeline>,
     masks: HashMap<MaskKey, Mask>,
+    frame: u64,
+    now: f64,
 }
 
 struct Shared {
@@ -268,7 +271,8 @@ impl PathMasks {
     ) -> Option<wgpu::BindGroup> {
         use wgpu::util::DeviceExt;
         let key = mask.key(samples);
-        if let Some(found) = self.masks.get(&key) {
+        if let Some(found) = self.masks.get_mut(&key) {
+            found.stamp.touch(self.frame, self.now);
             return Some(found.bind_group.clone());
         }
         let (width, height) = mask.size;
@@ -394,15 +398,39 @@ impl PathMasks {
                 },
             ],
         });
+        let stamp = Stamp::new(self.frame, self.now, u64::from(width) * u64::from(height));
         self.masks.insert(
             key,
             Mask {
+                stamp,
                 _polygons: mask.polygons.clone(),
                 _texture: texture,
                 bind_group: bind_group.clone(),
             },
         );
         Some(bind_group)
+    }
+
+    /// Starts frame number `frame` at time `now`: masks the frame uses are stamped with them.
+    pub fn begin_frame(&mut self, frame: u64, now: f64) {
+        self.frame = frame;
+        self.now = now;
+    }
+
+    /// Releases masks no frame has used for 5 seconds, and the least recently used ones beyond 64 MB,
+    /// leaving those this frame drew with.
+    pub fn end_frame(&mut self) -> usize {
+        let limits = Limits {
+            max_age: 5.0,
+            budget: 64 << 20,
+        };
+        evict(
+            &mut self.masks,
+            |mask| mask.stamp,
+            self.frame,
+            self.now,
+            limits,
+        )
     }
 
     /// How many masks are cached.

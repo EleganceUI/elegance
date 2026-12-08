@@ -46,6 +46,7 @@ pub struct Renderer {
     textures: TextureCache,
     masks: PathMasks,
     blur: Blur,
+    frame: u64,
 }
 
 impl Renderer {
@@ -386,8 +387,25 @@ impl Renderer {
 
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
+        self.begin_frame();
         let plan = build_plan(scene, context.effects());
-        self.run_plan(context, scene, &plan, target, None)
+        let report = self.run_plan(context, scene, &plan, target, None);
+        self.end_frame();
+        report
+    }
+
+    fn begin_frame(&mut self) {
+        self.frame += 1;
+        let now = elg_core::seconds_now();
+        self.textures.begin_frame(self.frame, now);
+        self.masks.begin_frame(self.frame, now);
+    }
+
+    /// Releases what no frame has used for too long, or that is over budget, leaving what this
+    /// frame drew with.
+    fn end_frame(&mut self) {
+        self.textures.end_frame();
+        self.masks.end_frame();
     }
 
     /// Draws only the `damage` of `scene` into `target`, which holds the previous frame; everything
@@ -399,6 +417,7 @@ impl Renderer {
         target: &Target,
         damage: &Damage,
     ) -> RenderReport {
+        self.begin_frame();
         let mut report = RenderReport::default();
         for rect in &damage.rects {
             let area = Rect::new(
@@ -417,6 +436,7 @@ impl Renderer {
             );
             report.unsupported += part.unsupported;
         }
+        self.end_frame();
         report
     }
 

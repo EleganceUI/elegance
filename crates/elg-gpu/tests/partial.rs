@@ -291,3 +291,69 @@ fn a_new_size_or_an_invalidated_renderer_draws_the_whole_window() {
     };
     assert_eq!(whole.area(), 210 * 160);
 }
+
+#[test]
+fn masks_and_textures_unused_for_too_long_are_released() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+    // A new frame every second: the triangle moves each frame, so each frame makes a new mask,
+    // and one that no frame has used for 5 seconds must not be kept.
+    for step in 0..200 {
+        elg_core::set_time_override(Some(f64::from(step)));
+        let mut scene = scene_at(step, 1.0);
+        let picture = elg_display::Image::new(2, 2, vec![255; 16]);
+        scene
+            .commands
+            .push(Command::Image(elg_display::ImageCommand {
+                rect: Rect::new(0.0, 100.0, 2.0, 2.0),
+                uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+                image: picture,
+                opacity: 1.0,
+            }));
+        frames.render(&context, &scene);
+    }
+    let renderer = frames.renderer();
+    assert!(
+        renderer.masks().len() <= 8,
+        "{} masks after 200 seconds of frames",
+        renderer.masks().len()
+    );
+    // Images unused for 10 seconds are released; each frame made a new one.
+    assert!(
+        renderer.textures().len() <= 13,
+        "{} image textures",
+        renderer.textures().len()
+    );
+    elg_core::set_time_override(None);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn a_path_that_does_not_move_keeps_one_mask_across_frames_and_damage_rectangles() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+    let mut scene = scene_at(0, 1.0);
+    // Keep only the triangle, and add a rectangle that changes, so the path is redrawn from damage.
+    scene.commands = vec![scene.commands.pop().expect("the path")];
+    let baseline = scene.clone();
+    frames.render(&context, &scene);
+    for step in 0..20 {
+        let mut next = baseline.clone();
+        next.commands.push(rect(
+            Rect::new(58.0, 134.0 + (step % 3) as f32, 4.0, 4.0),
+            elg_geometry::CornerRadii::default(),
+            fill(1.0, 0.0, 0.0),
+        ));
+        frames.render(&context, &next);
+    }
+    assert_eq!(
+        frames.renderer().masks().len(),
+        1,
+        "the unchanged path is prepared once"
+    );
+}

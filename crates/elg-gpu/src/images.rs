@@ -1,13 +1,14 @@
 //! Raster images on the GPU: uploaded with a full mip chain, premultiplied so filtering never lets
 //! a transparent texel tint its neighbours.
 
-use crate::{GpuContext, TARGET_FORMAT};
+use crate::{GpuContext, Limits, Stamp, TARGET_FORMAT, evict};
 use elg_display::Image;
 use elg_paint::{linear_to_srgb, srgb_to_linear};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
 struct Cached {
+    stamp: Stamp,
     #[allow(dead_code)]
     texture: wgpu::Texture,
     bind_group: wgpu::BindGroup,
@@ -18,6 +19,8 @@ struct Cached {
 #[derive(Default)]
 pub struct TextureCache {
     images: HashMap<u64, Cached>,
+    frame: u64,
+    now: f64,
 }
 
 /// `stored = encode(decode(c) * a)`: the colour premultiplied in linear light but kept sRGB-encoded,
@@ -175,7 +178,8 @@ impl TextureCache {
         sampler: &wgpu::Sampler,
         mips: &MipPipeline,
     ) -> Option<wgpu::BindGroup> {
-        if let Some(cached) = self.images.get(&image.id()) {
+        if let Some(cached) = self.images.get_mut(&image.id()) {
+            cached.stamp.touch(self.frame, self.now);
             return Some(cached.bind_group.clone());
         }
         let (width, height) = (image.width, image.height);
@@ -244,15 +248,39 @@ impl TextureCache {
         let bytes = (0..levels)
             .map(|l| u64::from((width >> l).max(1)) * u64::from((height >> l).max(1)) * 4)
             .sum();
+        let stamp = Stamp::new(self.frame, self.now, bytes);
         self.images.insert(
             image.id(),
             Cached {
+                stamp,
                 texture,
                 bind_group: bind_group.clone(),
                 bytes,
             },
         );
         Some(bind_group)
+    }
+
+    /// Starts frame number `frame` at time `now`: images the frame draws are stamped with them.
+    pub fn begin_frame(&mut self, frame: u64, now: f64) {
+        self.frame = frame;
+        self.now = now;
+    }
+
+    /// Releases image textures no frame has drawn for 10 seconds, and the least recently used ones
+    /// beyond 512 MB, leaving those this frame drew.
+    pub fn end_frame(&mut self) -> usize {
+        let limits = Limits {
+            max_age: 10.0,
+            budget: 512 << 20,
+        };
+        evict(
+            &mut self.images,
+            |cached| cached.stamp,
+            self.frame,
+            self.now,
+            limits,
+        )
     }
 
     /// How many images have textures.

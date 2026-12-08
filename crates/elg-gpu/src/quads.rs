@@ -102,6 +102,8 @@ struct ClipState {
     origin: Point,
     /// The whole image of the current pass, in its own pixels.
     image: Rect,
+    /// The part of the image this plan draws; the whole of it unless only some is damaged.
+    region: Rect,
 }
 
 struct Builder {
@@ -308,11 +310,12 @@ impl Builder {
             b.width * scale,
             b.height * scale,
         );
-        // Only the visible part gets a mask, however large the path is.
+        // Only the visible part gets a mask, however large the path is. The mask does not depend on
+        // which part of the window is being redrawn, so it is made once and reused by every frame.
         let visible = shape
             .outset(1.0)
             .intersection(clip.scissor.intersection(clip.shape));
-        if visible.is_empty() || c.polygons.is_empty() {
+        if visible.is_empty() || c.polygons.is_empty() || !visible.intersects(clip.region) {
             return;
         }
         let (x0, y0) = (
@@ -368,7 +371,10 @@ impl Builder {
             return;
         }
         // The layer's image covers its bounds where they are visible, however large they are.
-        let visible = clip.scissor.intersection(clip.shape);
+        let visible = clip
+            .scissor
+            .intersection(clip.shape)
+            .intersection(clip.region);
         // A blur draws from beyond the bounds, so the image reaches that far on every side; an
         // opaque layer instead repeats its edge, and keeps it sharp.
         let fewer = self.effects == Effects::Fewer;
@@ -423,6 +429,7 @@ impl Builder {
             shift: clip.shift,
             origin: Point::new(clip.origin.x + x0, clip.origin.y + y0),
             image: inside,
+            region: inside,
         };
         let id = self.next_layer;
         self.next_layer += 1;
@@ -668,6 +675,7 @@ impl Builder {
             shift,
             origin: outer.origin,
             image: outer.image,
+            region: outer.region,
         };
         self.commands(children, &inner);
     }
@@ -699,10 +707,11 @@ pub fn build_plan_in(scene: &Scene, effects: Effects, region: Option<Rect>) -> P
     let clip = ClipState {
         shape: window,
         radii: [0.0; 4],
-        scissor: region.map_or(window, |r| r.intersection(window)),
+        scissor: window,
         shift: Point::default(),
         origin: Point::default(),
         image: window,
+        region: region.map_or(window, |r| r.intersection(window)),
     };
     builder.commands(&scene.commands, &clip);
     let mut passes = builder.finished;

@@ -8,6 +8,7 @@ mod paths;
 mod quad;
 mod quads;
 mod renderer;
+mod retention;
 mod target;
 
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
@@ -20,4 +21,5 @@ pub use quads::{
     BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, build_plan, build_plan_in, clear_color,
 };
 pub use renderer::{RenderReport, Renderer};
+pub use retention::{Limits, Stamp, evict};
 pub use target::{TARGET_FORMAT, Target};
