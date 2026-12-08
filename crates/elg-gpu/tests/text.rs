@@ -233,3 +233,93 @@ fn glyphs_with_no_outline_and_unknown_fields_draw_nothing() {
     );
     let _ = Rect::new(0.0, 0.0, 1.0, 1.0);
 }
+
+#[test]
+fn a_scene_bigger_than_the_page_draws_the_same_glyphs_every_frame_without_making_them_again() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    // A page that holds only a few of the sixteen glyphs the scene needs.
+    let mut renderer = elg_gpu::Renderer::new();
+    renderer.set_fonts(fonts.clone());
+    renderer.set_glyph_page_limits(128, 128);
+
+    let word = text(
+        &fonts,
+        ids[0],
+        "ABCDEFGHIJKLMNOP",
+        20.0,
+        (2.0, 2.0),
+        Color::WHITE,
+    );
+    let scene = scene(400, 40, Color::BLACK, vec![word]);
+
+    let mut frames = Vec::new();
+    let mut made = Vec::new();
+
+    for _ in 0..3 {
+        let target = elg_gpu::Target::offscreen(&context, 400, 40);
+
+        renderer.render(&context, &scene, &target);
+
+        frames.push(target.read_pixels(&context));
+        made.push(renderer.atlas().unwrap().made_and_loaded().0);
+    }
+
+    let ink = |pixels: &[u8]| pixels.chunks(4).filter(|p| p[0] > 128).count();
+
+    assert!(ink(&frames[0]) > 100, "some of the text is drawn");
+    assert_eq!(frames[0], frames[1], "the same glyphs the next frame");
+    assert_eq!(frames[1], frames[2]);
+    assert_eq!(made[0], made[2], "and nothing is made again: {made:?}");
+
+    let atlas = renderer.atlas().unwrap();
+
+    assert_eq!(atlas.side(), 128);
+    assert!(atlas.len() < 16, "not all of them fit: {}", atlas.len());
+}
+
+#[test]
+fn a_full_page_starts_over_for_a_scene_with_other_glyphs_and_draws_them() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    let mut renderer = elg_gpu::Renderer::new();
+    renderer.set_fonts(fonts.clone());
+    renderer.set_glyph_page_limits(128, 128);
+
+    let draw = |renderer: &mut elg_gpu::Renderer, words: &str| {
+        let word = text(&fonts, ids[0], words, 20.0, (2.0, 2.0), Color::WHITE);
+        let scene = scene(400, 40, Color::BLACK, vec![word]);
+        let target = elg_gpu::Target::offscreen(&context, 400, 40);
+
+        renderer.render(&context, &scene, &target);
+
+        target.read_pixels(&context)
+    };
+
+    let ink = |pixels: &[u8]| pixels.chunks(4).filter(|p| p[0] > 128).count();
+
+    let first = draw(&mut renderer, "ABCDEFGHIJKLMNOP");
+    let other = draw(&mut renderer, "QRSTUVWXYZ");
+
+    assert!(ink(&first) > 100);
+    assert!(
+        ink(&other) > 100,
+        "the new letters are drawn after the page started over"
+    );
+
+    // A page that was started over must show the glyph as it is, with no leftovers of other glyphs
+    // at its edges: the same letters drawn on a fresh page look the same.
+    let mut fresh = elg_gpu::Renderer::new();
+    fresh.set_fonts(fonts.clone());
+    fresh.set_glyph_page_limits(128, 128);
+
+    assert_eq!(draw(&mut fresh, "QRSTUVWXYZ"), other);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}

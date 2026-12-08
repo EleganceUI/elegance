@@ -140,6 +140,44 @@ impl AtlasPacker {
         }
     }
 
+    /// Like [`place`](Self::place), but a page that is full at its largest side is left as it is:
+    /// `None` instead of clearing it. The caller decides whether starting over is worth it.
+    pub fn try_place(&mut self, key: GlyphKey, width: u32, height: u32) -> Option<Placed> {
+        if let Some(slot) = self.get(&key) {
+            return Some(Placed::Fits(slot));
+        }
+
+        if width > self.max_side || height > self.max_side {
+            return Some(Placed::TooLarge);
+        }
+
+        let mut grew_to = None;
+
+        loop {
+            if let Some(slot) = self.find_room(width, height) {
+                self.slots.insert(key, slot);
+
+                return Some(match grew_to {
+                    Some(side) => Placed::Grew(side, slot),
+                    None => Placed::Fits(slot),
+                });
+            }
+
+            if self.side >= self.max_side {
+                return None;
+            }
+
+            self.side = (self.side * 2).min(self.max_side);
+            grew_to = Some(self.side);
+        }
+    }
+
+    /// Forgets every glyph; the page keeps its side.
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        self.shelves.clear();
+    }
+
     /// Clears the page and places `key` first on it.
     fn start_over(&mut self, key: GlyphKey, width: u32, height: u32) -> Placed {
         self.slots.clear();
@@ -316,6 +354,29 @@ mod tests {
         assert!(matches!(last, Placed::StartedOver(_)), "{last:?}");
         assert_eq!(packer.side(), 128);
         assert_eq!(packer.len(), 1, "only the glyph that did not fit is left");
+    }
+
+    #[test]
+    fn try_place_grows_but_leaves_a_full_page_alone() {
+        let mut packer = AtlasPacker::with_sides(64, 64);
+
+        packer.place(key(1), 30, 30);
+        packer.place(key(2), 30, 30);
+        packer.place(key(3), 30, 30);
+        packer.place(key(4), 30, 30);
+
+        assert_eq!(packer.try_place(key(5), 30, 30), None);
+        assert_eq!(packer.len(), 4, "nothing was cleared");
+        assert!(packer.get(&key(1)).is_some());
+
+        packer.clear();
+
+        assert!(packer.is_empty());
+        assert_eq!(packer.side(), 64);
+        assert!(matches!(
+            packer.try_place(key(5), 30, 30),
+            Some(Placed::Fits(_))
+        ));
     }
 
     #[test]

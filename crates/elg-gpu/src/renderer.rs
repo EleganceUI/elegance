@@ -54,6 +54,7 @@ pub struct Renderer {
     glyph_mode: GlyphMode,
     glyph_cache: Option<GlyphCache>,
     glyph_waker: Option<Waker>,
+    page_limits: Option<(u32, u32)>,
     frame: u64,
     /// The device generation everything above was made for.
     generation: u64,
@@ -96,6 +97,13 @@ impl Renderer {
         self.atlas = None;
     }
 
+    /// Gives the glyph atlas page other sides than the usual 512 to 2048, for tests of a page that
+    /// fills up.
+    pub fn set_glyph_page_limits(&mut self, initial: u32, max: u32) {
+        self.page_limits = Some((initial, max));
+        self.atlas = None;
+    }
+
     /// Whether glyph fields are still being made, so a frame is worth drawing when they are.
     pub fn glyphs_pending(&self) -> bool {
         self.atlas.as_ref().is_some_and(GlyphAtlas::is_pending)
@@ -131,13 +139,19 @@ impl Renderer {
         }
 
         let atlas = self.atlas.get_or_insert_with(|| {
-            GlyphAtlas::new(
+            let mut atlas = GlyphAtlas::new(
                 context,
                 fonts,
                 self.glyph_cache.clone(),
                 self.glyph_waker.clone(),
                 self.glyph_mode,
-            )
+            );
+
+            if let Some((initial, max)) = self.page_limits {
+                atlas.limit_page(context, initial, max);
+            }
+
+            atlas
         });
 
         atlas.prepare(context, scene)
@@ -505,6 +519,7 @@ impl Renderer {
             self.glyph_cache.take(),
             self.glyph_waker.take(),
         );
+        let limits = self.page_limits;
         let frame = self.frame;
 
         *self = Self::new();
@@ -512,6 +527,7 @@ impl Renderer {
         self.glyph_mode = mode;
         self.glyph_cache = cache;
         self.glyph_waker = waker;
+        self.page_limits = limits;
         self.frame = frame;
         self.generation = context.generation();
     }

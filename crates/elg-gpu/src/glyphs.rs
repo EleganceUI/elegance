@@ -71,6 +71,10 @@ enum Known {
 
     /// It is on the page.
     Placed(GlyphPlacement),
+
+    /// Its field was made but the page had no room and nothing to spare. It is asked for again
+    /// when the page starts over.
+    Unfit,
 }
 
 /// The atlas page and what is on it.
@@ -87,6 +91,9 @@ pub struct GlyphAtlas {
 
     /// Glyphs put on the page since the last [`take_arrived`](Self::take_arrived).
     arrived: HashSet<GlyphKey>,
+
+    /// Set when a field found the page full at its largest size.
+    full: bool,
 }
 
 fn make_page(context: &GpuContext, side: u32) -> wgpu::Texture {
@@ -138,7 +145,17 @@ impl GlyphAtlas {
             mode,
             pending: HashSet::new(),
             arrived: HashSet::new(),
+            full: false,
         }
+    }
+
+    /// Gives the page other sides than the usual 512 to 2048, for tests of a page that fills up.
+    /// Call it before anything is drawn.
+    pub fn limit_page(&mut self, context: &GpuContext, initial: u32, max: u32) {
+        self.packer = AtlasPacker::with_sides(initial, max);
+        self.texture = make_page(context, initial);
+        self.view = self.texture.create_view(&Default::default());
+        self.known.clear();
     }
 
     /// Chooses whether frames wait for glyphs.
@@ -245,41 +262,31 @@ impl GlyphAtlas {
     }
 
     /// Puts a finished field on the page. A glyph with none (a space) is remembered as nothing to
-    /// draw. Returns whether the page started over, which loses every other glyph on it.
-    fn place_field(
-        &mut self,
-        context: &GpuContext,
-        key: GlyphKey,
-        field: Option<GlyphField>,
-    ) -> bool {
+    /// draw; one that does not fit the full page is remembered as unfit and `full` is set.
+    fn place_field(&mut self, context: &GpuContext, key: GlyphKey, field: Option<GlyphField>) {
         let Some(field) = field else {
             self.known.insert(key, Known::Nothing);
 
-            return false;
+            return;
         };
 
-        let mut started_over = false;
-
-        let slot = match self.packer.place(key, field.width, field.height) {
-            Placed::Fits(slot) => slot,
-            Placed::Grew(side, slot) => {
+        let slot = match self.packer.try_place(key, field.width, field.height) {
+            Some(Placed::Fits(slot)) => slot,
+            Some(Placed::Grew(side, slot)) => {
                 self.grow(context, side);
 
                 slot
             }
-            Placed::StartedOver(slot) => {
-                // Everything else on the page is gone: glyphs that are needed again are asked for
-                // again.
-                self.known.clear();
-                self.arrived.clear();
-                started_over = true;
-
-                slot
-            }
-            Placed::TooLarge => {
+            Some(Placed::TooLarge) => {
                 self.known.insert(key, Known::Nothing);
 
-                return false;
+                return;
+            }
+            Some(Placed::StartedOver(_)) | None => {
+                self.known.insert(key, Known::Unfit);
+                self.full = true;
+
+                return;
             }
         };
 
@@ -293,22 +300,26 @@ impl GlyphAtlas {
 
         self.known.insert(key, Known::Placed(placement));
         self.arrived.insert(key);
-
-        started_over
     }
 
-    /// Puts every field the worker has finished on the page. Returns whether the page started
-    /// over.
-    pub fn poll(&mut self, context: &GpuContext) -> bool {
-        let mut started_over = false;
+    /// Empties the page, with fresh zeroed pixels so nothing of what was on it can bleed into a
+    /// glyph's edge, and forgets every glyph.
+    fn start_over(&mut self, context: &GpuContext) {
+        self.packer.clear();
+        self.known.clear();
+        self.arrived.clear();
 
+        self.texture = make_page(context, self.packer.side());
+        self.view = self.texture.create_view(&Default::default());
+    }
+
+    /// Puts every field the worker has finished on the page.
+    pub fn poll(&mut self, context: &GpuContext) {
         for (key, field) in self.worker.take_done() {
             self.pending.remove(&key);
 
-            started_over |= self.place_field(context, key, field);
+            self.place_field(context, key, field);
         }
-
-        started_over
     }
 
     /// Asks for the fields of `keys` that are neither on the page nor already asked for.
@@ -323,28 +334,31 @@ impl GlyphAtlas {
     /// Makes sure every glyph `scene` draws is on the page, or on its way, and returns where each
     /// that is on it is.
     ///
-    /// In blocking mode it waits (to a bound) for the fields to be made. Placing them may start
-    /// the page over, which loses glyphs placed earlier in the same call, so it asks again for any
-    /// that were lost, a few times; a scene that needs more than the page can hold draws the
-    /// glyphs that fit.
+    /// In blocking mode it waits (to a bound) for the fields to be made. When the page is full at
+    /// its largest size it starts over once, if it holds glyphs this scene does not need; if all
+    /// of it is this scene's, the glyphs that do not fit are left out, the same ones every frame,
+    /// rather than the page being cleared over and over.
     pub fn prepare(&mut self, context: &GpuContext, scene: &Scene) -> GlyphPlacements {
         let keys = glyphs_in(&scene.commands);
 
-        for _ in 0..3 {
-            self.poll(context);
-            self.request_missing(&keys);
+        self.fill(context, &keys);
 
-            if self.mode == GlyphMode::Blocking {
-                self.worker.wait_idle(BLOCKING_LIMIT);
+        if self.full {
+            self.full = false;
+
+            let needed: HashSet<GlyphKey> = keys.iter().copied().collect();
+
+            let holds_others = self
+                .known
+                .iter()
+                .any(|(key, known)| matches!(known, Known::Placed(_)) && !needed.contains(key));
+
+            if holds_others {
+                self.start_over(context);
+                self.fill(context, &keys);
             }
 
-            let started_over = self.poll(context);
-
-            let nothing_missing = keys.iter().all(|key| self.known.contains_key(key));
-
-            if self.mode == GlyphMode::Background || (nothing_missing && !started_over) {
-                break;
-            }
+            self.full = false;
         }
 
         let mut placements = GlyphPlacements::new();
@@ -356,6 +370,18 @@ impl GlyphAtlas {
         }
 
         placements
+    }
+
+    /// Asks for the glyphs of `keys` that are missing and, when blocking, waits for them.
+    fn fill(&mut self, context: &GpuContext, keys: &[GlyphKey]) {
+        self.poll(context);
+        self.request_missing(keys);
+
+        if self.mode == GlyphMode::Blocking {
+            self.worker.wait_idle(BLOCKING_LIMIT);
+        }
+
+        self.poll(context);
     }
 }
 
