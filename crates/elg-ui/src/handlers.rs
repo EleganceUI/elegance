@@ -3,11 +3,12 @@
 use crate::environment_ext::EnvironmentExt;
 use crate::event_element::{DisabledKey, HoverDelayKey, handled, handled_then, handler_ref};
 use crate::events::{
-    ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, HoverDelay,
-    KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, ScrollEvent, TextInputEvent,
-    contains,
+    ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
+    HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, ScrollEvent,
+    TextInputEvent, contains,
 };
 use crate::focus::{FocusKey, FocusScopeHandler};
+use crate::gestures::{DragEvent, DragGesture, Gesture, LongPressGesture};
 use crate::prop::{IntoProp, Prop};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View};
@@ -454,6 +455,28 @@ pub trait EventExt: IntoView + Sized {
                 environment: context.environment().clone(),
             })
         })
+    }
+
+    /// Recognizes `gesture` on the view: it watches the presses on it and takes one over when it
+    /// recognizes it.
+    fn recognize(self, gesture: impl Gesture) -> View {
+        self.recognize_with(gesture, GestureOptions::default())
+    }
+
+    /// The same, saying how the gesture competes with others for a press, which a drag or a long
+    /// press may be asked and the others ignore.
+    fn recognize_with(self, gesture: impl Gesture, options: GestureOptions) -> View {
+        handled(self, move |_| gesture.handler(options))
+    }
+
+    /// Runs `action` as the pointer drags over the view, from the first 4 points.
+    fn on_drag(self, action: impl Fn(&DragEvent) + 'static) -> View {
+        self.recognize(DragGesture::new().on_changed(action))
+    }
+
+    /// Runs `action` when a press on the view has been held for half a second.
+    fn on_long_press(self, action: impl Fn() + 'static) -> View {
+        self.recognize(LongPressGesture::new(action))
     }
 
     /// With true, the view and what is inside it hear no presses, keys or text, and keyboard

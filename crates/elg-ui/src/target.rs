@@ -3,8 +3,9 @@
 use crate::environment::EnvironmentValues;
 use crate::event_element::HoverDelayKey;
 use crate::events::{
-    EventHandler, EventPhase, EventResult, FocusRole, HoverDelay, KeyEvent, MagnifyEvent,
-    PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
+    EventHandler, EventPhase, EventResult, FocusRole, GestureRecognizer, HoverDelay, KeyEvent,
+    MagnifyEvent, PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent,
+    TextInputEvent,
 };
 use crate::tree::ElementId;
 use elg_geometry::{Point, Rect};
@@ -68,6 +69,28 @@ impl EventTarget {
     /// Runs `f` on the handler as it is, whether the view is disabled or not.
     pub(crate) fn with_real<R: Default>(&self, f: impl FnOnce(&mut dyn EventHandler) -> R) -> R {
         self.with(f)
+    }
+
+    /// Runs `f` on the gesture recognizer the handler is, when the view is enabled.
+    pub(crate) fn with_recognizer<R>(
+        &self,
+        f: impl FnOnce(&mut dyn GestureRecognizer) -> R,
+    ) -> Option<R> {
+        if self.binding.enabled {
+            self.with_real_recognizer(f)
+        } else {
+            None
+        }
+    }
+
+    /// The same, whether the view is disabled or not.
+    pub(crate) fn with_real_recognizer<R>(
+        &self,
+        f: impl FnOnce(&mut dyn GestureRecognizer) -> R,
+    ) -> Option<R> {
+        let mut handler = self.binding.handler.try_borrow_mut().ok()?;
+
+        handler.recognizer().map(f)
     }
 
     fn while_enabled<R: Default>(&self, f: impl FnOnce(&mut dyn EventHandler) -> R) -> R {

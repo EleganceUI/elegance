@@ -11,6 +11,7 @@ mod event_element;
 mod events;
 mod focus;
 mod frame;
+mod gestures;
 mod grid;
 mod handlers;
 mod layout;
@@ -38,6 +39,9 @@ pub use events::{
 };
 pub use focus::{FocusKey, FocusManager};
 pub use frame::{Frame, build_frame};
+pub use gestures::{
+    DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
+};
 pub use grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use handlers::EventExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
