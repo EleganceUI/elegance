@@ -219,3 +219,66 @@ fn a_scroll_view_absurdly_far_from_the_window_is_drawn_directly_without_overflow
         assert!(plan.tiles.is_empty(), "offset {offset}");
     }
 }
+
+fn planned_ahead(scene: &Scene, present: bool, most: usize) -> elg_gpu::Plan {
+    let mut lookup = Kept(present);
+    let direct = HashSet::new();
+    let options = TileOptions {
+        lookup: &mut lookup,
+        direct: &direct,
+    };
+
+    elg_gpu::build_plan_ahead(scene, Effects::Full, &Default::default(), options, most)
+}
+
+/// A scroll view of 700 points by 80, scrolled so its first tile row and column show.
+fn wide_scroll() -> Scene {
+    let rows = (0..40)
+        .map(|row| {
+            rect(
+                Rect::new(0.0, 20.0 * row as f32, 700.0, 16.0),
+                CornerRadii::default(),
+                Color::BLACK,
+            )
+        })
+        .collect();
+    let scroll = Command::Scroll(Scroll {
+        id: 8,
+        viewport: Rect::new(0.0, 0.0, 100.0, 100.0),
+        offset: Point::new(0.0, 0.0),
+        children: rows,
+    });
+
+    scene(100, 100, Color::WHITE, vec![scroll])
+}
+
+#[test]
+fn the_plan_for_tiles_ahead_draws_only_tiles_and_only_those_outside_the_view() {
+    let plan = planned_ahead(&wide_scroll(), false, 100);
+
+    // The view shows tile (0, 0). The content, 700 by 800, reaches the tiles to the right and
+    // below it, and nothing is left of or above it.
+    let mut places: Vec<(i32, i32)> = plan.tiles.iter().map(|t| (t.key.x, t.key.y)).collect();
+
+    places.sort_unstable();
+
+    assert_eq!(places, vec![(0, 1), (1, 0), (1, 1)]);
+    assert!(plan.tiles.iter().all(|tile| tile.drawn && tile.ahead));
+
+    // Nothing of the window is drawn: every pass is a layer, and the tiles' own.
+    assert!(plan.passes.iter().all(|pass| pass.layer.is_some()));
+    assert_eq!(plan.passes.len(), 3);
+}
+
+#[test]
+fn the_plan_for_tiles_ahead_stops_at_the_most_asked_for_and_skips_tiles_already_kept() {
+    let plan = planned_ahead(&wide_scroll(), false, 2);
+
+    assert_eq!(plan.tiles.len(), 2);
+    assert_eq!(plan.passes.len(), 2);
+
+    let kept = planned_ahead(&wide_scroll(), true, 100);
+
+    assert!(kept.tiles.is_empty());
+    assert!(kept.passes.is_empty());
+}

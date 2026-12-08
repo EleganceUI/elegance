@@ -558,7 +558,9 @@ impl Renderer {
             return 0;
         }
 
-        self.begin_frame(context);
+        // The frame last drawn stays the frame whose images are needed, so what it shows is not
+        // idle while the tiles ahead are drawn.
+        self.resume_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
         let direct = duplicate_scroll_ids(scene);
@@ -626,6 +628,17 @@ impl Renderer {
         self.direct_scrolls = direct_scrolls;
         self.frame = frame;
         self.generation = context.generation();
+    }
+
+    /// Goes on with the frame last begun, at a later time, instead of starting another.
+    fn resume_frame(&mut self, context: &GpuContext) {
+        self.follow_device(context);
+
+        let now = elg_core::seconds_now();
+
+        self.textures.begin_frame(self.frame, now);
+        self.masks.begin_frame(self.frame, now);
+        self.tiles.begin_frame(self.frame, now);
     }
 
     fn begin_frame(&mut self, context: &GpuContext) {

@@ -916,11 +916,13 @@ impl Builder<'_> {
         let s = self.scale;
         let side = TILE_SIDE as f32;
         let bounds = content_bounds(scroll, s);
+        // The bounds reach a point past what is drawn, for anti-aliasing; a tile holding only that
+        // is not worth drawing ahead.
         let content = Rect::new(
-            bounds.x * s,
-            bounds.y * s,
-            bounds.width * s,
-            bounds.height * s,
+            (bounds.x + 1.0) * s,
+            (bounds.y + 1.0) * s,
+            (bounds.width - 2.0) * s,
+            (bounds.height - 2.0) * s,
         );
 
         for y in grid.first.1 - 1..=grid.last.1 + 1 {

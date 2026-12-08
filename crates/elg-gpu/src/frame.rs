@@ -9,7 +9,11 @@ use std::collections::HashSet;
 
 /// How many tiles outside what a scroll view shows are drawn in one frame that has nothing else to
 /// draw.
-const MOST_AHEAD_PER_FRAME: usize = 4;
+const MOST_AHEAD_AT_REST: usize = 4;
+
+/// How many are drawn in the same call as a frame that drew, so scrolling keeps finding the next
+/// tiles drawn.
+const MOST_AHEAD_AFTER_FRAME: usize = 2;
 
 /// How many such frames may follow one change before the work is left for the next.
 const MOST_AHEAD_ROUNDS: u32 = 100;
@@ -35,6 +39,8 @@ pub struct FrameRenderer {
     ahead_pending: bool,
     /// How many frames have drawn tiles ahead since the work was last started over.
     ahead_rounds: u32,
+    /// How many tiles ahead a frame that drew, and a frame with nothing to draw, may draw.
+    ahead_counts: (usize, usize),
 }
 
 impl Default for FrameRenderer {
@@ -60,6 +66,7 @@ impl FrameRenderer {
             generation: 0,
             ahead_pending: false,
             ahead_rounds: 0,
+            ahead_counts: (MOST_AHEAD_AFTER_FRAME, MOST_AHEAD_AT_REST),
         }
     }
 
@@ -130,10 +137,17 @@ impl FrameRenderer {
         self.renderer.tiles().drawn_ahead()
     }
 
-    /// Draws a few of the tiles one tile outside what the scroll views show, so that scrolling
-    /// finds them drawn. It runs in a frame with nothing to draw, a few tiles at a time.
-    fn draw_tiles_ahead(&mut self, context: &GpuContext, scene: &Scene) {
-        if !self.ahead_pending {
+    /// Sets how many tiles one tile outside what the scroll views show are drawn ahead of time:
+    /// at most `after_frame` in the call that draws a frame, and at most `at_rest` in each call
+    /// that finds nothing to draw. Zero for both draws none.
+    pub fn set_tiles_ahead(&mut self, after_frame: usize, at_rest: usize) {
+        self.ahead_counts = (after_frame, at_rest);
+    }
+
+    /// Draws up to `most` of the tiles one tile outside what the scroll views show, so that
+    /// scrolling finds them drawn.
+    fn draw_tiles_ahead(&mut self, context: &GpuContext, scene: &Scene, most: usize) {
+        if !self.ahead_pending || most == 0 {
             return;
         }
 
@@ -143,9 +157,7 @@ impl FrameRenderer {
             return;
         };
 
-        let drawn = self
-            .renderer
-            .draw_tiles_ahead(context, scene, image, MOST_AHEAD_PER_FRAME);
+        let drawn = self.renderer.draw_tiles_ahead(context, scene, image, most);
 
         // More may be missing until a pass draws none. Tiles that are released as fast as they are
         // drawn, for lack of budget, would never end, so the rounds are limited.
@@ -153,8 +165,9 @@ impl FrameRenderer {
         self.ahead_pending = drawn > 0 && self.ahead_rounds < MOST_AHEAD_ROUNDS;
     }
 
-    fn start_drawing_ahead(&mut self) {
-        self.ahead_pending = true;
+    /// Starts the work of drawing tiles ahead over, when `scene` has a scroll view.
+    fn start_drawing_ahead(&mut self, scene: &Scene) {
+        self.ahead_pending = has_scroll(&scene.commands);
         self.ahead_rounds = 0;
     }
 
@@ -168,7 +181,7 @@ impl FrameRenderer {
 
         // A tile that was released may be one of those drawn ahead.
         if self.renderer.tiles().len() != kept {
-            self.start_drawing_ahead();
+            self.start_drawing_ahead(scene);
         }
     }
 
@@ -220,7 +233,7 @@ impl FrameRenderer {
         };
         if damage.is_empty() {
             self.previous = Some(scene.clone());
-            self.draw_tiles_ahead(context, scene);
+            self.draw_tiles_ahead(context, scene, self.ahead_counts.1);
 
             return FrameOutcome::NoDamage;
         }
@@ -235,7 +248,9 @@ impl FrameRenderer {
         }
         self.previous = Some(scene.clone());
         self.frames_drawn += 1;
-        self.start_drawing_ahead();
+        self.start_drawing_ahead(scene);
+        self.draw_tiles_ahead(context, scene, self.ahead_counts.0);
+
         FrameOutcome::Drawn(damage)
     }
 }
@@ -266,4 +281,16 @@ fn waits_for(run: &GlyphRun, arrived: &HashSet<GlyphKey>) -> bool {
     run.glyphs
         .iter()
         .any(|glyph| arrived.contains(&crate::glyph_key(run.font, glyph.glyph, run.kind)))
+}
+
+/// Whether any of `commands`, however deep, is a scroll view.
+fn has_scroll(commands: &[Command]) -> bool {
+    commands.iter().any(|command| match command {
+        Command::Scroll(_) => true,
+        Command::Clip(clip) => has_scroll(&clip.children),
+        Command::Layer(layer) => {
+            has_scroll(&layer.children) || layer.mask.as_deref().is_some_and(has_scroll)
+        }
+        _ => false,
+    })
 }

@@ -24,6 +24,9 @@ fn a_scroll_view_scrolled_draws_only_the_tiles_that_come_into_view() {
     let Some(context) = context() else { return };
     let mut partial = FrameRenderer::new();
 
+    // This counts what each frame needs; tiles drawn ahead have their own tests.
+    partial.set_tiles_ahead(0, 0);
+
     let mut frame = |scrolled: f32, changed: Option<usize>| {
         let scene = scroll_scene(scrolled, changed);
 
@@ -356,6 +359,8 @@ fn tiles_next_to_what_shows_are_drawn_ahead_in_frames_with_nothing_to_draw() {
     let Some(context) = context() else { return };
     let mut frames = FrameRenderer::new();
 
+    // Only frames with nothing to draw draw tiles ahead.
+    frames.set_tiles_ahead(0, 4);
     frames.render(&context, &scroll_scene(0.0, None));
 
     // The first frame drew what it needed and nothing more.
@@ -416,21 +421,58 @@ fn a_tile_drawn_ahead_shows_a_change_that_was_made_while_it_waited() {
 }
 
 #[test]
-fn tiles_drawn_ahead_are_idle_images_that_count_against_the_budget() {
+fn tiles_drawn_ahead_are_the_idle_images_and_what_the_frame_shows_is_not() {
     let Some(context) = context() else { return };
     let mut frames = FrameRenderer::new();
     let scene = scroll_scene(0.0, None);
 
+    // The frame composited one tile and drew the one below it ahead of time.
     frames.render(&context, &scene);
 
-    // The tile the frame composited is needed by it, so it is not idle.
-    assert!(elg_gpu::Retained::idle(frames.tiles()).is_empty());
+    assert_eq!(frames.tiles().len(), 2);
 
-    settle(&mut frames, &context, &scene);
-
-    // With the frame over, that tile and the one drawn ahead are kept for reuse.
     let idle = elg_gpu::Retained::idle(frames.tiles());
 
-    assert_eq!(idle.len(), 2);
-    assert!(idle.iter().all(|tile| tile.bytes == 256 * 256 * 4));
+    assert_eq!(
+        idle.len(),
+        1,
+        "only the tile no frame shows is kept for reuse"
+    );
+    assert_eq!(idle[0].bytes, 256 * 256 * 4);
+
+    // Frames with nothing to draw do not change that.
+    settle(&mut frames, &context, &scene);
+
+    assert_eq!(elg_gpu::Retained::idle(frames.tiles()).len(), 1);
+}
+
+#[test]
+fn scrolling_steadily_finds_the_next_tiles_drawn_without_stopping_to_rest() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+
+    frames.render(&context, &scroll_scene(0.0, None));
+
+    let needed = frames.tiles_drawn();
+
+    // Every frame scrolls 40 points and has pixels to draw; none is a frame at rest.
+    for step in 1..=15 {
+        let scene = scroll_scene(40.0 * step as f32, None);
+
+        assert!(matches!(
+            frames.render(&context, &scene),
+            FrameOutcome::Drawn(_)
+        ));
+
+        let drawn = frames.image().unwrap().read_pixels(&context);
+
+        assert!(largest_difference(&drawn, &whole(&context, &scene)) <= 1);
+    }
+
+    assert_eq!(
+        frames.tiles_drawn(),
+        needed,
+        "no tile was drawn in a frame that needed it"
+    );
+    assert!(frames.tiles_drawn_ahead() >= 2);
 }
