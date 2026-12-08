@@ -1,0 +1,162 @@
+//! Copying an image into a target that keeps its channels in another order, as a window's surface
+//! often does.
+
+mod common;
+
+use common::*;
+use elg_geometry::{CornerRadii, Rect};
+use elg_gpu::{Blit, Renderer, TARGET_FORMAT, Target};
+use elg_paint::Color;
+
+/// An image of the size of `like`, in `format`, as the target of a blit.
+fn target_in(context: &elg_gpu::GpuContext, like: &Target, format: wgpu::TextureFormat) -> Target {
+    let texture = context.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("blit target"),
+        size: wgpu::Extent3d {
+            width: like.width,
+            height: like.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+
+    Target {
+        texture,
+        view,
+        width: like.width,
+        height: like.height,
+    }
+}
+
+fn picture(context: &elg_gpu::GpuContext) -> Target {
+    // Colours that tell the channels apart, and a soft edge.
+    let scene = scene(
+        20,
+        12,
+        Color::new(0.1, 0.4, 0.9, 1.0),
+        vec![rect(
+            Rect::new(3.5, 2.5, 9.0, 6.0),
+            CornerRadii::all(3.0),
+            Color::new(0.9, 0.2, 0.1, 1.0),
+        )],
+    );
+    let target = Target::offscreen(context, 20, 12);
+
+    Renderer::new().render(context, &scene, &target);
+
+    target
+}
+
+#[test]
+fn an_image_copied_into_a_target_of_its_own_format_is_the_same_image() {
+    let Some(context) = context() else { return };
+    let image = picture(&context);
+    let copy = target_in(&context, &image, TARGET_FORMAT);
+
+    Blit::default().draw(&context, &image.view, &copy.view, TARGET_FORMAT);
+
+    assert_eq!(copy.read_pixels(&context), image.read_pixels(&context));
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn an_image_copied_into_a_bgra_target_has_its_red_and_blue_swapped_and_nothing_else_changed() {
+    let Some(context) = context() else { return };
+    let image = picture(&context);
+    let bgra = target_in(&context, &image, wgpu::TextureFormat::Bgra8UnormSrgb);
+
+    Blit::default().draw(
+        &context,
+        &image.view,
+        &bgra.view,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    );
+
+    let before = image.read_pixels(&context);
+    let after = bgra.read_pixels(&context);
+
+    assert_eq!(before.len(), after.len());
+
+    for (rgba, bgra) in before.chunks(4).zip(after.chunks(4)) {
+        assert_eq!(
+            [rgba[2], rgba[1], rgba[0], rgba[3]],
+            [bgra[0], bgra[1], bgra[2], bgra[3]]
+        );
+    }
+
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn a_target_that_is_not_srgb_is_drawn_into_through_an_srgb_view_with_the_same_bytes() {
+    let Some(context) = context() else { return };
+    let image = picture(&context);
+
+    let texture = context.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("plain bgra"),
+        size: wgpu::Extent3d {
+            width: image.width,
+            height: image.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Bgra8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[wgpu::TextureFormat::Bgra8UnormSrgb],
+        texture_binding_view_dimension: None,
+    });
+
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        format: Some(wgpu::TextureFormat::Bgra8UnormSrgb),
+        ..Default::default()
+    });
+
+    Blit::default().draw(
+        &context,
+        &image.view,
+        &view,
+        wgpu::TextureFormat::Bgra8UnormSrgb,
+    );
+
+    let plain = Target {
+        texture,
+        view,
+        width: image.width,
+        height: image.height,
+    };
+    let before = image.read_pixels(&context);
+    let after = plain.read_pixels(&context);
+
+    for (rgba, bgra) in before.chunks(4).zip(after.chunks(4)) {
+        assert_eq!(
+            [rgba[2], rgba[1], rgba[0], rgba[3]],
+            [bgra[0], bgra[1], bgra[2], bgra[3]]
+        );
+    }
+
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}

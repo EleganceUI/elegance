@@ -1,5 +1,6 @@
 //! The wgpu device, offscreen targets and, in time, the pipelines that draw a scene.
 
+mod blit;
 mod blur;
 mod context;
 mod frame;
@@ -16,6 +17,7 @@ mod target;
 mod tiles;
 mod video;
 
+pub use blit::Blit;
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
 pub use frame::{FrameOutcome, FrameRenderer};
