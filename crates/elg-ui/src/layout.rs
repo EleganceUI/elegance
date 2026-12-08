@@ -1,4 +1,121 @@
-//! Values the layouts share.
+//! Sizing and placing elements.
+
+use crate::tree::{ElementId, Tree};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
 
 /// The space between the children of a stack, and between grid tracks, when none is given.
 pub const DEFAULT_STACK_SPACING: f32 = 8.0;
+
+/// How many sizes an element keeps. Few proposals reach one element in a layout: a stack probes
+/// the smallest, the largest and the final size.
+const SIZE_CACHE_LIMIT: usize = 16;
+
+/// What an element keeps of its layout.
+pub(crate) struct LayoutState {
+    /// The sizes asked for, by proposal. Cleared whole when it is full.
+    pub size_cache: Vec<(ProposedSize, Size)>,
+    /// Whether it was ever placed.
+    pub placed: bool,
+    /// It or something inside it changed since it was last arranged.
+    pub needs_arrange: bool,
+    pub last_proposal: Option<ProposedSize>,
+    pub frame: Rect,
+}
+
+impl Default for LayoutState {
+    fn default() -> Self {
+        Self {
+            size_cache: Vec::new(),
+            placed: false,
+            needs_arrange: true,
+            last_proposal: None,
+            frame: Rect::default(),
+        }
+    }
+}
+
+/// One layout pass over a tree. It holds the tree for as long as it lives: what an element asks of
+/// its children goes through it, and nothing else reaches the tree meanwhile.
+pub struct Layout<'a> {
+    tree: &'a mut Tree,
+}
+
+impl<'a> Layout<'a> {
+    pub(crate) fn new(tree: &'a mut Tree) -> Self {
+        Self { tree }
+    }
+
+    /// The children of an element, in order.
+    pub fn children(&self, id: ElementId) -> Vec<ElementId> {
+        self.tree
+            .get(id)
+            .map(|content| content.children.clone())
+            .unwrap_or_default()
+    }
+
+    /// The size the element takes for `proposal`: what it said before for the same proposal, or
+    /// else what it measures now. An element that is gone takes none.
+    pub fn size_that_fits(&mut self, id: ElementId, proposal: ProposedSize) -> Size {
+        let Some(content) = self.tree.get(id) else {
+            return Size::default();
+        };
+
+        if let Some((_, size)) = content
+            .layout
+            .size_cache
+            .iter()
+            .find(|(asked, _)| *asked == proposal)
+        {
+            return *size;
+        }
+
+        let size = self
+            .tree
+            .with_taken(id, |tree, kind| {
+                kind.measure(&mut Layout::new(tree), id, proposal)
+            })
+            .unwrap_or_default();
+
+        if let Some(content) = self.tree.get_mut(id) {
+            let cache = &mut content.layout.size_cache;
+
+            if cache.len() >= SIZE_CACHE_LIMIT {
+                cache.clear();
+            }
+
+            cache.push((proposal, size));
+        }
+
+        size
+    }
+
+    /// Sizes the element for `proposal`, puts it at `position` and places what is inside it. An
+    /// element that was placed there with that proposal, and that nothing inside changed since, is
+    /// left as it is.
+    pub fn place(&mut self, id: ElementId, position: Point, proposal: ProposedSize) {
+        let size = self.size_that_fits(id, proposal);
+        let target = Rect::new(position.x, position.y, size.width, size.height);
+
+        let Some(content) = self.tree.get_mut(id) else {
+            return;
+        };
+        let state = &mut content.layout;
+
+        if state.placed
+            && !state.needs_arrange
+            && state.frame == target
+            && state.last_proposal == Some(proposal)
+        {
+            return;
+        }
+
+        state.placed = true;
+        state.frame = target;
+        state.last_proposal = Some(proposal);
+        state.needs_arrange = false;
+
+        self.tree.with_taken(id, |tree, kind| {
+            kind.arrange(&mut Layout::new(tree), id, target, proposal);
+        });
+    }
+}

@@ -2,7 +2,7 @@
 
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::prop::Prop;
-use crate::tree::{ElementId, ElementKind, TreeRef};
+use crate::tree::{Change, ElementId, ElementKind, TreeRef};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_reactive::{Scope, effect, has_scope, on_scope_end, untrack};
 use std::rc::Rc;
@@ -35,8 +35,8 @@ impl LowerContext {
         }
     }
 
-    /// Ties property `K` of the element to `prop`: `apply` sets it now, and again whenever the prop
-    /// is reactive and what it reads changes. The prop is read outside the tree's borrow, and
+    /// Ties a property of the element, which is of kind `K`, to `prop`: `apply` sets it now, and
+    /// again whenever the prop is reactive and what it reads changes, and says what that asks for. The prop is read outside the tree's borrow, and
     /// nothing is done for an element that has gone.
     ///
     /// Must be called while a scope is current, which owns the effect.
@@ -44,11 +44,11 @@ impl LowerContext {
         &self,
         id: ElementId,
         prop: Prop<T>,
-        apply: impl Fn(&mut K, T) + 'static,
+        apply: impl Fn(&mut K, T) -> Change + 'static,
     ) {
         if let Some(value) = prop.static_value() {
             self.tree
-                .with_kind_mut::<K, _>(id, |kind| apply(kind, value.clone()));
+                .update_kind::<K>(id, |kind| apply(kind, value.clone()));
 
             return;
         }
@@ -60,7 +60,7 @@ impl LowerContext {
             let value = prop.get(&environment);
 
             if let Some(tree) = tree.upgrade() {
-                tree.with_kind_mut::<K, _>(id, |kind| apply(kind, value));
+                tree.update_kind::<K>(id, |kind| apply(kind, value));
             }
         });
     }

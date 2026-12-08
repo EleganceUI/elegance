@@ -7,8 +7,13 @@
 //! app code runs inside such a borrow: props are read before the element is changed, and what
 //! leaves the tree, such as the behaviour of a removed element, is dropped after the borrow ends.
 
+use crate::layout::{Layout, LayoutState};
+use elg_core::throw_usage;
+use elg_geometry::{Point, ProposedSize, Size};
+use elg_reactive::DeferEffects;
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell, RefMut};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::{Rc, Weak};
 
 /// Names an element. It is stale once the element is removed, and stays stale.
@@ -22,12 +27,46 @@ pub struct ElementId {
 /// that bring them.
 pub trait ElementKind: Any {
     fn name(&self) -> &'static str;
+
+    /// The size the element takes for `proposal`. Asked through [`Layout::size_that_fits`], which
+    /// remembers the answer until the layout of the element or of something inside it is
+    /// invalidated.
+    fn measure(
+        &mut self,
+        _layout: &mut Layout<'_>,
+        _element: ElementId,
+        _proposal: ProposedSize,
+    ) -> Size {
+        Size::default()
+    }
+
+    /// Places the children of the element. `bounds` is where the element was placed.
+    fn arrange(
+        &mut self,
+        _layout: &mut Layout<'_>,
+        _element: ElementId,
+        _bounds: elg_geometry::Rect,
+        _proposal: ProposedSize,
+    ) {
+    }
 }
 
-struct Content {
-    kind: Box<dyn ElementKind>,
-    parent: Option<ElementId>,
-    children: Vec<ElementId>,
+/// What changing a property of an element asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// Nothing that is kept needs to be made again.
+    None,
+    /// Its size, or where its children go, may be different: sizes kept for it and what is
+    /// above it are dropped, and the next layout visits them.
+    Layout,
+}
+
+pub(crate) struct Content {
+    /// Taken out while one of its methods runs, so that it can be given the tree.
+    pub(crate) kind: Option<Box<dyn ElementKind>>,
+    pub(crate) parent: Option<ElementId>,
+    pub(crate) children: Vec<ElementId>,
+    pub(crate) layout: LayoutState,
 }
 
 struct Slot {
@@ -49,9 +88,10 @@ pub struct Tree {
 impl Tree {
     fn insert(&mut self, kind: Box<dyn ElementKind>) -> ElementId {
         let content = Content {
-            kind,
+            kind: Some(kind),
             parent: None,
             children: Vec::new(),
+            layout: LayoutState::default(),
         };
 
         if let Some(index) = self.free.pop() {
@@ -76,7 +116,7 @@ impl Tree {
         }
     }
 
-    fn get(&self, id: ElementId) -> Option<&Content> {
+    pub(crate) fn get(&self, id: ElementId) -> Option<&Content> {
         let slot = self.slots.get(id.index as usize)?;
 
         if slot.generation == id.generation {
@@ -86,7 +126,7 @@ impl Tree {
         }
     }
 
-    fn get_mut(&mut self, id: ElementId) -> Option<&mut Content> {
+    pub(crate) fn get_mut(&mut self, id: ElementId) -> Option<&mut Content> {
         let slot = self.slots.get_mut(id.index as usize)?;
 
         if slot.generation == id.generation {
@@ -121,7 +161,7 @@ impl Tree {
             let slot = &mut self.slots[id.index as usize];
 
             if let Some(content) = slot.content.take() {
-                kinds.push(content.kind);
+                kinds.extend(content.kind);
                 slot.generation = slot.generation.wrapping_add(1);
                 self.free.push(id.index);
             }
@@ -129,7 +169,47 @@ impl Tree {
 
         kinds
     }
+
+    /// Runs `f` with the element's behaviour taken out of the tree, so that it can be given the
+    /// tree, and puts it back whether `f` returns or panics. `None` when the element is gone or its
+    /// behaviour is already out.
+    pub(crate) fn with_taken<R>(
+        &mut self,
+        id: ElementId,
+        f: impl FnOnce(&mut Tree, &mut dyn ElementKind) -> R,
+    ) -> Option<R> {
+        let mut kind = self.get_mut(id)?.kind.take()?;
+        let result = catch_unwind(AssertUnwindSafe(|| f(self, kind.as_mut())));
+
+        if let Some(content) = self.get_mut(id) {
+            content.kind = Some(kind);
+        }
+
+        match result {
+            Ok(result) => Some(result),
+            Err(payload) => resume_unwind(payload),
+        }
+    }
+
+    /// Drops what is kept of the sizes of the element and of everything above it, and has the next
+    /// layout visit them.
+    pub(crate) fn invalidate_layout(&mut self, id: ElementId) {
+        let mut next = Some(id);
+
+        while let Some(id) = next {
+            let Some(content) = self.get_mut(id) else {
+                break;
+            };
+
+            content.layout.needs_arrange = true;
+            content.layout.size_cache.clear();
+            next = content.parent;
+        }
+    }
 }
+
+/// What a call on a tree that a layout pass has borrowed says.
+const BUSY: &str = "the tree of a window cannot be used while it is being laid out";
 
 /// The tree of a window, shared by what mounts into it and what acts on it.
 #[derive(Clone, Default)]
@@ -150,23 +230,35 @@ impl TreeRef {
         Self::default()
     }
 
+    /// Borrows the tree for one call. A call made while a layout pass has the tree is a mistake of
+    /// the code that made it, and says so.
+    fn borrow(&self) -> Ref<'_, Tree> {
+        self.0.try_borrow().unwrap_or_else(|_| throw_usage(BUSY))
+    }
+
+    fn borrow_mut(&self) -> RefMut<'_, Tree> {
+        self.0
+            .try_borrow_mut()
+            .unwrap_or_else(|_| throw_usage(BUSY))
+    }
+
     pub fn downgrade(&self) -> WeakTreeRef {
         WeakTreeRef(Rc::downgrade(&self.0))
     }
 
     /// Adds an element that has no parent yet.
     pub fn insert(&self, kind: impl ElementKind) -> ElementId {
-        self.0.borrow_mut().insert(Box::new(kind))
+        self.borrow_mut().insert(Box::new(kind))
     }
 
     /// Whether the element is still in the tree.
     pub fn contains(&self, id: ElementId) -> bool {
-        self.0.borrow().get(id).is_some()
+        self.borrow().get(id).is_some()
     }
 
     /// How many elements the tree has.
     pub fn len(&self) -> usize {
-        let tree = self.0.borrow();
+        let tree = self.borrow();
 
         tree.slots.len() - tree.free.len()
     }
@@ -176,7 +268,7 @@ impl TreeRef {
     }
 
     pub fn parent(&self, id: ElementId) -> Option<ElementId> {
-        self.0.borrow().get(id)?.parent
+        self.borrow().get(id)?.parent
     }
 
     /// The children of the element, in order; none for one that is gone.
@@ -190,13 +282,13 @@ impl TreeRef {
 
     /// What kind the element is; `None` for one that is gone.
     pub fn name(&self, id: ElementId) -> Option<&'static str> {
-        self.0.borrow().get(id).map(|content| content.kind.name())
+        self.borrow().get(id)?.kind.as_ref().map(|kind| kind.name())
     }
 
     /// Makes `child` the last child of `parent`. Does nothing when either is gone or `child`
     /// already has a parent.
     pub fn attach(&self, parent: ElementId, child: ElementId) {
-        let mut tree = self.0.borrow_mut();
+        let mut tree = self.borrow_mut();
 
         if tree.get(parent).is_none() || tree.get(child).is_none_or(|c| c.parent.is_some()) {
             return;
@@ -221,17 +313,76 @@ impl TreeRef {
         id: ElementId,
         f: impl FnOnce(&mut K) -> R,
     ) -> Option<R> {
-        let mut tree = self.0.borrow_mut();
-        let kind: &mut dyn Any = tree.get_mut(id)?.kind.as_mut();
+        let mut tree = self.borrow_mut();
+        let kind: &mut dyn Any = tree.get_mut(id)?.kind.as_mut()?.as_mut();
 
         kind.downcast_mut::<K>().map(f)
+    }
+
+    /// Changes the element of kind `K` with `f`, and does what the change asks for. `None` when the
+    /// element is gone or is of another kind. The same rules apply to `f` as for
+    /// [`with_kind_mut`](Self::with_kind_mut).
+    pub fn update_kind<K: ElementKind>(
+        &self,
+        id: ElementId,
+        f: impl FnOnce(&mut K) -> Change,
+    ) -> Option<()> {
+        let mut tree = self.borrow_mut();
+        let kind: &mut dyn Any = tree.get_mut(id)?.kind.as_mut()?.as_mut();
+        let change = f(kind.downcast_mut::<K>()?);
+
+        if change == Change::Layout {
+            tree.invalidate_layout(id);
+        }
+
+        Some(())
+    }
+
+    /// Something that affects the size of the element changed: sizes kept for it and what is above
+    /// it are dropped.
+    pub fn invalidate_layout(&self, id: ElementId) {
+        self.borrow_mut().invalidate_layout(id);
+    }
+
+    /// Runs one layout pass: the tree is borrowed for all of it, and effects wait until it is
+    /// over.
+    pub fn layout<R>(&self, f: impl FnOnce(&mut Layout<'_>) -> R) -> R {
+        let _defer = DeferEffects::new();
+        let mut tree = self.borrow_mut();
+
+        f(&mut Layout::new(&mut tree))
+    }
+
+    /// The size the element takes for `proposal`.
+    pub fn size_that_fits(&self, id: ElementId, proposal: ProposedSize) -> Size {
+        self.layout(|layout| layout.size_that_fits(id, proposal))
+    }
+
+    /// Sizes the element for `proposal`, puts it at `position` and places what is inside it.
+    pub fn place(&self, id: ElementId, position: Point, proposal: ProposedSize) {
+        self.layout(|layout| layout.place(id, position, proposal));
+    }
+
+    /// Where the element was last placed; `None` for one that is gone or was never placed.
+    pub fn frame(&self, id: ElementId) -> Option<elg_geometry::Rect> {
+        let tree = self.borrow();
+        let layout = &tree.get(id)?.layout;
+
+        layout.placed.then_some(layout.frame)
+    }
+
+    /// Whether the element or something inside it needs laying out again.
+    pub fn needs_arrange(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .is_some_and(|content| content.layout.needs_arrange)
     }
 
     /// Removes the element and what is below it. While an event is dispatched this waits until
     /// the dispatch has ended.
     pub fn remove(&self, id: ElementId) {
         let kinds = {
-            let mut tree = self.0.borrow_mut();
+            let mut tree = self.borrow_mut();
 
             if tree.dispatching > 0 {
                 tree.pending.push(id);
@@ -248,7 +399,7 @@ impl TreeRef {
 
     /// Marks the start of an event dispatch: elements are not removed until the guard is dropped.
     pub fn begin_dispatch(&self) -> DispatchGuard {
-        self.0.borrow_mut().dispatching += 1;
+        self.borrow_mut().dispatching += 1;
 
         DispatchGuard { tree: self.clone() }
     }
@@ -262,7 +413,7 @@ pub struct DispatchGuard {
 impl Drop for DispatchGuard {
     fn drop(&mut self) {
         let pending = {
-            let mut tree = self.tree.0.borrow_mut();
+            let mut tree = self.tree.borrow_mut();
 
             tree.dispatching -= 1;
 

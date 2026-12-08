@@ -4,8 +4,8 @@
 use elg_core::{AppCode, ErrorAction};
 use elg_reactive::{Scope, State, effect, flush_effects, on_scope_end};
 use elg_ui::{
-    Component, ElementId, ElementKind, EnvironmentValues, Group, IntoProp, IntoView, LowerContext,
-    Mount, Prop, TreeRef, View, ViewNode,
+    Change, Component, ElementId, ElementKind, EnvironmentValues, Group, IntoProp, IntoView,
+    LowerContext, Mount, Prop, TreeRef, View, ViewNode,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,6 +31,8 @@ impl ViewNode for LabelView {
 
         context.bind(id, self.value.clone(), |label: &mut Label, value| {
             label.value = value;
+
+            Change::None
         });
 
         id
