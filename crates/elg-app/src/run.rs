@@ -440,7 +440,7 @@ impl Run<'_> {
     }
 
     fn mark_dirty(&mut self, window: WindowId) {
-        if let Some(live) = self.live.iter_mut().find(|w| w.id == window) {
+        if let Some(live) = self.live.iter_mut().find(|w| w.id == window && !w.closed) {
             live.dirty = true;
         }
     }
@@ -537,11 +537,11 @@ impl Run<'_> {
             self.quit = true;
         }
 
-        let animating = self.live.iter().any(|w| w.animating);
-        let wanted = self
-            .live
-            .iter()
-            .any(|w| w.dirty || w.state.frame_requested.get() || w.state.close_requested.get());
+        // A window that has closed and is kept until the end of the run asks for nothing.
+        let animating = self.live.iter().any(|w| !w.closed && w.animating);
+        let wanted = self.live.iter().any(|w| {
+            !w.closed && (w.dirty || w.state.frame_requested.get() || w.state.close_requested.get())
+        });
         let busy = animating
             || wanted
             || presented_due

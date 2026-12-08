@@ -363,3 +363,18 @@ fn closing_releases_waiters_drops_what_is_pending_and_refuses_new_posts() {
     assert!(mailbox.post_command(Command::Remove(2)) >= posted);
     assert!(mailbox.try_take().is_none());
 }
+
+#[test]
+fn closing_wakes_the_ui_thread_that_waits_for_results() {
+    let mailbox = FrameMailbox::<Command>::new();
+    let woken = Arc::new(AtomicUsize::new(0));
+    let counter = woken.clone();
+
+    mailbox.set_results_waker(Arc::new(move || {
+        counter.fetch_add(1, Ordering::Relaxed);
+    }));
+
+    mailbox.close();
+
+    assert_eq!(woken.load(Ordering::Relaxed), 1);
+}

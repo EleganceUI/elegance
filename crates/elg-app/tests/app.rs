@@ -3,9 +3,11 @@
 mod common;
 
 use common::*;
-use elg_app::{App, AppError, WindowDesc};
+use elg_app::{App, AppError, Backend, WindowDesc};
 use elg_core::{AppCode, ErrorAction, ErrorKind};
+use elg_gpu::{GpuContext, GpuOptions, Shown};
 use elg_platform::{Event, WindowId};
+use elg_render::{FrameMailbox, Prepared, Presenter, RenderCommand, RenderThread};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -540,4 +542,99 @@ fn a_run_that_cannot_open_all_its_windows_ends_at_once_and_puts_the_first_away()
     );
 
     assert!(again.run().is_ok());
+}
+
+/// A presenter that shows its first image and panics on the second, which ends the render thread.
+struct Dying {
+    shown: u32,
+}
+
+impl Presenter for Dying {
+    fn show(
+        &mut self,
+        _context: &GpuContext,
+        _image: &elg_gpu::Target,
+        _damage: &[elg_display::PixelRect],
+    ) -> Shown {
+        self.shown += 1;
+
+        assert!(self.shown < 2, "the presenter dies");
+
+        Shown::Presented
+    }
+
+    fn surfaces_made(&self) -> u64 {
+        1
+    }
+}
+
+struct DyingBackend;
+
+impl Backend for DyingBackend {
+    fn start(
+        &mut self,
+        mailbox: Arc<FrameMailbox<RenderCommand>>,
+        first: (elg_render::WindowId, &dyn elg_platform::Window),
+    ) -> Result<RenderThread, elg_core::Error> {
+        let id = first.0;
+
+        RenderThread::start_with_context(mailbox, move || {
+            Ok(Prepared {
+                context: GpuContext::new(GpuOptions::from_env())?,
+                first: Some((id, Box::new(Dying { shown: 0 }))),
+            })
+        })
+    }
+
+    fn add_window(
+        &mut self,
+        _id: elg_render::WindowId,
+        _window: &dyn elg_platform::Window,
+    ) -> Result<RenderCommand, elg_core::Error> {
+        Err(elg_core::Error::new(ErrorKind::Usage, "one window only"))
+    }
+}
+
+#[test]
+fn a_render_thread_that_dies_ends_the_run_with_its_error_even_when_the_loop_is_idle() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    // One frame, then nothing: the loop is idle when the second, asked for from outside, kills the
+    // render thread.
+    h.app
+        .window(desc(), Counting::new(Rc::default(), |_, _| false));
+
+    let send = h.control.sender();
+    let over = Arc::new(AtomicBool::new(false));
+    let ended = over.clone();
+
+    let sender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        send(Event::Exposed(WindowId(1)));
+
+        // If the loop does not notice the death, this gets it going, to fail rather than hang.
+        let give_up = std::time::Instant::now() + Duration::from_secs(4);
+
+        while !ended.load(Ordering::SeqCst) && std::time::Instant::now() < give_up {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+
+        send(Event::Wake);
+    });
+
+    let begun = std::time::Instant::now();
+    let error = h.run_on(Box::new(DyingBackend)).expect_err("the run fails");
+
+    let took = begun.elapsed();
+
+    over.store(true, Ordering::SeqCst);
+    sender.join().unwrap();
+
+    assert_eq!(error.kind(), ErrorKind::Gpu);
+    assert!(took < Duration::from_secs(3), "{took:?}");
 }

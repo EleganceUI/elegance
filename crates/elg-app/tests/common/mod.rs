@@ -130,6 +130,18 @@ impl Control {
         signal.notify_all();
     }
 
+    /// A way to tell the app something from another thread.
+    pub fn sender(&self) -> impl Fn(Event) + Send + 'static {
+        let events = self.events.clone();
+
+        move |event| {
+            let (queue, signal) = &*events;
+
+            queue.lock().unwrap().push_back(event);
+            signal.notify_all();
+        }
+    }
+
     /// Makes a window another size, and tells the app.
     pub fn resize(&self, window: WindowId, pixel_size: (u32, u32)) {
         if let Some(shared) = self.windows.borrow().iter().find(|w| w.id == window) {
@@ -385,6 +397,13 @@ impl Harness {
         let backend = self.backend.take().expect("run once");
 
         self.app.run_with(Box::new(platform), Box::new(backend))
+    }
+
+    /// Runs on this graphics backend instead of the offscreen one.
+    pub fn run_on(&mut self, backend: Box<dyn elg_app::Backend>) -> Result<ExitCode, Error> {
+        let platform = self.platform.take().expect("run once");
+
+        self.app.run_with(Box::new(platform), backend)
     }
 
     /// How many images were shown in the window.
