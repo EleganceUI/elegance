@@ -274,13 +274,17 @@ impl GlyphAtlas {
             return;
         };
 
-        let slot = match self.packer.try_place(key, field.width, field.height) {
-            Some(Placed::Fits(slot)) => slot,
-            Some(Placed::Grew(side, slot)) => {
-                self.grow(context, side);
+        let placed = self.packer.try_place(key, field.width, field.height);
 
-                slot
-            }
+        // The packer grows its side while looking for room, even when it then finds none.
+        let side = self.packer.side();
+
+        if side > self.texture.width() {
+            self.grow(context, side);
+        }
+
+        let slot = match placed {
+            Some(Placed::Fits(slot) | Placed::Grew(_, slot)) => slot,
             Some(Placed::TooLarge) => {
                 self.known.insert(key, Known::Nothing);
 
@@ -357,7 +361,12 @@ impl GlyphAtlas {
 
         self.fill(context, &keys);
 
-        if self.full {
+        // A glyph that did not fit earlier is a reason to look at the page again.
+        let unfit = keys
+            .iter()
+            .any(|key| matches!(self.known.get(key), Some(Known::Unfit)));
+
+        if self.full || unfit {
             self.full = false;
 
             let needed: HashSet<GlyphKey> = keys.iter().copied().collect();
@@ -402,31 +411,32 @@ impl GlyphAtlas {
 /// Every glyph key in the commands, once each, in order of first use.
 fn glyphs_in(commands: &[Command]) -> Vec<GlyphKey> {
     let mut keys = Vec::new();
+    let mut seen = HashSet::new();
 
-    collect_glyphs(commands, &mut keys);
+    collect_glyphs(commands, &mut keys, &mut seen);
 
     keys
 }
 
-fn collect_glyphs(commands: &[Command], keys: &mut Vec<GlyphKey>) {
+fn collect_glyphs(commands: &[Command], keys: &mut Vec<GlyphKey>, seen: &mut HashSet<GlyphKey>) {
     for command in commands {
         match command {
             Command::Glyphs(run) => {
                 for glyph in &run.glyphs {
                     let key = key(run.font, glyph.glyph, run.kind);
 
-                    if !keys.contains(&key) {
+                    if seen.insert(key) {
                         keys.push(key);
                     }
                 }
             }
-            Command::Clip(clip) => collect_glyphs(&clip.children, keys),
-            Command::Scroll(scroll) => collect_glyphs(&scroll.children, keys),
+            Command::Clip(clip) => collect_glyphs(&clip.children, keys, seen),
+            Command::Scroll(scroll) => collect_glyphs(&scroll.children, keys, seen),
             Command::Layer(layer) => {
-                collect_glyphs(&layer.children, keys);
+                collect_glyphs(&layer.children, keys, seen);
 
                 if let Some(mask) = &layer.mask {
-                    collect_glyphs(mask, keys);
+                    collect_glyphs(mask, keys, seen);
                 }
             }
             _ => {}

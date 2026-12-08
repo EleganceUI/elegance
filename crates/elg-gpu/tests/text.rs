@@ -332,3 +332,84 @@ fn a_full_page_starts_over_for_a_scene_with_other_glyphs_and_draws_them() {
         context.errors().first()
     );
 }
+
+#[test]
+fn a_glyph_that_found_the_page_full_is_drawn_once_the_scene_asks_for_it_alone() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    let draw = |renderer: &mut elg_gpu::Renderer, words: &str| {
+        let word = text(&fonts, ids[0], words, 20.0, (2.0, 2.0), Color::WHITE);
+        let scene = scene(400, 40, Color::BLACK, vec![word]);
+        let target = elg_gpu::Target::offscreen(&context, 400, 40);
+
+        renderer.render(&context, &scene, &target);
+
+        target.read_pixels(&context)
+    };
+
+    let new_renderer = || {
+        let mut renderer = elg_gpu::Renderer::new();
+
+        renderer.set_fonts(fonts.clone());
+        renderer.set_glyph_page_limits(128, 128);
+
+        renderer
+    };
+
+    // The last letters of this line do not fit the page.
+    let mut renderer = new_renderer();
+    draw(&mut renderer, "ABCDEFGHIJKLMNOP");
+
+    // Asked for on their own, they get the page and are drawn.
+    let alone = draw(&mut renderer, "OP");
+    let expected = draw(&mut new_renderer(), "OP");
+
+    assert!(alone.chunks(4).filter(|p| p[0] > 128).count() > 20);
+    assert_eq!(alone, expected);
+}
+
+#[test]
+fn a_page_that_grows_to_its_largest_size_and_fills_up_draws_without_errors() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(3);
+
+    let everything: String = (0x21_u8..0x7F).map(char::from).collect();
+
+    let commands = ids
+        .iter()
+        .enumerate()
+        .map(|(row, id)| {
+            text(
+                &fonts,
+                *id,
+                &everything,
+                16.0,
+                (2.0, 2.0 + row as f32 * 22.0),
+                Color::WHITE,
+            )
+        })
+        .collect();
+
+    let scene = scene(1500, 70, Color::BLACK, commands);
+
+    // It starts small and may only reach 256, which three fonts' glyphs cannot fit.
+    let mut renderer = elg_gpu::Renderer::new();
+    renderer.set_fonts(fonts);
+    renderer.set_glyph_page_limits(128, 256);
+
+    for _ in 0..3 {
+        let target = elg_gpu::Target::offscreen(&context, 1500, 70);
+
+        renderer.render(&context, &scene, &target);
+        target.read_pixels(&context);
+    }
+
+    assert_eq!(renderer.atlas().unwrap().side(), 256);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}

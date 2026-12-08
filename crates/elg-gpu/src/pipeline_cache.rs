@@ -79,6 +79,11 @@ impl PipelineCacheStore {
         }
     }
 
+    /// A store in the same directory with the same limit, for another identity.
+    pub fn for_identity(&self, identity: &CacheIdentity) -> Self {
+        Self::new(self.dir.clone(), identity, self.cap)
+    }
+
     /// The file this identity's data lives in.
     pub fn path(&self) -> PathBuf {
         let name = format!("{:016x}.pipelines", stable_hash(self.identity.as_bytes()));
@@ -162,13 +167,21 @@ impl PipelineCacheStore {
 
         for entry in entries.flatten() {
             let path = entry.path();
-
-            if path.extension().and_then(|e| e.to_str()) != Some("pipelines") {
-                continue;
-            }
+            let extension = path.extension().and_then(|e| e.to_str());
 
             let Ok(meta) = entry.metadata() else { continue };
             let used = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+
+            // A temporary file left by a run that stopped while writing.
+            if extension == Some("tmp") && is_stale(used) {
+                let _ = fs::remove_file(&path);
+
+                continue;
+            }
+
+            if extension != Some("pipelines") {
+                continue;
+            }
 
             files.push((used, meta.len(), path));
         }
@@ -191,6 +204,13 @@ impl PipelineCacheStore {
             }
         }
     }
+}
+
+/// How long a temporary file may sit before it counts as left behind by a run that stopped.
+const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
+
+fn is_stale(modified: SystemTime) -> bool {
+    modified.elapsed().is_ok_and(|age| age > STALE_AFTER)
 }
 
 /// Marks a file as just used, by rewriting its modification time.

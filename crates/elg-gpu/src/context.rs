@@ -265,8 +265,11 @@ impl GpuContext {
         self.errors.lost.store(false, Ordering::Relaxed);
         self.generation += 1;
 
-        // The old device's pipeline cache went with it; the new one starts from what is on disk.
+        // The old device's pipeline cache went with it; the new one starts from what is on disk,
+        // under the identity of the adapter the device is on now.
         if let Some(store) = self.pipelines.store.take() {
+            let store = store.for_identity(&CacheIdentity::of(&self.info));
+
             self.use_pipeline_store(store);
         }
 
@@ -340,11 +343,14 @@ impl GpuContext {
             return false;
         }
 
-        let Some(data) = cache.get_data() else {
-            return false;
-        };
+        let saved = cache.get_data().is_some_and(|data| store.store(&data));
 
-        store.store(&data)
+        // Whatever failed is tried again at the next frame that ends.
+        if !saved {
+            self.pipelines.dirty.store(true, Ordering::Relaxed);
+        }
+
+        saved
     }
 
     /// How many times the device has been replaced. A renderer that was built for another number

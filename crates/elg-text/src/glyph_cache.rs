@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Changes when the generator's output changes, so old files are not matched.
-const FORMAT_VERSION: u32 = 1;
+const FORMAT_VERSION: u32 = 2;
 
 const MAGIC: &[u8; 8] = b"ELGGLYPH";
 
@@ -122,7 +122,10 @@ impl GlyphCache {
 
         let stored = u64::from_le_bytes(checksum.try_into().ok()?);
 
-        if width == 0 || height == 0 || stored != stable_hash(pixels) {
+        // The size and offsets are covered along with the pixels.
+        let covered = &body[..16 + size];
+
+        if width == 0 || height == 0 || stored != stable_hash(covered) {
             return None;
         }
 
@@ -143,13 +146,18 @@ impl GlyphCache {
         }
 
         let mut bytes = Self::header(key);
+        let header_len = bytes.len();
 
         bytes.extend_from_slice(&field.width.to_le_bytes());
         bytes.extend_from_slice(&field.height.to_le_bytes());
         bytes.extend_from_slice(&field.left.to_le_bytes());
         bytes.extend_from_slice(&field.top.to_le_bytes());
         bytes.extend_from_slice(&field.rgba);
-        bytes.extend_from_slice(&stable_hash(&field.rgba).to_le_bytes());
+
+        let covered = &bytes[header_len..];
+        let checksum = stable_hash(covered);
+
+        bytes.extend_from_slice(&checksum.to_le_bytes());
 
         let target = self.dir.join(key.file_name());
         let unique = format!("{}.{:?}.tmp", key.file_name(), std::thread::current().id());
