@@ -180,6 +180,15 @@ name = "elg-core"
 version = "0.1.0"
 
 [[package]]
+name = "elg-display"
+version = "0.1.0"
+dependencies = [
+ "elg-core",
+ "elg-geometry",
+ "elg-paint",
+]
+
+[[package]]
 name = "elg-geometry"
 version = "0.1.0"
 dependencies = [

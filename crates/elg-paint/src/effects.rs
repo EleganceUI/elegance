@@ -71,7 +71,7 @@ impl Default for Shadow {
     }
 }
 
-/// A 2-by-2 matrix applied to a layer around a pivot given in the layer's own pixels:
+/// A 2-by-2 matrix applied to a layer around a pivot, in the coordinates the layer's bounds use:
 /// `x' = a x + c y`, `y' = b x + d y`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayerTransform {

@@ -26,10 +26,7 @@ impl Point {
 }
 
 /// A width and a height.
-///
-/// Deliberately not `PartialEq`: sizes hold computed floats that callers should compare with a
-/// tolerance or field by field.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Size {
     /// Width.
     pub width: f32,
