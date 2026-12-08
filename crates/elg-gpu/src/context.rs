@@ -114,12 +114,20 @@ impl GpuContext {
     pub fn new(options: GpuOptions) -> Result<Self, Error> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            force_fallback_adapter: options.prefer_software,
-            ..Default::default()
-        }))
-        .map_err(|e| Error::gpu(format!("no graphics adapter: {e}")))?;
+        // A software adapter is asked for by type: the fallback flag alone does not reliably pick one.
+        let software = options.prefer_software.then(|| {
+            pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+                .into_iter()
+                .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
+        });
+        let adapter = match software.flatten() {
+            Some(adapter) => adapter,
+            None => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::HighPerformance,
+                ..Default::default()
+            }))
+            .map_err(|e| Error::gpu(format!("no graphics adapter: {e}")))?,
+        };
         let info = adapter.get_info();
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("elegance"),

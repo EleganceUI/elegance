@@ -7,6 +7,9 @@ rust-version.workspace = true
 
 [dependencies]
 elg-core.workspace = true
+elg-geometry.workspace = true
+elg-paint.workspace = true
+elg-display.workspace = true
 wgpu.workspace = true
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }

@@ -1,0 +1,278 @@
+//! Turning a scene into quad instances.
+
+use crate::{Kind, Paint, QuadInstance};
+use elg_display::{BoxShadowCommand, Command, InnerShadowCommand, RectCommand, Scene};
+use elg_geometry::{CornerRadii, Point, Rect};
+use elg_paint::{
+    AngularGradient, Color, EllipticalGradient, LinearGradient, RadialGradient, ShapeStyle, Stops,
+};
+
+/// Instances in painter's order, the gradient stops they refer to, and what could not be drawn.
+#[derive(Debug, Default)]
+pub struct QuadBatch {
+    /// The instances.
+    pub instances: Vec<QuadInstance>,
+    /// Pairs of vectors per stop: straight sRGB colour, then `(location, 0, 0, 0)`.
+    pub stops: Vec<[f32; 4]>,
+    /// How many commands this batch cannot draw yet (glyphs, paths, images, video, layers).
+    pub unsupported: usize,
+}
+
+/// The clips around a command: the innermost shape (analytic) and the rectangle of all the
+/// enclosing ones (a scissor), in pixels.
+#[derive(Clone, Copy)]
+struct ClipState {
+    shape: Rect,
+    radii: [f32; 4],
+    scissor: Rect,
+    /// Scroll offsets accumulated so far, in points.
+    shift: Point,
+}
+
+struct Builder {
+    scale: f32,
+    batch: QuadBatch,
+}
+
+fn radii_in_pixels(radii: CornerRadii, scale: f32, rect: Rect) -> [f32; 4] {
+    // Each corner is limited to half the shorter side, so a radius never outgrows its rectangle.
+    let limit = (rect.width.min(rect.height) / 2.0).max(0.0);
+    [
+        radii.top_left,
+        radii.top_right,
+        radii.bottom_right,
+        radii.bottom_left,
+    ]
+    .map(|r| (r * scale).max(0.0).min(limit))
+}
+
+fn as_vec(rect: Rect) -> [f32; 4] {
+    [rect.x, rect.y, rect.width, rect.height]
+}
+
+impl Builder {
+    fn pixels(&self, rect: Rect, clip: &ClipState) -> Rect {
+        let s = self.scale;
+        Rect::new(
+            (rect.x + clip.shift.x) * s,
+            (rect.y + clip.shift.y) * s,
+            rect.width * s,
+            rect.height * s,
+        )
+    }
+
+    fn instance(&self, kind: Kind, rect: Rect, clip: &ClipState) -> QuadInstance {
+        QuadInstance {
+            rect: as_vec(rect),
+            clip_rect: as_vec(clip.shape),
+            clip_radii: clip.radii,
+            clip_scissor: as_vec(clip.scissor),
+            ..QuadInstance::new(kind)
+        }
+    }
+
+    fn push_stops(&mut self, stops: &Stops) -> (u32, u32) {
+        let sorted = stops.sorted();
+        let first = (self.batch.stops.len() / 2) as u32;
+        for stop in &sorted {
+            let c = stop.color;
+            self.batch.stops.push([c.r, c.g, c.b, c.a]);
+            self.batch.stops.push([stop.location, 0.0, 0.0, 0.0]);
+        }
+        (first, sorted.len() as u32)
+    }
+
+    fn fill(
+        &mut self,
+        mut quad: QuadInstance,
+        style: &ShapeStyle,
+        rect: Rect,
+    ) -> Option<QuadInstance> {
+        let s = self.scale;
+        match style {
+            ShapeStyle::Color(color) => {
+                quad.color = color.to_linear_premultiplied();
+            }
+            ShapeStyle::Linear(LinearGradient { stops, start, end }) => {
+                let (a, b) = (start.resolve(rect), end.resolve(rect));
+                let (first, count) = self.push_stops(stops);
+                quad = quad.with_paint(Paint::Linear, first, count);
+                quad.gradient = [a.x, a.y, b.x, b.y];
+            }
+            ShapeStyle::Radial(RadialGradient {
+                stops,
+                center,
+                start_radius,
+                end_radius,
+            }) => {
+                let c = center.resolve(rect);
+                let (first, count) = self.push_stops(stops);
+                quad = quad.with_paint(Paint::Radial, first, count);
+                quad.gradient = [c.x, c.y, start_radius * s, end_radius * s];
+            }
+            ShapeStyle::Elliptical(EllipticalGradient {
+                stops,
+                center,
+                start_radius,
+                end_radius,
+            }) => {
+                let c = center.resolve(rect);
+                let (first, count) = self.push_stops(stops);
+                quad = quad.with_paint(Paint::Elliptical, first, count);
+                quad.gradient = [c.x, c.y, rect.width, rect.height];
+                quad.extra[2] = *start_radius;
+                quad.extra[3] = *end_radius;
+            }
+            ShapeStyle::Angular(AngularGradient {
+                stops,
+                center,
+                start_angle,
+                end_angle,
+            }) => {
+                let c = center.resolve(rect);
+                let (first, count) = self.push_stops(stops);
+                quad = quad.with_paint(Paint::Angular, first, count);
+                quad.gradient = [c.x, c.y, start_angle.to_radians(), end_angle.to_radians()];
+            }
+            // Backdrops need what was drawn behind them, which a later stage provides.
+            ShapeStyle::Backdrop(_) => return None,
+        }
+        Some(quad)
+    }
+
+    fn rect(&mut self, c: &RectCommand, clip: &ClipState) {
+        let rect = self.pixels(c.rect, clip);
+        let has_border = c.border_width > 0.0 && c.border.a > 0.0;
+        let fill_visible = !matches!(&c.fill, ShapeStyle::Color(color) if color.a <= 0.0);
+        if rect.is_empty() || !(fill_visible || has_border) {
+            return;
+        }
+        let mut quad = self.instance(Kind::Rect, rect, clip);
+        quad.shape = radii_in_pixels(c.radii, self.scale, rect);
+        if has_border {
+            quad.params[0] = c.border_width * self.scale;
+            quad.border_color = c.border.to_linear_premultiplied();
+        }
+        let Some(quad) = self.fill(quad, &c.fill, rect) else {
+            self.batch.unsupported += 1;
+            return;
+        };
+        self.batch.instances.push(quad);
+    }
+
+    fn box_shadow(&mut self, c: &BoxShadowCommand, clip: &ClipState) {
+        let rect = self.pixels(c.rect, clip);
+        if rect.is_empty() || c.color.a <= 0.0 {
+            return;
+        }
+        let mut quad = self.instance(Kind::BoxShadow, rect, clip);
+        quad.shape = radii_in_pixels(c.radii, self.scale, rect);
+        quad.color = c.color.to_linear_premultiplied();
+        quad.extra[1] = c.radius.max(0.0) * self.scale / 2.0;
+        self.batch.instances.push(quad);
+    }
+
+    fn inner_shadow(&mut self, c: &InnerShadowCommand, clip: &ClipState) {
+        let rect = self.pixels(c.rect, clip);
+        if rect.is_empty() || c.color.a <= 0.0 {
+            return;
+        }
+        let s = self.scale;
+        let mut quad = self.instance(Kind::InnerShadow, rect, clip);
+        quad.shape = radii_in_pixels(c.radii, s, rect);
+        quad.color = c.color.to_linear_premultiplied();
+        quad.params[0] = c.spread * s;
+        quad.border_color = [c.offset.x * s, c.offset.y * s, 0.0, 0.0];
+        quad.extra[1] = c.radius.max(0.0) * s / 2.0;
+        self.batch.instances.push(quad);
+    }
+
+    fn commands(&mut self, commands: &[Command], clip: &ClipState) {
+        for command in commands {
+            match command {
+                Command::Rect(c) => self.rect(c, clip),
+                Command::BoxShadow(c) => self.box_shadow(c, clip),
+                Command::InnerShadow(c) => self.inner_shadow(c, clip),
+                Command::Clip(c) => {
+                    let rect = self.pixels(c.rect, clip);
+                    self.clipped(
+                        rect,
+                        radii_in_pixels(c.radii, self.scale, rect),
+                        clip,
+                        clip.shift,
+                        &c.children,
+                    );
+                }
+                Command::Scroll(c) => {
+                    let viewport = self.pixels(c.viewport, clip);
+                    // Whole window pixels, so a scrolled frame matches a full redraw.
+                    let s = self.scale;
+                    let whole = |v: f32| (v * s).round() / s;
+                    let shift = Point::new(
+                        clip.shift.x - whole(c.offset.x),
+                        clip.shift.y - whole(c.offset.y),
+                    );
+                    self.clipped(viewport, [0.0; 4], clip, shift, &c.children);
+                }
+                Command::Glyphs(_)
+                | Command::Path(_)
+                | Command::Image(_)
+                | Command::Video(_)
+                | Command::Layer(_) => {
+                    self.batch.unsupported += 1;
+                }
+            }
+        }
+    }
+
+    fn clipped(
+        &mut self,
+        rect: Rect,
+        radii: [f32; 4],
+        outer: &ClipState,
+        shift: Point,
+        children: &[Command],
+    ) {
+        // The enclosing shape's rectangle joins the scissor; the new shape becomes the analytic one.
+        let scissor = outer.scissor.intersection(outer.shape);
+        // Content clipped to an empty shape draws nothing.
+        if rect.is_empty() || scissor.intersection(rect).is_empty() {
+            return;
+        }
+        let inner = ClipState {
+            shape: rect,
+            radii,
+            scissor: scissor.intersection(outer.scissor),
+            shift,
+        };
+        self.commands(children, &inner);
+    }
+}
+
+/// The quads for `scene`. Commands the quad pipeline cannot draw yet are counted, not drawn.
+pub fn build_quads(scene: &Scene) -> QuadBatch {
+    let s = scene.scale;
+    let window = Rect::new(
+        0.0,
+        0.0,
+        (scene.size.width * s).ceil(),
+        (scene.size.height * s).ceil(),
+    );
+    let mut builder = Builder {
+        scale: s,
+        batch: QuadBatch::default(),
+    };
+    let clip = ClipState {
+        shape: window,
+        radii: [0.0; 4],
+        scissor: window,
+        shift: Point::default(),
+    };
+    builder.commands(&scene.commands, &clip);
+    builder.batch
+}
+
+/// The colour the window is cleared to, as linear premultiplied.
+pub fn clear_color(background: Color) -> [f32; 4] {
+    background.to_linear_premultiplied()
+}

@@ -201,6 +201,9 @@ version = "0.1.0"
 dependencies = [
  "bytemuck",
  "elg-core",
+ "elg-display",
+ "elg-geometry",
+ "elg-paint",
  "pollster",
  "wgpu",
 ]
