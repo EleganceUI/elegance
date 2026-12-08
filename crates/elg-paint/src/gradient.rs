@@ -207,6 +207,9 @@ pub struct BackdropFill {
     pub brightness: f32,
     /// Film-grain amount, 0 for none.
     pub noise: f32,
+    /// What a renderer that draws fewer effects fills the shape with instead of a blur: the
+    /// theme's background colour in the window's colour scheme. The view layer sets it.
+    pub tint: Color,
 }
 
 impl Default for BackdropFill {
@@ -216,6 +219,7 @@ impl Default for BackdropFill {
             saturation: 1.0,
             brightness: 0.0,
             noise: 0.0,
+            tint: Color::WHITE,
         }
     }
 }
@@ -259,6 +263,7 @@ impl Interpolate for ShapeStyle {
                 saturation: a.saturation.interpolate(&b.saturation, t),
                 brightness: a.brightness.interpolate(&b.brightness, t),
                 noise: a.noise.interpolate(&b.noise, t),
+                tint: a.tint.interpolate(&b.tint, t),
             }),
             _ => to.clone(),
         }

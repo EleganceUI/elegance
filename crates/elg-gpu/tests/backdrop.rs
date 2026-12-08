@@ -112,6 +112,7 @@ fn glass(blur: f32, saturation: f32, brightness: f32) -> Command {
             saturation,
             brightness,
             noise: 0.0,
+            tint: Color::WHITE,
         }),
     )
 }

@@ -109,7 +109,6 @@ struct ClipState {
 struct Builder {
     scale: f32,
     effects: Effects,
-    background: Color,
     /// The quads of the pass being built.
     current: QuadBatch,
     /// Passes that are done: layers, innermost first.
@@ -217,9 +216,14 @@ impl Builder {
                 quad = quad.with_paint(Paint::Angular, first, count);
                 quad.gradient = [c.x, c.y, start_angle.to_radians(), end_angle.to_radians()];
             }
-            // With fewer effects a backdrop is a flat fill of the window's colour, not a blur of it.
-            ShapeStyle::Backdrop(_) if self.effects == Effects::Fewer => {
-                quad.color = self.background.with_opacity(0.85).to_linear_premultiplied();
+            // With fewer effects a backdrop is its shape filled with the tint (the theme's
+            // background), the brightness added to each channel, at 0.85 opacity. Saturation, noise
+            // and blur are ignored, and what is behind it is not read.
+            ShapeStyle::Backdrop(fill) if self.effects == Effects::Fewer => {
+                let lift = |c: f32| (c + fill.brightness).clamp(0.0, 1.0);
+                let tint = fill.tint.clamped();
+                let flat = Color::new(lift(tint.r), lift(tint.g), lift(tint.b), tint.a);
+                quad.color = flat.with_opacity(0.85).to_linear_premultiplied();
             }
             // Full effects read what was drawn behind the shape; the caller sets that up.
             ShapeStyle::Backdrop(_) => {}
@@ -699,7 +703,6 @@ pub fn build_plan_in(scene: &Scene, effects: Effects, region: Option<Rect>) -> P
     let mut builder = Builder {
         scale: s,
         effects,
-        background: scene.background,
         current: QuadBatch::default(),
         finished: Vec::new(),
         next_layer: 0,

@@ -19,6 +19,10 @@ fn context() -> Option<GpuContext> {
             Some(context)
         }
         Err(error) => {
+            assert!(
+                std::env::var("ELG_GPU_REQUIRED").is_err(),
+                "no adapter, and ELG_GPU_REQUIRED is set: {error}"
+            );
             eprintln!("skipping: {error}");
             None
         }
