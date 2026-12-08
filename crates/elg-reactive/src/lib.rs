@@ -1,6 +1,149 @@
 //! Fine-grained reactivity: states, computed values and effects.
-
-#![allow(dead_code)]
+//!
+//! The runtime belongs to one thread. Handles are not `Send`, so using reactive state from the
+//! wrong thread is a compile error rather than a runtime one.
 
 mod runtime;
 mod scope;
+mod state;
+
+use runtime::{try_with_runtime, with_runtime};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::rc::Rc;
+
+pub use runtime::Transaction;
+pub use scope::{Scope, ScopeGuard, has_scope, on_scope_end};
+pub use state::State;
+
+use elg_core::{AppCode, run_app_code, throw_usage};
+use runtime::{Kind, Outcome};
+use std::rc::Weak;
+
+/// Starts an effect owned by the current scope: it runs now, and again after a flush whenever
+/// something it read changed. Panics with a usage error when no scope is current.
+pub fn effect(f: impl FnMut() + 'static) {
+    start_effect(f, false);
+}
+
+/// Like [`effect`]. A priority effect runs before the other scheduled effects in a flush.
+pub fn start_effect(mut f: impl FnMut() + 'static, priority: bool) {
+    let Some(scope) = scope::current_scope() else {
+        throw_usage(
+            "effect() must be called while building views, so it has an owner that ends it",
+        );
+    };
+    let owner: Weak<_> = Rc::downgrade(&scope);
+    let run = Box::new(move || {
+        f();
+        Outcome::Unchanged
+    });
+    let id = with_runtime(|rt| rt.new_node(Kind::Effect, Some(run), Some(owner), priority));
+    scope.nodes.borrow_mut().push(id);
+    run_app_code(AppCode::Effect, || {
+        with_runtime(|rt| {
+            rt.update(id);
+        });
+    });
+}
+
+/// Runs `f` without making the running effect or computed value depend on what `f` reads.
+pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            try_with_runtime(|rt| rt.end_untracked());
+        }
+    }
+    with_runtime(|rt| rt.begin_untracked());
+    let _restore = Restore;
+    f()
+}
+
+/// Runs `f` at once and holds back the effects it schedules until the outermost batch ends,
+/// then flushes if that is allowed. If `f` panics the effects stay scheduled.
+pub fn batch<R>(f: impl FnOnce() -> R) -> R {
+    with_runtime(|rt| rt.begin_batch());
+    match catch_unwind(AssertUnwindSafe(f)) {
+        Ok(value) => {
+            with_runtime(|rt| rt.end_batch(true));
+            value
+        }
+        Err(payload) => {
+            with_runtime(|rt| rt.end_batch(false));
+            resume_unwind(payload)
+        }
+    }
+}
+
+/// Holds back flushes while it lives, like a batch that never flushes when it ends. The event
+/// dispatcher, layout and paint hold one.
+pub struct DeferEffects(());
+
+impl DeferEffects {
+    /// Starts deferring flushes.
+    pub fn new() -> Self {
+        with_runtime(|rt| rt.begin_batch());
+        Self(())
+    }
+}
+
+impl Default for DeferEffects {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for DeferEffects {
+    fn drop(&mut self) {
+        try_with_runtime(|rt| rt.end_batch(false));
+    }
+}
+
+/// Runs the scheduled effects now, unless a batch, a running effect or computed value, or
+/// another flush forbids it, in which case they stay scheduled.
+pub fn flush_effects() {
+    with_runtime(|rt| rt.flush_effects());
+}
+
+/// Whether any effect is scheduled to run.
+pub fn has_scheduled_effects() -> bool {
+    with_runtime(|rt| rt.has_scheduled_effects())
+}
+
+/// Installs a function called when the first effect is scheduled while none was. It only wakes
+/// the event loop and must not call back into Elegance.
+pub fn set_effects_waker(waker: Option<Rc<dyn Fn()>>) {
+    with_runtime(|rt| rt.set_waker(waker));
+}
+
+/// Starts a transaction: effects scheduled by writes made until [`end_transaction`] carry
+/// `transaction` and run with it as [`current_transaction`]. Returns the transaction that was
+/// active, to hand back to `end_transaction`.
+pub fn begin_transaction(transaction: Option<Transaction>) -> Option<Transaction> {
+    with_runtime(|rt| rt.begin_transaction(transaction))
+}
+
+/// Ends a transaction, restoring the one [`begin_transaction`] returned.
+pub fn end_transaction(previous: Option<Transaction>) {
+    with_runtime(|rt| rt.end_transaction(previous));
+}
+
+/// The transaction of the effect that is running, if it was scheduled inside one.
+pub fn current_transaction() -> Option<Transaction> {
+    with_runtime(|rt| rt.current_animation())
+}
+
+/// The latest transaction an effect ran with since the last call, and forgets it.
+pub fn take_flush_transaction() -> Option<Transaction> {
+    with_runtime(|rt| rt.take_flush_animation())
+}
+
+/// The number of the current update: one frame's flushes share it, and [`end_update`] ends it.
+pub fn current_update() -> u64 {
+    with_runtime(|rt| rt.current_update())
+}
+
+/// Ends the current update, after a frame's layout.
+pub fn end_update() {
+    with_runtime(|rt| rt.end_update());
+}
