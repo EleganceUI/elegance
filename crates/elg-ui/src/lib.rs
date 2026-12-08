@@ -3,6 +3,7 @@
 
 mod container;
 mod decoration;
+mod dispatcher;
 mod effects;
 mod environment;
 mod environment_ext;
@@ -25,6 +26,7 @@ mod view;
 
 pub use container::{ContainerLayout, container};
 pub use decoration::DecorationExt;
+pub use dispatcher::EventDispatcher;
 pub use effects::EffectsExt;
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use environment_ext::EnvironmentExt;

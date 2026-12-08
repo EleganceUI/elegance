@@ -4,14 +4,16 @@
 
 use elg_geometry::{Point, ProposedSize};
 use elg_paint::Color;
+use elg_platform::{Modifiers, PointerButton};
 use elg_ui::{
-    ElementId, EnvironmentValues, EventTarget, FocusKey, FocusManager, IntoView, Mount, Rectangle,
-    ShapeExt, TreeRef, View, ViewExt, ZStack,
+    ElementId, EnvironmentValues, EventDispatcher, EventTarget, FocusKey, FocusManager, IntoView,
+    Mount, PointerKind, Rectangle, ShapeExt, TreeRef, View, ViewExt, ZStack,
 };
 
 pub struct Window {
     pub tree: TreeRef,
     pub focus: FocusManager,
+    pub events: EventDispatcher,
     pub root: ElementId,
     mount: Mount,
 }
@@ -61,9 +63,12 @@ impl Window {
         tree.size_that_fits(root, proposal);
         tree.place(root, Point::default(), proposal);
 
+        let events = EventDispatcher::new(&tree, root, focus.clone());
+
         Self {
             tree,
             focus,
+            events,
             root,
             mount,
         }
@@ -83,5 +88,77 @@ impl Window {
 
     pub fn mount(&self) -> &Mount {
         &self.mount
+    }
+}
+
+impl Window {
+    /// The view in the top left corner, 50 by 50, over a view that hears nothing.
+    pub fn top_leading(view: impl IntoView) -> Self {
+        let content = ZStack::new()
+            .alignment(elg_geometry::Alignment::TOP_LEADING)
+            .child(Rectangle.fill(white()))
+            .child(view.into_view().frame(50.0, 50.0));
+
+        Self::fill(content)
+    }
+
+    pub fn move_to(&mut self, x: f32, y: f32) {
+        self.events.pointer_moved(Point::new(x, y));
+    }
+
+    pub fn button(&mut self, kind: PointerKind, x: f32, y: f32, button: PointerButton, count: u32) {
+        self.events
+            .pointer_button(kind, Point::new(x, y), button, count, Modifiers::default());
+    }
+
+    pub fn down(&mut self, x: f32, y: f32) {
+        self.button(PointerKind::Down, x, y, PointerButton::Left, 1);
+    }
+
+    pub fn up(&mut self, x: f32, y: f32) {
+        self.button(PointerKind::Up, x, y, PointerButton::Left, 1);
+    }
+
+    /// Moves the pointer there and presses and releases the left button.
+    pub fn click(&mut self, x: f32, y: f32) {
+        self.move_to(x, y);
+        self.down(x, y);
+        self.up(x, y);
+    }
+
+    /// What the app does each frame: effects, then letting go of what became disabled, then the
+    /// effects that caused.
+    pub fn frame(&mut self) {
+        elg_reactive::flush_effects();
+        self.events.release_disabled();
+        elg_reactive::flush_effects();
+    }
+
+    /// What the app does after elements were added or removed.
+    pub fn changed(&mut self) {
+        self.events.revalidate();
+    }
+}
+
+/// Time that stands still until it is moved, for the tests of delays.
+pub struct Clock;
+
+impl Clock {
+    pub fn start() -> Self {
+        elg_core::set_time_override(Some(1000.0));
+
+        Self
+    }
+
+    pub fn advance(&self, seconds: f64) {
+        let now = elg_core::seconds_now();
+
+        elg_core::set_time_override(Some(now + seconds));
+    }
+}
+
+impl Drop for Clock {
+    fn drop(&mut self) {
+        elg_core::set_time_override(None);
     }
 }
