@@ -115,7 +115,8 @@ pub enum AppCode {
     Layout,
     /// Drawing code.
     Drawing,
-    /// A callback made by a foreign thread.
+    /// A callback the app gave Elegance to call: on the UI thread, when a window's frame has been
+    /// presented, or from a foreign thread.
     Callback,
 }
 
