@@ -7,6 +7,7 @@ mod font;
 mod glyph_cache;
 mod layout;
 mod shape;
+mod worker;
 mod wrap;
 
 pub use atlas::{AtlasPacker, GlyphKey, INITIAL_SIDE, MAX_SIDE, Placed, Slot};
@@ -16,6 +17,7 @@ pub use font::{FontDescription, FontId, FontLibrary, Metrics, Weight};
 pub use glyph_cache::{CacheKey, GlyphCache, stable_hash};
 pub use layout::{CaretStop, LaidGlyph, LayoutOptions, Line, TextAlignment, TextLayout};
 pub use shape::{ShapedGlyph, ShapedRun};
+pub use worker::{GlyphWorker, Waker};
 pub use wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
 
 #[cfg(test)]
