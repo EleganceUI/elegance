@@ -4,7 +4,7 @@ use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::prop::Prop;
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use elg_core::{AppCode, run_app_code, throw_usage};
-use elg_reactive::{Scope, effect, has_scope, on_scope_end};
+use elg_reactive::{Scope, effect, has_scope, on_scope_end, untrack};
 use std::rc::Rc;
 
 /// What mounting a view needs to know: the tree it goes into and the environment where it is placed.
@@ -107,7 +107,9 @@ impl View {
         // Bodies that run while the view is mounted read the environment where it is placed.
         let _environment = EnvironmentScope::enter(&context.environment);
 
-        node.lower(context)
+        // Mounting reads state to make its effects, and none of it is read by what mounts it: a
+        // body runs once for a mount, however it came about.
+        untrack(|| node.lower(context))
     }
 }
 

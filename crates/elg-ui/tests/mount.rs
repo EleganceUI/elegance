@@ -2,7 +2,7 @@
 //! what removal during dispatch does.
 
 use elg_core::{AppCode, ErrorAction};
-use elg_reactive::{State, flush_effects, on_scope_end};
+use elg_reactive::{Scope, State, effect, flush_effects, on_scope_end};
 use elg_ui::{
     Component, ElementId, ElementKind, EnvironmentValues, Group, IntoProp, IntoView, LowerContext,
     Mount, Prop, TreeRef, View, ViewNode,
@@ -283,4 +283,50 @@ fn removals_during_a_dispatch_wait_for_the_mount_too() {
     drop(guard);
 
     assert_eq!(tree.len(), 0);
+}
+
+#[test]
+fn mounting_inside_an_effect_does_not_make_the_effect_depend_on_what_bodies_read() {
+    let tree = TreeRef::new();
+    let runs = Rc::new(Cell::new(0));
+    let effect_runs = Rc::new(Cell::new(0));
+    let state = State::new(1);
+    let owner = Scope::new();
+    let mounted: Rc<RefCell<Vec<Mount>>> = Rc::default();
+
+    // The body reads the state itself, which is what an effect that mounts it could depend on.
+    let view = {
+        let (runs, state) = (runs.clone(), state.clone());
+
+        View::component(move || {
+            runs.set(runs.get() + 1);
+
+            label(state.get())
+        })
+    };
+
+    {
+        let (tree, view, effect_runs, mounted) =
+            (tree.clone(), view, effect_runs.clone(), mounted.clone());
+
+        owner.run(|| {
+            effect(move || {
+                effect_runs.set(effect_runs.get() + 1);
+                mounted.borrow_mut().push(mount(&tree, &view));
+            });
+        });
+    }
+
+    assert_eq!((runs.get(), effect_runs.get()), (1, 1));
+
+    // The body and the effect that mounted it do not run again.
+    state.set(2);
+    flush_effects();
+
+    assert_eq!((runs.get(), effect_runs.get()), (1, 1));
+
+    // What was read in the body was read once, for the first value.
+    let id = mounted.borrow()[0].root();
+
+    assert_eq!(value_of(&tree, id), Some(1));
 }
