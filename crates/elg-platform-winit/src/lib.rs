@@ -19,6 +19,7 @@ use winit::dpi::LogicalSize;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+use winit::window::Fullscreen;
 
 /// Whether a platform exists: winit makes one event loop to a process.
 static MADE: AtomicBool = AtomicBool::new(false);
@@ -39,6 +40,8 @@ struct WinitWindow {
     closes: Rc<RefCell<Vec<WindowId>>>,
     /// Whether the window system says the window is covered or otherwise cannot be seen.
     occluded: Cell<bool>,
+    /// What was last told of whether the window is fullscreen.
+    fullscreen_told: Cell<bool>,
 }
 
 impl Window for WinitWindow {
@@ -79,6 +82,14 @@ impl Window for WinitWindow {
 
         // The system may do otherwise, and says what it did with a resize event.
         let _ = self.window.request_inner_size(size);
+    }
+
+    fn request_fullscreen(&self, fullscreen: bool) {
+        // On the display the window is on, as it is: no video mode is chosen, so no display changes
+        // its mode.
+        let mode = fullscreen.then_some(Fullscreen::Borderless(None));
+
+        self.window.set_fullscreen(mode);
     }
 
     fn request_close(&self) {
@@ -128,7 +139,8 @@ impl State {
                     f64::from(desc.size.1),
                 ))
                 .with_resizable(desc.resizable)
-                .with_visible(false);
+                .with_visible(false)
+                .with_fullscreen(desc.fullscreen.then_some(Fullscreen::Borderless(None)));
 
             if let Some((width, height)) = desc.min_size {
                 attributes = attributes
@@ -146,6 +158,7 @@ impl State {
                             shown: Cell::new(false),
                             closes: self.closes.clone(),
                             occluded: Cell::new(false),
+                            fullscreen_told: Cell::new(false),
                         },
                     );
 
@@ -156,6 +169,33 @@ impl State {
 
             self.made.insert(id, result);
         }
+
+        self.tell_fullscreen_changes();
+    }
+
+    /// winit has no event for a window becoming fullscreen or leaving it, so each window is asked
+    /// whenever the loop turns, and what differs from what was last told is told. Where the window
+    /// system confirms the change (Wayland) this is what it did; where winit answers with what was
+    /// asked for until the window system acts (X11), it is that.
+    fn tell_fullscreen_changes(&mut self) {
+        let mut changes: Vec<(WindowId, bool)> = Vec::new();
+
+        for (id, window) in &self.windows {
+            let now = window.window.fullscreen().is_some();
+
+            if window.fullscreen_told.replace(now) != now {
+                changes.push((*id, now));
+            }
+        }
+
+        // In the order the windows were made, so that what is told does not depend on the map.
+        changes.sort_by_key(|(id, _)| *id);
+
+        self.events.extend(
+            changes
+                .into_iter()
+                .map(|(window, fullscreen)| Event::FullscreenChanged { window, fullscreen }),
+        );
     }
 }
 
@@ -234,7 +274,8 @@ fn event_window(event: &Event) -> Option<WindowId> {
         | Event::Resized { window, .. }
         | Event::ScaleChanged { window, .. }
         | Event::FocusChanged { window, .. }
-        | Event::VisibilityChanged { window, .. } => Some(*window),
+        | Event::VisibilityChanged { window, .. }
+        | Event::FullscreenChanged { window, .. } => Some(*window),
     }
 }
 

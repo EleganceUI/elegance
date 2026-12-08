@@ -48,6 +48,10 @@ pub struct WindowLog {
     pub shown_count: Cell<u32>,
     /// How many images had been shown in it when it was shown.
     pub images_when_shown: Cell<Option<u64>>,
+    /// The requests to be fullscreen or not, as the app made them.
+    pub fullscreen_requests: RefCell<Vec<bool>>,
+    /// Whether the window was made asking to be fullscreen.
+    pub made_fullscreen: Cell<bool>,
 }
 
 pub struct FakeWindow {
@@ -92,6 +96,10 @@ impl Window for FakeWindow {
     }
 
     fn request_size(&self, _size: (f32, f32)) {}
+
+    fn request_fullscreen(&self, fullscreen: bool) {
+        self.log.fullscreen_requests.borrow_mut().push(fullscreen);
+    }
 
     fn request_close(&self) {}
 
@@ -203,6 +211,8 @@ impl Platform for FakePlatform {
         self.next += 1;
 
         let log = Rc::new(WindowLog::default());
+
+        log.made_fullscreen.set(desc.fullscreen);
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let shared = Rc::new(FakeWindowShared {

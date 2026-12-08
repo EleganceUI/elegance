@@ -1,5 +1,6 @@
 //! What an app gives for a window, and what it holds to act on one.
 
+use crate::fullscreen::WindowFullscreen;
 use elg_display::Scene;
 use elg_geometry::Size;
 use elg_platform::WindowDesc as PlatformWindowDesc;
@@ -15,6 +16,8 @@ pub struct WindowDesc {
     pub height: i32,
     pub resizable: bool,
     pub min_size: Option<Size>,
+    /// Whether to ask once, as the window is made, for it to be fullscreen.
+    pub fullscreen: bool,
 }
 
 impl Default for WindowDesc {
@@ -25,6 +28,7 @@ impl Default for WindowDesc {
             height: 720,
             resizable: true,
             min_size: None,
+            fullscreen: false,
         }
     }
 }
@@ -56,6 +60,14 @@ impl WindowDesc {
         self
     }
 
+    /// Asks, once, as the window is made, for it to be fullscreen. Nothing else is done for it:
+    /// [`WindowHandle::is_fullscreen`] is false until the platform says the window is.
+    pub fn fullscreen(mut self, fullscreen: bool) -> Self {
+        self.fullscreen = fullscreen;
+
+        self
+    }
+
     /// What the platform is asked for.
     pub(crate) fn for_platform(&self) -> PlatformWindowDesc {
         PlatformWindowDesc {
@@ -63,6 +75,7 @@ impl WindowDesc {
             size: (self.width.max(1) as f32, self.height.max(1) as f32),
             min_size: self.min_size.map(|size| (size.width, size.height)),
             resizable: self.resizable,
+            fullscreen: self.fullscreen,
         }
     }
 }
@@ -107,6 +120,7 @@ pub(crate) struct WindowState {
     pub close_requested: Cell<bool>,
     /// Whether the window is open.
     pub open: Cell<bool>,
+    pub fullscreen: WindowFullscreen,
 }
 
 /// A window an app can act on. It is cheap to copy, belongs to the UI thread, and does nothing once
@@ -167,6 +181,44 @@ impl WindowHandle {
     pub fn close(&self) {
         if let Some(state) = &self.state {
             state.close_requested.set(true);
+        }
+    }
+
+    /// Whether the window is fullscreen, as the platform last reported, whoever changed it: this
+    /// app, the user or the system. False until the platform reports that it is, so also for a
+    /// window made fullscreen by its description, and for a handle to no window or to a window that
+    /// has closed. Effects and computed values that read it run again when it changes.
+    pub fn is_fullscreen(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.fullscreen.read())
+    }
+
+    /// Asks for the window to be fullscreen: the whole of the display it is on, without the
+    /// decorations of a window and without changing the display's mode. It does not wait, and does
+    /// not fail when the platform refuses: [`is_fullscreen`](Self::is_fullscreen) says how it went.
+    /// It is passed to the platform whatever that says, so a refused request can be made again.
+    pub fn enter_fullscreen(&self) {
+        self.ask_fullscreen(|state| state.fullscreen.request(true));
+    }
+
+    /// Asks for the window to leave fullscreen. The size and the position it has then are the
+    /// platform's to give.
+    pub fn leave_fullscreen(&self) {
+        self.ask_fullscreen(|state| state.fullscreen.request(false));
+    }
+
+    /// Asks for the opposite of the request that is still waiting for an answer, or if there is none
+    /// of what [`is_fullscreen`](Self::is_fullscreen) says.
+    pub fn toggle_fullscreen(&self) {
+        self.ask_fullscreen(|state| state.fullscreen.toggle());
+    }
+
+    fn ask_fullscreen(&self, ask: impl FnOnce(&WindowState)) {
+        if let Some(state) = &self.state
+            && state.open.get()
+        {
+            ask(state);
         }
     }
 

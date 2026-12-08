@@ -3,6 +3,7 @@
 mod app;
 mod backend;
 mod error;
+mod fullscreen;
 mod run;
 mod window;
 

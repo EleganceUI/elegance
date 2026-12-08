@@ -5,6 +5,7 @@
 //! posts a frame for each window that needs one, and settles what the app asked of its windows.
 
 use crate::app::PendingWindow;
+use crate::fullscreen::WindowFullscreen;
 use crate::window::WindowState;
 use crate::{App, AppError, Backend, Built, FrameRequest, WindowContent, WindowHandle};
 use elg_animation::set_frame_time;
@@ -192,6 +193,7 @@ impl Run<'_> {
                 frame_requested: Default::default(),
                 close_requested: Default::default(),
                 open: Default::default(),
+                fullscreen: WindowFullscreen::new(),
             });
 
             state.open.set(true);
@@ -435,6 +437,11 @@ impl Run<'_> {
                     self.mark_dirty(window);
                 }
             }
+            Event::FullscreenChanged { window, fullscreen } => {
+                if let Some(live) = self.live.iter().find(|w| w.id == window && !w.closed) {
+                    live.state.fullscreen.reported(fullscreen);
+                }
+            }
             Event::CloseRequested(window) => self.close_window(window),
         }
     }
@@ -456,6 +463,7 @@ impl Run<'_> {
 
         self.live[index].closed = true;
         self.live[index].state.open.set(false);
+        self.live[index].state.fullscreen.gone();
         self.live[index]
             .state
             .presentation
@@ -540,7 +548,11 @@ impl Run<'_> {
         // A window that has closed and is kept until the end of the run asks for nothing.
         let animating = self.live.iter().any(|w| !w.closed && w.animating);
         let wanted = self.live.iter().any(|w| {
-            !w.closed && (w.dirty || w.state.frame_requested.get() || w.state.close_requested.get())
+            !w.closed
+                && (w.dirty
+                    || w.state.frame_requested.get()
+                    || w.state.close_requested.get()
+                    || w.state.fullscreen.has_requests())
         });
         let busy = animating
             || wanted
@@ -595,6 +607,8 @@ impl Run<'_> {
             self.close_window(window);
         }
 
+        self.give_fullscreen_requests();
+
         set_frame_time(seconds_now());
 
         for index in 0..self.live.len() {
@@ -623,6 +637,28 @@ impl Run<'_> {
         }
     }
 
+    /// Gives the platform the requests to enter or leave fullscreen that windows were asked for, in
+    /// the order they were made, however the windows are.
+    fn give_fullscreen_requests(&mut self) {
+        let requests: Vec<(WindowId, Vec<bool>)> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .map(|w| (w.id, w.state.fullscreen.take_requests()))
+            .filter(|(_, requests)| !requests.is_empty())
+            .collect();
+
+        for (id, requests) in requests {
+            let Some(window) = self.platform().window(id) else {
+                continue;
+            };
+
+            for fullscreen in requests {
+                window.request_fullscreen(fullscreen);
+            }
+        }
+    }
+
     /// The turn is over: what was asked in it is about the frame that is scheduled, or the last one
     /// drawn.
     fn settle(&mut self) {
@@ -636,16 +672,21 @@ impl Run<'_> {
     /// Ends the run: the callbacks of windows that closed are called once more, errors are handled,
     /// and everything is taken down in the order that keeps the windows' handles valid.
     fn finish(mut self) -> Result<ExitCode, Error> {
-        if self.run_presented(true) {
-            flush_effects();
-        }
+        self.run_presented(true);
 
-        self.handle_errors();
-
-        // Windows still open when the run ends drop their callbacks uncalled.
+        // Windows still open when the run ends are gone with it: their callbacks are dropped
+        // uncalled, and handles that outlive the run read them as not fullscreen.
         for window in &self.live {
+            window.state.open.set(false);
+            window.state.fullscreen.gone();
             window.state.presentation.borrow_mut().end();
         }
+
+        // What the ending of the windows changed is seen by the effects that read it, while the
+        // run's errors can still be handled.
+        flush_effects();
+
+        self.handle_errors();
 
         self.teardown();
 

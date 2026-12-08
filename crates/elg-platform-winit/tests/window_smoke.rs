@@ -108,6 +108,25 @@ fn frame(
         .ok_or_else(|| format!("frame {sequence} has no outcome"))
 }
 
+/// Waits for the window to be told fullscreen, or not.
+fn fullscreen_told(
+    platform: &mut WinitPlatform,
+    window: elg_platform::WindowId,
+    fullscreen: bool,
+) -> Result<(), String> {
+    let end = Instant::now() + WAIT;
+
+    while Instant::now() < end {
+        for event in pump(platform, Duration::from_millis(100)) {
+            if event == (Event::FullscreenChanged { window, fullscreen }) {
+                return Ok(());
+            }
+        }
+    }
+
+    Err(format!("the window was not told fullscreen: {fullscreen}"))
+}
+
 fn expect(what: &str, got: FrameOutcome, want: FrameOutcome) -> Result<(), String> {
     if got == want {
         Ok(())
@@ -252,6 +271,16 @@ fn run() -> Result<(), String> {
         FrameOutcome::Presented,
     )?;
 
+    // 3b. Fullscreen is asked for and told as an event, whoever changes it, and left again.
+    for want in [true, false] {
+        platform
+            .window(window)
+            .ok_or("no window")?
+            .request_fullscreen(want);
+
+        fullscreen_told(&mut platform, window, want)?;
+    }
+
     // 4. A request to close is told as an event, and closes nothing by itself.
     platform.window(window).ok_or("no window")?.request_close();
 
@@ -302,6 +331,17 @@ fn run() -> Result<(), String> {
         return Err("the render thread did not stop".into());
     }
 
+    // A window made asking for fullscreen is told so, and nothing is asked of it after.
+    let second = platform
+        .create_window(&WindowDesc {
+            fullscreen: true,
+            ..WindowDesc::default()
+        })
+        .map_err(|e| e.to_string())?;
+
+    fullscreen_told(&mut platform, second, true)?;
+    platform.destroy_window(second);
+
     // Events of the window that nobody has taken yet when it is destroyed: one resize is taken,
     // and what came with it, and a request to close, are left.
     platform
@@ -321,7 +361,8 @@ fn run() -> Result<(), String> {
             | Event::Resized { window: w, .. }
             | Event::ScaleChanged { window: w, .. }
             | Event::FocusChanged { window: w, .. }
-            | Event::VisibilityChanged { window: w, .. } => Some(w),
+            | Event::VisibilityChanged { window: w, .. }
+            | Event::FullscreenChanged { window: w, .. } => Some(w),
             Event::Quit | Event::Wake => None,
         };
 

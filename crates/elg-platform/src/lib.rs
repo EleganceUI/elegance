@@ -22,6 +22,9 @@ pub struct WindowDesc {
     /// The smallest the window may be made, if it has one.
     pub min_size: Option<(f32, f32)>,
     pub resizable: bool,
+    /// Whether to ask once, as the window is made, for it to be fullscreen. Whether it is is told by
+    /// [`Event::FullscreenChanged`].
+    pub fullscreen: bool,
 }
 
 impl Default for WindowDesc {
@@ -31,6 +34,7 @@ impl Default for WindowDesc {
             size: (1280.0, 720.0),
             min_size: None,
             resizable: true,
+            fullscreen: false,
         }
     }
 }
@@ -57,6 +61,10 @@ pub enum Event {
     FocusChanged { window: WindowId, focused: bool },
     /// The window can be seen, or is hidden or minimized.
     VisibilityChanged { window: WindowId, visible: bool },
+    /// The window is fullscreen now, or is no longer, whoever changed it: the program, the user or
+    /// the system. It is told when the platform says so, and only when that differs from what it
+    /// last said, so a request that is refused is not answered.
+    FullscreenChanged { window: WindowId, fullscreen: bool },
 }
 
 /// What wakes the loop from another thread. Calling it makes the waiting call return with
@@ -94,6 +102,12 @@ pub trait Window {
     /// Asks for the content to be this many points across and high. The system may do otherwise;
     /// [`Event::Resized`] says what it did.
     fn request_size(&self, size: (f32, f32));
+
+    /// Asks for the window to be fullscreen, which is the whole of the display it is on without the
+    /// decorations of a window, or to be so no longer. It does not wait, and does not say how it
+    /// went: [`Event::FullscreenChanged`] does, if the window system changes anything. The size and
+    /// the position the window has after leaving fullscreen are the window system's.
+    fn request_fullscreen(&self, fullscreen: bool);
 
     /// Asks for the window to close, as the user does: [`Event::CloseRequested`] follows.
     fn request_close(&self);
