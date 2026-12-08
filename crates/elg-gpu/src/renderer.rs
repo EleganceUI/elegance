@@ -128,6 +128,16 @@ impl Renderer {
             .is_some_and(|atlas| atlas.is_pending() || atlas.has_arrived())
     }
 
+    /// Whether glyph fields are still being made or have not been put on the page yet.
+    pub fn glyphs_in_flight(&self) -> bool {
+        self.atlas.as_ref().is_some_and(GlyphAtlas::is_pending)
+    }
+
+    /// Whether glyphs were put on the page that no frame has drawn the text of yet.
+    pub fn glyphs_arrived(&self) -> bool {
+        self.atlas.as_ref().is_some_and(GlyphAtlas::has_arrived)
+    }
+
     /// Puts the glyph fields that are done on the atlas and returns the glyphs that arrived since
     /// the last call, so the text that waited for them can be drawn again.
     pub fn poll_glyphs(&mut self, context: &GpuContext) -> HashSet<GlyphKey> {

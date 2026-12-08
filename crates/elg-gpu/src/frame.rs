@@ -102,6 +102,36 @@ impl FrameRenderer {
         self.renderer.glyphs_pending() || self.ahead_pending
     }
 
+    /// Whether glyph fields are still being made. The glyph waker is called when one is.
+    pub fn glyphs_in_flight(&self) -> bool {
+        self.renderer.glyphs_in_flight()
+    }
+
+    /// Whether glyphs have arrived that no frame has drawn the text of yet: a frame is worth drawing.
+    pub fn glyphs_arrived(&self) -> bool {
+        self.renderer.glyphs_arrived()
+    }
+
+    /// Whether tiles outside what the scroll views show may still be missing, so that a frame with
+    /// nothing to draw is worth making.
+    pub fn tiles_ahead_pending(&self) -> bool {
+        self.ahead_pending
+    }
+
+    /// Whether drawing `scene` in a window `pixels` wide and high would draw anything, as it
+    /// stands. Changes nothing: it is how a window that is not shown learns whether a frame it
+    /// does not draw had anything to show.
+    pub fn would_draw(&self, scene: &Scene, pixels: (u32, u32)) -> bool {
+        let fits = self
+            .image
+            .as_ref()
+            .is_some_and(|image| (image.width, image.height) == pixels);
+
+        self.full_redraw
+            || !fits
+            || !damage_in(self.previous.as_ref(), scene, &[], pixels).is_empty()
+    }
+
     /// Chooses whether frames wait for glyph fields. See [`GlyphMode`](crate::GlyphMode).
     pub fn set_glyph_mode(&mut self, mode: crate::GlyphMode) {
         self.renderer.set_glyph_mode(mode);

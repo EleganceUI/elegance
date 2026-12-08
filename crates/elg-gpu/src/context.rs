@@ -407,6 +407,17 @@ impl GpuContext {
         self.generation
     }
 
+    /// A way to make the device count as lost from another thread, for tests of recovery.
+    pub fn loss_trigger(&self) -> Arc<dyn Fn() + Send + Sync> {
+        let device = self.device.clone();
+        let errors = self.errors.clone();
+
+        Arc::new(move || {
+            device.destroy();
+            errors.lost.store(true, Ordering::Relaxed);
+        })
+    }
+
     /// Marks the device as lost and destroys it, for tests of recovery.
     pub fn lose_device(&self) {
         self.device.destroy();

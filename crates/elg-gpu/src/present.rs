@@ -153,6 +153,11 @@ impl SurfacePresenter {
         })
     }
 
+    /// The window's surface, for choosing a device that can present to it.
+    pub fn surface(&self) -> &wgpu::Surface<'static> {
+        &self.surface
+    }
+
     /// How many surfaces have been made. A new one shows nothing of what the window showed, so the
     /// whole window must be drawn again when this changes.
     pub fn surfaces_made(&self) -> u64 {
