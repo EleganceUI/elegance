@@ -160,3 +160,9 @@ impl IntoProp<f32> for f64 {
         Prop::Value(self as f32)
     }
 }
+
+impl IntoProp<f32> for i32 {
+    fn into_prop(self) -> Prop<f32> {
+        Prop::Value(self as f32)
+    }
+}
