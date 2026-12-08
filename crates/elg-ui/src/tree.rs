@@ -40,6 +40,10 @@ pub trait ElementKind: Any {
         Size::default()
     }
 
+    /// The sizes kept for the element were dropped: it, or something inside it, changed. Runs
+    /// inside a borrow of the tree, so it must only set what the element remembers.
+    fn layout_invalidated(&mut self) {}
+
     /// Places the children of the element. `bounds` is where the element was placed.
     fn arrange(
         &mut self,
@@ -203,6 +207,11 @@ impl Tree {
 
             content.layout.needs_arrange = true;
             content.layout.size_cache.clear();
+
+            if let Some(kind) = content.kind.as_mut() {
+                kind.layout_invalidated();
+            }
+
             next = content.parent;
         }
     }

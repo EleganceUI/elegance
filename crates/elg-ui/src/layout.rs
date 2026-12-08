@@ -1,7 +1,9 @@
 //! Sizing and placing elements.
 
 use crate::tree::{ElementId, Tree};
-use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_geometry::{
+    Alignment, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
+};
 
 /// The space between the children of a stack, and between grid tracks, when none is given.
 pub const DEFAULT_STACK_SPACING: f32 = 8.0;
@@ -9,6 +11,25 @@ pub const DEFAULT_STACK_SPACING: f32 = 8.0;
 /// How many sizes an element keeps. Few proposals reach one element in a layout: a stack probes
 /// the smallest, the largest and the final size.
 const SIZE_CACHE_LIMIT: usize = 16;
+
+/// Where a view of `size` goes in `container` so that it is aligned there.
+pub fn aligned_position(container: Rect, size: Size, alignment: Alignment) -> Point {
+    let horizontal = match alignment.horizontal {
+        HorizontalAlignment::Leading => 0.0,
+        HorizontalAlignment::Center => 0.5,
+        HorizontalAlignment::Trailing => 1.0,
+    };
+    let vertical = match alignment.vertical {
+        VerticalAlignment::Top => 0.0,
+        VerticalAlignment::Center => 0.5,
+        VerticalAlignment::Bottom => 1.0,
+    };
+
+    Point::new(
+        container.x + (container.width - size.width) * horizontal,
+        container.y + (container.height - size.height) * vertical,
+    )
+}
 
 /// What an element keeps of its layout.
 pub(crate) struct LayoutState {
