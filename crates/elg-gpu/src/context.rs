@@ -100,8 +100,79 @@ pub struct GpuContext {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
+    options: GpuOptions,
     effects: Effects,
     errors: Arc<ErrorLog>,
+    generation: u64,
+}
+
+/// Picks the adapter the options ask for.
+fn pick_adapter(instance: &wgpu::Instance, options: GpuOptions) -> Result<wgpu::Adapter, Error> {
+    // A software adapter is asked for by type: the fallback flag alone does not reliably pick one.
+    let software = options.prefer_software.then(|| {
+        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+            .into_iter()
+            .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
+    });
+
+    if let Some(adapter) = software.flatten() {
+        return Ok(adapter);
+    }
+
+    let request = wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    };
+
+    pollster::block_on(instance.request_adapter(&request))
+        .map_err(|e| Error::gpu(format!("no graphics adapter: {e}")))
+}
+
+/// Opens a device on `adapter` whose errors and loss are recorded in `errors`.
+fn open_device(
+    adapter: &wgpu::Adapter,
+    errors: &Arc<ErrorLog>,
+) -> Result<(wgpu::Device, wgpu::Queue), Error> {
+    let descriptor = wgpu::DeviceDescriptor {
+        label: Some("elegance"),
+        ..Default::default()
+    };
+
+    let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
+        .map_err(|e| Error::gpu(format!("could not create a graphics device: {e}")))?;
+
+    let sink = errors.clone();
+
+    device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
+        sink.record(error.to_string())
+    }));
+
+    let lost = errors.clone();
+
+    device.set_device_lost_callback(move |reason, message| {
+        // Destroying a device on purpose is not a loss.
+        if reason != wgpu::DeviceLostReason::Destroyed {
+            log_error(&format!("GPU device lost ({reason:?}): {message}"));
+            lost.lost.store(true, Ordering::Relaxed);
+        }
+    });
+
+    Ok((device, queue))
+}
+
+fn kind_of(info: &wgpu::AdapterInfo) -> AdapterKind {
+    if info.device_type == wgpu::DeviceType::Cpu {
+        AdapterKind::Cpu
+    } else {
+        AdapterKind::Gpu
+    }
+}
+
+fn resolve_effects(setting: EffectsSetting, kind: AdapterKind) -> Effects {
+    match (setting, kind) {
+        (EffectsSetting::Full, _) | (EffectsSetting::Auto, AdapterKind::Gpu) => Effects::Full,
+        (EffectsSetting::Fewer, _) | (EffectsSetting::Auto, AdapterKind::Cpu) => Effects::Fewer,
+    }
 }
 
 impl GpuContext {
@@ -110,56 +181,74 @@ impl GpuContext {
     pub fn new(options: GpuOptions) -> Result<Self, Error> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        // A software adapter is asked for by type: the fallback flag alone does not reliably pick one.
-        let software = options.prefer_software.then(|| {
-            pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
-                .into_iter()
-                .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
-        });
-        let adapter = match software.flatten() {
-            Some(adapter) => adapter,
-            None => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                ..Default::default()
-            }))
-            .map_err(|e| Error::gpu(format!("no graphics adapter: {e}")))?,
-        };
+
+        let adapter = pick_adapter(&instance, options)?;
         let info = adapter.get_info();
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("elegance"),
-            ..Default::default()
-        }))
-        .map_err(|e| Error::gpu(format!("could not create a graphics device: {e}")))?;
+
         let errors = Arc::new(ErrorLog::default());
-        let sink = errors.clone();
-        device.on_uncaptured_error(Arc::new(move |error: wgpu::Error| {
-            sink.record(error.to_string())
-        }));
-        let lost = errors.clone();
-        device.set_device_lost_callback(move |reason, message| {
-            if reason != wgpu::DeviceLostReason::Destroyed {
-                log_error(&format!("GPU device lost ({reason:?}): {message}"));
-                lost.lost.store(true, Ordering::Relaxed);
-            }
-        });
-        let kind = if info.device_type == wgpu::DeviceType::Cpu {
-            AdapterKind::Cpu
-        } else {
-            AdapterKind::Gpu
-        };
-        let effects = match (options.effects, kind) {
-            (EffectsSetting::Full, _) | (EffectsSetting::Auto, AdapterKind::Gpu) => Effects::Full,
-            (EffectsSetting::Fewer, _) | (EffectsSetting::Auto, AdapterKind::Cpu) => Effects::Fewer,
-        };
+        let (device, queue) = open_device(&adapter, &errors)?;
+
+        let effects = resolve_effects(options.effects, kind_of(&info));
+
         Ok(Self {
             instance,
             adapter,
             device,
             queue,
             info,
+            options,
             effects,
             errors,
+            generation: 0,
         })
+    }
+
+    /// Replaces a lost device with a new one, on the same adapter when it still works and on a
+    /// fresh choice of adapter when not. Returns whether a new device was made; `Ok(false)` when
+    /// the device was not lost. Everything made on the old device is useless afterwards, which
+    /// [`generation`](Self::generation) tells renderers. Fails only when no device can be made.
+    pub fn recover(&mut self) -> Result<bool, Error> {
+        if !self.errors.device_lost() {
+            return Ok(false);
+        }
+
+        let same_adapter = open_device(&self.adapter, &self.errors);
+
+        let (device, queue) = match same_adapter {
+            Ok(opened) => opened,
+            Err(_) => {
+                // The adapter went with the device: choose again.
+                let adapter = pick_adapter(&self.instance, self.options)?;
+                let opened = open_device(&adapter, &self.errors)?;
+
+                self.info = adapter.get_info();
+                self.adapter = adapter;
+
+                opened
+            }
+        };
+
+        self.device = device;
+        self.queue = queue;
+
+        // A different kind of adapter changes how many effects are drawn.
+        self.effects = resolve_effects(self.options.effects, kind_of(&self.info));
+        self.errors.lost.store(false, Ordering::Relaxed);
+        self.generation += 1;
+
+        Ok(true)
+    }
+
+    /// How many times the device has been replaced. A renderer that was built for another number
+    /// must drop what it made and start again.
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Marks the device as lost and destroys it, for tests of recovery.
+    pub fn lose_device(&self) {
+        self.device.destroy();
+        self.errors.lost.store(true, Ordering::Relaxed);
     }
 
     /// Facts about the adapter.
@@ -169,11 +258,7 @@ impl GpuContext {
 
     /// Whether the adapter is a GPU or a CPU rasterizer.
     pub fn kind(&self) -> AdapterKind {
-        if self.info.device_type == wgpu::DeviceType::Cpu {
-            AdapterKind::Cpu
-        } else {
-            AdapterKind::Gpu
-        }
+        kind_of(&self.info)
     }
 
     /// Which effects are drawn.

@@ -51,6 +51,8 @@ pub struct Renderer {
     fonts: Option<Arc<FontLibrary>>,
     atlas: Option<GlyphAtlas>,
     frame: u64,
+    /// The device generation everything above was made for.
+    generation: u64,
 }
 
 impl Renderer {
@@ -425,7 +427,7 @@ impl Renderer {
 
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
-        self.begin_frame();
+        self.begin_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
         let plan = build_plan(scene, context.effects(), &glyphs);
@@ -434,7 +436,24 @@ impl Renderer {
         report
     }
 
-    fn begin_frame(&mut self) {
+    /// Drops everything made on a device that has since been replaced. The fonts stay: they are
+    /// data, and the glyphs the next frame draws are made again for the new device's atlas.
+    fn follow_device(&mut self, context: &GpuContext) {
+        if self.generation == context.generation() {
+            return;
+        }
+
+        let fonts = self.fonts.take();
+        let frame = self.frame;
+
+        *self = Self::new();
+        self.fonts = fonts;
+        self.frame = frame;
+        self.generation = context.generation();
+    }
+
+    fn begin_frame(&mut self, context: &GpuContext) {
+        self.follow_device(context);
         self.frame += 1;
         let now = elg_core::seconds_now();
         self.textures.begin_frame(self.frame, now);
@@ -457,7 +476,7 @@ impl Renderer {
         target: &Target,
         damage: &Damage,
     ) -> RenderReport {
-        self.begin_frame();
+        self.begin_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
         let mut report = RenderReport::default();

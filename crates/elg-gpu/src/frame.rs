@@ -20,6 +20,7 @@ pub struct FrameRenderer {
     previous: Option<Scene>,
     full_redraw: bool,
     frames_drawn: u64,
+    generation: u64,
 }
 
 impl Default for FrameRenderer {
@@ -37,6 +38,7 @@ impl FrameRenderer {
             previous: None,
             full_redraw: false,
             frames_drawn: 0,
+            generation: 0,
         }
     }
 
@@ -76,6 +78,12 @@ impl FrameRenderer {
     /// background changed, or full redraws are on; otherwise only what differs from the previous
     /// frame.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene) -> FrameOutcome {
+        // The image and everything in it died with the old device: draw the whole window again.
+        if self.generation != context.generation() {
+            self.invalidate();
+            self.generation = context.generation();
+        }
+
         let size = (
             (scene.size.width * scene.scale).ceil().max(1.0) as u32,
             (scene.size.height * scene.scale).ceil().max(1.0) as u32,
