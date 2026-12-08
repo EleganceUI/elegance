@@ -11,17 +11,15 @@ use std::sync::OnceLock;
 pub enum Kind {
     /// A rounded rectangle with fill and border.
     Rect = 0,
+    Glyph = 1,
     /// A layer's image.
     Layer = 2,
     /// A layer's blurred alpha, tinted: its drop shadow.
     LayerShadow = 3,
-    /// A box shadow.
     BoxShadow = 4,
     /// A filled path, through its coverage mask.
     Path = 5,
-    /// A raster image.
     Image = 6,
-    /// An inner shadow.
     InnerShadow = 7,
     /// A layer's inner shadow: its blurred inverse alpha where the layer's content is.
     LayerInnerShadow = 8,
@@ -31,17 +29,11 @@ pub enum Kind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Paint {
-    /// `color`.
     Solid = 0,
-    /// A linear gradient.
     Linear = 1,
-    /// A radial gradient.
     Radial = 2,
-    /// An elliptical gradient.
     Elliptical = 3,
-    /// An angular gradient.
     Angular = 4,
-    /// A blurred snapshot of what the pass drew behind it.
     Backdrop = 5,
 }
 

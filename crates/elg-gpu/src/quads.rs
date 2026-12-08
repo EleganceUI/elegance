@@ -1,25 +1,27 @@
 //! Turning a scene into quad instances.
 
-use crate::{Effects, PathMask};
+use crate::{Effects, GlyphPlacements, PathMask, glyph_key};
 use crate::{Kind, Paint, QuadInstance, downsample_factor};
 use elg_display::{
-    BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, Layer, PathCommand,
-    RectCommand, Scene,
+    BoxShadowCommand, Command, GlyphRun, Image, ImageCommand, InnerShadowCommand, Layer,
+    PathCommand, RectCommand, Scene,
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
     AngularGradient, BackdropFill, BlendMode, Color, ColorMatrix, EllipticalGradient,
     LinearGradient, RadialGradient, ShapeStyle, Stops,
 };
+use elg_text::{FIELD_EM_PIXELS, FIELD_RANGE};
 use std::sync::Arc;
 
 /// What a quad samples besides its own colour.
 #[derive(Debug, Clone)]
 pub enum Source {
-    /// A raster image.
     Image(Arc<Image>),
     /// A path's coverage mask.
     Mask(PathMask),
+    /// The glyph atlas page.
+    Atlas,
     /// The image of a layer pass drawn earlier in the frame.
     Layer(u32),
     /// The blurred alpha of a layer drawn earlier, for its shadow.
@@ -60,7 +62,6 @@ pub struct BlurSpec {
 /// window last.
 #[derive(Debug, Default)]
 pub struct Plan {
-    /// The passes.
     pub passes: Vec<Pass>,
 }
 
@@ -77,7 +78,6 @@ pub struct ReaderSpec {
 /// Instances in painter's order, the gradient stops they refer to, and what could not be drawn.
 #[derive(Debug, Default)]
 pub struct QuadBatch {
-    /// The instances.
     pub instances: Vec<QuadInstance>,
     /// For each instance, the image or path mask it samples, if any.
     pub sources: Vec<Option<Source>>,
@@ -106,7 +106,8 @@ struct ClipState {
     region: Rect,
 }
 
-struct Builder {
+struct Builder<'a> {
+    glyphs: &'a GlyphPlacements,
     scale: f32,
     effects: Effects,
     /// The quads of the pass being built.
@@ -132,7 +133,7 @@ fn as_vec(rect: Rect) -> [f32; 4] {
     [rect.x, rect.y, rect.width, rect.height]
 }
 
-impl Builder {
+impl Builder<'_> {
     fn pixels(&self, rect: Rect, clip: &ClipState) -> Rect {
         let s = self.scale;
         Rect::new(
@@ -567,6 +568,56 @@ impl Builder {
         }
     }
 
+    /// A run of glyphs: one quad per glyph, each sampling its field from the atlas.
+    fn glyph_run(&mut self, run: &GlyphRun, clip: &ClipState) {
+        if run.color.a <= 0.0 || run.size.is_nan() || run.size <= 0.0 {
+            return;
+        }
+
+        let color = run.color.to_linear_premultiplied();
+
+        // How many pixels one field pixel covers. The shader turns the field's distances into
+        // coverage over a ramp of this many screen pixels.
+        let per_field_pixel = run.size * self.scale / FIELD_EM_PIXELS;
+        let screen_range = FIELD_RANGE * per_field_pixel;
+
+        let visible = clip
+            .scissor
+            .intersection(clip.shape)
+            .intersection(clip.region);
+
+        for glyph in &run.glyphs {
+            let key = glyph_key(run.font, glyph.glyph, run.kind);
+
+            // A glyph with no field (a space) or none yet has nothing to draw.
+            let Some(placement) = self.glyphs.get(&key) else {
+                continue;
+            };
+
+            let (x, y, width, height) = placement.quad(run.size);
+            let area = Rect::new(glyph.x + x, glyph.y + y, width, height);
+            let rect = self.pixels(area, clip);
+
+            if !rect.intersects(visible) {
+                continue;
+            }
+
+            let slot = placement.slot;
+            let mut quad = self.instance(Kind::Glyph, rect, clip);
+
+            quad.shape = [
+                slot.x as f32,
+                slot.y as f32,
+                (slot.x + slot.width) as f32,
+                (slot.y + slot.height) as f32,
+            ];
+            quad.color = color;
+            quad.params[0] = screen_range;
+
+            self.push(quad, Some(Source::Atlas));
+        }
+    }
+
     fn push(&mut self, quad: QuadInstance, source: Option<Source>) {
         self.push_reading(quad, source, None);
     }
@@ -655,7 +706,8 @@ impl Builder {
                     );
                     self.clipped(viewport, [0.0; 4], clip, shift, &c.children);
                 }
-                Command::Glyphs(_) | Command::Video(_) => {
+                Command::Glyphs(run) => self.glyph_run(run, clip),
+                Command::Video(_) => {
                     self.current.unsupported += 1;
                 }
             }
@@ -690,13 +742,18 @@ impl Builder {
 }
 
 /// The passes that draw `scene`. Commands the quad pipeline cannot draw yet are counted, not drawn.
-pub fn build_plan(scene: &Scene, effects: Effects) -> Plan {
-    build_plan_in(scene, effects, None)
+pub fn build_plan(scene: &Scene, effects: Effects, glyphs: &GlyphPlacements) -> Plan {
+    build_plan_in(scene, effects, glyphs, None)
 }
 
 /// Like [`build_plan`], drawing only inside `region` (in window pixels) when given: layers, masks
 /// and paths are made for that part alone.
-pub fn build_plan_in(scene: &Scene, effects: Effects, region: Option<Rect>) -> Plan {
+pub fn build_plan_in(
+    scene: &Scene,
+    effects: Effects,
+    glyphs: &GlyphPlacements,
+    region: Option<Rect>,
+) -> Plan {
     // A scale that is not a positive number draws an empty window.
     let s = if scene.scale.is_finite() && scene.scale > 0.0 {
         scene.scale
@@ -710,6 +767,7 @@ pub fn build_plan_in(scene: &Scene, effects: Effects, region: Option<Rect>) -> P
         (scene.size.height * s).ceil(),
     );
     let mut builder = Builder {
+        glyphs,
         scale: s,
         effects,
         current: QuadBatch::default(),

@@ -40,6 +40,11 @@ impl FrameRenderer {
         }
     }
 
+    /// Gives the renderer the fonts glyph runs refer to.
+    pub fn set_fonts(&mut self, fonts: std::sync::Arc<elg_text::FontLibrary>) {
+        self.renderer.set_fonts(fonts);
+    }
+
     /// Makes every frame a full redraw, for tests and debugging.
     pub fn set_full_redraw(&mut self, full: bool) {
         self.full_redraw = full;

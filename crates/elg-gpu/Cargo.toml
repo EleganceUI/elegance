@@ -10,9 +10,13 @@ elg-core.workspace = true
 elg-geometry.workspace = true
 elg-paint.workspace = true
 elg-display.workspace = true
+elg-text.workspace = true
 wgpu.workspace = true
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+ttf-parser = "0.25"
 
 [lints]
 workspace = true

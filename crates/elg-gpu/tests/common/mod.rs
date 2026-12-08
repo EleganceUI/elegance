@@ -131,3 +131,96 @@ pub fn layer(bounds: Rect, opacity: f32, children: Vec<Command>) -> Command {
         children,
     }))
 }
+
+pub const REGULAR: &[u8] =
+    include_bytes!("../../../elg-text/tests/data/NotoSans-Regular-golden.ttf");
+
+/// A font library holding the Noto Sans subset `copies` times, so each copy has its own glyphs on
+/// the atlas page. Returns the library and the ids.
+pub fn fonts(copies: usize) -> (Arc<elg_text::FontLibrary>, Vec<elg_text::FontId>) {
+    let mut library = elg_text::FontLibrary::new();
+    let mut ids = Vec::new();
+
+    for index in 0..copies {
+        let description = elg_text::FontDescription {
+            family: format!("Noto Sans {index}"),
+            weight: elg_text::Weight::REGULAR,
+            italic: false,
+        };
+
+        ids.push(
+            library
+                .register(REGULAR, 0, description)
+                .expect("the test font loads"),
+        );
+    }
+
+    (Arc::new(library), ids)
+}
+
+/// A run of `text` in `font` at `size` points, its first baseline at `(x, y)`, in `color`.
+pub fn text(
+    library: &elg_text::FontLibrary,
+    font: elg_text::FontId,
+    text: &str,
+    size: f32,
+    (x, y): (f32, f32),
+    color: Color,
+) -> Command {
+    let layout = library
+        .layout(text, &elg_text::LayoutOptions::new(font, size))
+        .expect("the font is registered");
+
+    let mut glyphs = Vec::new();
+
+    for line in layout.lines() {
+        for glyph in &line.glyphs {
+            glyphs.push(elg_display::PlacedGlyph {
+                glyph: glyph.glyph,
+                x: x + glyph.x + glyph.x_offset,
+                y: y - glyph.y_offset,
+            });
+        }
+    }
+
+    let bounds = Rect::new(x, y - layout.ascent(), layout.width(), layout.height());
+
+    Command::Glyphs(elg_display::GlyphRun {
+        font,
+        kind: elg_text::FieldKind::Multi,
+        size,
+        color,
+        glyphs,
+        bounds,
+    })
+}
+
+/// Draws `commands` with the fonts into a window of `width` by `height` at scale 1, over black.
+pub fn draw_text(
+    context: &elg_gpu::GpuContext,
+    fonts: &Arc<elg_text::FontLibrary>,
+    width: u32,
+    height: u32,
+    commands: Vec<Command>,
+) -> Frame {
+    let scene = scene(width, height, Color::BLACK, commands);
+    let target = Target::offscreen(context, width, height);
+
+    let mut renderer = Renderer::new();
+    renderer.set_fonts(fonts.clone());
+    renderer.render(context, &scene, &target);
+
+    let frame = Frame {
+        pixels: target.read_pixels(context),
+        width: width as usize,
+    };
+
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+
+    frame
+}

@@ -229,7 +229,9 @@ dependencies = [
  "elg-display",
  "elg-geometry",
  "elg-paint",
+ "elg-text",
  "pollster",
+ "ttf-parser",
  "wgpu",
 ]
 

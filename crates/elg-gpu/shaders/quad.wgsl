@@ -319,7 +319,9 @@ fn premultiplied(straight: vec4f) -> vec4f {
 }
 
 fn shade_glyph(in: Varyings) -> vec4f {
-    let field = textureSampleLevel(image, image_sampler, in.uv, 0.0);
+    // The uv is in pixels of the atlas page, which may have grown since the quad was made.
+    let uv = in.uv / vec2f(textureDimensions(image));
+    let field = textureSampleLevel(image, image_sampler, uv, 0.0);
     // 0.5 is the glyph edge; scale the field's units to screen pixels for a 1px AA ramp.
     let distance = median(field.r, field.g, field.b) - 0.5;
     let screen_range = max(in.params.x, 1.0);

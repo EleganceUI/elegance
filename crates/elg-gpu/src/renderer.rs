@@ -2,15 +2,16 @@
 
 use crate::quad::{Draw, Run};
 use crate::{
-    Blur, Blurred, Channels, Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey,
-    MipPipeline, PathMasks, Plan, QuadBatch, Source, TARGET_FORMAT, Target, TextureCache,
-    build_plan, build_plan_in, clear_color,
+    Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphPlacements, GpuContext, LazyQuadPipeline,
+    MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source, TARGET_FORMAT, Target,
+    TextureCache, build_plan, build_plan_in, clear_color,
 };
 use crate::{Kind, QuadInstance, ReaderSpec};
 use elg_display::{Damage, PixelRect, Scene};
 use elg_geometry::Rect;
+use elg_text::FontLibrary;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// What a call to [`Renderer::render`] could not draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -24,6 +25,7 @@ pub struct RenderReport {
 enum RunKey {
     Image(u64),
     Mask(MaskKey),
+    Atlas,
     Layer(u32),
     Shadow(u32),
     InnerShadow(u32),
@@ -46,6 +48,8 @@ pub struct Renderer {
     textures: TextureCache,
     masks: PathMasks,
     blur: Blur,
+    fonts: Option<Arc<FontLibrary>>,
+    atlas: Option<GlyphAtlas>,
     frame: u64,
 }
 
@@ -53,6 +57,32 @@ impl Renderer {
     /// A renderer with no pipelines yet.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Gives the renderer the fonts glyph runs refer to. Call it again when fonts are added.
+    pub fn set_fonts(&mut self, fonts: Arc<FontLibrary>) {
+        self.fonts = Some(fonts);
+    }
+
+    /// The glyph atlas, once a frame with text has made it.
+    pub fn atlas(&self) -> Option<&GlyphAtlas> {
+        self.atlas.as_ref()
+    }
+
+    /// Puts the scene's glyphs on the atlas page and returns where they are. A scene with no
+    /// glyphs, or a renderer with no fonts, makes no atlas.
+    fn prepare_glyphs(&mut self, context: &GpuContext, scene: &Scene) -> GlyphPlacements {
+        let Some(fonts) = self.fonts.clone() else {
+            return GlyphPlacements::new();
+        };
+
+        if !has_glyphs(&scene.commands) {
+            return GlyphPlacements::new();
+        }
+
+        let atlas = self.atlas.get_or_insert_with(|| GlyphAtlas::new(context));
+
+        atlas.prepare(context, &fonts, scene)
     }
 
     /// Whether the quad pipeline exists yet.
@@ -82,12 +112,19 @@ impl Renderer {
         } else {
             1
         };
+        // Bound once for every glyph quad of the pass.
+        let atlas_group = self
+            .atlas
+            .as_ref()
+            .map(|atlas| self.bind(context, atlas.view()));
+
         let mut runs: Vec<Run> = Vec::new();
         let mut current: Option<RunKey> = None;
         for (index, source) in batch.sources.iter().enumerate() {
             let key = source.as_ref().map(|s| match s {
                 Source::Image(image) => RunKey::Image(image.id()),
                 Source::Mask(mask) => RunKey::Mask(mask.key(samples)),
+                Source::Atlas => RunKey::Atlas,
                 Source::Layer(id) => RunKey::Layer(*id),
                 Source::LayerShadow(id) => RunKey::Shadow(*id),
                 Source::LayerInnerShadow(id) => RunKey::InnerShadow(*id),
@@ -115,6 +152,7 @@ impl Renderer {
                     &pipeline.image_layout,
                     &pipeline.sampler,
                 ),
+                Some(Source::Atlas) => atlas_group.clone(),
                 Some(Source::Layer(id)) => done.layers.get(id).cloned(),
                 Some(Source::LayerShadow(id)) => done.shadows.get(id).cloned(),
                 Some(Source::LayerInnerShadow(id)) => done.inner.get(id).map(|(blurred, raw)| {
@@ -388,7 +426,9 @@ impl Renderer {
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
         self.begin_frame();
-        let plan = build_plan(scene, context.effects());
+
+        let glyphs = self.prepare_glyphs(context, scene);
+        let plan = build_plan(scene, context.effects(), &glyphs);
         let report = self.run_plan(context, scene, &plan, target, None);
         self.end_frame();
         report
@@ -418,6 +458,8 @@ impl Renderer {
         damage: &Damage,
     ) -> RenderReport {
         self.begin_frame();
+
+        let glyphs = self.prepare_glyphs(context, scene);
         let mut report = RenderReport::default();
         for rect in &order_for_readers(scene, damage) {
             let area = Rect::new(
@@ -426,7 +468,7 @@ impl Renderer {
                 rect.width as f32,
                 rect.height as f32,
             );
-            let plan = build_plan_in(scene, context.effects(), Some(area));
+            let plan = build_plan_in(scene, context.effects(), &glyphs, Some(area));
             let part = self.run_plan(
                 context,
                 scene,
@@ -623,6 +665,21 @@ fn order_for_readers(scene: &Scene, damage: &Damage) -> Vec<PixelRect> {
         let merged = stuck.iter().skip(1).fold(stuck[0], |all, r| all.union(*r));
         rects = order.into_iter().chain(std::iter::once(merged)).collect();
     }
+}
+
+/// Whether any command in the tree draws glyphs.
+fn has_glyphs(commands: &[elg_display::Command]) -> bool {
+    use elg_display::Command;
+
+    commands.iter().any(|command| match command {
+        Command::Glyphs(_) => true,
+        Command::Clip(clip) => has_glyphs(&clip.children),
+        Command::Scroll(scroll) => has_glyphs(&scroll.children),
+        Command::Layer(layer) => {
+            has_glyphs(&layer.children) || layer.mask.as_deref().is_some_and(has_glyphs)
+        }
+        _ => false,
+    })
 }
 
 #[cfg(test)]
