@@ -1,14 +1,16 @@
 //! Effects: how a view's content is hit, clipped and moved, without changing its layout.
 
 use crate::layout::Layout;
-use crate::paint::{DisplayList, draw_bounds, faded, is_clear, translate, with_opacity};
+use crate::paint::{
+    DisplayList, contains_scroll, draw_bounds, filtered, is_clear, scaled, translate, with_opacity,
+};
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_display::{BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
-use elg_paint::{BlendMode, Shadow};
+use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, UnitPoint};
 
 /// What one effect modifier asks for. Each modifier is an element of its own, so chained ones
 /// apply one after the other.
@@ -23,6 +25,95 @@ struct Effects {
     opacity: Option<Prop<f32>>,
     shadow: Option<Shadow>,
     inner_shadow: Option<Shadow>,
+    blur: Option<(Prop<f32>, bool)>,
+    color_filter: Option<ColorFilter>,
+    blend_mode: Option<BlendMode>,
+    compositing_group: bool,
+    rotation: Option<Prop<f32>>,
+    scale: Option<(Prop<f32>, Prop<f32>)>,
+    anchor: UnitPoint,
+}
+
+/// A colour adjustment of what a view draws, on straight sRGB values as CSS filter functions are.
+#[derive(Clone)]
+pub enum ColorFilter {
+    /// Adds the amount to each channel: -1 is black, 0 unchanged, 1 white.
+    Brightness(Prop<f32>),
+    /// 0 is flat gray, 1 unchanged, more is more contrast.
+    Contrast(Prop<f32>),
+    /// 0 is gray, 1 unchanged, more is more vivid.
+    Saturation(Prop<f32>),
+    /// 0 is unchanged, 1 fully gray.
+    Grayscale(Prop<f32>),
+    /// Turns each hue around the colour wheel, in degrees.
+    HueRotation(Prop<f32>),
+    /// 0 is unchanged, 1 fully sepia.
+    Sepia(Prop<f32>),
+    /// 0 is unchanged, 1 inverted.
+    Invert(Prop<f32>),
+    /// Multiplies every pixel, its alpha too, by the colour.
+    Multiply(Prop<Color>),
+    /// Brightness becomes opacity: white stays, black goes.
+    LuminanceToAlpha,
+}
+
+/// Which adjustment, once the amounts are read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FilterKind {
+    Brightness,
+    Contrast,
+    Saturation,
+    Grayscale,
+    HueRotation,
+    Sepia,
+    Invert,
+    Multiply,
+    LuminanceToAlpha,
+}
+
+impl FilterKind {
+    fn matrix(self, amount: f32, color: Color) -> ColorMatrix {
+        match self {
+            Self::Brightness => ColorMatrix::brightness(amount),
+            Self::Contrast => ColorMatrix::contrast(amount),
+            Self::Saturation => ColorMatrix::saturation(amount),
+            Self::Grayscale => ColorMatrix::grayscale(amount),
+            Self::HueRotation => ColorMatrix::hue_rotation(amount),
+            Self::Sepia => ColorMatrix::sepia(amount),
+            Self::Invert => ColorMatrix::invert(amount),
+            Self::Multiply => ColorMatrix::multiply(color),
+            Self::LuminanceToAlpha => ColorMatrix::luminance_to_alpha(),
+        }
+    }
+}
+
+/// How a blur treats the edges of what it blurs.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct BlurOptions {
+    /// The content fills its bounds, so its edges stay sharp and do not fade out.
+    pub opaque: bool,
+}
+
+impl BlurOptions {
+    pub fn opaque(mut self, opaque: bool) -> Self {
+        self.opaque = opaque;
+
+        self
+    }
+}
+
+/// Where a rotation or a scale is about, in unit coordinates of the view's frame.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct AnchorOptions {
+    pub anchor: UnitPoint,
+}
+
+impl AnchorOptions {
+    pub fn anchor(mut self, anchor: UnitPoint) -> Self {
+        self.anchor = anchor;
+
+        self
+    }
 }
 
 struct EffectElement {
@@ -34,6 +125,17 @@ struct EffectElement {
     opacity: f32,
     shadow: Option<Shadow>,
     inner_shadow: Option<Shadow>,
+    blur: f32,
+    blur_opaque: bool,
+    filter: Option<FilterKind>,
+    filter_amount: f32,
+    filter_color: Color,
+    blend: BlendMode,
+    compositing_group: bool,
+    rotation: f32,
+    scale_x: f32,
+    scale_y: f32,
+    anchor: UnitPoint,
     clip_area: AreaCache,
     content_area: AreaCache,
 }
@@ -43,15 +145,66 @@ impl EffectElement {
         layout.children(id).first().copied()
     }
 
-    /// Adds what the content drew, with the opacity and the shadows.
-    fn add_faded(&self, mut commands: Vec<Command>, list: &mut DisplayList) {
-        let opacity = if self.opacity.is_nan() {
-            1.0
-        } else {
-            self.opacity.clamp(0.0, 1.0)
-        };
+    /// Rotation and scale about the anchor, which moves with the offset; none when there is
+    /// neither.
+    fn layer_transform(&self, frame: Rect) -> Option<LayerTransform> {
+        if self.rotation == 0.0 && self.scale_x == 1.0 && self.scale_y == 1.0 {
+            return None;
+        }
 
-        if opacity >= 1.0 && self.shadow.is_none() && self.inner_shadow.is_none() {
+        let pivot = Point::new(
+            frame.x + self.offset.x + self.anchor.x * frame.width,
+            frame.y + self.offset.y + self.anchor.y * frame.height,
+        );
+
+        Some(LayerTransform::rotate_scale(
+            self.rotation,
+            self.scale_x,
+            self.scale_y,
+            pivot,
+        ))
+    }
+
+    fn color_matrix(&self) -> Option<ColorMatrix> {
+        self.filter
+            .map(|kind| kind.matrix(self.filter_amount, self.filter_color))
+    }
+
+    /// Adds what the content drew, with what the effects do to it: moved and scaled, filtered,
+    /// faded, shadowed, blurred and blended. A single filled shape takes the ones that change its
+    /// colours or give it shadows by itself; the rest is drawn in a layer of its own.
+    fn finish(&self, mut commands: Vec<Command>, frame: Rect, list: &mut DisplayList) {
+        let mut transform = self.layer_transform(frame);
+
+        if let Some(layer) = transform {
+            if self.scale_x == 0.0 || self.scale_y == 0.0 {
+                return;
+            }
+
+            // A uniform scale stays sharp, and is made in the commands, when it can be.
+            let uniform = self.rotation == 0.0 && self.scale_x == self.scale_y;
+
+            if uniform && self.scale_x > 0.0 && !contains_scroll(&commands) {
+                scaled(&mut commands, self.scale_x, layer.pivot);
+
+                transform = None;
+            }
+        }
+
+        let opacity = self.opacity.clamp(0.0, 1.0);
+        let blur = self.blur.max(0.0);
+        let matrix = self.color_matrix();
+        let needs_layer = blur > 0.0
+            || self.blend != BlendMode::Normal
+            || self.compositing_group
+            || transform.is_some();
+
+        if opacity >= 1.0
+            && self.shadow.is_none()
+            && self.inner_shadow.is_none()
+            && matrix.is_none()
+            && !needs_layer
+        {
             list.commands.extend(commands);
 
             return;
@@ -61,72 +214,12 @@ impl EffectElement {
             return;
         }
 
-        // A single filled shape, perhaps with shadows already, fades by changing its colours and
-        // gets its shadows analytically: no layer.
-        if let Some(at) = single_shape(&commands) {
-            for command in &mut commands {
-                match command {
-                    Command::BoxShadow(c) => c.color = faded(c.color, opacity),
-                    Command::InnerShadow(c) => c.color = faded(c.color, opacity),
-                    Command::Rect(c) => {
-                        c.fill = with_opacity(&c.fill, opacity);
-                        c.border = faded(c.border, opacity);
-                    }
-                    _ => {}
-                }
-            }
-
-            let Command::Rect(shape) = commands[at].clone() else {
-                return;
-            };
-
-            if let Some(inner) = &self.inner_shadow {
-                commands.push(Command::InnerShadow(InnerShadowCommand {
-                    rect: shape.rect,
-                    radii: shape.radii,
-                    color: faded(inner.color, opacity),
-                    radius: inner.radius,
-                    offset: Point::new(inner.x, inner.y),
-                    spread: inner.spread,
-                }));
-            }
-
-            if let Some(shadow) = &self.shadow {
-                // Beneath the shape and any shadows it has already.
-                // A sharp corner stays sharp, as the line of a shape does.
-                let grow = |r: f32| {
-                    if r > 0.0 {
-                        (r + shadow.spread).max(0.0)
-                    } else {
-                        0.0
-                    }
-                };
-
-                commands.insert(
-                    0,
-                    Command::BoxShadow(BoxShadowCommand {
-                        rect: shape
-                            .rect
-                            .translated(shadow.x, shadow.y)
-                            .inset(-shadow.spread),
-                        radii: CornerRadii {
-                            top_left: grow(shape.radii.top_left),
-                            top_right: grow(shape.radii.top_right),
-                            bottom_right: grow(shape.radii.bottom_right),
-                            bottom_left: grow(shape.radii.bottom_left),
-                        },
-                        color: faded(shadow.color, opacity),
-                        radius: shadow.radius,
-                    }),
-                );
-            }
-
+        if !needs_layer && self.restyle_single_shape(&mut commands, matrix.as_ref(), opacity) {
             list.commands.extend(commands);
 
             return;
         }
 
-        // Anything else is drawn into a layer of its own, and combined.
         let Some(bounds) = draw_bounds(&commands) else {
             return;
         };
@@ -136,14 +229,102 @@ impl EffectElement {
             opacity,
             shadow: self.shadow,
             inner_shadow: self.inner_shadow,
-            blur: 0.0,
-            blur_opaque: false,
-            color_matrix: None,
-            blend: BlendMode::Normal,
-            transform: None,
+            blur,
+            blur_opaque: self.blur_opaque,
+            color_matrix: matrix,
+            blend: self.blend,
+            transform,
             mask: None,
             children: commands,
         })));
+    }
+
+    /// A single filled shape, perhaps with shadows already, is filtered and faded by changing its
+    /// colours and gets its shadows analytically, with no layer. False when the commands are not
+    /// that, or the filter cannot be made on colours.
+    fn restyle_single_shape(
+        &self,
+        commands: &mut Vec<Command>,
+        matrix: Option<&ColorMatrix>,
+        opacity: f32,
+    ) -> bool {
+        let Some(at) = single_shape(commands) else {
+            return false;
+        };
+        let Command::Rect(shape) = &commands[at] else {
+            return false;
+        };
+        let fill = match matrix {
+            Some(matrix) => filtered(&shape.fill, matrix),
+            None => Some(shape.fill.clone()),
+        };
+        let Some(fill) = fill else {
+            return false;
+        };
+        let adjust = |color: Color| {
+            matrix
+                .map_or(color, |matrix| matrix.apply(color))
+                .with_opacity(opacity)
+        };
+
+        for command in commands.iter_mut() {
+            match command {
+                Command::BoxShadow(c) => c.color = adjust(c.color),
+                Command::InnerShadow(c) => c.color = adjust(c.color),
+                Command::Rect(c) => {
+                    c.fill = with_opacity(&fill, opacity);
+                    c.border = adjust(c.border);
+                }
+                _ => {}
+            }
+        }
+
+        let Command::Rect(shape) = commands[at].clone() else {
+            return false;
+        };
+
+        if let Some(inner) = &self.inner_shadow {
+            commands.push(Command::InnerShadow(InnerShadowCommand {
+                rect: shape.rect,
+                radii: shape.radii,
+                color: adjust(inner.color),
+                radius: inner.radius,
+                offset: Point::new(inner.x, inner.y),
+                spread: inner.spread,
+            }));
+        }
+
+        if let Some(shadow) = &self.shadow {
+            // Beneath the shape and any shadows it has already. A sharp corner stays sharp, as the
+            // line of a shape does.
+            let grow = |r: f32| {
+                if r > 0.0 {
+                    (r + shadow.spread).max(0.0)
+                } else {
+                    0.0
+                }
+            };
+
+            commands.insert(
+                0,
+                Command::BoxShadow(BoxShadowCommand {
+                    rect: shape
+                        .rect
+                        .translated(shadow.x, shadow.y)
+                        .inset(-shadow.spread),
+                    radii: CornerRadii {
+                        top_left: grow(shape.radii.top_left),
+                        top_right: grow(shape.radii.top_right),
+                        bottom_right: grow(shape.radii.bottom_right),
+                        bottom_left: grow(shape.radii.bottom_left),
+                    },
+                    color: adjust(shadow.color),
+                    radius: shadow.radius,
+                }),
+            );
+        }
+
+        true
     }
 }
 
@@ -271,7 +452,7 @@ impl ElementKind for EffectElement {
 
         translate(&mut inner.commands, self.offset.x, self.offset.y);
 
-        self.add_faded(inner.commands, list);
+        self.finish(inner.commands, frame, list);
     }
 
     fn content_offset(&self) -> Point {
@@ -336,9 +517,68 @@ impl ViewNode for Effected {
             opacity: 1.0,
             shadow: effects.shadow,
             inner_shadow: effects.inner_shadow,
+            blur: 0.0,
+            blur_opaque: effects.blur.as_ref().is_some_and(|(_, opaque)| *opaque),
+            filter: effects.color_filter.as_ref().map(ColorFilter::kind),
+            filter_amount: effects
+                .color_filter
+                .as_ref()
+                .map_or(1.0, |filter| filter.kind().neutral()),
+            filter_color: Color::WHITE,
+            blend: effects.blend_mode.unwrap_or_default(),
+            compositing_group: effects.compositing_group,
+            rotation: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            anchor: effects.anchor,
             clip_area: AreaCache::default(),
             content_area: AreaCache::default(),
         });
+
+        if let Some((radius, _)) = &effects.blur {
+            context.bind(id, radius.clone(), |effect: &mut EffectElement, radius| {
+                let radius = finite_or(radius, 0.0);
+
+                changed(&mut effect.blur, radius)
+            });
+        }
+
+        if let Some(filter) = &effects.color_filter {
+            let kind = filter.kind();
+
+            if let Some(amount) = filter.amount() {
+                context.bind(id, amount, move |effect: &mut EffectElement, amount| {
+                    let amount = finite_or(amount, kind.neutral());
+
+                    changed(&mut effect.filter_amount, amount)
+                });
+            }
+
+            if let ColorFilter::Multiply(color) = filter {
+                context.bind(id, color.clone(), |effect: &mut EffectElement, color| {
+                    changed(&mut effect.filter_color, color)
+                });
+            }
+        }
+
+        if let Some(degrees) = &effects.rotation {
+            context.bind(
+                id,
+                degrees.clone(),
+                |effect: &mut EffectElement, degrees| {
+                    changed(&mut effect.rotation, finite_or(degrees, 0.0))
+                },
+            );
+        }
+
+        if let Some((x, y)) = &effects.scale {
+            context.bind(id, x.clone(), |effect: &mut EffectElement, x| {
+                changed(&mut effect.scale_x, finite_or(x, 1.0))
+            });
+            context.bind(id, y.clone(), |effect: &mut EffectElement, y| {
+                changed(&mut effect.scale_y, finite_or(y, 1.0))
+            });
+        }
 
         if let Some((x, y)) = &effects.offset {
             context.bind(id, x.clone(), |effect: &mut EffectElement, x| {
@@ -386,6 +626,62 @@ impl ViewNode for Effected {
         context.tree().attach(id, content);
 
         id
+    }
+}
+
+/// `value` when it is a number, and `fallback` for what is not.
+fn finite_or(value: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value } else { fallback }
+}
+
+/// Sets what an effect keeps, and says what that asks for: a frame, when it is different.
+fn changed<T: PartialEq>(slot: &mut T, value: T) -> Change {
+    if *slot == value {
+        Change::None
+    } else {
+        *slot = value;
+
+        Change::Paint
+    }
+}
+
+impl ColorFilter {
+    fn kind(&self) -> FilterKind {
+        match self {
+            Self::Brightness(_) => FilterKind::Brightness,
+            Self::Contrast(_) => FilterKind::Contrast,
+            Self::Saturation(_) => FilterKind::Saturation,
+            Self::Grayscale(_) => FilterKind::Grayscale,
+            Self::HueRotation(_) => FilterKind::HueRotation,
+            Self::Sepia(_) => FilterKind::Sepia,
+            Self::Invert(_) => FilterKind::Invert,
+            Self::Multiply(_) => FilterKind::Multiply,
+            Self::LuminanceToAlpha => FilterKind::LuminanceToAlpha,
+        }
+    }
+
+    /// The prop of the amount, for the filters that have one.
+    fn amount(&self) -> Option<Prop<f32>> {
+        match self {
+            Self::Brightness(amount)
+            | Self::Contrast(amount)
+            | Self::Saturation(amount)
+            | Self::Grayscale(amount)
+            | Self::HueRotation(amount)
+            | Self::Sepia(amount)
+            | Self::Invert(amount) => Some(amount.clone()),
+            Self::Multiply(_) | Self::LuminanceToAlpha => None,
+        }
+    }
+}
+
+impl FilterKind {
+    /// The amount that changes nothing, and what stands for a number that is not one.
+    fn neutral(self) -> f32 {
+        match self {
+            Self::Contrast | Self::Saturation => 1.0,
+            _ => 0.0,
+        }
     }
 }
 
@@ -481,6 +777,171 @@ pub trait EffectsExt: IntoView + Sized {
             self,
             Effects {
                 inner_shadow: Some(shadow),
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Blurs what the view draws with a Gaussian of `radius` points.
+    fn blur(self, radius: impl IntoProp<f32>) -> View {
+        self.blur_with(radius, |options| options)
+    }
+
+    /// The same, with options on how the edges are blurred.
+    fn blur_with(
+        self,
+        radius: impl IntoProp<f32>,
+        options: impl FnOnce(BlurOptions) -> BlurOptions,
+    ) -> View {
+        effected(
+            self,
+            Effects {
+                blur: Some((radius.into_prop(), options(BlurOptions::default()).opaque)),
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Adjusts the colours of what the view draws.
+    fn color_filter(self, filter: ColorFilter) -> View {
+        effected(
+            self,
+            Effects {
+                color_filter: Some(filter),
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Adds `amount` to each colour: -1 is black, 0 unchanged, 1 white.
+    fn brightness(self, amount: impl IntoProp<f32>) -> View {
+        self.color_filter(ColorFilter::Brightness(amount.into_prop()))
+    }
+
+    /// 0 is flat gray, 1 unchanged, more is more contrast.
+    fn contrast(self, amount: impl IntoProp<f32>) -> View {
+        self.color_filter(ColorFilter::Contrast(amount.into_prop()))
+    }
+
+    /// 0 is gray, 1 unchanged, more is more vivid.
+    fn saturation(self, amount: impl IntoProp<f32>) -> View {
+        self.color_filter(ColorFilter::Saturation(amount.into_prop()))
+    }
+
+    /// 0 is unchanged, 1 fully gray.
+    fn grayscale(self, amount: impl IntoProp<f32>) -> View {
+        self.color_filter(ColorFilter::Grayscale(amount.into_prop()))
+    }
+
+    /// Turns each hue around the colour wheel by `degrees`.
+    fn hue_rotation(self, degrees: impl IntoProp<f32>) -> View {
+        self.color_filter(ColorFilter::HueRotation(degrees.into_prop()))
+    }
+
+    /// 0 is unchanged, 1 fully sepia.
+    fn sepia(self, amount: impl IntoProp<f32>) -> View {
+        self.color_filter(ColorFilter::Sepia(amount.into_prop()))
+    }
+
+    /// Inverts the colours.
+    fn color_invert(self) -> View {
+        self.color_invert_amount(1.0)
+    }
+
+    /// Inverts the colours by `amount`: 0 is unchanged, 1 inverted.
+    fn color_invert_amount(self, amount: impl IntoProp<f32>) -> View {
+        self.color_filter(ColorFilter::Invert(amount.into_prop()))
+    }
+
+    /// Multiplies every pixel, its alpha too, by `color`: tints what is white and darkens the
+    /// rest.
+    fn color_multiply(self, color: impl IntoProp<Color>) -> View {
+        self.color_filter(ColorFilter::Multiply(color.into_prop()))
+    }
+
+    /// Makes brightness opacity: white stays and black goes.
+    fn luminance_to_alpha(self) -> View {
+        self.color_filter(ColorFilter::LuminanceToAlpha)
+    }
+
+    /// How what the view draws combines with what is behind it.
+    fn blend_mode(self, mode: BlendMode) -> View {
+        effected(
+            self,
+            Effects {
+                blend_mode: Some(mode),
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Draws what is inside as one image first, and combines that: blend modes inside blend with
+    /// each other only.
+    fn compositing_group(self) -> View {
+        effected(
+            self,
+            Effects {
+                compositing_group: true,
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Turns what the view draws by `degrees` clockwise about its centre, without changing its
+    /// layout or where it is hit.
+    fn rotation_effect(self, degrees: impl IntoProp<f32>) -> View {
+        self.rotation_effect_with(degrees, |options| options)
+    }
+
+    /// The same, about the point `options` say.
+    fn rotation_effect_with(
+        self,
+        degrees: impl IntoProp<f32>,
+        options: impl FnOnce(AnchorOptions) -> AnchorOptions,
+    ) -> View {
+        effected(
+            self,
+            Effects {
+                rotation: Some(degrees.into_prop()),
+                anchor: options(AnchorOptions::default()).anchor,
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Scales what the view draws by `scale` on both axes about its centre, without changing its
+    /// layout or where it is hit. 0 draws nothing.
+    fn scale_effect(self, scale: impl IntoProp<f32>) -> View {
+        self.scale_effect_with(scale, |options| options)
+    }
+
+    /// The same, about the point `options` say.
+    fn scale_effect_with(
+        self,
+        scale: impl IntoProp<f32>,
+        options: impl FnOnce(AnchorOptions) -> AnchorOptions,
+    ) -> View {
+        let scale = scale.into_prop();
+
+        self.scale_effect_xy_with(scale.clone(), scale, options)
+    }
+
+    /// Scales by `x` across and `y` down.
+    fn scale_effect_xy(self, x: impl IntoProp<f32>, y: impl IntoProp<f32>) -> View {
+        self.scale_effect_xy_with(x, y, |options| options)
+    }
+
+    fn scale_effect_xy_with(
+        self,
+        x: impl IntoProp<f32>,
+        y: impl IntoProp<f32>,
+        options: impl FnOnce(AnchorOptions) -> AnchorOptions,
+    ) -> View {
+        effected(
+            self,
+            Effects {
+                scale: Some((x.into_prop(), y.into_prop())),
+                anchor: options(AnchorOptions::default()).anchor,
                 ..Effects::default()
             },
         )

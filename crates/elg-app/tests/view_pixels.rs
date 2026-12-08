@@ -287,3 +287,150 @@ fn a_background_view_is_drawn_behind_and_an_overlay_in_front() {
     assert_colour(&front, 25, 17, rgb(blue()), "the overlay");
     assert_colour(&front, 38, 30, rgb(red()), "the rest of the content");
 }
+
+#[test]
+fn a_rotated_view_is_drawn_turned_about_its_centre_where_it_was_laid_out_around() {
+    let Some(context) = context() else {
+        return;
+    };
+    // 40 by 10, at (12, 19) to (52, 29): turned a quarter, it is 10 by 40 about (32, 24).
+    let view = Rectangle
+        .fill(red())
+        .frame(40.0, 10.0)
+        .rotation_effect(90.0);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
+    assert_colour(&pixels, 32, 8, rgb(red()), "above it, where the end now is");
+    assert_colour(&pixels, 32, 40, rgb(red()), "below it");
+    assert_colour(&pixels, 48, 24, background(), "where the end was");
+    assert_colour(&pixels, 16, 24, background(), "and the other end");
+}
+
+#[test]
+fn a_scaled_view_is_drawn_bigger_about_its_centre() {
+    let Some(context) = context() else {
+        return;
+    };
+    // 20 by 10 at (22, 19) to (42, 29), twice as big about (32, 24): (12, 14) to (52, 34).
+    let view = Rectangle.fill(red()).frame(20.0, 10.0).scale_effect(2.0);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 14, 24, rgb(red()), "where it grew to");
+    assert_colour(&pixels, 50, 24, rgb(red()), "and the other side");
+    assert_colour(&pixels, 32, 16, rgb(red()), "above");
+    assert_colour(&pixels, 8, 24, background(), "outside it");
+}
+
+#[test]
+fn an_uneven_scale_is_drawn_through_a_layer() {
+    let Some(context) = context() else {
+        return;
+    };
+    // 20 by 20, three times as wide and half as tall about (32, 24): (2, 19) to (62, 29).
+    let view = Rectangle
+        .fill(red())
+        .frame(20.0, 20.0)
+        .scale_effect_xy(3.0, 0.5);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 6, 24, rgb(red()), "the far left");
+    assert_colour(&pixels, 58, 24, rgb(red()), "the far right");
+    assert_colour(&pixels, 32, 16, background(), "above, where it was");
+    assert_colour(&pixels, 32, 33, background(), "below, where it was");
+}
+
+#[test]
+fn a_filter_changes_the_colour_of_what_is_drawn_and_not_what_is_behind() {
+    let Some(context) = context() else {
+        return;
+    };
+    let view = Rectangle.fill(red()).frame(40.0, 20.0).color_invert();
+    let pixels = render(&context, &view);
+    let inverted = [
+        255 - rgb(red())[0],
+        255 - rgb(red())[1],
+        255 - rgb(red())[2],
+    ];
+
+    assert_colour(&pixels, 32, 24, inverted, "inside");
+    assert_colour(&pixels, 5, 24, background(), "outside");
+
+    // And on a layer, for what is not one filled shape.
+    let view = Rectangle
+        .fill(red())
+        .frame(40.0, 20.0)
+        .opacity(0.9)
+        .compositing_group()
+        .grayscale(1.0);
+    let pixels = render(&context, &view);
+    let middle = pixels.at(32, 24);
+
+    assert!(middle[0].abs_diff(middle[1]) <= 6 && middle[1].abs_diff(middle[2]) <= 6);
+}
+
+#[test]
+fn a_blend_mode_combines_with_what_is_behind() {
+    let Some(context) = context() else {
+        return;
+    };
+    // Black multiplied with anything is black, and white leaves it alone.
+    let view = Rectangle
+        .fill(Color::BLACK)
+        .frame(40.0, 20.0)
+        .blend_mode(elg_paint::BlendMode::Multiply);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 32, 24, [0, 0, 0], "black multiplied");
+
+    let view = Rectangle
+        .fill(Color::WHITE)
+        .frame(40.0, 20.0)
+        .blend_mode(elg_paint::BlendMode::Multiply);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 32, 24, background(), "white multiplied");
+}
+
+#[test]
+fn a_blur_spreads_a_shape_past_its_edge_and_softens_it() {
+    let Some(context) = context() else {
+        return;
+    };
+    let view = Rectangle.fill(Color::BLACK).frame(30.0, 20.0).blur(8.0);
+    let pixels = render(&context, &view);
+
+    // The shape is from (17, 14) to (47, 34). Past its edge there is some of it now.
+    assert!(pixels.at(15, 24)[0] < background()[0] - 4);
+    assert!(
+        pixels.at(32, 24)[0] > 0,
+        "the middle is no longer black through"
+    );
+    assert_colour(&pixels, 2, 24, background(), "far away");
+}
+
+#[test]
+fn a_positive_rotation_turns_clockwise_about_the_anchor() {
+    let Some(context) = context() else {
+        return;
+    };
+    // 40 by 10 at (12, 19), turned a quarter about its top left corner: the end that pointed
+    // right now points down, and the edge that was below now lies to the left.
+    let view = Rectangle
+        .fill(red())
+        .frame(40.0, 10.0)
+        .rotation_effect_with(90.0, |options| {
+            options.anchor(elg_paint::UnitPoint::new(0.0, 0.0))
+        });
+    let pixels = render(&context, &view);
+
+    assert_colour(
+        &pixels,
+        7,
+        40,
+        rgb(red()),
+        "down along the left of the corner",
+    );
+    assert_colour(&pixels, 30, 24, background(), "where it was");
+    assert_colour(&pixels, 7, 8, background(), "and not up");
+}

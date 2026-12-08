@@ -28,7 +28,7 @@ mod view;
 pub use container::{ContainerLayout, container};
 pub use decoration::DecorationExt;
 pub use dispatcher::EventDispatcher;
-pub use effects::EffectsExt;
+pub use effects::{AnchorOptions, BlurOptions, ColorFilter, EffectsExt};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use environment_ext::EnvironmentExt;
 pub use event_element::{DisabledKey, HoverDelayKey};

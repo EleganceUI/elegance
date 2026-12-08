@@ -534,6 +534,7 @@ dependencies = [
  "elg-paint",
  "elg-platform",
  "elg-reactive",
+ "elg-text",
 ]
 
 [[package]]

@@ -2,8 +2,8 @@
 //! that move, measure and fade them.
 
 use elg_display::{Command, PathCommand};
-use elg_geometry::Rect;
-use elg_paint::{Color, ShapeStyle};
+use elg_geometry::{CornerRadii, Point, Rect};
+use elg_paint::{Color, ColorMatrix, ShapeStyle};
 
 /// The commands of one frame, in logical points, and what is known about them while they are made.
 #[derive(Debug, Clone, Default)]
@@ -43,45 +43,49 @@ pub(crate) fn is_clear(style: &ShapeStyle) -> bool {
     }
 }
 
-/// The style with its opacity multiplied by `opacity`. A backdrop does not fade.
-pub(crate) fn with_opacity(style: &ShapeStyle, opacity: f32) -> ShapeStyle {
-    let fade = |stops: &elg_paint::Stops| {
+/// The style with each of its colours changed by `change`. A backdrop has none.
+fn map_colors(style: &ShapeStyle, change: impl Fn(Color) -> Color) -> Option<ShapeStyle> {
+    let stops = |stops: &elg_paint::Stops| {
         elg_paint::Stops(
             stops
                 .0
                 .iter()
-                .map(|stop| {
-                    elg_paint::GradientStop::new(stop.color.with_opacity(opacity), stop.location)
-                })
+                .map(|stop| elg_paint::GradientStop::new(change(stop.color), stop.location))
                 .collect(),
         )
     };
 
-    match style {
-        ShapeStyle::Color(color) => ShapeStyle::Color(color.with_opacity(opacity)),
+    Some(match style {
+        ShapeStyle::Color(color) => ShapeStyle::Color(change(*color)),
         ShapeStyle::Linear(g) => ShapeStyle::Linear(elg_paint::LinearGradient {
-            stops: fade(&g.stops),
+            stops: stops(&g.stops),
             ..g.clone()
         }),
         ShapeStyle::Radial(g) => ShapeStyle::Radial(elg_paint::RadialGradient {
-            stops: fade(&g.stops),
+            stops: stops(&g.stops),
             ..g.clone()
         }),
         ShapeStyle::Elliptical(g) => ShapeStyle::Elliptical(elg_paint::EllipticalGradient {
-            stops: fade(&g.stops),
+            stops: stops(&g.stops),
             ..g.clone()
         }),
         ShapeStyle::Angular(g) => ShapeStyle::Angular(elg_paint::AngularGradient {
-            stops: fade(&g.stops),
+            stops: stops(&g.stops),
             ..g.clone()
         }),
-        ShapeStyle::Backdrop(backdrop) => ShapeStyle::Backdrop(*backdrop),
-    }
+        ShapeStyle::Backdrop(_) => return None,
+    })
 }
 
-/// A colour with its opacity multiplied.
-pub(crate) fn faded(color: Color, opacity: f32) -> Color {
-    color.with_opacity(opacity)
+/// The style with its opacity multiplied by `opacity`. A backdrop does not fade.
+pub(crate) fn with_opacity(style: &ShapeStyle, opacity: f32) -> ShapeStyle {
+    map_colors(style, |color| color.with_opacity(opacity)).unwrap_or_else(|| style.clone())
+}
+
+/// The style passed through a colour filter, when that can be done on its colours alone: not for
+/// a backdrop, which is what is behind the view.
+pub(crate) fn filtered(style: &ShapeStyle, matrix: &ColorMatrix) -> Option<ShapeStyle> {
+    map_colors(style, |color| matrix.apply(color))
 }
 
 /// Moves the commands by `(dx, dy)`.
@@ -206,4 +210,164 @@ fn transformed_bounds(transform: &elg_paint::LayerTransform, rect: Rect) -> Rect
     }
 
     Rect::new(x0, y0, x1 - x0, y1 - y0)
+}
+
+/// Whether the commands have scrolling content, whose own coordinates a scale cannot reach.
+pub(crate) fn contains_scroll(commands: &[Command]) -> bool {
+    commands.iter().any(|command| match command {
+        Command::Scroll(_) => true,
+        Command::Clip(c) => contains_scroll(&c.children),
+        Command::Layer(layer) => contains_scroll(&layer.children),
+        _ => false,
+    })
+}
+
+/// Scales what the commands draw by `scale` about `pivot`, in place: geometry, radii, widths and
+/// the sizes of text. What has no scroll in it only.
+pub(crate) fn scaled(commands: &mut [Command], scale: f32, pivot: Point) {
+    let point = |p: Point| {
+        Point::new(
+            pivot.x + (p.x - pivot.x) * scale,
+            pivot.y + (p.y - pivot.y) * scale,
+        )
+    };
+    let rect = |r: Rect| {
+        let origin = point(Point::new(r.x, r.y));
+
+        Rect::new(origin.x, origin.y, r.width * scale, r.height * scale)
+    };
+    let radii = |r: CornerRadii| CornerRadii {
+        top_left: r.top_left * scale,
+        top_right: r.top_right * scale,
+        bottom_right: r.bottom_right * scale,
+        bottom_left: r.bottom_left * scale,
+    };
+    let shadow = |s: &mut elg_paint::Shadow| {
+        s.radius *= scale;
+        s.x *= scale;
+        s.y *= scale;
+        s.spread *= scale;
+    };
+
+    for command in commands {
+        match command {
+            Command::Rect(c) => {
+                c.rect = rect(c.rect);
+                c.radii = radii(c.radii);
+                c.border_width *= scale;
+            }
+            Command::Glyphs(c) => {
+                for glyph in &mut c.glyphs {
+                    let moved = point(Point::new(glyph.x, glyph.y));
+
+                    glyph.x = moved.x;
+                    glyph.y = moved.y;
+                }
+
+                c.size *= scale;
+                c.bounds = rect(c.bounds);
+            }
+            Command::BoxShadow(c) => {
+                c.rect = rect(c.rect);
+                c.radii = radii(c.radii);
+                c.radius *= scale;
+            }
+            Command::InnerShadow(c) => {
+                c.rect = rect(c.rect);
+                c.radii = radii(c.radii);
+                c.radius *= scale;
+                c.offset = Point::new(c.offset.x * scale, c.offset.y * scale);
+                c.spread *= scale;
+            }
+            Command::Path(c) => {
+                c.offset = point(c.offset);
+                c.scale *= scale;
+            }
+            Command::Image(c) => c.rect = rect(c.rect),
+            Command::Video(c) => c.rect = rect(c.rect),
+            Command::Clip(c) => {
+                c.rect = rect(c.rect);
+                c.radii = radii(c.radii);
+
+                scaled(&mut c.children, scale, pivot);
+            }
+            // The content of scrolling is in its own coordinates: callers draw it as a layer.
+            Command::Scroll(c) => c.viewport = rect(c.viewport),
+            Command::Layer(layer) => {
+                layer.bounds = rect(layer.bounds);
+                layer.blur *= scale;
+
+                if let Some(layer_shadow) = &mut layer.shadow {
+                    shadow(layer_shadow);
+                }
+
+                if let Some(layer_shadow) = &mut layer.inner_shadow {
+                    shadow(layer_shadow);
+                }
+
+                // A uniform scale goes with the layer's own rotation and scale.
+                if let Some(transform) = &mut layer.transform {
+                    transform.pivot = point(transform.pivot);
+                }
+
+                if let Some(mask) = &mut layer.mask {
+                    scaled(mask, scale, pivot);
+                }
+
+                scaled(&mut layer.children, scale, pivot);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elg_display::{GlyphRun, InnerShadowCommand, PlacedGlyph};
+
+    #[test]
+    fn scaling_reaches_text_and_inner_shadows() {
+        let mut commands = vec![
+            Command::Glyphs(GlyphRun {
+                font: elg_text::FontId(1),
+                kind: elg_text::FieldKind::Multi,
+                size: 10.0,
+                color: Color::BLACK,
+                glyphs: vec![PlacedGlyph {
+                    glyph: 1,
+                    x: 12.0,
+                    y: 8.0,
+                }],
+                bounds: Rect::new(12.0, 0.0, 6.0, 10.0),
+            }),
+            Command::InnerShadow(InnerShadowCommand {
+                rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+                radii: CornerRadii::default(),
+                color: Color::BLACK,
+                radius: 4.0,
+                offset: Point::new(1.0, 2.0),
+                spread: 3.0,
+            }),
+        ];
+
+        scaled(&mut commands, 2.0, Point::new(10.0, 10.0));
+
+        let Command::Glyphs(run) = &commands[0] else {
+            panic!("text");
+        };
+
+        assert_eq!(run.size, 20.0);
+        assert_eq!((run.glyphs[0].x, run.glyphs[0].y), (14.0, 6.0));
+        assert_eq!(run.bounds, Rect::new(14.0, -10.0, 12.0, 20.0));
+
+        let Command::InnerShadow(shadow) = &commands[1] else {
+            panic!("a shadow");
+        };
+
+        assert_eq!(shadow.rect, Rect::new(10.0, 10.0, 40.0, 40.0));
+        assert_eq!(
+            (shadow.radius, shadow.offset, shadow.spread),
+            (8.0, Point::new(2.0, 4.0), 6.0)
+        );
+    }
 }

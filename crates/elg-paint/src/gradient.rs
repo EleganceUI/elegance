@@ -14,6 +14,13 @@ pub struct UnitPoint {
     pub y: f32,
 }
 
+impl Default for UnitPoint {
+    /// The centre.
+    fn default() -> Self {
+        Self::CENTER
+    }
+}
+
 impl UnitPoint {
     /// The centre.
     pub const CENTER: Self = Self::new(0.5, 0.5);
