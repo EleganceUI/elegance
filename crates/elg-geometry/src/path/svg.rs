@@ -1,0 +1,1 @@
+//! Parsing SVG path data.
