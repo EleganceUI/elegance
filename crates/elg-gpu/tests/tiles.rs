@@ -204,3 +204,70 @@ fn text_in_a_scroll_view_is_redrawn_when_its_glyphs_arrive_after_its_tile_was_dr
 
     assert!(largest_difference(&drawn, &expected) <= 1);
 }
+
+#[test]
+fn tiles_made_at_one_scale_are_not_reused_stale_after_the_content_changes_at_another() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+
+    let at = |scale: f32, changed: Option<usize>| {
+        let mut scene = scroll_scene(0.0, changed);
+
+        scene.scale = scale;
+        scene.size = elg_geometry::Size::new(SIDE as f32 / scale, SIDE as f32 / scale);
+
+        scene
+    };
+
+    frames.render(&context, &at(1.0, None));
+    frames.render(&context, &at(2.0, Some(3)));
+
+    // Back at the first scale, with the changed content.
+    let last = at(1.0, Some(3));
+
+    frames.render(&context, &last);
+
+    let drawn = frames.image().unwrap().read_pixels(&context);
+
+    assert!(largest_difference(&drawn, &whole(&context, &last)) <= 1);
+}
+
+#[test]
+fn a_scroll_view_inside_another_follows_its_own_offset_and_content_while_the_outer_tiles_are_kept()
+{
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+
+    let nested = |inner_offset: f32, changed: Option<usize>| {
+        let inner = scroll_scene(inner_offset, changed).commands;
+        let outer = Command::Scroll(Scroll {
+            id: 9,
+            viewport: Rect::new(0.0, 0.0, SIDE as f32, SIDE as f32),
+            offset: Point::new(0.0, 0.0),
+            children: inner,
+        });
+
+        scene(SIDE as u32, SIDE as u32, Color::WHITE, vec![outer])
+    };
+
+    frames.render(&context, &nested(0.0, None));
+
+    let before = frames.tiles_drawn();
+
+    for scene in [
+        nested(40.0, None),
+        nested(40.0, Some(5)),
+        nested(0.0, Some(5)),
+    ] {
+        frames.render(&context, &scene);
+
+        let drawn = frames.image().unwrap().read_pixels(&context);
+
+        assert!(largest_difference(&drawn, &whole(&context, &scene)) <= 1);
+    }
+
+    assert!(
+        frames.tiles_drawn() > before,
+        "the outer tile was drawn again"
+    );
+}

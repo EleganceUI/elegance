@@ -544,8 +544,8 @@ impl Renderer {
     }
 
     /// Releases the tiles whose content changed, and those of scroll views that are gone.
-    pub fn release_tiles(&mut self, changes: &ScrollChanges, scale: f32) {
-        self.tiles.release_changed(changes, scale);
+    pub fn release_tiles(&mut self, changes: &ScrollChanges) {
+        self.tiles.release_changed(changes);
     }
 
     /// Releases every tile.

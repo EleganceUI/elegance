@@ -130,7 +130,7 @@ impl FrameRenderer {
             }
         }
 
-        self.renderer.release_tiles(&changes, scene.scale);
+        self.renderer.release_tiles(&changes);
     }
 
     /// Draws `scene`: the whole window when there is no previous frame, its size, scale or

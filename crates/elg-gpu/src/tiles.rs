@@ -142,7 +142,7 @@ impl TileCache {
 
     /// Forgets the tiles whose content changed, and those of scroll views that are gone or that
     /// cannot be told apart.
-    pub fn release_changed(&mut self, changes: &ScrollChanges, scale: f32) {
+    pub fn release_changed(&mut self, changes: &ScrollChanges) {
         self.tiles.retain(|key, _| {
             if changes.duplicates.contains(&key.scroll) {
                 return false;
@@ -152,8 +152,10 @@ impl TileCache {
                 return false;
             };
 
-            // Tiles made at another scale are never asked for again; they age out.
-            key.scale != scale.to_bits() || !areas.iter().any(|area| key.touches(*area, scale))
+            // A tile made at another scale may be asked for again, so it is judged at its own.
+            let own = f32::from_bits(key.scale);
+
+            !areas.iter().any(|area| key.touches(*area, own))
         });
     }
 

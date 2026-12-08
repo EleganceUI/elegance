@@ -164,3 +164,54 @@ fn drawn_from_tiles_or_directly_the_frame_differs_by_the_rounding_of_a_tile() {
         assert!(difference <= 2, "scale {scale}: {difference}");
     }
 }
+
+#[derive(Debug)]
+struct NoFrames;
+
+impl elg_display::FrameSource for NoFrames {
+    fn version(&self) -> u64 {
+        0
+    }
+}
+
+fn video() -> Command {
+    Command::Video(elg_display::VideoCommand {
+        rect: Rect::new(0.0, 320.0, 100.0, 20.0),
+        uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+        source: std::sync::Arc::new(NoFrames),
+        frame_version: 0,
+        opacity: 1.0,
+        content_mode: None,
+    })
+}
+
+#[test]
+fn what_cannot_be_drawn_is_counted_once_however_many_tiles_draw_it() {
+    let scene = tall_scroll(vec![video()]);
+    let count = |plan: &elg_gpu::Plan| -> usize {
+        plan.passes.iter().map(|pass| pass.batch.unsupported).sum()
+    };
+
+    assert_eq!(planned(&scene, false, None).tiles.len(), 2);
+    assert_eq!(count(&planned(&scene, false, None)), 1);
+
+    // The same scroll view drawn directly.
+    let direct = build_plan_tiled(&scene, Effects::Full, &Default::default(), None, None);
+
+    assert_eq!(count(&direct), 1);
+}
+
+#[test]
+fn a_scroll_view_absurdly_far_from_the_window_is_drawn_directly_without_overflow() {
+    let mut scene = tall_scroll(vec![plain_row()]);
+
+    for offset in [1.0e12_f32, -1.0e12, f32::MAX, f32::NAN, f32::INFINITY] {
+        if let Command::Scroll(scroll) = &mut scene.commands[0] {
+            scroll.offset = Point::new(offset, offset);
+        }
+
+        let plan = planned(&scene, false, None);
+
+        assert!(plan.tiles.is_empty(), "offset {offset}");
+    }
+}

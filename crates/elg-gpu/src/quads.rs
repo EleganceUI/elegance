@@ -777,6 +777,11 @@ impl Builder<'_> {
             return None;
         }
 
+        // Past this a pixel is no longer exact in an f32, and tile numbers would grow without end.
+        if sx.abs() > MOST_SHIFT || sy.abs() > MOST_SHIFT {
+            return None;
+        }
+
         let shift = Point::new(sx.round() - inner.origin.x, sy.round() - inner.origin.y);
 
         // What shows of the viewport, in the content's pixels.
@@ -806,6 +811,9 @@ impl Builder<'_> {
     }
 
     fn tiled(&mut self, scroll: &Scroll, grid: &TileGrid, inner: &ClipState) {
+        // Every tile draws all of the content, so what it cannot draw is counted once, not per tile.
+        let mut unsupported = 0;
+
         for y in grid.first.1..=grid.last.1 {
             for x in grid.first.0..=grid.last.0 {
                 let key = TileKey::new(scroll.id, x, y, self.scale);
@@ -815,7 +823,7 @@ impl Builder<'_> {
                 self.next_layer += 1;
 
                 if !kept {
-                    self.draw_tile(scroll, layer, key);
+                    unsupported = unsupported.max(self.draw_tile(scroll, layer, key));
                 }
 
                 self.tile_uses.push(TileUse {
@@ -840,10 +848,13 @@ impl Builder<'_> {
                 self.push(quad, Some(Source::Layer(layer)));
             }
         }
+
+        self.current.unsupported += unsupported;
     }
 
-    /// Adds the pass that draws one tile of a scroll view's content, whole.
-    fn draw_tile(&mut self, scroll: &Scroll, layer: u32, key: TileKey) {
+    /// Adds the pass that draws one tile of a scroll view's content, whole, and returns how many
+    /// commands in it cannot be drawn yet.
+    fn draw_tile(&mut self, scroll: &Scroll, layer: u32, key: TileKey) -> usize {
         let side = TILE_SIDE as f32;
         let inside = Rect::new(0.0, 0.0, side, side);
 
@@ -864,7 +875,8 @@ impl Builder<'_> {
 
         let batch = std::mem::replace(&mut self.current, outer);
 
-        self.current.unsupported += batch.unsupported;
+        let unsupported = batch.unsupported;
+
         self.finished.push(Pass {
             layer: Some(layer),
             size: (TILE_SIDE, TILE_SIDE),
@@ -874,6 +886,8 @@ impl Builder<'_> {
             },
             ..Pass::default()
         });
+
+        unsupported
     }
 }
 
@@ -901,6 +915,10 @@ fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> O
 
 /// The most tiles one scroll view is drawn from.
 const MOST_TILES: i64 = 400;
+
+/// The furthest a scroll view's content may sit from the window, in pixels, and still be drawn
+/// from tiles.
+const MOST_SHIFT: f32 = 8.0e6;
 
 /// The tiles a scroll view shows.
 struct TileGrid {
