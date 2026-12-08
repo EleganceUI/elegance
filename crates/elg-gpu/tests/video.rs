@@ -106,6 +106,7 @@ fn planned(scene: &Scene) -> elg_gpu::Plan {
         None,
         None,
         Some(&videos),
+        None,
     )
 }
 
@@ -215,7 +216,15 @@ fn a_source_with_no_drawable_frame_draws_nothing_and_is_not_unsupported() {
     assert_eq!(instances(&planned(&scene)).len(), 1);
 
     // Planning without the frames cannot draw video, and says so.
-    let blind = build_plan_framed(&scene, Effects::Full, &Default::default(), None, None, None);
+    let blind = build_plan_framed(
+        &scene,
+        Effects::Full,
+        &Default::default(),
+        None,
+        None,
+        None,
+        None,
+    );
 
     assert_eq!(blind.passes.last().unwrap().batch.unsupported, 2);
 }

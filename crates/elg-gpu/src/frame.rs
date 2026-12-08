@@ -3,7 +3,7 @@
 
 use crate::{GpuContext, Renderer, Target};
 use elg_display::{
-    Command, Damage, GlyphRun, Scene, VideoFrames, damage_with, items, scroll_changes_with,
+    Command, Damage, GlyphRun, Scene, VideoFrames, damage_in, items, scroll_changes_with,
 };
 use elg_geometry::Rect;
 use elg_text::GlyphKey;
@@ -219,7 +219,24 @@ impl FrameRenderer {
     /// background changed, or full redraws are on; otherwise only what differs from the previous
     /// frame.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene) -> FrameOutcome {
-        let outcome = self.render_frame(context, scene);
+        let pixels = (
+            (scene.size.width * scene.scale).ceil().max(1.0) as u32,
+            (scene.size.height * scene.scale).ceil().max(1.0) as u32,
+        );
+
+        self.render_sized(context, scene, pixels)
+    }
+
+    /// Like [`render`](Self::render), for a window that is `pixels` wide and high. That is the
+    /// window's own size, which at a scale that is not whole can differ by a pixel from the
+    /// scene's size times the scale rounded up; the image, the damage and the drawing all use it.
+    pub fn render_sized(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        pixels: (u32, u32),
+    ) -> FrameOutcome {
+        let outcome = self.render_frame(context, scene, (pixels.0.max(1), pixels.1.max(1)));
 
         // The frames of the video sources are for this frame only.
         self.renderer.set_video_frames(None);
@@ -227,7 +244,12 @@ impl FrameRenderer {
         outcome
     }
 
-    fn render_frame(&mut self, context: &GpuContext, scene: &Scene) -> FrameOutcome {
+    fn render_frame(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        size: (u32, u32),
+    ) -> FrameOutcome {
         // Glyph fields finished since the last frame: the text that waited for them is redrawn.
         let arrived = self.renderer.poll_glyphs(context);
 
@@ -250,18 +272,16 @@ impl FrameRenderer {
 
         self.release_tiles(scene, &waiting);
 
-        let size = (
-            (scene.size.width * scene.scale).ceil().max(1.0) as u32,
-            (scene.size.height * scene.scale).ceil().max(1.0) as u32,
-        );
         let image_fits = self
             .image
             .as_ref()
             .is_some_and(|image| (image.width, image.height) == size);
         let damage = if self.full_redraw || !image_fits {
-            Damage::full(scene)
+            Damage::full_in(size)
         } else {
-            damage_with(self.previous.as_ref(), scene, &areas_with(scene, &waiting))
+            let extra = areas_with(scene, &waiting);
+
+            damage_in(self.previous.as_ref(), scene, &extra, size)
         };
         if damage.is_empty() {
             self.previous = Some(scene.clone());

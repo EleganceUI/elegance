@@ -1129,7 +1129,7 @@ pub fn build_plan_tiled<'a>(
     region: Option<Rect>,
     tiles: Option<TileOptions<'a>>,
 ) -> Plan {
-    build_plan_framed(scene, effects, glyphs, region, tiles, None)
+    build_plan_framed(scene, effects, glyphs, region, tiles, None, None)
 }
 
 /// Like [`build_plan_tiled`], drawing video commands from `videos`, the frames taken for the whole
@@ -1141,6 +1141,7 @@ pub fn build_plan_framed<'a>(
     region: Option<Rect>,
     tiles: Option<TileOptions<'a>>,
     videos: Option<&'a VideoFrames>,
+    pixels: Option<(u32, u32)>,
 ) -> Plan {
     let (lookup, direct) = match tiles {
         Some(options) => (Some(options.lookup), Some(options.direct)),
@@ -1152,12 +1153,7 @@ pub fn build_plan_framed<'a>(
     } else {
         0.0
     };
-    let window = Rect::new(
-        0.0,
-        0.0,
-        (scene.size.width * s).ceil(),
-        (scene.size.height * s).ceil(),
-    );
+    let window = window_rect(scene, s, pixels);
     let mut builder = Builder {
         glyphs,
         scale: s,
@@ -1208,18 +1204,14 @@ pub fn build_plan_ahead<'a>(
     tiles: TileOptions<'a>,
     most: usize,
     videos: Option<&'a VideoFrames>,
+    pixels: Option<(u32, u32)>,
 ) -> Plan {
     let s = if scene.scale.is_finite() && scene.scale > 0.0 {
         scene.scale
     } else {
         0.0
     };
-    let window = Rect::new(
-        0.0,
-        0.0,
-        (scene.size.width * s).ceil(),
-        (scene.size.height * s).ceil(),
-    );
+    let window = window_rect(scene, s, pixels);
     let mut builder = Builder {
         glyphs,
         scale: s,
@@ -1250,6 +1242,24 @@ pub fn build_plan_ahead<'a>(
     Plan {
         passes: builder.ahead_passes,
         tiles: builder.tile_uses,
+    }
+}
+
+/// The window's image: `pixels` when the window has told its size, else the scene's size in points
+/// scaled and rounded up. A scale that is not a positive number gives an empty window.
+fn window_rect(scene: &Scene, scale: f32, pixels: Option<(u32, u32)>) -> Rect {
+    if scale <= 0.0 {
+        return Rect::default();
+    }
+
+    match pixels {
+        Some((width, height)) => Rect::new(0.0, 0.0, width as f32, height as f32),
+        None => Rect::new(
+            0.0,
+            0.0,
+            (scene.size.width * scale).ceil(),
+            (scene.size.height * scale).ceil(),
+        ),
     }
 }
 

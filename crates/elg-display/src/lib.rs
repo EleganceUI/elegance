@@ -11,7 +11,7 @@ pub use command::{
     BoxShadowCommand, Clip, Command, ContentMode, FrameSource, GlyphRun, Image, ImageCommand,
     InnerShadowCommand, Layer, PathCommand, PlacedGlyph, RectCommand, Scene, Scroll, VideoCommand,
 };
-pub use damage::{Damage, PixelRect, damage, damage_with};
+pub use damage::{Damage, PixelRect, damage, damage_in, damage_with};
 pub use items::{Header, Item, Reader, items};
 pub use scrolls::{
     ScrollChanges, content_bounds, duplicate_scroll_ids, scroll_changes, scroll_changes_with,

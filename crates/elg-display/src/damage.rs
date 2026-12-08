@@ -66,7 +66,13 @@ impl Damage {
 
     /// The whole window.
     pub fn full(scene: &Scene) -> Self {
-        let (w, h) = window_pixels(scene);
+        Self::full_in(window_pixels(scene))
+    }
+
+    /// The whole window, which is `pixels` wide and high. A window's size in pixels is its own at a
+    /// scale that is not whole, not the scene's size times the scale rounded up.
+    pub fn full_in(pixels: (u32, u32)) -> Self {
+        let (w, h) = pixels;
         if w == 0 || h == 0 {
             Self::default()
         } else {
@@ -222,11 +228,16 @@ pub fn damage(old: Option<&Scene>, new: &Scene) -> Damage {
 /// Like [`damage`], with `extra` areas (in points) that must be redrawn although no command changed:
 /// text whose glyphs were not ready when it was last drawn, for example.
 pub fn damage_with(old: Option<&Scene>, new: &Scene, extra: &[Rect]) -> Damage {
+    damage_in(old, new, extra, window_pixels(new))
+}
+
+/// Like [`damage_with`], for a window that is `pixels` wide and high.
+pub fn damage_in(old: Option<&Scene>, new: &Scene, extra: &[Rect], pixels: (u32, u32)) -> Damage {
     let Some(old) = old else {
-        return Damage::full(new);
+        return Damage::full_in(pixels);
     };
     if old.size != new.size || old.scale != new.scale || old.background != new.background {
-        return Damage::full(new);
+        return Damage::full_in(pixels);
     }
     let (before, after) = (items(old), items(new));
     let mut changed: Vec<Rect> = changed(&before, &after)
@@ -252,7 +263,7 @@ pub fn damage_with(old: Option<&Scene>, new: &Scene, extra: &[Rect]) -> Damage {
             }
         }
     }
-    let window = window_pixels(new);
+    let window = pixels;
     let rects = changed
         .into_iter()
         .filter_map(|r| to_pixels(r, new.scale, window))

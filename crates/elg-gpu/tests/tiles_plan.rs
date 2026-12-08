@@ -239,6 +239,7 @@ fn planned_ahead(scene: &Scene, present: bool, most: usize) -> elg_gpu::Plan {
         options,
         most,
         None,
+        None,
     )
 }
 

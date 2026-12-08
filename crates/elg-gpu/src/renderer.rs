@@ -527,7 +527,14 @@ impl Renderer {
 
         let glyphs = self.prepare_glyphs(context, scene);
         let videos = self.frames_of(scene);
-        let plan = self.plan(context, scene, &glyphs, &videos, None);
+        let plan = self.plan(
+            context,
+            scene,
+            &glyphs,
+            &videos,
+            (target.width, target.height),
+            None,
+        );
         let report = self.run_plan(context, scene, &plan, target, None);
         self.end_frame(context);
         report
@@ -540,6 +547,7 @@ impl Renderer {
         scene: &Scene,
         glyphs: &GlyphPlacements,
         videos: &VideoFrames,
+        pixels: (u32, u32),
         region: Option<Rect>,
     ) -> Plan {
         let direct = duplicate_scroll_ids(scene);
@@ -555,6 +563,7 @@ impl Renderer {
             region,
             tiles,
             Some(videos),
+            Some(pixels),
         )
     }
 
@@ -611,6 +620,7 @@ impl Renderer {
             options,
             most,
             Some(&videos),
+            Some((target.width, target.height)),
         );
         let count = plan.tiles.len();
 
@@ -736,7 +746,14 @@ impl Renderer {
                 rect.width as f32,
                 rect.height as f32,
             );
-            let plan = self.plan(context, scene, &glyphs, &videos, Some(area));
+            let plan = self.plan(
+                context,
+                scene,
+                &glyphs,
+                &videos,
+                (target.width, target.height),
+                Some(area),
+            );
             let part = self.run_plan(
                 context,
                 scene,
