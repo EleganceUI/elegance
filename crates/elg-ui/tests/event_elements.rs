@@ -5,12 +5,12 @@ mod common;
 
 use common::{Window, square};
 use elg_geometry::{Point, Rect};
-use elg_platform::{GesturePhase, Key};
+use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    EffectsExt, EnvironmentExt, EventExt, EventPhase, EventResult, EventTarget, FocusRole,
-    HoverDelay, HoverDelayKey, KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle,
-    ScrollEvent, Spacer, TextInputEvent, ViewExt,
+    ClickOptions, EffectsExt, EnvironmentExt, EventExt, EventPhase, EventResult, EventTarget,
+    FocusRole, HoverDelay, HoverDelayKey, IntoView, KeyEvent, KeyKind, PointerEvent, PointerKind,
+    PointerStyle, ScrollEvent, Spacer, TextInputEvent, ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -423,4 +423,221 @@ fn a_press_event_is_consumed_by_the_handler_only_when_it_says_so() {
     take.set(true);
 
     assert_eq!(target.pointer(&event, FRAME), EventResult::consumed());
+}
+
+#[test]
+fn a_click_handler_takes_a_press_inside_and_fires_on_the_release_inside() {
+    let seen = Rc::new(RefCell::new(None));
+    let window = Window::new(square().on_click({
+        let seen = seen.clone();
+
+        move |click| *seen.borrow_mut() = Some(*click)
+    }));
+    let target = only_target(&window, 30.0, 40.0);
+    let mut down = pointer(PointerKind::Down, 30.0, 40.0);
+    let mut up = pointer(PointerKind::Up, 30.0, 40.0);
+
+    up.modifiers = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    down.modifiers = up.modifiers;
+
+    let pressed = target.pointer(&down, FRAME);
+
+    assert!(pressed.consumed && pressed.cancellable);
+
+    let released = target.pointer(&up, FRAME);
+
+    assert!(released.consumed && !released.cancellable);
+
+    let click = seen.borrow().expect("a click");
+
+    assert_eq!(click.location, Point::new(5.0, 15.0));
+    assert_eq!(click.window_location, Point::new(30.0, 40.0));
+    assert_eq!(click.button, PointerButton::Left);
+    assert!(click.modifiers.shift);
+    assert_eq!(click.click_count, 1);
+}
+
+#[test]
+fn a_click_is_not_one_when_released_outside_or_after_a_cancel_or_without_a_press() {
+    let clicks = Rc::new(Cell::new(0));
+    let window = Window::new(square().on_click({
+        let clicks = clicks.clone();
+
+        move |_| clicks.set(clicks.get() + 1)
+    }));
+    let target = only_target(&window, 50.0, 50.0);
+
+    target.pointer(&pointer(PointerKind::Down, 50.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Up, 90.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Down, 50.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Cancel, 50.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Up, 50.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Up, 50.0, 50.0), FRAME);
+
+    assert_eq!(clicks.get(), 0);
+
+    target.pointer(&pointer(PointerKind::Down, 50.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Up, 50.0, 50.0), FRAME);
+
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn a_click_handler_takes_only_its_button() {
+    let clicks = Rc::new(Cell::new(0));
+    let window = Window::new(square().on_click_with(
+        ClickOptions {
+            button: PointerButton::Right,
+            count: 1,
+        },
+        {
+            let clicks = clicks.clone();
+
+            move |_| clicks.set(clicks.get() + 1)
+        },
+    ));
+    let target = only_target(&window, 50.0, 50.0);
+    let mut left = pointer(PointerKind::Down, 50.0, 50.0);
+
+    assert!(!target.pointer(&left, FRAME).consumed);
+
+    left.kind = PointerKind::Up;
+    target.pointer(&left, FRAME);
+
+    assert_eq!(clicks.get(), 0);
+
+    let mut right = pointer(PointerKind::Down, 50.0, 50.0);
+
+    right.button = PointerButton::Right;
+
+    assert!(target.pointer(&right, FRAME).consumed);
+
+    right.kind = PointerKind::Up;
+    target.pointer(&right, FRAME);
+
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn a_double_click_handler_leaves_the_first_click_to_others_and_takes_every_second() {
+    let doubles = Rc::new(Cell::new(0));
+    let window = Window::new(square().on_double_click({
+        let doubles = doubles.clone();
+
+        move |_| doubles.set(doubles.get() + 1)
+    }));
+    let target = only_target(&window, 50.0, 50.0);
+    let click = |count: u32| {
+        let mut down = pointer(PointerKind::Down, 50.0, 50.0);
+
+        down.click_count = count;
+
+        let consumed = target.pointer(&down, FRAME).consumed;
+
+        down.kind = PointerKind::Up;
+        target.pointer(&down, FRAME);
+
+        consumed
+    };
+
+    assert!(!click(1));
+    assert_eq!(doubles.get(), 0);
+
+    assert!(click(2));
+    assert_eq!(doubles.get(), 1);
+
+    assert!(click(3) && doubles.get() == 1);
+    assert!(click(4) && doubles.get() == 2);
+}
+
+#[test]
+fn activating_takes_a_click_or_space_or_enter_but_not_repeats_or_modifiers() {
+    let activated = Rc::new(Cell::new(0));
+    let window = Window::new(square().on_activate({
+        let activated = activated.clone();
+
+        move || activated.set(activated.get() + 1)
+    }));
+    let target = only_target(&window, 50.0, 50.0);
+
+    assert!(target.focusable());
+
+    target.pointer(&pointer(PointerKind::Down, 50.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Up, 50.0, 50.0), FRAME);
+
+    assert_eq!(activated.get(), 1);
+
+    for key in [Key::Space, Key::Enter] {
+        assert!(target.key(&KeyEvent::new(KeyKind::Down, key)).consumed);
+    }
+
+    assert_eq!(activated.get(), 3);
+
+    let mut repeat = KeyEvent::new(KeyKind::Down, Key::Space);
+
+    repeat.repeat = true;
+
+    assert!(target.key(&repeat).consumed);
+    assert_eq!(activated.get(), 3);
+
+    let mut shifted = KeyEvent::new(KeyKind::Down, Key::Space);
+
+    shifted.modifiers.shift = true;
+
+    assert!(!target.key(&shifted).consumed);
+    assert!(!target.key(&KeyEvent::new(KeyKind::Up, Key::Space)).consumed);
+    assert!(!target.key(&KeyEvent::new(KeyKind::Down, Key::Tab)).consumed);
+    assert_eq!(activated.get(), 3);
+}
+
+#[test]
+fn a_disabled_view_does_not_activate_and_is_not_a_stop() {
+    let activated = Rc::new(Cell::new(0));
+    let window = Window::new(
+        square()
+            .on_activate({
+                let activated = activated.clone();
+
+                move || activated.set(activated.get() + 1)
+            })
+            .disabled(true),
+    );
+    let target = only_target(&window, 50.0, 50.0);
+
+    target.pointer(&pointer(PointerKind::Down, 50.0, 50.0), FRAME);
+    target.pointer(&pointer(PointerKind::Up, 50.0, 50.0), FRAME);
+    target.key(&KeyEvent::new(KeyKind::Down, Key::Space));
+
+    assert_eq!(activated.get(), 0);
+    assert!(!target.focusable());
+}
+
+#[test]
+fn a_handler_made_for_each_mount_keeps_its_own_press() {
+    let clicks = Rc::new(Cell::new(0));
+    let view = square()
+        .on_click({
+            let clicks = clicks.clone();
+
+            move |_| clicks.set(clicks.get() + 1)
+        })
+        .into_view();
+    let one = Window::new(view.clone());
+    let two = Window::new(view);
+    let down = pointer(PointerKind::Down, 50.0, 50.0);
+    let mut up = down;
+
+    up.kind = PointerKind::Up;
+
+    only_target(&one, 50.0, 50.0).pointer(&down, FRAME);
+    only_target(&two, 50.0, 50.0).pointer(&up, FRAME);
+
+    assert_eq!(
+        clicks.get(),
+        0,
+        "a press in one window is not a click in another"
+    );
 }

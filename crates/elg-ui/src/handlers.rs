@@ -3,19 +3,79 @@
 use crate::environment_ext::EnvironmentExt;
 use crate::event_element::{DisabledKey, HoverDelayKey, handled, handler_ref};
 use crate::events::{
-    EventHandler, EventPhase, EventResult, FocusRole, HoverDelay, KeyEvent, KeyKind, PointerEvent,
-    PointerStyle, ScrollEvent, TextInputEvent,
+    ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, HoverDelay,
+    KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, ScrollEvent, TextInputEvent,
+    contains,
 };
 use crate::prop::{IntoProp, Prop};
 use crate::view::{IntoView, LowerContext, View};
 use elg_geometry::{Point, Rect};
-use elg_platform::Key;
+use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::untrack;
 use std::rc::Rc;
 
 /// Where `location` is from the top left corner of `frame`.
 fn relative(location: Point, frame: Rect) -> Point {
     Point::new(location.x - frame.x, location.y - frame.y)
+}
+
+struct ClickHandler {
+    action: Rc<dyn Fn(&ClickEvent)>,
+    options: ClickOptions,
+    pressed: bool,
+}
+
+impl EventHandler for ClickHandler {
+    fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        if event.kind == PointerKind::Cancel {
+            self.pressed = false;
+
+            return EventResult::NONE;
+        }
+
+        if event.button != self.options.button {
+            return EventResult::NONE;
+        }
+
+        let count = self.options.count.max(1);
+
+        match event.kind {
+            PointerKind::Down => {
+                // A handler for more clicks leaves the first ones to the handlers outside it.
+                if event.click_count < count {
+                    return EventResult::NONE;
+                }
+
+                self.pressed = true;
+
+                EventResult {
+                    consumed: true,
+                    cancellable: true,
+                    ..EventResult::NONE
+                }
+            }
+            PointerKind::Up => {
+                let counts =
+                    event.click_count >= count && (event.click_count - count).is_multiple_of(count);
+                let fire = self.pressed && contains(frame, event.location) && counts;
+
+                self.pressed = false;
+
+                if fire {
+                    (self.action)(&ClickEvent {
+                        location: relative(event.location, frame),
+                        window_location: event.location,
+                        button: event.button,
+                        modifiers: event.modifiers,
+                        click_count: event.click_count,
+                    });
+                }
+
+                EventResult::consumed()
+            }
+            _ => EventResult::NONE,
+        }
+    }
 }
 
 struct HoverHandler {
@@ -159,6 +219,77 @@ impl EventHandler for WindowDragHandler {
     }
 }
 
+/// A left click inside, or Space or Enter while it has focus, while enabled.
+struct ActivateHandler {
+    action: Rc<dyn Fn()>,
+    environment: crate::environment::EnvironmentValues,
+    pressed: bool,
+}
+
+impl ActivateHandler {
+    fn enabled(&self) -> bool {
+        untrack(|| !self.environment.get::<DisabledKey>())
+    }
+}
+
+impl EventHandler for ActivateHandler {
+    fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        if event.kind == PointerKind::Cancel {
+            self.pressed = false;
+
+            return EventResult::NONE;
+        }
+
+        if event.button != PointerButton::Left {
+            return EventResult::NONE;
+        }
+
+        match event.kind {
+            PointerKind::Down if self.enabled() => {
+                self.pressed = true;
+
+                EventResult {
+                    consumed: true,
+                    cancellable: true,
+                    ..EventResult::NONE
+                }
+            }
+            PointerKind::Up => {
+                let pressed = std::mem::take(&mut self.pressed);
+
+                if pressed && contains(frame, event.location) && self.enabled() {
+                    (self.action)();
+                }
+
+                EventResult::consumed()
+            }
+            _ => EventResult::NONE,
+        }
+    }
+
+    fn key(&mut self, event: &KeyEvent) -> EventResult {
+        let activates = matches!(event.key, Key::Space | Key::Enter);
+
+        if event.kind != KeyKind::Down
+            || !activates
+            || event.modifiers != Modifiers::default()
+            || !self.enabled()
+        {
+            return EventResult::NONE;
+        }
+
+        if !event.repeat {
+            (self.action)();
+        }
+
+        EventResult::consumed()
+    }
+
+    fn focusable(&self) -> bool {
+        self.enabled()
+    }
+}
+
 /// The modifiers that give a view handlers of events. Each puts one handler around the view, so
 /// the one that is added later is outside the one added earlier, and hears an event only when the
 /// earlier one did not consume it.
@@ -210,6 +341,48 @@ pub trait EventExt: IntoView + Sized {
     /// The same, heard before the views inside this one, which this one does not make focusable.
     fn on_text_input_capture(self, action: impl Fn(&TextInputEvent) -> bool + 'static) -> View {
         text_input_in(self, EventPhase::Capture, action)
+    }
+
+    /// Runs `action` when the left button is pressed and released inside the view.
+    fn on_click(self, action: impl Fn(&ClickEvent) + 'static) -> View {
+        self.on_click_with(ClickOptions::default(), action)
+    }
+
+    /// Runs `action` for the clicks that `options` say.
+    fn on_click_with(self, options: ClickOptions, action: impl Fn(&ClickEvent) + 'static) -> View {
+        let action: Rc<dyn Fn(&ClickEvent)> = Rc::new(action);
+
+        handled(self, move |_| {
+            handler_ref(ClickHandler {
+                action: action.clone(),
+                options,
+                pressed: false,
+            })
+        })
+    }
+
+    /// Runs `action` on the second click, and lets the first one go on to the views outside.
+    fn on_double_click(self, action: impl Fn(&ClickEvent) + 'static) -> View {
+        self.on_click_with(
+            ClickOptions {
+                count: 2,
+                ..ClickOptions::default()
+            },
+            action,
+        )
+    }
+
+    /// Runs `action` on a click, or on Space or Enter with focus, while the view is enabled.
+    fn on_activate(self, action: impl Fn() + 'static) -> View {
+        let action: Rc<dyn Fn()> = Rc::new(action);
+
+        handled(self, move |context: &LowerContext| {
+            handler_ref(ActivateHandler {
+                action: action.clone(),
+                environment: context.environment().clone(),
+                pressed: false,
+            })
+        })
     }
 
     /// Tells `action` whether the pointer is over the view, after the hover delay.
