@@ -109,3 +109,127 @@ fn bad_sizes_and_unknown_fonts_do_not_panic() {
     assert!(library.shape(FontId(99), "ab", 12.0).is_none());
     assert_eq!(library.shape(regular, "", 12.0).unwrap().glyphs.len(), 0);
 }
+
+fn median(p: &[u8]) -> f32 {
+    let (a, b, c) = (f32::from(p[0]), f32::from(p[1]), f32::from(p[2]));
+    a.min(b).max(a.max(b).min(c))
+}
+
+fn pixel(field: &GlyphField, x: u32, y: u32) -> [u8; 4] {
+    let i = ((y * field.width + x) * 4) as usize;
+    [
+        field.rgba[i],
+        field.rgba[i + 1],
+        field.rgba[i + 2],
+        field.rgba[i + 3],
+    ]
+}
+
+/// What a field holds at `distance` field pixels from the outline: 128 on it, more inside.
+fn expected(distance_inside: f32) -> f32 {
+    ((0.5 + distance_inside / FIELD_RANGE).clamp(0.0, 1.0)) * 255.0
+}
+
+#[test]
+fn the_ends_of_a_bar_have_the_distances_the_range_promises() {
+    let (library, regular, _) = library();
+    // A hyphen is a plain rectangle: its left end is FIELD_PADDING pixels in from the image's edge
+    // and its right end is as far from the left as the outline is wide.
+    let glyph = library.shape(regular, "-", 48.0).unwrap().glyphs[0].glyph;
+    let field = library
+        .glyph_field(regular, glyph)
+        .expect("a hyphen has an outline");
+    let face = ttf_parser::Face::parse(REGULAR, 0).unwrap();
+    let bbox = face
+        .glyph_bounding_box(ttf_parser::GlyphId(glyph as u16))
+        .unwrap();
+    let left = FIELD_PADDING;
+    let right = left
+        + f32::from(bbox.x_max - bbox.x_min) * FIELD_EM_PIXELS / f32::from(face.units_per_em());
+    let middle_row = field.height / 2;
+    let mut checked = 0;
+    for x in 0..field.width {
+        let centre = x as f32 + 0.5;
+        // Distance inside the outline of this pixel's centre, to the nearer end. Only pixels close to
+        // an end are checked: elsewhere the top and bottom edges may be nearer.
+        let distance = (centre - left).min(right - centre);
+        let p = pixel(&field, x, middle_row);
+        if distance.abs() <= 1.2 {
+            checked += 1;
+            assert!(
+                (median(&p) - expected(distance)).abs() <= 8.0,
+                "x {x}: median {} against {} at {distance}",
+                median(&p),
+                expected(distance)
+            );
+            assert!(
+                (f32::from(p[3]) - expected(distance)).abs() <= 8.0,
+                "x {x}: true distance {} against {}",
+                p[3],
+                expected(distance)
+            );
+        }
+    }
+    assert!(checked >= 4, "{checked} pixels checked");
+    assert_eq!(pixel(&field, 0, 0)[3], 0);
+    assert_eq!(pixel(&field, field.width - 1, field.height - 1)[3], 0);
+}
+
+#[test]
+fn the_field_is_upright_and_its_geometry_places_it_on_the_baseline() {
+    let (library, regular, _) = library();
+    let glyph = library.shape(regular, "I", 48.0).unwrap().glyphs[0].glyph;
+    let field = library.glyph_field(regular, glyph).unwrap();
+    // The top of a capital I is its tallest part: the first rows hold no outline beyond padding,
+    // then the stem begins. Rows below the baseline are padding only.
+    let row_has_ink = |y: u32| (0..field.width).any(|x| pixel(&field, x, y)[3] > 128);
+    let first_ink = (0..field.height).find(|&y| row_has_ink(y)).unwrap();
+    let last_ink = (0..field.height).rev().find(|&y| row_has_ink(y)).unwrap();
+    assert!(
+        (first_ink as f32 - FIELD_PADDING).abs() <= 2.0,
+        "ink starts {first_ink} rows down"
+    );
+    assert!(last_ink as f32 >= field.height as f32 - FIELD_PADDING - 2.0);
+    // Placed on the baseline at 48 points, the image's top is `top` ems above it and its bottom is
+    // on or just below the baseline (an I has no descender).
+    let (x, y, w, h) = field.quad(48.0);
+    assert!(y < -20.0, "the image reaches well above the baseline: {y}");
+    assert!(
+        y + h >= -1.0 && y + h <= FIELD_PADDING + 1.0,
+        "its bottom is at the baseline plus padding: {}",
+        y + h
+    );
+    assert!(x <= 0.0 + 6.0 && w > 4.0);
+    let (_, _, w2, h2) = field.quad(24.0);
+    assert!(
+        (w2 - w / 2.0).abs() < 1e-3 && (h2 - h / 2.0).abs() < 1e-3,
+        "half the size is half the image"
+    );
+}
+
+#[test]
+fn a_letter_with_a_hole_has_it_outside() {
+    let (library, regular, _) = library();
+    let glyph = library.shape(regular, "O", 48.0).unwrap().glyphs[0].glyph;
+    let field = library.glyph_field(regular, glyph).unwrap();
+    let centre = pixel(&field, field.width / 2, field.height / 2);
+    assert!(
+        median(&centre) < 100.0,
+        "the counter of an O is outside the outline: {centre:?}"
+    );
+    let ring_row = field.height / 2;
+    let left_stroke = pixel(&field, (FIELD_PADDING as u32) + 3, ring_row);
+    assert!(
+        median(&left_stroke) > 150.0,
+        "the stroke itself is inside: {left_stroke:?}"
+    );
+}
+
+#[test]
+fn glyphs_without_an_outline_have_no_field() {
+    let (library, regular, _) = library();
+    let space = library.shape(regular, " ", 16.0).unwrap().glyphs[0].glyph;
+    assert!(library.glyph_field(regular, space).is_none());
+    assert!(library.glyph_field(FontId(9), 1).is_none());
+    assert!(library.glyph_field(regular, u32::MAX).is_none());
+}
