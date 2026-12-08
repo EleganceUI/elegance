@@ -1,9 +1,11 @@
 //! Vector paths: building, SVG parsing, flattening, hit testing and stroking.
 
 mod query;
+mod stroke;
 mod svg;
 
 pub use query::{FillRule, Polyline};
+pub use stroke::{LineCap, LineJoin, StrokeStyle};
 
 use crate::Point;
 use elg_core::clamped_cast;
