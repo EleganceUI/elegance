@@ -74,6 +74,44 @@ impl<'a> Layout<'a> {
             .unwrap_or_default()
     }
 
+    /// The children of an element as a layout around them sees them: those it shows now, with
+    /// what is flattened (an empty view, which takes no place) replaced by what is inside it.
+    pub fn layout_children(&self, id: ElementId) -> Vec<ElementId> {
+        let mut found = Vec::new();
+
+        for child in self.children(id) {
+            let flattened = self
+                .tree
+                .get(child)
+                .and_then(|content| content.kind.as_ref())
+                .is_some_and(|kind| kind.flattened_by_layouts());
+
+            if flattened {
+                found.extend(self.layout_children(child));
+            } else {
+                found.push(child);
+            }
+        }
+
+        found
+    }
+
+    /// How much room a stack gives the element before others: higher first.
+    pub fn layout_priority(&mut self, id: ElementId) -> f32 {
+        self.tree
+            .with_taken(id, |tree, kind| {
+                kind.layout_priority(&mut Layout::new(tree), id)
+            })
+            .unwrap_or(0.0)
+    }
+
+    /// Whether the element is flexible space.
+    pub fn is_spacer(&mut self, id: ElementId) -> bool {
+        self.tree
+            .with_taken(id, |tree, kind| kind.is_spacer(&mut Layout::new(tree), id))
+            .unwrap_or(false)
+    }
+
     /// The size the element takes for `proposal`: what it said before for the same proposal, or
     /// else what it measures now. An element that is gone takes none.
     pub fn size_that_fits(&mut self, id: ElementId, proposal: ProposedSize) -> Size {

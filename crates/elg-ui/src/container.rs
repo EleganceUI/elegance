@@ -1,0 +1,128 @@
+//! Layouts that arrange any number of children.
+
+use crate::layout::Layout;
+use crate::modifiers::LayoutChild;
+use crate::tree::{ElementId, ElementKind};
+use crate::view::{LowerContext, View, ViewNode};
+use elg_core::{AppCode, run_app_code};
+use elg_geometry::{Axis, ProposedSize, Rect, Size};
+use std::rc::Rc;
+
+/// Arranges the children of a view: what size they take together, and where each goes.
+pub trait ContainerLayout: 'static {
+    /// The size the layout takes for `proposal`. Called with different proposals, and may ask the
+    /// children as often as it needs: what they answer is kept.
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size;
+
+    /// Places every child with [`LayoutChild::place`]. `bounds` has the size reported for
+    /// `proposal`.
+    fn place_children(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    );
+
+    /// The axis along which spacers among the children expand. Stacks have one.
+    fn spacer_axis(&self) -> Option<Axis> {
+        None
+    }
+}
+
+/// Hosts a layout. A layout that panics is reported once, and the view then has no size and its
+/// children are not placed, until the layout of it or of something inside it is invalidated.
+struct ContainerElement {
+    layout: Rc<dyn ContainerLayout>,
+    failed: bool,
+}
+
+fn children_of(layout: &Layout<'_>, element: ElementId) -> Vec<LayoutChild> {
+    layout
+        .layout_children(element)
+        .into_iter()
+        .map(LayoutChild::new)
+        .collect()
+}
+
+impl ElementKind for ContainerElement {
+    fn name(&self) -> &'static str {
+        "Container"
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        if self.failed {
+            return Size::default();
+        }
+
+        let children = children_of(layout, id);
+        let mut size = Size::default();
+
+        self.failed = !run_app_code(AppCode::Layout, || {
+            size = self.layout.size_that_fits(layout, proposal, &children);
+        });
+
+        if self.failed { Size::default() } else { size }
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        if self.failed {
+            return;
+        }
+
+        let children = children_of(layout, id);
+
+        self.failed = !run_app_code(AppCode::Layout, || {
+            self.layout
+                .place_children(layout, bounds, proposal, &children);
+        });
+    }
+
+    fn layout_invalidated(&mut self) {
+        self.failed = false;
+    }
+}
+
+struct Container {
+    layout: Rc<dyn ContainerLayout>,
+    children: Vec<View>,
+}
+
+impl ViewNode for Container {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(ContainerElement {
+            layout: self.layout.clone(),
+            failed: false,
+        });
+
+        // Spacers directly among the children grow along the layout's axis.
+        let inner = context.with_spacer_axis(self.layout.spacer_axis());
+
+        for child in &self.children {
+            let child = child.lower(&inner);
+
+            context.tree().attach(id, child);
+        }
+
+        id
+    }
+}
+
+/// A view that arranges `children` with `layout`.
+pub fn container(layout: impl ContainerLayout, children: Vec<View>) -> View {
+    View::new(Container {
+        layout: Rc::new(layout),
+        children,
+    })
+}

@@ -4,6 +4,7 @@ use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::prop::Prop;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef};
 use elg_core::{AppCode, run_app_code, throw_usage};
+use elg_geometry::Axis;
 use elg_reactive::{Scope, effect, has_scope, on_scope_end, untrack};
 use std::rc::Rc;
 
@@ -12,11 +13,29 @@ use std::rc::Rc;
 pub struct LowerContext {
     tree: TreeRef,
     environment: EnvironmentValues,
+    spacer_axis: Option<Axis>,
 }
 
 impl LowerContext {
     pub fn new(tree: TreeRef, environment: EnvironmentValues) -> Self {
-        Self { tree, environment }
+        Self {
+            tree,
+            environment,
+            spacer_axis: None,
+        }
+    }
+
+    /// The axis a spacer made here grows along: that of the stack it is directly inside.
+    pub fn spacer_axis(&self) -> Option<Axis> {
+        self.spacer_axis
+    }
+
+    /// The same context for the children of a stack that lays out along `axis`.
+    pub fn with_spacer_axis(&self, axis: Option<Axis>) -> Self {
+        Self {
+            spacer_axis: axis,
+            ..self.clone()
+        }
     }
 
     pub fn tree(&self) -> &TreeRef {
@@ -30,8 +49,8 @@ impl LowerContext {
     /// The same context for content placed in `environment`.
     pub fn with_environment(&self, environment: EnvironmentValues) -> Self {
         Self {
-            tree: self.tree.clone(),
             environment,
+            ..self.clone()
         }
     }
 
@@ -154,6 +173,11 @@ struct Empty;
 impl ElementKind for Empty {
     fn name(&self) -> &'static str {
         "Empty"
+    }
+
+    /// An empty view takes no place, and no space between what is around it.
+    fn flattened_by_layouts(&self) -> bool {
+        true
     }
 }
 

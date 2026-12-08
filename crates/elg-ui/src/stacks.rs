@@ -1,0 +1,640 @@
+//! Stacks, which line children up along an axis or on top of each other, and spacers.
+
+use crate::container::{ContainerLayout, container};
+use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
+use crate::modifiers::LayoutChild;
+use crate::tree::{ElementId, ElementKind};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_geometry::{
+    Alignment, Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
+};
+
+fn main_of(size: Size, axis: Axis) -> f32 {
+    match axis {
+        Axis::Horizontal => size.width,
+        Axis::Vertical => size.height,
+    }
+}
+
+fn cross_of(size: Size, axis: Axis) -> f32 {
+    match axis {
+        Axis::Horizontal => size.height,
+        Axis::Vertical => size.width,
+    }
+}
+
+fn main_proposed(proposal: ProposedSize, axis: Axis) -> Option<f32> {
+    match axis {
+        Axis::Horizontal => proposal.width,
+        Axis::Vertical => proposal.height,
+    }
+}
+
+fn cross_proposed(proposal: ProposedSize, axis: Axis) -> Option<f32> {
+    match axis {
+        Axis::Horizontal => proposal.height,
+        Axis::Vertical => proposal.width,
+    }
+}
+
+fn make_proposal(axis: Axis, main: Option<f32>, cross: Option<f32>) -> ProposedSize {
+    match axis {
+        Axis::Horizontal => ProposedSize {
+            width: main,
+            height: cross,
+        },
+        Axis::Vertical => ProposedSize {
+            width: cross,
+            height: main,
+        },
+    }
+}
+
+/// The gaps between consecutive children. The default spacing is left out next to a spacer.
+fn gaps(layout: &mut Layout<'_>, children: &[LayoutChild], spacing: Option<f32>) -> Vec<f32> {
+    let mut result = Vec::new();
+
+    for pair in children.windows(2) {
+        let next_to_spacer = pair[0].is_spacer(layout) || pair[1].is_spacer(layout);
+        let default = if next_to_spacer {
+            0.0
+        } else {
+            DEFAULT_STACK_SPACING
+        };
+
+        result.push(spacing.unwrap_or(default));
+    }
+
+    result
+}
+
+/// What a child is when the main axis is shared out.
+struct Candidate {
+    index: usize,
+    priority: f32,
+    spacer: bool,
+    min: f32,
+    flexibility: f32,
+}
+
+/// Splits the main axis among the children: higher priorities first; within a priority, other
+/// children before spacers, then the least flexible first (the smallest range between the least
+/// and the most they take), each offered an equal share of what is left. What the lower priorities
+/// need at least is kept for them.
+fn distribute(
+    layout: &mut Layout<'_>,
+    axis: Axis,
+    proposal: ProposedSize,
+    children: &[LayoutChild],
+    total_gap: f32,
+) -> Vec<f32> {
+    let cross = cross_proposed(proposal, axis);
+    let mut sizes = vec![0.0_f32; children.len()];
+
+    let Some(main) = main_proposed(proposal, axis) else {
+        for (size, child) in sizes.iter_mut().zip(children) {
+            let ideal = child.size_that_fits(layout, make_proposal(axis, None, cross));
+
+            *size = main_of(ideal, axis);
+        }
+
+        return sizes;
+    };
+
+    let mut candidates = Vec::with_capacity(children.len());
+    let mut reserved = 0.0;
+
+    for (index, child) in children.iter().enumerate() {
+        let min = main_of(
+            child.size_that_fits(layout, make_proposal(axis, Some(0.0), cross)),
+            axis,
+        );
+        let max = main_of(
+            child.size_that_fits(layout, make_proposal(axis, Some(f32::INFINITY), cross)),
+            axis,
+        );
+        let flexibility = max - min;
+
+        candidates.push(Candidate {
+            index,
+            priority: child.layout_priority(layout),
+            spacer: child.is_spacer(layout),
+            min,
+            // A child that takes an unlimited amount at both ends has no range to speak of.
+            flexibility: if flexibility.is_nan() {
+                f32::INFINITY
+            } else {
+                flexibility
+            },
+        });
+        reserved += min;
+    }
+
+    // Within a priority spacers go last: they only take what the content leaves, so a row of text
+    // and a spacer shows the text in full when it fits.
+    candidates.sort_by(|a, b| {
+        b.priority
+            .total_cmp(&a.priority)
+            .then(a.spacer.cmp(&b.spacer))
+            .then(a.flexibility.total_cmp(&b.flexibility))
+    });
+
+    let mut remaining = main - total_gap - reserved;
+    let mut group = 0;
+
+    while group < candidates.len() {
+        let mut end = group;
+        let mut content_left = 0_usize;
+        let mut spacers_left = 0_usize;
+        // The spacers' own minimums are kept out of the content's shares.
+        let mut spacer_reserve = 0.0;
+
+        while end < candidates.len() && candidates[end].priority == candidates[group].priority {
+            // What this group reserved is now up for grabs.
+            remaining += candidates[end].min;
+
+            if candidates[end].spacer {
+                spacers_left += 1;
+                spacer_reserve += candidates[end].min;
+            } else {
+                content_left += 1;
+            }
+
+            end += 1;
+        }
+
+        for candidate in &candidates[group..end] {
+            let share = if candidate.spacer {
+                let share = remaining / spacers_left as f32;
+
+                spacers_left -= 1;
+                spacer_reserve -= candidate.min;
+
+                share
+            } else {
+                let share = (remaining - spacer_reserve) / content_left as f32;
+
+                content_left -= 1;
+
+                share
+            };
+
+            let offer = make_proposal(axis, Some(share.max(0.0)), cross);
+            let size = main_of(
+                children[candidate.index].size_that_fits(layout, offer),
+                axis,
+            );
+
+            sizes[candidate.index] = size;
+            remaining -= size;
+        }
+
+        group = end;
+    }
+
+    sizes
+}
+
+fn stack_size(
+    layout: &mut Layout<'_>,
+    axis: Axis,
+    spacing: Option<f32>,
+    proposal: ProposedSize,
+    children: &[LayoutChild],
+) -> Size {
+    if children.is_empty() {
+        return Size::default();
+    }
+
+    let gap = gaps(layout, children, spacing);
+    let total_gap: f32 = gap.iter().sum();
+    let sizes = distribute(layout, axis, proposal, children, total_gap);
+
+    let mut main = total_gap;
+    let mut cross = 0.0_f32;
+
+    for (child, size) in children.iter().zip(&sizes) {
+        let offer = make_proposal(axis, Some(*size), cross_proposed(proposal, axis));
+        let size = child.size_that_fits(layout, offer);
+
+        main += main_of(size, axis);
+        cross = cross.max(cross_of(size, axis));
+    }
+
+    match axis {
+        Axis::Horizontal => Size::new(main, cross),
+        Axis::Vertical => Size::new(cross, main),
+    }
+}
+
+fn stack_place(
+    layout: &mut Layout<'_>,
+    axis: Axis,
+    spacing: Option<f32>,
+    cross_fraction: f32,
+    bounds: Rect,
+    proposal: ProposedSize,
+    children: &[LayoutChild],
+) {
+    if children.is_empty() {
+        return;
+    }
+
+    let gap = gaps(layout, children, spacing);
+    let total_gap: f32 = gap.iter().sum();
+    let sizes = distribute(layout, axis, proposal, children, total_gap);
+
+    let horizontal = axis == Axis::Horizontal;
+    let cross_origin = if horizontal { bounds.y } else { bounds.x };
+    let cross_extent = if horizontal {
+        bounds.height
+    } else {
+        bounds.width
+    };
+    let mut cursor = if horizontal { bounds.x } else { bounds.y };
+
+    for (i, child) in children.iter().enumerate() {
+        let offer = make_proposal(axis, Some(sizes[i]), cross_proposed(proposal, axis));
+        let size = child.size_that_fits(layout, offer);
+        let cross = cross_origin + (cross_extent - cross_of(size, axis)) * cross_fraction;
+        let position = if horizontal {
+            Point::new(cursor, cross)
+        } else {
+            Point::new(cross, cursor)
+        };
+
+        child.place(layout, position, offer);
+
+        cursor += main_of(size, axis) + gap.get(i).copied().unwrap_or(0.0);
+    }
+}
+
+fn horizontal_fraction(alignment: HorizontalAlignment) -> f32 {
+    match alignment {
+        HorizontalAlignment::Leading => 0.0,
+        HorizontalAlignment::Center => 0.5,
+        HorizontalAlignment::Trailing => 1.0,
+    }
+}
+
+fn vertical_fraction(alignment: VerticalAlignment) -> f32 {
+    match alignment {
+        VerticalAlignment::Top => 0.0,
+        VerticalAlignment::Center => 0.5,
+        VerticalAlignment::Bottom => 1.0,
+    }
+}
+
+/// The layout of a vertical stack: children top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct VStackLayout {
+    /// Where narrower children go across the stack.
+    pub alignment: HorizontalAlignment,
+    /// The gap between children; unset: the default, and none next to a spacer.
+    pub spacing: Option<f32>,
+}
+
+impl ContainerLayout for VStackLayout {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        stack_size(layout, Axis::Vertical, self.spacing, proposal, children)
+    }
+
+    fn place_children(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) {
+        stack_place(
+            layout,
+            Axis::Vertical,
+            self.spacing,
+            horizontal_fraction(self.alignment),
+            bounds,
+            proposal,
+            children,
+        );
+    }
+
+    fn spacer_axis(&self) -> Option<Axis> {
+        Some(Axis::Vertical)
+    }
+}
+
+/// The layout of a horizontal stack: children left to right.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct HStackLayout {
+    /// Where shorter children go across the stack.
+    pub alignment: VerticalAlignment,
+    /// The gap between children; unset: the default, and none next to a spacer.
+    pub spacing: Option<f32>,
+}
+
+impl ContainerLayout for HStackLayout {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        stack_size(layout, Axis::Horizontal, self.spacing, proposal, children)
+    }
+
+    fn place_children(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) {
+        stack_place(
+            layout,
+            Axis::Horizontal,
+            self.spacing,
+            vertical_fraction(self.alignment),
+            bounds,
+            proposal,
+            children,
+        );
+    }
+
+    fn spacer_axis(&self) -> Option<Axis> {
+        Some(Axis::Horizontal)
+    }
+}
+
+/// The layout of children on top of each other, later ones in front. The children of the highest
+/// priority size the stack from the proposal, and the rest are offered that size.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ZStackLayout {
+    /// Where each child goes in the stack.
+    pub alignment: Alignment,
+}
+
+struct ZStackSizing {
+    top_priority: f32,
+    mixed: bool,
+    size: Size,
+}
+
+fn z_stack_sizing(
+    layout: &mut Layout<'_>,
+    proposal: ProposedSize,
+    children: &[LayoutChild],
+) -> ZStackSizing {
+    let priorities: Vec<f32> = children
+        .iter()
+        .map(|child| child.layout_priority(layout))
+        .collect();
+    let top_priority = priorities.iter().copied().reduce(f32::max).unwrap_or(0.0);
+    let mixed = priorities.iter().any(|priority| *priority != top_priority);
+    let mut size = Size::default();
+
+    for (child, priority) in children.iter().zip(&priorities) {
+        if *priority == top_priority {
+            let fits = child.size_that_fits(layout, proposal);
+
+            size.width = size.width.max(fits.width);
+            size.height = size.height.max(fits.height);
+        }
+    }
+
+    ZStackSizing {
+        top_priority,
+        mixed,
+        size,
+    }
+}
+
+impl ContainerLayout for ZStackLayout {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        let sizing = z_stack_sizing(layout, proposal, children);
+
+        if !sizing.mixed {
+            return sizing.size;
+        }
+
+        // The lower priorities may still overflow what they are offered; the stack is the union.
+        let mut result = sizing.size;
+        let offered = ProposedSize {
+            width: Some(sizing.size.width),
+            height: Some(sizing.size.height),
+        };
+
+        for child in children {
+            if child.layout_priority(layout) != sizing.top_priority {
+                let size = child.size_that_fits(layout, offered);
+
+                result.width = result.width.max(size.width);
+                result.height = result.height.max(size.height);
+            }
+        }
+
+        result
+    }
+
+    fn place_children(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) {
+        let sizing = z_stack_sizing(layout, proposal, children);
+        let offered = ProposedSize {
+            width: Some(sizing.size.width),
+            height: Some(sizing.size.height),
+        };
+
+        for child in children {
+            let lower = sizing.mixed && child.layout_priority(layout) != sizing.top_priority;
+            let child_proposal = if lower { offered } else { proposal };
+            let size = child.size_that_fits(layout, child_proposal);
+
+            child.place(
+                layout,
+                aligned_position(bounds, size, self.alignment),
+                child_proposal,
+            );
+        }
+    }
+}
+
+macro_rules! stack_view {
+    ($name:ident, $layout:ident, $alignment:ty, $doc:literal) => {
+        #[doc = $doc]
+        #[derive(Default)]
+        pub struct $name {
+            layout: $layout,
+            children: Vec<View>,
+        }
+
+        impl $name {
+            pub fn new() -> Self {
+                Self::default()
+            }
+
+            /// Adds a child, after those already added.
+            pub fn child(mut self, child: impl IntoView) -> Self {
+                self.children.push(child.into_view());
+
+                self
+            }
+
+            /// Adds children, in order.
+            pub fn children(mut self, children: impl IntoIterator<Item = impl IntoView>) -> Self {
+                self.children
+                    .extend(children.into_iter().map(IntoView::into_view));
+
+                self
+            }
+        }
+
+        impl IntoView for $name {
+            fn into_view(self) -> View {
+                container(self.layout, self.children)
+            }
+        }
+    };
+}
+
+stack_view!(
+    VStack,
+    VStackLayout,
+    HorizontalAlignment,
+    "Children top to bottom."
+);
+stack_view!(
+    HStack,
+    HStackLayout,
+    VerticalAlignment,
+    "Children left to right."
+);
+stack_view!(
+    ZStack,
+    ZStackLayout,
+    Alignment,
+    "Children on top of each other, the first at the back."
+);
+
+impl VStack {
+    /// Where narrower children go across the stack.
+    pub fn alignment(mut self, alignment: HorizontalAlignment) -> Self {
+        self.layout.alignment = alignment;
+
+        self
+    }
+
+    /// The gap between children, instead of the default.
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        self.layout.spacing = Some(spacing);
+
+        self
+    }
+}
+
+impl HStack {
+    /// Where shorter children go across the stack.
+    pub fn alignment(mut self, alignment: VerticalAlignment) -> Self {
+        self.layout.alignment = alignment;
+
+        self
+    }
+
+    /// The gap between children, instead of the default.
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        self.layout.spacing = Some(spacing);
+
+        self
+    }
+}
+
+impl ZStack {
+    /// Where each child goes in the stack.
+    pub fn alignment(mut self, alignment: Alignment) -> Self {
+        self.layout.alignment = alignment;
+
+        self
+    }
+}
+
+struct SpacerElement {
+    min_length: f32,
+    axis: Option<Axis>,
+}
+
+impl ElementKind for SpacerElement {
+    fn name(&self) -> &'static str {
+        "Spacer"
+    }
+
+    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
+        let along =
+            |proposed: Option<f32>| self.min_length.max(proposed.unwrap_or(self.min_length));
+
+        match self.axis {
+            Some(Axis::Horizontal) => Size::new(along(proposal.width), 0.0),
+            Some(Axis::Vertical) => Size::new(0.0, along(proposal.height)),
+            None => Size::new(along(proposal.width), along(proposal.height)),
+        }
+    }
+
+    fn is_spacer(&mut self, _: &mut Layout<'_>, _: ElementId) -> bool {
+        true
+    }
+}
+
+/// Flexible space that grows along the axis of the stack it is in. Stacks leave no default gap next
+/// to it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spacer {
+    min_length: f32,
+}
+
+impl Spacer {
+    /// A spacer of at least the default stack spacing.
+    pub fn new() -> Self {
+        Self {
+            min_length: DEFAULT_STACK_SPACING,
+        }
+    }
+
+    /// The shortest it gets.
+    pub fn min_length(mut self, min_length: f32) -> Self {
+        self.min_length = min_length;
+
+        self
+    }
+}
+
+impl Default for Spacer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ViewNode for Spacer {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        context.tree().insert(SpacerElement {
+            min_length: self.min_length,
+            axis: context.spacer_axis(),
+        })
+    }
+}
+
+impl IntoView for Spacer {
+    fn into_view(self) -> View {
+        View::new(self)
+    }
+}

@@ -40,6 +40,23 @@ pub trait ElementKind: Any {
         Size::default()
     }
 
+    /// How much a stack gives this element room before others: higher first.
+    fn layout_priority(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> f32 {
+        0.0
+    }
+
+    /// Whether this element is flexible space, which stacks give no default gap next to and fill
+    /// last.
+    fn is_spacer(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> bool {
+        false
+    }
+
+    /// Whether a layout that holds this element places its children instead of it. It is never
+    /// placed itself, and takes no space.
+    fn flattened_by_layouts(&self) -> bool {
+        false
+    }
+
     /// The sizes kept for the element were dropped: it, or something inside it, changed. Runs
     /// inside a borrow of the tree, so it must only set what the element remembers.
     fn layout_invalidated(&mut self) {}

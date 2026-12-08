@@ -14,6 +14,20 @@ use std::rc::Rc;
 pub struct LayoutChild(ElementId);
 
 impl LayoutChild {
+    pub(crate) fn new(element: ElementId) -> Self {
+        Self(element)
+    }
+
+    /// How much room a stack gives the view before others: higher first.
+    pub fn layout_priority(&self, layout: &mut Layout<'_>) -> f32 {
+        layout.layout_priority(self.0)
+    }
+
+    /// Whether the view is flexible space.
+    pub fn is_spacer(&self, layout: &mut Layout<'_>) -> bool {
+        layout.is_spacer(self.0)
+    }
+
     /// The size the view takes for `proposal`.
     pub fn size_that_fits(&self, layout: &mut Layout<'_>, proposal: ProposedSize) -> Size {
         layout.size_that_fits(self.0, proposal)
@@ -43,6 +57,11 @@ pub trait LayoutModifier: 'static {
         proposal: ProposedSize,
         content: LayoutChild,
     );
+
+    /// A priority of its own for the modified view, which otherwise has its content's.
+    fn layout_priority(&self) -> Option<f32> {
+        None
+    }
 }
 
 /// Hosts a modifier. A modifier that panics is reported once, and the view has no size and its
@@ -104,6 +123,19 @@ impl ElementKind for LayoutModifierElement {
     fn layout_invalidated(&mut self) {
         self.failed = false;
     }
+
+    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        match self.modifier.layout_priority() {
+            Some(priority) => priority,
+            None => {
+                Self::content(layout, id).map_or(0.0, |content| content.layout_priority(layout))
+            }
+        }
+    }
+
+    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
+        Self::content(layout, id).is_some_and(|content| content.is_spacer(layout))
+    }
 }
 
 struct Modified {
@@ -160,6 +192,20 @@ impl ElementKind for PaddingElement {
             size.width + self.insets.leading + self.insets.trailing,
             size.height + self.insets.top + self.insets.bottom,
         )
+    }
+
+    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        layout
+            .children(id)
+            .first()
+            .map_or(0.0, |&content| layout.layout_priority(content))
+    }
+
+    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
+        layout
+            .children(id)
+            .first()
+            .is_some_and(|&content| layout.is_spacer(content))
     }
 
     fn arrange(
@@ -531,6 +577,36 @@ impl LayoutModifier for AspectRatioModifier {
     }
 }
 
+/// Gives the view a layout priority, and lays it out as it is.
+struct LayoutPriorityModifier {
+    priority: f32,
+}
+
+impl LayoutModifier for LayoutPriorityModifier {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        content.size_that_fits(layout, proposal)
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        content.place(layout, Point::new(bounds.x, bounds.y), proposal);
+    }
+
+    fn layout_priority(&self) -> Option<f32> {
+        Some(self.priority)
+    }
+}
+
 /// The modifiers every view has.
 pub trait ViewExt: IntoView + Sized {
     /// A modifier of your own that takes part in layout.
@@ -589,6 +665,11 @@ pub trait ViewExt: IntoView + Sized {
     /// A frame with `options`.
     fn frame_with(self, options: FrameOptions) -> View {
         self.layout_modifier(FrameModifier { options })
+    }
+
+    /// Stacks give views of higher priority room first.
+    fn layout_priority(self, priority: f32) -> View {
+        self.layout_modifier(LayoutPriorityModifier { priority })
     }
 
     /// A frame whose size is a range.
