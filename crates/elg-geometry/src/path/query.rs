@@ -2,7 +2,7 @@
 
 use super::{Path, Segment};
 use crate::{Point, Rect};
-use elg_core::clamped_cast;
+use elg_core::{clamped_cast, cpp_max, cpp_min};
 
 /// How overlapping or self-crossing outlines decide what is inside.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -26,7 +26,7 @@ pub struct Polyline {
 /// Points that make a curve with second difference `d` stay within `tolerance` of it. `degree` is
 /// 1/4 for quadratics and 3/4 for cubics.
 fn subdivisions(d: f32, degree: f32, tolerance: f32) -> i32 {
-    let pieces = (degree * d / tolerance.max(1e-4)).sqrt().ceil();
+    let pieces = (degree * d / cpp_max(tolerance, 1e-4)).sqrt().ceil();
     clamped_cast(f64::from(pieces), 1, 1000)
 }
 
@@ -79,7 +79,7 @@ impl Path {
                     let first =
                         length(current.x - 2.0 * c1.x + c2.x, current.y - 2.0 * c1.y + c2.y);
                     let second = length(c1.x - 2.0 * c2.x + to.x, c1.y - 2.0 * c2.y + to.y);
-                    let n = subdivisions(first.max(second), 0.75, tolerance);
+                    let n = subdivisions(cpp_max(first, second), 0.75, tolerance);
                     if let Some(line) = lines.last_mut() {
                         for i in 1..=n {
                             let t = i as f32 / n as f32;
@@ -128,8 +128,8 @@ impl Path {
         };
         let (mut min, mut max) = (first, first);
         for p in points {
-            min = Point::new(min.x.min(p.x), min.y.min(p.y));
-            max = Point::new(max.x.max(p.x), max.y.max(p.y));
+            min = Point::new(cpp_min(min.x, p.x), cpp_min(min.y, p.y));
+            max = Point::new(cpp_max(max.x, p.x), cpp_max(max.y, p.y));
         }
         Rect::new(min.x, min.y, max.x - min.x, max.y - min.y)
     }

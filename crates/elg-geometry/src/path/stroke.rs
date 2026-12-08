@@ -6,7 +6,7 @@
 
 use super::Path;
 use crate::Point;
-use elg_core::{clamped_cast, log_warning};
+use elg_core::{clamped_cast, cpp_max, cpp_min, log_warning};
 use std::f64::consts::PI;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -118,7 +118,7 @@ impl Stroker<'_> {
 
     fn disc(&mut self, center: Point) {
         let radius = f64::from(self.half);
-        let angle = (1.0 - f64::from(self.tolerance) / radius.max(1e-3))
+        let angle = (1.0 - f64::from(self.tolerance) / cpp_max(radius, 1e-3))
             .max(-1.0)
             .acos();
         let n: i32 = clamped_cast((PI / angle).ceil(), 8, 256);
@@ -244,7 +244,7 @@ fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>
     if pattern.len() % 2 == 1 {
         pattern.extend_from_within(..);
     }
-    let lengths: Vec<f32> = pattern.iter().map(|d| d.max(0.0)).collect();
+    let lengths: Vec<f32> = pattern.iter().map(|&d| cpp_max(d, 0.0)).collect();
     let total: f32 = lengths.iter().sum();
     let solid = || {
         let mut all = points.to_vec();
@@ -253,7 +253,7 @@ fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>
         }
         vec![all]
     };
-    if !(total > 0.0 && total.is_finite()) {
+    if total <= 0.0 {
         return solid();
     }
     let mut phase = style.dash_phase % total;
@@ -265,7 +265,7 @@ fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>
     let n = lengths.len();
     let (mut index, mut remaining, mut on) = (0, lengths[0], true);
     while phase > 0.0 {
-        let step = phase.min(remaining);
+        let step = cpp_min(phase, remaining);
         phase -= step;
         remaining -= step;
         if remaining <= 0.0 {
@@ -290,7 +290,7 @@ fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>
         let direction = ((to.x - from.x) / length, (to.y - from.y) / length);
         let (mut at, mut left) = (from, length);
         while left > 0.0 {
-            let step = left.min(remaining);
+            let step = cpp_min(left, remaining);
             at = offset(at, direction, step);
             left -= step;
             remaining -= step;
@@ -336,7 +336,7 @@ impl Path {
             half: style.width / 2.0,
             tolerance,
         };
-        if style.width <= 0.0 || style.width.is_nan() {
+        if style.width <= 0.0 {
             return stroker.out;
         }
         for line in self.flatten(tolerance) {
@@ -404,10 +404,34 @@ mod tests {
     }
 
     #[test]
-    fn a_width_of_zero_or_less_or_nan_strokes_nothing() {
-        for width in [0.0, -1.0, f32::NAN] {
+    fn a_width_of_zero_or_less_strokes_nothing_and_nan_builds_nan_geometry() {
+        for width in [0.0, -1.0] {
             assert!(line(10.0).stroked(&style(width), 0.25).is_empty());
         }
+        let nan = line(10.0).stroked(&style(f32::NAN), 0.25);
+        assert!(
+            !nan.is_empty(),
+            "a NaN width is not rejected, as in the C++"
+        );
+    }
+
+    #[test]
+    fn a_nan_dash_length_freezes_the_pattern_at_that_entry() {
+        let pieces = |dash: &[f32]| {
+            let style = StrokeStyle {
+                dash: dash.to_vec(),
+                ..style(2.0)
+            };
+            dashed(&[p(0.0, 0.0), p(10.0, 0.0)], false, &style)
+        };
+        // {1, NaN}: the first dash is drawn, then the NaN gap lasts to the end.
+        let frozen = pieces(&[1.0, f32::NAN]);
+        assert_eq!(frozen.len(), 1);
+        assert_eq!(frozen[0].last().map(|q| q.x), Some(1.0));
+        // {NaN, 1}: index 0 is a drawing entry that never ends, so the line is one piece.
+        let solid = pieces(&[f32::NAN, 1.0]);
+        assert_eq!(solid.len(), 1);
+        assert_eq!(solid[0].last().map(|q| q.x), Some(10.0));
     }
 
     #[test]
