@@ -75,7 +75,6 @@ struct Shared {
 pub struct Blurred {
     /// The image.
     pub texture: wgpu::Texture,
-    /// A view of it.
     pub view: wgpu::TextureView,
     /// Its size in texels.
     pub size: (u32, u32),

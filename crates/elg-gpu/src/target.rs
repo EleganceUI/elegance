@@ -8,7 +8,6 @@ pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSr
 
 /// An offscreen image that can be drawn into and read back.
 pub struct Target {
-    /// The texture.
     pub texture: wgpu::Texture,
     /// A view for rendering into the texture.
     pub view: wgpu::TextureView,

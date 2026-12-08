@@ -33,7 +33,6 @@ impl TextAlignment {
 /// What to lay out text with.
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutOptions {
-    /// The font.
     pub font: FontId,
     /// The size in points.
     pub size: f32,
@@ -98,7 +97,6 @@ pub struct CaretStop {
     pub byte: usize,
     /// The distance from the start of the line.
     pub x: f32,
-    /// The line.
     pub line: usize,
 }
 

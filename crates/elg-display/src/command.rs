@@ -96,7 +96,6 @@ pub struct RectCommand {
 /// Glyphs of one font, size and colour.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GlyphRun {
-    /// The font.
     pub font: FontId,
     /// The kind of distance field the glyphs are drawn from: by the role the font was used in.
     pub kind: FieldKind,
@@ -175,7 +174,6 @@ pub struct ImageCommand {
     pub rect: Rect,
     /// The part of the image drawn, as fractions; `(0, 0, 1, 1)` is all of it.
     pub uv: Rect,
-    /// The image.
     pub image: Arc<Image>,
     /// Opacity, 0 to 1.
     pub opacity: f32,

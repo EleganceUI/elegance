@@ -18,7 +18,6 @@ const GAP: u32 = 1;
 /// What identifies a glyph in the atlas: its font, glyph and the kind of field it needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GlyphKey {
-    /// The font.
     pub font: FontId,
     /// The glyph index.
     pub glyph: u32,
@@ -33,9 +32,7 @@ pub struct Slot {
     pub x: u32,
     /// Top edge.
     pub y: u32,
-    /// Width.
     pub width: u32,
-    /// Height.
     pub height: u32,
 }
 

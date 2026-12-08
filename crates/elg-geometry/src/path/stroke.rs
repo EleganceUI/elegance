@@ -31,9 +31,7 @@ pub enum LineJoin {
     /// A pointed corner, limited by the miter limit.
     #[default]
     Miter,
-    /// A rounded corner.
     Round,
-    /// A flattened corner.
     Bevel,
 }
 
@@ -42,7 +40,6 @@ pub enum LineJoin {
 pub struct StrokeStyle {
     /// Line width. Zero or less strokes nothing.
     pub width: f32,
-    /// The end style.
     pub cap: LineCap,
     /// The corner style.
     pub join: LineJoin,

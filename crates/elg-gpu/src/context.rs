@@ -7,9 +7,7 @@ use std::sync::{Arc, Mutex};
 /// Whether the adapter is a real GPU or a CPU rasterizer such as llvmpipe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdapterKind {
-    /// A GPU, integrated or discrete.
     Gpu,
-    /// A software rasterizer running on the CPU.
     Cpu,
 }
 
@@ -99,9 +97,7 @@ pub struct GpuContext {
     pub instance: wgpu::Instance,
     /// The adapter the device came from.
     pub adapter: wgpu::Adapter,
-    /// The device.
     pub device: wgpu::Device,
-    /// The queue.
     pub queue: wgpu::Queue,
     info: wgpu::AdapterInfo,
     effects: Effects,

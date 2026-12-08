@@ -20,7 +20,6 @@ pub struct ShapedGlyph {
 /// Text shaped in one font at one size.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ShapedRun {
-    /// The font.
     pub font: FontId,
     /// The size in points.
     pub size: f32,
