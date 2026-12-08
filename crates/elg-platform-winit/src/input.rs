@@ -5,10 +5,10 @@
 //! [`CLICK_DISTANCE`] points of where that was; a notch of a wheel is [`POINTS_PER_NOTCH`] points;
 //! and what winit gives no time for is timed when it is translated.
 
-use elg_platform::{GesturePhase, InputEvent, Modifiers, PointerButton, WindowId};
+use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, WindowId};
 use std::collections::HashMap;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
-use winit::keyboard::ModifiersState;
+use winit::keyboard::{Key as WinitKey, KeyLocation, ModifiersState, NamedKey};
 
 /// How long after a press another press of the same button still counts toward the same click.
 const CLICK_TIME: f64 = 0.5;
@@ -69,9 +69,90 @@ fn button_of(button: MouseButton) -> PointerButton {
     }
 }
 
+/// The key by what it means, which winit gives without the modifiers.
+pub(crate) fn key_of(key: &WinitKey, location: KeyLocation) -> Key {
+    match key {
+        WinitKey::Named(named) => match named {
+            NamedKey::Enter => Key::Enter,
+            NamedKey::Escape => Key::Escape,
+            NamedKey::Backspace => Key::Backspace,
+            NamedKey::Tab => Key::Tab,
+            NamedKey::Space => Key::Space,
+            NamedKey::Delete => Key::Delete,
+            NamedKey::Insert => Key::Insert,
+            NamedKey::Home => Key::Home,
+            NamedKey::End => Key::End,
+            NamedKey::PageUp => Key::PageUp,
+            NamedKey::PageDown => Key::PageDown,
+            NamedKey::ArrowLeft => Key::Left,
+            NamedKey::ArrowRight => Key::Right,
+            NamedKey::ArrowUp => Key::Up,
+            NamedKey::ArrowDown => Key::Down,
+            NamedKey::ContextMenu => Key::Menu,
+            NamedKey::F1 => Key::Function(1),
+            NamedKey::F2 => Key::Function(2),
+            NamedKey::F3 => Key::Function(3),
+            NamedKey::F4 => Key::Function(4),
+            NamedKey::F5 => Key::Function(5),
+            NamedKey::F6 => Key::Function(6),
+            NamedKey::F7 => Key::Function(7),
+            NamedKey::F8 => Key::Function(8),
+            NamedKey::F9 => Key::Function(9),
+            NamedKey::F10 => Key::Function(10),
+            NamedKey::F11 => Key::Function(11),
+            NamedKey::F12 => Key::Function(12),
+            _ => Key::Unknown,
+        },
+        // The keys of the keypad, but its Enter, are not those of the letters and the row of digits.
+        WinitKey::Character(_) if location == KeyLocation::Numpad => Key::Unknown,
+        WinitKey::Character(text) => {
+            let mut chars = text.chars();
+
+            match (chars.next(), chars.next()) {
+                (Some(c), None) if c.is_ascii_alphabetic() => Key::Letter(c.to_ascii_uppercase()),
+                (Some(c), None) if c.is_ascii_digit() => Key::Digit(c as u8 - b'0'),
+                (Some(' '), None) => Key::Space,
+                _ => Key::Unknown,
+            }
+        }
+        _ => Key::Unknown,
+    }
+}
+
+/// What a key press or release is told as: the key, and the text it made if text is being taken. A
+/// key held with Control or the Super key makes no text, and nor does one that made control
+/// characters.
+pub(crate) fn key_events(
+    pressed: bool,
+    key: Key,
+    repeat: bool,
+    text: Option<&str>,
+    text_input: bool,
+    modifiers: Modifiers,
+) -> Vec<InputEvent> {
+    let mut events = vec![InputEvent::Key {
+        pressed,
+        key,
+        modifiers,
+        repeat,
+    }];
+
+    let makes_text = pressed
+        && text_input
+        && !modifiers.control
+        && !modifiers.super_key
+        && text.is_some_and(|t| !t.is_empty() && !t.chars().any(char::is_control));
+
+    if makes_text && let Some(text) = text {
+        events.push(InputEvent::TextCommit(text.to_owned()));
+    }
+
+    events
+}
+
 impl Translator {
     /// What the window's event is told as, if it is the user's. `scale` is the pixels to a point of
-    /// the window and `now` the time in seconds. Keys are told from the key's own event, not here.
+    /// the window and `now` the time in seconds. Keys are told by [`key_events`].
     pub(crate) fn translate(
         &mut self,
         window: WindowId,
@@ -235,6 +316,10 @@ impl Translator {
         if self.last_press.as_ref().is_some_and(|p| p.window == window) {
             self.last_press = None;
         }
+    }
+
+    pub(crate) fn modifiers(&self) -> Modifiers {
+        self.modifiers
     }
 }
 
@@ -554,6 +639,82 @@ mod tests {
         assert_eq!(
             clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 1.2)),
             1
+        );
+    }
+
+    fn character(text: &str) -> WinitKey {
+        WinitKey::Character(text.into())
+    }
+
+    #[test]
+    fn keys_are_told_by_meaning_and_those_of_the_keypad_but_enter_are_unknown() {
+        let standard = KeyLocation::Standard;
+
+        assert_eq!(key_of(&character("a"), standard), Key::Letter('A'));
+        assert_eq!(key_of(&character("A"), standard), Key::Letter('A'));
+        assert_eq!(key_of(&character("7"), standard), Key::Digit(7));
+        assert_eq!(key_of(&character(" "), standard), Key::Space);
+        assert_eq!(key_of(&character("!"), standard), Key::Unknown);
+        assert_eq!(key_of(&character("ab"), standard), Key::Unknown);
+        assert_eq!(key_of(&character("я"), standard), Key::Unknown);
+        assert_eq!(key_of(&character("7"), KeyLocation::Numpad), Key::Unknown);
+        assert_eq!(
+            key_of(&WinitKey::Named(NamedKey::Enter), KeyLocation::Numpad),
+            Key::Enter
+        );
+        assert_eq!(
+            key_of(&WinitKey::Named(NamedKey::F12), standard),
+            Key::Function(12)
+        );
+        assert_eq!(
+            key_of(&WinitKey::Named(NamedKey::ContextMenu), standard),
+            Key::Menu
+        );
+        assert_eq!(
+            key_of(&WinitKey::Named(NamedKey::Shift), standard),
+            Key::Unknown
+        );
+        assert_eq!(
+            key_of(&WinitKey::Named(NamedKey::F13), standard),
+            Key::Unknown
+        );
+    }
+
+    #[test]
+    fn a_key_makes_text_only_when_text_input_is_on_and_no_command_key_is_held() {
+        let none = Modifiers::default();
+        let control = Modifiers {
+            control: true,
+            ..none
+        };
+        let shift = Modifiers {
+            shift: true,
+            ..none
+        };
+
+        let key = |text, input, modifiers, pressed| {
+            key_events(pressed, Key::Letter('A'), false, text, input, modifiers)
+        };
+
+        assert_eq!(key(Some("a"), false, none, true).len(), 1);
+        assert_eq!(key(Some("a"), true, control, true).len(), 1);
+        assert_eq!(key(Some("a"), true, none, false).len(), 1);
+        assert_eq!(key(Some("\u{1}"), true, none, true).len(), 1);
+        assert_eq!(key(Some(""), true, none, true).len(), 1);
+        assert_eq!(key(None, true, none, true).len(), 1);
+
+        let events = key(Some("A"), true, shift, true);
+
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[1], InputEvent::TextCommit("A".into()));
+        assert_eq!(
+            events[0],
+            InputEvent::Key {
+                pressed: true,
+                key: Key::Letter('A'),
+                modifiers: shift,
+                repeat: false
+            }
         );
     }
 }

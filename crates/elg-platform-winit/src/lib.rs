@@ -16,11 +16,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 mod input;
 
-use input::Translator;
+use input::{Translator, key_events, key_of};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
-use winit::event::WindowEvent;
+use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 use winit::window::{Fullscreen, ImePurpose};
 
@@ -160,13 +161,28 @@ struct State {
 impl State {
     /// What the user did with the window, as the event of winit says.
     fn input_events(&mut self, window: WindowId, event: &WindowEvent) -> Vec<InputEvent> {
-        let scale = self
-            .windows
-            .get(&window)
-            .map_or(1.0, |w| w.window.scale_factor());
+        let known = self.windows.get(&window);
+        let scale = known.map_or(1.0, |w| w.window.scale_factor());
+        let text_input = known.is_some_and(|w| w.text_input.get());
 
-        self.translator
-            .translate(window, scale, event, elg_core::seconds_now())
+        match event {
+            WindowEvent::KeyboardInput { event: key, .. } => {
+                let location = key.location;
+                let by_meaning = key.key_without_modifiers();
+
+                key_events(
+                    key.state == ElementState::Pressed,
+                    key_of(&by_meaning, location),
+                    key.repeat,
+                    key.text.as_deref(),
+                    text_input,
+                    self.translator.modifiers(),
+                )
+            }
+            _ => self
+                .translator
+                .translate(window, scale, event, elg_core::seconds_now()),
+        }
     }
 }
 
