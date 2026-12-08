@@ -279,8 +279,10 @@ impl GpuContext {
         Ok(true)
     }
 
-    /// Keeps compiled pipelines in `dir` between runs, for at most `cap` bytes there. Does nothing
-    /// on an adapter that has no pipeline caches. Call it before any pipeline is made.
+    /// Keeps compiled pipelines in `dir` between runs, for at most `cap` bytes there; the default
+    /// is [`PIPELINE_CACHE_CAP`](crate::PIPELINE_CACHE_CAP), 32 MiB. The least recently used files
+    /// go first. Does nothing on an adapter that has no pipeline caches. Call it before any
+    /// pipeline is made.
     pub fn enable_pipeline_cache(&mut self, dir: impl Into<PathBuf>, cap: u64) {
         let store = PipelineCacheStore::new(dir, &CacheIdentity::of(&self.info), cap);
 
