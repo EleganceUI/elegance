@@ -158,7 +158,8 @@ fn a_cache_directory_that_cannot_be_used_does_not_stop_drawing() {
     };
 
     let target = Target::offscreen(&context, 32, 32);
-    Renderer::new().render(&context, &small_scene(), &target);
+    let mut renderer = Renderer::new();
+    renderer.render(&context, &small_scene(), &target);
 
     assert!(target.read_pixels(&context).chunks(4).any(|p| p[0] == 255));
     assert_eq!(
@@ -168,7 +169,12 @@ fn a_cache_directory_that_cannot_be_used_does_not_stop_drawing() {
         context.errors().first()
     );
 
-    let _ = std::fs::remove_file(&dir);
+    // The folder becomes usable. Frames that make no pipeline do not try to save again.
+    std::fs::remove_file(&dir).unwrap();
+    renderer.render(&context, &small_scene(), &target);
+
+    assert!(!dir.exists(), "no second attempt to write");
+    assert!(!context.save_pipeline_cache());
 }
 
 #[test]

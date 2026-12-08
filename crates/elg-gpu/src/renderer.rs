@@ -104,9 +104,12 @@ impl Renderer {
         self.atlas = None;
     }
 
-    /// Whether glyph fields are still being made, so a frame is worth drawing when they are.
+    /// Whether glyph fields are still being made or have been put on the page since text was last
+    /// drawn again, so a frame is worth drawing.
     pub fn glyphs_pending(&self) -> bool {
-        self.atlas.as_ref().is_some_and(GlyphAtlas::is_pending)
+        self.atlas
+            .as_ref()
+            .is_some_and(|atlas| atlas.is_pending() || atlas.has_arrived())
     }
 
     /// Puts the glyph fields that are done on the atlas and returns the glyphs that arrived since

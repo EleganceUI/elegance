@@ -115,6 +115,8 @@ struct PipelineCaching {
     cache: Option<wgpu::PipelineCache>,
     /// Set when a pipeline was made since the cache was last saved.
     dirty: AtomicBool,
+    /// Set once a failure to save has been logged, so a run logs only the first.
+    failure_logged: AtomicBool,
     /// How many bytes were read from disk when the cache was made.
     loaded_bytes: usize,
 }
@@ -125,6 +127,7 @@ impl PipelineCaching {
             store: None,
             cache: None,
             dirty: AtomicBool::new(false),
+            failure_logged: AtomicBool::new(false),
             loaded_bytes: 0,
         }
     }
@@ -314,6 +317,7 @@ impl GpuContext {
             store: Some(store),
             cache: Some(cache),
             dirty: AtomicBool::new(false),
+            failure_logged: AtomicBool::new(false),
         };
     }
 
@@ -343,11 +347,15 @@ impl GpuContext {
             return false;
         }
 
+        // Not tried again until another pipeline is made: a folder that cannot be written would
+        // otherwise cost a write attempt every frame.
         let saved = cache.get_data().is_some_and(|data| store.store(&data));
 
-        // Whatever failed is tried again at the next frame that ends.
-        if !saved {
-            self.pipelines.dirty.store(true, Ordering::Relaxed);
+        if !saved && !self.pipelines.failure_logged.swap(true, Ordering::Relaxed) {
+            log_error(&format!(
+                "pipeline cache could not be saved to {}",
+                store.path().display()
+            ));
         }
 
         saved

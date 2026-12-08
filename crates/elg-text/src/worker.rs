@@ -178,7 +178,9 @@ fn run(shared: &Shared) {
             }
         };
 
-        let field = make(shared, key);
+        // A panic in making, hashing or the cache files leaves the glyph without a field instead
+        // of leaving this thread dead with the key in flight.
+        let field = catch_unwind(AssertUnwindSafe(|| make(shared, key))).unwrap_or(None);
 
         {
             let mut state = lock(&shared.state);
@@ -217,10 +219,7 @@ fn make(shared: &Shared, key: GlyphKey) -> Option<GlyphField> {
         return Some(field);
     }
 
-    let made = catch_unwind(AssertUnwindSafe(|| {
-        shared.fonts.glyph_field(key.font, key.glyph, key.kind)
-    }))
-    .unwrap_or(None);
+    let made = shared.fonts.glyph_field(key.font, key.glyph, key.kind);
 
     shared.generated.fetch_add(1, Ordering::Relaxed);
 

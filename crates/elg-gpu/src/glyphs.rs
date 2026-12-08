@@ -197,6 +197,12 @@ impl GlyphAtlas {
         (self.worker.generated(), self.worker.loaded())
     }
 
+    /// Whether glyphs were put on the page that [`take_arrived`](Self::take_arrived) has not given
+    /// back yet.
+    pub fn has_arrived(&self) -> bool {
+        !self.arrived.is_empty()
+    }
+
     /// The glyphs that were put on the page since the last call.
     pub fn take_arrived(&mut self) -> HashSet<GlyphKey> {
         std::mem::take(&mut self.arrived)
