@@ -5,7 +5,7 @@ use crate::layout::{Layout, aligned_position};
 use crate::prop::{IntoProp, Prop};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_core::{AppCode, run_app_code};
+use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, EdgeInsets, Edges, Point, ProposedSize, Rect, Size};
 use std::rc::Rc;
 
@@ -265,6 +265,272 @@ impl LayoutModifier for FrameModifier {
     }
 }
 
+/// A frame whose size is a range: the offer clamped to the bounds, and a bound that is not set
+/// taken from the content. The content is offered the clamped offer, or the ideal length where
+/// there is no offer, and is aligned in the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FlexibleFrameOptions {
+    pub min_width: Option<f32>,
+    pub ideal_width: Option<f32>,
+    pub max_width: Option<f32>,
+    pub min_height: Option<f32>,
+    pub ideal_height: Option<f32>,
+    pub max_height: Option<f32>,
+    pub alignment: Alignment,
+}
+
+/// The offer a flexible frame passes on on one axis: clamped into the bounds, and the ideal length
+/// where nothing is offered.
+fn clamp_proposal(
+    proposed: Option<f32>,
+    min: Option<f32>,
+    ideal: Option<f32>,
+    max: Option<f32>,
+) -> Option<f32> {
+    let Some(mut length) = proposed else {
+        return ideal;
+    };
+
+    if let Some(min) = min {
+        length = length.max(min);
+    }
+
+    if let Some(max) = max {
+        length = length.min(max);
+    }
+
+    Some(length)
+}
+
+/// A flexible frame's own length on one axis: the offer, or the ideal length, or the content's,
+/// clamped into the bounds. A bound that is not set is the content's, so a frame with only a
+/// maximum fills the offer up to it and one with only a minimum is at least that.
+fn resolve_length(
+    proposed: Option<f32>,
+    min: Option<f32>,
+    ideal: Option<f32>,
+    max: Option<f32>,
+    content: f32,
+) -> f32 {
+    let target = proposed.unwrap_or_else(|| ideal.unwrap_or(content));
+
+    if min.is_none() && max.is_none() {
+        return if proposed.is_some() { content } else { target };
+    }
+
+    let low = min.unwrap_or_else(|| content.min(target));
+    let high = max.unwrap_or_else(|| content.max(low));
+    let length = low.max(target.min(high));
+
+    // A maximum is a limit, also for content that is larger: the bound taken from the content
+    // is not allowed to go over it. A minimum above the maximum still wins.
+    match (min, max) {
+        (None, Some(max)) => length.min(max),
+        _ => length,
+    }
+}
+
+struct FlexibleFrameModifier {
+    options: FlexibleFrameOptions,
+}
+
+impl FlexibleFrameModifier {
+    fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
+        let o = &self.options;
+
+        ProposedSize {
+            width: clamp_proposal(proposal.width, o.min_width, o.ideal_width, o.max_width),
+            height: clamp_proposal(proposal.height, o.min_height, o.ideal_height, o.max_height),
+        }
+    }
+}
+
+impl LayoutModifier for FlexibleFrameModifier {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        let o = &self.options;
+        let size = content.size_that_fits(layout, self.content_proposal(proposal));
+
+        Size::new(
+            resolve_length(
+                proposal.width,
+                o.min_width,
+                o.ideal_width,
+                o.max_width,
+                size.width,
+            ),
+            resolve_length(
+                proposal.height,
+                o.min_height,
+                o.ideal_height,
+                o.max_height,
+                size.height,
+            ),
+        )
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        let offer = self.content_proposal(proposal);
+        let size = content.size_that_fits(layout, offer);
+
+        content.place(
+            layout,
+            aligned_position(bounds, size, self.options.alignment),
+            offer,
+        );
+    }
+}
+
+/// Offers nothing on the axes it fixes, so the content takes its ideal size there.
+struct FixedSizeModifier {
+    horizontal: bool,
+    vertical: bool,
+}
+
+impl FixedSizeModifier {
+    fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
+        ProposedSize {
+            width: if self.horizontal {
+                None
+            } else {
+                proposal.width
+            },
+            height: if self.vertical { None } else { proposal.height },
+        }
+    }
+}
+
+impl LayoutModifier for FixedSizeModifier {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        content.size_that_fits(layout, self.content_proposal(proposal))
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        content.place(
+            layout,
+            Point::new(bounds.x, bounds.y),
+            self.content_proposal(proposal),
+        );
+    }
+}
+
+/// Whether content at an aspect ratio fits inside what it is offered or covers it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentMode {
+    /// The largest that fits.
+    Fit,
+    /// The smallest that covers.
+    Fill,
+}
+
+/// Offers the content a size at an aspect ratio.
+struct AspectRatioModifier {
+    /// Width divided by height; unset: that of the content's ideal size.
+    ratio: Option<f32>,
+    mode: ContentMode,
+}
+
+impl AspectRatioModifier {
+    fn content_proposal(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> ProposedSize {
+        let mut ratio = self.ratio.unwrap_or(0.0);
+
+        if ratio <= 0.0 {
+            let ideal = content.size_that_fits(layout, ProposedSize::unspecified());
+
+            if ideal.width <= 0.0 || ideal.height <= 0.0 {
+                // No shape to keep.
+                return proposal;
+            }
+
+            ratio = ideal.width / ideal.height;
+        }
+
+        let finite = |length: Option<f32>| length.filter(|length| length.is_finite());
+
+        match (finite(proposal.width), finite(proposal.height)) {
+            (Some(width), Some(height)) => {
+                let width = match self.mode {
+                    ContentMode::Fit => width.min(height * ratio),
+                    ContentMode::Fill => width.max(height * ratio),
+                };
+
+                ProposedSize {
+                    width: Some(width),
+                    height: Some(width / ratio),
+                }
+            }
+            (Some(width), None) => ProposedSize {
+                width: Some(width),
+                height: Some(width / ratio),
+            },
+            (None, Some(height)) => ProposedSize {
+                width: Some(height * ratio),
+                height: Some(height),
+            },
+            (None, None) => {
+                // Nothing to fit into: the content's ideal width, at the ratio.
+                let ideal = content.size_that_fits(layout, ProposedSize::unspecified());
+
+                ProposedSize {
+                    width: Some(ideal.width),
+                    height: Some(ideal.width / ratio),
+                }
+            }
+        }
+    }
+}
+
+impl LayoutModifier for AspectRatioModifier {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        let offer = self.content_proposal(layout, proposal, content);
+
+        content.size_that_fits(layout, offer)
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        let offer = self.content_proposal(layout, proposal, content);
+
+        content.place(layout, Point::new(bounds.x, bounds.y), offer);
+    }
+}
+
 /// The modifiers every view has.
 pub trait ViewExt: IntoView + Sized {
     /// A modifier of your own that takes part in layout.
@@ -323,6 +589,33 @@ pub trait ViewExt: IntoView + Sized {
     /// A frame with `options`.
     fn frame_with(self, options: FrameOptions) -> View {
         self.layout_modifier(FrameModifier { options })
+    }
+
+    /// A frame whose size is a range.
+    fn frame_flexible(self, options: FlexibleFrameOptions) -> View {
+        self.layout_modifier(FlexibleFrameModifier { options })
+    }
+
+    /// Offers nothing on the chosen axes, so the view takes its ideal size there.
+    fn fixed_size(self, horizontal: bool, vertical: bool) -> View {
+        self.layout_modifier(FixedSizeModifier {
+            horizontal,
+            vertical,
+        })
+    }
+
+    /// Sizes the view at an aspect ratio: width divided by height, or with `None` that of the
+    /// view's ideal size.
+    ///
+    /// Panics with a usage error when the ratio is not positive and finite.
+    fn aspect_ratio(self, ratio: Option<f32>, mode: ContentMode) -> View {
+        if let Some(ratio) = ratio
+            && !(ratio > 0.0 && ratio.is_finite())
+        {
+            throw_usage(format!("aspect_ratio({ratio}): the ratio must be positive"));
+        }
+
+        self.layout_modifier(AspectRatioModifier { ratio, mode })
     }
 }
 
