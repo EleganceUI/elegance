@@ -145,13 +145,18 @@ fn transform_rect(rect: Rect, transform: &LayerTransform) -> Rect {
     Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
-fn collect<'a>(commands: &'a [Command], context: &mut Vec<Header<'a>>, out: &mut Vec<Item<'a>>) {
+fn collect<'a>(
+    commands: &'a [Command],
+    scale: f32,
+    context: &mut Vec<Header<'a>>,
+    out: &mut Vec<Item<'a>>,
+) {
     for command in commands {
         let start = out.len();
         match command {
             Command::Clip(clip) => {
                 context.push(Header::Clip(clip));
-                collect(&clip.children, context, out);
+                collect(&clip.children, scale, context, out);
                 context.pop();
                 for item in &mut out[start..] {
                     item.drawn = item.drawn.intersection(clip.rect);
@@ -163,13 +168,19 @@ fn collect<'a>(commands: &'a [Command], context: &mut Vec<Header<'a>>, out: &mut
             }
             Command::Scroll(scroll) => {
                 context.push(Header::Scroll(scroll));
-                collect(&scroll.children, context, out);
+                collect(&scroll.children, scale, context, out);
                 context.pop();
                 for item in &mut out[start..] {
-                    let shift = |r: Rect| {
-                        r.translated(-scroll.offset.x, -scroll.offset.y)
-                            .intersection(scroll.viewport)
+                    // Whole window pixels, the way the renderer draws the content.
+                    let whole = |v: f32| {
+                        if scale > 0.0 {
+                            (v * scale).round() / scale
+                        } else {
+                            v
+                        }
                     };
+                    let (dx, dy) = (whole(scroll.offset.x), whole(scroll.offset.y));
+                    let shift = |r: Rect| r.translated(-dx, -dy).intersection(scroll.viewport);
                     item.drawn = shift(item.drawn);
                     if let Some(r) = &mut item.reader {
                         r.reads = shift(r.reads);
@@ -179,7 +190,7 @@ fn collect<'a>(commands: &'a [Command], context: &mut Vec<Header<'a>>, out: &mut
             }
             Command::Layer(layer) => {
                 context.push(Header::Layer(layer));
-                collect(&layer.children, context, out);
+                collect(&layer.children, scale, context, out);
                 context.pop();
                 for item in &mut out[start..] {
                     let place = |r: Rect| {
@@ -223,7 +234,7 @@ fn collect<'a>(commands: &'a [Command], context: &mut Vec<Header<'a>>, out: &mut
 /// The leaf commands of `scene` in painter's order, each with the window area it can change.
 pub fn items(scene: &Scene) -> Vec<Item<'_>> {
     let mut out = Vec::new();
-    collect(&scene.commands, &mut Vec::new(), &mut out);
+    collect(&scene.commands, scene.scale, &mut Vec::new(), &mut out);
     out
 }
 

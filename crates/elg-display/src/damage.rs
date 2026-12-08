@@ -1,6 +1,6 @@
 //! Which window pixels differ between two frames.
 
-use crate::{Scene, items};
+use crate::{Item, Scene, items};
 use elg_geometry::Rect;
 
 /// A rectangle of window pixels.
@@ -111,35 +111,104 @@ fn to_pixels(rect: Rect, scale: f32, window: (u32, u32)) -> Option<PixelRect> {
     (x1 > x0 && y1 > y0).then(|| PixelRect::from_edges(x0, y0, x1, y1))
 }
 
-/// Merges rectangles into at most four: first any pair whose bounding box is at most twice the
-/// area of the two, then, while more than four are left, the pair that adds the least area.
-fn merge(mut rects: Vec<PixelRect>) -> Vec<PixelRect> {
-    loop {
-        let mut best: Option<(usize, usize, u64, bool)> = None;
-        for i in 0..rects.len() {
-            for j in i + 1..rects.len() {
-                let both = rects[i].area() + rects[j].area();
-                let bounding = rects[i].union(rects[j]).area();
-                let cheap = bounding <= 2 * both;
-                let added = bounding.saturating_sub(both);
-                let better = match best {
-                    None => cheap || rects.len() > 4,
-                    Some((_, _, best_added, best_cheap)) => {
-                        (cheap && !best_cheap) || (cheap == best_cheap && added < best_added)
-                    }
-                };
-                if better && (cheap || rects.len() > 4) {
-                    best = Some((i, j, added, cheap));
-                }
+/// How much bigger the bounding box of two rectangles is than the rectangles together.
+fn added_area(a: PixelRect, b: PixelRect) -> u64 {
+    a.union(b).area().saturating_sub(a.area() + b.area())
+}
+
+/// The pair of rectangles that adds the least area when merged. With `only_cheap`, only pairs whose
+/// bounding box is at most twice the area of the two count.
+fn cheapest_pair(rects: &[PixelRect], only_cheap: bool) -> Option<(usize, usize)> {
+    let mut best: Option<(usize, usize, u64)> = None;
+    for i in 0..rects.len() {
+        for j in i + 1..rects.len() {
+            let both = rects[i].area() + rects[j].area();
+            if only_cheap && rects[i].union(rects[j]).area() > 2 * both {
+                continue;
+            }
+            let added = added_area(rects[i], rects[j]);
+            if best.is_none_or(|(_, _, least)| added < least) {
+                best = Some((i, j, added));
             }
         }
-        let Some((i, j, _, _)) = best else {
-            return rects;
-        };
+    }
+    best.map(|(i, j, _)| (i, j))
+}
+
+/// Merges rectangles. Any pair whose bounding box is at most twice the area of the two may merge,
+/// and does; then, while more than four are left, the pair that adds the least area merges.
+fn merge(mut rects: Vec<PixelRect>) -> Vec<PixelRect> {
+    fn merge_pair(rects: &mut Vec<PixelRect>, (i, j): (usize, usize)) {
         let merged = rects[i].union(rects[j]);
         rects.swap_remove(j);
         rects[i] = merged;
     }
+    while let Some(pair) = cheapest_pair(&rects, true) {
+        merge_pair(&mut rects, pair);
+    }
+    while rects.len() > 4 {
+        let Some(pair) = cheapest_pair(&rects, false) else {
+            break;
+        };
+        merge_pair(&mut rects, pair);
+    }
+    rects
+}
+
+/// The most cells of the sequence-comparison table that are worth filling. Past it, everything
+/// between the unchanged ends counts as changed, which only grows the damage.
+const MAX_DIFF_CELLS: usize = 4_000_000;
+
+/// The items that were removed from `before` or added in `after`: those outside their longest
+/// common subsequence, so an item that kept its place and look is not among them.
+fn changed<'a, 'b>(before: &'b [Item<'a>], after: &'b [Item<'a>]) -> Vec<&'b Item<'a>> {
+    let mut prefix = 0;
+    while prefix < before.len()
+        && prefix < after.len()
+        && before[prefix].same_drawing(&after[prefix])
+    {
+        prefix += 1;
+    }
+    let mut suffix = 0;
+    while suffix < before.len() - prefix
+        && suffix < after.len() - prefix
+        && before[before.len() - 1 - suffix].same_drawing(&after[after.len() - 1 - suffix])
+    {
+        suffix += 1;
+    }
+    let old = &before[prefix..before.len() - suffix];
+    let new = &after[prefix..after.len() - suffix];
+    if old.is_empty() || new.is_empty() || old.len().saturating_mul(new.len()) > MAX_DIFF_CELLS {
+        return old.iter().chain(new).collect();
+    }
+    // Longest common subsequence by suffix lengths, so the walk below goes forwards.
+    let width = new.len() + 1;
+    let mut table = vec![0_u32; (old.len() + 1) * width];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            table[i * width + j] = if old[i].same_drawing(&new[j]) {
+                table[(i + 1) * width + j + 1] + 1
+            } else {
+                table[(i + 1) * width + j].max(table[i * width + j + 1])
+            };
+        }
+    }
+    let (mut i, mut j, mut out) = (0, 0, Vec::new());
+    while i < old.len() && j < new.len() {
+        if old[i].same_drawing(&new[j]) {
+            i += 1;
+            j += 1;
+        } else if table[(i + 1) * width + j] >= table[i * width + j + 1] {
+            out.push(&old[i]);
+            i += 1;
+        } else {
+            out.push(&new[j]);
+            j += 1;
+        }
+    }
+    out.extend(&old[i..]);
+    out.extend(&new[j..]);
+    out
 }
 
 /// The area `new` must redraw to look like a full redraw, given that the window shows `old`.
@@ -156,23 +225,8 @@ pub fn damage(old: Option<&Scene>, new: &Scene) -> Damage {
         return Damage::full(new);
     }
     let (before, after) = (items(old), items(new));
-    let mut prefix = 0;
-    while prefix < before.len()
-        && prefix < after.len()
-        && before[prefix].same_drawing(&after[prefix])
-    {
-        prefix += 1;
-    }
-    let mut suffix = 0;
-    while suffix < before.len() - prefix
-        && suffix < after.len() - prefix
-        && before[before.len() - 1 - suffix].same_drawing(&after[after.len() - 1 - suffix])
-    {
-        suffix += 1;
-    }
-    let mut changed: Vec<Rect> = before[prefix..before.len() - suffix]
-        .iter()
-        .chain(&after[prefix..after.len() - suffix])
+    let mut changed: Vec<Rect> = changed(&before, &after)
+        .into_iter()
         .map(|item| item.drawn)
         .filter(|r| !r.is_empty())
         .collect();
@@ -288,6 +342,41 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_command_between_changed_ones_is_left_out_of_the_damage() {
+        let (a, b, c) = (Color::WHITE, Color::rgb(0.5, 0.5, 0.5), Color::BLACK);
+        let old = scene(vec![
+            rect(0.0, 0.0, 10.0, 10.0, a),
+            rect(40.0, 40.0, 10.0, 10.0, b),
+            rect(90.0, 0.0, 10.0, 10.0, a),
+        ]);
+        let new = scene(vec![
+            rect(0.0, 0.0, 10.0, 10.0, c),
+            rect(40.0, 40.0, 10.0, 10.0, b),
+            rect(90.0, 0.0, 10.0, 10.0, c),
+        ]);
+        let d = damage(Some(&old), &new);
+        assert_eq!(d.rects.len(), 2, "{d:?}");
+        assert!(
+            !d.rects.iter().any(|r| r.intersects(px(40, 40, 10, 10))),
+            "the middle rectangle did not change: {d:?}"
+        );
+    }
+
+    #[test]
+    fn an_inserted_command_damages_only_itself() {
+        let r = |x: f32| rect(x, 0.0, 6.0, 6.0, Color::WHITE);
+        let old = scene(vec![r(0.0), r(20.0), r(40.0), r(60.0)]);
+        let new = scene(vec![
+            r(0.0),
+            r(20.0),
+            rect(30.0, 30.0, 6.0, 6.0, Color::BLACK),
+            r(40.0),
+            r(60.0),
+        ]);
+        assert_eq!(damage(Some(&old), &new).rects, [px(29, 29, 8, 8)]);
+    }
+
+    #[test]
     fn a_command_that_changes_its_place_in_painter_order_counts_as_changed() {
         let (a, b) = (
             rect(0.0, 0.0, 10.0, 10.0, Color::WHITE),
@@ -295,7 +384,12 @@ mod tests {
         );
         let old = scene(vec![a.clone(), b.clone()]);
         let new = scene(vec![b, a]);
-        assert_eq!(damage(Some(&old), &new).rects, [px(0, 0, 16, 16)]);
+        // Swapping two overlapping rectangles changes only the pixels where they overlap. The one
+        // that kept its place is unchanged, so the damage is the other's bounds, and it covers them.
+        let d = damage(Some(&old), &new);
+        assert_eq!(d.rects.len(), 1);
+        assert!(d.rects[0].union(px(5, 5, 5, 5)) == d.rects[0], "{d:?}");
+        assert!(d.area() < 16 * 16);
     }
 
     #[test]
@@ -369,5 +463,21 @@ mod tests {
         assert_eq!(two.len(), 2, "far apart rectangles stay separate");
         let near = merge(vec![px(0, 0, 10, 10), px(12, 0, 10, 10)]);
         assert_eq!(near, [px(0, 0, 22, 10)]);
+    }
+
+    #[test]
+    fn past_four_rectangles_the_pair_that_adds_the_least_area_merges_first() {
+        // No pair here is cheap (bounding box within twice the area), so only the limit of four
+        // forces a merge. The two big squares would add 30000 pixels; the two tiny ones add 999.
+        let merged = merge(vec![
+            px(0, 0, 100, 100),
+            px(400, 0, 100, 100),
+            px(0, 500, 1, 1),
+            px(1000, 500, 1, 1),
+            px(5000, 5000, 1, 1),
+        ]);
+        assert_eq!(merged.len(), 4);
+        assert!(merged.contains(&px(0, 500, 1001, 1)), "{merged:?}");
+        assert!(merged.contains(&px(0, 0, 100, 100)) && merged.contains(&px(400, 0, 100, 100)));
     }
 }
