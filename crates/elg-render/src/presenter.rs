@@ -50,6 +50,9 @@ pub struct Record {
     pub lose_surface: bool,
     /// Set to have the next image not shown, as for a surface that is not ready: no new surface.
     pub skip_next: bool,
+    /// Set to a generation of the device to have no image shown until the device is that new: a
+    /// surface that is not ready until the device has been replaced.
+    pub skip_before_generation: Option<u64>,
 }
 
 /// A presenter that keeps what it is shown instead of showing it, for tests and for embedding.
@@ -82,6 +85,13 @@ impl Presenter for OffscreenPresenter {
             record.lose_surface = false;
             record.surfaces += 1;
 
+            return Shown::Skipped;
+        }
+
+        if record
+            .skip_before_generation
+            .is_some_and(|generation| context.generation() < generation)
+        {
             return Shown::Skipped;
         }
 

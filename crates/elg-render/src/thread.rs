@@ -263,18 +263,7 @@ impl Worker {
             // frame that was drawn and could not be shown, once it is.
             let outcome = self.draw(id, &frame);
 
-            let Some(window) = self.windows.get_mut(&id) else {
-                continue;
-            };
-
-            if let (Some(FrameOutcome::Presented), Some(sequence)) = (outcome, window.unanswered) {
-                window.unanswered = None;
-                answers.push(FrameResult {
-                    window: id,
-                    sequence,
-                    outcome: FrameOutcome::Presented,
-                });
-            }
+            answers.extend(self.answer_unanswered(id, outcome));
         }
 
         answers
@@ -295,12 +284,17 @@ impl Worker {
 
     /// Lets the device deliver its callbacks and free what it is done with, and starts over on a
     /// new device when this one is lost.
-    fn maintain(&mut self) {
+    ///
+    /// The images drawn again on a new device answer for the frames that were drawn and could not be
+    /// shown, as any image shown later would.
+    fn maintain(&mut self) -> Vec<FrameResult> {
+        let mut answers = Vec::new();
+
         // A poll that does not wait: it is how a lost device is noticed.
         let _ = self.context.device.poll(wgpu::PollType::Poll);
 
         if !self.context.errors().device_lost() {
-            return;
+            return answers;
         }
 
         let surface = self
@@ -311,7 +305,7 @@ impl Worker {
         if let Err(error) = self.context.recover_for(surface) {
             self.failure = Some(error);
 
-            return;
+            return answers;
         }
 
         let mut drew = false;
@@ -324,9 +318,13 @@ impl Worker {
                 continue;
             };
 
-            if self.draw(id, &frame).is_some_and(was_presented) {
+            let outcome = self.draw(id, &frame);
+
+            if outcome.is_some_and(was_presented) {
                 drew = true;
             }
+
+            answers.extend(self.answer_unanswered(id, outcome));
         }
 
         // A device that had nothing to draw is no worse for it.
@@ -341,6 +339,29 @@ impl Worker {
                 "new graphics devices keep being lost before anything is drawn",
             ));
         }
+
+        answers
+    }
+
+    /// The answer for the newest frame that had no outcome, when an image is shown at last.
+    fn answer_unanswered(
+        &mut self,
+        id: WindowId,
+        outcome: Option<FrameOutcome>,
+    ) -> Option<FrameResult> {
+        let window = self.windows.get_mut(&id)?;
+
+        if outcome != Some(FrameOutcome::Presented) {
+            return None;
+        }
+
+        let sequence = window.unanswered.take()?;
+
+        Some(FrameResult {
+            window: id,
+            sequence,
+            outcome: FrameOutcome::Presented,
+        })
     }
 
     fn run(&mut self) {
@@ -358,11 +379,11 @@ impl Worker {
 
             self.turns.fetch_add(1, Ordering::Relaxed);
 
-            // A device lost since the last turn is replaced before anything is drawn on it.
-            self.maintain();
-            self.apply(batch.commands);
-
             let mut results = Vec::new();
+
+            // A device lost since the last turn is replaced before anything is drawn on it.
+            results.extend(self.maintain());
+            self.apply(batch.commands);
 
             for frame in batch.frames {
                 let id = frame.window;
@@ -382,7 +403,7 @@ impl Worker {
                 }
             }
 
-            self.maintain();
+            results.extend(self.maintain());
             results.extend(self.redraw_unasked());
 
             self.device_errors

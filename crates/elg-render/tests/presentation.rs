@@ -544,3 +544,34 @@ fn a_callback_is_never_called_by_the_ask_that_made_it_even_when_its_outcome_is_k
     );
     assert_eq!(take(&mut presentation, &heard), vec![(1, true)]);
 }
+
+#[test]
+fn the_state_of_calling_ends_when_a_callback_panics_outside_a_run_and_the_panic_goes_on() {
+    // No app is running, so the panic of an app's callback goes to whoever called.
+    let mut presentation = WindowPresentation::new();
+    let heard = Heard::default();
+
+    post_in_turn(&mut presentation, 1, false);
+    presentation.resulted(1, FrameOutcome::Presented);
+    presentation.ask(Box::new(|_| panic!("the app's callback panics")));
+    presentation.settle(false);
+
+    let mut calls = Vec::new();
+
+    presentation.take_ready(&mut calls);
+
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        call_presented(&mut calls);
+    }));
+
+    assert!(unwound.is_err());
+    assert!(
+        !WindowPresentation::calling_callbacks(),
+        "left even by a panic"
+    );
+
+    // So a callback asked after it is an ordinary one, not put off to the next turn.
+    presentation.ask(heard.callback(2));
+
+    assert!(!presentation.deferred());
+}

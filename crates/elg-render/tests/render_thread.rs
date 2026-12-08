@@ -722,3 +722,48 @@ fn a_window_with_no_size_is_not_drawn_and_says_it_is_hidden() {
     assert_eq!(count(&record), 1);
     assert_eq!(h.thread.device_errors(), 0);
 }
+
+#[test]
+fn a_device_lost_before_an_image_is_shown_again_answers_for_the_frame_that_had_no_outcome() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+    let b = bar(20.0, red());
+
+    let first = h.post(1, &a, false);
+    h.wait(first);
+    h.results();
+
+    // The changed frame is drawn and cannot be shown, and neither can anything until the device has
+    // been replaced; it has no outcome.
+    record.lock().unwrap().skip_before_generation = Some(1);
+
+    let skipped = h.post(1, &b, false);
+    h.wait(skipped);
+
+    // The device is lost, and the window is drawn on a new one, which shows it.
+    let lose = h.lose_device.lock().unwrap().clone().unwrap();
+
+    lose();
+
+    let deadline = Instant::now() + LONG;
+
+    while count(&record) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Whoever waits for the frame is answered, once, however it came to be shown.
+    let deadline = Instant::now() + LONG;
+    let mut answers = Vec::new();
+
+    while answers.is_empty() && Instant::now() < deadline {
+        answers = h.results();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    assert_eq!(answers, vec![result(1, skipped, FrameOutcome::Presented)]);
+
+    std::thread::sleep(Duration::from_millis(150));
+
+    assert!(h.results().is_empty(), "it is not answered twice");
+}
