@@ -150,6 +150,18 @@ impl FontLibrary {
             .map(|(i, _)| FontId(i as u64))
     }
 
+    /// A hash of the data of `id` and its face index, the same on every machine and run. It is the
+    /// identity glyph caches use for a font. Hashing reads all of the data, so call it off the UI
+    /// thread.
+    pub fn data_hash(&self, id: FontId) -> Option<u64> {
+        let entry = self.fonts.get(id.0 as usize)?;
+
+        Some(
+            crate::stable_hash(&entry.data)
+                ^ u64::from(entry.index).wrapping_mul(0x9e37_79b9_7f4a_7c15),
+        )
+    }
+
     /// How many fonts are registered.
     pub fn len(&self) -> usize {
         self.fonts.len()
