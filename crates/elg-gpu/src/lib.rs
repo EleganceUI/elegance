@@ -25,10 +25,10 @@ pub use pipeline_cache::{CacheIdentity, DEFAULT_CAP as PIPELINE_CACHE_CAP, Pipel
 pub use pipeline_settings::PipelineCacheSettings;
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};
 pub use quads::{
-    BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, TileOptions, build_plan, build_plan_in,
-    build_plan_tiled, clear_color,
+    BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, TileOptions, build_plan, build_plan_ahead,
+    build_plan_in, build_plan_tiled, clear_color,
 };
 pub use renderer::{RenderReport, Renderer};
-pub use retention::{Limits, Stamp, evict};
+pub use retention::{Idle, Limits, Retained, Stamp, evict, share_budget};
 pub use target::{TARGET_FORMAT, Target};
 pub use tiles::{TILE_SIDE, TileCache, TileKey, TileLookup, TileUse};

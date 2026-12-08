@@ -5,7 +5,7 @@ use crate::{Effects, GlyphPlacements, PathMask, glyph_key};
 use crate::{Kind, Paint, QuadInstance, downsample_factor};
 use elg_display::{
     BoxShadowCommand, Command, GlyphRun, Image, ImageCommand, InnerShadowCommand, Layer,
-    PathCommand, RectCommand, Scene, Scroll,
+    PathCommand, RectCommand, Scene, Scroll, content_bounds,
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
@@ -126,6 +126,11 @@ struct Builder<'a> {
     /// Scroll ids that are drawn directly.
     direct: Option<&'a HashSet<u64>>,
     tile_uses: Vec<TileUse>,
+    /// How many more tiles may be drawn ahead of time. `Some` makes the builder plan nothing but
+    /// those tiles: it leaves out the window's pass and what the frame shows.
+    ahead: Option<usize>,
+    /// The passes of the tiles drawn ahead, with the layers inside them.
+    ahead_passes: Vec<Pass>,
 }
 
 fn radii_in_pixels(radii: CornerRadii, scale: f32, rect: Rect) -> [f32; 4] {
@@ -811,6 +816,12 @@ impl Builder<'_> {
     }
 
     fn tiled(&mut self, scroll: &Scroll, grid: &TileGrid, inner: &ClipState) {
+        if self.ahead.is_some() {
+            self.tiles_ahead(scroll, grid);
+
+            return;
+        }
+
         // Every tile draws all of the content, so what it cannot draw is counted once, not per tile.
         let mut unsupported = 0;
 
@@ -823,13 +834,14 @@ impl Builder<'_> {
                 self.next_layer += 1;
 
                 if !kept {
-                    unsupported = unsupported.max(self.draw_tile(scroll, layer, key));
+                    unsupported = unsupported.max(self.draw_tile(scroll, layer, key, false));
                 }
 
                 self.tile_uses.push(TileUse {
                     layer,
                     key,
                     drawn: !kept,
+                    ahead: false,
                 });
 
                 let place = Rect::new(
@@ -854,7 +866,8 @@ impl Builder<'_> {
 
     /// Adds the pass that draws one tile of a scroll view's content, whole, and returns how many
     /// commands in it cannot be drawn yet.
-    fn draw_tile(&mut self, scroll: &Scroll, layer: u32, key: TileKey) -> usize {
+    fn draw_tile(&mut self, scroll: &Scroll, layer: u32, key: TileKey, ahead: bool) -> usize {
+        let passes_before = self.finished.len();
         let side = TILE_SIDE as f32;
         let inside = Rect::new(0.0, 0.0, side, side);
 
@@ -887,7 +900,68 @@ impl Builder<'_> {
             ..Pass::default()
         });
 
+        // A tile drawn ahead of time is all that is wanted of its frame.
+        if ahead {
+            let passes = self.finished.split_off(passes_before);
+
+            self.ahead_passes.extend(passes);
+        }
+
         unsupported
+    }
+
+    /// Plans the tiles one tile outside what a scroll view shows, where its content reaches and
+    /// they are not kept, while the plan may still draw tiles ahead of time.
+    fn tiles_ahead(&mut self, scroll: &Scroll, grid: &TileGrid) {
+        let s = self.scale;
+        let side = TILE_SIDE as f32;
+        let bounds = content_bounds(scroll, s);
+        let content = Rect::new(
+            bounds.x * s,
+            bounds.y * s,
+            bounds.width * s,
+            bounds.height * s,
+        );
+
+        for y in grid.first.1 - 1..=grid.last.1 + 1 {
+            for x in grid.first.0 - 1..=grid.last.0 + 1 {
+                let shown = (grid.first.0..=grid.last.0).contains(&x)
+                    && (grid.first.1..=grid.last.1).contains(&y);
+
+                if shown {
+                    continue;
+                }
+
+                if self.ahead == Some(0) {
+                    return;
+                }
+
+                let place = Rect::new(x as f32 * side, y as f32 * side, side, side);
+
+                if place.intersection(content).is_empty() {
+                    continue;
+                }
+
+                let key = TileKey::new(scroll.id, x, y, s);
+                let present = self.tiles.as_mut().is_some_and(|t| t.is_present(key));
+
+                if present {
+                    continue;
+                }
+
+                let layer = self.next_layer;
+                self.next_layer += 1;
+
+                self.draw_tile(scroll, layer, key, true);
+                self.tile_uses.push(TileUse {
+                    layer,
+                    key,
+                    drawn: true,
+                    ahead: true,
+                });
+                self.ahead = self.ahead.map(|left| left - 1);
+            }
+        }
     }
 }
 
@@ -1005,6 +1079,8 @@ pub fn build_plan_tiled<'a>(
         tiles: lookup,
         direct,
         tile_uses: Vec::new(),
+        ahead: None,
+        ahead_passes: Vec::new(),
     };
     let clip = ClipState {
         shape: window,
@@ -1029,6 +1105,58 @@ pub fn build_plan_tiled<'a>(
     });
     Plan {
         passes,
+        tiles: builder.tile_uses,
+    }
+}
+
+/// The plan for drawing up to `most` of the tiles one tile outside what `scene`'s scroll views
+/// show, where their content reaches and they are not kept yet. It draws nothing of the window.
+pub fn build_plan_ahead<'a>(
+    scene: &Scene,
+    effects: Effects,
+    glyphs: &'a GlyphPlacements,
+    tiles: TileOptions<'a>,
+    most: usize,
+) -> Plan {
+    let s = if scene.scale.is_finite() && scene.scale > 0.0 {
+        scene.scale
+    } else {
+        0.0
+    };
+    let window = Rect::new(
+        0.0,
+        0.0,
+        (scene.size.width * s).ceil(),
+        (scene.size.height * s).ceil(),
+    );
+    let mut builder = Builder {
+        glyphs,
+        scale: s,
+        effects,
+        current: QuadBatch::default(),
+        finished: Vec::new(),
+        next_layer: 0,
+        tiles: Some(tiles.lookup),
+        direct: Some(tiles.direct),
+        tile_uses: Vec::new(),
+        ahead: Some(most),
+        ahead_passes: Vec::new(),
+    };
+    let clip = ClipState {
+        shape: window,
+        radii: [0.0; 4],
+        scissor: window,
+        shift: Point::default(),
+        origin: Point::default(),
+        image: window,
+        region: window,
+        tileable: true,
+    };
+
+    builder.commands(&scene.commands, &clip);
+
+    Plan {
+        passes: builder.ahead_passes,
         tiles: builder.tile_uses,
     }
 }

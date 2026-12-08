@@ -5,7 +5,8 @@ use crate::retention::share_budget;
 use crate::{
     Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphMode, GlyphPlacements, GpuContext,
     LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source,
-    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, build_plan_tiled, clear_color,
+    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, build_plan_ahead,
+    build_plan_tiled, clear_color,
 };
 use crate::{Kind, QuadInstance, ReaderSpec};
 use elg_display::{Damage, PixelRect, Scene, ScrollChanges, duplicate_scroll_ids};
@@ -543,6 +544,40 @@ impl Renderer {
         self.keep_tiles = keep;
     }
 
+    /// Draws up to `most` of the tiles one tile outside what `scene`'s scroll views show, where
+    /// their content reaches, for the frames that scroll to them. Draws nothing of `target`.
+    /// Returns how many were drawn; none unless tiles are kept from frame to frame.
+    pub fn draw_tiles_ahead(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        target: &Target,
+        most: usize,
+    ) -> usize {
+        if !self.keep_tiles || self.direct_scrolls {
+            return 0;
+        }
+
+        self.begin_frame(context);
+
+        let glyphs = self.prepare_glyphs(context, scene);
+        let direct = duplicate_scroll_ids(scene);
+        let options = TileOptions {
+            lookup: &mut self.tiles,
+            direct: &direct,
+        };
+        let plan = build_plan_ahead(scene, context.effects(), &glyphs, options, most);
+        let count = plan.tiles.len();
+
+        if count > 0 {
+            self.run_plan(context, scene, &plan, target, None);
+        }
+
+        self.end_frame(context);
+
+        count
+    }
+
     /// Makes scroll views draw their content directly instead of from tiles, for comparing the two.
     pub fn draw_scrolls_directly(&mut self, direct: bool) {
         self.direct_scrolls = direct;
@@ -733,7 +768,7 @@ impl Renderer {
 
             // A tile that was drawn is kept for the frames that follow.
             if let Some(tile) = plan.tiles.iter().find(|t| t.drawn && t.layer == id) {
-                self.tiles.insert(tile.key, image, group);
+                self.tiles.insert(tile.key, image, group, tile.ahead);
 
                 continue;
             }

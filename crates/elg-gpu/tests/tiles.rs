@@ -337,3 +337,100 @@ fn text_in_a_scaled_layer_in_a_scroll_view_is_redrawn_in_the_tile_it_lands_in() 
     assert!(lit(&expected) > 200, "the enlarged text shows");
     assert!(largest_difference(&drawn, &expected) <= 1);
 }
+
+/// Renders `scene` until a frame has nothing to draw and the frame renderer wants no more frames.
+fn settle(frames: &mut FrameRenderer, context: &GpuContext, scene: &Scene) {
+    for _ in 0..50 {
+        frames.render(context, scene);
+
+        if !frames.needs_frame() {
+            return;
+        }
+    }
+
+    panic!("the frame renderer never settled");
+}
+
+#[test]
+fn tiles_next_to_what_shows_are_drawn_ahead_in_frames_with_nothing_to_draw() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+
+    frames.render(&context, &scroll_scene(0.0, None));
+
+    // The first frame drew what it needed and nothing more.
+    assert_eq!(frames.tiles_drawn(), 1);
+    assert_eq!(frames.tiles_drawn_ahead(), 0);
+    assert!(
+        frames.needs_frame(),
+        "tiles may be missing next to the view"
+    );
+
+    settle(&mut frames, &context, &scroll_scene(0.0, None));
+
+    // The content reaches the next tile down, and no other tile around the view.
+    assert_eq!(frames.tiles_drawn_ahead(), 1);
+    assert_eq!(frames.tiles().len(), 2);
+
+    // Scrolling to it draws no tile for the frame, and the frame equals a full redraw.
+    let scrolled = scroll_scene(100.0, None);
+
+    frames.render(&context, &scrolled);
+
+    assert_eq!(frames.tiles_drawn(), 1, "the tile was there already");
+
+    let drawn = frames.image().unwrap().read_pixels(&context);
+
+    assert!(largest_difference(&drawn, &whole(&context, &scrolled)) <= 1);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn a_tile_drawn_ahead_shows_a_change_that_was_made_while_it_waited() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+
+    settle(&mut frames, &context, &scroll_scene(0.0, None));
+
+    assert_eq!(frames.tiles_drawn_ahead(), 1);
+
+    // Row 14 is in the tile below the view, which was drawn ahead: it is drawn again.
+    let changed = scroll_scene(0.0, Some(14));
+
+    settle(&mut frames, &context, &changed);
+
+    assert_eq!(frames.tiles_drawn_ahead(), 2);
+
+    let scrolled = scroll_scene(100.0, Some(14));
+
+    frames.render(&context, &scrolled);
+
+    let drawn = frames.image().unwrap().read_pixels(&context);
+
+    assert!(largest_difference(&drawn, &whole(&context, &scrolled)) <= 1);
+}
+
+#[test]
+fn tiles_drawn_ahead_are_idle_images_that_count_against_the_budget() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+    let scene = scroll_scene(0.0, None);
+
+    frames.render(&context, &scene);
+
+    // The tile the frame composited is needed by it, so it is not idle.
+    assert!(elg_gpu::Retained::idle(frames.tiles()).is_empty());
+
+    settle(&mut frames, &context, &scene);
+
+    // With the frame over, that tile and the one drawn ahead are kept for reuse.
+    let idle = elg_gpu::Retained::idle(frames.tiles());
+
+    assert_eq!(idle.len(), 2);
+    assert!(idle.iter().all(|tile| tile.bytes == 256 * 256 * 4));
+}

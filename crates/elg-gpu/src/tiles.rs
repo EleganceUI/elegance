@@ -59,12 +59,18 @@ pub struct TileUse {
     pub key: TileKey,
     /// Whether the plan draws the tile; otherwise it is taken from the cache.
     pub drawn: bool,
+    /// Whether the tile is drawn ahead of time, outside what the frame shows, and so is not
+    /// composited by it.
+    pub ahead: bool,
 }
 
 /// Tells the plan builder which tiles are already kept.
 pub trait TileLookup {
     /// Whether the tile is kept. Asking counts as using it in the frame being drawn.
     fn is_kept(&mut self, key: TileKey) -> bool;
+
+    /// Whether the tile is kept, without counting as using it.
+    fn is_present(&mut self, key: TileKey) -> bool;
 }
 
 struct Kept {
@@ -81,6 +87,7 @@ pub struct TileCache {
     frame: u64,
     now: f64,
     drawn: u64,
+    drawn_ahead: u64,
 }
 
 impl TileCache {
@@ -121,11 +128,18 @@ impl TileCache {
         Some(tile.group.clone())
     }
 
-    /// Keeps a tile that was just drawn.
-    pub fn insert(&mut self, key: TileKey, image: Target, group: wgpu::BindGroup) {
-        let stamp = Stamp::new(self.frame, self.now, TILE_BYTES);
+    /// Keeps a tile that was just drawn. One drawn ahead of time is not needed by the frame, so it
+    /// counts against the budget for kept images like any tile no frame is using.
+    pub fn insert(&mut self, key: TileKey, image: Target, group: wgpu::BindGroup, ahead: bool) {
+        let frame = if ahead { 0 } else { self.frame };
+        let stamp = Stamp::new(frame, self.now, TILE_BYTES);
 
-        self.drawn += 1;
+        if ahead {
+            self.drawn_ahead += 1;
+        } else {
+            self.drawn += 1;
+        }
+
         self.tiles.insert(
             key,
             Kept {
@@ -174,9 +188,19 @@ impl TileCache {
         self.tiles.values().map(|tile| tile.stamp.bytes).sum()
     }
 
-    /// How many tiles have been drawn since the cache was made.
+    /// How many tiles a frame needed and drew since the cache was made.
     pub fn drawn(&self) -> u64 {
         self.drawn
+    }
+
+    /// How many tiles were drawn ahead of time since the cache was made.
+    pub fn drawn_ahead(&self) -> u64 {
+        self.drawn_ahead
+    }
+
+    /// Whether the tile is kept; asking does not count as using it.
+    pub fn contains(&self, key: &TileKey) -> bool {
+        self.tiles.contains_key(key)
     }
 }
 
@@ -203,6 +227,10 @@ impl Retained for TileCache {
 impl TileLookup for TileCache {
     fn is_kept(&mut self, key: TileKey) -> bool {
         self.take_group(&key).is_some()
+    }
+
+    fn is_present(&mut self, key: TileKey) -> bool {
+        self.contains(&key)
     }
 }
 

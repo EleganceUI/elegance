@@ -7,6 +7,13 @@ use elg_geometry::Rect;
 use elg_text::GlyphKey;
 use std::collections::HashSet;
 
+/// How many tiles outside what a scroll view shows are drawn in one frame that has nothing else to
+/// draw.
+const MOST_AHEAD_PER_FRAME: usize = 4;
+
+/// How many such frames may follow one change before the work is left for the next.
+const MOST_AHEAD_ROUNDS: u32 = 100;
+
 /// What drawing a frame did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FrameOutcome {
@@ -24,6 +31,10 @@ pub struct FrameRenderer {
     full_redraw: bool,
     frames_drawn: u64,
     generation: u64,
+    /// Set when tiles outside what the scroll views show may still be missing.
+    ahead_pending: bool,
+    /// How many frames have drawn tiles ahead since the work was last started over.
+    ahead_rounds: u32,
 }
 
 impl Default for FrameRenderer {
@@ -47,6 +58,8 @@ impl FrameRenderer {
             full_redraw: false,
             frames_drawn: 0,
             generation: 0,
+            ahead_pending: false,
+            ahead_rounds: 0,
         }
     }
 
@@ -74,7 +87,7 @@ impl FrameRenderer {
 
     /// Whether glyph fields are still being made, so a frame is worth drawing when they are.
     pub fn needs_frame(&self) -> bool {
-        self.renderer.glyphs_pending()
+        self.renderer.glyphs_pending() || self.ahead_pending
     }
 
     /// Chooses whether frames wait for glyph fields. See [`GlyphMode`](crate::GlyphMode).
@@ -107,15 +120,59 @@ impl FrameRenderer {
         self.renderer.tiles()
     }
 
-    /// How many scroll view tiles have been drawn since this renderer was made.
+    /// How many scroll view tiles a frame needed and drew since this renderer was made.
     pub fn tiles_drawn(&self) -> u64 {
         self.renderer.tiles().drawn()
+    }
+
+    /// How many scroll view tiles were drawn ahead of time, in frames that had nothing to draw.
+    pub fn tiles_drawn_ahead(&self) -> u64 {
+        self.renderer.tiles().drawn_ahead()
+    }
+
+    /// Draws a few of the tiles one tile outside what the scroll views show, so that scrolling
+    /// finds them drawn. It runs in a frame with nothing to draw, a few tiles at a time.
+    fn draw_tiles_ahead(&mut self, context: &GpuContext, scene: &Scene) {
+        if !self.ahead_pending {
+            return;
+        }
+
+        let Some(image) = self.image.as_ref() else {
+            self.ahead_pending = false;
+
+            return;
+        };
+
+        let drawn = self
+            .renderer
+            .draw_tiles_ahead(context, scene, image, MOST_AHEAD_PER_FRAME);
+
+        // More may be missing until a pass draws none. Tiles that are released as fast as they are
+        // drawn, for lack of budget, would never end, so the rounds are limited.
+        self.ahead_rounds += 1;
+        self.ahead_pending = drawn > 0 && self.ahead_rounds < MOST_AHEAD_ROUNDS;
+    }
+
+    fn start_drawing_ahead(&mut self) {
+        self.ahead_pending = true;
+        self.ahead_rounds = 0;
     }
 
     /// Releases the scroll view tiles that no longer match `scene`: those whose content changed
     /// since the previous frame, whether it is on show or not, and those that waited for glyphs
     /// that have arrived.
     fn release_tiles(&mut self, scene: &Scene, arrived: &HashSet<GlyphKey>) {
+        let kept = self.renderer.tiles().len();
+
+        self.release_changed_tiles(scene, arrived);
+
+        // A tile that was released may be one of those drawn ahead.
+        if self.renderer.tiles().len() != kept {
+            self.start_drawing_ahead();
+        }
+    }
+
+    fn release_changed_tiles(&mut self, scene: &Scene, arrived: &HashSet<GlyphKey>) {
         let Some(previous) = self.previous.as_ref().filter(|_| !self.full_redraw) else {
             self.renderer.release_all_tiles();
 
@@ -163,6 +220,8 @@ impl FrameRenderer {
         };
         if damage.is_empty() {
             self.previous = Some(scene.clone());
+            self.draw_tiles_ahead(context, scene);
+
             return FrameOutcome::NoDamage;
         }
         if !image_fits {
@@ -176,6 +235,7 @@ impl FrameRenderer {
         }
         self.previous = Some(scene.clone());
         self.frames_drawn += 1;
+        self.start_drawing_ahead();
         FrameOutcome::Drawn(damage)
     }
 }

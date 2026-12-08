@@ -15,6 +15,10 @@ impl TileLookup for Kept {
     fn is_kept(&mut self, _key: TileKey) -> bool {
         self.0
     }
+
+    fn is_present(&mut self, _key: TileKey) -> bool {
+        self.0
+    }
 }
 
 fn planned(scene: &Scene, kept: bool, region: Option<Rect>) -> elg_gpu::Plan {

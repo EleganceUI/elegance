@@ -88,6 +88,23 @@ fn content_changes(
         .collect()
 }
 
+/// The area a scroll view's content can draw in, in the content's own points: everything it draws,
+/// seen or not.
+pub fn content_bounds(scroll: &Scroll, scale: f32) -> Rect {
+    let mut items = Vec::new();
+
+    collect(&scroll.children, scale, &mut Vec::new(), &mut items);
+
+    let mut bounds = items
+        .iter()
+        .map(|item| item.drawn)
+        .filter(|area| !area.is_empty());
+
+    let first = bounds.next().unwrap_or_default();
+
+    bounds.fold(first, |all, area| all.union(area))
+}
+
 /// The scroll ids that more than one scroll view of `scene` has.
 pub fn duplicate_scroll_ids(scene: &Scene) -> HashSet<u64> {
     let mut seen = HashSet::new();
