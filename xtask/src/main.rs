@@ -19,37 +19,46 @@ fn have(program: &str) -> bool {
     Command::new(program).arg("--help").output().is_ok()
 }
 
-/// A real window drawn in, on a virtual X server, at a scale of 1 and at 1.5. A virtual X server
+/// Real windows, on a virtual X server: the platform's own smoke test at a scale of 1 and at 1.5, and
+/// an app run through its entry point at both, and refused off the main thread. A virtual X server
 /// has no adapter but the CPU one that can present, which is the one asked for. Without `xvfb-run`
-/// the check is left out, and says so.
+/// the checks are left out, and say so.
 fn window_smoke() -> bool {
     if !have("xvfb-run") {
-        eprintln!("xtask: no xvfb-run, so the window smoke test is not run");
+        eprintln!("xtask: no xvfb-run, so the window smoke tests are not run");
 
         return true;
     }
 
-    ["1", "1.5"].iter().all(|scale| {
-        run_with(
-            "xvfb-run",
-            &[
-                "-a",
-                "-s",
-                "-screen 0 1024x768x24",
-                "cargo",
-                "test",
-                "-p",
-                "elg-platform-winit",
-                "--test",
-                "window_smoke",
-            ],
-            // The test must not pass by skipping: an adapter that can present is required.
-            &[
-                ("ELG_GPU_SOFTWARE", "1"),
-                ("ELG_GPU_REQUIRED", "1"),
-                ("WINIT_X11_SCALE_FACTOR", scale),
-            ],
-        )
+    let tests = [
+        ("elg-platform-winit", "window_smoke"),
+        ("elg-app", "run_smoke"),
+        ("elg-app", "run_thread"),
+    ];
+
+    tests.iter().all(|(package, test)| {
+        ["1", "1.5"].iter().all(|scale| {
+            run_with(
+                "xvfb-run",
+                &[
+                    "-a",
+                    "-s",
+                    "-screen 0 1024x768x24",
+                    "cargo",
+                    "test",
+                    "-p",
+                    package,
+                    "--test",
+                    test,
+                ],
+                // The test must not pass by skipping: an adapter that can present is required.
+                &[
+                    ("ELG_GPU_SOFTWARE", "1"),
+                    ("ELG_GPU_REQUIRED", "1"),
+                    ("WINIT_X11_SCALE_FACTOR", scale),
+                ],
+            )
+        })
     })
 }
 

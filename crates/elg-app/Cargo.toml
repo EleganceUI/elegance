@@ -21,3 +21,13 @@ elg-paint.workspace = true
 
 [lints]
 workspace = true
+
+# winit allows one event loop to a process, on its main thread: one program that goes through the
+# real entry point, not a test harness.
+[[test]]
+name = "run_smoke"
+harness = false
+
+[[test]]
+name = "run_thread"
+harness = false

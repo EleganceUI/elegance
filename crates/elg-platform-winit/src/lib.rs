@@ -256,18 +256,13 @@ impl WinitPlatform {
             return Err(Error::gpu("a platform already exists in this process"));
         }
 
-        let built = EventLoop::<Wake>::with_user_event().build();
+        // Held from here, so that the claim is let go of if building the loop fails or panics, as
+        // winit does where it is made on the wrong thread.
+        let made = Made;
 
-        let event_loop = match built {
-            Ok(event_loop) => event_loop,
-            Err(error) => {
-                MADE.store(false, Ordering::SeqCst);
-
-                return Err(Error::gpu(format!(
-                    "could not start the event loop: {error}"
-                )));
-            }
-        };
+        let event_loop = EventLoop::<Wake>::with_user_event()
+            .build()
+            .map_err(|error| Error::gpu(format!("could not start the event loop: {error}")))?;
 
         let proxy = event_loop.create_proxy();
 
@@ -276,7 +271,7 @@ impl WinitPlatform {
             event_loop,
             proxy,
             next_id: 1,
-            _made: Made,
+            _made: made,
         })
     }
 
