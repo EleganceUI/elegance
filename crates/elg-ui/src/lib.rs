@@ -11,6 +11,7 @@ mod modifiers;
 mod prop;
 mod shapes;
 mod stacks;
+mod theme;
 mod tree;
 mod view;
 
@@ -26,5 +27,9 @@ pub use modifiers::{
 pub use prop::{IntoProp, Prop};
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
+pub use theme::{
+    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
+    ThemeColors, ThemeKey, TintKey,
+};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
