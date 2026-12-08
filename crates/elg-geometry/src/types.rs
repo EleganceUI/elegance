@@ -95,6 +95,76 @@ impl Rect {
         Size::new(self.width, self.height)
     }
 
+    /// Whether the rectangle covers no area.
+    pub fn is_empty(&self) -> bool {
+        !(self.width > 0.0 && self.height > 0.0)
+    }
+
+    /// The area, 0 for an empty rectangle.
+    pub fn area(&self) -> f32 {
+        if self.is_empty() {
+            0.0
+        } else {
+            self.width * self.height
+        }
+    }
+
+    /// The smallest rectangle holding both. An empty rectangle contributes nothing.
+    pub fn union(&self, other: Rect) -> Rect {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return *self;
+        }
+        let (x0, y0) = (
+            self.min_x().min(other.min_x()),
+            self.min_y().min(other.min_y()),
+        );
+        let (x1, y1) = (
+            self.max_x().max(other.max_x()),
+            self.max_y().max(other.max_y()),
+        );
+        Rect::new(x0, y0, x1 - x0, y1 - y0)
+    }
+
+    /// The area both cover, or an empty rectangle when they do not overlap.
+    pub fn intersection(&self, other: Rect) -> Rect {
+        let (x0, y0) = (
+            self.min_x().max(other.min_x()),
+            self.min_y().max(other.min_y()),
+        );
+        let (x1, y1) = (
+            self.max_x().min(other.max_x()),
+            self.max_y().min(other.max_y()),
+        );
+        if x1 > x0 && y1 > y0 {
+            Rect::new(x0, y0, x1 - x0, y1 - y0)
+        } else {
+            Rect::default()
+        }
+    }
+
+    /// Whether the two overlap by some area.
+    pub fn intersects(&self, other: Rect) -> bool {
+        !self.intersection(other).is_empty()
+    }
+
+    /// Grows every edge outward by `amount`; a negative amount shrinks, stopping at empty.
+    pub fn outset(&self, amount: f32) -> Rect {
+        Rect::new(
+            self.x - amount,
+            self.y - amount,
+            self.width + 2.0 * amount,
+            self.height + 2.0 * amount,
+        )
+    }
+
+    /// Moves the rectangle.
+    pub fn translated(&self, dx: f32, dy: f32) -> Rect {
+        Rect::new(self.x + dx, self.y + dy, self.width, self.height)
+    }
+
     /// Moves every edge in by `amount`. The origin always moves; a size that would go negative
     /// stops at zero.
     pub fn inset(&self, amount: f32) -> Rect {
@@ -327,6 +397,22 @@ mod tests {
     fn inset_always_moves_the_origin_and_clamps_the_size() {
         let rect = Rect::new(0.0, 0.0, 10.0, 4.0).inset(3.0);
         assert_eq!(rect, Rect::new(3.0, 3.0, 4.0, 0.0));
+    }
+
+    #[test]
+    fn union_intersection_and_outset() {
+        let a = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let b = Rect::new(5.0, 5.0, 10.0, 10.0);
+        assert_eq!(a.union(b), Rect::new(0.0, 0.0, 15.0, 15.0));
+        assert_eq!(a.intersection(b), Rect::new(5.0, 5.0, 5.0, 5.0));
+        assert!(
+            a.intersects(b) && !a.intersects(Rect::new(10.0, 0.0, 5.0, 5.0)),
+            "touching edges do not overlap"
+        );
+        assert_eq!(a.union(Rect::default()), a);
+        assert_eq!(a.outset(1.0), Rect::new(-1.0, -1.0, 12.0, 12.0));
+        assert_eq!(a.translated(2.0, -1.0).area(), 100.0);
+        assert!(Rect::new(0.0, 0.0, f32::NAN, 5.0).is_empty());
     }
 
     #[test]
