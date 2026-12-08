@@ -1,0 +1,373 @@
+//! Basic geometry types. Units are points; y grows downward.
+
+/// A size in whole pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PixelSize {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+}
+
+/// A position.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Point {
+    /// Horizontal position.
+    pub x: f32,
+    /// Vertical position.
+    pub y: f32,
+}
+
+impl Point {
+    /// A point at `(x, y)`.
+    pub const fn new(x: f32, y: f32) -> Self {
+        Self { x, y }
+    }
+}
+
+/// A width and a height.
+///
+/// Deliberately not `PartialEq`: sizes hold computed floats that callers should compare with a
+/// tolerance or field by field.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Size {
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
+impl Size {
+    /// A size of `width` by `height`.
+    pub const fn new(width: f32, height: f32) -> Self {
+        Self { width, height }
+    }
+}
+
+/// An axis-aligned rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Rect {
+    /// Left edge.
+    pub x: f32,
+    /// Top edge.
+    pub y: f32,
+    /// Width.
+    pub width: f32,
+    /// Height.
+    pub height: f32,
+}
+
+impl Rect {
+    /// A rectangle with its top-left corner at `(x, y)`.
+    pub const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// The left edge.
+    pub fn min_x(&self) -> f32 {
+        self.x
+    }
+
+    /// The top edge.
+    pub fn min_y(&self) -> f32 {
+        self.y
+    }
+
+    /// The right edge.
+    pub fn max_x(&self) -> f32 {
+        self.x + self.width
+    }
+
+    /// The bottom edge.
+    pub fn max_y(&self) -> f32 {
+        self.y + self.height
+    }
+
+    /// The middle of the rectangle.
+    pub fn center(&self) -> Point {
+        Point::new(self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+
+    /// The width and height.
+    pub fn size(&self) -> Size {
+        Size::new(self.width, self.height)
+    }
+
+    /// Moves every edge in by `amount`. The origin always moves; a size that would go negative
+    /// stops at zero.
+    pub fn inset(&self, amount: f32) -> Rect {
+        Rect::new(
+            self.x + amount,
+            self.y + amount,
+            (self.width - 2.0 * amount).max(0.0),
+            (self.height - 2.0 * amount).max(0.0),
+        )
+    }
+}
+
+/// The radius of each corner of a rounded rectangle.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CornerRadii {
+    /// Top-left radius.
+    pub top_left: f32,
+    /// Top-right radius.
+    pub top_right: f32,
+    /// Bottom-right radius.
+    pub bottom_right: f32,
+    /// Bottom-left radius.
+    pub bottom_left: f32,
+}
+
+impl CornerRadii {
+    /// The same radius on every corner.
+    pub const fn all(radius: f32) -> Self {
+        Self {
+            top_left: radius,
+            top_right: radius,
+            bottom_right: radius,
+            bottom_left: radius,
+        }
+    }
+}
+
+/// Space on each side. Leading and trailing flip with the layout direction.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct EdgeInsets {
+    /// Top inset.
+    pub top: f32,
+    /// Leading inset.
+    pub leading: f32,
+    /// Bottom inset.
+    pub bottom: f32,
+    /// Trailing inset.
+    pub trailing: f32,
+}
+
+impl EdgeInsets {
+    /// The same inset on every side.
+    pub const fn all(length: f32) -> Self {
+        Self {
+            top: length,
+            leading: length,
+            bottom: length,
+            trailing: length,
+        }
+    }
+
+    /// `horizontal` on leading and trailing, `vertical` on top and bottom.
+    pub const fn symmetric(horizontal: f32, vertical: f32) -> Self {
+        Self {
+            top: vertical,
+            leading: horizontal,
+            bottom: vertical,
+            trailing: horizontal,
+        }
+    }
+}
+
+/// A horizontal position within a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum HorizontalAlignment {
+    /// The leading edge.
+    Leading,
+    /// The middle.
+    #[default]
+    Center,
+    /// The trailing edge.
+    Trailing,
+}
+
+/// A vertical position within a space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VerticalAlignment {
+    /// The top edge.
+    Top,
+    /// The middle.
+    #[default]
+    Center,
+    /// The bottom edge.
+    Bottom,
+}
+
+/// Where a view sits inside the space it is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Alignment {
+    /// The horizontal part.
+    pub horizontal: HorizontalAlignment,
+    /// The vertical part.
+    pub vertical: VerticalAlignment,
+}
+
+impl Alignment {
+    /// Centered both ways.
+    pub const CENTER: Self = Self::new(HorizontalAlignment::Center, VerticalAlignment::Center);
+    /// Centered along the top.
+    pub const TOP: Self = Self::new(HorizontalAlignment::Center, VerticalAlignment::Top);
+    /// Centered along the bottom.
+    pub const BOTTOM: Self = Self::new(HorizontalAlignment::Center, VerticalAlignment::Bottom);
+    /// Centered against the leading edge.
+    pub const LEADING: Self = Self::new(HorizontalAlignment::Leading, VerticalAlignment::Center);
+    /// Centered against the trailing edge.
+    pub const TRAILING: Self = Self::new(HorizontalAlignment::Trailing, VerticalAlignment::Center);
+    /// The top-leading corner.
+    pub const TOP_LEADING: Self = Self::new(HorizontalAlignment::Leading, VerticalAlignment::Top);
+    /// The top-trailing corner.
+    pub const TOP_TRAILING: Self = Self::new(HorizontalAlignment::Trailing, VerticalAlignment::Top);
+    /// The bottom-leading corner.
+    pub const BOTTOM_LEADING: Self =
+        Self::new(HorizontalAlignment::Leading, VerticalAlignment::Bottom);
+    /// The bottom-trailing corner.
+    pub const BOTTOM_TRAILING: Self =
+        Self::new(HorizontalAlignment::Trailing, VerticalAlignment::Bottom);
+
+    /// An alignment from its two parts.
+    pub const fn new(horizontal: HorizontalAlignment, vertical: VerticalAlignment) -> Self {
+        Self {
+            horizontal,
+            vertical,
+        }
+    }
+}
+
+/// A layout direction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Axis {
+    /// Left to right.
+    Horizontal,
+    /// Top to bottom.
+    Vertical,
+}
+
+/// A set of sides of a view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Edges(u8);
+
+impl Edges {
+    /// No sides.
+    pub const NONE: Self = Self(0);
+    /// The top side.
+    pub const TOP: Self = Self(1);
+    /// The leading side.
+    pub const LEADING: Self = Self(2);
+    /// The bottom side.
+    pub const BOTTOM: Self = Self(4);
+    /// The trailing side.
+    pub const TRAILING: Self = Self(8);
+    /// Leading and trailing.
+    pub const HORIZONTAL: Self = Self(2 | 8);
+    /// Top and bottom.
+    pub const VERTICAL: Self = Self(1 | 4);
+    /// Every side.
+    pub const ALL: Self = Self(15);
+
+    /// Whether the two sets share any side.
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+impl std::ops::BitOr for Edges {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
+/// The size a parent offers a child. A missing side means the child picks its own.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ProposedSize {
+    /// The offered width, if any.
+    pub width: Option<f32>,
+    /// The offered height, if any.
+    pub height: Option<f32>,
+}
+
+impl ProposedSize {
+    /// Nothing offered: the child takes its ideal size.
+    pub const fn unspecified() -> Self {
+        Self {
+            width: None,
+            height: None,
+        }
+    }
+
+    /// Zero offered on both sides: the child takes its minimum size.
+    pub const fn zero() -> Self {
+        Self {
+            width: Some(0.0),
+            height: Some(0.0),
+        }
+    }
+
+    /// An unbounded offer: the child takes its maximum size.
+    pub const fn infinite() -> Self {
+        Self {
+            width: Some(f32::INFINITY),
+            height: Some(f32::INFINITY),
+        }
+    }
+
+    /// The offer with each missing side taken from `fallback`.
+    pub fn replacing_unspecified(&self, fallback: Size) -> Size {
+        Size::new(
+            self.width.unwrap_or(fallback.width),
+            self.height.unwrap_or(fallback.height),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inset_always_moves_the_origin_and_clamps_the_size() {
+        let rect = Rect::new(0.0, 0.0, 10.0, 4.0).inset(3.0);
+        assert_eq!(rect, Rect::new(3.0, 3.0, 4.0, 0.0));
+    }
+
+    #[test]
+    fn rect_edges_and_center() {
+        let rect = Rect::new(1.0, 2.0, 4.0, 6.0);
+        assert_eq!((rect.max_x(), rect.max_y()), (5.0, 8.0));
+        assert_eq!(rect.center(), Point::new(3.0, 5.0));
+    }
+
+    #[test]
+    fn edge_sets_overlap_when_they_share_a_side() {
+        assert!(Edges::HORIZONTAL.contains(Edges::LEADING));
+        assert!(!Edges::HORIZONTAL.contains(Edges::TOP));
+        assert!((Edges::TOP | Edges::LEADING).contains(Edges::HORIZONTAL));
+        assert_eq!(Edges::HORIZONTAL | Edges::VERTICAL, Edges::ALL);
+    }
+
+    #[test]
+    fn proposed_sizes_fill_in_the_missing_sides() {
+        let proposal = ProposedSize {
+            width: Some(5.0),
+            height: None,
+        };
+        let size = proposal.replacing_unspecified(Size::new(9.0, 7.0));
+        assert_eq!((size.width, size.height), (5.0, 7.0));
+    }
+
+    #[test]
+    fn insets_and_alignment_defaults() {
+        assert_eq!(
+            EdgeInsets::symmetric(1.0, 2.0),
+            EdgeInsets {
+                top: 2.0,
+                leading: 1.0,
+                bottom: 2.0,
+                trailing: 1.0
+            }
+        );
+        assert_eq!(Alignment::default(), Alignment::CENTER);
+    }
+}
