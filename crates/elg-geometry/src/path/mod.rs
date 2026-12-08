@@ -1,6 +1,9 @@
 //! Vector paths: building, SVG parsing, flattening, hit testing and stroking.
 
+mod query;
 mod svg;
+
+pub use query::{FillRule, Polyline};
 
 use crate::Point;
 use elg_core::clamped_cast;
