@@ -1,0 +1,71 @@
+//! Saturating float to integer conversion.
+
+/// Integer types that [`clamped_cast`] can produce.
+pub trait ClampedInt: Copy + PartialOrd {
+    /// The smallest value of the type.
+    const MIN_VALUE: Self;
+    /// The largest value of the type.
+    const MAX_VALUE: Self;
+    /// Widens to `f64`, losing nothing that matters for comparing against a float.
+    fn to_f64(self) -> f64;
+    /// Truncates toward zero. The caller has already clamped `value` into range.
+    fn from_f64(value: f64) -> Self;
+}
+
+macro_rules! clamped_int {
+    ($($t:ty),*) => {$(
+        impl ClampedInt for $t {
+            const MIN_VALUE: Self = <$t>::MIN;
+            const MAX_VALUE: Self = <$t>::MAX;
+            fn to_f64(self) -> f64 { self as f64 }
+            fn from_f64(value: f64) -> Self { value as $t }
+        }
+    )*};
+}
+clamped_int!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+/// Converts `value` to an integer in `lo..=hi`, truncating toward zero.
+///
+/// NaN counts as 0 before the bounds apply, and infinities land on the bounds.
+pub fn clamped_cast<I: ClampedInt>(value: f64, lo: I, hi: I) -> I {
+    let value = if value.is_nan() { 0.0 } else { value };
+    if value <= lo.to_f64() {
+        lo
+    } else if value >= hi.to_f64() {
+        hi
+    } else {
+        I::from_f64(value)
+    }
+}
+
+/// Like [`clamped_cast`] with the full range of `I` as the bounds.
+pub fn clamped_cast_full<I: ClampedInt>(value: f64) -> I {
+    clamped_cast(value, I::MIN_VALUE, I::MAX_VALUE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nan_counts_as_zero_before_the_bounds() {
+        assert_eq!(clamped_cast(f64::NAN, 1, 4), 1);
+        assert_eq!(clamped_cast(f64::NAN, -3, 4), 0);
+        assert_eq!(clamped_cast_full::<i32>(f64::NAN), 0);
+    }
+
+    #[test]
+    fn infinities_and_out_of_range_values_saturate() {
+        assert_eq!(clamped_cast_full::<i32>(f64::INFINITY), i32::MAX);
+        assert_eq!(clamped_cast_full::<i32>(f64::NEG_INFINITY), i32::MIN);
+        assert_eq!(clamped_cast_full::<u8>(-5.0), 0);
+        assert_eq!(clamped_cast_full::<u8>(1e9), 255);
+        assert_eq!(clamped_cast(9.0, 1, 4), 4);
+    }
+
+    #[test]
+    fn values_truncate_toward_zero() {
+        assert_eq!(clamped_cast_full::<i32>(2.9), 2);
+        assert_eq!(clamped_cast_full::<i32>(-2.9), -2);
+    }
+}
