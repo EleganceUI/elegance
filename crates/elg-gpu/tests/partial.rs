@@ -436,3 +436,85 @@ fn where_differs_in(a: &[u8], b: &[u8], width: usize) -> String {
     }
     format!("x {x0}..={x1}, y {y0}..={y1}")
 }
+
+#[test]
+fn text_that_changes_is_drawn_only_where_it_changed_and_matches_a_whole_frame() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    let words = [
+        "Alpha",
+        "Bravo beta",
+        "Charlie",
+        "Delta delta delta",
+        "Echo",
+    ];
+
+    let mut partial = FrameRenderer::new();
+    let mut whole = FrameRenderer::new();
+
+    partial.set_fonts(fonts.clone());
+    whole.set_fonts(fonts.clone());
+    whole.set_full_redraw(true);
+
+    for (step, word) in words.iter().enumerate() {
+        let moved = step as f32 * 3.5;
+
+        let commands = vec![
+            // Text that never changes, and text that changes and moves by fractions of a pixel.
+            text(
+                &fonts,
+                ids[0],
+                "Fixed line of text",
+                18.0,
+                (6.0, 24.0),
+                Color::WHITE,
+            ),
+            text(
+                &fonts,
+                ids[0],
+                word,
+                22.0,
+                (6.0 + moved, 60.0),
+                fill(1.0, 0.8, 0.2),
+            ),
+            rect(
+                Rect::new(150.0, 40.0 + moved, 30.0, 20.0),
+                elg_geometry::CornerRadii::all(4.0),
+                fill(0.2, 0.5, 1.0),
+            ),
+        ];
+
+        let scene = Scene {
+            size: Size::new(200.0, 90.0),
+            scale: 1.0,
+            background: Color::BLACK,
+            commands,
+        };
+
+        let outcome = partial.render(&context, &scene);
+        whole.render(&context, &scene);
+
+        let a = pixels(&context, &partial);
+        let b = pixels(&context, &whole);
+
+        let difference = largest_difference(&a, &b);
+
+        assert!(
+            difference <= 1,
+            "step {step}: off by {difference}, differs in {}, damage {outcome:?}",
+            where_differs_in(&a, &b, 200)
+        );
+
+        if step > 0 {
+            let FrameOutcome::Drawn(damage) = outcome else {
+                panic!("step {step}: the text changed, so something is drawn");
+            };
+
+            assert!(
+                damage.area() < 200 * 90,
+                "step {step}: only part of the window: {damage:?}"
+            );
+        }
+    }
+}

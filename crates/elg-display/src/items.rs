@@ -82,7 +82,8 @@ fn leaf_bounds(command: &Command) -> (Rect, Option<Reader>) {
                 _ => (bounds, None),
             }
         }
-        Command::Glyphs(c) => (c.bounds, None),
+        // The run's bounds hold its glyphs; the edge ramp reaches a pixel past them.
+        Command::Glyphs(c) => (c.bounds.outset(1.0), None),
         Command::BoxShadow(c) => (c.rect.outset(2.0 * c.radius.max(0.0) + 1.0), None),
         Command::InnerShadow(c) => (c.rect.outset(1.0), None),
         Command::Path(c) => {
