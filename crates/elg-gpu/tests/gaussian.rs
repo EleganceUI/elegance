@@ -177,3 +177,46 @@ fn an_analytic_box_shadow_is_the_same_gaussian() {
         );
     }
 }
+
+#[test]
+fn a_layers_shadow_is_the_same_gaussian_under_its_content() {
+    let Some(context) = context() else { return };
+    for (radius, scale) in CASES {
+        let sigma = f64::from(radius * scale) / 2.0;
+        let margin = (4.0 * sigma).ceil() as f32 + 8.0;
+        let side = 100.0_f32;
+        let size = (side * scale + 2.0 * margin).ceil() as usize;
+        let pixels_rect = Rect::new(margin, margin, side * scale, side * scale);
+        let rect = Rect::new(pixels_rect.x / scale, pixels_rect.y / scale, side, side);
+        let shadow = elg_paint::Shadow {
+            color: Color::BLACK,
+            radius,
+            x: 0.0,
+            y: 0.0,
+            spread: 0.0,
+        };
+        let command = Command::Layer(Box::new(Layer {
+            bounds: rect,
+            opacity: 1.0,
+            shadow: Some(shadow),
+            inner_shadow: None,
+            blur: 0.0,
+            blur_opaque: false,
+            color_matrix: None,
+            blend: elg_paint::BlendMode::Normal,
+            transform: None,
+            mask: None,
+            children: vec![rect_command(rect)],
+        }));
+        let frame = render(&context, size, scale, vec![command]);
+        // The content, over the shadow: what the content leaves of it shows.
+        let difference = largest_difference(&frame, size, |x, y| {
+            (1.0 - blurred_cover(pixels_rect, 0.0, x, y))
+                * (1.0 - blurred_cover(pixels_rect, sigma, x, y))
+        });
+        assert!(
+            difference <= 4,
+            "radius {radius}, scale {scale}: off by {difference}"
+        );
+    }
+}

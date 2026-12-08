@@ -22,6 +22,8 @@ pub enum Source {
     Mask(PathMask),
     /// The image of a layer pass drawn earlier in the frame.
     Layer(u32),
+    /// The blurred alpha of a layer drawn earlier, for its shadow.
+    LayerShadow(u32),
 }
 
 /// One render pass: a layer's image, or the window itself (the last pass).
@@ -33,6 +35,8 @@ pub struct Pass {
     pub size: (u32, u32),
     /// A blur to apply to the finished image, for a blurred layer.
     pub blur: Option<BlurSpec>,
+    /// A blur of the image's alpha, for the layer's drop shadow.
+    pub shadow_blur: Option<f32>,
     /// What it draws.
     pub batch: QuadBatch,
 }
@@ -319,10 +323,7 @@ impl Builder {
 
     fn layer(&mut self, l: &Layer, clip: &ClipState) {
         // Shadows, blur, blend modes and masks come in later stages.
-        let plain = l.shadow.is_none()
-            && l.inner_shadow.is_none()
-            && l.blend == BlendMode::Normal
-            && l.mask.is_none();
+        let plain = l.inner_shadow.is_none() && l.blend == BlendMode::Normal && l.mask.is_none();
         if l.opacity.is_nan() || l.opacity <= 0.0 {
             return;
         }
@@ -344,12 +345,31 @@ impl Builder {
         } else {
             0.0
         };
-        let whole = self.pixels(l.bounds, clip).outset(margin);
+        // A drop shadow comes from the layer's alpha, moved, so the image also reaches the shadow.
+        let shadow = l.shadow.filter(|shadow| shadow.color.a > 0.0);
+        let shadow_sigma = shadow.map_or(0.0, |shadow| shadow.radius.max(0.0) * self.scale / 2.0);
+        let shadow_margin = if shadow_sigma > 0.0 {
+            (4.0 * shadow_sigma).ceil().min(2048.0) + 2.0
+        } else {
+            0.0
+        };
+        let shadow_move = shadow.map_or((0.0, 0.0), |shadow| {
+            (shadow.x * self.scale, shadow.y * self.scale)
+        });
+        let own = self.pixels(l.bounds, clip);
+        let mut whole = own.outset(margin);
+        if shadow.is_some() {
+            whole = whole.union(
+                own.translated(shadow_move.0, shadow_move.1)
+                    .outset(shadow_margin),
+            );
+        }
+        let reach = margin.max(shadow_margin) + shadow_move.0.abs().max(shadow_move.1.abs());
         // A turned or scaled layer is sampled from anywhere in its image, so it is made whole.
         let bounds = if l.transform.is_some() {
             whole
         } else {
-            whole.intersection(visible.outset(margin))
+            whole.intersection(visible.outset(reach))
         };
         if bounds.is_empty() {
             return;
@@ -375,6 +395,7 @@ impl Builder {
         self.finished.push(Pass {
             layer: Some(id),
             size,
+            shadow_blur: shadow.map(|_| shadow_sigma),
             blur: (sigma > 0.0).then_some(BlurSpec {
                 sigma,
                 clamp_edges: l.blur_opaque,
@@ -384,6 +405,20 @@ impl Builder {
                 ..batch
             },
         });
+        if let Some(shadow) = shadow {
+            let factor = downsample_factor(shadow_sigma) as f32;
+            let mut quad = self.instance(
+                Kind::LayerShadow,
+                extent.translated(shadow_move.0, shadow_move.1),
+                clip,
+            );
+            quad.shape = [0.0, 0.0, extent.width / factor, extent.height / factor];
+            quad.color = shadow
+                .color
+                .with_opacity(l.opacity.min(1.0))
+                .to_linear_premultiplied();
+            self.push(quad, Some(Source::LayerShadow(id)));
+        }
         // The layer's pixels, copied one for one into place, with the layer's opacity.
         let mut quad = self.instance(Kind::Layer, extent, clip);
         // A wide blur is drawn smaller than its layer, so the quad addresses fewer texels.
@@ -507,6 +542,7 @@ pub fn build_plan(scene: &Scene) -> Plan {
         layer: None,
         size: (window.width as u32, window.height as u32),
         blur: None,
+        shadow_blur: None,
         batch: builder.current,
     });
     Plan { passes }

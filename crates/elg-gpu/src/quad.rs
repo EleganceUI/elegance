@@ -13,6 +13,8 @@ pub enum Kind {
     Rect = 0,
     /// A layer's image.
     Layer = 2,
+    /// A layer's blurred alpha, tinted: its drop shadow.
+    LayerShadow = 3,
     /// A box shadow.
     BoxShadow = 4,
     /// A filled path, through its coverage mask.

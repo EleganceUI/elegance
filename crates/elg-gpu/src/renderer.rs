@@ -22,6 +22,7 @@ enum RunKey {
     Image(u64),
     Mask(MaskKey),
     Layer(u32),
+    Shadow(u32),
 }
 
 /// Draws scenes. Pipelines are created when a frame first needs them.
@@ -61,6 +62,7 @@ impl Renderer {
         context: &GpuContext,
         batch: &QuadBatch,
         layers: &HashMap<u32, wgpu::BindGroup>,
+        shadows: &HashMap<u32, wgpu::BindGroup>,
     ) -> Vec<Run> {
         let pipeline = self.quads.get(context);
         let mips = self
@@ -79,6 +81,7 @@ impl Renderer {
                 Source::Image(image) => RunKey::Image(image.id()),
                 Source::Mask(mask) => RunKey::Mask(mask.key(samples)),
                 Source::Layer(id) => RunKey::Layer(*id),
+                Source::LayerShadow(id) => RunKey::Shadow(*id),
             });
             let index = index as u32;
             if let Some(run) = runs.last_mut()
@@ -103,6 +106,7 @@ impl Renderer {
                     &pipeline.sampler,
                 ),
                 Some(Source::Layer(id)) => layers.get(id).cloned(),
+                Some(Source::LayerShadow(id)) => shadows.get(id).cloned(),
                 None => None,
             };
             // A texture that cannot be made leaves the blank one bound, which is transparent, so
@@ -120,13 +124,14 @@ impl Renderer {
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
         let plan = build_plan(scene);
         let mut layers: HashMap<u32, wgpu::BindGroup> = HashMap::new();
+        let mut shadows: HashMap<u32, wgpu::BindGroup> = HashMap::new();
         // Kept until the frame is submitted: the passes that sample them hold only views.
         let mut images = Vec::new();
         let mut blurs = Vec::new();
         let mut unsupported = 0;
         for pass in &plan.passes {
             unsupported += pass.batch.unsupported;
-            let runs = self.runs(context, &pass.batch, &layers);
+            let runs = self.runs(context, &pass.batch, &layers, &shadows);
             let draw = Draw {
                 instances: &pass.batch.instances,
                 stops: &pass.batch.stops,
@@ -191,6 +196,35 @@ impl Renderer {
                         });
                     if let Some(blurred) = blurred {
                         blurs.push(blurred);
+                    }
+                    if let Some(sigma) = pass.shadow_blur {
+                        let alpha = self.blur.blur(
+                            context,
+                            &quad.image_layout,
+                            &image.view,
+                            pass.size,
+                            sigma,
+                            Channels::Alpha,
+                            false,
+                        );
+                        let group = context
+                            .device
+                            .create_bind_group(&wgpu::BindGroupDescriptor {
+                                label: Some("layer shadow"),
+                                layout: &quad.image_layout,
+                                entries: &[
+                                    wgpu::BindGroupEntry {
+                                        binding: 0,
+                                        resource: wgpu::BindingResource::TextureView(&alpha.view),
+                                    },
+                                    wgpu::BindGroupEntry {
+                                        binding: 1,
+                                        resource: wgpu::BindingResource::Sampler(&quad.sampler),
+                                    },
+                                ],
+                            });
+                        shadows.insert(id, group);
+                        blurs.push(alpha);
                     }
                     layers.insert(id, group);
                     images.push(image);
