@@ -1,11 +1,14 @@
 //! Views, which describe what to mount, and how they are mounted.
 
+use crate::container::container;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::prop::Prop;
+use crate::stacks::VStackLayout;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::Axis;
 use elg_reactive::{Scope, effect, has_scope, on_scope_end, untrack};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
 /// What mounting a view needs to know: the tree it goes into and the environment where it is placed.
@@ -223,36 +226,12 @@ impl ViewNode for Deferred {
     }
 }
 
-/// A view that holds others, in order.
-pub struct Group {
-    children: Vec<View>,
-}
+/// A view that holds others, in order: they are laid out as in a vertical stack.
+pub struct Group;
 
 impl Group {
     pub fn of(children: Vec<View>) -> View {
-        View::new(Self { children })
-    }
-}
-
-struct GroupElement;
-
-impl ElementKind for GroupElement {
-    fn name(&self) -> &'static str {
-        "Group"
-    }
-}
-
-impl ViewNode for Group {
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = context.tree.insert(GroupElement);
-
-        for child in &self.children {
-            let child = child.lower(context);
-
-            context.tree.attach(id, child);
-        }
-
-        id
+        container(VStackLayout::default(), children)
     }
 }
 
@@ -267,17 +246,36 @@ pub struct Mount {
 impl Mount {
     /// Mounts `view` in `tree`, in `environment`.
     ///
-    /// Outside an app run a panic of a body is raised here; the elements made until then stay in
-    /// the tree until it is dropped.
+    /// Outside an app run a panic of a body is raised here; what was made until then, effects and
+    /// elements, is ended and removed first.
     pub fn new(tree: &TreeRef, view: &View, environment: EnvironmentValues) -> Self {
         let scope = Scope::new();
         let context = LowerContext::new(tree.clone(), environment);
-        let root = scope.run(|| view.lower(&context));
 
-        Self {
-            tree: tree.clone(),
-            root,
-            scope: Some(scope),
+        tree.begin_recording();
+
+        let lowered = catch_unwind(AssertUnwindSafe(|| scope.run(|| view.lower(&context))));
+        let made = tree.end_recording();
+
+        match lowered {
+            Ok(root) => Self {
+                tree: tree.clone(),
+                root,
+                scope: Some(scope),
+            },
+            Err(payload) => {
+                // Effects end before elements go, as when a mount ends; what has no parent is
+                // the top of what was made, and takes the rest with it.
+                drop(scope);
+
+                for id in made {
+                    if tree.contains(id) && tree.parent(id).is_none() {
+                        tree.remove(id);
+                    }
+                }
+
+                resume_unwind(payload)
+            }
         }
     }
 

@@ -4,6 +4,7 @@ use crate::tree::{ElementId, Tree};
 use elg_geometry::{
     Alignment, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
 /// The space between the children of a stack, and between grid tracks, when none is given.
 pub const DEFAULT_STACK_SPACING: f32 = 8.0;
@@ -98,11 +99,15 @@ impl<'a> Layout<'a> {
 
     /// How much room a stack gives the element before others: higher first.
     pub fn layout_priority(&mut self, id: ElementId) -> f32 {
-        self.tree
+        let priority = self
+            .tree
             .with_taken(id, |tree, kind| {
                 kind.layout_priority(&mut Layout::new(tree), id)
             })
-            .unwrap_or(0.0)
+            .unwrap_or(0.0);
+
+        // A priority that is not a number is none, as stacks sort and group by it.
+        if priority.is_nan() { 0.0 } else { priority }
     }
 
     /// Whether the element is flexible space.
@@ -158,6 +163,12 @@ impl<'a> Layout<'a> {
         let Some(content) = self.tree.get_mut(id) else {
             return;
         };
+
+        // An element whose behaviour is out cannot be arranged now: it is not marked as placed.
+        if content.kind.is_none() {
+            return;
+        }
+
         let state = &mut content.layout;
 
         if state.placed
@@ -173,8 +184,19 @@ impl<'a> Layout<'a> {
         state.last_proposal = Some(proposal);
         state.needs_arrange = false;
 
-        self.tree.with_taken(id, |tree, kind| {
-            kind.arrange(&mut Layout::new(tree), id, target, proposal);
-        });
+        let arranged = catch_unwind(AssertUnwindSafe(|| {
+            self.tree.with_taken(id, |tree, kind| {
+                kind.arrange(&mut Layout::new(tree), id, target, proposal);
+            });
+        }));
+
+        // An arrangement that did not finish is not taken for one that did.
+        if let Err(payload) = arranged {
+            if let Some(content) = self.tree.get_mut(id) {
+                content.layout.needs_arrange = true;
+            }
+
+            resume_unwind(payload);
+        }
     }
 }

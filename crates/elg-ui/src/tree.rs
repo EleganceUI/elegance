@@ -51,8 +51,8 @@ pub trait ElementKind: Any {
         false
     }
 
-    /// Whether a layout that holds this element places its children instead of it. It is never
-    /// placed itself, and takes no space.
+    /// Whether a layout around this element leaves it out and sees what is inside it instead, as
+    /// [`Layout::layout_children`] does: it takes no space and no gap.
     fn flattened_by_layouts(&self) -> bool {
         false
     }
@@ -104,6 +104,8 @@ pub struct Tree {
     dispatching: u32,
     /// Removals asked for while dispatching.
     pending: Vec<ElementId>,
+    /// The elements made since each recording that is going on began.
+    recordings: Vec<Vec<ElementId>>,
 }
 
 impl Tree {
@@ -115,26 +117,32 @@ impl Tree {
             layout: LayoutState::default(),
         };
 
-        if let Some(index) = self.free.pop() {
+        let id = if let Some(index) = self.free.pop() {
             let slot = &mut self.slots[index as usize];
 
             slot.content = Some(content);
 
-            return ElementId {
+            ElementId {
                 index,
                 generation: slot.generation,
-            };
+            }
+        } else {
+            self.slots.push(Slot {
+                generation: 0,
+                content: Some(content),
+            });
+
+            ElementId {
+                index: (self.slots.len() - 1) as u32,
+                generation: 0,
+            }
+        };
+
+        for recording in &mut self.recordings {
+            recording.push(id);
         }
 
-        self.slots.push(Slot {
-            generation: 0,
-            content: Some(content),
-        });
-
-        ElementId {
-            index: (self.slots.len() - 1) as u32,
-            generation: 0,
-        }
+        id
     }
 
     pub(crate) fn get(&self, id: ElementId) -> Option<&Content> {
@@ -186,6 +194,11 @@ impl Tree {
                 slot.generation = slot.generation.wrapping_add(1);
                 self.free.push(id.index);
             }
+        }
+
+        // What was around it is laid out again without it.
+        if let Some(parent) = parent {
+            self.invalidate_layout(parent);
         }
 
         kinds
@@ -299,8 +312,7 @@ impl TreeRef {
 
     /// The children of the element, in order; none for one that is gone.
     pub fn children(&self, id: ElementId) -> Vec<ElementId> {
-        self.0
-            .borrow()
+        self.borrow()
             .get(id)
             .map(|content| content.children.clone())
             .unwrap_or_default()
@@ -320,6 +332,17 @@ impl TreeRef {
             return;
         }
 
+        // An element under itself would never end: not above, and not itself.
+        let mut above = Some(parent);
+
+        while let Some(id) = above {
+            if id == child {
+                throw_usage("an element cannot be put under itself or under one of its children");
+            }
+
+            above = tree.get(id).and_then(|content| content.parent);
+        }
+
         if let Some(content) = tree.get_mut(child) {
             content.parent = Some(parent);
         }
@@ -327,6 +350,18 @@ impl TreeRef {
         if let Some(content) = tree.get_mut(parent) {
             content.children.push(child);
         }
+
+        tree.invalidate_layout(parent);
+    }
+
+    /// Starts noting the elements made, until [`end_recording`](Self::end_recording).
+    pub(crate) fn begin_recording(&self) {
+        self.borrow_mut().recordings.push(Vec::new());
+    }
+
+    /// The elements made since the matching [`begin_recording`](Self::begin_recording).
+    pub(crate) fn end_recording(&self) -> Vec<ElementId> {
+        self.borrow_mut().recordings.pop().unwrap_or_default()
     }
 
     /// Changes the element of kind `K` with `f`, and returns what `f` returns. `None` when the

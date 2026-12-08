@@ -9,7 +9,8 @@ use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, EdgeInsets, Edges, Point, ProposedSize, Rect, Size};
 use std::rc::Rc;
 
-/// The view a modifier wraps, as the modifier sees it.
+/// The view a modifier wraps, as the modifier sees it. It names an element of the pass it was
+/// given in, and is for use there: it is not to be kept.
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutChild(ElementId);
 
@@ -40,6 +41,10 @@ impl LayoutChild {
 }
 
 /// Takes part in layout, wrapping one view (padding, frame, ...).
+///
+/// What a modifier answers is kept for each proposal until the layout of the view or of something
+/// inside it is invalidated, so it must depend on nothing but the proposal and what it asks of its
+/// content.
 pub trait LayoutModifier: 'static {
     /// The size of the modified view for `proposal`, usually from measuring `content`.
     fn size_that_fits(
@@ -125,7 +130,12 @@ impl ElementKind for LayoutModifierElement {
     }
 
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        match self.modifier.layout_priority() {
+        let mut own = None;
+
+        // Its answer is app code: a panic is reported and counts as none.
+        run_app_code(AppCode::Layout, || own = self.modifier.layout_priority());
+
+        match own {
             Some(priority) => priority,
             None => {
                 Self::content(layout, id).map_or(0.0, |content| content.layout_priority(layout))
@@ -670,6 +680,12 @@ pub trait ViewExt: IntoView + Sized {
     /// Stacks give views of higher priority room first.
     fn layout_priority(self, priority: f32) -> View {
         self.layout_modifier(LayoutPriorityModifier { priority })
+    }
+
+    /// Hands the view so far to `modifier`, and goes on from what it returns: a modifier of your
+    /// own, written as a function, that can be put anywhere in a chain.
+    fn apply(self, modifier: impl FnOnce(View) -> View) -> View {
+        modifier(self.into_view())
     }
 
     /// A frame whose size is a range.

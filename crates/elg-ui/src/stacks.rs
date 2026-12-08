@@ -187,6 +187,11 @@ fn distribute(
 
             sizes[candidate.index] = size;
             remaining -= size;
+
+            // An unbounded offer stays unbounded: what is left of infinity is infinity.
+            if remaining.is_nan() {
+                remaining = f32::INFINITY;
+            }
         }
 
         group = end;

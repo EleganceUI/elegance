@@ -9,6 +9,10 @@ use elg_geometry::{Axis, ProposedSize, Rect, Size};
 use std::rc::Rc;
 
 /// Arranges the children of a view: what size they take together, and where each goes.
+///
+/// What a layout answers is kept for each proposal until the layout of the view or of something
+/// inside it is invalidated, so it must depend on nothing but the proposal and what it asks of its
+/// children.
 pub trait ContainerLayout: 'static {
     /// The size the layout takes for `proposal`. Called with different proposals, and may ask the
     /// children as often as it needs: what they answer is kept.
@@ -106,8 +110,13 @@ impl ViewNode for Container {
             failed: false,
         });
 
-        // Spacers directly among the children grow along the layout's axis.
-        let inner = context.with_spacer_axis(self.layout.spacer_axis());
+        // Spacers directly among the children grow along the layout's axis. The answer is app
+        // code: a panic is reported and counts as no axis.
+        let mut axis = None;
+
+        run_app_code(AppCode::Layout, || axis = self.layout.spacer_axis());
+
+        let inner = context.with_spacer_axis(axis);
 
         for child in &self.children {
             let child = child.lower(&inner);
