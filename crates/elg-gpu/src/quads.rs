@@ -435,6 +435,21 @@ impl Builder {
             image: inside,
             region: inside,
         };
+        // A blend mode reads what is behind the layer, as it stands when the layer is composited. A
+        // layer whose blend area misses the image draws nothing, so that is settled before anything
+        // of the layer is made.
+        let blend_region = (l.blend != BlendMode::Normal).then(|| {
+            if l.transform.is_some() {
+                clip.image
+            } else {
+                let wide = extent.intersection(clip.image);
+                let (x0, y0) = (wide.min_x().floor(), wide.min_y().floor());
+                Rect::new(x0, y0, wide.max_x().ceil() - x0, wide.max_y().ceil() - y0)
+            }
+        });
+        if blend_region.is_some_and(|region| region.is_empty()) {
+            return;
+        }
         let id = self.next_layer;
         self.next_layer += 1;
         let outer = std::mem::take(&mut self.current);
@@ -515,19 +530,8 @@ impl Builder {
         if let Some(matrix) = &l.color_matrix {
             quad.params[0] = self.push_matrix(matrix) as f32 + 1.0;
         }
-        // A blend mode reads what is behind the layer, as it stands when the layer is composited.
         let mut reader = None;
-        if l.blend != BlendMode::Normal {
-            let region = if l.transform.is_some() {
-                clip.image
-            } else {
-                let wide = extent.intersection(clip.image);
-                let (x0, y0) = (wide.min_x().floor(), wide.min_y().floor());
-                Rect::new(x0, y0, wide.max_x().ceil() - x0, wide.max_y().ceil() - y0)
-            };
-            if region.is_empty() {
-                return;
-            }
+        if let Some(region) = blend_region {
             quad.params[2] = l.blend as u32 as f32;
             quad.border_color = [region.x, region.y, 0.0, 0.0];
             reader = Some(ReaderSpec { region, sigma: 0.0 });
@@ -693,7 +697,12 @@ pub fn build_plan(scene: &Scene, effects: Effects) -> Plan {
 /// Like [`build_plan`], drawing only inside `region` (in window pixels) when given: layers, masks
 /// and paths are made for that part alone.
 pub fn build_plan_in(scene: &Scene, effects: Effects, region: Option<Rect>) -> Plan {
-    let s = scene.scale;
+    // A scale that is not a positive number draws an empty window.
+    let s = if scene.scale.is_finite() && scene.scale > 0.0 {
+        scene.scale
+    } else {
+        0.0
+    };
     let window = Rect::new(
         0.0,
         0.0,
