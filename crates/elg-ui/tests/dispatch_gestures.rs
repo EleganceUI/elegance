@@ -7,10 +7,11 @@ mod common;
 use common::{Clock, Window, square};
 use elg_core::{begin_app_errors, end_app_errors};
 use elg_geometry::Point;
+use elg_platform::GesturePhase;
 use elg_reactive::State;
 use elg_ui::{
     DragEvent, DragGesture, DragOptions, EventExt, GestureOptions, GesturePriority,
-    LongPressGesture, LongPressOptions, PointerKind, ViewExt,
+    LongPressGesture, LongPressOptions, MagnifyEvent, MagnifyGesture, PointerKind, ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -299,6 +300,48 @@ fn a_long_press_that_came_due_fires_on_the_release_even_before_a_tick() {
     window.up(50.0, 50.0);
 
     assert_eq!((long_pressed.get(), clicked.get()), (1, 0));
+}
+
+#[test]
+fn trackpad_gestures_call_the_callbacks_of_their_phases() {
+    let calls: Log = Rc::default();
+    let mut window = Window::new(
+        square().recognize(
+            MagnifyGesture::new()
+                .on_began({
+                    let calls = calls.clone();
+
+                    move |_: &MagnifyEvent| push(&calls, "began")
+                })
+                .on_changed({
+                    let calls = calls.clone();
+
+                    move |event| push(&calls, &event.scale.to_string())
+                })
+                .on_ended({
+                    let calls = calls.clone();
+
+                    move |_| push(&calls, "ended")
+                }),
+        ),
+    );
+
+    window.move_to(50.0, 50.0);
+
+    for (delta, phase) in [
+        (1.0, GesturePhase::Began),
+        (2.0, GesturePhase::Changed),
+        (1.0, GesturePhase::Ended),
+    ] {
+        window.events.magnify(MagnifyEvent {
+            location: Point::new(50.0, 50.0),
+            scale: 1.0,
+            delta,
+            phase,
+        });
+    }
+
+    assert_eq!(*calls.borrow(), ["began", "2", "ended"]);
 }
 
 #[test]
@@ -782,4 +825,96 @@ fn the_gestures_of_a_press_a_handler_panicked_in_start_over() {
     }
 
     end_app_errors();
+}
+
+#[test]
+fn a_pinch_that_is_cancelled_calls_its_cancel_and_one_with_no_callbacks_still_takes_the_event() {
+    let cancelled = Rc::new(Cell::new(0));
+    let mut window = Window::new(square().recognize(MagnifyGesture::new().on_cancelled({
+        let cancelled = cancelled.clone();
+
+        move || cancelled.set(cancelled.get() + 1)
+    })));
+
+    for phase in [GesturePhase::Began, GesturePhase::Cancelled] {
+        window.events.magnify(MagnifyEvent {
+            location: Point::new(50.0, 50.0),
+            scale: 1.0,
+            delta: 1.0,
+            phase,
+        });
+    }
+
+    assert_eq!(cancelled.get(), 1);
+
+    let mut window = Window::new(square().recognize(MagnifyGesture::new()));
+
+    window.events.magnify(MagnifyEvent {
+        location: Point::new(50.0, 50.0),
+        scale: 1.0,
+        delta: 1.0,
+        phase: GesturePhase::Began,
+    });
+
+    assert!(window.events.consumed());
+}
+
+#[test]
+fn a_twist_and_a_two_finger_tap_are_given_to_the_handlers_made_for_them() {
+    let degrees = Rc::new(RefCell::new(Vec::new()));
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let scales = Rc::new(RefCell::new(Vec::new()));
+    let mut window = Window::new(
+        square()
+            .on_magnify({
+                let scales = scales.clone();
+
+                move |event| scales.borrow_mut().push(event.scale)
+            })
+            .on_rotate({
+                let degrees = degrees.clone();
+
+                move |event| degrees.borrow_mut().push(event.degrees)
+            })
+            .on_two_finger_double_tap({
+                let taps = taps.clone();
+
+                move |at| taps.borrow_mut().push(at)
+            }),
+    );
+
+    for (delta, phase) in [(10.0, GesturePhase::Began), (5.0, GesturePhase::Changed)] {
+        window.events.rotate(elg_ui::RotateEvent {
+            location: Point::new(50.0, 50.0),
+            degrees: 0.0,
+            delta,
+            phase,
+        });
+    }
+
+    for (delta, phase) in [(2.0, GesturePhase::Began), (1.5, GesturePhase::Changed)] {
+        window.events.magnify(MagnifyEvent {
+            location: Point::new(50.0, 50.0),
+            scale: 1.0,
+            delta,
+            phase,
+        });
+    }
+
+    window.events.two_finger_double_tap(Point::new(40.0, 45.0));
+
+    assert!(window.events.consumed());
+    // The beginning reaches no callback of an `on_rotate`, which follows the changes.
+    assert_eq!(*degrees.borrow(), [15.0]);
+    assert_eq!(*scales.borrow(), [3.0]);
+    assert_eq!(*taps.borrow(), [Point::new(40.0, 45.0)]);
+}
+
+#[test]
+fn a_two_finger_tap_with_no_view_that_hears_it_is_not_taken() {
+    let mut window = Window::new(square());
+
+    window.events.two_finger_double_tap(Point::new(50.0, 50.0));
+
+    assert!(!window.events.consumed());
 }

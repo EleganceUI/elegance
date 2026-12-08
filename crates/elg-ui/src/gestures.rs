@@ -2,12 +2,13 @@
 
 use crate::event_element::handler_ref;
 use crate::events::{
-    EventHandler, EventResult, GestureOptions, GestureRecognizer, PointerEvent, PointerKind,
+    EventHandler, EventResult, GestureOptions, GestureRecognizer, MagnifyEvent, PointerEvent,
+    PointerKind, RotateEvent,
 };
 use crate::target::HandlerRef;
 use elg_core::seconds_now;
 use elg_geometry::{Point, Rect};
-use elg_platform::{Modifiers, PointerButton};
+use elg_platform::{GesturePhase, Modifiers, PointerButton};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -185,6 +186,157 @@ impl Gesture for LongPressGesture {
             pressing: false,
             active: false,
         })
+    }
+}
+
+/// A pinch or twist, which comes in phases.
+pub struct PhasedGesture<E> {
+    began: Action<E>,
+    changed: Action<E>,
+    ended: Action<E>,
+    cancelled: Option<Rc<dyn Fn()>>,
+}
+
+impl<E> Clone for PhasedGesture<E> {
+    fn clone(&self) -> Self {
+        Self {
+            began: self.began.clone(),
+            changed: self.changed.clone(),
+            ended: self.ended.clone(),
+            cancelled: self.cancelled.clone(),
+        }
+    }
+}
+
+impl<E> Default for PhasedGesture<E> {
+    fn default() -> Self {
+        Self {
+            began: None,
+            changed: None,
+            ended: None,
+            cancelled: None,
+        }
+    }
+}
+
+impl<E> PhasedGesture<E> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn on_began(mut self, action: impl Fn(&E) + 'static) -> Self {
+        self.began = Some(Rc::new(action));
+
+        self
+    }
+
+    pub fn on_changed(mut self, action: impl Fn(&E) + 'static) -> Self {
+        self.changed = Some(Rc::new(action));
+
+        self
+    }
+
+    pub fn on_ended(mut self, action: impl Fn(&E) + 'static) -> Self {
+        self.ended = Some(Rc::new(action));
+
+        self
+    }
+
+    pub fn on_cancelled(mut self, action: impl Fn() + 'static) -> Self {
+        self.cancelled = Some(Rc::new(action));
+
+        self
+    }
+
+    /// Calls what the phase of the event asks for. It always takes the event.
+    fn deliver(&self, event: &E, phase: GesturePhase) -> EventResult {
+        let call = |action: &Action<E>| {
+            if let Some(action) = action {
+                action(event);
+            }
+        };
+
+        match phase {
+            GesturePhase::Began => call(&self.began),
+            GesturePhase::None | GesturePhase::Changed => call(&self.changed),
+            GesturePhase::Ended => call(&self.ended),
+            GesturePhase::Cancelled => {
+                if let Some(cancelled) = &self.cancelled {
+                    cancelled();
+                }
+            }
+        }
+
+        EventResult {
+            consumed: true,
+            redraw: true,
+            cancellable: false,
+        }
+    }
+}
+
+pub type MagnifyGesture = PhasedGesture<MagnifyEvent>;
+pub type RotateGesture = PhasedGesture<RotateEvent>;
+
+struct MagnifyHandler(MagnifyGesture);
+
+impl EventHandler for MagnifyHandler {
+    fn magnify(&mut self, event: &MagnifyEvent) -> EventResult {
+        self.0.deliver(event, event.phase)
+    }
+}
+
+struct RotateHandler(RotateGesture);
+
+impl EventHandler for RotateHandler {
+    fn rotate(&mut self, event: &RotateEvent) -> EventResult {
+        self.0.deliver(event, event.phase)
+    }
+}
+
+impl Gesture for MagnifyGesture {
+    fn handler(&self, _: GestureOptions) -> HandlerRef {
+        handler_ref(MagnifyHandler(self.clone()))
+    }
+}
+
+impl Gesture for RotateGesture {
+    fn handler(&self, _: GestureOptions) -> HandlerRef {
+        handler_ref(RotateHandler(self.clone()))
+    }
+}
+
+/// Two fingers tapping twice, which usually zooms to fit.
+#[derive(Clone)]
+pub struct TwoFingerDoubleTapGesture {
+    action: Rc<dyn Fn(Point)>,
+}
+
+impl TwoFingerDoubleTapGesture {
+    pub fn new(action: impl Fn(Point) + 'static) -> Self {
+        Self {
+            action: Rc::new(action),
+        }
+    }
+}
+
+struct TwoFingerDoubleTapHandler(TwoFingerDoubleTapGesture);
+
+impl EventHandler for TwoFingerDoubleTapHandler {
+    fn two_finger_double_tap(&mut self, location: Point) -> EventResult {
+        (self.0.action)(location);
+
+        EventResult {
+            consumed: true,
+            redraw: true,
+            cancellable: false,
+        }
+    }
+}
+
+impl Gesture for TwoFingerDoubleTapGesture {
+    fn handler(&self, _: GestureOptions) -> HandlerRef {
+        handler_ref(TwoFingerDoubleTapHandler(self.clone()))
     }
 }
 

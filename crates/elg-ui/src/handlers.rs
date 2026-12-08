@@ -4,11 +4,14 @@ use crate::environment_ext::EnvironmentExt;
 use crate::event_element::{DisabledKey, HoverDelayKey, handled, handled_then, handler_ref};
 use crate::events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
-    HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, ScrollEvent,
-    TextInputEvent, contains,
+    HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent, PointerKind, PointerStyle,
+    RotateEvent, ScrollEvent, TextInputEvent, contains,
 };
 use crate::focus::{FocusKey, FocusScopeHandler};
-use crate::gestures::{DragEvent, DragGesture, Gesture, LongPressGesture};
+use crate::gestures::{
+    DragEvent, DragGesture, Gesture, LongPressGesture, MagnifyGesture, RotateGesture,
+    TwoFingerDoubleTapGesture,
+};
 use crate::prop::{IntoProp, Prop};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View};
@@ -477,6 +480,21 @@ pub trait EventExt: IntoView + Sized {
     /// Runs `action` when a press on the view has been held for half a second.
     fn on_long_press(self, action: impl Fn() + 'static) -> View {
         self.recognize(LongPressGesture::new(action))
+    }
+
+    /// Runs `action` as a pinch over the view goes on.
+    fn on_magnify(self, action: impl Fn(&MagnifyEvent) + 'static) -> View {
+        self.recognize(MagnifyGesture::new().on_changed(action))
+    }
+
+    /// Runs `action` as a twist over the view goes on.
+    fn on_rotate(self, action: impl Fn(&RotateEvent) + 'static) -> View {
+        self.recognize(RotateGesture::new().on_changed(action))
+    }
+
+    /// Runs `action` with where the pointer is when two fingers tap twice.
+    fn on_two_finger_double_tap(self, action: impl Fn(Point) + 'static) -> View {
+        self.recognize(TwoFingerDoubleTapGesture::new(action))
     }
 
     /// With true, the view and what is inside it hear no presses, keys or text, and keyboard

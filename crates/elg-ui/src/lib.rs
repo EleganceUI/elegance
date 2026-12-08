@@ -41,6 +41,7 @@ pub use focus::{FocusKey, FocusManager};
 pub use frame::{Frame, build_frame};
 pub use gestures::{
     DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
+    MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
 };
 pub use grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use handlers::EventExt;
