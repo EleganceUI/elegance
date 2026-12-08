@@ -6,6 +6,7 @@
 
 use crate::app::PendingWindow;
 use crate::fullscreen::WindowFullscreen;
+use crate::text_input::{TextInputRequest, TextInputRequests};
 use crate::window::WindowState;
 use crate::{App, AppError, Backend, Built, FrameRequest, WindowContent, WindowHandle};
 use elg_animation::set_frame_time;
@@ -15,7 +16,7 @@ use elg_core::{
     end_app_errors, handle_app_errors, run_app_code, seconds_now, set_ui_thread,
 };
 use elg_geometry::Size;
-use elg_platform::{Event, Platform, WindowId};
+use elg_platform::{Event, InputEvent, Platform, WindowId};
 use elg_reactive::{
     DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
     has_lifecycle_actions, has_scheduled_effects, next_timer_due, run_due_timers,
@@ -194,6 +195,7 @@ impl Run<'_> {
                 close_requested: Default::default(),
                 open: Default::default(),
                 fullscreen: WindowFullscreen::new(),
+                text_input: TextInputRequests::default(),
             });
 
             state.open.set(true);
@@ -442,9 +444,50 @@ impl Run<'_> {
                     live.state.fullscreen.reported(fullscreen);
                 }
             }
-            // Nothing takes input yet.
-            Event::Input { .. } => {}
+            Event::Input { window, event } => self.deliver_input(window, event),
             Event::CloseRequested(window) => self.close_window(window),
+        }
+    }
+
+    /// Gives what the user did to the window's content, as an event handler.
+    fn deliver_input(&mut self, window: WindowId, mut event: InputEvent) {
+        let Some(index) = self.live.iter().position(|w| w.id == window && !w.closed) else {
+            return;
+        };
+
+        // A wheel that is not fine and has Shift held scrolls across, as it does in a browser.
+        if let InputEvent::Scroll {
+            dx,
+            dy,
+            precise: false,
+            modifiers,
+            ..
+        } = &mut event
+            && modifiers.shift
+            && *dx == 0.0
+        {
+            std::mem::swap(dx, dy);
+        }
+
+        // Handlers that start animations see the time of the event.
+        set_frame_time(seconds_now());
+
+        let mut needs_frame = false;
+
+        {
+            let _defer = DeferEffects::new();
+            let live = &mut self.live[index];
+            let handle = live.handle.clone();
+
+            run_app_code(AppCode::EventHandler, || {
+                needs_frame = live.content.input(&handle, &event);
+            });
+        }
+
+        flush_effects();
+
+        if needs_frame {
+            self.live[index].dirty = true;
         }
     }
 
@@ -554,7 +597,8 @@ impl Run<'_> {
                 && (w.dirty
                     || w.state.frame_requested.get()
                     || w.state.close_requested.get()
-                    || w.state.fullscreen.has_requests())
+                    || w.state.fullscreen.has_requests()
+                    || !w.state.text_input.is_empty())
         });
         let busy = animating
             || wanted
@@ -610,6 +654,7 @@ impl Run<'_> {
         }
 
         self.give_fullscreen_requests();
+        self.give_text_input_requests();
 
         set_frame_time(seconds_now());
 
@@ -657,6 +702,33 @@ impl Run<'_> {
 
             for fullscreen in requests {
                 window.request_fullscreen(fullscreen);
+            }
+        }
+    }
+
+    /// Gives the platform what windows were asked about text input, in the order it was asked.
+    fn give_text_input_requests(&mut self) {
+        let requests: Vec<(WindowId, Vec<TextInputRequest>)> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .map(|w| (w.id, w.state.text_input.take()))
+            .filter(|(_, requests)| !requests.is_empty())
+            .collect();
+
+        for (id, requests) in requests {
+            let Some(window) = self.platform().window(id) else {
+                continue;
+            };
+
+            for request in requests {
+                match request {
+                    TextInputRequest::Start { secure } => window.start_text_input(secure),
+                    TextInputRequest::Stop => window.stop_text_input(),
+                    TextInputRequest::Area { area, cursor } => {
+                        window.set_text_input_area(area, cursor);
+                    }
+                }
             }
         }
     }

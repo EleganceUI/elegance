@@ -1,8 +1,10 @@
 //! What an app gives for a window, and what it holds to act on one.
 
 use crate::fullscreen::WindowFullscreen;
+use crate::text_input::{TextInputRequest, TextInputRequests};
 use elg_display::Scene;
-use elg_geometry::Size;
+use elg_geometry::{Rect, Size};
+use elg_platform::InputEvent;
 use elg_platform::WindowDesc as PlatformWindowDesc;
 use elg_render::{Callback, WindowPresentation};
 use std::cell::{Cell, RefCell};
@@ -109,6 +111,15 @@ pub trait WindowContent {
     /// or scale or needs showing again, when [`WindowHandle::request_frame`] asks, and while the last
     /// frame said it animates.
     fn build(&mut self, request: &FrameRequest) -> Built;
+
+    /// Takes what the user did with the window, in the order it was done and before the frame of
+    /// the turn is built. Returns whether the window needs a new frame because of it. It is called
+    /// as an event handler: an error in it is handled as the app's error handler says, and the events
+    /// that follow still come. What it does to state that effects read is seen by them when it has
+    /// returned.
+    fn input(&mut self, _window: &WindowHandle, _event: &InputEvent) -> bool {
+        false
+    }
 }
 
 /// The state of one window that the app and the loop share. It belongs to the UI thread.
@@ -121,6 +132,7 @@ pub(crate) struct WindowState {
     /// Whether the window is open.
     pub open: Cell<bool>,
     pub fullscreen: WindowFullscreen,
+    pub text_input: TextInputRequests,
 }
 
 /// A window an app can act on. It is cheap to copy, belongs to the UI thread, and does nothing once
@@ -212,6 +224,35 @@ impl WindowHandle {
     /// of what [`is_fullscreen`](Self::is_fullscreen) says.
     pub fn toggle_fullscreen(&self) {
         self.ask_fullscreen(|state| state.fullscreen.toggle());
+    }
+
+    /// Starts text input in the window: the text the user types, and what the input method is
+    /// composing, come as [`InputEvent::TextCommit`] and [`InputEvent::TextComposition`]. `secure`:
+    /// what is typed is not to be learned by the system, as for a password. Does nothing for a
+    /// window that has closed.
+    pub fn start_text_input(&self, secure: bool) {
+        self.ask_text_input(TextInputRequest::Start { secure });
+    }
+
+    /// Stops what [`start_text_input`](Self::start_text_input) started.
+    pub fn stop_text_input(&self) {
+        self.ask_text_input(TextInputRequest::Stop);
+    }
+
+    /// Says where text is being put, as a rectangle in points of the window's content and where the
+    /// cursor is across it, for the system to show what it has for the input next to it.
+    pub fn set_text_input_area(&self, area: Rect, cursor: f32) {
+        let area = (area.x, area.y, area.width, area.height);
+
+        self.ask_text_input(TextInputRequest::Area { area, cursor });
+    }
+
+    fn ask_text_input(&self, request: TextInputRequest) {
+        if let Some(state) = &self.state
+            && state.open.get()
+        {
+            state.text_input.push(request);
+        }
     }
 
     fn ask_fullscreen(&self, ask: impl FnOnce(&WindowState)) {

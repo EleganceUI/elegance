@@ -2,7 +2,9 @@
 //! it is asked for.
 #![allow(dead_code)]
 
-use elg_app::{App, Built, FrameRequest, OffscreenBackend, Shown, WindowContent};
+use elg_app::{
+    App, Built, FrameRequest, InputEvent, OffscreenBackend, Shown, WindowContent, WindowHandle,
+};
 use elg_core::Error;
 use elg_display::{Command, RectCommand, Scene};
 use elg_geometry::{CornerRadii, Rect, Size};
@@ -52,6 +54,8 @@ pub struct WindowLog {
     pub fullscreen_requests: RefCell<Vec<bool>>,
     /// Whether the window was made asking to be fullscreen.
     pub made_fullscreen: Cell<bool>,
+    /// What the app asked about text input, as text.
+    pub text_input: RefCell<Vec<String>>,
 }
 
 pub struct FakeWindow {
@@ -101,11 +105,23 @@ impl Window for FakeWindow {
         self.log.fullscreen_requests.borrow_mut().push(fullscreen);
     }
 
-    fn start_text_input(&self, _secure: bool) {}
+    fn start_text_input(&self, secure: bool) {
+        self.log
+            .text_input
+            .borrow_mut()
+            .push(format!("start {secure}"));
+    }
 
-    fn stop_text_input(&self) {}
+    fn stop_text_input(&self) {
+        self.log.text_input.borrow_mut().push("stop".into());
+    }
 
-    fn set_text_input_area(&self, _area: (f32, f32, f32, f32), _cursor: f32) {}
+    fn set_text_input_area(&self, area: (f32, f32, f32, f32), cursor: f32) {
+        self.log
+            .text_input
+            .borrow_mut()
+            .push(format!("area {area:?} {cursor}"));
+    }
 
     fn request_close(&self) {}
 
@@ -330,6 +346,9 @@ pub struct Seen {
     pub frames: RefCell<Vec<SeenFrame>>,
 }
 
+/// What content does with what the user did: true when it needs a frame.
+pub type OnInput = Box<dyn FnMut(&WindowHandle, &InputEvent) -> bool>;
+
 /// What content does as it builds frame number `n` (from 1): true when it animates.
 pub type OnBuild = Box<dyn FnMut(usize, &FrameRequest) -> bool>;
 
@@ -338,6 +357,8 @@ pub struct Counting {
     pub seen: Rc<Seen>,
     /// Called with the frame's number, from 1, as it is built.
     pub on_build: OnBuild,
+    /// Called with what the user did, and says whether a frame is needed.
+    pub on_input: Option<OnInput>,
 }
 
 impl Counting {
@@ -348,11 +369,28 @@ impl Counting {
         Self {
             seen,
             on_build: Box::new(on_build),
+            on_input: None,
         }
+    }
+
+    pub fn with_input(
+        mut self,
+        on_input: impl FnMut(&WindowHandle, &InputEvent) -> bool + 'static,
+    ) -> Self {
+        self.on_input = Some(Box::new(on_input));
+
+        self
     }
 }
 
 impl WindowContent for Counting {
+    fn input(&mut self, window: &WindowHandle, event: &InputEvent) -> bool {
+        match &mut self.on_input {
+            Some(on_input) => on_input(window, event),
+            None => false,
+        }
+    }
+
     fn build(&mut self, request: &FrameRequest) -> Built {
         let number = {
             let mut frames = self.seen.frames.borrow_mut();
