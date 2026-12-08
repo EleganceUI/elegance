@@ -1,0 +1,235 @@
+//! A window that shows a view: its frames come from the view, and a change of what the view shows
+//! gets a frame by itself.
+
+mod common;
+
+use common::*;
+use elg_app::{
+    Built, FrameRequest, InputEvent, Key, Modifiers, ViewContent, WindowContent, WindowDesc,
+    WindowHandle,
+};
+use elg_display::{Command, Scene};
+use elg_geometry::Rect;
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{Event, WindowId};
+use elg_reactive::State;
+use elg_ui::{Rectangle, ShapeExt, ViewExt};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+fn desc() -> WindowDesc {
+    WindowDesc::new("view").size(60, 40)
+}
+
+/// What the test does as the number of the frame built, from 1, is known.
+type OnBuild = Box<dyn FnMut(usize, &FrameRequest)>;
+
+/// A view's content that notes each scene and lets the test act as frames are built and as input
+/// comes.
+struct Spy {
+    inner: ViewContent,
+    scenes: Rc<RefCell<Vec<Scene>>>,
+    on_build: OnBuild,
+    on_input: Box<dyn FnMut()>,
+}
+
+impl WindowContent for Spy {
+    fn build(&mut self, request: &FrameRequest) -> Built {
+        let built = self.inner.build(request);
+
+        self.scenes.borrow_mut().push(built.scene.clone());
+
+        let number = self.scenes.borrow().len();
+
+        (self.on_build)(number, request);
+
+        built
+    }
+
+    fn input(&mut self, _: &WindowHandle, _: &InputEvent) -> bool {
+        (self.on_input)();
+
+        false
+    }
+
+    fn changed(&mut self) -> bool {
+        self.inner.changed()
+    }
+}
+
+fn fill_of(scene: &Scene) -> ShapeStyle {
+    match &scene.commands[0] {
+        Command::Rect(rect) => rect.fill.clone(),
+        other => panic!("not a rectangle: {other:?}"),
+    }
+}
+
+fn key() -> InputEvent {
+    InputEvent::Key {
+        pressed: true,
+        key: Key::Enter,
+        modifiers: Modifiers::default(),
+        repeat: false,
+    }
+}
+
+#[test]
+fn the_first_frame_shows_the_view_centred_on_the_themes_background() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0)),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    assert_eq!(scenes.len(), 1);
+    assert_eq!(scenes[0].size, elg_geometry::Size::new(60.0, 40.0));
+    assert_eq!(scenes[0].scale, 1.0);
+    assert_eq!(scenes[0].background, Color::hex(0xF5F5F7));
+    assert_eq!(scenes[0].commands.len(), 1);
+
+    let Command::Rect(rect) = &scenes[0].commands[0] else {
+        panic!("a rectangle");
+    };
+
+    assert_eq!(rect.rect, Rect::new(10.0, 10.0, 40.0, 20.0));
+    assert_eq!(rect.fill, ShapeStyle::Color(Color::hex(0xFF3B30)));
+}
+
+#[test]
+fn a_change_of_what_the_view_shows_gets_a_frame_without_one_being_asked_for() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let color = State::new(Color::hex(0xFF3B30));
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let set = color.clone();
+
+    // A frame that is not made ends the run from outside, to fail and not to hang.
+    let send = h.control.sender();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(color.clone()).frame(40.0, 20.0)),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |number, _| match number {
+                // After the first frame the user does something, and what it does is to change a
+                // colour: nothing asks for a frame.
+                1 => control.send(Event::Input {
+                    window: WindowId(1),
+                    event: key(),
+                }),
+                _ => handle.quit(),
+            }),
+            on_input: Box::new(move || set.set(Color::hex(0x0A84FF))),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    assert_eq!(scenes.len(), 2);
+    assert_eq!(fill_of(&scenes[0]), ShapeStyle::Color(Color::hex(0xFF3B30)));
+    assert_eq!(fill_of(&scenes[1]), ShapeStyle::Color(Color::hex(0x0A84FF)));
+}
+
+#[test]
+fn a_view_that_does_not_change_gets_no_frames_after_its_first() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let send = h.control.sender();
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0)),
+            scenes: scenes.clone(),
+            on_build: Box::new(|_, _| {}),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    // The loop is left idle for a while, and then ended from outside.
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        send(Event::Quit);
+    });
+
+    h.run().expect("the run ends well");
+
+    assert_eq!(scenes.borrow().len(), 1);
+}
+
+#[test]
+fn a_frame_is_made_of_the_view_each_time_the_window_needs_one() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let frames = Rc::new(Cell::new(0));
+    let counted = frames.clone();
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0)),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |number, request| {
+                counted.set(number);
+
+                if number < 3 {
+                    request.window.request_frame();
+                } else {
+                    handle.quit();
+                }
+            }),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    // The same view each time, and so the same scene.
+    let scenes = scenes.borrow();
+
+    assert_eq!(frames.get(), 3);
+    assert_eq!(scenes[0], scenes[2]);
+}

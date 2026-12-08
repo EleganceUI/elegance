@@ -6,10 +6,12 @@ mod error;
 mod fullscreen;
 mod run;
 mod text_input;
+mod view_content;
 mod window;
 
 pub use app::{App, AppHandle};
 pub use backend::{Backend, OffscreenBackend, Shown, SurfaceBackend};
 pub use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton};
 pub use error::AppError;
+pub use view_content::ViewContent;
 pub use window::{Built, FrameRequest, WindowContent, WindowDesc, WindowHandle};

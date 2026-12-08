@@ -554,6 +554,15 @@ impl Run<'_> {
         }
     }
 
+    /// Windows whose content says something changed need a frame.
+    fn poll_changes(&mut self) {
+        for live in &mut self.live {
+            if !live.closed && live.content.changed() {
+                live.dirty = true;
+            }
+        }
+    }
+
     /// A render thread that has ended while the run goes on ends the run: nothing more is drawn.
     fn check_render_thread(&mut self) {
         let ended = self.thread.as_ref().is_some_and(RenderThread::is_finished);
@@ -589,6 +598,8 @@ impl Run<'_> {
         if self.app.quit.load(Ordering::SeqCst) {
             self.quit = true;
         }
+
+        self.poll_changes();
 
         // A window that has closed and is kept until the end of the run asks for nothing.
         let animating = self.live.iter().any(|w| !w.closed && w.animating);
@@ -655,6 +666,9 @@ impl Run<'_> {
 
         self.give_fullscreen_requests();
         self.give_text_input_requests();
+
+        // What effects changed since the turn began is in this turn's frames.
+        self.poll_changes();
 
         set_frame_time(seconds_now());
 

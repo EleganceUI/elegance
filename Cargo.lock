@@ -419,6 +419,7 @@ dependencies = [
  "elg-platform-winit",
  "elg-reactive",
  "elg-render",
+ "elg-ui",
 ]
 
 [[package]]

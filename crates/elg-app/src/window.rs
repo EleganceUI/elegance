@@ -120,6 +120,14 @@ pub trait WindowContent {
     fn input(&mut self, _window: &WindowHandle, _event: &InputEvent) -> bool {
         false
     }
+
+    /// Whether something changed that a frame has to show, since this was last asked. It is asked
+    /// at the start of each turn and again before the frames of the turn are made, so a change that
+    /// state makes by itself, with no call to [`WindowHandle::request_frame`], still gets a frame.
+    /// Asking clears it.
+    fn changed(&mut self) -> bool {
+        false
+    }
 }
 
 /// The state of one window that the app and the loop share. It belongs to the UI thread.
