@@ -223,3 +223,86 @@ fn a_layer_turns_and_scales_about_its_pivot() {
     assert_eq!(frame.at(20, 4)[0], 255);
     assert_eq!(frame.at(20, 10)[0], 0);
 }
+
+fn blurred_and_shadowed(children: Vec<Command>) -> Command {
+    Command::Layer(Box::new(elg_display::Layer {
+        bounds: Rect::new(8.0, 8.0, 8.0, 8.0),
+        opacity: 1.0,
+        shadow: Some(elg_paint::Shadow {
+            color: Color::WHITE,
+            radius: 8.0,
+            x: 0.0,
+            y: 0.0,
+            spread: 0.0,
+        }),
+        inner_shadow: None,
+        blur: 6.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: None,
+        mask: None,
+        children,
+    }))
+}
+
+#[test]
+fn with_fewer_effects_a_blurred_layer_is_drawn_sharp_and_without_its_shadow() {
+    let Some(context) = context_with(elg_gpu::EffectsSetting::Fewer) else {
+        return;
+    };
+    let content = vec![rect(
+        Rect::new(8.0, 8.0, 8.0, 8.0),
+        CornerRadii::default(),
+        Color::WHITE,
+    )];
+    let frame = draw(
+        &context,
+        &scene(
+            24,
+            24,
+            Color::BLACK,
+            vec![blurred_and_shadowed(content.clone())],
+        ),
+    );
+    assert_eq!(frame.at(12, 12)[0], 255);
+    assert_eq!(frame.at(7, 12)[0], 0, "no blur reaches outside the square");
+    assert_eq!(frame.at(4, 12)[0], 0, "and no shadow either");
+    // With full effects the same layer does spread beyond its square.
+    let Some(full) = context_with(elg_gpu::EffectsSetting::Full) else {
+        return;
+    };
+    let frame = draw(
+        &full,
+        &scene(24, 24, Color::BLACK, vec![blurred_and_shadowed(content)]),
+    );
+    assert!(frame.at(6, 12)[0] > 0, "{:?}", frame.at(6, 12));
+}
+
+#[test]
+fn with_fewer_effects_a_backdrop_blur_is_a_flat_fill() {
+    let Some(context) = context_with(elg_gpu::EffectsSetting::Fewer) else {
+        return;
+    };
+    let glass = rect(
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        CornerRadii::default(),
+        elg_paint::ShapeStyle::Backdrop(elg_paint::BackdropFill::default()),
+    );
+    let frame = draw(&context, &scene(8, 8, Color::WHITE, vec![glass]));
+    // 85% of the window colour over the window colour is still white.
+    assert_eq!(frame.at(4, 4)[0], 255);
+    let behind = rect(
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        CornerRadii::default(),
+        Color::BLACK,
+    );
+    let glass = rect(
+        Rect::new(0.0, 0.0, 8.0, 8.0),
+        CornerRadii::default(),
+        elg_paint::ShapeStyle::Backdrop(elg_paint::BackdropFill::default()),
+    );
+    let frame = draw(&context, &scene(8, 8, Color::WHITE, vec![behind, glass]));
+    // It does not read what is behind it: 85% white over black, about 0.85 linear.
+    assert!(frame.at(4, 4)[0] > 220, "{:?}", frame.at(4, 4));
+}

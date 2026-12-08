@@ -122,7 +122,7 @@ impl Renderer {
 
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
-        let plan = build_plan(scene);
+        let plan = build_plan(scene, context.effects());
         let mut layers: HashMap<u32, wgpu::BindGroup> = HashMap::new();
         let mut shadows: HashMap<u32, wgpu::BindGroup> = HashMap::new();
         // Kept until the frame is submitted: the passes that sample them hold only views.

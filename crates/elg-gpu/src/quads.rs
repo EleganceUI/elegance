@@ -1,6 +1,6 @@
 //! Turning a scene into quad instances.
 
-use crate::PathMask;
+use crate::{Effects, PathMask};
 use crate::{Kind, Paint, QuadInstance, downsample_factor};
 use elg_display::{
     BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, Layer, PathCommand,
@@ -86,6 +86,8 @@ struct ClipState {
 
 struct Builder {
     scale: f32,
+    effects: Effects,
+    background: Color,
     /// The quads of the pass being built.
     current: QuadBatch,
     /// Passes that are done: layers, innermost first.
@@ -193,7 +195,11 @@ impl Builder {
                 quad = quad.with_paint(Paint::Angular, first, count);
                 quad.gradient = [c.x, c.y, start_angle.to_radians(), end_angle.to_radians()];
             }
-            // Backdrops need what was drawn behind them, which a later stage provides.
+            // With fewer effects a backdrop is a flat fill of the window's colour, not a blur of it.
+            ShapeStyle::Backdrop(_) if self.effects == Effects::Fewer => {
+                quad.color = self.background.with_opacity(0.85).to_linear_premultiplied();
+            }
+            // Full effects need what was drawn behind the shape, which a later stage provides.
             ShapeStyle::Backdrop(_) => return None,
         }
         Some(quad)
@@ -335,7 +341,8 @@ impl Builder {
         let visible = clip.scissor.intersection(clip.shape);
         // A blur draws from beyond the bounds, so the image reaches that far on every side; an
         // opaque layer instead repeats its edge, and keeps it sharp.
-        let sigma = if l.blur > 0.0 {
+        let fewer = self.effects == Effects::Fewer;
+        let sigma = if l.blur > 0.0 && !fewer {
             l.blur * self.scale / 2.0
         } else {
             0.0
@@ -346,7 +353,7 @@ impl Builder {
             0.0
         };
         // A drop shadow comes from the layer's alpha, moved, so the image also reaches the shadow.
-        let shadow = l.shadow.filter(|shadow| shadow.color.a > 0.0);
+        let shadow = l.shadow.filter(|shadow| shadow.color.a > 0.0 && !fewer);
         let shadow_sigma = shadow.map_or(0.0, |shadow| shadow.radius.max(0.0) * self.scale / 2.0);
         let shadow_margin = if shadow_sigma > 0.0 {
             (4.0 * shadow_sigma).ceil().min(2048.0) + 2.0
@@ -515,7 +522,7 @@ impl Builder {
 }
 
 /// The passes that draw `scene`. Commands the quad pipeline cannot draw yet are counted, not drawn.
-pub fn build_plan(scene: &Scene) -> Plan {
+pub fn build_plan(scene: &Scene, effects: Effects) -> Plan {
     let s = scene.scale;
     let window = Rect::new(
         0.0,
@@ -525,6 +532,8 @@ pub fn build_plan(scene: &Scene) -> Plan {
     );
     let mut builder = Builder {
         scale: s,
+        effects,
+        background: scene.background,
         current: QuadBatch::default(),
         finished: Vec::new(),
         next_layer: 0,
