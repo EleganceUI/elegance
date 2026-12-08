@@ -259,6 +259,9 @@ impl Tree {
     pub(crate) fn invalidate_layout(&mut self, id: ElementId) {
         let mut next = Some(id);
 
+        // What is laid out again is drawn again.
+        self.changed = true;
+
         while let Some(id) = next {
             let Some(content) = self.get_mut(id) else {
                 break;
@@ -397,7 +400,8 @@ impl TreeRef {
     /// element is gone or is of another kind.
     ///
     /// `f` runs inside a borrow of the tree: it is for setting a property, and must not call back
-    /// into the tree or run app code.
+    /// into the tree or run app code. It does not say that a frame is needed, as
+    /// [`update_kind`](Self::update_kind) does with what `f` returns.
     pub fn with_kind_mut<K: ElementKind, R>(
         &self,
         id: ElementId,

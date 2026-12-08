@@ -233,3 +233,61 @@ fn a_frame_is_made_of_the_view_each_time_the_window_needs_one() {
     assert_eq!(frames.get(), 3);
     assert_eq!(scenes[0], scenes[2]);
 }
+
+/// Notes how many windows were destroyed when it is dropped.
+struct Note {
+    control: Rc<Control>,
+    destroyed_at_drop: Rc<Cell<Option<usize>>>,
+}
+
+impl Drop for Note {
+    fn drop(&mut self) {
+        self.destroyed_at_drop
+            .set(Some(self.control.destroyed.borrow().len()));
+    }
+}
+
+#[test]
+fn what_a_view_made_ends_while_the_window_is_still_there() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let destroyed_at_drop = Rc::new(Cell::new(None));
+    let note = Note {
+        control: h.control.clone(),
+        destroyed_at_drop: destroyed_at_drop.clone(),
+    };
+
+    // A view that holds `note` for as long as it is mounted, and cleans up when it ends.
+    let view = elg_ui::View::component(move || {
+        let held = note.destroyed_at_drop.clone();
+
+        elg_reactive::on_scope_end(move || {
+            let _ = &held;
+        });
+
+        Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0)
+    });
+
+    // The Note lives in the component's closure, which the content keeps.
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(view),
+            scenes,
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    // The view ended with the window's content, before the window was destroyed.
+    assert_eq!(destroyed_at_drop.get(), Some(0));
+}

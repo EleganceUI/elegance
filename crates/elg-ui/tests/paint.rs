@@ -569,7 +569,6 @@ fn a_change_of_what_is_drawn_says_a_frame_is_needed_and_nothing_else_does() {
         ProposedSize::unspecified(),
     );
     tree.paint(mounted.root(), 1.0);
-    tree.take_changed();
 
     assert!(nothing_changed(&tree));
 
@@ -655,4 +654,109 @@ fn a_change_of_what_is_drawn_says_a_frame_is_needed_and_nothing_else_does() {
     drop(mounted);
 
     assert!(tree.take_changed());
+}
+
+#[test]
+fn a_clip_to_a_path_with_nothing_in_it_shows_nothing_and_is_hit_nowhere() {
+    let nothing = Shape::custom(|_| Path::new(), FillRule::NonZero);
+    let view = Rectangle.fill(red()).frame(40.0, 30.0).clip_shape(nothing);
+
+    assert!(paint(&view).is_empty());
+}
+
+#[test]
+fn a_shadow_with_spread_keeps_sharp_corners_sharp_and_rounds_round_ones_more() {
+    let shadow = Shadow {
+        spread: 3.0,
+        ..Shadow::default()
+    };
+    let sharp = paint(&Rectangle.fill(red()).frame(20.0, 20.0).shadow(shadow));
+
+    let Command::BoxShadow(sharp) = &sharp[0] else {
+        panic!("a shadow");
+    };
+
+    assert_eq!(sharp.radii, CornerRadii::default());
+
+    let round = paint(
+        &Shape::rounded_rectangle(4.0)
+            .fill(red())
+            .frame(20.0, 20.0)
+            .shadow(shadow),
+    );
+    let Command::BoxShadow(round) = &round[0] else {
+        panic!("a shadow");
+    };
+
+    assert_eq!(round.radii, CornerRadii::all(7.0));
+}
+
+#[test]
+fn laying_out_again_and_adding_to_a_placed_tree_ask_for_a_frame() {
+    let tree = TreeRef::new();
+    let view = VStack::new()
+        .child(Rectangle.fill(red()).frame(10.0, 10.0))
+        .into_view();
+    let mounted = Mount::new(&tree, &view, EnvironmentValues::new());
+    let root = mounted.root();
+
+    tree.place(root, Point::default(), ProposedSize::unspecified());
+    tree.take_changed();
+
+    assert!(nothing_changed(&tree));
+
+    tree.invalidate_layout(tree.children(root)[0]);
+
+    assert!(tree.take_changed());
+
+    // Putting an element under another one that was already placed.
+    let more = Mount::new(
+        &tree,
+        &Rectangle.fill(blue()).frame(5.0, 5.0),
+        EnvironmentValues::new(),
+    );
+
+    tree.take_changed();
+    tree.attach(root, more.root());
+
+    assert!(tree.take_changed());
+}
+
+#[test]
+fn a_removal_that_waited_for_a_dispatch_asks_for_a_frame_when_it_happens() {
+    let tree = TreeRef::new();
+    let mounted = Mount::new(
+        &tree,
+        &Rectangle.fill(red()).frame(10.0, 10.0),
+        EnvironmentValues::new(),
+    );
+
+    tree.take_changed();
+
+    let guard = tree.begin_dispatch();
+
+    drop(mounted);
+
+    // Nothing has gone yet, and nothing is shown differently.
+    assert!(nothing_changed(&tree));
+
+    drop(guard);
+
+    assert!(tree.take_changed());
+}
+
+#[test]
+fn a_mask_that_draws_nothing_masks_everything_away_and_still_draws_the_content_in_a_layer() {
+    let view = Rectangle
+        .fill(red())
+        .frame(40.0, 30.0)
+        .mask(Rectangle.fill(Color::WHITE).frame(0.0, 0.0));
+    let commands = paint(&view);
+
+    let Command::Layer(layer) = &commands[0] else {
+        panic!("a layer");
+    };
+
+    assert_eq!(layer.mask.as_ref().map(Vec::len), Some(0));
+    assert_eq!(layer.children.len(), 1);
 }

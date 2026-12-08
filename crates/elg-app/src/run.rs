@@ -79,6 +79,23 @@ impl Drop for Session {
     }
 }
 
+/// What a window shows once the run has ended it.
+struct Gone;
+
+impl WindowContent for Gone {
+    fn build(&mut self, request: &FrameRequest) -> Built {
+        Built {
+            scene: elg_display::Scene {
+                size: request.size,
+                scale: request.scale,
+                background: elg_paint::Color::CLEAR,
+                commands: Vec::new(),
+            },
+            animating: false,
+        }
+    }
+}
+
 /// One open window.
 struct Live {
     id: WindowId,
@@ -773,8 +790,16 @@ impl Run<'_> {
             window.state.presentation.borrow_mut().end();
         }
 
-        // What the ending of the windows changed is seen by the effects that read it, while the
-        // run's errors can still be handled.
+        // What the ending of the windows changed is seen by the effects that read it.
+        flush_effects();
+
+        // What the windows showed ends with them, while the platform and the render thread are
+        // still there and the run's errors can still be handled: the scopes of their views end, and
+        // what they cleaned up is seen by whatever else reads it.
+        for window in &mut self.live {
+            window.content = Box::new(Gone);
+        }
+
         flush_effects();
 
         self.handle_errors();

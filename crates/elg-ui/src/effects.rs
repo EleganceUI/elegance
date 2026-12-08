@@ -93,7 +93,14 @@ impl EffectElement {
 
             if let Some(shadow) = &self.shadow {
                 // Beneath the shape and any shadows it has already.
-                let grow = |r: f32| (r + shadow.spread).max(0.0);
+                // A sharp corner stays sharp, as the line of a shape does.
+                let grow = |r: f32| {
+                    if r > 0.0 {
+                        (r + shadow.spread).max(0.0)
+                    } else {
+                        0.0
+                    }
+                };
 
                 commands.insert(
                     0,
@@ -245,6 +252,8 @@ impl ElementKind for EffectElement {
                             })],
                         })));
                     }
+                    // A path with nothing in it clips everything away, as hit testing says.
+                    None if matches!(shape, ShapeKind::Path(_)) => {}
                     None => {
                         let (rect, radii) = shape_outline(shape, frame);
 
