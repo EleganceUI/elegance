@@ -12,7 +12,7 @@ use elg_gpu::{
 };
 use elg_text::FontLibrary;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -90,6 +90,8 @@ struct Worker {
     /// Devices made in a row that drew nothing.
     fruitless: u32,
     turns: Arc<AtomicU64>,
+    /// How many errors the device has reported, for whoever looks from another thread.
+    device_errors: Arc<AtomicUsize>,
     failure: Option<Error>,
     context: GpuContext,
 }
@@ -99,6 +101,7 @@ impl Worker {
         context: GpuContext,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         turns: Arc<AtomicU64>,
+        device_errors: Arc<AtomicUsize>,
     ) -> Self {
         // A device lost while nothing is happening is replaced at once.
         let waking = mailbox.clone();
@@ -112,6 +115,7 @@ impl Worker {
             fonts: None,
             fruitless: 0,
             turns,
+            device_errors,
             failure: None,
         }
     }
@@ -196,7 +200,8 @@ impl Worker {
         let window = self.windows.get_mut(&id)?;
         let pixels = frame.pixel_size;
 
-        if !window.visible {
+        // A window with no size, which is what a minimized one can be, is not drawn either.
+        if !window.visible || pixels.0 == 0 || pixels.1 == 0 {
             let had_something = window.renderer.would_draw(&frame.scene, pixels);
 
             return Some(if had_something || frame.show_again {
@@ -379,6 +384,10 @@ impl Worker {
 
             self.maintain();
             results.extend(self.redraw_unasked());
+
+            self.device_errors
+                .store(self.context.errors().count(), Ordering::Relaxed);
+
             self.mailbox.mark_done(batch.sequence, &results);
 
             if self.failure.is_some() {
@@ -413,6 +422,7 @@ pub struct RenderThread {
     finished: Arc<(Mutex<bool>, Condvar)>,
     failure: Arc<Mutex<Option<Error>>>,
     turns: Arc<AtomicU64>,
+    device_errors: Arc<AtomicUsize>,
 }
 
 impl RenderThread {
@@ -435,14 +445,16 @@ impl RenderThread {
         let finished = Arc::new((Mutex::new(false), Condvar::new()));
         let failure = Arc::new(Mutex::new(None));
         let turns = Arc::new(AtomicU64::new(0));
+        let device_errors = Arc::new(AtomicUsize::new(0));
         let (ready, started) = std::sync::mpsc::channel::<Result<(), Error>>();
 
         let spawned = {
-            let (mailbox, finished, failure, turns) = (
+            let (mailbox, finished, failure, turns, errors) = (
                 mailbox.clone(),
                 finished.clone(),
                 failure.clone(),
                 turns.clone(),
+                device_errors.clone(),
             );
 
             std::thread::Builder::new()
@@ -450,7 +462,7 @@ impl RenderThread {
                 .stack_size(STACK_SIZE)
                 .spawn(move || {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        run_thread(&mailbox, make_context, &ready, &turns)
+                        run_thread(&mailbox, make_context, &ready, &turns, &errors)
                     }));
 
                     let error = match outcome {
@@ -483,6 +495,7 @@ impl RenderThread {
                 finished,
                 failure,
                 turns,
+                device_errors,
             }),
             Ok(Err(error)) => {
                 let _ = handle.join();
@@ -565,6 +578,12 @@ impl RenderThread {
             .clone()
     }
 
+    /// How many errors the device has reported: validation errors and the like, which are logged and
+    /// never fatal. Tests expect none.
+    pub fn device_errors(&self) -> usize {
+        self.device_errors.load(Ordering::Relaxed)
+    }
+
     /// How many times the thread has gone round its loop.
     pub fn turns(&self) -> u64 {
         self.turns.load(Ordering::Relaxed)
@@ -620,6 +639,7 @@ fn run_thread(
     make_context: impl FnOnce() -> Result<Prepared, Error>,
     ready: &std::sync::mpsc::Sender<Result<(), Error>>,
     turns: &Arc<AtomicU64>,
+    device_errors: &Arc<AtomicUsize>,
 ) -> Option<Error> {
     let prepared = match make_context() {
         Ok(prepared) => prepared,
@@ -630,7 +650,12 @@ fn run_thread(
         }
     };
 
-    let mut worker = Worker::new(prepared.context, mailbox.clone(), turns.clone());
+    let mut worker = Worker::new(
+        prepared.context,
+        mailbox.clone(),
+        turns.clone(),
+        device_errors.clone(),
+    );
 
     if let Some((id, presenter)) = prepared.first {
         worker.add_window(id, presenter);

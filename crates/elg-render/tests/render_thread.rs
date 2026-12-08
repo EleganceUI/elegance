@@ -166,6 +166,8 @@ fn each_frame_is_answered_with_its_sequence_and_what_became_of_it() {
     assert_eq!(at(30, 8), &[0, 0, 0, 255]);
 
     assert_eq!(h.thread.error(), None);
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 #[test]
@@ -214,6 +216,8 @@ fn a_hidden_window_draws_and_shows_nothing_and_says_so() {
 
     assert_eq!(h.results(), vec![result(1, back, FrameOutcome::Presented)]);
     assert_eq!(count(&record), 2);
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 /// Holds the render thread inside the batch that has this command, until the sender is used.
@@ -280,6 +284,8 @@ fn commands_run_before_the_frames_of_their_batch_and_removed_windows_are_not_dra
         1,
         "the frame pending when it was removed was dropped"
     );
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 #[test]
@@ -326,6 +332,8 @@ fn a_frame_that_could_not_be_shown_has_no_outcome_and_the_next_one_answers_for_i
     h.wait(next);
 
     assert_eq!(h.results(), vec![result(1, next, FrameOutcome::NoDamage)]);
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 #[test]
@@ -370,6 +378,8 @@ fn what_was_drawn_but_not_shown_is_shown_by_the_next_frame_even_when_it_draws_no
         &pixels[(8 * 40 + 24) * 4..(8 * 40 + 24) * 4 + 4],
         &[255, 0, 0, 255]
     );
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 #[test]
@@ -567,6 +577,8 @@ fn text_whose_glyphs_arrive_later_is_drawn_again_without_a_new_frame_and_an_idle
         "{} turns while idle",
         h.thread.turns() - before
     );
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 #[test]
@@ -612,6 +624,8 @@ fn a_window_shown_again_shows_the_frame_it_missed_without_a_new_one() {
         &[255, 0, 0, 255]
     );
     assert!(h.results().is_empty(), "no frame was asked for");
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 #[test]
@@ -638,6 +652,8 @@ fn an_image_that_could_not_be_shown_is_tried_again_without_new_input() {
     }
 
     assert_eq!(count(&record), 2);
+    // A device error would be logged and nothing more; tests count them.
+    assert_eq!(h.thread.device_errors(), 0);
 }
 
 #[test]
@@ -677,4 +693,32 @@ fn a_device_lost_again_and_again_with_nothing_to_draw_does_not_end_the_thread() 
 
     assert_eq!(count(&record), 1);
     assert_eq!(h.thread.error(), None);
+}
+
+#[test]
+fn a_window_with_no_size_is_not_drawn_and_says_it_is_hidden() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+
+    // What a minimized window can be: nothing to draw into.
+    let mut flat = WindowFrame::new(WindowId(1), (0, 0), 1.0, a.clone());
+
+    flat.show_again = false;
+
+    let none = h.mailbox.post_frame(flat);
+
+    h.wait(none);
+
+    assert_eq!(h.results(), vec![result(1, none, FrameOutcome::Hidden)]);
+    assert_eq!(count(&record), 0);
+
+    // It has a size again, and is drawn.
+    let back = h.post(1, &a, false);
+
+    h.wait(back);
+
+    assert_eq!(h.results(), vec![result(1, back, FrameOutcome::Presented)]);
+    assert_eq!(count(&record), 1);
+    assert_eq!(h.thread.device_errors(), 0);
 }
