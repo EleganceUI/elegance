@@ -152,6 +152,12 @@ closure_props!(
     bool, f32, f64, i32, i64, u32, usize, String, Color, ShapeStyle
 );
 
+impl IntoProp<ShapeStyle> for State<Color> {
+    fn into_prop(self) -> Prop<ShapeStyle> {
+        Prop::from_fn(move || ShapeStyle::Color(self.get()))
+    }
+}
+
 impl IntoProp<ShapeStyle> for Color {
     fn into_prop(self) -> Prop<ShapeStyle> {
         Prop::Value(ShapeStyle::Color(self))

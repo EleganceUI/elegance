@@ -8,6 +8,7 @@
 //! leaves the tree, such as the behaviour of a removed element, is dropped after the borrow ends.
 
 use crate::layout::{Layout, LayoutState};
+use crate::paint::DisplayList;
 use elg_core::throw_usage;
 use elg_geometry::{Point, ProposedSize, Size};
 use elg_reactive::DeferEffects;
@@ -44,6 +45,9 @@ pub trait ElementKind: Any {
     fn layout_priority(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> f32 {
         0.0
     }
+
+    /// Adds what the element draws, and what is inside it, to `list`.
+    fn paint(&mut self, _layout: &mut Layout<'_>, _element: ElementId, _list: &mut DisplayList) {}
 
     /// Whether `point` hits this element or something inside it. On a hit `path` has gained the
     /// element and what is under the point, outermost first; on a miss it is as it was.
@@ -94,6 +98,8 @@ pub trait ElementKind: Any {
 pub enum Change {
     /// Nothing that is kept needs to be made again.
     None,
+    /// What it draws is different, so a frame is needed; layout is as it was.
+    Paint,
     /// Its size, or where its children go, may be different: sizes kept for it and what is
     /// above it are dropped, and the next layout visits them.
     Layout,
@@ -123,6 +129,8 @@ pub struct Tree {
     pending: Vec<ElementId>,
     /// The elements made since each recording that is going on began.
     recordings: Vec<Vec<ElementId>>,
+    /// Something changed that a frame has to show.
+    changed: bool,
 }
 
 impl Tree {
@@ -158,6 +166,8 @@ impl Tree {
         for recording in &mut self.recordings {
             recording.push(id);
         }
+
+        self.changed = true;
 
         id
     }
@@ -217,6 +227,8 @@ impl Tree {
         if let Some(parent) = parent {
             self.invalidate_layout(parent);
         }
+
+        self.changed = true;
 
         kinds
     }
@@ -409,8 +421,13 @@ impl TreeRef {
         let kind: &mut dyn Any = tree.get_mut(id)?.kind.as_mut()?.as_mut();
         let change = f(kind.downcast_mut::<K>()?);
 
-        if change == Change::Layout {
-            tree.invalidate_layout(id);
+        match change {
+            Change::None => {}
+            Change::Paint => tree.changed = true,
+            Change::Layout => {
+                tree.invalidate_layout(id);
+                tree.changed = true;
+            }
         }
 
         Some(())
@@ -459,6 +476,23 @@ impl TreeRef {
         let layout = &tree.get(id)?.layout;
 
         layout.placed.then_some(layout.frame)
+    }
+
+    /// Whether something changed that a frame has to show, since this was last asked; asking
+    /// clears it. A change of what is drawn, of layout, or of which elements there are counts.
+    pub fn take_changed(&self) -> bool {
+        std::mem::take(&mut self.borrow_mut().changed)
+    }
+
+    /// What the element and what is inside it draw, at `scale` pixels to a point.
+    pub fn paint(&self, root: ElementId, scale: f32) -> DisplayList {
+        self.layout(|layout| {
+            let mut list = DisplayList::new(scale);
+
+            layout.paint(root, &mut list);
+
+            list
+        })
     }
 
     /// Whether the element or something inside it needs laying out again.

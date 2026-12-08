@@ -1,12 +1,18 @@
 //! Shapes, which fill what they are offered, and where they are hit.
 
 use crate::layout::Layout;
+use crate::paint::{DisplayList, is_clear};
 use crate::prop::{IntoProp, Prop};
-use crate::tree::{ElementId, ElementKind};
+use crate::theme::ForegroundKey;
+use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_geometry::{CornerRadii, FillRule, Path, Point, ProposedSize, Rect, Size, StrokeStyle};
+use elg_display::{Command, PathCommand, RectCommand};
+use elg_geometry::{
+    CornerRadii, FillRule, Path, Point, Polyline, ProposedSize, Rect, Size, StrokeStyle,
+};
 use elg_paint::{Color, ShapeStyle};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// What a shape reports when nothing is proposed.
 const DEFAULT_IDEAL_SIZE: Size = Size::new(10.0, 10.0);
@@ -35,7 +41,6 @@ pub(crate) enum ShapeKind {
 /// A line along the edge of a shape.
 #[derive(Clone)]
 pub(crate) struct ShapeStroke {
-    #[expect(dead_code, reason = "painting, which is next, reads it")]
     color: Prop<Color>,
     width: f32,
     /// On the edge; if not, inside it.
@@ -373,7 +378,11 @@ type Polygons = Vec<Vec<Point>>;
 
 /// A path cut into polygons. A subpath of fewer than three points encloses nothing.
 fn polygons_of(path: &Path) -> Polygons {
-    path.flatten(FLATTEN_TOLERANCE)
+    polygons_with(path, FLATTEN_TOLERANCE)
+}
+
+fn polygons_with(path: &Path, tolerance: f32) -> Polygons {
+    path.flatten(tolerance)
         .into_iter()
         .filter(|line| line.points.len() >= 3)
         .map(|line| line.points)
@@ -448,6 +457,28 @@ impl AreaCache {
 }
 
 impl ShapeKind {
+    /// For a path, what covers it in `frame` as a command that masks, flattened for `scale`;
+    /// `None` for the rounded rectangles, which clip analytically, and for an empty path.
+    pub(crate) fn mask(&self, frame: Rect, scale: f32) -> Option<PathCommand> {
+        let ShapeKind::Path(source) = self else {
+            return None;
+        };
+
+        let local = Rect::new(0.0, 0.0, frame.width, frame.height);
+        let tolerance = FLATTEN_TOLERANCE / scale.max(0.25);
+        let (polygons, bounds) =
+            command_polygons(&polygons_with(&shape_path(self, local), tolerance))?;
+
+        Some(PathCommand {
+            polygons,
+            bounds,
+            scale: 1.0,
+            offset: Point::new(frame.x, frame.y),
+            fill: ShapeStyle::Color(Color::WHITE),
+            rule: source.rule,
+        })
+    }
+
     /// Whether `point` is inside the shape placed in `frame`: by its outline for the rounded
     /// rectangles, and by its path and fill rule for paths.
     pub(crate) fn contains(&self, point: Point, frame: Rect, cache: &mut AreaCache) -> bool {
@@ -468,12 +499,59 @@ impl ShapeKind {
     }
 }
 
+/// What a shape drawn through paths is made of, for a frame size and a scale.
+struct PaintGeometry {
+    size: Size,
+    scale: f32,
+    fill: Option<(Arc<Vec<Polyline>>, Rect)>,
+    stroke: Option<(Arc<Vec<Polyline>>, Rect)>,
+}
+
 struct ShapeElement {
     kind: ShapeKind,
+    /// Whether the shape was given a fill.
     filled: bool,
     stroke: Option<ShapeStroke>,
+    /// What it is filled with, once it has been told.
+    fill: ShapeStyle,
+    fill_set: bool,
+    stroke_color: Color,
     fill_area: AreaCache,
     stroke_area: AreaCache,
+    geometry: Option<PaintGeometry>,
+}
+
+/// Whether a frame has anything to draw in: a finite size of more than nothing.
+fn drawable(frame: Rect) -> bool {
+    [frame.x, frame.y, frame.width, frame.height]
+        .iter()
+        .all(|v| v.is_finite())
+        && frame.width > 0.0
+        && frame.height > 0.0
+}
+
+/// The polygons as a command takes them, and the box that holds them.
+fn command_polygons(polygons: &Polygons) -> Option<(Arc<Vec<Polyline>>, Rect)> {
+    let mut points = polygons.iter().flatten();
+    let first = points.next()?;
+    let (mut x0, mut y0, mut x1, mut y1) = (first.x, first.y, first.x, first.y);
+
+    for p in points {
+        x0 = x0.min(p.x);
+        y0 = y0.min(p.y);
+        x1 = x1.max(p.x);
+        y1 = y1.max(p.y);
+    }
+
+    let lines = polygons
+        .iter()
+        .map(|points| Polyline {
+            points: points.clone(),
+            closed: true,
+        })
+        .collect();
+
+    Some((Arc::new(lines), Rect::new(x0, y0, x1 - x0, y1 - y0)))
 }
 
 impl ShapeElement {
@@ -484,6 +562,116 @@ impl ShapeElement {
                 .stroke
                 .as_ref()
                 .is_some_and(|s| !s.style.dash.is_empty())
+    }
+
+    /// The polygons of the fill and of the line, flattened finely enough for `scale`.
+    fn geometry(&mut self, size: Size, scale: f32) -> &PaintGeometry {
+        let current = self
+            .geometry
+            .as_ref()
+            .is_some_and(|g| g.size == size && g.scale == scale);
+
+        if !current {
+            let tolerance = FLATTEN_TOLERANCE / scale.max(0.25);
+            let local = Rect::new(0.0, 0.0, size.width, size.height);
+            let outline = shape_path(&self.kind, local);
+
+            let fill = matches!(self.kind, ShapeKind::Path(_))
+                .then(|| command_polygons(&polygons_with(&outline, tolerance)))
+                .flatten();
+
+            let stroke = self.stroke.as_ref().and_then(|stroke| {
+                let line = self.line_path(stroke, &outline, local);
+
+                command_polygons(&polygons_with(
+                    &line.stroked(&stroke.style, tolerance),
+                    tolerance,
+                ))
+            });
+
+            self.geometry = Some(PaintGeometry {
+                size,
+                scale,
+                fill,
+                stroke,
+            });
+        }
+
+        self.geometry.as_ref().expect("made above")
+    }
+
+    /// The path the line follows: the outline, or inside it for a line inside the edge.
+    fn line_path(&self, stroke: &ShapeStroke, outline: &Path, local: Rect) -> Path {
+        if stroke.centered || matches!(self.kind, ShapeKind::Path(_)) {
+            return outline.clone();
+        }
+
+        let (rect, radii) = shape_outline(&self.kind, local);
+        let half = stroke.width / 2.0;
+        let shrink = |r: f32| if r > 0.0 { (r - half).max(0.0) } else { 0.0 };
+
+        rounded_rect_path(
+            rect.inset(half),
+            CornerRadii {
+                top_left: shrink(radii.top_left),
+                top_right: shrink(radii.top_right),
+                bottom_right: shrink(radii.bottom_right),
+                bottom_left: shrink(radii.bottom_left),
+            },
+        )
+    }
+
+    fn paint_paths(&mut self, frame: Rect, list: &mut DisplayList) {
+        let fill = if self.fill_set {
+            self.fill.clone()
+        } else {
+            ShapeStyle::Color(Color::CLEAR)
+        };
+        let stroke_color = self.stroke_color;
+        let is_path = matches!(self.kind, ShapeKind::Path(_));
+        let rule = match &self.kind {
+            ShapeKind::Path(source) => source.rule,
+            _ => FillRule::NonZero,
+        };
+        let kind = self.kind.clone();
+        let origin = Point::new(frame.x, frame.y);
+        let geometry = self.geometry(frame.size(), list.scale);
+
+        if is_path {
+            if let Some((polygons, bounds)) = &geometry.fill
+                && !is_clear(&fill)
+            {
+                list.commands.push(Command::Path(PathCommand {
+                    polygons: polygons.clone(),
+                    bounds: *bounds,
+                    scale: 1.0,
+                    offset: origin,
+                    fill,
+                    rule,
+                }));
+            }
+        } else if !is_clear(&fill) {
+            let (rect, radii) = shape_outline(&kind, frame);
+
+            list.commands.push(Command::Rect(RectCommand {
+                rect,
+                radii,
+                fill,
+                border: Color::CLEAR,
+                border_width: 0.0,
+            }));
+        }
+
+        if let Some((polygons, bounds)) = &geometry.stroke {
+            list.commands.push(Command::Path(PathCommand {
+                polygons: polygons.clone(),
+                bounds: *bounds,
+                scale: 1.0,
+                offset: origin,
+                fill: ShapeStyle::Color(stroke_color),
+                rule: FillRule::NonZero,
+            }));
+        }
     }
 
     fn hit_stroke_path(&mut self, point: Point, frame: Rect) -> bool {
@@ -534,6 +722,80 @@ impl ElementKind for ShapeElement {
     /// than what is asked.
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
         proposal.replacing_unspecified(DEFAULT_IDEAL_SIZE)
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let frame = layout.frame_of(id);
+
+        if !drawable(frame) {
+            return;
+        }
+
+        if self.uses_path() {
+            self.paint_paths(frame, list);
+
+            return;
+        }
+
+        let (rect, radii) = shape_outline(&self.kind, frame);
+
+        // A line makes a shape unfilled unless it is filled too.
+        let fill = if self.fill_set {
+            self.fill.clone()
+        } else {
+            ShapeStyle::Color(Color::CLEAR)
+        };
+
+        let Some(stroke) = &self.stroke else {
+            list.commands.push(Command::Rect(RectCommand {
+                rect,
+                radii,
+                fill,
+                border: Color::CLEAR,
+                border_width: 0.0,
+            }));
+
+            return;
+        };
+
+        if !stroke.centered {
+            list.commands.push(Command::Rect(RectCommand {
+                rect,
+                radii,
+                fill,
+                border: self.stroke_color,
+                border_width: stroke.width,
+            }));
+
+            return;
+        }
+
+        // On the edge: the line straddles it, so it is a border of a rectangle grown by half.
+        if !is_clear(&fill) {
+            list.commands.push(Command::Rect(RectCommand {
+                rect,
+                radii,
+                fill,
+                border: Color::CLEAR,
+                border_width: 0.0,
+            }));
+        }
+
+        let half = stroke.width / 2.0;
+        let grow = |r: f32| if r > 0.0 { r + half } else { 0.0 };
+
+        list.commands.push(Command::Rect(RectCommand {
+            rect: rect.inset(-half),
+            radii: CornerRadii {
+                top_left: grow(radii.top_left),
+                top_right: grow(radii.top_right),
+                bottom_right: grow(radii.bottom_right),
+                bottom_left: grow(radii.bottom_left),
+            },
+            fill: ShapeStyle::Color(Color::CLEAR),
+            border: self.stroke_color,
+            border_width: stroke.width,
+        }));
     }
 
     fn hit(
@@ -600,12 +862,48 @@ impl ElementKind for ShapeElement {
 
 impl ViewNode for Shape {
     fn lower(&self, context: &LowerContext) -> ElementId {
-        context.tree().insert(ShapeElement {
+        let id = context.tree().insert(ShapeElement {
             kind: self.kind.clone(),
             filled: self.fill.is_some(),
             stroke: self.stroke.clone(),
+            fill: ShapeStyle::Color(Color::CLEAR),
+            fill_set: false,
+            stroke_color: Color::CLEAR,
             fill_area: AreaCache::default(),
             stroke_area: AreaCache::default(),
-        })
+            geometry: None,
+        });
+
+        let set_fill = |shape: &mut ShapeElement, fill: ShapeStyle| {
+            shape.fill = fill;
+            shape.fill_set = true;
+
+            Change::Paint
+        };
+
+        if let Some(fill) = &self.fill {
+            context.bind(id, fill.clone(), set_fill);
+        }
+
+        if let Some(stroke) = &self.stroke {
+            context.bind(
+                id,
+                stroke.color.clone(),
+                |shape: &mut ShapeElement, color| {
+                    shape.stroke_color = color;
+
+                    Change::Paint
+                },
+            );
+        } else if self.fill.is_none() {
+            // With neither a fill nor a line, a shape is filled with the foreground.
+            let foreground = Prop::from_environment(|environment| {
+                ShapeStyle::Color(environment.get::<ForegroundKey>())
+            });
+
+            context.bind(id, foreground, set_fill);
+        }
+
+        id
     }
 }

@@ -2,12 +2,14 @@
 //! its layout.
 
 use crate::layout::{Layout, aligned_position};
+use crate::paint::{DisplayList, draw_bounds};
 use crate::prop::IntoProp;
 use crate::shapes::{IntoShape, Shape};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_display::{Command, Layer};
 use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, ShapeStyle};
+use elg_paint::{BlendMode, Color, ShapeStyle};
 
 /// Where the second view goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +85,51 @@ impl ElementKind for DecorationElement {
 
     fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
         Self::parts(layout, id).map_or(0.0, |(content, _)| layout.z_index(content))
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let Some((content, decoration)) = Self::parts(layout, id) else {
+            return;
+        };
+
+        match self.placement {
+            Placement::Behind => {
+                layout.paint(decoration, list);
+                layout.paint(content, list);
+            }
+            Placement::InFront => {
+                layout.paint(content, list);
+                layout.paint(decoration, list);
+            }
+            Placement::Mask => {
+                // The content on its own, and the mask's alpha says what of it is kept.
+                let mut shown = list.scratch();
+                let mut mask = list.scratch();
+
+                layout.paint(content, &mut shown);
+                layout.paint(decoration, &mut mask);
+
+                list.animating |= shown.animating || mask.animating;
+
+                let Some(bounds) = draw_bounds(&shown.commands) else {
+                    return;
+                };
+
+                list.commands.push(Command::Layer(Box::new(Layer {
+                    bounds,
+                    opacity: 1.0,
+                    shadow: None,
+                    inner_shadow: None,
+                    blur: 0.0,
+                    blur_opaque: false,
+                    color_matrix: None,
+                    blend: BlendMode::Normal,
+                    transform: None,
+                    mask: Some(mask.commands),
+                    children: shown.commands,
+                })));
+            }
+        }
     }
 
     fn hit(

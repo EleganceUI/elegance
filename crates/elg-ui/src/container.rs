@@ -2,6 +2,7 @@
 
 use crate::layout::Layout;
 use crate::modifiers::LayoutChild;
+use crate::paint::DisplayList;
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
@@ -95,6 +96,17 @@ impl ElementKind for ContainerElement {
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        // A layout that failed shows nothing this frame.
+        if self.failed {
+            return;
+        }
+
+        for child in layout.paint_order(id) {
+            layout.paint(child, list);
+        }
     }
 
     /// Front to back, which is the reverse of drawing.

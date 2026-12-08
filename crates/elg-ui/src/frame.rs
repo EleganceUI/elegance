@@ -1,0 +1,48 @@
+//! A frame of a window: its root laid out and painted.
+
+use crate::layout::aligned_position;
+use crate::tree::{ElementId, TreeRef};
+use elg_display::Scene;
+use elg_geometry::{Alignment, ProposedSize, Rect, Size};
+use elg_paint::Color;
+
+/// What a frame made, and whether the window needs another one because something animates.
+pub struct Frame {
+    pub scene: Scene,
+    pub animating: bool,
+}
+
+/// Lays out `root` in a window of `size` points, centred at the size it measured, and paints it at
+/// `scale` pixels to a point, on `background`.
+pub fn build_frame(
+    tree: &TreeRef,
+    root: ElementId,
+    size: Size,
+    scale: f32,
+    background: Color,
+) -> Frame {
+    let proposal = ProposedSize {
+        width: Some(size.width),
+        height: Some(size.height),
+    };
+    let fitted = tree.size_that_fits(root, proposal);
+    let window = Rect::new(0.0, 0.0, size.width, size.height);
+
+    tree.place(
+        root,
+        aligned_position(window, fitted, Alignment::CENTER),
+        proposal,
+    );
+
+    let list = tree.paint(root, scale);
+
+    Frame {
+        scene: Scene {
+            size,
+            scale,
+            background,
+            commands: list.commands,
+        },
+        animating: list.animating,
+    }
+}

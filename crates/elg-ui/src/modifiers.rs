@@ -2,6 +2,7 @@
 //! the whole has, and where the view goes.
 
 use crate::layout::{Layout, aligned_position};
+use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -154,6 +155,16 @@ impl ElementKind for LayoutModifierElement {
             .map_or(0.0, |&content| layout.z_index(content))
     }
 
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        if self.failed {
+            return;
+        }
+
+        if let Some(&content) = layout.children(id).first() {
+            layout.paint(content, list);
+        }
+    }
+
     fn hit(
         &mut self,
         layout: &mut Layout<'_>,
@@ -247,6 +258,12 @@ impl ElementKind for PaddingElement {
             .children(id)
             .first()
             .map_or(0.0, |&content| layout.z_index(content))
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        if let Some(&content) = layout.children(id).first() {
+            layout.paint(content, list);
+        }
     }
 
     fn hit(

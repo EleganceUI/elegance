@@ -1,5 +1,6 @@
 //! Sizing and placing elements.
 
+use crate::paint::DisplayList;
 use crate::tree::{ElementId, Tree};
 use elg_geometry::{
     Alignment, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
@@ -121,6 +122,27 @@ impl<'a> Layout<'a> {
         }
 
         hit
+    }
+
+    /// Adds what the element draws to `list`.
+    pub fn paint(&mut self, id: ElementId, list: &mut DisplayList) {
+        self.tree.with_taken(id, |tree, kind| {
+            kind.paint(&mut Layout::new(tree), id, list);
+        });
+    }
+
+    /// The children of the element as a layout around them sees them, back to front: by z-index,
+    /// and in the order they are in where that is the same.
+    pub fn paint_order(&mut self, id: ElementId) -> Vec<ElementId> {
+        let mut order: Vec<(f32, ElementId)> = self
+            .layout_children(id)
+            .into_iter()
+            .map(|child| (self.z_index(child), child))
+            .collect();
+
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        order.into_iter().map(|(_, child)| child).collect()
     }
 
     /// Where the element is in front of or behind the others of its parent.
