@@ -108,6 +108,21 @@ struct Run<'a> {
     quit: bool,
     /// What ends the run with an error, when the error handler said to.
     exit_error: Option<AppException>,
+    /// What the render thread ended with, when it ended before the run did.
+    render_error: Option<Error>,
+}
+
+impl Drop for Run<'_> {
+    /// A run that ends by a panic is still taken down in order, as the render thread holds the
+    /// windows' handles.
+    fn drop(&mut self) {
+        self.teardown();
+    }
+}
+
+/// Whether an app is running in this process.
+pub(crate) fn running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
 }
 
 pub(crate) fn run(
@@ -142,6 +157,7 @@ pub(crate) fn run(
         closed_calls: Vec::new(),
         quit: false,
         exit_error: None,
+        render_error: None,
     };
 
     let started = run.start(pending, backend);
@@ -452,7 +468,15 @@ impl Run<'_> {
             return;
         }
 
-        self.remove_from_render_thread(window);
+        if !self.remove_from_render_thread(window) {
+            // The render thread may still draw in it: it is hidden, and left to the end of the run,
+            // when the render thread is stopped before any window is destroyed.
+            if let Some(platform_window) = self.platform().window(window) {
+                platform_window.hide();
+            }
+
+            return;
+        }
 
         let gone = self.live.remove(index);
 
@@ -461,12 +485,13 @@ impl Run<'_> {
         self.platform().destroy_window(window);
     }
 
-    fn remove_from_render_thread(&mut self, window: WindowId) {
+    /// Whether the render thread has removed the window, which it is waited for.
+    fn remove_from_render_thread(&mut self, window: WindowId) -> bool {
         let sequence = self
             .mailbox
             .post_command(RenderCommand::RemoveWindow(render_id(window)));
 
-        self.mailbox.wait_until_done(sequence, REMOVE_TIMEOUT);
+        self.mailbox.wait_until_done(sequence, REMOVE_TIMEOUT)
     }
 
     /// Turns until the app quits.
@@ -476,10 +501,27 @@ impl Run<'_> {
         }
     }
 
+    /// A render thread that has ended while the run goes on ends the run: nothing more is drawn.
+    fn check_render_thread(&mut self) {
+        let ended = self.thread.as_ref().is_some_and(RenderThread::is_finished);
+
+        if ended && self.render_error.is_none() {
+            let error = self
+                .thread
+                .as_ref()
+                .and_then(RenderThread::error)
+                .unwrap_or_else(|| Error::gpu("the render thread ended"));
+
+            self.render_error = Some(error);
+            self.quit = true;
+        }
+    }
+
     fn turn(&mut self) {
         // What the render thread reported is known before the turn; callbacks asked while callbacks
         // were called join it.
         self.collect_results();
+        self.check_render_thread();
 
         let presented_due = self.presented_pending();
 
@@ -607,6 +649,12 @@ impl Run<'_> {
 
         self.teardown();
 
+        if let Some(error) = self.render_error.take()
+            && self.exit_error.is_none()
+        {
+            return Err(error);
+        }
+
         match self.exit_error.take() {
             None => Ok(ExitCode::SUCCESS),
             Some(exception) => match exception.as_error() {
@@ -620,18 +668,26 @@ impl Run<'_> {
     /// render thread did not stop it may still hold surfaces made from the windows, which are left
     /// alone, and so is the platform.
     fn teardown(&mut self) {
-        let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
-
-        let mut last = 0;
-
-        for id in &ids {
-            last = self
-                .mailbox
-                .post_command(RenderCommand::RemoveWindow(render_id(*id)));
+        // Done once: a run that ends in order is dropped after, and a run that panics is dropped.
+        if self.platform.is_none() {
+            return;
         }
 
-        if last > 0 {
-            self.mailbox.wait_until_done(last, REMOVE_TIMEOUT);
+        let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
+
+        // With no render thread, as when starting failed, nothing would take the windows away.
+        if self.thread.is_some() {
+            let mut last = 0;
+
+            for id in &ids {
+                last = self
+                    .mailbox
+                    .post_command(RenderCommand::RemoveWindow(render_id(*id)));
+            }
+
+            if last > 0 {
+                self.mailbox.wait_until_done(last, REMOVE_TIMEOUT);
+            }
         }
 
         let stopped = self.thread.take().is_none_or(RenderThread::stop);

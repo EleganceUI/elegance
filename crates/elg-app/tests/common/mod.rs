@@ -110,6 +110,8 @@ pub struct Control {
     windows: RefCell<Vec<Rc<FakeWindowShared>>>,
     pub destroyed: RefCell<Vec<WindowId>>,
     pub waits: Cell<u64>,
+    /// How many windows can be made before making one fails.
+    pub window_limit: Cell<Option<usize>>,
 }
 
 struct FakeWindowShared {
@@ -172,6 +174,18 @@ impl FakePlatform {
 
 impl Platform for FakePlatform {
     fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error> {
+        if self
+            .control
+            .window_limit
+            .get()
+            .is_some_and(|limit| self.windows.len() >= limit)
+        {
+            return Err(Error::new(
+                elg_core::ErrorKind::Platform,
+                "a fake window could not be made",
+            ));
+        }
+
         let id = WindowId(self.next);
 
         self.next += 1;

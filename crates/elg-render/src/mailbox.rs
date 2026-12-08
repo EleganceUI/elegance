@@ -278,6 +278,15 @@ impl<C> FrameMailbox<C> {
         state.commands.clear();
         state.frames.clear();
 
+        let waker = state.results_waker.clone();
+
+        drop(state);
+
         self.work_done.notify_all();
+
+        // The UI thread learns that nothing more will be answered.
+        if let Some(waker) = waker {
+            waker();
+        }
     }
 }

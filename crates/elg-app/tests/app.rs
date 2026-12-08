@@ -234,7 +234,10 @@ fn a_task_posted_from_another_thread_runs_on_the_ui_thread_and_wakes_an_idle_loo
     let slot = ran_on.clone();
 
     let poster = std::thread::spawn(move || {
-        while !running.load(Ordering::SeqCst) {
+        // A run that failed before it began would leave this waiting for ever.
+        let give_up = std::time::Instant::now() + Duration::from_secs(20);
+
+        while !running.load(Ordering::SeqCst) && std::time::Instant::now() < give_up {
             std::thread::sleep(Duration::from_millis(5));
         }
 
@@ -418,6 +421,8 @@ fn only_one_app_runs_at_a_time_and_an_app_with_no_window_does_not_run() {
     let handle = h.app.handle();
     let inner: Rc<RefCell<Option<String>>> = Rc::default();
     let slot = inner.clone();
+    let from_entry: Rc<RefCell<Option<ErrorKind>>> = Rc::default();
+    let entry = from_entry.clone();
 
     h.app.window(
         desc(),
@@ -431,6 +436,9 @@ fn only_one_app_runs_at_a_time_and_an_app_with_no_window_does_not_run() {
             );
 
             *slot.borrow_mut() = other.run().err().map(|e| e.message().to_owned());
+
+            // The run through the real entry point says the same, before it makes a platform.
+            *entry.borrow_mut() = App::new().run().err().map(|e| e.kind());
             handle.quit();
 
             false
@@ -447,6 +455,8 @@ fn only_one_app_runs_at_a_time_and_an_app_with_no_window_does_not_run() {
         "{:?}",
         inner.borrow()
     );
+
+    assert_eq!(*from_entry.borrow(), Some(ErrorKind::Usage));
 
     let mut empty = Harness::new();
     let error = empty.run().expect_err("no windows");
@@ -484,4 +494,50 @@ fn a_handle_to_no_window_does_nothing() {
     assert_eq!(none, elg_app::WindowHandle::none());
 
     let _ = App::new();
+}
+
+#[test]
+fn a_run_that_cannot_open_all_its_windows_ends_at_once_and_puts_the_first_away() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.window_limit.set(Some(1));
+
+    for _ in 0..2 {
+        h.app
+            .window(desc(), Counting::new(Rc::default(), |_, _| false));
+    }
+
+    let begun = std::time::Instant::now();
+    let error = h.run().expect_err("the second window fails");
+
+    assert_eq!(error.kind(), ErrorKind::Platform);
+
+    // Nothing waited for a render thread that was never there to answer.
+    assert!(
+        begun.elapsed() < Duration::from_secs(3),
+        "{:?}",
+        begun.elapsed()
+    );
+
+    // The window that was made was destroyed, and a later run is not refused.
+    assert_eq!(h.control.destroyed.borrow().len(), 1);
+
+    let mut again = Harness::new();
+    let handle = again.app.handle();
+
+    again.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |_, _| {
+            handle.quit();
+
+            false
+        }),
+    );
+
+    assert!(again.run().is_ok());
 }

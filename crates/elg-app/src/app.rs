@@ -94,6 +94,14 @@ impl App {
     ///
     /// This must be called on the process's main thread. Only one app runs in a process at a time.
     pub fn run(&self) -> Result<ExitCode, Error> {
+        // Before the platform is made, which only one can be.
+        if crate::run::running() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "App::run(): an app is already running in this process",
+            ));
+        }
+
         let platform = on_main_thread(WinitPlatform::new)?;
         let backend = SurfaceBackend {
             options: GpuOptions::from_env(),
