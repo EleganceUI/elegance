@@ -1,6 +1,7 @@
 //! Drawing a scene into a target.
 
 use crate::quad::{Draw, Run};
+use crate::retention::share_budget;
 use crate::{
     Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphMode, GlyphPlacements, GpuContext,
     LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source,
@@ -13,6 +14,10 @@ use elg_text::{FontLibrary, GlyphCache, GlyphKey, Waker};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
+
+/// How many bytes of intermediate images a window may keep for reuse, beyond what the frame being
+/// drawn needs.
+const INTERMEDIATE_BUDGET: u64 = 64 << 20;
 
 /// What a call to [`Renderer::render`] could not draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -605,8 +610,10 @@ impl Renderer {
     /// frame drew with.
     fn end_frame(&mut self, context: &GpuContext) {
         self.textures.end_frame();
-        self.masks.end_frame();
-        self.tiles.end_frame();
+
+        // Path masks and tiles are the window's intermediate images kept for reuse, and share one
+        // budget.
+        share_budget(&mut [&mut self.masks, &mut self.tiles], INTERMEDIATE_BUDGET);
 
         // Pipelines made this frame go to disk, from this thread and not the UI's.
         context.save_pipeline_cache();

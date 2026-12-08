@@ -1,6 +1,7 @@
 //! A scroll view's content kept as images of 256 by 256 pixels, so scrolling moves images instead
 //! of drawing the content again.
 
+use crate::retention::{Idle, Retained, age_out_map, idle_of_map, release_from_map};
 use crate::{Limits, Stamp, Target, evict};
 use elg_display::ScrollChanges;
 use elg_geometry::Rect;
@@ -176,6 +177,26 @@ impl TileCache {
     /// How many tiles have been drawn since the cache was made.
     pub fn drawn(&self) -> u64 {
         self.drawn
+    }
+}
+
+impl Retained for TileCache {
+    fn age_out(&mut self) -> usize {
+        age_out_map(
+            &mut self.tiles,
+            |tile| tile.stamp,
+            self.frame,
+            self.now,
+            MAX_AGE,
+        )
+    }
+
+    fn idle(&self) -> Vec<Idle> {
+        idle_of_map(&self.tiles, |tile| tile.stamp, self.frame)
+    }
+
+    fn release(&mut self, ids: &std::collections::HashSet<u64>) {
+        release_from_map(&mut self.tiles, ids);
     }
 }
 

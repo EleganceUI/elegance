@@ -1,5 +1,6 @@
 //! Filled paths: coverage masks made by stencil-then-cover, then drawn through the quad pipeline.
 
+use crate::retention::{Idle, Retained, age_out_map, idle_of_map, release_from_map};
 use crate::{GpuContext, Limits, Stamp, evict};
 use bytemuck::{Pod, Zeroable};
 use elg_geometry::{FillRule, Point, Polyline};
@@ -442,5 +443,25 @@ impl PathMasks {
     /// Whether no mask is cached.
     pub fn is_empty(&self) -> bool {
         self.masks.is_empty()
+    }
+}
+
+impl Retained for PathMasks {
+    fn age_out(&mut self) -> usize {
+        age_out_map(
+            &mut self.masks,
+            |mask| mask.stamp,
+            self.frame,
+            self.now,
+            5.0,
+        )
+    }
+
+    fn idle(&self) -> Vec<Idle> {
+        idle_of_map(&self.masks, |mask| mask.stamp, self.frame)
+    }
+
+    fn release(&mut self, ids: &std::collections::HashSet<u64>) {
+        release_from_map(&mut self.masks, ids);
     }
 }

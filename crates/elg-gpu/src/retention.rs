@@ -1,7 +1,7 @@
 //! Keeping GPU resources only while they are in use: released after a time unused, and held to a
 //! budget, never counting what the frame being drawn needs.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 
 /// What an entry in a cache records for [`evict`].
@@ -73,6 +73,115 @@ pub fn evict<K: Clone + Eq + Hash, V>(
     before - map.len()
 }
 
+/// An entry that the frame being drawn does not need, as a shared budget sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Idle {
+    pub last_used: f64,
+    pub bytes: u64,
+    /// Names the entry to its cache, for [`Retained::release`].
+    pub id: u64,
+}
+
+/// A name for a key that is the same for equal keys.
+pub fn key_id<K: Hash>(key: &K) -> u64 {
+    use std::hash::Hasher;
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A cache of intermediate images whose unused entries count against one budget with other
+/// caches' entries.
+pub trait Retained {
+    /// Releases the entries no frame has used for too long. Returns how many.
+    fn age_out(&mut self) -> usize;
+
+    /// The entries the frame being drawn does not need.
+    fn idle(&self) -> Vec<Idle>;
+
+    /// Releases the entries named by `ids`, which came from [`idle`](Self::idle).
+    fn release(&mut self, ids: &HashSet<u64>);
+}
+
+/// Releases what has aged out of each cache, then the least recently used idle entries of all of
+/// them together until what is left idle fits `budget`. Returns how many were released.
+pub fn share_budget(caches: &mut [&mut dyn Retained], budget: u64) -> usize {
+    let mut released: usize = caches.iter_mut().map(|cache| cache.age_out()).sum();
+
+    let mut idle: Vec<(usize, Idle)> = caches
+        .iter()
+        .enumerate()
+        .flat_map(|(index, cache)| cache.idle().into_iter().map(move |entry| (index, entry)))
+        .collect();
+
+    let mut held: u64 = idle.iter().map(|(_, entry)| entry.bytes).sum();
+
+    idle.sort_by(|a, b| a.1.last_used.total_cmp(&b.1.last_used));
+
+    let mut gone: Vec<HashSet<u64>> = caches.iter().map(|_| HashSet::new()).collect();
+
+    for (index, entry) in idle {
+        if held <= budget {
+            break;
+        }
+
+        gone[index].insert(entry.id);
+        held -= entry.bytes;
+        released += 1;
+    }
+
+    for (cache, ids) in caches.iter_mut().zip(&gone) {
+        if !ids.is_empty() {
+            cache.release(ids);
+        }
+    }
+
+    released
+}
+
+/// [`Retained::age_out`] for a map of entries with stamps.
+pub fn age_out_map<K, V>(
+    map: &mut HashMap<K, V>,
+    stamp: impl Fn(&V) -> Stamp,
+    frame: u64,
+    now: f64,
+    max_age: f64,
+) -> usize {
+    let before = map.len();
+
+    map.retain(|_, entry| {
+        let stamp = stamp(entry);
+
+        stamp.frame == frame || now - stamp.last_used <= max_age
+    });
+
+    before - map.len()
+}
+
+/// [`Retained::idle`] for a map of entries with stamps.
+pub fn idle_of_map<K: Hash, V>(
+    map: &HashMap<K, V>,
+    stamp: impl Fn(&V) -> Stamp,
+    frame: u64,
+) -> Vec<Idle> {
+    map.iter()
+        .map(|(key, entry)| (key_id(key), stamp(entry)))
+        .filter(|(_, stamp)| stamp.frame != frame)
+        .map(|(id, stamp)| Idle {
+            last_used: stamp.last_used,
+            bytes: stamp.bytes,
+            id,
+        })
+        .collect()
+}
+
+/// [`Retained::release`] for a map of entries.
+pub fn release_from_map<K: Hash, V>(map: &mut HashMap<K, V>, ids: &HashSet<u64>) {
+    map.retain(|key, _| !ids.contains(&key_id(key)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +247,55 @@ mod tests {
     fn nothing_is_released_when_everything_is_fresh_and_small() {
         let mut entries = map(&[(1, 99.0, 5, 10), (2, 99.5, 6, 10)]);
         assert_eq!(evict(&mut entries, |s| *s, 7, 100.0, LIMITS), 0);
+    }
+
+    struct Fake(HashMap<u32, Stamp>);
+
+    impl Retained for Fake {
+        fn age_out(&mut self) -> usize {
+            age_out_map(&mut self.0, |s| *s, 10, 100.0, 5.0)
+        }
+
+        fn idle(&self) -> Vec<Idle> {
+            idle_of_map(&self.0, |s| *s, 10)
+        }
+
+        fn release(&mut self, ids: &HashSet<u64>) {
+            release_from_map(&mut self.0, ids);
+        }
+    }
+
+    fn fake(entries: &[(u32, f64, u64, u64)]) -> Fake {
+        Fake(map(entries))
+    }
+
+    #[test]
+    fn caches_share_one_budget_and_the_oldest_idle_entry_of_any_goes_first() {
+        // (key, last used, frame, bytes): each cache alone is under 100, together they are not.
+        let mut masks = fake(&[(1, 98.0, 9, 60), (2, 96.0, 9, 30)]);
+        let mut tiles = fake(&[(1, 97.0, 9, 60), (2, 99.0, 9, 30)]);
+
+        let released = share_budget(&mut [&mut masks, &mut tiles], 100);
+
+        // 180 bytes idle, 100 allowed: the oldest (masks 2 at 96) and the next (tiles 1 at 97).
+        assert_eq!(released, 2);
+        assert!(!masks.0.contains_key(&2));
+        assert!(!tiles.0.contains_key(&1));
+        assert!(masks.0.contains_key(&1) && tiles.0.contains_key(&2));
+    }
+
+    #[test]
+    fn entries_the_frame_uses_and_entries_in_budget_stay_and_old_ones_age_out() {
+        let mut masks = fake(&[(1, 99.0, 10, 500), (2, 50.0, 9, 1)]);
+        let mut tiles = fake(&[(1, 99.0, 9, 40)]);
+
+        let released = share_budget(&mut [&mut masks, &mut tiles], 100);
+
+        assert_eq!(released, 1, "only the old mask aged out");
+        assert!(
+            masks.0.contains_key(&1),
+            "the frame's own entry stays whatever its size"
+        );
+        assert!(tiles.0.contains_key(&1));
     }
 }
