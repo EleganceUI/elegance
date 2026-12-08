@@ -1,0 +1,270 @@
+//! Views, which describe what to mount, and how they are mounted.
+
+use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::prop::Prop;
+use crate::tree::{ElementId, ElementKind, TreeRef};
+use elg_core::{AppCode, run_app_code, throw_usage};
+use elg_reactive::{Scope, effect, has_scope, on_scope_end};
+use std::rc::Rc;
+
+/// What mounting a view needs to know: the tree it goes into and the environment where it is placed.
+#[derive(Clone)]
+pub struct LowerContext {
+    tree: TreeRef,
+    environment: EnvironmentValues,
+}
+
+impl LowerContext {
+    pub fn new(tree: TreeRef, environment: EnvironmentValues) -> Self {
+        Self { tree, environment }
+    }
+
+    pub fn tree(&self) -> &TreeRef {
+        &self.tree
+    }
+
+    pub fn environment(&self) -> &EnvironmentValues {
+        &self.environment
+    }
+
+    /// The same context for content placed in `environment`.
+    pub fn with_environment(&self, environment: EnvironmentValues) -> Self {
+        Self {
+            tree: self.tree.clone(),
+            environment,
+        }
+    }
+
+    /// Ties property `K` of the element to `prop`: `apply` sets it now, and again whenever the prop
+    /// is reactive and what it reads changes. The prop is read outside the tree's borrow, and
+    /// nothing is done for an element that has gone.
+    ///
+    /// Must be called while a scope is current, which owns the effect.
+    pub fn bind<K: ElementKind, T: Clone + 'static>(
+        &self,
+        id: ElementId,
+        prop: Prop<T>,
+        apply: impl Fn(&mut K, T) + 'static,
+    ) {
+        if let Some(value) = prop.static_value() {
+            self.tree
+                .with_kind_mut::<K, _>(id, |kind| apply(kind, value.clone()));
+
+            return;
+        }
+
+        let tree = self.tree.downgrade();
+        let environment = self.environment.clone();
+
+        effect(move || {
+            let value = prop.get(&environment);
+
+            if let Some(tree) = tree.upgrade() {
+                tree.with_kind_mut::<K, _>(id, |kind| apply(kind, value));
+            }
+        });
+    }
+}
+
+/// How a view is mounted.
+pub trait ViewNode {
+    /// Makes the elements of the view in the tree, with nothing above them, and returns the top
+    /// one. Runs inside the scope of the mount, which owns the effects it makes.
+    fn lower(&self, context: &LowerContext) -> ElementId;
+}
+
+/// An immutable description of what to show. Cheap to copy and to mount any number of times.
+#[derive(Clone, Default)]
+pub struct View {
+    node: Option<Rc<dyn ViewNode>>,
+}
+
+impl View {
+    /// A view that shows nothing.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    pub fn new(node: impl ViewNode + 'static) -> Self {
+        Self {
+            node: Some(Rc::new(node)),
+        }
+    }
+
+    /// A view whose `body` runs when it is mounted, once for each mount, in a scope of its own.
+    pub fn component(body: impl Fn() -> View + 'static) -> Self {
+        Self::new(Deferred {
+            body: Rc::new(body),
+        })
+    }
+
+    /// Mounts the view into the tree of `context`, in the environment of `context`.
+    pub fn lower(&self, context: &LowerContext) -> ElementId {
+        let Some(node) = &self.node else {
+            return context.tree.insert(Empty);
+        };
+
+        // Bodies that run while the view is mounted read the environment where it is placed.
+        let _environment = EnvironmentScope::enter(&context.environment);
+
+        node.lower(context)
+    }
+}
+
+/// What can be made into a view.
+pub trait IntoView {
+    fn into_view(self) -> View;
+}
+
+impl IntoView for View {
+    fn into_view(self) -> View {
+        self
+    }
+}
+
+impl IntoView for () {
+    fn into_view(self) -> View {
+        View::empty()
+    }
+}
+
+impl<V: IntoView> IntoView for Option<V> {
+    fn into_view(self) -> View {
+        self.map_or_else(View::empty, IntoView::into_view)
+    }
+}
+
+/// A view made of other views: the `body` runs once for each mount and says what it shows.
+pub trait Component: 'static {
+    fn body(&self) -> impl IntoView;
+}
+
+impl<C: Component> IntoView for C {
+    fn into_view(self) -> View {
+        let component = Rc::new(self);
+
+        View::component(move || component.body().into_view())
+    }
+}
+
+struct Empty;
+
+impl ElementKind for Empty {
+    fn name(&self) -> &'static str {
+        "Empty"
+    }
+}
+
+/// What stands where a body failed.
+struct BodyFailed;
+
+impl ElementKind for BodyFailed {
+    fn name(&self) -> &'static str {
+        "BodyFailed"
+    }
+}
+
+struct Deferred {
+    body: Rc<dyn Fn() -> View>,
+}
+
+impl ViewNode for Deferred {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        if !has_scope() {
+            throw_usage("a view is mounted inside a scope that owns what it makes");
+        }
+
+        // The body's own scope: what it makes ends with it, and it ends with the scope above.
+        let scope = Scope::new();
+        let mut built = None;
+
+        scope.run(|| {
+            run_app_code(AppCode::Body, || built = Some((self.body)()));
+        });
+
+        let Some(view) = built else {
+            // The body threw: what it made is gone with its scope, and a stand-in is shown.
+            drop(scope);
+
+            return context.tree.insert(BodyFailed);
+        };
+
+        let id = scope.run(|| view.lower(context));
+
+        on_scope_end(move || drop(scope));
+
+        id
+    }
+}
+
+/// A view that holds others, in order.
+pub struct Group {
+    children: Vec<View>,
+}
+
+impl Group {
+    pub fn of(children: Vec<View>) -> View {
+        View::new(Self { children })
+    }
+}
+
+struct GroupElement;
+
+impl ElementKind for GroupElement {
+    fn name(&self) -> &'static str {
+        "Group"
+    }
+}
+
+impl ViewNode for Group {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree.insert(GroupElement);
+
+        for child in &self.children {
+            let child = child.lower(context);
+
+            context.tree.attach(id, child);
+        }
+
+        id
+    }
+}
+
+/// A view mounted in a tree. Dropping it unmounts the view: its effects and timers end first, then
+/// its elements are removed.
+pub struct Mount {
+    tree: TreeRef,
+    root: ElementId,
+    scope: Option<Scope>,
+}
+
+impl Mount {
+    /// Mounts `view` in `tree`, in `environment`.
+    ///
+    /// Outside an app run a panic of a body is raised here; the elements made until then stay in
+    /// the tree until it is dropped.
+    pub fn new(tree: &TreeRef, view: &View, environment: EnvironmentValues) -> Self {
+        let scope = Scope::new();
+        let context = LowerContext::new(tree.clone(), environment);
+        let root = scope.run(|| view.lower(&context));
+
+        Self {
+            tree: tree.clone(),
+            root,
+            scope: Some(scope),
+        }
+    }
+
+    pub fn root(&self) -> ElementId {
+        self.root
+    }
+}
+
+impl Drop for Mount {
+    fn drop(&mut self) {
+        // Effects and timers end before any element is destroyed.
+        drop(self.scope.take());
+
+        self.tree.remove(self.root);
+    }
+}

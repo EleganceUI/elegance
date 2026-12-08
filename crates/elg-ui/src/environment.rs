@@ -42,7 +42,8 @@ pub trait EnvironmentKey: 'static {
 }
 
 /// What identifies a key: its name, and the type of its value so that keys of one name with values
-/// of different types never read each other's.
+/// of different types never read each other's. Reading also checks the stored type, so a setting
+/// of another type under the same name could never be taken for this one.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct KeyId {
     name: &'static str,
