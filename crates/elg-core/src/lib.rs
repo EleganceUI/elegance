@@ -10,6 +10,10 @@ pub mod ui_tasks;
 pub mod ui_thread;
 pub mod utf8;
 
+pub use app_errors::{
+    AppException, OutOfMemory, app_frame_ended, begin_app_errors, end_app_errors,
+    handle_app_errors, report_app_exception, reporting_app_errors, run_app_code,
+};
 pub use error::{AppCode, Error, ErrorAction, ErrorKind, Result, throw_usage};
 pub use log::{
     LogLevel, internal_error, log_error, log_internal_error, log_message, log_warning,

@@ -1,1 +1,6 @@
-//! elg-reactive: see the workspace plan for this crate's scope.
+//! Fine-grained reactivity: states, computed values and effects.
+
+#![allow(dead_code)]
+
+mod runtime;
+mod scope;
