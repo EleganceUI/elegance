@@ -6,6 +6,7 @@
 
 use elg_geometry::{CornerRadii, FillRule, Point, Polyline, Rect, Size};
 use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, ShapeStyle};
+use elg_text::{FieldKind, FontId};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -66,10 +67,6 @@ pub enum ContentMode {
     Fill,
 }
 
-/// Identifies a font that the text system registered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct FontId(pub u64);
-
 /// One glyph of a run: its index in the font and where its origin goes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlacedGlyph {
@@ -101,6 +98,8 @@ pub struct RectCommand {
 pub struct GlyphRun {
     /// The font.
     pub font: FontId,
+    /// The kind of distance field the glyphs are drawn from: by the role the font was used in.
+    pub kind: FieldKind,
     /// The em size in points.
     pub size: f32,
     /// The text colour.

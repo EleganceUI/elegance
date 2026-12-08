@@ -9,6 +9,7 @@ rust-version.workspace = true
 elg-core.workspace = true
 elg-geometry.workspace = true
 elg-paint.workspace = true
+elg-text.workspace = true
 
 [lints]
 workspace = true

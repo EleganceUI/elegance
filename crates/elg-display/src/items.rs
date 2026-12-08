@@ -8,11 +8,8 @@ use elg_paint::{BlendMode, LayerTransform, ShapeStyle};
 /// drawn under the same clips, scroll offsets and layer effects.
 #[derive(Debug, Clone, Copy)]
 pub enum Header<'a> {
-    /// A clip.
     Clip(&'a Clip),
-    /// A scroll view.
     Scroll(&'a Scroll),
-    /// A layer.
     Layer(&'a Layer),
 }
 
