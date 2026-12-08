@@ -236,7 +236,7 @@ impl FontLibrary {
         let mut start = 0;
 
         for piece in text.split('\n') {
-            let end = start + piece.len();
+            let after_piece = start + piece.len();
             let body = piece.strip_suffix('\r').unwrap_or(piece);
 
             let shaped = self.shape(font, body, size)?;
@@ -245,13 +245,14 @@ impl FontLibrary {
 
             paragraphs.push(Paragraph {
                 start,
-                end,
+                // Before a carriage return: that is where the line's text ends.
+                end: start + body.len(),
                 glyphs: shaped.glyphs,
                 breaks,
                 lines,
             });
 
-            start = end + 1;
+            start = after_piece + 1;
         }
 
         Some(paragraphs)
@@ -356,6 +357,14 @@ fn cut_last_line(
         }
 
         end -= 1;
+
+        // Never between the glyphs of one cluster: a base without its mark is wrong text.
+        while end > range.begin
+            && paragraph.glyphs[end].cluster == paragraph.glyphs[end - 1].cluster
+        {
+            end -= 1;
+        }
+
         drop_trailing_spaces(&mut end);
     }
 
@@ -603,7 +612,11 @@ impl TextLayout {
             let from = start.max(first.byte);
             let to = end.min(last.byte);
 
-            let ends_at_break = text.as_bytes().get(last.byte) == Some(&b'\n');
+            let bytes = text.as_bytes();
+            let at_line_feed = bytes.get(last.byte) == Some(&b'\n');
+            let at_crlf =
+                bytes.get(last.byte) == Some(&b'\r') && bytes.get(last.byte + 1) == Some(&b'\n');
+            let ends_at_break = at_line_feed || at_crlf;
             let takes_break = ends_at_break && start <= last.byte && end > last.byte;
 
             if from >= to && !takes_break {

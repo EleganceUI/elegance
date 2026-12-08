@@ -75,8 +75,8 @@ impl FontLibrary {
 
         let left = f32::from(bbox.x_min) * scale;
         let top = -f32::from(bbox.y_max) * scale;
-        let width = f32::from(bbox.x_max - bbox.x_min) * scale;
-        let height = f32::from(bbox.y_max - bbox.y_min) * scale;
+        let width = (f32::from(bbox.x_max) - f32::from(bbox.x_min)) * scale;
+        let height = (f32::from(bbox.y_max) - f32::from(bbox.y_min)) * scale;
 
         Some((left, top, width, height))
     }

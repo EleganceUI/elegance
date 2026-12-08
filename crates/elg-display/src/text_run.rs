@@ -25,6 +25,8 @@ impl GlyphRun {
         alignment: TextAlignment,
         scale: f32,
     ) -> Self {
+        let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
+
         let mut glyphs = Vec::new();
         let mut bounds: Option<Rect> = None;
 

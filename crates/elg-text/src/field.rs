@@ -74,7 +74,7 @@ struct Placement {
     scale: f64,
     shift: Vector2<f64>,
     x_min: f64,
-    y_max: f64,
+    y_min: f64,
 }
 
 impl Placement {
@@ -98,7 +98,7 @@ impl Placement {
             scale,
             shift: Vector2::new(pad - x_min * scale, pad - y_min * scale),
             x_min,
-            y_max,
+            y_min,
         })
     }
 
@@ -180,7 +180,9 @@ impl FontLibrary {
             height: place.height,
             rgba,
             left: (place.x_min * place.scale - pad) as f32 / em,
-            top: (place.y_max * place.scale + pad) as f32 / em,
+            // The image's bottom edge is pinned `pad` below the outline, so any slack from rounding
+            // the height up is above the outline: the top is measured up from the bottom.
+            top: (place.y_min * place.scale - pad + f64::from(place.height)) as f32 / em,
         })
     }
 }

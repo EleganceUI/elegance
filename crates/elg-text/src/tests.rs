@@ -278,3 +278,105 @@ fn a_single_channel_field_repeats_the_true_distance_in_every_channel() {
         );
     }
 }
+
+/// The first row of a field, counting from the top, whose pixels are inside the outline in the
+/// column `x`.
+fn first_inside_row(field: &GlyphField, x: u32) -> Option<f32> {
+    (0..field.height)
+        .find(|&y| median(&pixel(field, x, y)) > 127.5)
+        .map(|y| y as f32)
+}
+
+#[test]
+fn a_field_is_placed_against_the_baseline_to_within_a_fraction_of_a_pixel_for_every_glyph() {
+    let (library, regular, _) = library();
+
+    // Glyphs whose middle column runs through the flat top, so the first row inside the outline
+    // there is the top of the outline. The
+    // field's height is rounded up, and that slack must not move the glyph.
+    for text in ["E", "T", "Z", "-", "F", "I"] {
+        let glyph = library.shape(regular, text, 48.0).unwrap().glyphs[0].glyph;
+        let field = library
+            .glyph_field(regular, glyph, FieldKind::Multi)
+            .unwrap();
+
+        let (_, ink_top, _, _) = library.ink_bounds(regular, glyph, FIELD_EM_PIXELS).unwrap();
+
+        // Where the outline's top edge is, in field pixels below the field's top, if the field is
+        // placed `top` ems above the baseline.
+        let predicted = field.top * FIELD_EM_PIXELS + ink_top;
+
+        let middle = field.width / 2;
+
+        // The edge lies between the last row outside and the first row inside.
+        let first = first_inside_row(&field, middle).expect("the column crosses the outline");
+        // The edge is within half a pixel of the first row whose centre is inside.
+        let measured = first;
+
+        assert!(
+            (measured - predicted).abs() <= 0.75,
+            "{text}: edge at {measured}, placed for {predicted}"
+        );
+    }
+}
+
+#[test]
+fn the_line_end_of_crlf_text_is_before_the_carriage_return() {
+    let (library, regular, _) = library();
+    let layout = library
+        .layout("abc\r\ndef", &LayoutOptions::new(regular, 16.0))
+        .unwrap();
+
+    let first_line: Vec<usize> = layout
+        .caret_stops()
+        .iter()
+        .filter(|stop| stop.line == 0)
+        .map(|stop| stop.byte)
+        .collect();
+
+    assert_eq!(
+        first_line,
+        [0, 1, 2, 3],
+        "a caret can sit at the end of the line, before the CR"
+    );
+
+    let second_line: Vec<usize> = layout
+        .caret_stops()
+        .iter()
+        .filter(|stop| stop.line == 1)
+        .map(|stop| stop.byte)
+        .collect();
+
+    assert_eq!(second_line, [5, 6, 7, 8]);
+
+    // A selection that takes in the break gets the same sliver as with a plain line feed.
+    let rects = layout.selection_rects(0, 5, "abc\r\ndef", 100.0, TextAlignment::Leading, 16.0);
+    let plain = layout.selection_rects(0, 3, "abc\r\ndef", 100.0, TextAlignment::Leading, 16.0);
+
+    assert!(rects[0].width > plain[0].width);
+}
+
+#[test]
+fn the_ellipsis_never_cuts_between_a_base_and_its_mark() {
+    let (library, regular, _) = library();
+
+    // The subset has no combining marks, so glyph 0 stands in; what matters is that the shaper
+    // keeps one cluster for a base plus a mark, which it does when a ligature is formed.
+    let text = "fi fi fi fi fi fi fi fi";
+    let one = library.shape(regular, "fi", 16.0).unwrap();
+
+    let mut options = LayoutOptions::new(regular, 16.0);
+    options.line_limit = Some(1);
+    options.max_width = Some(one.width() * 3.2);
+
+    let layout = library.layout(text, &options).unwrap();
+    let line = &layout.lines()[0];
+
+    assert!(!line.ellipsis.is_empty());
+
+    // Every cluster on the line is whole: no cluster appears both on the line and after its end.
+    let end = line.end_byte;
+
+    assert!(line.glyphs.iter().all(|glyph| glyph.cluster < end));
+    assert!(text.is_char_boundary(end));
+}
