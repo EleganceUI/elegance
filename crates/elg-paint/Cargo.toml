@@ -1,0 +1,14 @@
+[package]
+name = "elg-paint"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-core.workspace = true
+elg-animation.workspace = true
+elg-geometry.workspace = true
+
+[lints]
+workspace = true

@@ -5,6 +5,8 @@ members = [
     "crates/elg-geometry",
     "crates/elg-reactive",
     "crates/elg-animation",
+    "crates/elg-gpu",
+    "crates/elg-paint",
     "xtask",
 ]
 
@@ -23,6 +25,8 @@ elg-core = { path = "crates/elg-core" }
 elg-geometry = { path = "crates/elg-geometry" }
 elg-reactive = { path = "crates/elg-reactive" }
 elg-animation = { path = "crates/elg-animation" }
+elg-gpu = { path = "crates/elg-gpu" }
+elg-paint = { path = "crates/elg-paint" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
