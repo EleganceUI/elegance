@@ -19,10 +19,10 @@
 @group(2) @binding(0) var second: texture_2d<f32>;
 @group(2) @binding(1) var second_sampler: sampler;
 
-struct Immediates {
-    viewport: vec2f, // pixels
+struct Frame {
+    viewport: vec4f, // xy: the target's size in pixels
 }
-var<immediate> pc: Immediates;
+@group(1) @binding(1) var<uniform> frame: Frame;
 
 struct Instance {
     @location(0) rect: vec4f,         // x, y, width, height
@@ -120,7 +120,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, in: Instance) -> Varyings {
     }
 
     // WebGPU clip space has y pointing up; pixel coordinates point down.
-    let ndc = position / pc.viewport * 2.0 - 1.0;
+    let ndc = position / frame.viewport.xy * 2.0 - 1.0;
 
     var out: Varyings;
     out.position = vec4f(ndc.x, -ndc.y, 0.0, 1.0);
