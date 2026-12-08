@@ -15,7 +15,7 @@ mod target;
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
 pub use frame::{FrameOutcome, FrameRenderer};
-pub use glyphs::{GlyphAtlas, GlyphPlacement, GlyphPlacements, key as glyph_key};
+pub use glyphs::{GlyphAtlas, GlyphMode, GlyphPlacement, GlyphPlacements, key as glyph_key};
 pub use images::{MipPipeline, TextureCache};
 pub use paths::{MASK_FORMAT, MASK_SAMPLES, MaskKey, PathMask, PathMasks};
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};

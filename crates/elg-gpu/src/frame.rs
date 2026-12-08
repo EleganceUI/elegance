@@ -2,7 +2,10 @@
 //! changed.
 
 use crate::{GpuContext, Renderer, Target};
-use elg_display::{Damage, Scene, damage};
+use elg_display::{Command, Damage, Scene, damage_with, items};
+use elg_geometry::Rect;
+use elg_text::GlyphKey;
+use std::collections::HashSet;
 
 /// What drawing a frame did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +67,26 @@ impl FrameRenderer {
         self.image.as_ref()
     }
 
+    /// Whether glyph fields are still being made, so a frame is worth drawing when they are.
+    pub fn needs_frame(&self) -> bool {
+        self.renderer.glyphs_pending()
+    }
+
+    /// Chooses whether frames wait for glyph fields. See [`GlyphMode`](crate::GlyphMode).
+    pub fn set_glyph_mode(&mut self, mode: crate::GlyphMode) {
+        self.renderer.set_glyph_mode(mode);
+    }
+
+    /// Sets the directory glyph fields are kept in between runs, or none.
+    pub fn set_glyph_cache(&mut self, cache: Option<elg_text::GlyphCache>) {
+        self.renderer.set_glyph_cache(cache);
+    }
+
+    /// Sets what is called, from a worker thread, when a glyph field is made.
+    pub fn set_glyph_waker(&mut self, waker: Option<elg_text::Waker>) {
+        self.renderer.set_glyph_waker(waker);
+    }
+
     /// How many frames were drawn (frames without damage are not).
     pub fn frames_drawn(&self) -> u64 {
         self.frames_drawn
@@ -78,6 +101,9 @@ impl FrameRenderer {
     /// background changed, or full redraws are on; otherwise only what differs from the previous
     /// frame.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene) -> FrameOutcome {
+        // Glyph fields finished since the last frame: the text that waited for them is redrawn.
+        let arrived = self.renderer.poll_glyphs(context);
+
         // The image and everything in it died with the old device: draw the whole window again.
         if self.generation != context.generation() {
             self.invalidate();
@@ -95,7 +121,7 @@ impl FrameRenderer {
         let damage = if self.full_redraw || !image_fits {
             Damage::full(scene)
         } else {
-            damage(self.previous.as_ref(), scene)
+            damage_with(self.previous.as_ref(), scene, &areas_with(scene, &arrived))
         };
         if damage.is_empty() {
             self.previous = Some(scene.clone());
@@ -114,4 +140,30 @@ impl FrameRenderer {
         self.frames_drawn += 1;
         FrameOutcome::Drawn(damage)
     }
+}
+
+/// The areas of the glyph runs in `scene` that draw one of the `arrived` glyphs.
+fn areas_with(scene: &Scene, arrived: &HashSet<GlyphKey>) -> Vec<Rect> {
+    if arrived.is_empty() {
+        return Vec::new();
+    }
+
+    let mut areas = Vec::new();
+
+    for item in items(scene) {
+        let Command::Glyphs(run) = item.leaf else {
+            continue;
+        };
+
+        let waited = run
+            .glyphs
+            .iter()
+            .any(|glyph| arrived.contains(&crate::glyph_key(run.font, glyph.glyph, run.kind)));
+
+        if waited {
+            areas.push(item.drawn);
+        }
+    }
+
+    areas
 }

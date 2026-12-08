@@ -2,25 +2,45 @@
 //!
 //! The page grows by copying itself into a bigger texture on the GPU, so no copy of its pixels is
 //! kept in memory; what the CPU keeps is only where each glyph is and how its image sits against
-//! the pen.
+//! the pen. Fields are made by worker threads, with a disk cache in front of them.
 
 use crate::GpuContext;
 use elg_display::{Command, Scene};
 use elg_text::{
-    AtlasPacker, FIELD_EM_PIXELS, FieldKind, FontId, FontLibrary, GlyphKey, Placed, Slot,
+    AtlasPacker, FIELD_EM_PIXELS, FieldKind, FontId, FontLibrary, GlyphCache, GlyphField, GlyphKey,
+    GlyphWorker, Placed, Slot, Waker,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
 
 /// The format of the page: four 8-bit channels holding distances, not colours, so no sRGB.
 const ATLAS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// How long a blocking frame waits for its glyphs.
+const BLOCKING_LIMIT: Duration = Duration::from_secs(5);
+
+/// What a frame does about glyphs whose fields are not made yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GlyphMode {
+    /// Wait, up to a bound, until the fields the frame needs are made. Frames come out the same
+    /// every time, which tests and golden images need.
+    #[default]
+    Blocking,
+
+    /// Draw without them and carry on; they appear in a later frame, and the waker says when.
+    Background,
+}
 
 /// Where a glyph's field is on the page and how it sits against the pen.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlyphPlacement {
     /// The field's rectangle on the page, in pixels.
     pub slot: Slot,
+
     /// How far the field's left edge is right of the pen, in ems.
     pub left: f32,
+
     /// How far the field's top edge is above the baseline, in ems.
     pub top: f32,
 }
@@ -48,6 +68,7 @@ pub type GlyphPlacements = HashMap<GlyphKey, GlyphPlacement>;
 enum Known {
     /// It has no outline (a space) or could not be made: nothing to draw.
     Nothing,
+
     /// It is on the page.
     Placed(GlyphPlacement),
 }
@@ -58,6 +79,14 @@ pub struct GlyphAtlas {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     known: HashMap<GlyphKey, Known>,
+    worker: GlyphWorker,
+    mode: GlyphMode,
+
+    /// Keys asked of the worker and not yet back.
+    pending: HashSet<GlyphKey>,
+
+    /// Glyphs put on the page since the last [`take_arrived`](Self::take_arrived).
+    arrived: HashSet<GlyphKey>,
 }
 
 fn make_page(context: &GpuContext, side: u32) -> wgpu::Texture {
@@ -80,9 +109,22 @@ fn make_page(context: &GpuContext, side: u32) -> wgpu::Texture {
     })
 }
 
+/// How many threads make glyph fields: a few, leaving the rest of the machine to everything else.
+fn worker_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+
+    (cores / 2).clamp(1, 4)
+}
+
 impl GlyphAtlas {
-    /// An empty page at the starting size.
-    pub fn new(context: &GpuContext) -> Self {
+    /// An empty page at the starting size, whose fields are made from `fonts`.
+    pub fn new(
+        context: &GpuContext,
+        fonts: Arc<FontLibrary>,
+        cache: Option<GlyphCache>,
+        waker: Option<Waker>,
+        mode: GlyphMode,
+    ) -> Self {
         let packer = AtlasPacker::new();
         let texture = make_page(context, packer.side());
         let view = texture.create_view(&Default::default());
@@ -92,7 +134,16 @@ impl GlyphAtlas {
             texture,
             view,
             known: HashMap::new(),
+            worker: GlyphWorker::new(fonts, cache, worker_threads(), waker),
+            mode,
+            pending: HashSet::new(),
+            arrived: HashSet::new(),
         }
+    }
+
+    /// Chooses whether frames wait for glyphs.
+    pub fn set_mode(&mut self, mode: GlyphMode) {
+        self.mode = mode;
     }
 
     /// A view of the page, for binding.
@@ -113,6 +164,29 @@ impl GlyphAtlas {
     /// Whether the page holds no glyph.
     pub fn is_empty(&self) -> bool {
         self.packer.is_empty()
+    }
+
+    /// Whether fields are still being made.
+    pub fn is_pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// How many fields the worker made from outlines, and how many it read from the disk cache.
+    pub fn made_and_loaded(&self) -> (usize, usize) {
+        (self.worker.generated(), self.worker.loaded())
+    }
+
+    /// The glyphs that were put on the page since the last call.
+    pub fn take_arrived(&mut self) -> HashSet<GlyphKey> {
+        std::mem::take(&mut self.arrived)
+    }
+
+    /// Where `key` is on the page, if it is.
+    pub fn placement(&self, key: &GlyphKey) -> Option<GlyphPlacement> {
+        match self.known.get(key) {
+            Some(Known::Placed(placement)) => Some(*placement),
+            _ => None,
+        }
     }
 
     /// Doubles the page by copying the old one into the top-left of a new texture, so every glyph
@@ -170,21 +244,23 @@ impl GlyphAtlas {
         );
     }
 
-    /// Makes sure the glyph is on the page, generating its field if it is new.
-    fn ensure(&mut self, context: &GpuContext, fonts: &FontLibrary, key: GlyphKey) {
-        if self.known.contains_key(&key) {
-            return;
-        }
-
-        let Some(field) = fonts.glyph_field(key.font, key.glyph, key.kind) else {
+    /// Puts a finished field on the page. A glyph with none (a space) is remembered as nothing to
+    /// draw. Returns whether the page started over, which loses every other glyph on it.
+    fn place_field(
+        &mut self,
+        context: &GpuContext,
+        key: GlyphKey,
+        field: Option<GlyphField>,
+    ) -> bool {
+        let Some(field) = field else {
             self.known.insert(key, Known::Nothing);
 
-            return;
+            return false;
         };
 
-        let placed = self.packer.place(key, field.width, field.height);
+        let mut started_over = false;
 
-        let slot = match placed {
+        let slot = match self.packer.place(key, field.width, field.height) {
             Placed::Fits(slot) => slot,
             Placed::Grew(side, slot) => {
                 self.grow(context, side);
@@ -192,16 +268,18 @@ impl GlyphAtlas {
                 slot
             }
             Placed::StartedOver(slot) => {
-                // Everything else on the page is gone: glyphs that are needed again are placed
-                // again, from scratch.
+                // Everything else on the page is gone: glyphs that are needed again are asked for
+                // again.
                 self.known.clear();
+                self.arrived.clear();
+                started_over = true;
 
                 slot
             }
             Placed::TooLarge => {
                 self.known.insert(key, Known::Nothing);
 
-                return;
+                return false;
             }
         };
 
@@ -214,32 +292,58 @@ impl GlyphAtlas {
         };
 
         self.known.insert(key, Known::Placed(placement));
+        self.arrived.insert(key);
+
+        started_over
     }
 
-    /// Where `key` is on the page, if it is.
-    pub fn placement(&self, key: &GlyphKey) -> Option<GlyphPlacement> {
-        match self.known.get(key) {
-            Some(Known::Placed(placement)) => Some(*placement),
-            _ => None,
+    /// Puts every field the worker has finished on the page. Returns whether the page started
+    /// over.
+    pub fn poll(&mut self, context: &GpuContext) -> bool {
+        let mut started_over = false;
+
+        for (key, field) in self.worker.take_done() {
+            self.pending.remove(&key);
+
+            started_over |= self.place_field(context, key, field);
+        }
+
+        started_over
+    }
+
+    /// Asks for the fields of `keys` that are neither on the page nor already asked for.
+    fn request_missing(&mut self, keys: &[GlyphKey]) {
+        for key in keys {
+            if !self.known.contains_key(key) && self.pending.insert(*key) {
+                self.worker.request(*key);
+            }
         }
     }
 
-    /// Makes sure every glyph `scene` draws is on the page and returns where each is.
+    /// Makes sure every glyph `scene` draws is on the page, or on its way, and returns where each
+    /// that is on it is.
     ///
-    /// The page may start over while this runs, which loses glyphs placed earlier in the same call,
-    /// so the glyphs are made twice over: the second time only fills in those that were lost. A
-    /// scene that needs more than the page can hold draws the glyphs that fit.
-    pub fn prepare(
-        &mut self,
-        context: &GpuContext,
-        fonts: &FontLibrary,
-        scene: &Scene,
-    ) -> GlyphPlacements {
+    /// In blocking mode it waits (to a bound) for the fields to be made. Placing them may start
+    /// the page over, which loses glyphs placed earlier in the same call, so it asks again for any
+    /// that were lost, a few times; a scene that needs more than the page can hold draws the
+    /// glyphs that fit.
+    pub fn prepare(&mut self, context: &GpuContext, scene: &Scene) -> GlyphPlacements {
         let keys = glyphs_in(&scene.commands);
 
-        for _ in 0..2 {
-            for key in &keys {
-                self.ensure(context, fonts, *key);
+        for _ in 0..3 {
+            self.poll(context);
+            self.request_missing(&keys);
+
+            if self.mode == GlyphMode::Blocking {
+                self.worker.wait_idle(BLOCKING_LIMIT);
+            }
+
+            let started_over = self.poll(context);
+
+            let nothing_missing = keys.iter().all(|key| self.known.contains_key(key));
+
+            if self.mode == GlyphMode::Background || (nothing_missing && !started_over) {
+                break;
             }
         }
 

@@ -216,6 +216,12 @@ fn changed<'a, 'b>(before: &'b [Item<'a>], after: &'b [Item<'a>]) -> Vec<&'b Ite
 /// either frame, grown until no backdrop blur or blend mode reads something that changes, and
 /// merged into at most four rectangles.
 pub fn damage(old: Option<&Scene>, new: &Scene) -> Damage {
+    damage_with(old, new, &[])
+}
+
+/// Like [`damage`], with `extra` areas (in points) that must be redrawn although no command changed:
+/// text whose glyphs were not ready when it was last drawn, for example.
+pub fn damage_with(old: Option<&Scene>, new: &Scene, extra: &[Rect]) -> Damage {
     let Some(old) = old else {
         return Damage::full(new);
     };
@@ -228,6 +234,9 @@ pub fn damage(old: Option<&Scene>, new: &Scene) -> Damage {
         .map(|item| item.drawn)
         .filter(|r| !r.is_empty())
         .collect();
+
+    changed.extend(extra.iter().copied().filter(|area| !area.is_empty()));
+
     // Effects that read behind themselves redraw entirely when what they read changes.
     let mut grown = true;
     while grown {

@@ -9,5 +9,5 @@ pub use command::{
     BoxShadowCommand, Clip, Command, ContentMode, FrameSource, GlyphRun, Image, ImageCommand,
     InnerShadowCommand, Layer, PathCommand, PlacedGlyph, RectCommand, Scene, Scroll, VideoCommand,
 };
-pub use damage::{Damage, PixelRect, damage};
+pub use damage::{Damage, PixelRect, damage, damage_with};
 pub use items::{Header, Item, Reader, items};

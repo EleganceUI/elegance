@@ -2,15 +2,16 @@
 
 use crate::quad::{Draw, Run};
 use crate::{
-    Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphPlacements, GpuContext, LazyQuadPipeline,
-    MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source, TARGET_FORMAT, Target,
-    TextureCache, build_plan, build_plan_in, clear_color,
+    Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphMode, GlyphPlacements, GpuContext,
+    LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source,
+    TARGET_FORMAT, Target, TextureCache, build_plan, build_plan_in, clear_color,
 };
 use crate::{Kind, QuadInstance, ReaderSpec};
 use elg_display::{Damage, PixelRect, Scene};
 use elg_geometry::Rect;
-use elg_text::FontLibrary;
+use elg_text::{FontLibrary, GlyphCache, GlyphKey, Waker};
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::sync::{Arc, OnceLock};
 
 /// What a call to [`Renderer::render`] could not draw.
@@ -50,6 +51,9 @@ pub struct Renderer {
     blur: Blur,
     fonts: Option<Arc<FontLibrary>>,
     atlas: Option<GlyphAtlas>,
+    glyph_mode: GlyphMode,
+    glyph_cache: Option<GlyphCache>,
+    glyph_waker: Option<Waker>,
     frame: u64,
     /// The device generation everything above was made for.
     generation: u64,
@@ -64,6 +68,50 @@ impl Renderer {
     /// Gives the renderer the fonts glyph runs refer to. Call it again when fonts are added.
     pub fn set_fonts(&mut self, fonts: Arc<FontLibrary>) {
         self.fonts = Some(fonts);
+
+        // The atlas's workers hold the old library; the next frame makes it again from this one.
+        self.atlas = None;
+    }
+
+    /// Chooses whether frames wait for glyph fields (the default) or draw without the ones not
+    /// made yet. See [`GlyphMode`].
+    pub fn set_glyph_mode(&mut self, mode: GlyphMode) {
+        self.glyph_mode = mode;
+
+        if let Some(atlas) = &mut self.atlas {
+            atlas.set_mode(mode);
+        }
+    }
+
+    /// Sets the directory glyph fields are kept in between runs, or none.
+    pub fn set_glyph_cache(&mut self, cache: Option<GlyphCache>) {
+        self.glyph_cache = cache;
+        self.atlas = None;
+    }
+
+    /// Sets what is called, from a worker thread, when a glyph field is made. It should only wake
+    /// the thread that draws, which then draws a frame.
+    pub fn set_glyph_waker(&mut self, waker: Option<Waker>) {
+        self.glyph_waker = waker;
+        self.atlas = None;
+    }
+
+    /// Whether glyph fields are still being made, so a frame is worth drawing when they are.
+    pub fn glyphs_pending(&self) -> bool {
+        self.atlas.as_ref().is_some_and(GlyphAtlas::is_pending)
+    }
+
+    /// Puts the glyph fields that are done on the atlas and returns the glyphs that arrived since
+    /// the last call, so the text that waited for them can be drawn again.
+    pub fn poll_glyphs(&mut self, context: &GpuContext) -> HashSet<GlyphKey> {
+        self.follow_device(context);
+
+        let Some(atlas) = &mut self.atlas else {
+            return HashSet::new();
+        };
+
+        atlas.poll(context);
+        atlas.take_arrived()
     }
 
     /// The glyph atlas, once a frame with text has made it.
@@ -82,9 +130,17 @@ impl Renderer {
             return GlyphPlacements::new();
         }
 
-        let atlas = self.atlas.get_or_insert_with(|| GlyphAtlas::new(context));
+        let atlas = self.atlas.get_or_insert_with(|| {
+            GlyphAtlas::new(
+                context,
+                fonts,
+                self.glyph_cache.clone(),
+                self.glyph_waker.clone(),
+                self.glyph_mode,
+            )
+        });
 
-        atlas.prepare(context, &fonts, scene)
+        atlas.prepare(context, scene)
     }
 
     /// Whether the quad pipeline exists yet.
@@ -444,10 +500,18 @@ impl Renderer {
         }
 
         let fonts = self.fonts.take();
+        let (mode, cache, waker) = (
+            self.glyph_mode,
+            self.glyph_cache.take(),
+            self.glyph_waker.take(),
+        );
         let frame = self.frame;
 
         *self = Self::new();
         self.fonts = fonts;
+        self.glyph_mode = mode;
+        self.glyph_cache = cache;
+        self.glyph_waker = waker;
         self.frame = frame;
         self.generation = context.generation();
     }
