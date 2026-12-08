@@ -590,6 +590,67 @@ fn a_change_of_what_is_drawn_says_a_frame_is_needed_and_nothing_else_does() {
 
     assert!(nothing_changed(&tree));
 
+    // Nor is one that reads state and says the same thing again, which the bind has to notice.
+    let reads = State::new(0);
+    let read = |reads: &State<i32>| {
+        let reads = reads.clone();
+
+        move || {
+            reads.get();
+        }
+    };
+    let steady = {
+        let (fill, offset, opacity) = (read(&reads), read(&reads), read(&reads));
+
+        Rectangle
+            .fill(move || {
+                fill();
+
+                ShapeStyle::Color(blue())
+            })
+            .frame(10.0, 10.0)
+            .offset(
+                move || {
+                    offset();
+
+                    3.0_f32
+                },
+                0.0,
+            )
+            .opacity(move || {
+                opacity();
+
+                0.5_f32
+            })
+    };
+    let line = {
+        let stroke = read(&reads);
+
+        Rectangle
+            .into_shape()
+            .stroke(
+                move || {
+                    stroke();
+
+                    blue()
+                },
+                2.0,
+            )
+            .frame(10.0, 10.0)
+    };
+    let kept = Mount::new(&tree, &steady, EnvironmentValues::new());
+    let kept_line = Mount::new(&tree, &line, EnvironmentValues::new());
+
+    tree.take_changed();
+    reads.set(1);
+    flush_effects();
+
+    assert!(nothing_changed(&tree));
+
+    drop(kept);
+    drop(kept_line);
+    tree.take_changed();
+
     // Taking the elements away is.
     drop(mounted);
 

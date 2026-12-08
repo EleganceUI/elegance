@@ -329,22 +329,28 @@ impl ViewNode for Effected {
 
         if let Some((x, y)) = &effects.offset {
             context.bind(id, x.clone(), |effect: &mut EffectElement, x| {
+                let same = effect.offset.x == x;
+
                 effect.offset.x = x;
 
-                Change::Paint
+                if same { Change::None } else { Change::Paint }
             });
             context.bind(id, y.clone(), |effect: &mut EffectElement, y| {
+                let same = effect.offset.y == y;
+
                 effect.offset.y = y;
 
-                Change::Paint
+                if same { Change::None } else { Change::Paint }
             });
         }
 
         if let Some(z) = &effects.z_index {
             context.bind(id, z.clone(), |effect: &mut EffectElement, z| {
+                let same = effect.z_index == Some(z);
+
                 effect.z_index = Some(z);
 
-                Change::Paint
+                if same { Change::None } else { Change::Paint }
             });
         }
 
@@ -353,9 +359,11 @@ impl ViewNode for Effected {
                 id,
                 opacity.clone(),
                 |effect: &mut EffectElement, opacity| {
+                    let same = effect.opacity == opacity;
+
                     effect.opacity = opacity;
 
-                    Change::Paint
+                    if same { Change::None } else { Change::Paint }
                 },
             );
         }

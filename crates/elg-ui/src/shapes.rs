@@ -875,10 +875,13 @@ impl ViewNode for Shape {
         });
 
         let set_fill = |shape: &mut ShapeElement, fill: ShapeStyle| {
+            let same = shape.fill_set && shape.fill == fill;
+
             shape.fill = fill;
             shape.fill_set = true;
 
-            Change::Paint
+            // Set to what it was, nothing is drawn differently.
+            if same { Change::None } else { Change::Paint }
         };
 
         if let Some(fill) = &self.fill {
@@ -890,9 +893,11 @@ impl ViewNode for Shape {
                 id,
                 stroke.color.clone(),
                 |shape: &mut ShapeElement, color| {
+                    let same = shape.stroke_color == color;
+
                     shape.stroke_color = color;
 
-                    Change::Paint
+                    if same { Change::None } else { Change::Paint }
                 },
             );
         } else if self.fill.is_none() {
