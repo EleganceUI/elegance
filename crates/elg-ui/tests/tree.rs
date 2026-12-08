@@ -152,34 +152,3 @@ fn what_an_element_holds_is_dropped_after_the_tree_is_free_again() {
 
     assert_eq!(*seen.borrow(), vec![0]);
 }
-
-#[test]
-fn what_is_where_may_have_changed_when_elements_come_go_or_change_size_and_not_when_only_paint_does()
- {
-    let tree = TreeRef::new();
-    let parent = tree.insert(Container);
-    let child = tree.insert(Label { value: 1 });
-
-    tree.take_layout_changed();
-
-    // Added.
-    tree.attach(parent, child);
-
-    assert!(tree.take_layout_changed());
-    assert!(!tree.take_layout_changed(), "asking clears it");
-
-    // Only what is drawn differs.
-    tree.invalidate_paint(child);
-
-    assert!(!tree.take_layout_changed());
-
-    // Its size may be different.
-    tree.invalidate_layout(child);
-
-    assert!(tree.take_layout_changed());
-
-    // Gone.
-    tree.remove(child);
-
-    assert!(tree.take_layout_changed());
-}

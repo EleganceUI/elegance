@@ -350,8 +350,9 @@ impl EventDispatcher {
         self.entry(false, Self::hover_again)
     }
 
-    /// Call each frame after effects have run: ends the press of views that became disabled, and
-    /// takes focus from a view that cannot have it any more.
+    /// Ends the press of views that became disabled, and takes focus from a view that cannot have
+    /// it any more. Every other call does this first; this is for when no event comes, as when a
+    /// timer disabled a view.
     pub fn release_disabled(&mut self) -> bool {
         self.entry(self.in_press(), Self::release_disabled_now)
     }
@@ -377,9 +378,13 @@ impl EventDispatcher {
         let _dispatch = self.tree.begin_dispatch();
 
         self.guarded(press, |this| {
-            let gone = this.end_gone();
+            // What has gone, and what became disabled since the last event, lets go before this
+            // one is delivered.
+            let mut redraw = this.end_gone();
 
-            work(this) | gone
+            redraw |= this.release_disabled_now();
+
+            work(this) | redraw
         })
     }
 

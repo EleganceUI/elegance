@@ -688,8 +688,6 @@ impl Run<'_> {
         run_ui_tasks();
         flush_effects();
 
-        self.update_contents();
-
         if self.run_presented(false) {
             flush_effects();
         }
@@ -718,6 +716,10 @@ impl Run<'_> {
         for window in closing {
             self.close_window(window);
         }
+
+        // After everything that can change state in the turn, so that what that disabled lets
+        // go, and what follows focus reaches the platform, in this turn.
+        self.update_contents();
 
         self.give_fullscreen_requests();
         self.give_text_input_requests();

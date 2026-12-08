@@ -855,3 +855,62 @@ fn only_the_innermost_handler_decides_whether_a_press_moves_the_window() {
     assert!(area_inside.events.drags_window_at(at));
     assert!(!area.events.drags_window_at(Point::new(5.0, 5.0)));
 }
+
+#[test]
+fn a_view_that_a_handler_disables_lets_go_of_the_pointer_before_the_next_event() {
+    let off = State::new(false);
+    let log: Log = Rc::default();
+    let beside: Log = Rc::default();
+    let mut window = Window::sized(
+        HStack::new()
+            .spacing(0.0)
+            .child(
+                square()
+                    .on_pointer({
+                        let (off, log) = (off.clone(), log.clone());
+
+                        move |event| {
+                            push(&log, &format!("{:?}", event.kind));
+
+                            if event.kind == PointerKind::Down {
+                                off.set(true);
+                            }
+
+                            event.kind == PointerKind::Down
+                        }
+                    })
+                    .disabled({
+                        let off = off.clone();
+
+                        move || off.get()
+                    })
+                    .frame(25.0, 50.0),
+            )
+            .child(
+                square()
+                    .on_pointer({
+                        let beside = beside.clone();
+
+                        move |event| {
+                            push(&beside, &format!("{:?}", event.kind));
+
+                            false
+                        }
+                    })
+                    .frame(25.0, 50.0),
+            ),
+        50.0,
+        50.0,
+    );
+
+    window.move_to(12.0, 25.0);
+    window.down(12.0, 25.0);
+
+    // As the app does after each event, and no more than that: no frame of its own.
+    flush_effects();
+    beside.borrow_mut().clear();
+    window.move_to(37.0, 25.0);
+
+    assert_eq!(*log.borrow(), ["Hover", "Down", "Cancel"]);
+    assert!(beside.borrow().contains(&"Hover".to_owned()), "{beside:?}");
+}

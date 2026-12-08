@@ -12,7 +12,7 @@ use elg_display::{Command, Scene};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Event, WindowId};
 use elg_reactive::State;
-use elg_ui::{EventExt, HoverDelay, Rectangle, ShapeExt, View, ViewExt};
+use elg_ui::{EffectsExt, EventExt, HoverDelay, Rectangle, ShapeExt, View, ViewExt};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -360,4 +360,33 @@ fn a_view_that_becomes_disabled_while_it_has_focus_loses_it_before_the_next_fram
     assert_eq!(fills.first(), Some(&ShapeStyle::Color(red())));
     assert!(fills.contains(&ShapeStyle::Color(blue())));
     assert_eq!(fills.last(), Some(&ShapeStyle::Color(red())));
+}
+
+#[test]
+fn what_is_under_the_pointer_is_looked_at_again_when_views_are_only_drawn_somewhere_else() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let color = State::new(red());
+    let offset = State::new(0.0_f32);
+    let (away, left) = (offset.clone(), color.clone());
+    let view = Rectangle
+        .fill(color)
+        .frame(20.0, 20.0)
+        .on_pointer_enter(move || away.set(30.0))
+        .on_pointer_leave(move || left.set(blue()))
+        .offset(offset, 0.0);
+    let (scenes, _h) = run(view, |number, send, handle| match number {
+        // The view is laid out in the middle and drawn there; it is then drawn 30 to the right.
+        1 => send(moved(30.0, 20.0)),
+        _ => handle.quit(),
+    });
+
+    assert_eq!(fill_of(&scenes[0]), ShapeStyle::Color(red()));
+    assert_eq!(
+        fill_of(&scenes[scenes.len() - 1]),
+        ShapeStyle::Color(blue())
+    );
 }

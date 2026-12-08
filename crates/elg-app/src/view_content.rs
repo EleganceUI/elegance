@@ -97,14 +97,14 @@ impl WindowContent for ViewContent {
         let root = self.mount();
         let background = self.environment.color(ThemeColor::Background);
         let size = Size::new(request.size.width, request.size.height);
-        let moved = self.tree.take_layout_changed();
         let frame = build_frame(&self.tree, root, size, request.scale, background);
 
         // Making the frame is what changed things to show: it needs no frame of its own.
         self.tree.take_changed();
 
-        // What is under the pointer may be different now that things are somewhere else.
-        if moved && let Some(events) = &mut self.events {
+        // What is under the pointer may be different now that things are somewhere else, or are
+        // drawn somewhere else, as when they animate.
+        if let Some(events) = &mut self.events {
             events.revalidate();
         }
 
