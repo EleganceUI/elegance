@@ -7,7 +7,7 @@ use crate::{
     build_plan, build_plan_in, clear_color,
 };
 use crate::{Kind, QuadInstance, ReaderSpec};
-use elg_display::{Damage, Scene};
+use elg_display::{Damage, PixelRect, Scene};
 use elg_geometry::Rect;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -419,7 +419,7 @@ impl Renderer {
     ) -> RenderReport {
         self.begin_frame();
         let mut report = RenderReport::default();
-        for rect in &damage.rects {
+        for rect in &order_for_readers(scene, damage) {
             let area = Rect::new(
                 rect.x as f32,
                 rect.y as f32,
@@ -545,5 +545,165 @@ impl Renderer {
         }
         drop((images, blurs));
         RenderReport { unsupported }
+    }
+}
+
+/// The damage rectangles in an order that lets every effect reading other pixels see them current.
+///
+/// A backdrop blur or blend mode draws in one rectangle and reads from others; those must be drawn
+/// first. Rectangles that read each other cannot be ordered and are merged into their bounding box.
+fn order_for_readers(scene: &Scene, damage: &Damage) -> Vec<PixelRect> {
+    let scale = scene.scale;
+    let pixels = |r: Rect| {
+        let (x0, y0) = (
+            (r.min_x() * scale).floor() as i64,
+            (r.min_y() * scale).floor() as i64,
+        );
+        let (x1, y1) = (
+            (r.max_x() * scale).ceil() as i64,
+            (r.max_y() * scale).ceil() as i64,
+        );
+        (x0, y0, x1, y1)
+    };
+    let overlap = |a: (i64, i64, i64, i64), b: (i64, i64, i64, i64)| {
+        a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
+    };
+    let edges = |p: &PixelRect| {
+        (
+            i64::from(p.x),
+            i64::from(p.y),
+            i64::from(p.x) + i64::from(p.width),
+            i64::from(p.y) + i64::from(p.height),
+        )
+    };
+    let readers: Vec<_> = elg_display::items(scene)
+        .into_iter()
+        .filter_map(|item| item.reader)
+        .collect();
+    let mut rects = damage.rects.clone();
+    loop {
+        // after[i] holds the rectangles that must be drawn before rectangle i.
+        let after: Vec<Vec<usize>> = rects
+            .iter()
+            .enumerate()
+            .map(|(i, rect)| {
+                let mut before = Vec::new();
+                for reader in &readers {
+                    if !overlap(pixels(reader.draws), edges(rect)) {
+                        continue;
+                    }
+                    for (j, other) in rects.iter().enumerate() {
+                        if j != i
+                            && overlap(pixels(reader.reads), edges(other))
+                            && !before.contains(&j)
+                        {
+                            before.push(j);
+                        }
+                    }
+                }
+                before
+            })
+            .collect();
+        let mut order = Vec::new();
+        let mut placed = vec![false; rects.len()];
+        while let Some(next) =
+            (0..rects.len()).find(|&i| !placed[i] && after[i].iter().all(|&j| placed[j]))
+        {
+            placed[next] = true;
+            order.push(rects[next]);
+        }
+        if order.len() == rects.len() {
+            return order;
+        }
+        // Whatever could not be placed waits on each other: draw it as one rectangle.
+        let stuck: Vec<PixelRect> = (0..rects.len())
+            .filter(|&i| !placed[i])
+            .map(|i| rects[i])
+            .collect();
+        let merged = stuck.iter().skip(1).fold(stuck[0], |all, r| all.union(*r));
+        rects = order.into_iter().chain(std::iter::once(merged)).collect();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elg_display::{Command, RectCommand};
+    use elg_geometry::{CornerRadii, Size};
+    use elg_paint::{BackdropFill, Color, ShapeStyle};
+
+    fn rect(x: f32, w: f32, fill: ShapeStyle) -> Command {
+        Command::Rect(RectCommand {
+            rect: Rect::new(x, 0.0, w, 20.0),
+            radii: CornerRadii::default(),
+            fill,
+            border: Color::CLEAR,
+            border_width: 0.0,
+        })
+    }
+
+    fn scene(commands: Vec<Command>) -> Scene {
+        Scene {
+            size: Size::new(400.0, 20.0),
+            scale: 1.0,
+            background: Color::WHITE,
+            commands,
+        }
+    }
+
+    fn px(x: i32, width: u32) -> PixelRect {
+        PixelRect {
+            x,
+            y: 0,
+            width,
+            height: 20,
+        }
+    }
+
+    fn glass(x: f32) -> Command {
+        rect(
+            x,
+            20.0,
+            ShapeStyle::Backdrop(BackdropFill {
+                blur: 40.0,
+                ..Default::default()
+            }),
+        )
+    }
+
+    #[test]
+    fn a_rectangle_a_reader_reads_is_drawn_before_the_rectangle_holding_the_reader() {
+        let s = scene(vec![glass(190.0)]);
+        let (left, panel) = (px(150, 10), px(190, 20));
+        for rects in [vec![left, panel], vec![panel, left]] {
+            assert_eq!(order_for_readers(&s, &Damage { rects }), vec![left, panel]);
+        }
+    }
+
+    #[test]
+    fn rectangles_with_nothing_to_read_keep_their_order() {
+        let s = scene(vec![]);
+        let rects = vec![px(200, 10), px(0, 10)];
+        assert_eq!(
+            order_for_readers(
+                &s,
+                &Damage {
+                    rects: rects.clone()
+                }
+            ),
+            rects
+        );
+    }
+
+    #[test]
+    fn readers_that_read_each_other_are_merged() {
+        let s = scene(vec![glass(100.0), glass(150.0)]);
+        let ordered = order_for_readers(
+            &s,
+            &Damage {
+                rects: vec![px(100, 20), px(150, 20)],
+            },
+        );
+        assert_eq!(ordered, vec![px(100, 70)]);
     }
 }

@@ -357,3 +357,82 @@ fn a_path_that_does_not_move_keeps_one_mask_across_frames_and_damage_rectangles(
         "the unchanged path is prepared once"
     );
 }
+
+#[test]
+fn a_backdrop_reads_current_pixels_whichever_order_the_damage_rectangles_are_drawn_in() {
+    let Some(context) = context() else { return };
+    // A wide backdrop blur (sigma 20) between two tall thin strips that change, 30 points away on
+    // each side. Merging keeps the strips and the panel apart (their bounding boxes are far larger
+    // than the areas), and each strip adds about 2% of its change to the panel, which is several
+    // levels, so a panel drawn before a strip would read stale pixels and differ.
+    let make = |shade: f32| {
+        let square = elg_geometry::CornerRadii::default();
+        let panel = rect(
+            Rect::new(190.0, 90.0, 20.0, 20.0),
+            square,
+            ShapeStyle::Backdrop(BackdropFill {
+                blur: 40.0,
+                ..Default::default()
+            }),
+        );
+        let left = rect(
+            Rect::new(156.0, 20.0, 4.0, 160.0),
+            square,
+            fill(shade, 0.0, 0.0),
+        );
+        let right = rect(
+            Rect::new(240.0, 20.0, 4.0, 160.0),
+            square,
+            fill(0.0, shade, 0.0),
+        );
+        let base = rect(
+            Rect::new(0.0, 0.0, 400.0, 200.0),
+            square,
+            fill(0.9, 0.9, 0.9),
+        );
+        Scene {
+            size: Size::new(400.0, 200.0),
+            scale: 1.0,
+            background: Color::WHITE,
+            commands: vec![base, left, right, panel],
+        }
+    };
+    let (old, new) = (make(0.2), make(1.0));
+    let damage = elg_display::damage(Some(&old), &new);
+    assert_eq!(
+        damage.rects.len(),
+        3,
+        "the test needs three separate rectangles: {damage:?}"
+    );
+    let reversed = elg_display::Damage {
+        rects: damage.rects.iter().rev().copied().collect(),
+    };
+
+    let whole = elg_gpu::Target::offscreen(&context, 400, 200);
+    elg_gpu::Renderer::new().render(&context, &new, &whole);
+    let expected = whole.read_pixels(&context);
+    for (name, order) in [("as damaged", &damage), ("reversed", &reversed)] {
+        let mut renderer = elg_gpu::Renderer::new();
+        let target = elg_gpu::Target::offscreen(&context, 400, 200);
+        renderer.render(&context, &old, &target);
+        renderer.render_damage(&context, &new, &target, order);
+        let got = target.read_pixels(&context);
+        let difference = largest_difference(&got, &expected);
+        assert!(
+            difference <= 1,
+            "{name}: off by {difference}, differs in {}",
+            where_differs_in(&got, &expected, 400)
+        );
+    }
+}
+
+fn where_differs_in(a: &[u8], b: &[u8], width: usize) -> String {
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for (i, (p, q)) in a.chunks(4).zip(b.chunks(4)).enumerate() {
+        if p.iter().zip(q).any(|(x, y)| x.abs_diff(*y) > 1) {
+            let (x, y) = (i % width, i / width);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    format!("x {x0}..={x1}, y {y0}..={y1}")
+}
