@@ -237,7 +237,15 @@ impl Path {
     /// Adds a closed rectangle with rounded corners. The radius is limited to half the shorter
     /// side; a radius of zero or less adds a plain rectangle.
     pub fn add_rounded_rect(&mut self, rect: crate::Rect, radius: f32) -> &mut Self {
-        let r = radius.clamp(0.0, rect.width.min(rect.height) / 2.0);
+        // Not `f32::clamp`, which panics when the bounds cross or are NaN.
+        let limit = rect.width.min(rect.height) / 2.0;
+        let r = if radius < 0.0 {
+            0.0
+        } else if limit < radius {
+            limit
+        } else {
+            radius
+        };
         if r <= 0.0 || r.is_nan() {
             return self.add_rect(rect);
         }
@@ -416,6 +424,21 @@ mod tests {
         let mut plain = Path::new();
         plain.add_rounded_rect(Rect::new(0.0, 0.0, 2.0, 1.0), 0.0);
         assert_eq!(plain.verbs.len(), 5);
+    }
+
+    #[test]
+    fn rounded_rects_with_odd_sizes_do_not_panic() {
+        for rect in [
+            Rect::new(0.0, 0.0, -4.0, 10.0),
+            Rect::new(0.0, 0.0, f32::NAN, f32::NAN),
+            Rect::new(0.0, 0.0, 0.0, 0.0),
+        ] {
+            for radius in [2.0, -1.0, f32::NAN, f32::INFINITY] {
+                let mut path = Path::new();
+                path.add_rounded_rect(rect, radius);
+                assert!(!path.is_empty());
+            }
+        }
     }
 
     #[test]
