@@ -1,0 +1,19 @@
+[package]
+name = "elg-text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-core.workspace = true
+elg-geometry.workspace = true
+rustybuzz = "0.20"
+ttf-parser = "0.25"
+fdsm = "0.8"
+fdsm-ttf-parser = "0.2"
+nalgebra = "0.34"
+image = { version = "0.25", default-features = false }
+
+[lints]
+workspace = true

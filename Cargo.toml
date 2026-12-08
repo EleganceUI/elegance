@@ -8,6 +8,7 @@ members = [
     "crates/elg-gpu",
     "crates/elg-paint",
     "crates/elg-display",
+    "crates/elg-text",
     "xtask",
 ]
 
@@ -29,6 +30,7 @@ elg-animation = { path = "crates/elg-animation" }
 elg-gpu = { path = "crates/elg-gpu" }
 elg-paint = { path = "crates/elg-paint" }
 elg-display = { path = "crates/elg-display" }
+elg-text = { path = "crates/elg-text" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
