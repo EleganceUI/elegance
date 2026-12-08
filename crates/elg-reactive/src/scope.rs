@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 pub(crate) struct ScopeInner {
     pub(crate) nodes: RefCell<Vec<NodeId>>,
+    timer_stops: RefCell<Vec<Box<dyn FnOnce()>>>,
     cleanups: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
@@ -30,6 +31,7 @@ impl Scope {
         Self {
             inner: Rc::new(ScopeInner {
                 nodes: RefCell::new(Vec::new()),
+                timer_stops: RefCell::new(Vec::new()),
                 cleanups: RefCell::new(Vec::new()),
             }),
         }
@@ -73,6 +75,11 @@ impl Drop for Scope {
         for node in nodes {
             try_with_runtime(|rt| rt.dispose(node));
         }
+        // Timers stop before any cleanup action runs, so a cleanup sees them stopped.
+        let stops = std::mem::take(&mut *self.inner.timer_stops.borrow_mut());
+        for stop in stops {
+            stop();
+        }
         let cleanups = std::mem::take(&mut *self.inner.cleanups.borrow_mut());
         for cleanup in cleanups.into_iter().rev() {
             if catch_unwind(AssertUnwindSafe(cleanup)).is_err() {
@@ -83,8 +90,8 @@ impl Drop for Scope {
 }
 
 impl ScopeInner {
-    pub(crate) fn add_cleanup(&self, cleanup: Box<dyn FnOnce()>) {
-        self.cleanups.borrow_mut().push(cleanup);
+    pub(crate) fn add_timer_stop(&self, stop: Box<dyn FnOnce()>) {
+        self.timer_stops.borrow_mut().push(stop);
     }
 }
 

@@ -103,6 +103,18 @@ fn a_timer_that_ends_with_its_scope_stops() {
 }
 
 #[test]
+fn a_scope_stops_its_timers_before_it_runs_its_cleanups() {
+    at(0.0);
+    let scope = Scope::new();
+    let timer = scope.run(|| every(1.0, || {}));
+    let seen = Rc::new(Cell::new(None));
+    let (handle, slot) = (timer.clone(), seen.clone());
+    scope.on_end(move || slot.set(Some(handle.active())));
+    drop(scope);
+    assert_eq!(seen.get(), Some(false));
+}
+
+#[test]
 fn an_action_can_cancel_its_own_timer_and_timers_it_starts_wait_for_the_next_pass() {
     at(0.0);
     let (count, mut action) = counter();

@@ -1,6 +1,11 @@
 //! Foundations shared by every Elegance crate: errors, logging, numeric helpers, UTF-8, and the
 //! UI-thread plumbing (task queue and app-error reporting).
 
+#[cfg(panic = "abort")]
+compile_error!(
+    "Elegance reports errors from app code by catching panics; build with panic = \"unwind\""
+);
+
 pub mod app_errors;
 pub mod error;
 pub mod log;

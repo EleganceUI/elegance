@@ -59,7 +59,7 @@ fn start(delay: f64, interval: f64, action: impl FnMut() + 'static) -> Timer {
     });
     if let Some(scope) = current_scope() {
         let weak = Rc::downgrade(&state);
-        scope.add_cleanup(Box::new(move || {
+        scope.add_timer_stop(Box::new(move || {
             if let Some(state) = weak.upgrade() {
                 state.done.set(true);
             }
