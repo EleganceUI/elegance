@@ -342,15 +342,28 @@ mod tests {
     #[test]
     fn the_same_error_in_consecutive_frames_is_reported_once_and_again_after_a_quiet_frame() {
         begin_app_errors();
-        for _ in 0..3 {
-            run_app_code(AppCode::Effect, || throw_usage("again"));
-            app_frame_ended();
-        }
-        assert_eq!(collect(ErrorAction::Resume).0.len(), 1);
+        let report = |message: &'static str, code: AppCode| {
+            report_app_exception(AppException::new(Box::new(message)), code);
+        };
+        report("broken", AppCode::Body);
+        report("broken", AppCode::Body); // the same frame
         app_frame_ended();
+        report("broken", AppCode::Body); // the next frame
         app_frame_ended();
-        run_app_code(AppCode::Effect, || throw_usage("again"));
-        assert_eq!(collect(ErrorAction::Resume).0.len(), 1);
+        report("broken", AppCode::Effect); // other code
+        report("other", AppCode::Body); // another message
+        app_frame_ended();
+        app_frame_ended(); // a frame without it ends the streak
+        report("other", AppCode::Body);
+        let (heard, ended) = collect(ErrorAction::Resume);
+        assert!(ended.is_none());
+        let messages: Vec<&str> = heard.iter().map(|(m, _)| m.as_str()).collect();
+        let codes: Vec<AppCode> = heard.iter().map(|(_, c)| *c).collect();
+        assert_eq!(messages, ["broken", "broken", "other", "other"]);
+        assert_eq!(
+            codes,
+            [AppCode::Body, AppCode::Effect, AppCode::Body, AppCode::Body]
+        );
         end_app_errors();
     }
 

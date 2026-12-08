@@ -174,44 +174,41 @@ fn effects_that_keep_retriggering_each_other_are_reported() {
 #[test]
 fn a_batch_inside_an_effect_leaves_what_it_schedules_until_the_effect_is_done() {
     let _owner = owner();
-    let (trigger, other, seen) = (State::new(0), State::new(0), log());
-    let (o, r) = (other.clone(), seen.clone());
-    effect(move || push(&r, format!("other {}", o.get())));
-    let (t, o, r) = (trigger.clone(), other.clone(), seen.clone());
+    let (trigger, written, seen) = (State::new(0), State::new(0), log());
+    let (t, w, r) = (trigger.clone(), written.clone(), seen.clone());
     effect(move || {
-        let value = t.get();
-        batch(|| o.set(value));
-        push(&r, "after batch");
+        if t.get() > 0 {
+            let value = t.get();
+            batch(|| w.set(value));
+            push(&r, "writer done");
+        }
     });
-    trigger.set(7);
+    let (w, r) = (written.clone(), seen.clone());
+    effect(move || push(&r, format!("reader {}", w.get())));
+    seen.borrow_mut().clear();
+    trigger.set(1);
     flush_effects();
-    assert_eq!(
-        *seen.borrow(),
-        ["other 0", "after batch", "after batch", "other 7"]
-    );
+    assert_eq!(*seen.borrow(), ["writer done", "reader 1"]);
 }
 
 #[test]
 fn a_flush_asked_for_inside_a_flush_leaves_the_effects_to_the_one_running() {
     let _owner = owner();
-    let (state, other, seen) = (State::new(0), State::new(0), log());
-    let (o, r) = (other.clone(), seen.clone());
-    effect(move || push(&r, format!("other {}", o.get())));
-    let (s, o, r) = (state.clone(), other.clone(), seen.clone());
+    let (first, second, seen) = (State::new(0), State::new(0), log());
+    let (f, s2, r) = (first.clone(), second.clone(), seen.clone());
     effect(move || {
-        let value = s.get();
-        o.set(value);
-        flush_effects();
-        push(&r, "inner flush returned");
+        if f.get() > 0 {
+            s2.set(f.get());
+            flush_effects();
+            push(&r, "first done");
+        }
     });
-    state.set(1);
+    let (s2, r) = (second.clone(), seen.clone());
+    effect(move || push(&r, format!("second {}", s2.get())));
+    seen.borrow_mut().clear();
+    first.set(1);
     flush_effects();
-    assert_eq!(seen.borrow().last().map(String::as_str), Some("other 1"));
-    assert!(
-        seen.borrow()
-            .iter()
-            .any(|line| line == "inner flush returned")
-    );
+    assert_eq!(*seen.borrow(), ["first done", "second 1"]);
 }
 
 #[test]
@@ -252,46 +249,59 @@ fn an_effect_that_throws_leaves_the_effects_after_it_scheduled() {
 
 #[test]
 fn an_effect_disposed_while_it_runs_does_not_subscribe_to_what_it_reads_afterwards() {
-    let (state, runs) = (State::new(0), log());
+    let (stop, later) = (State::new(false), State::new(0));
     let scope = Rc::new(RefCell::new(Some(Scope::new())));
-    let (s, r, sc) = (state.clone(), runs.clone(), scope.clone());
+    let (s, l, sc) = (stop.clone(), later.clone(), scope.clone());
     let guard = scope.borrow().as_ref().unwrap().enter();
     effect(move || {
-        push(&r, "run");
-        if s.peek() == 1 {
+        if s.get() {
             sc.borrow_mut().take();
-            s.get();
+            l.get();
         }
     });
     drop(guard);
-    state.set(1);
+    stop.set(true);
     flush_effects();
-    state.set(2);
-    flush_effects();
-    assert_eq!(
-        runs.borrow().len(),
-        1,
-        "never subscribed, so only the first run happened"
+    assert!(scope.borrow().is_none());
+    later.set(1);
+    assert!(
+        !has_scheduled_effects(),
+        "the disposed effect did not subscribe to what it read"
     );
 }
 
 #[test]
 fn an_effects_later_runs_create_effects_in_the_scope_that_owns_it() {
-    let (state, inner_runs) = (State::new(0), log());
+    let (on, count) = (State::new(false), State::new(0));
+    let inner_runs = Rc::new(RefCell::new(0));
     let scope = Scope::new();
     {
-        let (s, r) = (state.clone(), inner_runs.clone());
+        let (o, c, runs) = (on.clone(), count.clone(), inner_runs.clone());
         let _guard = scope.enter();
         effect(move || {
-            let value = s.get();
-            let r = r.clone();
-            effect(move || push(&r, format!("inner {value}")));
+            if o.get() {
+                let (c, runs) = (c.clone(), runs.clone());
+                effect(move || {
+                    c.get();
+                    *runs.borrow_mut() += 1;
+                });
+            }
         });
     }
-    state.set(1);
+    on.set(true);
     flush_effects();
-    assert_eq!(*inner_runs.borrow(), ["inner 0", "inner 1"]);
+    assert_eq!(*inner_runs.borrow(), 1);
+    count.set(1);
+    flush_effects();
+    assert_eq!(*inner_runs.borrow(), 2);
     drop(scope);
+    count.set(2);
+    flush_effects();
+    assert_eq!(
+        *inner_runs.borrow(),
+        2,
+        "dropping the scope ended both effects"
+    );
     assert!(!has_scope());
 }
 
@@ -502,38 +512,38 @@ fn a_computed_that_throws_rethrows_until_what_it_read_changes() {
 #[test]
 fn reading_a_computed_that_throws_still_depends_on_it() {
     let _owner = owner();
-    let (state, seen) = (State::new(0), log());
-    let s = state.clone();
-    let fragile = Computed::new(move || {
-        assert!(s.get() != 0, "zero");
-        s.get()
+    let input = State::new(-1);
+    let i = input.clone();
+    let doubled = Computed::new(move || {
+        assert!(i.get() >= 0, "negative");
+        i.get() * 2
     });
-    let (f, r) = (fragile.clone(), seen.clone());
-    // The first run panics inside the effect, which still keeps the dependency it read.
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        effect(move || push(&r, format!("{}", f.get())))
-    }));
-    assert!(result.is_err());
-    state.set(2);
+    let seen = Rc::new(RefCell::new(Vec::<i32>::new()));
+    let (d, r) = (doubled.clone(), seen.clone());
+    effect(move || match catch_unwind(AssertUnwindSafe(|| d.get())) {
+        Ok(value) => r.borrow_mut().push(value),
+        Err(_) => r.borrow_mut().push(-1),
+    });
+    input.set(3);
     flush_effects();
-    assert_eq!(*seen.borrow(), ["2"]);
+    assert_eq!(*seen.borrow(), [-1, 6]);
 }
 
 #[test]
 fn an_effect_whose_computed_value_throws_when_checked_runs_again_once_it_recovers() {
     let _owner = owner();
-    let (state, seen) = (State::new(1), log());
-    let s = state.clone();
-    let fragile = Computed::new(move || {
-        assert!(s.get() != 0, "zero");
-        s.get()
+    let input = State::new(1);
+    let i = input.clone();
+    let doubled = Computed::new(move || {
+        assert!(i.get() >= 0, "negative");
+        i.get() * 2
     });
-    let (f, r) = (fragile.clone(), seen.clone());
-    effect(move || push(&r, format!("{}", f.get())));
-    state.set(0);
-    // The effect is only stale; checking its source finds the panic, so the effect runs and panics.
+    let seen = Rc::new(RefCell::new(Vec::<i32>::new()));
+    let (d, r) = (doubled.clone(), seen.clone());
+    effect(move || r.borrow_mut().push(d.get()));
+    input.set(-1);
     assert!(catch_unwind(AssertUnwindSafe(flush_effects)).is_err());
-    state.set(3);
+    input.set(4);
     flush_effects();
-    assert_eq!(*seen.borrow(), ["1", "3"]);
+    assert_eq!(*seen.borrow(), [2, 8]);
 }
