@@ -27,7 +27,7 @@ pub use pipeline_settings::PipelineCacheSettings;
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};
 pub use quads::{
     BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, TileOptions, build_plan, build_plan_ahead,
-    build_plan_in, build_plan_tiled, clear_color,
+    build_plan_framed, build_plan_in, build_plan_tiled, clear_color,
 };
 pub use renderer::{RenderReport, Renderer};
 pub use retention::{Idle, Limits, Retained, Stamp, evict, share_budget};

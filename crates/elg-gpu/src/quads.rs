@@ -4,8 +4,9 @@ use crate::tiles::{TILE_SIDE, TileKey, TileLookup, TileUse};
 use crate::{Effects, GlyphPlacements, PathMask, glyph_key};
 use crate::{Kind, Paint, QuadInstance, downsample_factor};
 use elg_display::{
-    BoxShadowCommand, Command, GlyphRun, Image, ImageCommand, InnerShadowCommand, Layer,
-    PathCommand, RectCommand, Scene, Scroll, content_bounds,
+    BoxShadowCommand, Command, ContentMode, GlyphRun, Image, ImageCommand, InnerShadowCommand,
+    Layer, PathCommand, RectCommand, Scene, Scroll, VideoCommand, VideoFrame, VideoFrames,
+    content_bounds,
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
@@ -24,6 +25,8 @@ pub enum Source {
     Mask(PathMask),
     /// The glyph atlas page.
     Atlas,
+    /// The converted image of a source's frame.
+    Video(VideoFrame),
     /// The image of a layer pass drawn earlier in the frame.
     Layer(u32),
     /// The blurred alpha of a layer drawn earlier, for its shadow.
@@ -125,6 +128,8 @@ struct Builder<'a> {
     tiles: Option<&'a mut dyn TileLookup>,
     /// Scroll ids that are drawn directly.
     direct: Option<&'a HashSet<u64>>,
+    /// The frame of each video source, taken once for the whole frame.
+    videos: Option<&'a VideoFrames>,
     tile_uses: Vec<TileUse>,
     /// How many more tiles may be drawn ahead of time. `Some` makes the builder plan nothing but
     /// those tiles: it leaves out the window's pass and what the frame shows.
@@ -314,6 +319,53 @@ impl Builder<'_> {
         quad.shape = [uv.x, uv.y, uv.max_x(), uv.max_y()];
         quad.color = [0.0, 0.0, 0.0, c.opacity.min(1.0)];
         self.push(quad, Some(Source::Image(c.image.clone())));
+    }
+
+    fn video(&mut self, c: &VideoCommand, clip: &ClipState) {
+        // Without the frames of the sources there is nothing to draw it from.
+        let Some(frames) = self.videos else {
+            self.current.unsupported += 1;
+
+            return;
+        };
+
+        let Some(frame) = frames.get(c.source.id()).filter(|f| f.is_drawable()) else {
+            return;
+        };
+
+        if c.opacity.is_nan() || c.opacity <= 0.0 {
+            return;
+        }
+
+        let target = match c.content_mode {
+            Some(mode) => fitted(c.rect, frame, mode),
+            None => c.rect,
+        };
+
+        let rect = self.pixels(target, clip);
+
+        if rect.is_empty() {
+            return;
+        }
+
+        let mut quad = self.instance(Kind::Image, rect, clip);
+
+        // A picture that fills its rectangle reaches past it, and only what is inside shows.
+        if c.content_mode.is_some() {
+            let own = self.pixels(c.rect, clip);
+
+            quad.clip_scissor = as_vec(clip.scissor.intersection(own));
+        }
+
+        // A texture coordinate that runs backwards mirrors the picture.
+        let uv = c.uv;
+
+        quad.shape = [uv.x, uv.y, uv.max_x(), uv.max_y()];
+        quad.color = [0.0, 0.0, 0.0, c.opacity.min(1.0)];
+        // A frame is sampled with straight alpha.
+        quad.params[0] = 1.0;
+
+        self.push(quad, Some(Source::Video(frame.clone())));
     }
 
     fn path(&mut self, c: &PathCommand, clip: &ClipState) {
@@ -714,9 +766,7 @@ impl Builder<'_> {
                 }
                 Command::Scroll(c) => self.scroll(c, clip),
                 Command::Glyphs(run) => self.glyph_run(run, clip),
-                Command::Video(_) => {
-                    self.current.unsupported += 1;
-                }
+                Command::Video(c) => self.video(c, clip),
             }
         }
     }
@@ -967,6 +1017,26 @@ impl Builder<'_> {
     }
 }
 
+/// Where a frame goes in `rect`: as large as fits it, or as small as covers it, in the middle.
+fn fitted(rect: Rect, frame: &VideoFrame, mode: ContentMode) -> Rect {
+    let (frame_w, frame_h) = (frame.width as f32, frame.height as f32);
+    let (across, down) = (rect.width / frame_w, rect.height / frame_h);
+
+    let scale = match mode {
+        ContentMode::Fit => across.min(down),
+        ContentMode::Fill => across.max(down),
+    };
+
+    let (width, height) = (frame_w * scale, frame_h * scale);
+
+    Rect::new(
+        rect.x + (rect.width - width) / 2.0,
+        rect.y + (rect.height - height) / 2.0,
+        width,
+        height,
+    )
+}
+
 /// The clip of what is inside `rect`, in the clip `outer`; `None` when nothing of it can show.
 fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> Option<ClipState> {
     // The enclosing shape's rectangle joins the scissor; the new shape becomes the analytic one.
@@ -1055,6 +1125,19 @@ pub fn build_plan_tiled<'a>(
     region: Option<Rect>,
     tiles: Option<TileOptions<'a>>,
 ) -> Plan {
+    build_plan_framed(scene, effects, glyphs, region, tiles, None)
+}
+
+/// Like [`build_plan_tiled`], drawing video commands from `videos`, the frames taken for the whole
+/// frame of the window. Without them video cannot be drawn, and is counted as unsupported.
+pub fn build_plan_framed<'a>(
+    scene: &Scene,
+    effects: Effects,
+    glyphs: &'a GlyphPlacements,
+    region: Option<Rect>,
+    tiles: Option<TileOptions<'a>>,
+    videos: Option<&'a VideoFrames>,
+) -> Plan {
     let (lookup, direct) = match tiles {
         Some(options) => (Some(options.lookup), Some(options.direct)),
         None => (None, None),
@@ -1080,6 +1163,7 @@ pub fn build_plan_tiled<'a>(
         next_layer: 0,
         tiles: lookup,
         direct,
+        videos,
         tile_uses: Vec::new(),
         ahead: None,
         ahead_passes: Vec::new(),
@@ -1119,6 +1203,7 @@ pub fn build_plan_ahead<'a>(
     glyphs: &'a GlyphPlacements,
     tiles: TileOptions<'a>,
     most: usize,
+    videos: Option<&'a VideoFrames>,
 ) -> Plan {
     let s = if scene.scale.is_finite() && scene.scale > 0.0 {
         scene.scale
@@ -1140,6 +1225,7 @@ pub fn build_plan_ahead<'a>(
         next_layer: 0,
         tiles: Some(tiles.lookup),
         direct: Some(tiles.direct),
+        videos,
         tile_uses: Vec::new(),
         ahead: Some(most),
         ahead_passes: Vec::new(),

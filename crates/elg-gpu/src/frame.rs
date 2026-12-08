@@ -2,10 +2,12 @@
 //! changed.
 
 use crate::{GpuContext, Renderer, Target};
-use elg_display::{Command, Damage, GlyphRun, Scene, damage_with, items, scroll_changes_with};
+use elg_display::{
+    Command, Damage, GlyphRun, Scene, VideoFrames, damage_with, items, scroll_changes_with,
+};
 use elg_geometry::Rect;
 use elg_text::GlyphKey;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// How many tiles outside what a scroll view shows are drawn in one frame that has nothing else to
 /// draw.
@@ -41,6 +43,8 @@ pub struct FrameRenderer {
     ahead_rounds: u32,
     /// How many tiles ahead a frame that drew, and a frame with nothing to draw, may draw.
     ahead_counts: (usize, usize),
+    /// The frame each video source had when it was last drawn.
+    shown_frames: HashMap<u64, Option<u64>>,
 }
 
 impl Default for FrameRenderer {
@@ -67,6 +71,7 @@ impl FrameRenderer {
             ahead_pending: false,
             ahead_rounds: 0,
             ahead_counts: (MOST_AHEAD_AFTER_FRAME, MOST_AHEAD_AT_REST),
+            shown_frames: HashMap::new(),
         }
     }
 
@@ -137,6 +142,15 @@ impl FrameRenderer {
         self.renderer.tiles().drawn_ahead()
     }
 
+    /// The video sources of `videos` whose newest frame is not the one this window last drew.
+    fn fresh_sources(&self, videos: &VideoFrames) -> HashSet<u64> {
+        videos
+            .ids()
+            .filter(|(source, frame)| self.shown_frames.get(source) != Some(frame))
+            .map(|(source, _)| source)
+            .collect()
+    }
+
     /// Sets how many tiles one tile outside what the scroll views show are drawn ahead of time:
     /// at most `after_frame` in the call that draws a frame, and at most `at_rest` in each call
     /// that finds nothing to draw. Zero for both draws none.
@@ -174,10 +188,10 @@ impl FrameRenderer {
     /// Releases the scroll view tiles that no longer match `scene`: those whose content changed
     /// since the previous frame, whether it is on show or not, and those that waited for glyphs
     /// that have arrived.
-    fn release_tiles(&mut self, scene: &Scene, arrived: &HashSet<GlyphKey>) {
+    fn release_tiles(&mut self, scene: &Scene, waiting: &Waiting) {
         let kept = self.renderer.tiles().len();
 
-        self.release_changed_tiles(scene, arrived);
+        self.release_changed_tiles(scene, waiting);
 
         // A tile that was released may be one of those drawn ahead.
         if self.renderer.tiles().len() != kept {
@@ -185,18 +199,16 @@ impl FrameRenderer {
         }
     }
 
-    fn release_changed_tiles(&mut self, scene: &Scene, arrived: &HashSet<GlyphKey>) {
+    fn release_changed_tiles(&mut self, scene: &Scene, waiting: &Waiting) {
         let Some(previous) = self.previous.as_ref().filter(|_| !self.full_redraw) else {
             self.renderer.release_all_tiles();
 
             return;
         };
 
-        // Text that waited for glyphs is drawn again, wherever the layers around it put it.
-        let waited = |command: &Command| match command {
-            Command::Glyphs(run) => waits_for(run, arrived),
-            _ => false,
-        };
+        // Text that waited for glyphs and video that has a new frame are drawn again, wherever
+        // the layers around them put them.
+        let waited = |command: &Command| waiting.waits(command);
 
         let changes = scroll_changes_with(Some(previous), scene, &waited);
 
@@ -216,7 +228,18 @@ impl FrameRenderer {
             self.generation = context.generation();
         }
 
-        self.release_tiles(scene, &arrived);
+        // The frames of the video sources, taken once: whatever arrives next is for the next frame.
+        let videos = VideoFrames::of(scene);
+        let fresh = self.fresh_sources(&videos);
+
+        self.renderer.set_video_frames(Some(videos.clone()));
+
+        let waiting = Waiting {
+            arrived: &arrived,
+            fresh: &fresh,
+        };
+
+        self.release_tiles(scene, &waiting);
 
         let size = (
             (scene.size.width * scene.scale).ceil().max(1.0) as u32,
@@ -229,10 +252,11 @@ impl FrameRenderer {
         let damage = if self.full_redraw || !image_fits {
             Damage::full(scene)
         } else {
-            damage_with(self.previous.as_ref(), scene, &areas_with(scene, &arrived))
+            damage_with(self.previous.as_ref(), scene, &areas_with(scene, &waiting))
         };
         if damage.is_empty() {
             self.previous = Some(scene.clone());
+            self.shown_frames = videos.ids().collect();
             self.draw_tiles_ahead(context, scene, self.ahead_counts.1);
 
             return FrameOutcome::NoDamage;
@@ -247,6 +271,7 @@ impl FrameRenderer {
             self.renderer.render_damage(context, scene, image, &damage);
         }
         self.previous = Some(scene.clone());
+        self.shown_frames = videos.ids().collect();
         self.frames_drawn += 1;
         self.start_drawing_ahead(scene);
         self.draw_tiles_ahead(context, scene, self.ahead_counts.0);
@@ -255,20 +280,16 @@ impl FrameRenderer {
     }
 }
 
-/// The areas of the glyph runs in `scene` that draw one of the `arrived` glyphs.
-fn areas_with(scene: &Scene, arrived: &HashSet<GlyphKey>) -> Vec<Rect> {
-    if arrived.is_empty() {
+/// The areas of what `scene` draws that waits for something that arrived since it was drawn.
+fn areas_with(scene: &Scene, waiting: &Waiting) -> Vec<Rect> {
+    if waiting.is_empty() {
         return Vec::new();
     }
 
     let mut areas = Vec::new();
 
     for item in items(scene) {
-        let Command::Glyphs(run) = item.leaf else {
-            continue;
-        };
-
-        if waits_for(run, arrived) {
+        if waiting.waits(item.leaf) {
             areas.push(item.drawn);
         }
     }
@@ -293,4 +314,27 @@ fn has_scroll(commands: &[Command]) -> bool {
         }
         _ => false,
     })
+}
+
+/// What has arrived since the window was last drawn that things already in its scene wait for.
+struct Waiting<'a> {
+    /// Glyphs that text drew without, because their fields were not made yet.
+    arrived: &'a HashSet<GlyphKey>,
+    /// Video sources whose newest frame is not the one drawn.
+    fresh: &'a HashSet<u64>,
+}
+
+impl Waiting<'_> {
+    fn is_empty(&self) -> bool {
+        self.arrived.is_empty() && self.fresh.is_empty()
+    }
+
+    /// Whether `command` has to be drawn again.
+    fn waits(&self, command: &Command) -> bool {
+        match command {
+            Command::Glyphs(run) => waits_for(run, self.arrived),
+            Command::Video(video) => self.fresh.contains(&video.source.id()),
+            _ => false,
+        }
+    }
 }

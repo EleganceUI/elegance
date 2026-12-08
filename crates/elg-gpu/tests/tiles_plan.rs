@@ -232,7 +232,14 @@ fn planned_ahead(scene: &Scene, present: bool, most: usize) -> elg_gpu::Plan {
         direct: &direct,
     };
 
-    elg_gpu::build_plan_ahead(scene, Effects::Full, &Default::default(), options, most)
+    elg_gpu::build_plan_ahead(
+        scene,
+        Effects::Full,
+        &Default::default(),
+        options,
+        most,
+        None,
+    )
 }
 
 /// A scroll view of 700 points by 80, scrolled so its first tile row and column show.

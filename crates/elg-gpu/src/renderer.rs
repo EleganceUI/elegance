@@ -5,11 +5,11 @@ use crate::retention::share_budget;
 use crate::{
     Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphMode, GlyphPlacements, GpuContext,
     LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source,
-    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, build_plan_ahead,
-    build_plan_tiled, clear_color,
+    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, VideoTextures, build_plan_ahead,
+    build_plan_framed, clear_color,
 };
 use crate::{Kind, QuadInstance, ReaderSpec};
-use elg_display::{Damage, PixelRect, Scene, ScrollChanges, duplicate_scroll_ids};
+use elg_display::{Damage, PixelRect, Scene, ScrollChanges, VideoFrames, duplicate_scroll_ids};
 use elg_geometry::Rect;
 use elg_text::{FontLibrary, GlyphCache, GlyphKey, Waker};
 use std::collections::HashMap;
@@ -33,6 +33,7 @@ enum RunKey {
     Image(u64),
     Mask(MaskKey),
     Atlas,
+    Video(u64, u64),
     Layer(u32),
     Shadow(u32),
     InnerShadow(u32),
@@ -55,6 +56,10 @@ pub struct Renderer {
     textures: TextureCache,
     masks: PathMasks,
     tiles: TileCache,
+    videos: VideoTextures,
+    /// The frames of video sources to draw from, when the caller has taken them; otherwise each
+    /// call takes its own.
+    video_frames: Option<VideoFrames>,
     /// Whether kept tiles are still good in the next frame; the caller then says what changed.
     keep_tiles: bool,
     /// Set to draw scroll views directly instead of from tiles.
@@ -211,6 +216,7 @@ impl Renderer {
                 Source::Image(image) => RunKey::Image(image.id()),
                 Source::Mask(mask) => RunKey::Mask(mask.key(samples)),
                 Source::Atlas => RunKey::Atlas,
+                Source::Video(frame) => RunKey::Video(frame.source, frame.frame_id),
                 Source::Layer(id) => RunKey::Layer(*id),
                 Source::LayerShadow(id) => RunKey::Shadow(*id),
                 Source::LayerInnerShadow(id) => RunKey::InnerShadow(*id),
@@ -239,6 +245,12 @@ impl Renderer {
                     &pipeline.sampler,
                 ),
                 Some(Source::Atlas) => atlas_group.clone(),
+                Some(Source::Video(frame)) => self.videos.bind_group(
+                    context,
+                    frame,
+                    &pipeline.image_layout,
+                    &pipeline.sampler,
+                ),
                 Some(Source::Layer(id)) => done.layers.get(id).cloned(),
                 Some(Source::LayerShadow(id)) => done.shadows.get(id).cloned(),
                 Some(Source::LayerInnerShadow(id)) => done.inner.get(id).map(|(blurred, raw)| {
@@ -514,7 +526,8 @@ impl Renderer {
         self.begin_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
-        let plan = self.plan(context, scene, &glyphs, None);
+        let videos = self.frames_of(scene);
+        let plan = self.plan(context, scene, &glyphs, &videos, None);
         let report = self.run_plan(context, scene, &plan, target, None);
         self.end_frame(context);
         report
@@ -526,6 +539,7 @@ impl Renderer {
         context: &GpuContext,
         scene: &Scene,
         glyphs: &GlyphPlacements,
+        videos: &VideoFrames,
         region: Option<Rect>,
     ) -> Plan {
         let direct = duplicate_scroll_ids(scene);
@@ -534,7 +548,28 @@ impl Renderer {
             direct: &direct,
         });
 
-        build_plan_tiled(scene, context.effects(), glyphs, region, tiles)
+        build_plan_framed(
+            scene,
+            context.effects(),
+            glyphs,
+            region,
+            tiles,
+            Some(videos),
+        )
+    }
+
+    /// The frames of the video sources `scene` draws: those the caller took, or the newest now.
+    fn frames_of(&self, scene: &Scene) -> VideoFrames {
+        self.video_frames
+            .clone()
+            .unwrap_or_else(|| VideoFrames::of(scene))
+    }
+
+    /// Gives the renderer the frames of the video sources to draw from, taken once for a frame of
+    /// the window so that everything drawn for it shows the same pictures. With none, each call
+    /// takes the newest frames.
+    pub fn set_video_frames(&mut self, frames: Option<VideoFrames>) {
+        self.video_frames = frames;
     }
 
     /// Chooses whether tiles drawn for one frame are used by the next. Off (the default), every
@@ -563,12 +598,20 @@ impl Renderer {
         self.resume_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
+        let videos = self.frames_of(scene);
         let direct = duplicate_scroll_ids(scene);
         let options = TileOptions {
             lookup: &mut self.tiles,
             direct: &direct,
         };
-        let plan = build_plan_ahead(scene, context.effects(), &glyphs, options, most);
+        let plan = build_plan_ahead(
+            scene,
+            context.effects(),
+            &glyphs,
+            options,
+            most,
+            Some(&videos),
+        );
         let count = plan.tiles.len();
 
         if count > 0 {
@@ -639,6 +682,7 @@ impl Renderer {
         self.textures.begin_frame(self.frame, now);
         self.masks.begin_frame(self.frame, now);
         self.tiles.begin_frame(self.frame, now);
+        self.videos.begin_frame(self.frame, now);
     }
 
     fn begin_frame(&mut self, context: &GpuContext) {
@@ -648,6 +692,7 @@ impl Renderer {
         self.textures.begin_frame(self.frame, now);
         self.masks.begin_frame(self.frame, now);
         self.tiles.begin_frame(self.frame, now);
+        self.videos.begin_frame(self.frame, now);
 
         if !self.keep_tiles {
             self.tiles.release_all();
@@ -658,6 +703,7 @@ impl Renderer {
     /// frame drew with.
     fn end_frame(&mut self, context: &GpuContext) {
         self.textures.end_frame();
+        self.videos.end_frame();
 
         // Path masks and tiles are the window's intermediate images kept for reuse, and share one
         // budget.
@@ -679,6 +725,7 @@ impl Renderer {
         self.begin_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
+        let videos = self.frames_of(scene);
         let mut report = RenderReport::default();
         for rect in &order_for_readers(scene, damage) {
             let area = Rect::new(
@@ -687,7 +734,7 @@ impl Renderer {
                 rect.width as f32,
                 rect.height as f32,
             );
-            let plan = self.plan(context, scene, &glyphs, Some(area));
+            let plan = self.plan(context, scene, &glyphs, &videos, Some(area));
             let part = self.run_plan(
                 context,
                 scene,
