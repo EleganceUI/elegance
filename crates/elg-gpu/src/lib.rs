@@ -2,6 +2,7 @@
 
 mod blur;
 mod context;
+mod frame;
 mod images;
 mod paths;
 mod quad;
@@ -11,9 +12,12 @@ mod target;
 
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
+pub use frame::{FrameOutcome, FrameRenderer};
 pub use images::{MipPipeline, TextureCache};
 pub use paths::{MASK_FORMAT, MASK_SAMPLES, MaskKey, PathMask, PathMasks};
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};
-pub use quads::{BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, build_plan, clear_color};
+pub use quads::{
+    BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, build_plan, build_plan_in, clear_color,
+};
 pub use renderer::{RenderReport, Renderer};
 pub use target::{TARGET_FORMAT, Target};

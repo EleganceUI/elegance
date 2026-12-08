@@ -675,6 +675,12 @@ impl Builder {
 
 /// The passes that draw `scene`. Commands the quad pipeline cannot draw yet are counted, not drawn.
 pub fn build_plan(scene: &Scene, effects: Effects) -> Plan {
+    build_plan_in(scene, effects, None)
+}
+
+/// Like [`build_plan`], drawing only inside `region` (in window pixels) when given: layers, masks
+/// and paths are made for that part alone.
+pub fn build_plan_in(scene: &Scene, effects: Effects, region: Option<Rect>) -> Plan {
     let s = scene.scale;
     let window = Rect::new(
         0.0,
@@ -693,7 +699,7 @@ pub fn build_plan(scene: &Scene, effects: Effects) -> Plan {
     let clip = ClipState {
         shape: window,
         radii: [0.0; 4],
-        scissor: window,
+        scissor: region.map_or(window, |r| r.intersection(window)),
         shift: Point::default(),
         origin: Point::default(),
         image: window,

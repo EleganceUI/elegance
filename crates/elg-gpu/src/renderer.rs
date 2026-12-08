@@ -3,11 +3,12 @@
 use crate::quad::{Draw, Run};
 use crate::{
     Blur, Blurred, Channels, Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey,
-    MipPipeline, PathMasks, QuadBatch, Source, TARGET_FORMAT, Target, TextureCache, build_plan,
-    clear_color,
+    MipPipeline, PathMasks, Plan, QuadBatch, Source, TARGET_FORMAT, Target, TextureCache,
+    build_plan, build_plan_in, clear_color,
 };
 use crate::{Kind, QuadInstance, ReaderSpec};
-use elg_display::Scene;
+use elg_display::{Damage, Scene};
+use elg_geometry::Rect;
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -227,6 +228,50 @@ impl Renderer {
         group
     }
 
+    /// Clears `rect` of the image to `color` and nothing outside it: the previous frame's pixels
+    /// there are zeroed through the masking blend, then the colour is drawn over them.
+    fn clear_region(
+        &mut self,
+        context: &GpuContext,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        rect: [u32; 4],
+        color: [f32; 4],
+    ) {
+        let area = [
+            rect[0] as f32,
+            rect[1] as f32,
+            rect[2] as f32,
+            rect[3] as f32,
+        ];
+        let quad = |color: [f32; 4]| QuadInstance {
+            rect: area,
+            color,
+            clip_rect: area,
+            clip_scissor: area,
+            ..QuadInstance::new(Kind::Rect)
+        };
+        let draw = |instance: &QuadInstance, masking| {
+            let draw = Draw {
+                instances: std::slice::from_ref(instance),
+                stops: &[],
+                runs: &[Run {
+                    instances: 0..1,
+                    image: None,
+                    second: None,
+                }],
+                second: None,
+                masking,
+                scissor: Some(rect),
+            };
+            self.quads
+                .get(context)
+                .draw(context, view, size, None, &draw);
+        };
+        draw(&quad([0.0; 4]), true);
+        draw(&quad(color), false);
+    }
+
     /// Draws one pass's instances into `texture`. An instance that reads what the pass drew so far
     /// starts a new part of the pass, after the region it reads has been copied out.
     #[allow(clippy::too_many_arguments)]
@@ -237,10 +282,14 @@ impl Renderer {
         view: &wgpu::TextureView,
         size: (u32, u32),
         clear: [f32; 4],
+        region: Option<[u32; 4]>,
         batch: &QuadBatch,
         done: &Done,
         keep: &mut Vec<Blurred>,
     ) {
+        if let Some(rect) = region {
+            self.clear_region(context, view, size, rect, clear);
+        }
         let runs = self.runs(context, batch, done);
         let count = batch.instances.len();
         let mut start = 0;
@@ -250,13 +299,14 @@ impl Renderer {
                 .find(|&i| batch.readers.get(i).is_some_and(Option::is_some))
                 .unwrap_or(count);
             // A first instance that reads the image finds it cleared, not blank.
-            if start == 0 && reader.is_some() {
+            if start == 0 && reader.is_some() && region.is_none() {
                 let empty = Draw {
                     instances: &[],
                     stops: &[],
                     runs: &[],
                     second: None,
                     masking: false,
+                    scissor: None,
                 };
                 self.quads
                     .get(context)
@@ -280,9 +330,10 @@ impl Renderer {
                 runs: &part,
                 second: second.as_ref(),
                 masking: false,
+                scissor: region,
             };
             // The first part clears the image; the rest draw over it.
-            let load = if start == 0 && reader.is_none() {
+            let load = if start == 0 && reader.is_none() && region.is_none() {
                 Some(clear)
             } else {
                 None
@@ -322,6 +373,7 @@ impl Renderer {
             runs: &runs,
             second: None,
             masking: true,
+            scissor: None,
         };
         self.quads.get(context).draw(
             context,
@@ -335,6 +387,47 @@ impl Renderer {
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
         let plan = build_plan(scene, context.effects());
+        self.run_plan(context, scene, &plan, target, None)
+    }
+
+    /// Draws only the `damage` of `scene` into `target`, which holds the previous frame; everything
+    /// else keeps its pixels. Each rectangle is drawn with layers, masks and paths made for it alone.
+    pub fn render_damage(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        target: &Target,
+        damage: &Damage,
+    ) -> RenderReport {
+        let mut report = RenderReport::default();
+        for rect in &damage.rects {
+            let area = Rect::new(
+                rect.x as f32,
+                rect.y as f32,
+                rect.width as f32,
+                rect.height as f32,
+            );
+            let plan = build_plan_in(scene, context.effects(), Some(area));
+            let part = self.run_plan(
+                context,
+                scene,
+                &plan,
+                target,
+                Some([rect.x as u32, rect.y as u32, rect.width, rect.height]),
+            );
+            report.unsupported += part.unsupported;
+        }
+        report
+    }
+
+    fn run_plan(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        plan: &Plan,
+        target: &Target,
+        region: Option<[u32; 4]>,
+    ) -> RenderReport {
         let mut done = Done::default();
         // Kept until the frame is submitted: bind groups hold only views.
         let mut images = Vec::new();
@@ -350,6 +443,7 @@ impl Renderer {
                     &target.view,
                     (target.width, target.height),
                     clear,
+                    region,
                     &pass.batch,
                     &done,
                     &mut blurs,
@@ -371,6 +465,7 @@ impl Renderer {
                 &image.view,
                 pass.size,
                 [0.0; 4],
+                None,
                 &pass.batch,
                 &done,
                 &mut blurs,

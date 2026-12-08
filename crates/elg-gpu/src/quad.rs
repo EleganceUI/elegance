@@ -106,6 +106,8 @@ pub struct Draw<'a> {
     pub second: Option<&'a wgpu::BindGroup>,
     /// Draw by keeping only the destination's share the source's alpha leaves, to mask it.
     pub masking: bool,
+    /// Limits drawing to this rectangle of the target, in pixels: x, y, width, height.
+    pub scissor: Option<[u32; 4]>,
 }
 
 /// A stretch of instances drawn with the same image bound, or none.
@@ -327,6 +329,7 @@ impl QuadPipeline {
             runs,
             second,
             masking,
+            scissor,
         } = *draw;
         let device = &context.device;
         let stop_data: &[[f32; 4]] = if stops.is_empty() {
@@ -395,6 +398,9 @@ impl QuadPipeline {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
+            if let Some([x, y, w, h]) = scissor {
+                pass.set_scissor_rect(x, y, w, h);
+            }
             if let Some(buffer) = &instance_buffer {
                 pass.set_pipeline(if masking {
                     &self.masking

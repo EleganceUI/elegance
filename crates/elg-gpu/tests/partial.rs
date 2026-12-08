@@ -1,0 +1,293 @@
+//! A frame drawn only where it changed equals the same frame drawn whole, within 1 of 255.
+//!
+//! The scene is ported from the C++ partial-drawing test: it exercises gradients, anti-aliased
+//! edges that cross pixels, a layer with a shadow, a rounded clip with a list inside, a box shadow
+//! whose blur changes, a backdrop panel over a moving bar, a turning blurred layer with a blend
+//! mode, a scroll view, and a path that moves by half a pixel.
+
+mod common;
+
+use common::*;
+use elg_display::{BoxShadowCommand, Clip, Command, Layer, Scene, Scroll};
+use elg_geometry::{CornerRadii, FillRule, Point, Rect, Size};
+use elg_gpu::{FrameOutcome, FrameRenderer, GpuContext};
+use elg_paint::{
+    BackdropFill, BlendMode, Color, LayerTransform, LinearGradient, Shadow, ShapeStyle, Stops,
+    UnitPoint,
+};
+
+const WIDTH: f32 = 200.0;
+const HEIGHT: f32 = 160.0;
+
+fn fill(r: f32, g: f32, b: f32) -> Color {
+    Color::new(r, g, b, 1.0)
+}
+
+fn layer(
+    bounds: Rect,
+    shadow: Option<Shadow>,
+    blur: f32,
+    blend: BlendMode,
+    transform: Option<LayerTransform>,
+    children: Vec<Command>,
+) -> Command {
+    Command::Layer(Box::new(Layer {
+        bounds,
+        opacity: 1.0,
+        shadow,
+        inner_shadow: None,
+        blur,
+        blur_opaque: false,
+        color_matrix: None,
+        blend,
+        transform,
+        mask: None,
+        children,
+    }))
+}
+
+fn scene_at(step: i32, scale: f32) -> Scene {
+    let s = step as f32;
+    let mut c: Vec<Command> = Vec::new();
+    let gradient = ShapeStyle::Linear(LinearGradient {
+        stops: Stops::evenly(&[fill(0.2, 0.4, 1.0), fill(0.1, 0.8, 0.5)]),
+        start: UnitPoint::LEADING,
+        end: UnitPoint::TRAILING,
+    });
+    c.push(rect(
+        Rect::new(0.0, 0.0, WIDTH, 50.0),
+        CornerRadii::default(),
+        gradient,
+    ));
+    c.push(rect(
+        Rect::new(8.0 + 1.5 * s, 8.0, 34.0, 22.0),
+        CornerRadii::all(7.0),
+        fill(1.0, 0.2, 0.1),
+    ));
+    let card = Rect::new(120.0, 18.0 + 2.0 * s, 50.0, 36.0);
+    let shadow = Shadow {
+        color: Color::new(0.0, 0.0, 0.0, 0.5),
+        radius: 10.0,
+        x: 0.0,
+        y: 4.0,
+        spread: 0.0,
+    };
+    c.push(layer(
+        card,
+        Some(shadow),
+        0.0,
+        BlendMode::Normal,
+        None,
+        vec![rect(card, CornerRadii::all(6.0), fill(0.95, 0.95, 1.0))],
+    ));
+    let items = (0..6)
+        .filter(|&i| !(i == 2 && step % 3 == 1))
+        .map(|i| {
+            let shade = if i % 2 == 0 { 0.3 } else { 0.7 };
+            rect(
+                Rect::new(8.0, 64.0 + i as f32 * 18.0 - 5.0 * s, 80.0, 16.0),
+                CornerRadii::default(),
+                fill(shade, shade, 0.9),
+            )
+        })
+        .collect();
+    c.push(Command::Clip(Clip {
+        rect: Rect::new(8.0, 64.0, 80.0, 70.0),
+        radii: CornerRadii::all(10.0),
+        children: items,
+    }));
+    c.push(Command::BoxShadow(BoxShadowCommand {
+        rect: Rect::new(104.0, 76.0, 36.0, 26.0),
+        radii: CornerRadii::all(4.0),
+        color: Color::BLACK,
+        radius: if step % 2 == 0 { 4.0 } else { 12.0 },
+    }));
+    c.push(rect(
+        Rect::new(150.0 + 3.0 * s, 96.0, 14.0, 50.0),
+        CornerRadii::default(),
+        fill(0.6, 0.1, 0.8),
+    ));
+    c.push(rect(
+        Rect::new(146.0, 108.0, 48.0, 30.0),
+        CornerRadii::all(5.0),
+        ShapeStyle::Backdrop(BackdropFill {
+            blur: 6.0,
+            brightness: 0.1,
+            ..Default::default()
+        }),
+    ));
+    let angle = 0.2 * s;
+    let turn = LayerTransform {
+        a: angle.cos(),
+        b: angle.sin(),
+        c: -angle.sin(),
+        d: angle.cos(),
+        pivot: Point::new(115.0, 130.0),
+    };
+    c.push(layer(
+        Rect::new(100.0, 120.0, 30.0, 20.0),
+        None,
+        2.0,
+        BlendMode::Multiply,
+        Some(turn),
+        vec![rect(
+            Rect::new(100.0, 120.0, 30.0, 20.0),
+            CornerRadii::default(),
+            fill(1.0, 0.8, 0.0),
+        )],
+    ));
+    let rows = (0..10)
+        .map(|row| {
+            let shade = if row % 2 == 0 { 0.9 } else { 0.5 };
+            let color = if row == 4 && step % 2 == 1 {
+                fill(1.0, 0.5, 0.0)
+            } else {
+                fill(shade, 0.8, shade)
+            };
+            rect(
+                Rect::new(150.0, 2.0 + 12.0 * row as f32, 46.0, 12.0),
+                CornerRadii::all(3.0),
+                color,
+            )
+        })
+        .collect();
+    c.push(Command::Scroll(Scroll {
+        id: 7,
+        viewport: Rect::new(150.0, 2.0, 46.0, 44.0),
+        offset: Point::new(0.0, 3.0 * s),
+        children: rows,
+    }));
+    let triangle = [(0.0, 20.0), (10.0, 0.0), (20.0, 20.0)];
+    c.push(path(
+        &[&triangle],
+        Rect::new(0.0, 0.0, 20.0, 20.0),
+        Point::new(60.0, 136.0 - 0.5 * s),
+        fill(0.0, 0.5, 0.0),
+        FillRule::NonZero,
+    ));
+    Scene {
+        size: Size::new(WIDTH, HEIGHT),
+        scale,
+        background: Color::WHITE,
+        commands: c,
+    }
+}
+
+fn largest_difference(a: &[u8], b: &[u8]) -> u8 {
+    assert_eq!(a.len(), b.len());
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0)
+}
+
+/// The bounding box, in pixels, of where two images differ by more than 1.
+fn where_differs(a: &[u8], b: &[u8], scale: f32) -> String {
+    let width = (WIDTH * scale).ceil() as usize;
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for (i, (p, q)) in a.chunks(4).zip(b.chunks(4)).enumerate() {
+        if p.iter().zip(q).any(|(x, y)| x.abs_diff(*y) > 1) {
+            let (x, y) = (i % width, i / width);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    format!("x {x0}..={x1}, y {y0}..={y1}")
+}
+
+fn pixels(context: &GpuContext, renderer: &FrameRenderer) -> Vec<u8> {
+    renderer
+        .image()
+        .expect("a frame was drawn")
+        .read_pixels(context)
+}
+
+#[test]
+fn frames_drawn_only_where_they_changed_match_them_drawn_whole() {
+    let Some(context) = context() else { return };
+    for scale in [1.0_f32, 1.5] {
+        let mut partial = FrameRenderer::new();
+        let mut whole = FrameRenderer::new();
+        whole.set_full_redraw(true);
+        for step in 0..6 {
+            let scene = scene_at(step, scale);
+            partial.render(&context, &scene);
+            whole.render(&context, &scene);
+            let difference =
+                largest_difference(&pixels(&context, &partial), &pixels(&context, &whole));
+            assert!(
+                difference <= 1,
+                "scale {scale}, step {step}: off by {difference}; differs in {}",
+                where_differs(
+                    &pixels(&context, &partial),
+                    &pixels(&context, &whole),
+                    scale
+                )
+            );
+        }
+        assert_eq!(partial.frames_drawn(), 6);
+        assert_eq!(
+            context.errors().count(),
+            0,
+            "{:?}",
+            context.errors().first()
+        );
+    }
+}
+
+#[test]
+fn a_frame_in_which_nothing_changed_is_neither_drawn_nor_presented() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+    let first = scene_at(0, 1.0);
+    assert!(matches!(
+        frames.render(&context, &first),
+        FrameOutcome::Drawn(_)
+    ));
+    let before = pixels(&context, &frames);
+    assert_eq!(frames.render(&context, &first), FrameOutcome::NoDamage);
+    assert_eq!(frames.frames_drawn(), 1);
+    assert_eq!(pixels(&context, &frames), before);
+    // A command wholly outside the window changes no pixel.
+    let mut outside = first.clone();
+    outside.commands.push(rect(
+        Rect::new(300.0, 20.0, 10.0, 10.0),
+        CornerRadii::default(),
+        Color::BLACK,
+    ));
+    assert_eq!(frames.render(&context, &outside), FrameOutcome::NoDamage);
+    assert_eq!(frames.frames_drawn(), 1);
+    // A visible one does, and only its own area is drawn.
+    let mut visible = first.clone();
+    visible.commands.push(rect(
+        Rect::new(20.0, 140.0, 10.0, 10.0),
+        CornerRadii::default(),
+        Color::rgb(1.0, 0.0, 0.0),
+    ));
+    let FrameOutcome::Drawn(damage) = frames.render(&context, &visible) else {
+        panic!("expected a drawn frame")
+    };
+    assert!(damage.area() < 20 * 20, "{damage:?}");
+    assert_eq!(frames.frames_drawn(), 2);
+}
+
+#[test]
+fn a_new_size_or_an_invalidated_renderer_draws_the_whole_window() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+    let scene = scene_at(0, 1.0);
+    frames.render(&context, &scene);
+    let FrameOutcome::Drawn(whole) = (frames.invalidate(), frames.render(&context, &scene)).1
+    else {
+        panic!()
+    };
+    assert_eq!(whole.area(), 200 * 160);
+    let bigger = Scene {
+        size: Size::new(210.0, 160.0),
+        ..scene
+    };
+    let FrameOutcome::Drawn(whole) = frames.render(&context, &bigger) else {
+        panic!()
+    };
+    assert_eq!(whole.area(), 210 * 160);
+}
