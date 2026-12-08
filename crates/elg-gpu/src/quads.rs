@@ -1,8 +1,10 @@
 //! Turning a scene into quad instances.
 
+use crate::PathMask;
 use crate::{Kind, Paint, QuadInstance};
 use elg_display::{
-    BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, RectCommand, Scene,
+    BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, PathCommand, RectCommand,
+    Scene,
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
@@ -10,13 +12,22 @@ use elg_paint::{
 };
 use std::sync::Arc;
 
+/// What a quad samples besides its own colour.
+#[derive(Debug, Clone)]
+pub enum Source {
+    /// A raster image.
+    Image(Arc<Image>),
+    /// A path's coverage mask.
+    Mask(PathMask),
+}
+
 /// Instances in painter's order, the gradient stops they refer to, and what could not be drawn.
 #[derive(Debug, Default)]
 pub struct QuadBatch {
     /// The instances.
     pub instances: Vec<QuadInstance>,
-    /// For each instance, the image it samples, if any.
-    pub images: Vec<Option<Arc<Image>>>,
+    /// For each instance, the image or path mask it samples, if any.
+    pub sources: Vec<Option<Source>>,
     /// Pairs of vectors per stop: straight sRGB colour, then `(location, 0, 0, 0)`.
     pub stops: Vec<[f32; 4]>,
     /// How many commands this batch cannot draw yet (glyphs, paths, images, video, layers).
@@ -202,12 +213,59 @@ impl Builder {
         quad.shape = [uv.x, uv.y, uv.max_x(), uv.max_y()];
         quad.color = [0.0, 0.0, 0.0, c.opacity.min(1.0)];
         self.batch.instances.push(quad);
-        self.batch.images.push(Some(c.image.clone()));
+        self.batch
+            .sources
+            .push(Some(Source::Image(c.image.clone())));
     }
 
-    fn push(&mut self, quad: QuadInstance, image: Option<Arc<Image>>) {
+    fn path(&mut self, c: &PathCommand, clip: &ClipState) {
+        let s = self.scale;
+        let scale = c.scale * s;
+        let offset = Point::new(
+            (c.offset.x + clip.shift.x) * s,
+            (c.offset.y + clip.shift.y) * s,
+        );
+        let b = c.bounds;
+        let shape = Rect::new(
+            offset.x + b.x * scale,
+            offset.y + b.y * scale,
+            b.width * scale,
+            b.height * scale,
+        );
+        // Only the visible part gets a mask, however large the path is.
+        let visible = shape
+            .outset(1.0)
+            .intersection(clip.scissor.intersection(clip.shape));
+        if visible.is_empty() || c.polygons.is_empty() {
+            return;
+        }
+        let (x0, y0) = (
+            visible.min_x().floor() as i32,
+            visible.min_y().floor() as i32,
+        );
+        let (x1, y1) = (visible.max_x().ceil() as i32, visible.max_y().ceil() as i32);
+        let size = ((x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32);
+        let area = Rect::new(x0 as f32, y0 as f32, size.0 as f32, size.1 as f32);
+        let mut quad = self.instance(Kind::Path, area, clip);
+        quad.shape = [0.0, 0.0, size.0 as f32, size.1 as f32];
+        let Some(quad) = self.fill(quad, &c.fill, shape) else {
+            self.batch.unsupported += 1;
+            return;
+        };
+        let mask = PathMask {
+            polygons: c.polygons.clone(),
+            scale,
+            offset,
+            origin: (x0, y0),
+            size,
+            rule: c.rule,
+        };
+        self.push(quad, Some(Source::Mask(mask)));
+    }
+
+    fn push(&mut self, quad: QuadInstance, source: Option<Source>) {
         self.batch.instances.push(quad);
-        self.batch.images.push(image);
+        self.batch.sources.push(source);
     }
 
     fn commands(&mut self, commands: &[Command], clip: &ClipState) {
@@ -217,6 +275,7 @@ impl Builder {
                 Command::BoxShadow(c) => self.box_shadow(c, clip),
                 Command::InnerShadow(c) => self.inner_shadow(c, clip),
                 Command::Image(c) => self.image(c, clip),
+                Command::Path(c) => self.path(c, clip),
                 Command::Clip(c) => {
                     let rect = self.pixels(c.rect, clip);
                     self.clipped(
@@ -238,7 +297,7 @@ impl Builder {
                     );
                     self.clipped(viewport, [0.0; 4], clip, shift, &c.children);
                 }
-                Command::Glyphs(_) | Command::Path(_) | Command::Video(_) | Command::Layer(_) => {
+                Command::Glyphs(_) | Command::Video(_) | Command::Layer(_) => {
                     self.batch.unsupported += 1;
                 }
             }

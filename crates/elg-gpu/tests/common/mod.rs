@@ -1,0 +1,112 @@
+//! Helpers shared by the GPU tests: a context that follows `ELG_GPU_SOFTWARE`, scenes, and pixels.
+#![allow(dead_code)]
+
+use elg_display::{Command, PathCommand, RectCommand, Scene};
+use elg_geometry::{CornerRadii, FillRule, Point, Polyline, Rect, Size};
+use elg_gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
+use elg_paint::{Color, ShapeStyle};
+use std::sync::Arc;
+
+/// A context for full effects, on the CPU adapter when `ELG_GPU_SOFTWARE=1`. `None` when the
+/// machine has no adapter, so the test skips.
+pub fn context() -> Option<GpuContext> {
+    context_with(EffectsSetting::Full)
+}
+
+pub fn context_with(effects: EffectsSetting) -> Option<GpuContext> {
+    match GpuContext::new(GpuOptions {
+        effects,
+        ..GpuOptions::from_env()
+    }) {
+        Ok(context) => {
+            eprintln!("adapter: {} ({:?})", context.info().name, context.kind());
+            Some(context)
+        }
+        Err(error) => {
+            eprintln!("skipping: {error}");
+            None
+        }
+    }
+}
+
+pub fn rect(rect: Rect, radii: CornerRadii, fill: impl Into<ShapeStyle>) -> Command {
+    Command::Rect(RectCommand {
+        rect,
+        radii,
+        fill: fill.into(),
+        border: Color::CLEAR,
+        border_width: 0.0,
+    })
+}
+
+pub fn path(
+    polygons: &[&[(f32, f32)]],
+    bounds: Rect,
+    offset: Point,
+    fill: impl Into<ShapeStyle>,
+    rule: FillRule,
+) -> Command {
+    let polygons = polygons
+        .iter()
+        .map(|points| Polyline {
+            points: points.iter().map(|&(x, y)| Point::new(x, y)).collect(),
+            closed: true,
+        })
+        .collect();
+    Command::Path(PathCommand {
+        polygons: Arc::new(polygons),
+        bounds,
+        scale: 1.0,
+        offset,
+        fill: fill.into(),
+        rule,
+    })
+}
+
+pub fn scene(width: u32, height: u32, background: Color, commands: Vec<Command>) -> Scene {
+    Scene {
+        size: Size::new(width as f32, height as f32),
+        scale: 1.0,
+        background,
+        commands,
+    }
+}
+
+pub struct Frame {
+    pub pixels: Vec<u8>,
+    pub width: usize,
+}
+
+impl Frame {
+    pub fn at(&self, x: usize, y: usize) -> [u8; 4] {
+        let i = (y * self.width + x) * 4;
+        [
+            self.pixels[i],
+            self.pixels[i + 1],
+            self.pixels[i + 2],
+            self.pixels[i + 3],
+        ]
+    }
+}
+
+pub fn draw(context: &GpuContext, scene: &Scene) -> Frame {
+    let (w, h) = (scene.size.width as u32, scene.size.height as u32);
+    let target = Target::offscreen(context, w, h);
+    let report = Renderer::new().render(context, scene, &target);
+    assert_eq!(report.unsupported, 0);
+    let frame = Frame {
+        pixels: target.read_pixels(context),
+        width: w as usize,
+    };
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+    frame
+}
+
+pub fn near(actual: u8, expected: u8, tolerance: u8) -> bool {
+    actual.abs_diff(expected) <= tolerance
+}

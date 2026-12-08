@@ -13,6 +13,8 @@ pub enum Kind {
     Rect = 0,
     /// A box shadow.
     BoxShadow = 4,
+    /// A filled path, through its coverage mask.
+    Path = 5,
     /// A raster image.
     Image = 6,
     /// An inner shadow.

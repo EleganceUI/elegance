@@ -2,8 +2,8 @@
 
 use crate::quad::{Draw, Run};
 use crate::{
-    GpuContext, LazyQuadPipeline, MipPipeline, QuadBatch, Target, TextureCache, build_quads,
-    clear_color,
+    Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks,
+    QuadBatch, Source, Target, TextureCache, build_quads, clear_color,
 };
 use elg_display::Scene;
 use std::sync::OnceLock;
@@ -15,12 +15,20 @@ pub struct RenderReport {
     pub unsupported: usize,
 }
 
+/// Which texture a stretch of instances samples.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RunKey {
+    Image(u64),
+    Mask(MaskKey),
+}
+
 /// Draws scenes. Pipelines are created when a frame first needs them.
 #[derive(Default)]
 pub struct Renderer {
     quads: LazyQuadPipeline,
     mips: OnceLock<MipPipeline>,
     textures: TextureCache,
+    masks: PathMasks,
 }
 
 impl Renderer {
@@ -39,39 +47,61 @@ impl Renderer {
         &self.textures
     }
 
-    /// Groups consecutive instances that sample the same image, uploading images as needed.
+    /// The path masks that have been drawn.
+    pub fn masks(&self) -> &PathMasks {
+        &self.masks
+    }
+
+    /// Groups consecutive instances that sample the same texture, making textures as needed.
     fn runs(&mut self, context: &GpuContext, batch: &QuadBatch) -> Vec<Run> {
         let pipeline = self.quads.get(context);
         let mips = self
             .mips
             .get_or_init(|| MipPipeline::new(context, &pipeline.image_layout));
+        // Fewer effects draw paths without multisampling.
+        let samples = if context.effects() == Effects::Full {
+            MASK_SAMPLES
+        } else {
+            1
+        };
         let mut runs: Vec<Run> = Vec::new();
-        let mut current: Option<u64> = None;
-        for (index, image) in batch.images.iter().enumerate() {
-            let id = image.as_ref().map(|i| i.id());
+        let mut current: Option<RunKey> = None;
+        for (index, source) in batch.sources.iter().enumerate() {
+            let key = source.as_ref().map(|s| match s {
+                Source::Image(image) => RunKey::Image(image.id()),
+                Source::Mask(mask) => RunKey::Mask(mask.key(samples)),
+            });
             let index = index as u32;
             if let Some(run) = runs.last_mut()
-                && id == current
+                && key == current
             {
                 run.instances.end = index + 1;
                 continue;
             }
-            let group = image.as_ref().and_then(|i| {
-                self.textures.bind_group(
+            let group = match source {
+                Some(Source::Image(image)) => self.textures.bind_group(
                     context,
-                    i,
+                    image,
                     &pipeline.image_layout,
                     &pipeline.sampler,
                     mips,
-                )
-            });
-            // An image that cannot be drawn leaves its instance with the blank texture, which is
-            // transparent, so it draws nothing.
+                ),
+                Some(Source::Mask(mask)) => self.masks.bind_group(
+                    context,
+                    mask,
+                    samples,
+                    &pipeline.image_layout,
+                    &pipeline.sampler,
+                ),
+                None => None,
+            };
+            // A texture that cannot be made leaves the blank one bound, which is transparent, so
+            // its instances draw nothing.
             runs.push(Run {
                 instances: index..index + 1,
                 image: group,
             });
-            current = id;
+            current = key;
         }
         runs
     }
