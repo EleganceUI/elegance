@@ -17,7 +17,7 @@ rust-version = "1.96"
 
 [workspace.dependencies]
 # Rendering backend. Exact pin: GPU image interop uses wgpu-hal hooks that are not covered by semver.
-wgpu = "=30.0.1"
+wgpu = "=31.0.1"
 
 elg-core = { path = "crates/elg-core" }
 elg-geometry = { path = "crates/elg-geometry" }
