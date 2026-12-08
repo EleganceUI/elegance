@@ -1,96 +1,93 @@
-//! Can wgpu get a device here, clear a texture and read it back?
+//! Can the context get a device, clear a texture and read it back?
+
+use elg_gpu::{Effects, EffectsSetting, GpuContext, GpuOptions, Target};
+
+fn context(options: GpuOptions) -> Option<GpuContext> {
+    match GpuContext::new(options) {
+        Ok(context) => Some(context),
+        Err(error) => {
+            eprintln!("skipping: {error}");
+            None
+        }
+    }
+}
+
+fn clear(context: &GpuContext, target: &Target, color: wgpu::Color) {
+    let mut encoder = context
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: None,
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &target.view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(color),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    }));
+    context.queue.submit([encoder.finish()]);
+}
 
 #[test]
-fn clear_an_offscreen_texture_and_read_it_back() {
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-    let adapter =
-        match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
-        {
-            Ok(adapter) => adapter,
-            Err(error) => {
-                eprintln!("no adapter: {error}");
-                return;
-            }
-        };
-    let info = adapter.get_info();
-    eprintln!("adapter: {info:?}");
-    let (device, queue) =
-        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
-            .expect("device");
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("target"),
-        size: wgpu::Extent3d {
-            width: 4,
-            height: 4,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
-    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-        label: Some("readback"),
-        size: 256 * 4,
-        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-        mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-    {
-        let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: None,
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: 1.0,
-                        g: 0.5,
-                        b: 0.0,
-                        a: 1.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-    }
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &texture,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(256),
-                rows_per_image: Some(4),
-            },
-        },
-        wgpu::Extent3d {
-            width: 4,
-            height: 4,
-            depth_or_array_layers: 1,
+fn clearing_through_the_srgb_view_encodes_the_colour_and_reads_back_whole_rows() {
+    let Some(context) = context(GpuOptions::default()) else {
+        return;
+    };
+    eprintln!("adapter: {:?}", context.info());
+    // 5 pixels wide: a row is 20 bytes, so readback must strip the copy alignment padding.
+    let target = Target::offscreen(&context, 5, 3);
+    clear(
+        &context,
+        &target,
+        wgpu::Color {
+            r: 0.214041,
+            g: 1.0,
+            b: 0.0,
+            a: 1.0,
         },
     );
-    queue.submit([encoder.finish()]);
-    let slice = buffer.slice(..);
-    slice.map_async(wgpu::MapMode::Read, |result| result.expect("map"));
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .expect("poll");
-    let data = slice.get_mapped_range().expect("range");
-    assert_eq!(&data[0..4], &[255, 128, 0, 255]);
+    let pixels = target.read_pixels(&context);
+    assert_eq!(pixels.len(), 5 * 3 * 4);
+    // Linear 0.214 encodes to sRGB 0.5, which is 127 or 128.
+    assert!(matches!(pixels[0], 127 | 128), "red was {}", pixels[0]);
+    assert_eq!(&pixels[1..4], &[255, 0, 255]);
+    assert_eq!(&pixels[pixels.len() - 4..], &[pixels[0], 255, 0, 255]);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn the_effects_setting_resolves_against_the_adapter() {
+    let Some(software) = context(GpuOptions {
+        prefer_software: true,
+        ..GpuOptions::default()
+    }) else {
+        return;
+    };
+    let auto_effects = software.effects();
+    if software.kind() == elg_gpu::AdapterKind::Cpu {
+        assert_eq!(
+            auto_effects,
+            Effects::Fewer,
+            "a CPU adapter draws fewer effects by default"
+        );
+    }
+    let Some(forced) = context(GpuOptions {
+        prefer_software: true,
+        effects: EffectsSetting::Full,
+    }) else {
+        return;
+    };
+    assert_eq!(forced.effects(), Effects::Full);
 }
