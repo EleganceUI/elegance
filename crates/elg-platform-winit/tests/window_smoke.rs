@@ -362,7 +362,8 @@ fn run() -> Result<(), String> {
             | Event::ScaleChanged { window: w, .. }
             | Event::FocusChanged { window: w, .. }
             | Event::VisibilityChanged { window: w, .. }
-            | Event::FullscreenChanged { window: w, .. } => Some(w),
+            | Event::FullscreenChanged { window: w, .. }
+            | Event::Input { window: w, .. } => Some(w),
             Event::Quit | Event::Wake => None,
         };
 

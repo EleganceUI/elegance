@@ -4,6 +4,10 @@
 //! This is the interface; a platform crate implements it. Input events (the pointer, the keyboard,
 //! text input, drag and drop) are not here yet: they arrive with the UI layer that consumes them.
 
+mod input;
+
+pub use input::{GesturePhase, InputEvent, Key, Modifiers, PointerButton};
+
 use elg_core::Error;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
 use std::sync::Arc;
@@ -65,6 +69,8 @@ pub enum Event {
     /// the system. It is told when the platform says so, and only when that differs from what it
     /// last said, so a request that is refused is not answered.
     FullscreenChanged { window: WindowId, fullscreen: bool },
+    /// The user did something with the window: the pointer, the wheel, a key or text.
+    Input { window: WindowId, event: InputEvent },
 }
 
 /// What wakes the loop from another thread. Calling it makes the waiting call return with
@@ -108,6 +114,18 @@ pub trait Window {
     /// went: [`Event::FullscreenChanged`] does, if the window system changes anything. The size and
     /// the position the window has after leaving fullscreen are the window system's.
     fn request_fullscreen(&self, fullscreen: bool);
+
+    /// Starts text input in the window, so that [`InputEvent::TextCommit`] and
+    /// [`InputEvent::TextComposition`] come for what the user types. `secure`: what is typed is not
+    /// to be learned by the system, as for a password.
+    fn start_text_input(&self, secure: bool);
+
+    /// Ends what [`start_text_input`](Self::start_text_input) started.
+    fn stop_text_input(&self);
+
+    /// Says where text is being put, for the system to put what it shows next to it: the rectangle
+    /// `(x, y, width, height)` in points, and where the cursor is in it across.
+    fn set_text_input_area(&self, area: (f32, f32, f32, f32), cursor: f32);
 
     /// Asks for the window to close, as the user does: [`Event::CloseRequested`] follows.
     fn request_close(&self);

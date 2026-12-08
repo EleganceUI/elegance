@@ -442,6 +442,8 @@ impl Run<'_> {
                     live.state.fullscreen.reported(fullscreen);
                 }
             }
+            // Nothing takes input yet.
+            Event::Input { .. } => {}
             Event::CloseRequested(window) => self.close_window(window),
         }
     }

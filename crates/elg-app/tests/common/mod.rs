@@ -101,6 +101,12 @@ impl Window for FakeWindow {
         self.log.fullscreen_requests.borrow_mut().push(fullscreen);
     }
 
+    fn start_text_input(&self, _secure: bool) {}
+
+    fn stop_text_input(&self) {}
+
+    fn set_text_input_area(&self, _area: (f32, f32, f32, f32), _cursor: f32) {}
+
     fn request_close(&self) {}
 
     fn handles(&self) -> Result<Handles, Error> {

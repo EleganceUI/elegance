@@ -1,0 +1,111 @@
+//! What the user does with a window, as the platform tells it: the pointer, the wheel, keys and
+//! text. Positions are in points of the window's content, from its top left corner, y down.
+
+/// Which of the keys that change what other keys mean are held. The left and the right key of a
+/// kind are not told apart, and lock keys are not here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Modifiers {
+    pub shift: bool,
+    pub control: bool,
+    pub alt: bool,
+    /// Command on macOS, the Windows key elsewhere.
+    pub super_key: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PointerButton {
+    Left,
+    Middle,
+    Right,
+    Other,
+}
+
+/// Where a gesture that comes in steps is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GesturePhase {
+    /// A plain event, that is not a step of a gesture.
+    None,
+    Began,
+    Changed,
+    Ended,
+    Cancelled,
+}
+
+/// A key by what it means in the layout the user has, without the modifiers: Shift+1 is `Digit(1)`.
+/// Keys that are not here, and the modifier keys themselves, are `Unknown`; a modifier key goes with
+/// the state of [`Modifiers`] it makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// A letter of the Latin alphabet, always in upper case.
+    Letter(char),
+    /// A digit of the row above the letters, 0 to 9.
+    Digit(u8),
+    /// A function key, 1 to 12.
+    Function(u8),
+    Enter,
+    Escape,
+    Backspace,
+    Tab,
+    Space,
+    Delete,
+    Insert,
+    Home,
+    End,
+    PageUp,
+    PageDown,
+    Left,
+    Right,
+    Up,
+    Down,
+    Menu,
+    Unknown,
+}
+
+/// What happened to a window that the user did.
+#[derive(Debug, Clone, PartialEq)]
+pub enum InputEvent {
+    /// The pointer moved over the window. It is told as the pointer's entering too.
+    PointerMoved {
+        position: (f32, f32),
+        modifiers: Modifiers,
+    },
+    PointerButton {
+        pressed: bool,
+        position: (f32, f32),
+        button: PointerButton,
+        /// 1 for a click, 2 for the second of two close together, and so on. A release says what
+        /// its press said.
+        clicks: u32,
+        modifiers: Modifiers,
+    },
+    /// The pointer left the window.
+    PointerLeft,
+    /// The wheel or a touch pad scrolled. The distances are in points and positive toward the end of
+    /// the content, to the right and down.
+    Scroll {
+        position: (f32, f32),
+        dx: f32,
+        dy: f32,
+        /// Whether the distances are fine ones, as a touch pad gives, and not those of the notches
+        /// of a wheel.
+        precise: bool,
+        phase: GesturePhase,
+        /// Whether the distances are the coasting that follows a touch pad gesture.
+        momentum: bool,
+        /// When, in seconds on the clock of [`elg_core::seconds_now`].
+        time: f64,
+        modifiers: Modifiers,
+    },
+    Key {
+        pressed: bool,
+        key: Key,
+        modifiers: Modifiers,
+        /// The system repeats the key that is held down.
+        repeat: bool,
+    },
+    /// Text to put in what has the keyboard, which text input was started for.
+    TextCommit(String),
+    /// Text that is being composed and is not final, with where the cursor is in it, in bytes. Empty
+    /// text says the composing ended or was given up.
+    TextComposition { text: String, cursor: usize },
+}

@@ -15,11 +15,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
-use winit::window::Fullscreen;
+use winit::window::{Fullscreen, ImePurpose};
 
 /// Whether a platform exists: winit makes one event loop to a process.
 static MADE: AtomicBool = AtomicBool::new(false);
@@ -42,6 +42,8 @@ struct WinitWindow {
     occluded: Cell<bool>,
     /// What was last told of whether the window is fullscreen.
     fullscreen_told: Cell<bool>,
+    /// Whether the program has started text input in the window.
+    text_input: Cell<bool>,
 }
 
 impl Window for WinitWindow {
@@ -90,6 +92,29 @@ impl Window for WinitWindow {
         let mode = fullscreen.then_some(Fullscreen::Borderless(None));
 
         self.window.set_fullscreen(mode);
+    }
+
+    fn start_text_input(&self, secure: bool) {
+        self.text_input.set(true);
+        self.window.set_ime_allowed(true);
+        self.window.set_ime_purpose(if secure {
+            ImePurpose::Password
+        } else {
+            ImePurpose::Normal
+        });
+    }
+
+    fn stop_text_input(&self) {
+        self.text_input.set(false);
+        self.window.set_ime_allowed(false);
+    }
+
+    fn set_text_input_area(&self, area: (f32, f32, f32, f32), cursor: f32) {
+        // winit takes the place of the cursor itself, which is where the system puts what it shows.
+        self.window.set_ime_cursor_area(
+            LogicalPosition::new(f64::from(area.0 + cursor), f64::from(area.1)),
+            LogicalSize::new(1.0, f64::from(area.3)),
+        );
     }
 
     fn request_close(&self) {
@@ -159,6 +184,7 @@ impl State {
                             closes: self.closes.clone(),
                             occluded: Cell::new(false),
                             fullscreen_told: Cell::new(false),
+                            text_input: Cell::new(false),
                         },
                     );
 
@@ -275,7 +301,8 @@ fn event_window(event: &Event) -> Option<WindowId> {
         | Event::ScaleChanged { window, .. }
         | Event::FocusChanged { window, .. }
         | Event::VisibilityChanged { window, .. }
-        | Event::FullscreenChanged { window, .. } => Some(*window),
+        | Event::FullscreenChanged { window, .. }
+        | Event::Input { window, .. } => Some(*window),
     }
 }
 
