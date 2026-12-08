@@ -45,6 +45,23 @@ pub trait ElementKind: Any {
         0.0
     }
 
+    /// Whether `point` hits this element or something inside it. On a hit `path` has gained the
+    /// element and what is under the point, outermost first; on a miss it is as it was.
+    fn hit(
+        &mut self,
+        _layout: &mut Layout<'_>,
+        _element: ElementId,
+        _point: Point,
+        _path: &mut Vec<ElementId>,
+    ) -> bool {
+        false
+    }
+
+    /// Where the element is in front of or behind the others of its parent: higher is in front.
+    fn z_index(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> f32 {
+        0.0
+    }
+
     /// Whether this element is flexible space, which stacks give no default gap next to and fill
     /// last.
     fn is_spacer(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> bool {
@@ -412,6 +429,18 @@ impl TreeRef {
         let mut tree = self.borrow_mut();
 
         f(&mut Layout::new(&mut tree))
+    }
+
+    /// The elements a point hits, outermost first, or none when it hits nothing. Points are in the
+    /// coordinates elements were placed in.
+    pub fn hit_test(&self, root: ElementId, point: Point) -> Vec<ElementId> {
+        self.layout(|layout| {
+            let mut path = Vec::new();
+
+            layout.hit_test(root, point, &mut path);
+
+            path
+        })
     }
 
     /// The size the element takes for `proposal`.

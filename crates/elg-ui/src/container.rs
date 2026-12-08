@@ -5,7 +5,7 @@ use crate::modifiers::LayoutChild;
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
-use elg_geometry::{Axis, ProposedSize, Rect, Size};
+use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
 use std::rc::Rc;
 
 /// Arranges the children of a view: what size they take together, and where each goes.
@@ -95,6 +95,28 @@ impl ElementKind for ContainerElement {
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+    }
+
+    /// Front to back, which is the reverse of drawing.
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        let mut order: Vec<(f32, ElementId)> = layout
+            .layout_children(id)
+            .into_iter()
+            .map(|child| (layout.z_index(child), child))
+            .collect();
+
+        order.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+        order
+            .into_iter()
+            .rev()
+            .any(|(_, child)| layout.hit_test(child, point, path))
     }
 }
 

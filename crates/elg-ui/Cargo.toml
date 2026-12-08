@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 elg-core.workspace = true
 elg-geometry.workspace = true
+elg-paint.workspace = true
 elg-reactive.workspace = true
 
 [lints]

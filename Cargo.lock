@@ -529,6 +529,7 @@ version = "0.1.0"
 dependencies = [
  "elg-core",
  "elg-geometry",
+ "elg-paint",
  "elg-reactive",
 ]
 

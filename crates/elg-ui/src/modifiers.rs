@@ -146,6 +146,30 @@ impl ElementKind for LayoutModifierElement {
     fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
         Self::content(layout, id).is_some_and(|content| content.is_spacer(layout))
     }
+
+    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        layout
+            .children(id)
+            .first()
+            .map_or(0.0, |&content| layout.z_index(content))
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        if self.failed {
+            return false;
+        }
+
+        match layout.children(id).first() {
+            Some(&content) => layout.hit_test(content, point, path),
+            None => false,
+        }
+    }
 }
 
 struct Modified {
@@ -216,6 +240,26 @@ impl ElementKind for PaddingElement {
             .children(id)
             .first()
             .is_some_and(|&content| layout.is_spacer(content))
+    }
+
+    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        layout
+            .children(id)
+            .first()
+            .map_or(0.0, |&content| layout.z_index(content))
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        match layout.children(id).first() {
+            Some(&content) => layout.hit_test(content, point, path),
+            None => false,
+        }
     }
 
     fn arrange(

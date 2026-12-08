@@ -97,6 +97,42 @@ impl<'a> Layout<'a> {
         found
     }
 
+    /// Where the element was last placed; empty for one that never was.
+    pub fn frame_of(&self, id: ElementId) -> Rect {
+        self.tree
+            .get(id)
+            .map(|content| content.layout.frame)
+            .unwrap_or_default()
+    }
+
+    /// Whether `point` hits the element or something inside it; `path` gains what it hits.
+    pub fn hit_test(&mut self, id: ElementId, point: Point, path: &mut Vec<ElementId>) -> bool {
+        path.push(id);
+
+        let hit = self
+            .tree
+            .with_taken(id, |tree, kind| {
+                kind.hit(&mut Layout::new(tree), id, point, path)
+            })
+            .unwrap_or(false);
+
+        if !hit {
+            path.pop();
+        }
+
+        hit
+    }
+
+    /// Where the element is in front of or behind the others of its parent.
+    pub fn z_index(&mut self, id: ElementId) -> f32 {
+        let z = self
+            .tree
+            .with_taken(id, |tree, kind| kind.z_index(&mut Layout::new(tree), id))
+            .unwrap_or(0.0);
+
+        if z.is_nan() { 0.0 } else { z }
+    }
+
     /// How much room a stack gives the element before others: higher first.
     pub fn layout_priority(&mut self, id: ElementId) -> f32 {
         let priority = self
