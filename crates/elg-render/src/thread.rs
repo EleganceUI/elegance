@@ -496,13 +496,14 @@ impl RenderThread {
                         *failure.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
                     }
 
-                    // Nothing is waited for any more.
-                    mailbox.close();
-
                     let (flag, signal) = &*finished;
 
+                    // Finished first: closing wakes the UI thread, which must find it so.
                     *flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
                     signal.notify_all();
+
+                    // Nothing is waited for any more.
+                    mailbox.close();
                 })
         };
 
