@@ -101,11 +101,23 @@ impl Animation {
     }
 
     /// A damped spring. `response` is the period of its undamped swing in seconds; a `damping` of
-    /// 1 settles without overshoot, less overshoots. Both are limited to at least 0.01.
+    /// 1 settles without overshoot, less overshoots. Both are limited to at least 0.01, and a
+    /// response that is not finite or a damping that is NaN becomes 0.5 or 0.825.
     pub fn spring(response: f64, damping: f64) -> Self {
+        // A response or damping that is not a number counts as the usual one, not as an extreme.
+        let response = if response.is_finite() {
+            response.max(0.01)
+        } else {
+            0.5
+        };
+        let damping = if damping.is_nan() {
+            0.825
+        } else {
+            damping.max(0.01)
+        };
         Self {
-            damping: damping.max(0.01),
-            ..Self::new(Curve::Spring, response.max(0.01))
+            damping,
+            ..Self::new(Curve::Spring, response)
         }
     }
 
@@ -124,7 +136,11 @@ impl Animation {
     }
 
     /// A cubic Bézier timing curve, like CSS `cubic-bezier`. The x values are limited to 0..=1.
+    /// If any value is not finite the curve is linear.
     pub fn timing_curve(x1: f64, y1: f64, x2: f64, y2: f64, duration: f64) -> Self {
+        if ![x1, y1, x2, y2].iter().all(|v| v.is_finite()) {
+            return Self::linear(duration);
+        }
         let (x1, x2) = (x1.clamp(0.0, 1.0), x2.clamp(0.0, 1.0));
         Self::custom(move |x| cubic_bezier(x1, y1, x2, y2, x), duration)
     }
@@ -332,6 +348,28 @@ mod tests {
     fn what_a_custom_curve_panics_with_propagates_from_progress() {
         let animation = Animation::custom(|_| panic!("curve failed"), 1.0);
         assert!(catch_unwind(AssertUnwindSafe(|| animation.progress(0.5))).is_err());
+    }
+
+    #[test]
+    fn parameters_that_are_not_numbers_fall_back_to_ordinary_ones() {
+        let animations = [
+            Animation::linear(f64::NAN),
+            Animation::spring(f64::NAN, f64::NAN),
+            Animation::spring(f64::INFINITY, 0.5),
+            Animation::spring(0.5, f64::NAN),
+            Animation::timing_curve(f64::NAN, 0.0, 0.5, 1.0, 1.0),
+            Animation::timing_curve(0.1, f64::INFINITY, 0.5, 1.0, 1.0),
+        ];
+        for animation in animations {
+            for t in [0.0, 0.1, 0.5, 1.0, 100.0] {
+                assert!(animation.progress(t).is_finite(), "{animation:?} at {t}");
+            }
+            assert!(animation.finished(100.0), "{animation:?}");
+        }
+        assert!(near(
+            Animation::timing_curve(f64::NAN, 0.0, 0.5, 1.0, 1.0).progress(0.5),
+            0.5
+        ));
     }
 
     #[test]
