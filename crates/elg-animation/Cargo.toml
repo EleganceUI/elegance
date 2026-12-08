@@ -1,0 +1,14 @@
+[package]
+name = "elg-animation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-core.workspace = true
+elg-geometry.workspace = true
+elg-reactive.workspace = true
+
+[lints]
+workspace = true
