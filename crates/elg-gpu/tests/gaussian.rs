@@ -220,3 +220,33 @@ fn a_layers_shadow_is_the_same_gaussian_under_its_content() {
         );
     }
 }
+
+#[test]
+fn a_backdrop_blur_is_the_same_gaussian_of_what_is_behind_it() {
+    let Some(context) = context() else { return };
+    for (radius, scale) in CASES {
+        let sigma = f64::from(radius * scale) / 2.0;
+        let margin = (4.0 * sigma).ceil() as f32 + 8.0;
+        let side = 100.0_f32;
+        let size = (side * scale + 2.0 * margin).ceil() as usize;
+        let pixels_rect = Rect::new(margin, margin, side * scale, side * scale);
+        let rect = Rect::new(pixels_rect.x / scale, pixels_rect.y / scale, side, side);
+        let window = size as f32 / scale;
+        let glass = common::rect(
+            Rect::new(0.0, 0.0, window, window),
+            CornerRadii::default(),
+            elg_paint::ShapeStyle::Backdrop(elg_paint::BackdropFill {
+                blur: radius,
+                ..Default::default()
+            }),
+        );
+        let frame = render(&context, size, scale, vec![rect_command(rect), glass]);
+        let difference = largest_difference(&frame, size, |x, y| {
+            1.0 - blurred_cover(pixels_rect, sigma, x, y)
+        });
+        assert!(
+            difference <= 4,
+            "radius {radius}, scale {scale}: off by {difference}"
+        );
+    }
+}

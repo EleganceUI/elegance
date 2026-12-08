@@ -8,8 +8,8 @@ use elg_display::{
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
-    AngularGradient, BlendMode, Color, ColorMatrix, EllipticalGradient, LinearGradient,
-    RadialGradient, ShapeStyle, Stops,
+    AngularGradient, BackdropFill, BlendMode, Color, ColorMatrix, EllipticalGradient,
+    LinearGradient, RadialGradient, ShapeStyle, Stops,
 };
 use std::sync::Arc;
 
@@ -58,6 +58,16 @@ pub struct Plan {
     pub passes: Vec<Pass>,
 }
 
+/// An instance that reads what the pass has drawn so far: a backdrop fill or a blended layer. The
+/// pass is split before it, and the part of the image it reads is copied out first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReaderSpec {
+    /// The part of the pass's image to copy, in whole pixels inside the image.
+    pub region: Rect,
+    /// Sigma of the blur applied to the copy, in pixels; 0 for none.
+    pub sigma: f32,
+}
+
 /// Instances in painter's order, the gradient stops they refer to, and what could not be drawn.
 #[derive(Debug, Default)]
 pub struct QuadBatch {
@@ -65,6 +75,8 @@ pub struct QuadBatch {
     pub instances: Vec<QuadInstance>,
     /// For each instance, the image or path mask it samples, if any.
     pub sources: Vec<Option<Source>>,
+    /// For each instance, what it reads of the pass so far, if anything.
+    pub readers: Vec<Option<ReaderSpec>>,
     /// Pairs of vectors per stop: straight sRGB colour, then `(location, 0, 0, 0)`.
     pub stops: Vec<[f32; 4]>,
     /// How many commands this batch cannot draw yet (glyphs, paths, images, video, layers).
@@ -82,6 +94,8 @@ struct ClipState {
     shift: Point,
     /// Where the current pass's image sits in the window, in pixels.
     origin: Point,
+    /// The whole image of the current pass, in its own pixels.
+    image: Rect,
 }
 
 struct Builder {
@@ -199,8 +213,8 @@ impl Builder {
             ShapeStyle::Backdrop(_) if self.effects == Effects::Fewer => {
                 quad.color = self.background.with_opacity(0.85).to_linear_premultiplied();
             }
-            // Full effects need what was drawn behind the shape, which a later stage provides.
-            ShapeStyle::Backdrop(_) => return None,
+            // Full effects read what was drawn behind the shape; the caller sets that up.
+            ShapeStyle::Backdrop(_) => {}
         }
         Some(quad)
     }
@@ -218,11 +232,20 @@ impl Builder {
             quad.params[0] = c.border_width * self.scale;
             quad.border_color = c.border.to_linear_premultiplied();
         }
-        let Some(quad) = self.fill(quad, &c.fill, rect) else {
+        let Some(mut quad) = self.fill(quad, &c.fill, rect) else {
             self.current.unsupported += 1;
             return;
         };
-        self.push(quad, None);
+        let reader = match &c.fill {
+            ShapeStyle::Backdrop(fill) if self.effects == Effects::Full => {
+                let Some(reader) = self.backdrop(fill, rect, &mut quad, clip) else {
+                    return;
+                };
+                Some(reader)
+            }
+            _ => None,
+        };
+        self.push_reading(quad, None, reader);
     }
 
     fn box_shadow(&mut self, c: &BoxShadowCommand, clip: &ClipState) {
@@ -261,10 +284,7 @@ impl Builder {
         let uv = c.uv;
         quad.shape = [uv.x, uv.y, uv.max_x(), uv.max_y()];
         quad.color = [0.0, 0.0, 0.0, c.opacity.min(1.0)];
-        self.current.instances.push(quad);
-        self.current
-            .sources
-            .push(Some(Source::Image(c.image.clone())));
+        self.push(quad, Some(Source::Image(c.image.clone())));
     }
 
     fn path(&mut self, c: &PathCommand, clip: &ClipState) {
@@ -298,9 +318,18 @@ impl Builder {
         let area = Rect::new(x0 as f32, y0 as f32, size.0 as f32, size.1 as f32);
         let mut quad = self.instance(Kind::Path, area, clip);
         quad.shape = [0.0, 0.0, size.0 as f32, size.1 as f32];
-        let Some(quad) = self.fill(quad, &c.fill, shape) else {
+        let Some(mut quad) = self.fill(quad, &c.fill, shape) else {
             self.current.unsupported += 1;
             return;
+        };
+        let reader = match &c.fill {
+            ShapeStyle::Backdrop(fill) if self.effects == Effects::Full => {
+                let Some(reader) = self.backdrop(fill, area, &mut quad, clip) else {
+                    return;
+                };
+                Some(reader)
+            }
+            _ => None,
         };
         let mask = PathMask {
             polygons: c.polygons.clone(),
@@ -310,7 +339,7 @@ impl Builder {
             size,
             rule: c.rule,
         };
-        self.push(quad, Some(Source::Mask(mask)));
+        self.push_reading(quad, Some(Source::Mask(mask)), reader);
     }
 
     /// Adds a colour filter to the stop table as six vectors (the rows, the offsets, padding) and
@@ -330,7 +359,7 @@ impl Builder {
 
     fn layer(&mut self, l: &Layer, clip: &ClipState) {
         // Shadows, blur, blend modes and masks come in later stages.
-        let plain = l.inner_shadow.is_none() && l.blend == BlendMode::Normal && l.mask.is_none();
+        let plain = l.inner_shadow.is_none() && l.mask.is_none();
         if l.opacity.is_nan() || l.opacity <= 0.0 {
             return;
         }
@@ -393,6 +422,7 @@ impl Builder {
             scissor: inside,
             shift: clip.shift,
             origin: Point::new(clip.origin.x + x0, clip.origin.y + y0),
+            image: inside,
         };
         let id = self.next_layer;
         self.next_layer += 1;
@@ -440,6 +470,23 @@ impl Builder {
         if let Some(matrix) = &l.color_matrix {
             quad.params[0] = self.push_matrix(matrix) as f32 + 1.0;
         }
+        // A blend mode reads what is behind the layer, as it stands when the layer is composited.
+        let mut reader = None;
+        if l.blend != BlendMode::Normal {
+            let region = if l.transform.is_some() {
+                clip.image
+            } else {
+                let wide = extent.intersection(clip.image);
+                let (x0, y0) = (wide.min_x().floor(), wide.min_y().floor());
+                Rect::new(x0, y0, wide.max_x().ceil() - x0, wide.max_y().ceil() - y0)
+            };
+            if region.is_empty() {
+                return;
+            }
+            quad.params[2] = l.blend as u32 as f32;
+            quad.border_color = [region.x, region.y, 0.0, 0.0];
+            reader = Some(ReaderSpec { region, sigma: 0.0 });
+        }
         match &l.transform {
             // Turned or scaled: sampled with filtering, about a pivot in this pass's pixels.
             Some(t) => {
@@ -452,12 +499,65 @@ impl Builder {
             None if sigma <= 0.0 => quad.params[3] = 1.0,
             None => {}
         }
-        self.push(quad, Some(Source::Layer(id)));
+        self.push_reading(quad, Some(Source::Layer(id)), reader);
     }
 
     fn push(&mut self, quad: QuadInstance, source: Option<Source>) {
+        self.push_reading(quad, source, None);
+    }
+
+    fn push_reading(
+        &mut self,
+        quad: QuadInstance,
+        source: Option<Source>,
+        reader: Option<ReaderSpec>,
+    ) {
         self.current.instances.push(quad);
         self.current.sources.push(source);
+        self.current.readers.push(reader);
+    }
+
+    /// The part of the image a backdrop of blur `sigma` over `rect` reads, aligned to whole pixels.
+    fn backdrop_region(&self, rect: Rect, sigma: f32, clip: &ClipState) -> Rect {
+        let reach = if sigma > 0.0 {
+            (4.0 * sigma).ceil().min(2048.0) + 2.0
+        } else {
+            0.0
+        };
+        let wide = rect.outset(reach).intersection(clip.image);
+        let (x0, y0) = (wide.min_x().floor(), wide.min_y().floor());
+        Rect::new(x0, y0, wide.max_x().ceil() - x0, wide.max_y().ceil() - y0)
+    }
+
+    /// What a backdrop fill reads, and the shader values that find it again.
+    fn backdrop(
+        &mut self,
+        fill: &BackdropFill,
+        rect: Rect,
+        quad: &mut QuadInstance,
+        clip: &ClipState,
+    ) -> Option<ReaderSpec> {
+        let sigma = fill.blur.max(0.0) * self.scale / 2.0;
+        let region = self.backdrop_region(rect, sigma, clip);
+        if region.is_empty() {
+            return None;
+        }
+        let factor = if sigma > 0.0 {
+            downsample_factor(sigma)
+        } else {
+            1
+        } as f32;
+        quad.params[2] = Paint::Backdrop as u32 as f32;
+        quad.gradient = [region.x, region.y, factor, fill.noise.max(0.0)];
+        if fill.saturation != 1.0 || fill.brightness != 0.0 {
+            // Saturation first, then brightness added to each colour channel.
+            let mut matrix = ColorMatrix::saturation(fill.saturation).0;
+            matrix[4] = fill.brightness;
+            matrix[9] = fill.brightness;
+            matrix[14] = fill.brightness;
+            quad.params[3] = self.push_matrix(&ColorMatrix(matrix)) as f32 + 1.0;
+        }
+        Some(ReaderSpec { region, sigma })
     }
 
     fn commands(&mut self, commands: &[Command], clip: &ClipState) {
@@ -517,6 +617,7 @@ impl Builder {
             scissor: scissor.intersection(outer.scissor),
             shift,
             origin: outer.origin,
+            image: outer.image,
         };
         self.commands(children, &inner);
     }
@@ -545,6 +646,7 @@ pub fn build_plan(scene: &Scene, effects: Effects) -> Plan {
         scissor: window,
         shift: Point::default(),
         origin: Point::default(),
+        image: window,
     };
     builder.commands(&scene.commands, &clip);
     let mut passes = builder.finished;

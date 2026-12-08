@@ -39,6 +39,8 @@ pub enum Paint {
     Elliptical = 3,
     /// An angular gradient.
     Angular = 4,
+    /// A blurred snapshot of what the pass drew behind it.
+    Backdrop = 5,
 }
 
 /// One primitive, 160 bytes, laid out as the shader's instance inputs: ten vectors of four floats.
@@ -97,6 +99,9 @@ pub struct Draw<'a> {
     pub stops: &'a [[f32; 4]],
     /// Stretches of instances that share an image.
     pub runs: &'a [Run],
+    /// The second image (group 2): a snapshot of what the pass drew before, for the instances
+    /// that read it. A blank texel when there is none.
+    pub second: Option<&'a wgpu::BindGroup>,
 }
 
 /// A stretch of instances drawn with the same image bound, or none.
@@ -293,6 +298,7 @@ impl QuadPipeline {
             instances,
             stops,
             runs,
+            second,
         } = *draw;
         let device = &context.device;
         let stop_data: &[[f32; 4]] = if stops.is_empty() {
@@ -364,7 +370,7 @@ impl QuadPipeline {
             if let Some(buffer) = &instance_buffer {
                 pass.set_pipeline(&self.pipeline);
                 pass.set_bind_group(1, &frame_group, &[]);
-                pass.set_bind_group(2, &self.image, &[]);
+                pass.set_bind_group(2, second.unwrap_or(&self.image), &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 for run in runs {
                     pass.set_bind_group(0, run.image.as_ref().unwrap_or(&self.image), &[]);

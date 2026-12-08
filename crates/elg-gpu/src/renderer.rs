@@ -1,9 +1,11 @@
 //! Drawing a scene into a target.
 
+use crate::ReaderSpec;
 use crate::quad::{Draw, Run};
 use crate::{
-    Blur, Channels, Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline,
-    PathMasks, QuadBatch, Source, Target, TextureCache, build_plan, clear_color,
+    Blur, Blurred, Channels, Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey,
+    MipPipeline, PathMasks, QuadBatch, Source, TARGET_FORMAT, Target, TextureCache, build_plan,
+    clear_color,
 };
 use elg_display::Scene;
 use std::collections::HashMap;
@@ -120,116 +122,244 @@ impl Renderer {
         runs
     }
 
+    /// A bind group for sampling `view` with the quad pipeline's sampler.
+    fn bind(&self, context: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        let quad = self.quads.get(context);
+        context
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("image"),
+                layout: &quad.image_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&quad.sampler),
+                    },
+                ],
+            })
+    }
+
+    /// Copies `region` of `texture` into a texture of its own and, for a backdrop, blurs it.
+    fn snapshot(
+        &mut self,
+        context: &GpuContext,
+        texture: &wgpu::Texture,
+        spec: ReaderSpec,
+        keep: &mut Vec<Blurred>,
+    ) -> wgpu::BindGroup {
+        let size = (spec.region.width as u32, spec.region.height as u32);
+        let copy = context.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("snapshot"),
+            size: wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TARGET_FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("snapshot"),
+            });
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d {
+                    x: spec.region.x as u32,
+                    y: spec.region.y as u32,
+                    z: 0,
+                },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &copy,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: size.0,
+                height: size.1,
+                depth_or_array_layers: 1,
+            },
+        );
+        context.queue.submit([encoder.finish()]);
+        let view = copy.create_view(&Default::default());
+        if spec.sigma <= 0.0 {
+            return self.bind(context, &view);
+        }
+        // What lies past the window's edge repeats it, so the edges do not darken.
+        let layout = self.quads.get(context).image_layout.clone();
+        let blurred = self.blur.blur(
+            context,
+            &layout,
+            &view,
+            size,
+            spec.sigma,
+            Channels::Color,
+            true,
+        );
+        let group = self.bind(context, &blurred.view);
+        keep.push(blurred);
+        group
+    }
+
+    /// Draws one pass's instances into `texture`. An instance that reads what the pass drew so far
+    /// starts a new part of the pass, after the region it reads has been copied out.
+    #[allow(clippy::too_many_arguments)]
+    fn render_pass(
+        &mut self,
+        context: &GpuContext,
+        texture: &wgpu::Texture,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        clear: [f32; 4],
+        batch: &QuadBatch,
+        layers: &HashMap<u32, wgpu::BindGroup>,
+        shadows: &HashMap<u32, wgpu::BindGroup>,
+        keep: &mut Vec<Blurred>,
+    ) {
+        let runs = self.runs(context, batch, layers, shadows);
+        let count = batch.instances.len();
+        let mut start = 0;
+        while start < count || start == 0 {
+            let reader = batch.readers.get(start).copied().flatten();
+            let end = (start + 1..count)
+                .find(|&i| batch.readers.get(i).is_some_and(Option::is_some))
+                .unwrap_or(count);
+            // A first instance that reads the image finds it cleared, not blank.
+            if start == 0 && reader.is_some() {
+                let empty = Draw {
+                    instances: &[],
+                    stops: &[],
+                    runs: &[],
+                    second: None,
+                };
+                self.quads
+                    .get(context)
+                    .draw(context, view, size, Some(clear), &empty);
+            }
+            let second = reader.map(|spec| self.snapshot(context, texture, spec, keep));
+            // The runs that fall in this part, numbered from its first instance.
+            let part: Vec<Run> = runs
+                .iter()
+                .filter(|run| run.instances.start < end as u32 && run.instances.end > start as u32)
+                .map(|run| Run {
+                    instances: run.instances.start.max(start as u32) - start as u32
+                        ..run.instances.end.min(end as u32) - start as u32,
+                    image: run.image.clone(),
+                })
+                .collect();
+            let draw = Draw {
+                instances: &batch.instances[start..end],
+                stops: &batch.stops,
+                runs: &part,
+                second: second.as_ref(),
+            };
+            // The first part clears the image; the rest draw over it.
+            let load = if start == 0 && reader.is_none() {
+                Some(clear)
+            } else {
+                None
+            };
+            self.quads
+                .get(context)
+                .draw(context, view, size, load, &draw);
+            if end >= count {
+                break;
+            }
+            start = end;
+        }
+    }
+
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
         let plan = build_plan(scene, context.effects());
         let mut layers: HashMap<u32, wgpu::BindGroup> = HashMap::new();
         let mut shadows: HashMap<u32, wgpu::BindGroup> = HashMap::new();
-        // Kept until the frame is submitted: the passes that sample them hold only views.
+        // Kept until the frame is submitted: bind groups hold only views.
         let mut images = Vec::new();
         let mut blurs = Vec::new();
         let mut unsupported = 0;
         for pass in &plan.passes {
             unsupported += pass.batch.unsupported;
-            let runs = self.runs(context, &pass.batch, &layers, &shadows);
-            let draw = Draw {
-                instances: &pass.batch.instances,
-                stops: &pass.batch.stops,
-                runs: &runs,
+            let Some(id) = pass.layer else {
+                let clear = clear_color(scene.background);
+                self.render_pass(
+                    context,
+                    &target.texture,
+                    &target.view,
+                    (target.width, target.height),
+                    clear,
+                    &pass.batch,
+                    &layers,
+                    &shadows,
+                    &mut blurs,
+                );
+                continue;
             };
-            match pass.layer {
-                None => {
-                    self.quads.get(context).draw(
-                        context,
-                        &target.view,
-                        (target.width, target.height),
-                        Some(clear_color(scene.background)),
-                        &draw,
-                    );
-                }
-                Some(id) => {
-                    let limit = context.device.limits().max_texture_dimension_2d;
-                    if pass.size.0 > limit || pass.size.1 > limit {
-                        elg_core::log_error(&format!(
-                            "a layer of {}x{} pixels is too large to draw",
-                            pass.size.0, pass.size.1
-                        ));
-                        continue;
-                    }
-                    let image = Target::offscreen(context, pass.size.0, pass.size.1);
-                    self.quads.get(context).draw(
-                        context,
-                        &image.view,
-                        pass.size,
-                        Some([0.0; 4]),
-                        &draw,
-                    );
-                    let quad = self.quads.get(context);
-                    // A blurred layer is sampled from its blurred image instead.
-                    let blurred = pass.blur.map(|b| {
-                        self.blur.blur(
-                            context,
-                            &quad.image_layout,
-                            &image.view,
-                            pass.size,
-                            b.sigma,
-                            Channels::Color,
-                            b.clamp_edges,
-                        )
-                    });
-                    let sampled = blurred.as_ref().map_or(&image.view, |b| &b.view);
-                    let group = context
-                        .device
-                        .create_bind_group(&wgpu::BindGroupDescriptor {
-                            label: Some("layer"),
-                            layout: &quad.image_layout,
-                            entries: &[
-                                wgpu::BindGroupEntry {
-                                    binding: 0,
-                                    resource: wgpu::BindingResource::TextureView(sampled),
-                                },
-                                wgpu::BindGroupEntry {
-                                    binding: 1,
-                                    resource: wgpu::BindingResource::Sampler(&quad.sampler),
-                                },
-                            ],
-                        });
-                    if let Some(blurred) = blurred {
-                        blurs.push(blurred);
-                    }
-                    if let Some(sigma) = pass.shadow_blur {
-                        let alpha = self.blur.blur(
-                            context,
-                            &quad.image_layout,
-                            &image.view,
-                            pass.size,
-                            sigma,
-                            Channels::Alpha,
-                            false,
-                        );
-                        let group = context
-                            .device
-                            .create_bind_group(&wgpu::BindGroupDescriptor {
-                                label: Some("layer shadow"),
-                                layout: &quad.image_layout,
-                                entries: &[
-                                    wgpu::BindGroupEntry {
-                                        binding: 0,
-                                        resource: wgpu::BindingResource::TextureView(&alpha.view),
-                                    },
-                                    wgpu::BindGroupEntry {
-                                        binding: 1,
-                                        resource: wgpu::BindingResource::Sampler(&quad.sampler),
-                                    },
-                                ],
-                            });
-                        shadows.insert(id, group);
-                        blurs.push(alpha);
-                    }
-                    layers.insert(id, group);
-                    images.push(image);
-                }
+            let limit = context.device.limits().max_texture_dimension_2d;
+            if pass.size.0 > limit || pass.size.1 > limit {
+                elg_core::log_error(&format!(
+                    "a layer of {}x{} pixels is too large to draw",
+                    pass.size.0, pass.size.1
+                ));
+                continue;
             }
+            let image = Target::offscreen(context, pass.size.0, pass.size.1);
+            self.render_pass(
+                context,
+                &image.texture,
+                &image.view,
+                pass.size,
+                [0.0; 4],
+                &pass.batch,
+                &layers,
+                &shadows,
+                &mut blurs,
+            );
+            let layout = self.quads.get(context).image_layout.clone();
+            // A blurred layer is sampled from its blurred image instead.
+            let blurred = pass.blur.map(|b| {
+                self.blur.blur(
+                    context,
+                    &layout,
+                    &image.view,
+                    pass.size,
+                    b.sigma,
+                    Channels::Color,
+                    b.clamp_edges,
+                )
+            });
+            let group = self.bind(context, blurred.as_ref().map_or(&image.view, |b| &b.view));
+            layers.insert(id, group);
+            blurs.extend(blurred);
+            if let Some(sigma) = pass.shadow_blur {
+                let alpha = self.blur.blur(
+                    context,
+                    &layout,
+                    &image.view,
+                    pass.size,
+                    sigma,
+                    Channels::Alpha,
+                    false,
+                );
+                shadows.insert(id, self.bind(context, &alpha.view));
+                blurs.push(alpha);
+            }
+            images.push(image);
         }
         drop((images, blurs));
         RenderReport { unsupported }
