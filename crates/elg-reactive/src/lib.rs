@@ -3,6 +3,7 @@
 //! The runtime belongs to one thread. Handles are not `Send`, so using reactive state from the
 //! wrong thread is a compile error rather than a runtime one.
 
+mod computed;
 mod runtime;
 mod scope;
 mod state;
@@ -11,6 +12,7 @@ use runtime::{try_with_runtime, with_runtime};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
+pub use computed::{Binding, Computed, Signal};
 pub use runtime::Transaction;
 pub use scope::{Scope, ScopeGuard, has_scope, on_scope_end};
 pub use state::State;

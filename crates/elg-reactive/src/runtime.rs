@@ -225,6 +225,13 @@ impl Runtime {
         self.link(self.observer.get(), id);
     }
 
+    /// Brings a computed value up to date without making the running node depend on it.
+    pub(crate) fn refresh(&self, id: NodeId) {
+        if self.with_node(id, |n| n.kind) != Some(Kind::Signal) {
+            self.update(id);
+        }
+    }
+
     /// Tells the observers of a signal that it changed.
     pub(crate) fn notify_changed(&self, id: NodeId) {
         let observers = self

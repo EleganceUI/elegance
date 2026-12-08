@@ -72,6 +72,22 @@ impl AppException {
         self.payload.is::<OutOfMemory>()
     }
 
+    /// A copy of `payload` that reads the same, for rethrowing one failure more than once. Types
+    /// that cannot be copied become an "unknown exception" message.
+    pub fn duplicate_payload(payload: &(dyn Any + Send)) -> Box<dyn Any + Send> {
+        if let Some(error) = payload.downcast_ref::<Error>() {
+            Box::new(error.clone())
+        } else if let Some(text) = payload.downcast_ref::<&'static str>() {
+            Box::new(*text)
+        } else if let Some(text) = payload.downcast_ref::<String>() {
+            Box::new(text.clone())
+        } else if payload.is::<OutOfMemory>() {
+            Box::new(OutOfMemory)
+        } else {
+            Box::new("unknown exception".to_owned())
+        }
+    }
+
     /// Gives the payload back, for rethrowing with [`resume_unwind`].
     pub fn into_payload(self) -> Box<dyn Any + Send> {
         self.payload

@@ -384,3 +384,156 @@ fn nested_transactions_restore_the_outer_one() {
     );
     end_transaction(outer);
 }
+
+#[test]
+fn computed_values_are_lazy_and_memoized() {
+    let (state, runs) = (State::new(2), Rc::new(RefCell::new(0)));
+    let (s, r) = (state.clone(), runs.clone());
+    let double = Computed::new(move || {
+        *r.borrow_mut() += 1;
+        s.get() * 2
+    });
+    assert_eq!(*runs.borrow(), 0);
+    assert_eq!((double.get(), double.get()), (4, 4));
+    assert_eq!(*runs.borrow(), 1);
+    state.set(5);
+    assert_eq!(*runs.borrow(), 1);
+    assert_eq!(double.get(), 10);
+    assert_eq!(*runs.borrow(), 2);
+}
+
+#[test]
+fn updates_are_glitch_free_across_a_diamond() {
+    let _owner = owner();
+    let (source, seen) = (State::new(1), log());
+    let s = source.clone();
+    let doubled = Computed::new(move || s.get() * 2);
+    let s = source.clone();
+    let tripled = Computed::new(move || s.get() * 3);
+    let (d, t, r) = (doubled.clone(), tripled.clone(), seen.clone());
+    effect(move || push(&r, format!("{} {}", d.get(), t.get())));
+    source.set(2);
+    flush_effects();
+    assert_eq!(*seen.borrow(), ["2 3", "4 6"]);
+}
+
+#[test]
+fn a_computed_that_does_not_change_stops_propagation() {
+    let _owner = owner();
+    let (source, runs) = (State::new(1), log());
+    let s = source.clone();
+    let parity = Computed::new(move || s.get() % 2);
+    let (p, r) = (parity.clone(), runs.clone());
+    effect(move || push(&r, format!("parity {}", p.get())));
+    source.set(3);
+    flush_effects();
+    assert_eq!(runs.borrow().len(), 1);
+    source.set(4);
+    flush_effects();
+    assert_eq!(*runs.borrow(), ["parity 1", "parity 0"]);
+}
+
+#[test]
+fn bindings_read_and_write_their_state_and_constants_ignore_writes() {
+    let state = State::new(1);
+    let binding = state.binding();
+    binding.set(4);
+    binding.update(|v| v + 1);
+    assert_eq!((state.get(), binding.get()), (5, 5));
+    let constant = Binding::constant(9);
+    constant.set(1);
+    assert_eq!(constant.get(), 9);
+}
+
+#[test]
+fn a_signal_reads_a_state_a_binding_a_computed_or_a_closure() {
+    let state = State::new(3);
+    let from_state: Signal<i32> = state.clone().into();
+    let from_binding: Signal<i32> = state.binding().into();
+    let s = state.clone();
+    let from_computed: Signal<i32> = Computed::new(move || s.get() + 1).into();
+    let from_closure = Signal::new(|| 100);
+    state.set(7);
+    let values = [
+        &from_state,
+        &from_binding,
+        &from_computed,
+        &from_closure,
+        &Signal::constant(0),
+    ]
+    .map(Signal::get);
+    assert_eq!(values, [7, 7, 8, 100, 0]);
+}
+
+#[test]
+fn a_computed_that_throws_rethrows_until_what_it_read_changes() {
+    let (state, runs) = (State::new(0), Rc::new(RefCell::new(0)));
+    let (s, r) = (state.clone(), runs.clone());
+    let fragile = Computed::new(move || {
+        *r.borrow_mut() += 1;
+        match s.get() {
+            0 => panic!("zero"),
+            v => v,
+        }
+    });
+    let message = |result: Result<i32, Box<dyn std::any::Any + Send>>| match result {
+        Ok(v) => v.to_string(),
+        Err(p) => p
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .unwrap_or_default(),
+    };
+    assert_eq!(
+        message(catch_unwind(AssertUnwindSafe(|| fragile.get()))),
+        "zero"
+    );
+    assert_eq!(
+        message(catch_unwind(AssertUnwindSafe(|| fragile.get()))),
+        "zero"
+    );
+    assert_eq!(*runs.borrow(), 1, "the failure is kept, not recomputed");
+    state.set(4);
+    assert_eq!(
+        message(catch_unwind(AssertUnwindSafe(|| fragile.get()))),
+        "4"
+    );
+}
+
+#[test]
+fn reading_a_computed_that_throws_still_depends_on_it() {
+    let _owner = owner();
+    let (state, seen) = (State::new(0), log());
+    let s = state.clone();
+    let fragile = Computed::new(move || {
+        assert!(s.get() != 0, "zero");
+        s.get()
+    });
+    let (f, r) = (fragile.clone(), seen.clone());
+    // The first run panics inside the effect, which still keeps the dependency it read.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        effect(move || push(&r, format!("{}", f.get())))
+    }));
+    assert!(result.is_err());
+    state.set(2);
+    flush_effects();
+    assert_eq!(*seen.borrow(), ["2"]);
+}
+
+#[test]
+fn an_effect_whose_computed_value_throws_when_checked_runs_again_once_it_recovers() {
+    let _owner = owner();
+    let (state, seen) = (State::new(1), log());
+    let s = state.clone();
+    let fragile = Computed::new(move || {
+        assert!(s.get() != 0, "zero");
+        s.get()
+    });
+    let (f, r) = (fragile.clone(), seen.clone());
+    effect(move || push(&r, format!("{}", f.get())));
+    state.set(0);
+    // The effect is only stale; checking its source finds the panic, so the effect runs and panics.
+    assert!(catch_unwind(AssertUnwindSafe(flush_effects)).is_err());
+    state.set(3);
+    flush_effects();
+    assert_eq!(*seen.borrow(), ["1", "3"]);
+}
