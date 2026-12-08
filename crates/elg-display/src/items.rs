@@ -210,10 +210,18 @@ fn collect<'a>(
                     let area = out[start..]
                         .iter()
                         .fold(Rect::default(), |acc, item| acc.union(item.drawn));
+                    // A child that already reads behind itself keeps that: the area it reads and the
+                    // one it draws both grow to take in the blend's.
                     for item in &mut out[start..] {
-                        item.reader = Some(Reader {
-                            reads: area,
-                            draws: area,
+                        item.reader = Some(match item.reader {
+                            Some(own) => Reader {
+                                reads: own.reads.union(area),
+                                draws: own.draws.union(area),
+                            },
+                            None => Reader {
+                                reads: area,
+                                draws: area,
+                            },
                         });
                     }
                 }

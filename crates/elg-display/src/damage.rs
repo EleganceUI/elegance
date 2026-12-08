@@ -481,3 +481,74 @@ mod tests {
         assert!(merged.contains(&px(0, 0, 100, 100)) && merged.contains(&px(400, 0, 100, 100)));
     }
 }
+
+#[cfg(test)]
+mod blend_tests {
+    use super::*;
+    use crate::{Command, Layer, RectCommand};
+    use elg_geometry::{CornerRadii, Size};
+    use elg_paint::{BackdropFill, BlendMode, Color, ShapeStyle};
+
+    fn rect(x: f32, y: f32, w: f32, h: f32, fill: ShapeStyle) -> Command {
+        Command::Rect(RectCommand {
+            rect: Rect::new(x, y, w, h),
+            radii: CornerRadii::default(),
+            fill,
+            border: Color::CLEAR,
+            border_width: 0.0,
+        })
+    }
+
+    fn scene(blend: BlendMode, shade: Color) -> Scene {
+        let glass = rect(
+            40.0,
+            40.0,
+            20.0,
+            20.0,
+            ShapeStyle::Backdrop(BackdropFill {
+                blur: 10.0,
+                ..Default::default()
+            }),
+        );
+        let layer = Command::Layer(Box::new(Layer {
+            bounds: Rect::new(0.0, 0.0, 100.0, 100.0),
+            opacity: 1.0,
+            shadow: None,
+            inner_shadow: None,
+            blur: 0.0,
+            blur_opaque: false,
+            color_matrix: None,
+            blend,
+            transform: None,
+            mask: None,
+            children: vec![glass],
+        }));
+        Scene {
+            size: Size::new(100.0, 100.0),
+            scale: 1.0,
+            background: Color::WHITE,
+            commands: vec![rect(25.0, 40.0, 5.0, 5.0, ShapeStyle::Color(shade)), layer],
+        }
+    }
+
+    #[test]
+    fn a_backdrop_inside_a_blend_layer_still_redraws_when_what_it_reads_changes() {
+        for blend in [BlendMode::Normal, BlendMode::Multiply] {
+            let d = damage(
+                Some(&scene(blend, Color::WHITE)),
+                &scene(blend, Color::BLACK),
+            );
+            // The square at x 25..30 is within the blur's reach of the glass at x 40..60.
+            let glass = PixelRect {
+                x: 40,
+                y: 40,
+                width: 20,
+                height: 20,
+            };
+            assert!(
+                d.rects.iter().any(|r| r.union(glass) == *r),
+                "{blend:?}: the glass is redrawn: {d:?}"
+            );
+        }
+    }
+}
