@@ -7,13 +7,16 @@
 //! until it has been served.
 
 use elg_core::Error;
-use elg_platform::{Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
+use elg_platform::{Event, Handles, InputEvent, Platform, Waker, Window, WindowDesc, WindowId};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+mod input;
+
+use input::Translator;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::WindowEvent;
@@ -151,6 +154,20 @@ struct State {
     events: VecDeque<Event>,
     /// Windows that were asked to close from the program.
     closes: Rc<RefCell<Vec<WindowId>>>,
+    translator: Translator,
+}
+
+impl State {
+    /// What the user did with the window, as the event of winit says.
+    fn input_events(&mut self, window: WindowId, event: &WindowEvent) -> Vec<InputEvent> {
+        let scale = self
+            .windows
+            .get(&window)
+            .map_or(1.0, |w| w.window.scale_factor());
+
+        self.translator
+            .translate(window, scale, event, elg_core::seconds_now())
+    }
 }
 
 impl State {
@@ -252,6 +269,14 @@ impl ApplicationHandler<Wake> for State {
         let Some(&window) = self.by_winit.get(&winit_id) else {
             return;
         };
+
+        let inputs = self.input_events(window, &event);
+
+        self.events.extend(
+            inputs
+                .into_iter()
+                .map(|event| Event::Input { window, event }),
+        );
 
         let mapped = match event {
             WindowEvent::Resized(size) => Some(Event::Resized {
@@ -392,6 +417,8 @@ impl Platform for WinitPlatform {
     }
 
     fn destroy_window(&mut self, window: WindowId) {
+        self.state.translator.forget(window);
+
         if let Some(gone) = self.state.windows.remove(&window) {
             self.state.by_winit.remove(&gone.window.id());
         }

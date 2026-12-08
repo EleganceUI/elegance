@@ -1,0 +1,559 @@
+//! Turns what winit says the user did into [`InputEvent`]s.
+//!
+//! Where the C++ or winit leave something open, these are choices of this port: a click is counted
+//! as the second of two when it comes within [`CLICK_TIME`] of the press before it and
+//! [`CLICK_DISTANCE`] points of where that was; a notch of a wheel is [`POINTS_PER_NOTCH`] points;
+//! and what winit gives no time for is timed when it is translated.
+
+use elg_platform::{GesturePhase, InputEvent, Modifiers, PointerButton, WindowId};
+use std::collections::HashMap;
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::keyboard::ModifiersState;
+
+/// How long after a press another press of the same button still counts toward the same click.
+const CLICK_TIME: f64 = 0.5;
+
+/// How far, in points, the pointer may be from the first press for that.
+const CLICK_DISTANCE: f32 = 4.0;
+
+/// How far a notch of a wheel scrolls, in points.
+pub(crate) const POINTS_PER_NOTCH: f32 = 48.0;
+
+/// What is kept of one window between its events.
+#[derive(Default)]
+struct PerWindow {
+    position: (f32, f32),
+    /// Whether a scroll gesture has begun and not ended.
+    scrolling: bool,
+}
+
+/// The press that the next one may be the second of.
+struct LastPress {
+    window: WindowId,
+    button: PointerButton,
+    position: (f32, f32),
+    time: f64,
+    clicks: u32,
+}
+
+/// Turns events, remembering what the next ones need: the modifiers, where the pointer is, and the
+/// press that came before.
+#[derive(Default)]
+pub(crate) struct Translator {
+    modifiers: Modifiers,
+    windows: HashMap<WindowId, PerWindow>,
+    last_press: Option<LastPress>,
+}
+
+/// A number that goes on to be rounded or compared: not a number is none, and infinity is as far as
+/// a float goes.
+fn finite(value: f32) -> f32 {
+    if value.is_nan() { 0.0 } else { value }
+}
+
+fn modifiers_of(state: ModifiersState) -> Modifiers {
+    Modifiers {
+        shift: state.shift_key(),
+        control: state.control_key(),
+        alt: state.alt_key(),
+        super_key: state.super_key(),
+    }
+}
+
+fn button_of(button: MouseButton) -> PointerButton {
+    match button {
+        MouseButton::Left => PointerButton::Left,
+        MouseButton::Middle => PointerButton::Middle,
+        MouseButton::Right => PointerButton::Right,
+        _ => PointerButton::Other,
+    }
+}
+
+impl Translator {
+    /// What the window's event is told as, if it is the user's. `scale` is the pixels to a point of
+    /// the window and `now` the time in seconds. Keys are told from the key's own event, not here.
+    pub(crate) fn translate(
+        &mut self,
+        window: WindowId,
+        scale: f64,
+        event: &WindowEvent,
+        now: f64,
+    ) -> Vec<InputEvent> {
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+
+        match event {
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers_of(modifiers.state());
+
+                Vec::new()
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                let position = (
+                    finite((position.x / scale) as f32),
+                    finite((position.y / scale) as f32),
+                );
+
+                self.windows.entry(window).or_default().position = position;
+
+                vec![InputEvent::PointerMoved {
+                    position,
+                    modifiers: self.modifiers,
+                }]
+            }
+            WindowEvent::CursorLeft { .. } => vec![InputEvent::PointerLeft],
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = *state == ElementState::Pressed;
+
+                self.button(window, pressed, button_of(*button), now)
+            }
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                self.scroll(window, scale, delta, *phase, now)
+            }
+            WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
+                // Where the cursor is, or the end when the system says nowhere.
+                let cursor = cursor.map_or(text.len(), |(start, _)| start.min(text.len()));
+
+                vec![InputEvent::TextComposition {
+                    text: text.clone(),
+                    cursor,
+                }]
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => vec![InputEvent::TextCommit(text.clone())],
+            _ => Vec::new(),
+        }
+    }
+
+    /// A press or a release of a button, with how many presses it is the last of.
+    fn button(
+        &mut self,
+        window: WindowId,
+        pressed: bool,
+        button: PointerButton,
+        now: f64,
+    ) -> Vec<InputEvent> {
+        let position = self.windows.entry(window).or_default().position;
+
+        let clicks = if pressed {
+            let continues = self.last_press.as_ref().is_some_and(|last| {
+                last.window == window
+                    && last.button == button
+                    && now - last.time <= CLICK_TIME
+                    && (last.position.0 - position.0).hypot(last.position.1 - position.1)
+                        <= CLICK_DISTANCE
+            });
+
+            let clicks = match (&self.last_press, continues) {
+                (Some(last), true) => last.clicks + 1,
+                _ => 1,
+            };
+
+            self.last_press = Some(LastPress {
+                window,
+                button,
+                position,
+                time: now,
+                clicks,
+            });
+
+            clicks
+        } else {
+            self.last_press
+                .as_ref()
+                .filter(|last| last.window == window && last.button == button)
+                .map_or(1, |last| last.clicks)
+        };
+
+        vec![InputEvent::PointerButton {
+            pressed,
+            position,
+            button,
+            clicks,
+            modifiers: self.modifiers,
+        }]
+    }
+
+    fn scroll(
+        &mut self,
+        window: WindowId,
+        scale: f64,
+        delta: &MouseScrollDelta,
+        phase: TouchPhase,
+        now: f64,
+    ) -> Vec<InputEvent> {
+        // winit says how far the content is to move, which is the opposite of how far the view goes
+        // toward the end of it.
+        let (dx, dy, precise) = match delta {
+            MouseScrollDelta::LineDelta(x, y) => (
+                -x * POINTS_PER_NOTCH,
+                -y * POINTS_PER_NOTCH,
+                x.fract() != 0.0 || y.fract() != 0.0,
+            ),
+            MouseScrollDelta::PixelDelta(pixels) => {
+                (-(pixels.x / scale) as f32, -(pixels.y / scale) as f32, true)
+            }
+        };
+
+        let state = self.windows.entry(window).or_default();
+
+        // A wheel gives only moves, which are no steps of a gesture; one that began is told so.
+        let phase = match phase {
+            TouchPhase::Started => {
+                state.scrolling = true;
+
+                GesturePhase::Began
+            }
+            TouchPhase::Moved if state.scrolling => GesturePhase::Changed,
+            TouchPhase::Moved => GesturePhase::None,
+            TouchPhase::Ended => {
+                state.scrolling = false;
+
+                GesturePhase::Ended
+            }
+            TouchPhase::Cancelled => {
+                state.scrolling = false;
+
+                GesturePhase::Cancelled
+            }
+        };
+
+        vec![InputEvent::Scroll {
+            position: state.position,
+            dx: finite(dx),
+            dy: finite(dy),
+            precise,
+            phase,
+            momentum: false,
+            time: now,
+            modifiers: self.modifiers,
+        }]
+    }
+
+    /// The window is gone: nothing is kept of it.
+    pub(crate) fn forget(&mut self, window: WindowId) {
+        self.windows.remove(&window);
+
+        if self.last_press.as_ref().is_some_and(|p| p.window == window) {
+            self.last_press = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::dpi::PhysicalPosition;
+    use winit::event::{DeviceId, Modifiers as WinitModifiers};
+
+    const WINDOW: WindowId = WindowId(1);
+
+    fn moved(x: f64, y: f64) -> WindowEvent {
+        WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: PhysicalPosition::new(x, y),
+        }
+    }
+
+    fn pressed(button: MouseButton) -> WindowEvent {
+        WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state: ElementState::Pressed,
+            button,
+        }
+    }
+
+    fn released(button: MouseButton) -> WindowEvent {
+        WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state: ElementState::Released,
+            button,
+        }
+    }
+
+    fn wheel(delta: MouseScrollDelta, phase: TouchPhase) -> WindowEvent {
+        WindowEvent::MouseWheel {
+            device_id: DeviceId::dummy(),
+            delta,
+            phase,
+        }
+    }
+
+    fn one(translator: &mut Translator, scale: f64, event: &WindowEvent, now: f64) -> InputEvent {
+        let mut events = translator.translate(WINDOW, scale, event, now);
+
+        assert_eq!(events.len(), 1, "{events:?}");
+
+        events.remove(0)
+    }
+
+    fn clicks(event: InputEvent) -> u32 {
+        match event {
+            InputEvent::PointerButton { clicks, .. } => clicks,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_pointer_is_told_in_points_and_not_a_number_is_zero() {
+        let mut t = Translator::default();
+
+        assert_eq!(
+            one(&mut t, 2.0, &moved(30.0, 11.0), 0.0),
+            InputEvent::PointerMoved {
+                position: (15.0, 5.5),
+                modifiers: Modifiers::default()
+            }
+        );
+
+        let InputEvent::PointerMoved { position, .. } =
+            one(&mut t, 1.0, &moved(f64::NAN, 3.0), 0.0)
+        else {
+            panic!("a move")
+        };
+
+        assert_eq!(position, (0.0, 3.0));
+        assert_eq!(
+            one(
+                &mut t,
+                1.0,
+                &WindowEvent::CursorLeft {
+                    device_id: DeviceId::dummy()
+                },
+                0.0
+            ),
+            InputEvent::PointerLeft
+        );
+    }
+
+    #[test]
+    fn buttons_say_where_the_pointer_is_and_which_modifiers_are_held() {
+        let mut t = Translator::default();
+
+        assert!(
+            t.translate(
+                WINDOW,
+                1.0,
+                &WindowEvent::ModifiersChanged(WinitModifiers::from(
+                    ModifiersState::SHIFT | ModifiersState::SUPER
+                )),
+                0.0
+            )
+            .is_empty()
+        );
+
+        t.translate(WINDOW, 1.0, &moved(8.0, 9.0), 0.0);
+
+        assert_eq!(
+            one(&mut t, 1.0, &pressed(MouseButton::Right), 1.0),
+            InputEvent::PointerButton {
+                pressed: true,
+                position: (8.0, 9.0),
+                button: PointerButton::Right,
+                clicks: 1,
+                modifiers: Modifiers {
+                    shift: true,
+                    control: false,
+                    alt: false,
+                    super_key: true
+                },
+            }
+        );
+
+        let InputEvent::PointerButton { button, .. } =
+            one(&mut t, 1.0, &pressed(MouseButton::Back), 5.0)
+        else {
+            panic!("a button")
+        };
+
+        assert_eq!(button, PointerButton::Other);
+    }
+
+    #[test]
+    fn presses_close_together_in_time_and_place_count_up_and_a_release_says_what_its_press_did() {
+        let mut t = Translator::default();
+
+        t.translate(WINDOW, 1.0, &moved(10.0, 10.0), 0.0);
+
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 1.0)),
+            1
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &released(MouseButton::Left), 1.05)),
+            1
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 1.3)),
+            2
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &released(MouseButton::Left), 1.35)),
+            2
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 1.6)),
+            3
+        );
+
+        // Too late, another button, and too far each start again.
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 2.2)),
+            1
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Right), 2.3)),
+            1
+        );
+
+        t.translate(WINDOW, 1.0, &moved(30.0, 10.0), 2.4);
+
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Right), 2.4)),
+            1
+        );
+
+        // Within reach, a little off.
+        t.translate(WINDOW, 1.0, &moved(32.0, 11.0), 2.5);
+
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Right), 2.5)),
+            2
+        );
+    }
+
+    #[test]
+    fn a_wheel_scrolls_toward_the_end_of_the_content_by_notches_and_a_touch_pad_by_points() {
+        let mut t = Translator::default();
+
+        t.translate(WINDOW, 1.0, &moved(4.0, 6.0), 0.0);
+
+        // Winit says how far the content moves: up a notch moves it down.
+        let up = wheel(MouseScrollDelta::LineDelta(0.0, 1.0), TouchPhase::Moved);
+
+        assert_eq!(
+            one(&mut t, 1.0, &up, 3.0),
+            InputEvent::Scroll {
+                position: (4.0, 6.0),
+                dx: 0.0,
+                dy: -POINTS_PER_NOTCH,
+                precise: false,
+                phase: GesturePhase::None,
+                momentum: false,
+                time: 3.0,
+                modifiers: Modifiers::default(),
+            }
+        );
+
+        let InputEvent::Scroll {
+            dx, dy, precise, ..
+        } = one(
+            &mut t,
+            1.0,
+            &wheel(MouseScrollDelta::LineDelta(-0.5, 0.0), TouchPhase::Moved),
+            0.0,
+        )
+        else {
+            panic!("a scroll")
+        };
+
+        // To the right is toward the end, and a fraction of a notch is a fine distance.
+        assert_eq!((dx, dy, precise), (24.0, 0.0, true));
+
+        let InputEvent::Scroll {
+            dx, dy, precise, ..
+        } = one(
+            &mut t,
+            2.0,
+            &wheel(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(10.0, -30.0)),
+                TouchPhase::Moved,
+            ),
+            0.0,
+        )
+        else {
+            panic!("a scroll")
+        };
+
+        assert_eq!((dx, dy, precise), (-5.0, 15.0, true));
+    }
+
+    #[test]
+    fn a_scroll_gesture_has_phases_only_between_its_beginning_and_its_end() {
+        let mut t = Translator::default();
+        let delta = MouseScrollDelta::PixelDelta(PhysicalPosition::new(1.0, 1.0));
+
+        let phase_of = |t: &mut Translator, phase| {
+            let InputEvent::Scroll { phase, .. } = one(t, 1.0, &wheel(delta, phase), 0.0) else {
+                panic!("a scroll")
+            };
+
+            phase
+        };
+
+        assert_eq!(phase_of(&mut t, TouchPhase::Moved), GesturePhase::None);
+        assert_eq!(phase_of(&mut t, TouchPhase::Started), GesturePhase::Began);
+        assert_eq!(phase_of(&mut t, TouchPhase::Moved), GesturePhase::Changed);
+        assert_eq!(phase_of(&mut t, TouchPhase::Ended), GesturePhase::Ended);
+        assert_eq!(phase_of(&mut t, TouchPhase::Moved), GesturePhase::None);
+        assert_eq!(phase_of(&mut t, TouchPhase::Started), GesturePhase::Began);
+        assert_eq!(
+            phase_of(&mut t, TouchPhase::Cancelled),
+            GesturePhase::Cancelled
+        );
+        assert_eq!(phase_of(&mut t, TouchPhase::Moved), GesturePhase::None);
+    }
+
+    #[test]
+    fn composition_and_commit_are_told_with_the_cursor_in_bytes() {
+        let mut t = Translator::default();
+
+        let composing = WindowEvent::Ime(Ime::Preedit("añ".into(), Some((1, 1))));
+
+        assert_eq!(
+            one(&mut t, 1.0, &composing, 0.0),
+            InputEvent::TextComposition {
+                text: "añ".into(),
+                cursor: 1
+            }
+        );
+
+        // No cursor is the end; one past the end is the end.
+        let nowhere = WindowEvent::Ime(Ime::Preedit("añ".into(), None));
+        let past = WindowEvent::Ime(Ime::Preedit("añ".into(), Some((99, 99))));
+
+        for event in [nowhere, past] {
+            assert_eq!(
+                one(&mut t, 1.0, &event, 0.0),
+                InputEvent::TextComposition {
+                    text: "añ".into(),
+                    cursor: 3
+                }
+            );
+        }
+
+        assert_eq!(
+            one(&mut t, 1.0, &WindowEvent::Ime(Ime::Commit("ñ".into())), 0.0),
+            InputEvent::TextCommit("ñ".into())
+        );
+
+        assert!(
+            t.translate(WINDOW, 1.0, &WindowEvent::Ime(Ime::Enabled), 0.0)
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_window_that_is_forgotten_starts_its_clicks_again() {
+        let mut t = Translator::default();
+
+        t.translate(WINDOW, 1.0, &moved(1.0, 1.0), 0.0);
+        one(&mut t, 1.0, &pressed(MouseButton::Left), 1.0);
+
+        t.forget(WINDOW);
+        t.translate(WINDOW, 1.0, &moved(1.0, 1.0), 1.1);
+
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 1.2)),
+            1
+        );
+    }
+}
