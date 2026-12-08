@@ -43,6 +43,8 @@ pub(crate) struct Translator {
     modifiers: Modifiers,
     windows: HashMap<WindowId, PerWindow>,
     last_press: Option<LastPress>,
+    /// How many clicks each button that is held was pressed as, for its release to say.
+    held: HashMap<(WindowId, PointerButton), u32>,
 }
 
 /// A number that goes on to be rounded or compared: not a number is none, and infinity is as far as
@@ -229,6 +231,11 @@ impl Translator {
                 }]
             }
             WindowEvent::Ime(Ime::Commit(text)) => vec![InputEvent::TextCommit(text.clone())],
+            // The input method is off, so what it was composing is given up.
+            WindowEvent::Ime(Ime::Disabled) => vec![InputEvent::TextComposition {
+                text: String::new(),
+                cursor: 0,
+            }],
             _ => Vec::new(),
         }
     }
@@ -265,12 +272,11 @@ impl Translator {
                 clicks,
             });
 
+            self.held.insert((window, button), clicks);
+
             clicks
         } else {
-            self.last_press
-                .as_ref()
-                .filter(|last| last.window == window && last.button == button)
-                .map_or(1, |last| last.clicks)
+            self.held.remove(&(window, button)).unwrap_or(1)
         };
 
         vec![InputEvent::PointerButton {
@@ -341,6 +347,7 @@ impl Translator {
     /// The window is gone: nothing is kept of it.
     pub(crate) fn forget(&mut self, window: WindowId) {
         self.windows.remove(&window);
+        self.held.retain(|(held_in, _), _| *held_in != window);
 
         if self.last_press.as_ref().is_some_and(|p| p.window == window) {
             self.last_press = None;
@@ -532,6 +539,28 @@ mod tests {
             clicks(one(&mut t, 1.0, &pressed(MouseButton::Right), 2.5)),
             2
         );
+
+        // A release says what its own press said, whatever was pressed in between.
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 20.0)),
+            1
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Left), 20.1)),
+            2
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &pressed(MouseButton::Right), 20.2)),
+            1
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &released(MouseButton::Left), 20.3)),
+            2
+        );
+        assert_eq!(
+            clicks(one(&mut t, 1.0, &released(MouseButton::Right), 20.4)),
+            1
+        );
     }
 
     #[test]
@@ -687,6 +716,15 @@ mod tests {
         assert!(
             t.translate(WINDOW, 1.0, &WindowEvent::Ime(Ime::Enabled), 0.0)
                 .is_empty()
+        );
+
+        // Switched off, what was being composed ends.
+        assert_eq!(
+            one(&mut t, 1.0, &WindowEvent::Ime(Ime::Disabled), 0.0),
+            InputEvent::TextComposition {
+                text: String::new(),
+                cursor: 0
+            }
         );
     }
 

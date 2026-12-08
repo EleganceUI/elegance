@@ -12,7 +12,7 @@ pub struct Modifiers {
     pub super_key: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerButton {
     Left,
     Middle,
