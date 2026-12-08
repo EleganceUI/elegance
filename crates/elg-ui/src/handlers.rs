@@ -1,17 +1,19 @@
 //! The handlers that views are given with modifiers, and the modifiers.
 
 use crate::environment_ext::EnvironmentExt;
-use crate::event_element::{DisabledKey, HoverDelayKey, handled, handler_ref};
+use crate::event_element::{DisabledKey, HoverDelayKey, handled, handled_then, handler_ref};
 use crate::events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, HoverDelay,
     KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle, ScrollEvent, TextInputEvent,
     contains,
 };
+use crate::focus::{FocusKey, FocusScopeHandler};
 use crate::prop::{IntoProp, Prop};
+use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View};
 use elg_geometry::{Point, Rect};
 use elg_platform::{Key, Modifiers, PointerButton};
-use elg_reactive::untrack;
+use elg_reactive::{Binding, effect, untrack};
 use std::rc::Rc;
 
 /// Where `location` is from the top left corner of `frame`.
@@ -419,6 +421,24 @@ pub trait EventExt: IntoView + Sized {
         handled(self, move |_| handler_ref(FocusableHandler { focusable }))
     }
 
+    /// Follows whether keyboard focus is inside the view: `is_focused` is set to true when it
+    /// moves in and to false when it moves out, and setting it to true puts focus on the first
+    /// view inside that can take it, with the focus ring, and to false takes focus away. The view
+    /// is a stop of its own only when nothing inside it is. It does nothing where the window has
+    /// no focus.
+    fn focused(self, is_focused: Binding<bool>) -> View {
+        handled_then(
+            self,
+            |_| handler_ref(FocusScopeHandler),
+            move |context, id| follow_focus(context, id, is_focused.clone()),
+        )
+    }
+
+    /// A view with a handler of your own, made for each mount.
+    fn with_handler<H: EventHandler + 'static>(self, make: impl Fn() -> H + 'static) -> View {
+        handled(self, move |_| handler_ref(make()))
+    }
+
     /// With true, pressing on the view moves the window.
     fn window_drag_area(self, enabled: bool) -> View {
         handled(self, move |_| handler_ref(WindowDragHandler { enabled }))
@@ -516,6 +536,43 @@ fn hovering(
             delay,
         })
     })
+}
+
+/// Ties `is_focused` to whether focus is inside the element, both ways.
+fn follow_focus(context: &LowerContext, id: ElementId, is_focused: Binding<bool>) {
+    let Some(focus) = untrack(|| context.environment().get::<FocusKey>()) else {
+        return;
+    };
+    let tree = context.tree().downgrade();
+
+    focus.watch(id, {
+        let is_focused = is_focused.clone();
+
+        move |within| is_focused.set(within)
+    });
+
+    // The focus manager has the new focus before it says so, so the write that a change of focus
+    // makes finds nothing to do here.
+    effect(move || {
+        let wanted = is_focused.get();
+        let within = focus.contains_focus(id);
+
+        if wanted == within {
+            return;
+        }
+
+        if !wanted {
+            focus.focus(None, false, false);
+        } else if let Some(target) = focus.first_focusable(id) {
+            focus.focus(Some(target), true, false);
+        } else {
+            return;
+        }
+
+        if let Some(tree) = tree.upgrade() {
+            tree.invalidate_paint(id);
+        }
+    });
 }
 
 /// What `on_key_press` runs for a key.

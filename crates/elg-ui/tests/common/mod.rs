@@ -5,12 +5,13 @@
 use elg_geometry::{Point, ProposedSize};
 use elg_paint::Color;
 use elg_ui::{
-    ElementId, EnvironmentValues, EventTarget, IntoView, Mount, Rectangle, ShapeExt, TreeRef, View,
-    ViewExt, ZStack,
+    ElementId, EnvironmentValues, EventTarget, FocusKey, FocusManager, IntoView, Mount, Rectangle,
+    ShapeExt, TreeRef, View, ViewExt, ZStack,
 };
 
 pub struct Window {
     pub tree: TreeRef,
+    pub focus: FocusManager,
     pub root: ElementId,
     mount: Mount,
 }
@@ -45,7 +46,12 @@ impl Window {
 
     pub fn sized(view: impl IntoView, width: f32, height: f32) -> Self {
         let tree = TreeRef::new();
-        let mount = Mount::new(&tree, &view.into_view(), EnvironmentValues::new());
+        let focus = FocusManager::new(&tree);
+        let mut environment = EnvironmentValues::new();
+
+        environment.set::<FocusKey>(Some(focus.clone()));
+
+        let mount = Mount::new(&tree, &view.into_view(), environment);
         let root = mount.root();
         let proposal = ProposedSize {
             width: Some(width),
@@ -55,7 +61,12 @@ impl Window {
         tree.size_that_fits(root, proposal);
         tree.place(root, Point::default(), proposal);
 
-        Self { tree, root, mount }
+        Self {
+            tree,
+            focus,
+            root,
+            mount,
+        }
     }
 
     pub fn path_at(&self, x: f32, y: f32) -> Vec<ElementId> {

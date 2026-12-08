@@ -113,10 +113,14 @@ impl ElementKind for EventElement {
     }
 }
 
+type AfterLower = Rc<dyn Fn(&LowerContext, ElementId)>;
+
 /// A view with a handler of events around it.
 struct Handled {
     content: View,
     make: Rc<dyn Fn(&LowerContext) -> HandlerRef>,
+    /// Done once the element is made, for what needs to know it.
+    after: Option<AfterLower>,
 }
 
 impl ViewNode for Handled {
@@ -149,6 +153,10 @@ impl ViewNode for Handled {
 
         context.tree().attach(id, content);
 
+        if let Some(after) = &self.after {
+            after(context, id);
+        }
+
         id
     }
 }
@@ -167,5 +175,19 @@ pub(crate) fn handled(
     View::new(Handled {
         content: content.into_view(),
         make: Rc::new(make),
+        after: None,
+    })
+}
+
+/// The same, and `after` is run with the element once it is made.
+pub(crate) fn handled_then(
+    content: impl IntoView,
+    make: impl Fn(&LowerContext) -> HandlerRef + 'static,
+    after: impl Fn(&LowerContext, ElementId) + 'static,
+) -> View {
+    View::new(Handled {
+        content: content.into_view(),
+        make: Rc::new(make),
+        after: Some(Rc::new(after)),
     })
 }

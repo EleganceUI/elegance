@@ -8,6 +8,7 @@ mod environment;
 mod environment_ext;
 mod event_element;
 mod events;
+mod focus;
 mod frame;
 mod grid;
 mod handlers;
@@ -33,6 +34,7 @@ pub use events::{
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
+pub use focus::{FocusKey, FocusManager};
 pub use frame::{Frame, build_frame};
 pub use grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use handlers::EventExt;
