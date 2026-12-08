@@ -147,3 +147,6 @@ pub fn current_update() -> u64 {
 pub fn end_update() {
     with_runtime(|rt| rt.end_update());
 }
+
+#[cfg(test)]
+mod tests;
