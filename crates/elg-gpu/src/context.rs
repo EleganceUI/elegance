@@ -59,12 +59,22 @@ impl GpuOptions {
     }
 }
 
+/// What is called when the device is lost.
+struct LossWaker(Arc<dyn Fn() + Send + Sync>);
+
+impl std::fmt::Debug for LossWaker {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LossWaker")
+    }
+}
+
 /// What went wrong on the device, since it was created.
 #[derive(Debug, Default)]
 pub struct ErrorLog {
     count: AtomicUsize,
     first: Mutex<Option<String>>,
     lost: AtomicBool,
+    loss_waker: Mutex<Option<LossWaker>>,
 }
 
 impl ErrorLog {
@@ -90,6 +100,22 @@ impl ErrorLog {
     /// Whether the device was lost and must be replaced.
     pub fn device_lost(&self) -> bool {
         self.lost.load(Ordering::Relaxed)
+    }
+
+    /// Notes that the device was lost, and tells whoever asked to be told.
+    fn mark_lost(&self) {
+        self.lost.store(true, Ordering::Relaxed);
+
+        let waker = self
+            .loss_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .map(|waker| waker.0.clone());
+
+        if let Some(waker) = waker {
+            waker();
+        }
     }
 }
 
@@ -194,7 +220,7 @@ fn open_device(
         // Destroying a device on purpose is not a loss.
         if reason != wgpu::DeviceLostReason::Destroyed {
             log_error(&format!("GPU device lost ({reason:?}): {message}"));
-            lost.lost.store(true, Ordering::Relaxed);
+            lost.mark_lost();
         }
     });
 
@@ -407,6 +433,16 @@ impl GpuContext {
         self.generation
     }
 
+    /// Sets what is called, from whatever thread notices, when the device is lost. It should only
+    /// wake the thread that draws, so a device lost while nothing is happening is replaced at once.
+    pub fn set_loss_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        *self
+            .errors
+            .loss_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(LossWaker(waker));
+    }
+
     /// A way to make the device count as lost from another thread, for tests of recovery.
     pub fn loss_trigger(&self) -> Arc<dyn Fn() + Send + Sync> {
         let device = self.device.clone();
@@ -414,14 +450,14 @@ impl GpuContext {
 
         Arc::new(move || {
             device.destroy();
-            errors.lost.store(true, Ordering::Relaxed);
+            errors.mark_lost();
         })
     }
 
     /// Marks the device as lost and destroys it, for tests of recovery.
     pub fn lose_device(&self) {
         self.device.destroy();
-        self.errors.lost.store(true, Ordering::Relaxed);
+        self.errors.mark_lost();
     }
 
     /// Facts about the adapter.

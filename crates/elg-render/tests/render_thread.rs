@@ -299,16 +299,19 @@ fn a_frame_that_could_not_be_shown_has_no_outcome_and_the_next_one_answers_for_i
     let lost = h.post(1, &b, false);
     h.wait(lost);
 
-    assert_eq!(h.results(), vec![], "no outcome");
-    assert_eq!(count(&record), 1);
-    assert_eq!(record.lock().unwrap().surfaces, 2, "a new surface was made");
+    // No outcome yet; the image is shown on the new surface by a later try, whole, and that
+    // answers for the frame that could not be shown.
+    let deadline = Instant::now() + LONG;
 
-    // The next frame has nothing new, and shows what was drawn, on the new surface, all of it.
-    let next = h.post(1, &b, false);
-    h.wait(next);
+    while count(&record) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
-    assert_eq!(h.results(), vec![result(1, next, FrameOutcome::Presented)]);
+    h.wait(lost);
+
     assert_eq!(count(&record), 2);
+    assert_eq!(record.lock().unwrap().surfaces, 2, "a new surface was made");
+    assert_eq!(h.results(), vec![result(1, lost, FrameOutcome::Presented)]);
     assert!(record.lock().unwrap().damage.is_empty(), "the whole window");
 
     let pixels = record.lock().unwrap().pixels.clone();
@@ -317,6 +320,12 @@ fn a_frame_that_could_not_be_shown_has_no_outcome_and_the_next_one_answers_for_i
         &pixels[(8 * 40 + 24) * 4..(8 * 40 + 24) * 4 + 4],
         &[255, 0, 0, 255]
     );
+
+    // The scene has not changed since, and a frame of it has nothing to show.
+    let next = h.post(1, &b, false);
+    h.wait(next);
+
+    assert_eq!(h.results(), vec![result(1, next, FrameOutcome::NoDamage)]);
 }
 
 #[test]
@@ -336,16 +345,24 @@ fn what_was_drawn_but_not_shown_is_shown_by_the_next_frame_even_when_it_draws_no
     let skipped = h.post(1, &b, false);
     h.wait(skipped);
 
-    assert_eq!(h.results(), vec![]);
-    assert_eq!(count(&record), 1);
+    // Nothing was shown, and no surface was made.
     assert_eq!(record.lock().unwrap().surfaces, 1);
 
-    // The scene is the same, with nothing to draw, and the window still gets to show it.
-    let next = h.post(1, &b, false);
-    h.wait(next);
+    // The scene has nothing new to draw, and the window still gets to show what was drawn, on a
+    // later try, answering for the frame that could not be shown.
+    let deadline = Instant::now() + LONG;
 
-    assert_eq!(h.results(), vec![result(1, next, FrameOutcome::Presented)]);
+    while count(&record) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    h.wait(skipped);
+
     assert_eq!(count(&record), 2);
+    assert_eq!(
+        h.results(),
+        vec![result(1, skipped, FrameOutcome::Presented)]
+    );
 
     let pixels = record.lock().unwrap().pixels.clone();
 
@@ -374,11 +391,11 @@ fn a_lost_device_is_replaced_and_every_window_is_drawn_again() {
         two.lock().unwrap().pixels.clone(),
     );
 
-    // The device is lost. Nothing is posted: the thread notices when it next goes round.
+    // The device is lost while nothing is happening.
     let lose = h.lose_device.lock().unwrap().clone().unwrap();
 
+    // Nobody wakes the thread: the loss itself does.
     lose();
-    h.mailbox.wake();
 
     let deadline = Instant::now() + LONG;
 
@@ -550,4 +567,114 @@ fn text_whose_glyphs_arrive_later_is_drawn_again_without_a_new_frame_and_an_idle
         "{} turns while idle",
         h.thread.turns() - before
     );
+}
+
+#[test]
+fn a_window_shown_again_shows_the_frame_it_missed_without_a_new_one() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+    let b = bar(20.0, red());
+
+    let first = h.post(1, &a, false);
+    h.wait(first);
+    h.results();
+
+    h.mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: false,
+    });
+
+    let hidden = h.post(1, &b, false);
+    h.wait(hidden);
+
+    assert_eq!(h.results(), vec![result(1, hidden, FrameOutcome::Hidden)]);
+    assert_eq!(count(&record), 1);
+
+    // Nothing is posted: the window is only shown again.
+    h.mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: true,
+    });
+
+    let deadline = Instant::now() + LONG;
+
+    while count(&record) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(count(&record), 2, "the newest frame was shown");
+
+    let pixels = record.lock().unwrap().pixels.clone();
+
+    assert_eq!(
+        &pixels[(8 * 40 + 24) * 4..(8 * 40 + 24) * 4 + 4],
+        &[255, 0, 0, 255]
+    );
+    assert!(h.results().is_empty(), "no frame was asked for");
+}
+
+#[test]
+fn an_image_that_could_not_be_shown_is_tried_again_without_new_input() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let a = bar(5.0, red());
+    let b = bar(20.0, red());
+
+    let first = h.post(1, &a, false);
+    h.wait(first);
+    h.results();
+
+    record.lock().unwrap().skip_next = true;
+
+    let skipped = h.post(1, &b, false);
+    h.wait(skipped);
+
+    // Nothing more is posted; the image is shown on a later try.
+    let deadline = Instant::now() + LONG;
+
+    while count(&record) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(count(&record), 2);
+}
+
+#[test]
+fn a_device_lost_again_and_again_with_nothing_to_draw_does_not_end_the_thread() {
+    let Some(h) = start() else { return };
+
+    // Windows are added and hidden, so there is nothing to draw on a new device.
+    let record = h.add(1);
+    h.mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: false,
+    });
+
+    let first = h.post(1, &bar(5.0, red()), false);
+    h.wait(first);
+
+    for _ in 0..4 {
+        let lose = h.lose_device.lock().unwrap().clone().unwrap();
+
+        lose();
+        std::thread::sleep(Duration::from_millis(200));
+    }
+
+    assert_eq!(h.thread.error(), None);
+
+    // And it still works: the window is shown again, and drawn on the newest device.
+    h.mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: true,
+    });
+
+    let deadline = Instant::now() + LONG;
+
+    while count(&record) < 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(count(&record), 1);
+    assert_eq!(h.thread.error(), None);
 }
