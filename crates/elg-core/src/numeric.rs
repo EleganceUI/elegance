@@ -24,6 +24,30 @@ macro_rules! clamped_int {
 }
 clamped_int!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
 
+/// `std::max(a, b)` from C++: `b` when `a < b`, else `a`. A NaN `a` comes back as NaN and a NaN
+/// `b` is ignored, unlike `f32::max`, which ignores either.
+pub fn cpp_max<T: PartialOrd>(a: T, b: T) -> T {
+    if a < b { b } else { a }
+}
+
+/// `std::min(a, b)` from C++: `b` when `b < a`, else `a`. A NaN `a` comes back as NaN and a NaN
+/// `b` is ignored, unlike `f32::min`.
+pub fn cpp_min<T: PartialOrd>(a: T, b: T) -> T {
+    if b < a { b } else { a }
+}
+
+/// `std::clamp(v, lo, hi)` from C++: `lo` when `v < lo`, else `hi` when `hi < v`, else `v`. Never
+/// panics, and a NaN `v` comes back as NaN, unlike `f32::clamp`.
+pub fn cpp_clamp<T: PartialOrd>(v: T, lo: T, hi: T) -> T {
+    if v < lo {
+        lo
+    } else if hi < v {
+        hi
+    } else {
+        v
+    }
+}
+
 /// Converts `value` to an integer in `lo..=hi`, truncating toward zero.
 ///
 /// NaN counts as 0 before the bounds apply, and infinities land on the bounds.
@@ -46,6 +70,33 @@ pub fn clamped_cast_full<I: ClampedInt>(value: f64) -> I {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cpp_comparisons_keep_a_nan_first_argument_and_drop_a_nan_second() {
+        let nan = f64::NAN;
+        assert!(
+            cpp_max(nan, 0.0).is_nan()
+                && cpp_min(nan, 0.0).is_nan()
+                && cpp_clamp(nan, 0.0, 1.0).is_nan()
+        );
+        assert_eq!(
+            (
+                cpp_max(0.0, nan),
+                cpp_min(2.0, nan),
+                cpp_clamp(0.5, 0.0, nan)
+            ),
+            (0.0, 2.0, 0.5)
+        );
+        assert_eq!(
+            cpp_clamp(5.0, 0.0, -1.0),
+            -1.0,
+            "crossed bounds do not panic"
+        );
+        assert_eq!(
+            (cpp_max(1, 2), cpp_min(1, 2), cpp_clamp(-3, 0, 4)),
+            (2, 1, 0)
+        );
+    }
 
     #[test]
     fn nan_counts_as_zero_before_the_bounds() {

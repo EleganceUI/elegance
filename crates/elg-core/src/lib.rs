@@ -27,7 +27,7 @@ pub use log::{
     LogLevel, internal_error, log_error, log_internal_error, log_message, log_warning,
     recent_log_lines, set_internal_error_observer,
 };
-pub use numeric::{ClampedInt, clamped_cast, clamped_cast_full};
+pub use numeric::{ClampedInt, clamped_cast, clamped_cast_full, cpp_clamp, cpp_max, cpp_min};
 pub use threads::{StackThread, ThreadSetup, set_thread_setup_hooks};
 pub use time::{seconds_now, set_time_override};
 pub use ui_tasks::post_to_ui_thread;
