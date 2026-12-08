@@ -1,10 +1,11 @@
 //! Turning a scene into quad instances.
 
+use crate::tiles::{TILE_SIDE, TileKey, TileLookup, TileUse};
 use crate::{Effects, GlyphPlacements, PathMask, glyph_key};
 use crate::{Kind, Paint, QuadInstance, downsample_factor};
 use elg_display::{
     BoxShadowCommand, Command, GlyphRun, Image, ImageCommand, InnerShadowCommand, Layer,
-    PathCommand, RectCommand, Scene,
+    PathCommand, RectCommand, Scene, Scroll,
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
@@ -12,6 +13,7 @@ use elg_paint::{
     LinearGradient, RadialGradient, ShapeStyle, Stops,
 };
 use elg_text::{FIELD_EM_PIXELS, FIELD_RANGE};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 /// What a quad samples besides its own colour.
@@ -63,6 +65,8 @@ pub struct BlurSpec {
 #[derive(Debug, Default)]
 pub struct Plan {
     pub passes: Vec<Pass>,
+    /// The scroll view tiles the passes composite, drawn by the plan or kept from before.
+    pub tiles: Vec<TileUse>,
 }
 
 /// An instance that reads what the pass has drawn so far: a backdrop fill or a blended layer. The
@@ -104,6 +108,8 @@ struct ClipState {
     image: Rect,
     /// The part of the image this plan draws; the whole of it unless only some is damaged.
     region: Rect,
+    /// Whether a scroll view here may be drawn from tiles: only in the window's own pass.
+    tileable: bool,
 }
 
 struct Builder<'a> {
@@ -115,6 +121,11 @@ struct Builder<'a> {
     /// Passes that are done: layers, innermost first.
     finished: Vec<Pass>,
     next_layer: u32,
+    /// Which tiles are kept, when scroll views are drawn from tiles.
+    tiles: Option<&'a mut dyn TileLookup>,
+    /// Scroll ids that are drawn directly.
+    direct: Option<&'a HashSet<u64>>,
+    tile_uses: Vec<TileUse>,
 }
 
 fn radii_in_pixels(radii: CornerRadii, scale: f32, rect: Rect) -> [f32; 4] {
@@ -435,6 +446,7 @@ impl Builder<'_> {
             origin: Point::new(clip.origin.x + x0, clip.origin.y + y0),
             image: inside,
             region: inside,
+            tileable: false,
         };
         // A blend mode reads what is behind the layer, as it stands when the layer is composited. A
         // layer whose blend area misses the image draws nothing, so that is settled before anything
@@ -695,17 +707,7 @@ impl Builder<'_> {
                         &c.children,
                     );
                 }
-                Command::Scroll(c) => {
-                    let viewport = self.pixels(c.viewport, clip);
-                    // Whole window pixels, so a scrolled frame matches a full redraw.
-                    let s = self.scale;
-                    let whole = |v: f32| (v * s).round() / s;
-                    let shift = Point::new(
-                        clip.shift.x - whole(c.offset.x),
-                        clip.shift.y - whole(c.offset.y),
-                    );
-                    self.clipped(viewport, [0.0; 4], clip, shift, &c.children);
-                }
+                Command::Scroll(c) => self.scroll(c, clip),
                 Command::Glyphs(run) => self.glyph_run(run, clip),
                 Command::Video(_) => {
                     self.current.unsupported += 1;
@@ -722,23 +724,208 @@ impl Builder<'_> {
         shift: Point,
         children: &[Command],
     ) {
-        // The enclosing shape's rectangle joins the scissor; the new shape becomes the analytic one.
-        let scissor = outer.scissor.intersection(outer.shape);
-        // Content clipped to an empty shape draws nothing.
-        if rect.is_empty() || scissor.intersection(rect).is_empty() {
-            return;
+        if let Some(inner) = child_clip(rect, radii, outer, shift) {
+            self.commands(children, &inner);
         }
-        let inner = ClipState {
-            shape: rect,
-            radii,
-            scissor: scissor.intersection(outer.scissor),
-            shift,
-            origin: outer.origin,
-            image: outer.image,
-            region: outer.region,
-        };
-        self.commands(children, &inner);
     }
+
+    /// A scroll view: its content, moved by the offset in whole pixels and clipped to the viewport,
+    /// drawn from tiles when it can be and directly otherwise.
+    fn scroll(&mut self, scroll: &Scroll, clip: &ClipState) {
+        let viewport = self.pixels(scroll.viewport, clip);
+
+        // Whole window pixels, so a scrolled frame matches a full redraw.
+        let s = self.scale;
+        let whole = |v: f32| (v * s).round() / s;
+        let shift = Point::new(
+            clip.shift.x - whole(scroll.offset.x),
+            clip.shift.y - whole(scroll.offset.y),
+        );
+
+        let Some(inner) = child_clip(viewport, [0.0; 4], clip, shift) else {
+            return;
+        };
+
+        match self.tile_grid(scroll, &inner) {
+            Some(grid) => self.tiled(scroll, &grid, &inner),
+            None => self.commands(&scroll.children, &inner),
+        }
+    }
+
+    /// The tiles a scroll view shows, when it is drawn from tiles. `None` for a scroll view that is
+    /// drawn directly: one that is not in the window's own pass, shares its id, reads what is
+    /// behind it, or sits at a fraction of a pixel.
+    fn tile_grid(&self, scroll: &Scroll, inner: &ClipState) -> Option<TileGrid> {
+        let s = self.scale;
+        let tileable = self.tiles.is_some()
+            && inner.tileable
+            && s > 0.0
+            && !self
+                .direct
+                .is_some_and(|direct| direct.contains(&scroll.id))
+            && !reads_behind(&scroll.children);
+
+        if !tileable {
+            return None;
+        }
+
+        // Content pixels sit on window pixels only when the shift is a whole number of them.
+        let (sx, sy) = (inner.shift.x * s, inner.shift.y * s);
+        let whole = |v: f32| (v - v.round()).abs() <= 0.001;
+
+        if !whole(sx) || !whole(sy) {
+            return None;
+        }
+
+        let shift = Point::new(sx.round() - inner.origin.x, sy.round() - inner.origin.y);
+
+        // What shows of the viewport, in the content's pixels.
+        let shown = inner
+            .shape
+            .intersection(inner.scissor)
+            .intersection(inner.region)
+            .translated(-shift.x, -shift.y);
+
+        if shown.is_empty() {
+            return None;
+        }
+
+        let side = TILE_SIDE as f32;
+        let first = (
+            (shown.min_x() / side).floor() as i32,
+            (shown.min_y() / side).floor() as i32,
+        );
+        let last = (
+            (shown.max_x() / side).ceil() as i32 - 1,
+            (shown.max_y() / side).ceil() as i32 - 1,
+        );
+        let count = i64::from(last.0 - first.0 + 1) * i64::from(last.1 - first.1 + 1);
+
+        // A view so large that its tiles would be a burden is drawn directly.
+        (count <= MOST_TILES).then_some(TileGrid { shift, first, last })
+    }
+
+    fn tiled(&mut self, scroll: &Scroll, grid: &TileGrid, inner: &ClipState) {
+        for y in grid.first.1..=grid.last.1 {
+            for x in grid.first.0..=grid.last.0 {
+                let key = TileKey::new(scroll.id, x, y, self.scale);
+                let kept = self.tiles.as_mut().is_some_and(|tiles| tiles.is_kept(key));
+
+                let layer = self.next_layer;
+                self.next_layer += 1;
+
+                if !kept {
+                    self.draw_tile(scroll, layer, key);
+                }
+
+                self.tile_uses.push(TileUse {
+                    layer,
+                    key,
+                    drawn: !kept,
+                });
+
+                let place = Rect::new(
+                    grid.shift.x + (x * TILE_SIDE as i32) as f32,
+                    grid.shift.y + (y * TILE_SIDE as i32) as f32,
+                    TILE_SIDE as f32,
+                    TILE_SIDE as f32,
+                );
+
+                // Copied texel for texel, clipped to what the viewport shows.
+                let mut quad = self.instance(Kind::Layer, place, inner);
+                quad.shape = [0.0, 0.0, TILE_SIDE as f32, TILE_SIDE as f32];
+                quad.color = [0.0, 0.0, 0.0, 1.0];
+                quad.params[3] = 1.0;
+
+                self.push(quad, Some(Source::Layer(layer)));
+            }
+        }
+    }
+
+    /// Adds the pass that draws one tile of a scroll view's content, whole.
+    fn draw_tile(&mut self, scroll: &Scroll, layer: u32, key: TileKey) {
+        let side = TILE_SIDE as f32;
+        let inside = Rect::new(0.0, 0.0, side, side);
+
+        let tile = ClipState {
+            shape: inside,
+            radii: [0.0; 4],
+            scissor: inside,
+            shift: Point::default(),
+            origin: Point::new(key.x as f32 * side, key.y as f32 * side),
+            image: inside,
+            region: inside,
+            tileable: false,
+        };
+
+        let outer = std::mem::take(&mut self.current);
+
+        self.commands(&scroll.children, &tile);
+
+        let batch = std::mem::replace(&mut self.current, outer);
+
+        self.current.unsupported += batch.unsupported;
+        self.finished.push(Pass {
+            layer: Some(layer),
+            size: (TILE_SIDE, TILE_SIDE),
+            batch: QuadBatch {
+                unsupported: 0,
+                ..batch
+            },
+            ..Pass::default()
+        });
+    }
+}
+
+/// The clip of what is inside `rect`, in the clip `outer`; `None` when nothing of it can show.
+fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> Option<ClipState> {
+    // The enclosing shape's rectangle joins the scissor; the new shape becomes the analytic one.
+    let scissor = outer.scissor.intersection(outer.shape);
+
+    // Content clipped to an empty shape draws nothing.
+    if rect.is_empty() || scissor.intersection(rect).is_empty() {
+        return None;
+    }
+
+    Some(ClipState {
+        shape: rect,
+        radii,
+        scissor: scissor.intersection(outer.scissor),
+        shift,
+        origin: outer.origin,
+        image: outer.image,
+        region: outer.region,
+        tileable: outer.tileable,
+    })
+}
+
+/// The most tiles one scroll view is drawn from.
+const MOST_TILES: i64 = 400;
+
+/// The tiles a scroll view shows.
+struct TileGrid {
+    /// Where the content's pixels land in the pass, in whole pixels.
+    shift: Point,
+    /// The first and last tile, by column and row.
+    first: (i32, i32),
+    last: (i32, i32),
+}
+
+/// Whether anything in `commands` reads what is drawn behind it, which a tile of its own cannot
+/// show: a backdrop fill, or a layer blended with a mode.
+fn reads_behind(commands: &[Command]) -> bool {
+    commands.iter().any(|command| match command {
+        Command::Rect(c) => matches!(c.fill, ShapeStyle::Backdrop(_)),
+        Command::Path(c) => matches!(c.fill, ShapeStyle::Backdrop(_)),
+        Command::Clip(c) => reads_behind(&c.children),
+        Command::Scroll(c) => reads_behind(&c.children),
+        Command::Layer(c) => {
+            c.blend != BlendMode::Normal
+                || reads_behind(&c.children)
+                || c.mask.as_deref().is_some_and(reads_behind)
+        }
+        _ => false,
+    })
 }
 
 /// The passes that draw `scene`. Commands the quad pipeline cannot draw yet are counted, not drawn.
@@ -754,6 +941,30 @@ pub fn build_plan_in(
     glyphs: &GlyphPlacements,
     region: Option<Rect>,
 ) -> Plan {
+    build_plan_tiled(scene, effects, glyphs, region, None)
+}
+
+/// How scroll views are drawn from tiles.
+pub struct TileOptions<'a> {
+    /// Which tiles are already kept.
+    pub lookup: &'a mut dyn TileLookup,
+    /// Scroll ids that are drawn directly, whatever else.
+    pub direct: &'a HashSet<u64>,
+}
+
+/// Like [`build_plan_in`]. With `tiles`, scroll views are composited from tiles, and only the tiles
+/// that are not kept get passes of their own; without, their content is drawn directly.
+pub fn build_plan_tiled<'a>(
+    scene: &Scene,
+    effects: Effects,
+    glyphs: &'a GlyphPlacements,
+    region: Option<Rect>,
+    tiles: Option<TileOptions<'a>>,
+) -> Plan {
+    let (lookup, direct) = match tiles {
+        Some(options) => (Some(options.lookup), Some(options.direct)),
+        None => (None, None),
+    };
     // A scale that is not a positive number draws an empty window.
     let s = if scene.scale.is_finite() && scene.scale > 0.0 {
         scene.scale
@@ -773,6 +984,9 @@ pub fn build_plan_in(
         current: QuadBatch::default(),
         finished: Vec::new(),
         next_layer: 0,
+        tiles: lookup,
+        direct,
+        tile_uses: Vec::new(),
     };
     let clip = ClipState {
         shape: window,
@@ -782,6 +996,7 @@ pub fn build_plan_in(
         origin: Point::default(),
         image: window,
         region: region.map_or(window, |r| r.intersection(window)),
+        tileable: true,
     };
     builder.commands(&scene.commands, &clip);
     let mut passes = builder.finished;
@@ -794,7 +1009,10 @@ pub fn build_plan_in(
         mask: None,
         batch: builder.current,
     });
-    Plan { passes }
+    Plan {
+        passes,
+        tiles: builder.tile_uses,
+    }
 }
 
 /// The colour the window is cleared to, as linear premultiplied.

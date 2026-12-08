@@ -69,6 +69,17 @@ fn content_changes(
         .collect()
 }
 
+/// The scroll ids that more than one scroll view of `scene` has.
+pub fn duplicate_scroll_ids(scene: &Scene) -> HashSet<u64> {
+    let mut seen = HashSet::new();
+
+    scrolls_of(scene)
+        .into_iter()
+        .filter(|scroll| !seen.insert(scroll.id))
+        .map(|scroll| scroll.id)
+        .collect()
+}
+
 /// Every scroll view in the scene, however deep, in painter's order.
 fn scrolls_of(scene: &Scene) -> Vec<&Scroll> {
     let mut found = Vec::new();

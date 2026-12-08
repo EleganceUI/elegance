@@ -1,7 +1,7 @@
 //! Helpers shared by the GPU tests: a context that follows `ELG_GPU_SOFTWARE`, scenes, and pixels.
 #![allow(dead_code)]
 
-use elg_display::{Command, PathCommand, RectCommand, Scene};
+use elg_display::{Command, PathCommand, RectCommand, Scene, Scroll};
 use elg_geometry::{CornerRadii, FillRule, Point, Polyline, Rect, Size};
 use elg_gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
 use elg_paint::{Color, ShapeStyle};
@@ -213,4 +213,47 @@ pub fn draw_text(
     );
 
     frame
+}
+
+/// The side of the window `scroll_scene` fills.
+pub const SIDE: usize = 200;
+
+/// A scroll view of forty rows in a 200 by 200 window, scrolled by `scrolled`, with one row red.
+pub fn scroll_scene(scrolled: f32, changed_row: Option<usize>) -> Scene {
+    let rows = (0..40)
+        .map(|row| {
+            let shade = if row % 2 == 0 { 0.2 } else { 0.8 };
+            let color = if Some(row) == changed_row {
+                Color::new(1.0, 0.0, 0.0, 1.0)
+            } else {
+                Color::new(shade, shade, 1.0, 1.0)
+            };
+
+            rect(
+                Rect::new(4.0, 20.0 * row as f32 + 2.0, 192.0, 16.0),
+                CornerRadii::all(4.0),
+                color,
+            )
+        })
+        .collect();
+
+    let scroll = Command::Scroll(Scroll {
+        id: 3,
+        viewport: Rect::new(0.0, 0.0, SIDE as f32, SIDE as f32),
+        offset: Point::new(0.0, scrolled),
+        children: rows,
+    });
+
+    scene(SIDE as u32, SIDE as u32, Color::WHITE, vec![scroll])
+}
+
+/// The largest difference in any channel of two images.
+pub fn largest_difference(a: &[u8], b: &[u8]) -> u8 {
+    assert_eq!(a.len(), b.len());
+
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| x.abs_diff(*y))
+        .max()
+        .unwrap_or(0)
 }

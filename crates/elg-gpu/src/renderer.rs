@@ -4,10 +4,10 @@ use crate::quad::{Draw, Run};
 use crate::{
     Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphMode, GlyphPlacements, GpuContext,
     LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source,
-    TARGET_FORMAT, Target, TextureCache, build_plan, build_plan_in, clear_color,
+    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, build_plan_tiled, clear_color,
 };
 use crate::{Kind, QuadInstance, ReaderSpec};
-use elg_display::{Damage, PixelRect, Scene};
+use elg_display::{Damage, PixelRect, Scene, ScrollChanges, duplicate_scroll_ids};
 use elg_geometry::Rect;
 use elg_text::{FontLibrary, GlyphCache, GlyphKey, Waker};
 use std::collections::HashMap;
@@ -48,6 +48,11 @@ pub struct Renderer {
     mips: OnceLock<MipPipeline>,
     textures: TextureCache,
     masks: PathMasks,
+    tiles: TileCache,
+    /// Whether kept tiles are still good in the next frame; the caller then says what changed.
+    keep_tiles: bool,
+    /// Set to draw scroll views directly instead of from tiles.
+    direct_scrolls: bool,
     blur: Blur,
     fonts: Option<Arc<FontLibrary>>,
     atlas: Option<GlyphAtlas>,
@@ -503,10 +508,54 @@ impl Renderer {
         self.begin_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
-        let plan = build_plan(scene, context.effects(), &glyphs);
+        let plan = self.plan(context, scene, &glyphs, None);
         let report = self.run_plan(context, scene, &plan, target, None);
         self.end_frame(context);
         report
+    }
+
+    /// The plan for `scene`, with its scroll views drawn from tiles.
+    fn plan(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        glyphs: &GlyphPlacements,
+        region: Option<Rect>,
+    ) -> Plan {
+        let direct = duplicate_scroll_ids(scene);
+        let tiles = (!self.direct_scrolls).then_some(TileOptions {
+            lookup: &mut self.tiles,
+            direct: &direct,
+        });
+
+        build_plan_tiled(scene, context.effects(), glyphs, region, tiles)
+    }
+
+    /// Chooses whether tiles drawn for one frame are used by the next. Off (the default), every
+    /// frame draws its tiles again; on, the caller must say what changed with
+    /// [`release_tiles`](Self::release_tiles) before each frame.
+    pub fn keep_tiles(&mut self, keep: bool) {
+        self.keep_tiles = keep;
+    }
+
+    /// Makes scroll views draw their content directly instead of from tiles, for comparing the two.
+    pub fn draw_scrolls_directly(&mut self, direct: bool) {
+        self.direct_scrolls = direct;
+    }
+
+    /// Releases the tiles whose content changed, and those of scroll views that are gone.
+    pub fn release_tiles(&mut self, changes: &ScrollChanges, scale: f32) {
+        self.tiles.release_changed(changes, scale);
+    }
+
+    /// Releases every tile.
+    pub fn release_all_tiles(&mut self) {
+        self.tiles.release_all();
+    }
+
+    /// The tiles that are kept.
+    pub fn tiles(&self) -> &TileCache {
+        &self.tiles
     }
 
     /// Drops everything made on a device that has since been replaced. The fonts stay: they are
@@ -523,6 +572,8 @@ impl Renderer {
             self.glyph_waker.take(),
         );
         let limits = self.page_limits;
+        let keep_tiles = self.keep_tiles;
+        let direct_scrolls = self.direct_scrolls;
         let frame = self.frame;
 
         *self = Self::new();
@@ -531,6 +582,8 @@ impl Renderer {
         self.glyph_cache = cache;
         self.glyph_waker = waker;
         self.page_limits = limits;
+        self.keep_tiles = keep_tiles;
+        self.direct_scrolls = direct_scrolls;
         self.frame = frame;
         self.generation = context.generation();
     }
@@ -541,6 +594,11 @@ impl Renderer {
         let now = elg_core::seconds_now();
         self.textures.begin_frame(self.frame, now);
         self.masks.begin_frame(self.frame, now);
+        self.tiles.begin_frame(self.frame, now);
+
+        if !self.keep_tiles {
+            self.tiles.release_all();
+        }
     }
 
     /// Releases what no frame has used for too long, or that is over budget, leaving what this
@@ -548,6 +606,7 @@ impl Renderer {
     fn end_frame(&mut self, context: &GpuContext) {
         self.textures.end_frame();
         self.masks.end_frame();
+        self.tiles.end_frame();
 
         // Pipelines made this frame go to disk, from this thread and not the UI's.
         context.save_pipeline_cache();
@@ -573,7 +632,7 @@ impl Renderer {
                 rect.width as f32,
                 rect.height as f32,
             );
-            let plan = build_plan_in(scene, context.effects(), &glyphs, Some(area));
+            let plan = self.plan(context, scene, &glyphs, Some(area));
             let part = self.run_plan(
                 context,
                 scene,
@@ -596,6 +655,14 @@ impl Renderer {
         region: Option<[u32; 4]>,
     ) -> RenderReport {
         let mut done = Done::default();
+
+        // The tiles kept from before are composited as they are.
+        for tile in plan.tiles.iter().filter(|tile| !tile.drawn) {
+            if let Some(group) = self.tiles.take_group(&tile.key) {
+                done.layers.insert(tile.layer, group);
+            }
+        }
+
         // Kept until the frame is submitted: bind groups hold only views.
         let mut images = Vec::new();
         let mut blurs = Vec::new();
@@ -654,8 +721,16 @@ impl Renderer {
                 )
             });
             let group = self.bind(context, blurred.as_ref().map_or(&image.view, |b| &b.view));
-            done.layers.insert(id, group);
+            done.layers.insert(id, group.clone());
             blurs.extend(blurred);
+
+            // A tile that was drawn is kept for the frames that follow.
+            if let Some(tile) = plan.tiles.iter().find(|t| t.drawn && t.layer == id) {
+                self.tiles.insert(tile.key, image, group);
+
+                continue;
+            }
+
             if let Some(sigma) = pass.shadow_blur {
                 let alpha = self.blur.blur(
                     context,
