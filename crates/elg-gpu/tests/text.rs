@@ -19,8 +19,11 @@ fn the_ends_of_a_hyphen_are_drawn_with_the_coverage_of_their_edges() {
     let Some(context) = context() else { return };
     let (fonts, ids) = fonts(1);
 
-    // A hyphen is a plain rectangle. Its pen starts at x = 10.25, a quarter of a pixel into a pixel.
-    let origin = (10.25, 60.0);
+    // A hyphen is a plain rectangle. Its pen starts at x = 10.25, a quarter of a pixel into a pixel,
+    // and its baseline is the frame's top plus the font's ascent, snapped to a whole pixel.
+    let origin = (10.25, 5.0);
+    let ascent = fonts.metrics(ids[0]).unwrap().ascent * SIZE;
+    let baseline = (origin.1 + ascent).round();
     let hyphen = text(&fonts, ids[0], "-", SIZE, origin, Color::WHITE);
     let frame = draw_text(&context, &fonts, 80, 80, vec![hyphen]);
 
@@ -32,8 +35,8 @@ fn the_ends_of_a_hyphen_are_drawn_with_the_coverage_of_their_edges() {
     let scale = SIZE / f32::from(face.units_per_em());
 
     let left = origin.0 + f32::from(bbox.x_min) * scale;
-    let top = origin.1 - f32::from(bbox.y_max) * scale;
-    let bottom = origin.1 - f32::from(bbox.y_min) * scale;
+    let top = baseline - f32::from(bbox.y_max) * scale;
+    let bottom = baseline - f32::from(bbox.y_min) * scale;
 
     // A row through the middle of the bar, and the pixel the left edge falls in.
     let row = ((top + bottom) / 2.0) as usize;
@@ -63,7 +66,7 @@ fn text_is_drawn_in_its_colour_and_does_not_touch_the_rest() {
     let (fonts, ids) = fonts(1);
 
     let red = Color::rgb(1.0, 0.0, 0.0);
-    let word = text(&fonts, ids[0], "Hello", 24.0, (4.0, 30.0), red);
+    let word = text(&fonts, ids[0], "Hello", 24.0, (4.0, 4.0), red);
     let frame = draw_text(&context, &fonts, 100, 40, vec![word]);
 
     let mut inked = 0;
@@ -102,7 +105,7 @@ fn glyphs_stay_right_when_the_atlas_page_grows_in_the_middle_of_a_frame() {
             *id,
             &everything,
             16.0,
-            (2.0, 20.0 + row as f32 * 22.0),
+            (2.0, 2.0 + row as f32 * 22.0),
             Color::WHITE,
         ));
     }
@@ -116,13 +119,13 @@ fn glyphs_stay_right_when_the_atlas_page_grows_in_the_middle_of_a_frame() {
         alone_ids,
         &everything,
         16.0,
-        (2.0, 20.0),
+        (2.0, 2.0),
         Color::WHITE,
     );
     let alone = draw_text(&context, &alone_fonts, 1500, 130, vec![first]);
 
     // The first line's rows must be identical: growing moved nothing.
-    for y in 4..28 {
+    for y in 0..20 {
         for x in 0..1500 {
             assert_eq!(crowded.at(x, y), alone.at(x, y), "({x}, {y})");
         }
@@ -153,7 +156,7 @@ fn the_page_grows_past_its_first_size_when_many_glyphs_are_drawn() {
                 *id,
                 &everything,
                 16.0,
-                (2.0, 20.0 + row as f32 * 22.0),
+                (2.0, 2.0 + row as f32 * 22.0),
                 Color::WHITE,
             )
         })

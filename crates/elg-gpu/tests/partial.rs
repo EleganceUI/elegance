@@ -518,3 +518,49 @@ fn text_that_changes_is_drawn_only_where_it_changed_and_matches_a_whole_frame() 
         }
     }
 }
+
+#[test]
+fn big_text_whose_glyphs_overhang_their_advance_is_cleared_when_it_changes() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    let mut partial = FrameRenderer::new();
+    let mut whole = FrameRenderer::new();
+
+    partial.set_fonts(fonts.clone());
+    whole.set_fonts(fonts.clone());
+    whole.set_full_redraw(true);
+
+    // At 96 points the overhang of f, j and A past their advance is several pixels. The text changes
+    // to letters that do not cover it, at a fractional position.
+    for (step, word) in ["jAfj", "xxxxx", "jfjAf"].iter().enumerate() {
+        let commands = vec![text(
+            &fonts,
+            ids[0],
+            word,
+            96.0,
+            (12.3, 110.0),
+            Color::WHITE,
+        )];
+
+        let scene = Scene {
+            size: Size::new(400.0, 140.0),
+            scale: 1.0,
+            background: Color::BLACK,
+            commands,
+        };
+
+        partial.render(&context, &scene);
+        whole.render(&context, &scene);
+
+        let a = pixels(&context, &partial);
+        let b = pixels(&context, &whole);
+        let difference = largest_difference(&a, &b);
+
+        assert!(
+            difference <= 1,
+            "step {step} ({word}): off by {difference}, differs in {}",
+            where_differs_in(&a, &b, 400)
+        );
+    }
+}

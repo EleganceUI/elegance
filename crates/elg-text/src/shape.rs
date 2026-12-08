@@ -61,3 +61,23 @@ impl FontLibrary {
         Some(ShapedRun { font, size, glyphs })
     }
 }
+
+impl FontLibrary {
+    /// The box around a glyph's outline for text of `size` points, relative to the pen with the
+    /// baseline at y = 0 and y growing downward: `(x, y, width, height)`. `None` for a glyph with no
+    /// outline, such as a space, or an unknown font.
+    pub fn ink_bounds(&self, font: FontId, glyph: u32, size: f32) -> Option<(f32, f32, f32, f32)> {
+        let entry = self.fonts.get(font.0 as usize)?;
+        let face = ttf_parser::Face::parse(&entry.data, entry.index).ok()?;
+        let bbox = face.glyph_bounding_box(ttf_parser::GlyphId(u16::try_from(glyph).ok()?))?;
+
+        let scale = size / entry.metrics.units_per_em;
+
+        let left = f32::from(bbox.x_min) * scale;
+        let top = -f32::from(bbox.y_max) * scale;
+        let width = f32::from(bbox.x_max - bbox.x_min) * scale;
+        let height = f32::from(bbox.y_max - bbox.y_min) * scale;
+
+        Some((left, top, width, height))
+    }
+}

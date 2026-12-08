@@ -3,6 +3,7 @@
 mod command;
 mod damage;
 mod items;
+mod text_run;
 
 pub use command::{
     BoxShadowCommand, Clip, Command, ContentMode, FrameSource, GlyphRun, Image, ImageCommand,

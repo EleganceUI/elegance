@@ -158,7 +158,7 @@ pub fn fonts(copies: usize) -> (Arc<elg_text::FontLibrary>, Vec<elg_text::FontId
     (Arc::new(library), ids)
 }
 
-/// A run of `text` in `font` at `size` points, its first baseline at `(x, y)`, in `color`.
+/// A run of `text` in `font` at `size` points whose frame's top-left is at `(x, y)`, in `color`.
 pub fn text(
     library: &elg_text::FontLibrary,
     font: elg_text::FontId,
@@ -171,28 +171,18 @@ pub fn text(
         .layout(text, &elg_text::LayoutOptions::new(font, size))
         .expect("the font is registered");
 
-    let mut glyphs = Vec::new();
-
-    for line in layout.lines() {
-        for glyph in &line.glyphs {
-            glyphs.push(elg_display::PlacedGlyph {
-                glyph: glyph.glyph,
-                x: x + glyph.x + glyph.x_offset,
-                y: y - glyph.y_offset,
-            });
-        }
-    }
-
-    let bounds = Rect::new(x, y - layout.ascent(), layout.width(), layout.height());
-
-    Command::Glyphs(elg_display::GlyphRun {
+    Command::Glyphs(elg_display::GlyphRun::from_layout(
+        library,
+        &layout,
         font,
-        kind: elg_text::FieldKind::Multi,
+        elg_text::FieldKind::Multi,
         size,
         color,
-        glyphs,
-        bounds,
-    })
+        elg_geometry::Point::new(x, y),
+        layout.width(),
+        elg_text::TextAlignment::Leading,
+        1.0,
+    ))
 }
 
 /// Draws `commands` with the fonts into a window of `width` by `height` at scale 1, over black.
