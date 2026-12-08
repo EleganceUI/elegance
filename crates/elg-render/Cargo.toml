@@ -1,0 +1,16 @@
+[package]
+name = "elg-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-display.workspace = true
+elg-paint.workspace = true
+
+[dev-dependencies]
+elg-geometry.workspace = true
+
+[lints]
+workspace = true
