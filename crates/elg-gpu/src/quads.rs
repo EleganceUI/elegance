@@ -1,7 +1,7 @@
 //! Turning a scene into quad instances.
 
 use crate::PathMask;
-use crate::{Kind, Paint, QuadInstance};
+use crate::{Kind, Paint, QuadInstance, downsample_factor};
 use elg_display::{
     BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, Layer, PathCommand,
     RectCommand, Scene,
@@ -31,8 +31,19 @@ pub struct Pass {
     pub layer: Option<u32>,
     /// The size of the image in pixels (the window's, for the last pass).
     pub size: (u32, u32),
+    /// A blur to apply to the finished image, for a blurred layer.
+    pub blur: Option<BlurSpec>,
     /// What it draws.
     pub batch: QuadBatch,
+}
+
+/// A Gaussian blur of a layer's image.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BlurSpec {
+    /// Sigma in pixels.
+    pub sigma: f32,
+    /// Whether the content fills the image, so its edges stay sharp instead of fading.
+    pub clamp_edges: bool,
 }
 
 /// All the passes of a frame, in the order they must run: each layer before whatever uses it, the
@@ -310,7 +321,6 @@ impl Builder {
         // Shadows, blur, blend modes and masks come in later stages.
         let plain = l.shadow.is_none()
             && l.inner_shadow.is_none()
-            && l.blur <= 0.0
             && l.blend == BlendMode::Normal
             && l.mask.is_none();
         if l.opacity.is_nan() || l.opacity <= 0.0 {
@@ -322,12 +332,24 @@ impl Builder {
         }
         // The layer's image covers its bounds where they are visible, however large they are.
         let visible = clip.scissor.intersection(clip.shape);
-        let whole = self.pixels(l.bounds, clip);
+        // A blur draws from beyond the bounds, so the image reaches that far on every side; an
+        // opaque layer instead repeats its edge, and keeps it sharp.
+        let sigma = if l.blur > 0.0 {
+            l.blur * self.scale / 2.0
+        } else {
+            0.0
+        };
+        let margin = if sigma > 0.0 && !l.blur_opaque {
+            (4.0 * sigma).ceil().min(2048.0) + 2.0
+        } else {
+            0.0
+        };
+        let whole = self.pixels(l.bounds, clip).outset(margin);
         // A turned or scaled layer is sampled from anywhere in its image, so it is made whole.
         let bounds = if l.transform.is_some() {
             whole
         } else {
-            whole.intersection(visible)
+            whole.intersection(visible.outset(margin))
         };
         if bounds.is_empty() {
             return;
@@ -353,6 +375,10 @@ impl Builder {
         self.finished.push(Pass {
             layer: Some(id),
             size,
+            blur: (sigma > 0.0).then_some(BlurSpec {
+                sigma,
+                clamp_edges: l.blur_opaque,
+            }),
             batch: QuadBatch {
                 unsupported: 0,
                 ..batch
@@ -360,7 +386,13 @@ impl Builder {
         });
         // The layer's pixels, copied one for one into place, with the layer's opacity.
         let mut quad = self.instance(Kind::Layer, extent, clip);
-        quad.shape = [0.0, 0.0, extent.width, extent.height];
+        // A wide blur is drawn smaller than its layer, so the quad addresses fewer texels.
+        let factor = if sigma > 0.0 {
+            downsample_factor(sigma)
+        } else {
+            1
+        } as f32;
+        quad.shape = [0.0, 0.0, extent.width / factor, extent.height / factor];
         quad.color = [0.0, 0.0, 0.0, l.opacity.min(1.0)];
         if let Some(matrix) = &l.color_matrix {
             quad.params[0] = self.push_matrix(matrix) as f32 + 1.0;
@@ -374,7 +406,8 @@ impl Builder {
                 quad.extra[3] = pivot.y;
             }
             // Copied texel for texel.
-            None => quad.params[3] = 1.0,
+            None if sigma <= 0.0 => quad.params[3] = 1.0,
+            None => {}
         }
         self.push(quad, Some(Source::Layer(id)));
     }
@@ -473,6 +506,7 @@ pub fn build_plan(scene: &Scene) -> Plan {
     passes.push(Pass {
         layer: None,
         size: (window.width as u32, window.height as u32),
+        blur: None,
         batch: builder.current,
     });
     Plan { passes }

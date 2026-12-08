@@ -2,8 +2,8 @@
 
 use crate::quad::{Draw, Run};
 use crate::{
-    Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks,
-    QuadBatch, Source, Target, TextureCache, build_plan, clear_color,
+    Blur, Channels, Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline,
+    PathMasks, QuadBatch, Source, Target, TextureCache, build_plan, clear_color,
 };
 use elg_display::Scene;
 use std::collections::HashMap;
@@ -31,6 +31,7 @@ pub struct Renderer {
     mips: OnceLock<MipPipeline>,
     textures: TextureCache,
     masks: PathMasks,
+    blur: Blur,
 }
 
 impl Renderer {
@@ -121,6 +122,7 @@ impl Renderer {
         let mut layers: HashMap<u32, wgpu::BindGroup> = HashMap::new();
         // Kept until the frame is submitted: the passes that sample them hold only views.
         let mut images = Vec::new();
+        let mut blurs = Vec::new();
         let mut unsupported = 0;
         for pass in &plan.passes {
             unsupported += pass.batch.unsupported;
@@ -158,6 +160,19 @@ impl Renderer {
                         &draw,
                     );
                     let quad = self.quads.get(context);
+                    // A blurred layer is sampled from its blurred image instead.
+                    let blurred = pass.blur.map(|b| {
+                        self.blur.blur(
+                            context,
+                            &quad.image_layout,
+                            &image.view,
+                            pass.size,
+                            b.sigma,
+                            Channels::Color,
+                            b.clamp_edges,
+                        )
+                    });
+                    let sampled = blurred.as_ref().map_or(&image.view, |b| &b.view);
                     let group = context
                         .device
                         .create_bind_group(&wgpu::BindGroupDescriptor {
@@ -166,7 +181,7 @@ impl Renderer {
                             entries: &[
                                 wgpu::BindGroupEntry {
                                     binding: 0,
-                                    resource: wgpu::BindingResource::TextureView(&image.view),
+                                    resource: wgpu::BindingResource::TextureView(sampled),
                                 },
                                 wgpu::BindGroupEntry {
                                     binding: 1,
@@ -174,11 +189,15 @@ impl Renderer {
                                 },
                             ],
                         });
+                    if let Some(blurred) = blurred {
+                        blurs.push(blurred);
+                    }
                     layers.insert(id, group);
                     images.push(image);
                 }
             }
         }
+        drop((images, blurs));
         RenderReport { unsupported }
     }
 }
