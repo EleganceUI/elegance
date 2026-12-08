@@ -3,6 +3,7 @@
 mod command;
 mod damage;
 mod items;
+mod scrolls;
 mod text_run;
 
 pub use command::{
@@ -11,3 +12,4 @@ pub use command::{
 };
 pub use damage::{Damage, PixelRect, damage, damage_with};
 pub use items::{Header, Item, Reader, items};
+pub use scrolls::{ScrollChanges, scroll_changes};

@@ -159,7 +159,7 @@ const MAX_DIFF_CELLS: usize = 4_000_000;
 
 /// The items that were removed from `before` or added in `after`: those outside their longest
 /// common subsequence, so an item that kept its place and look is not among them.
-fn changed<'a, 'b>(before: &'b [Item<'a>], after: &'b [Item<'a>]) -> Vec<&'b Item<'a>> {
+pub(crate) fn changed<'a, 'b>(before: &'b [Item<'a>], after: &'b [Item<'a>]) -> Vec<&'b Item<'a>> {
     let mut prefix = 0;
     while prefix < before.len()
         && prefix < after.len()

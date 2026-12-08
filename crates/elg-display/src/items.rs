@@ -142,7 +142,7 @@ fn transform_rect(rect: Rect, transform: &LayerTransform) -> Rect {
     Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
-fn collect<'a>(
+pub(crate) fn collect<'a>(
     commands: &'a [Command],
     scale: f32,
     context: &mut Vec<Header<'a>>,
