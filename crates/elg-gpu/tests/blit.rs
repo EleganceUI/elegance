@@ -160,3 +160,31 @@ fn a_target_that_is_not_srgb_is_drawn_into_through_an_srgb_view_with_the_same_by
         context.errors().first()
     );
 }
+
+#[test]
+fn a_blit_goes_on_working_after_the_device_is_replaced() {
+    let Some(mut context) = context() else { return };
+    let mut blit = Blit::default();
+
+    let image = picture(&context);
+    let copy = target_in(&context, &image, TARGET_FORMAT);
+
+    blit.draw(&context, &image.view, &copy.view, TARGET_FORMAT);
+
+    context.lose_device();
+    assert!(context.recover().unwrap());
+
+    // Everything made before is gone with the device; make the image again on the new one.
+    let image = picture(&context);
+    let copy = target_in(&context, &image, TARGET_FORMAT);
+
+    blit.draw(&context, &image.view, &copy.view, TARGET_FORMAT);
+
+    assert_eq!(copy.read_pixels(&context), image.read_pixels(&context));
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}

@@ -15,6 +15,8 @@ struct Shared {
 pub struct Blit {
     shared: Option<Shared>,
     pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    /// The device they were made for.
+    generation: u64,
 }
 
 impl Blit {
@@ -108,6 +110,13 @@ impl Blit {
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
     ) {
+        // What was made for a device that has been replaced is of no use.
+        if self.generation != context.generation() {
+            self.shared = None;
+            self.pipelines.clear();
+            self.generation = context.generation();
+        }
+
         let pipeline = self.pipeline(context, format);
         let shared = self.shared.as_ref().expect("made by pipeline");
 
