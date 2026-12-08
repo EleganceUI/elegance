@@ -13,7 +13,7 @@ use crate::target::EventTarget;
 use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
-use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
+use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton};
 use elg_reactive::DeferEffects;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -239,6 +239,98 @@ impl EventDispatcher {
     /// A tap of two fingers, twice.
     pub fn two_finger_double_tap(&mut self, location: Point) -> bool {
         self.entry(false, |this| this.double_tap_now(location))
+    }
+
+    /// Gives the dispatcher what the platform says the user did.
+    pub fn input(&mut self, event: &InputEvent) -> bool {
+        match event {
+            InputEvent::PointerMoved { position, .. } => {
+                self.pointer_moved(Point::new(position.0, position.1))
+            }
+            InputEvent::PointerButton {
+                pressed,
+                position,
+                button,
+                clicks,
+                modifiers,
+            } => {
+                let kind = if *pressed {
+                    PointerKind::Down
+                } else {
+                    PointerKind::Up
+                };
+
+                self.pointer_button(
+                    kind,
+                    Point::new(position.0, position.1),
+                    *button,
+                    *clicks,
+                    *modifiers,
+                )
+            }
+            InputEvent::PointerLeft => self.pointer_left(),
+            InputEvent::Scroll {
+                position,
+                dx,
+                dy,
+                precise,
+                phase,
+                momentum,
+                time,
+                modifiers,
+            } => {
+                let mut scroll = ScrollEvent::new(Point::new(position.0, position.1), *dx, *dy);
+
+                scroll.precise = *precise;
+                scroll.phase = *phase;
+                scroll.momentum = *momentum;
+                scroll.time = *time;
+                scroll.modifiers = *modifiers;
+
+                self.scroll(scroll)
+            }
+            InputEvent::Magnify {
+                position,
+                amount,
+                phase,
+            } => self.magnify(MagnifyEvent {
+                location: Point::new(position.0, position.1),
+                scale: 1.0,
+                delta: 1.0 + amount,
+                phase: *phase,
+            }),
+            InputEvent::Rotate {
+                position,
+                degrees,
+                phase,
+            } => self.rotate(RotateEvent {
+                location: Point::new(position.0, position.1),
+                degrees: 0.0,
+                delta: *degrees,
+                phase: *phase,
+            }),
+            InputEvent::Key {
+                pressed,
+                key,
+                modifiers,
+                repeat,
+            } => {
+                let kind = if *pressed { KeyKind::Down } else { KeyKind::Up };
+                let mut event = KeyEvent::new(kind, *key);
+
+                event.modifiers = *modifiers;
+                event.repeat = *repeat;
+
+                self.key(event)
+            }
+            InputEvent::TextCommit(text) => self.text_input(&TextInputEvent::Commit(text.clone())),
+            InputEvent::TextComposition { text, cursor } => {
+                self.text_input(&TextInputEvent::Composition {
+                    text: text.clone(),
+                    cursor: *cursor,
+                })
+            }
+        }
     }
 
     /// Tells the handlers whose hover delay has passed.

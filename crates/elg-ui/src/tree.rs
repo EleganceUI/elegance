@@ -142,6 +142,9 @@ pub struct Tree {
     recordings: Vec<Vec<ElementId>>,
     /// Something changed that a frame has to show.
     changed: bool,
+    /// Elements were added or removed, or an element's size may be different, so what is where
+    /// may be.
+    layout_changed: bool,
 }
 
 impl Tree {
@@ -272,6 +275,7 @@ impl Tree {
 
         // What is laid out again is drawn again.
         self.changed = true;
+        self.layout_changed = true;
 
         while let Some(id) = next {
             let Some(content) = self.get_mut(id) else {
@@ -539,6 +543,12 @@ impl TreeRef {
     /// clears it. A change of what is drawn, of layout, or of which elements there are counts.
     pub fn take_changed(&self) -> bool {
         std::mem::take(&mut self.borrow_mut().changed)
+    }
+
+    /// Whether elements were added or removed, or their sizes may be different, since this was
+    /// last asked; asking clears it. What is under the pointer may have changed.
+    pub fn take_layout_changed(&self) -> bool {
+        std::mem::take(&mut self.borrow_mut().layout_changed)
     }
 
     /// What the element and what is inside it draw, at `scale` pixels to a point.

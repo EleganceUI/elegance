@@ -121,6 +121,20 @@ pub trait WindowContent {
         false
     }
 
+    /// Called each turn once effects have run, before the frames of the turn are made: what
+    /// became disabled lets go, what moved is looked at again, and what was waiting for its time
+    /// is done. Returns whether the window needs a new frame because of it. Called as an event
+    /// handler, like [`input`](Self::input).
+    fn update(&mut self, _window: &WindowHandle) -> bool {
+        false
+    }
+
+    /// When [`update`](Self::update) has something to do that nothing else will wake the app for,
+    /// on the clock of [`elg_core::seconds_now`].
+    fn next_deadline(&self) -> Option<f64> {
+        None
+    }
+
     /// Whether something changed that a frame has to show, since this was last asked. It is asked
     /// at the start of each turn and again before the frames of the turn are made, so a change that
     /// state makes by itself, with no call to [`WindowHandle::request_frame`], still gets a frame.

@@ -508,6 +508,33 @@ impl Run<'_> {
         }
     }
 
+    /// Lets each window's content see what the turn did, once effects have run: what became
+    /// disabled lets go, what moved is looked at again, and what was waiting is done, as an event
+    /// handler.
+    fn update_contents(&mut self) {
+        set_frame_time(seconds_now());
+
+        for index in 0..self.live.len() {
+            if self.live[index].closed {
+                continue;
+            }
+
+            let live = &mut self.live[index];
+            let handle = live.handle.clone();
+            let mut needs_frame = false;
+
+            run_app_code(AppCode::EventHandler, || {
+                needs_frame = live.content.update(&handle);
+            });
+
+            flush_effects();
+
+            if needs_frame {
+                self.live[index].dirty = true;
+            }
+        }
+    }
+
     fn mark_dirty(&mut self, window: WindowId) {
         if let Some(live) = self.live.iter_mut().find(|w| w.id == window && !w.closed) {
             live.dirty = true;
@@ -636,8 +663,17 @@ impl Run<'_> {
             || has_scheduled_effects();
 
         if !busy {
-            let timeout =
-                next_timer_due().map(|due| Duration::from_secs_f64((due - seconds_now()).max(0.0)));
+            // The next timer, or the next time a window has something to do.
+            let wakes = self
+                .live
+                .iter()
+                .filter(|w| !w.closed)
+                .filter_map(|w| w.content.next_deadline());
+            let timeout = next_timer_due()
+                .into_iter()
+                .chain(wakes)
+                .min_by(f64::total_cmp)
+                .map(|due| Duration::from_secs_f64((due - seconds_now()).max(0.0)));
 
             if let Some(event) = self.platform().wait_event(timeout) {
                 self.deliver(event);
@@ -651,6 +687,8 @@ impl Run<'_> {
         flush_effects();
         run_ui_tasks();
         flush_effects();
+
+        self.update_contents();
 
         if self.run_presented(false) {
             flush_effects();
