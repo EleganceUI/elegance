@@ -96,6 +96,21 @@ pub enum InputEvent {
         time: f64,
         modifiers: Modifiers,
     },
+    /// A pinch of two fingers, which zooms.
+    Magnify {
+        position: (f32, f32),
+        /// How much bigger the pinched thing became since the last event, as a fraction of its size:
+        /// 0.1 is a tenth bigger and -0.1 a tenth smaller. 0 as the gesture begins and ends.
+        amount: f32,
+        phase: GesturePhase,
+    },
+    /// A twist of two fingers.
+    Rotate {
+        position: (f32, f32),
+        /// How far it turned since the last event, in degrees, clockwise.
+        degrees: f32,
+        phase: GesturePhase,
+    },
     Key {
         pressed: bool,
         key: Key,

@@ -60,6 +60,16 @@ fn modifiers_of(state: ModifiersState) -> Modifiers {
     }
 }
 
+/// The step of a gesture that has no steps of its own to keep.
+fn gesture_phase(phase: TouchPhase) -> GesturePhase {
+    match phase {
+        TouchPhase::Started => GesturePhase::Began,
+        TouchPhase::Moved => GesturePhase::Changed,
+        TouchPhase::Ended => GesturePhase::Ended,
+        TouchPhase::Cancelled => GesturePhase::Cancelled,
+    }
+}
+
 fn button_of(button: MouseButton) -> PointerButton {
     match button {
         MouseButton::Left => PointerButton::Left,
@@ -189,6 +199,25 @@ impl Translator {
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 self.scroll(window, scale, delta, *phase, now)
+            }
+            WindowEvent::PinchGesture { delta, phase, .. } => {
+                let position = self.windows.entry(window).or_default().position;
+
+                vec![InputEvent::Magnify {
+                    position,
+                    amount: finite(*delta as f32),
+                    phase: gesture_phase(*phase),
+                }]
+            }
+            WindowEvent::RotationGesture { delta, phase, .. } => {
+                let position = self.windows.entry(window).or_default().position;
+
+                // winit turns counterclockwise.
+                vec![InputEvent::Rotate {
+                    position,
+                    degrees: finite(-*delta),
+                    phase: gesture_phase(*phase),
+                }]
             }
             WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
                 // Where the cursor is, or the end when the system says nowhere.
@@ -585,6 +614,41 @@ mod tests {
             GesturePhase::Cancelled
         );
         assert_eq!(phase_of(&mut t, TouchPhase::Moved), GesturePhase::None);
+    }
+
+    #[test]
+    fn a_pinch_and_a_twist_are_told_where_the_pointer_is_and_the_twist_turns_clockwise() {
+        let mut t = Translator::default();
+
+        t.translate(WINDOW, 1.0, &moved(2.0, 3.0), 0.0);
+
+        let pinch = WindowEvent::PinchGesture {
+            device_id: DeviceId::dummy(),
+            delta: -0.25,
+            phase: TouchPhase::Moved,
+        };
+        let twist = WindowEvent::RotationGesture {
+            device_id: DeviceId::dummy(),
+            delta: 15.0,
+            phase: TouchPhase::Started,
+        };
+
+        assert_eq!(
+            one(&mut t, 1.0, &pinch, 0.0),
+            InputEvent::Magnify {
+                position: (2.0, 3.0),
+                amount: -0.25,
+                phase: GesturePhase::Changed
+            }
+        );
+        assert_eq!(
+            one(&mut t, 1.0, &twist, 0.0),
+            InputEvent::Rotate {
+                position: (2.0, 3.0),
+                degrees: -15.0,
+                phase: GesturePhase::Began
+            }
+        );
     }
 
     #[test]
