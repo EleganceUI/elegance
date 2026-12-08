@@ -234,9 +234,10 @@ impl QuadPipeline {
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
                 multiview_mask: None,
-                cache: None,
+                cache: context.pipeline_cache(),
             })
         };
+        context.note_pipeline_made();
         let pipeline = make(
             "quad",
             wgpu::BlendState {

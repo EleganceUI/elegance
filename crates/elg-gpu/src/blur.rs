@@ -161,8 +161,9 @@ impl Blur {
                 depth_stencil: None,
                 multisample: wgpu::MultisampleState::default(),
                 multiview_mask: None,
-                cache: None,
+                cache: context.pipeline_cache(),
             });
+        context.note_pipeline_made();
         self.pipelines
             .insert((format, downsample), pipeline.clone());
         pipeline

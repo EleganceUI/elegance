@@ -1,6 +1,8 @@
 //! The wgpu instance, adapter, device and queue, and what the renderer needs to know about them.
 
+use crate::{CacheIdentity, PipelineCacheStore};
 use elg_core::{Error, log_error};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -104,6 +106,28 @@ pub struct GpuContext {
     effects: Effects,
     errors: Arc<ErrorLog>,
     generation: u64,
+    pipelines: PipelineCaching,
+}
+
+/// The pipeline cache of a device, when one is asked for and the device can have one.
+struct PipelineCaching {
+    store: Option<PipelineCacheStore>,
+    cache: Option<wgpu::PipelineCache>,
+    /// Set when a pipeline was made since the cache was last saved.
+    dirty: AtomicBool,
+    /// How many bytes were read from disk when the cache was made.
+    loaded_bytes: usize,
+}
+
+impl PipelineCaching {
+    fn none() -> Self {
+        Self {
+            store: None,
+            cache: None,
+            dirty: AtomicBool::new(false),
+            loaded_bytes: 0,
+        }
+    }
 }
 
 /// Picks the adapter the options ask for.
@@ -133,8 +157,12 @@ fn open_device(
     adapter: &wgpu::Adapter,
     errors: &Arc<ErrorLog>,
 ) -> Result<(wgpu::Device, wgpu::Queue), Error> {
+    // Pipeline caches are optional: asked for when the adapter has them.
+    let wanted = wgpu::Features::PIPELINE_CACHE;
+
     let descriptor = wgpu::DeviceDescriptor {
         label: Some("elegance"),
+        required_features: adapter.features() & wanted,
         ..Default::default()
     };
 
@@ -200,6 +228,7 @@ impl GpuContext {
             effects,
             errors,
             generation: 0,
+            pipelines: PipelineCaching::none(),
         })
     }
 
@@ -236,7 +265,86 @@ impl GpuContext {
         self.errors.lost.store(false, Ordering::Relaxed);
         self.generation += 1;
 
+        // The old device's pipeline cache went with it; the new one starts from what is on disk.
+        if let Some(store) = self.pipelines.store.take() {
+            self.use_pipeline_store(store);
+        }
+
         Ok(true)
+    }
+
+    /// Keeps compiled pipelines in `dir` between runs, for at most `cap` bytes there. Does nothing
+    /// on an adapter that has no pipeline caches. Call it before any pipeline is made.
+    pub fn enable_pipeline_cache(&mut self, dir: impl Into<PathBuf>, cap: u64) {
+        let store = PipelineCacheStore::new(dir, &CacheIdentity::of(&self.info), cap);
+
+        self.use_pipeline_store(store);
+    }
+
+    fn use_pipeline_store(&mut self, store: PipelineCacheStore) {
+        let supported = self
+            .device
+            .features()
+            .contains(wgpu::Features::PIPELINE_CACHE);
+
+        if !supported {
+            self.pipelines = PipelineCaching::none();
+
+            return;
+        }
+
+        let stored = store.load();
+
+        let descriptor = wgpu::PipelineCacheDescriptor {
+            label: Some("elegance pipelines"),
+            data: stored.as_deref(),
+            // A cache the driver does not accept becomes an empty one.
+            fallback: true,
+        };
+
+        // SAFETY: the data was checked against the adapter, driver and versions it was made for,
+        // and its checksum, before it got here; `fallback` covers a driver that still refuses it.
+        let cache = unsafe { self.device.create_pipeline_cache(&descriptor) };
+
+        self.pipelines = PipelineCaching {
+            loaded_bytes: stored.map_or(0, |data| data.len()),
+            store: Some(store),
+            cache: Some(cache),
+            dirty: AtomicBool::new(false),
+        };
+    }
+
+    /// The pipeline cache to give pipelines as they are made, if there is one.
+    pub fn pipeline_cache(&self) -> Option<&wgpu::PipelineCache> {
+        self.pipelines.cache.as_ref()
+    }
+
+    /// Notes that a pipeline was made, so the cache is worth saving.
+    pub fn note_pipeline_made(&self) {
+        self.pipelines.dirty.store(true, Ordering::Relaxed);
+    }
+
+    /// How many bytes of compiled pipelines were read from disk for this device.
+    pub fn pipeline_cache_loaded_bytes(&self) -> usize {
+        self.pipelines.loaded_bytes
+    }
+
+    /// Writes the pipeline cache to disk if pipelines were made since it was last written.
+    /// Returns whether anything was written.
+    pub fn save_pipeline_cache(&self) -> bool {
+        let (Some(store), Some(cache)) = (&self.pipelines.store, &self.pipelines.cache) else {
+            return false;
+        };
+
+        if !self.pipelines.dirty.swap(false, Ordering::Relaxed) {
+            return false;
+        }
+
+        let Some(data) = cache.get_data() else {
+            return false;
+        };
+
+        store.store(&data)
     }
 
     /// How many times the device has been replaced. A renderer that was built for another number

@@ -253,8 +253,9 @@ impl PathMasks {
                         alpha_to_coverage_enabled: false,
                     },
                     multiview_mask: None,
-                    cache: None,
+                    cache: context.pipeline_cache(),
                 });
+            context.note_pipeline_made();
             self.pipelines.insert(step, pipeline);
         }
         &self.pipelines[&step]

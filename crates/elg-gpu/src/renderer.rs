@@ -502,7 +502,7 @@ impl Renderer {
         let glyphs = self.prepare_glyphs(context, scene);
         let plan = build_plan(scene, context.effects(), &glyphs);
         let report = self.run_plan(context, scene, &plan, target, None);
-        self.end_frame();
+        self.end_frame(context);
         report
     }
 
@@ -542,9 +542,12 @@ impl Renderer {
 
     /// Releases what no frame has used for too long, or that is over budget, leaving what this
     /// frame drew with.
-    fn end_frame(&mut self) {
+    fn end_frame(&mut self, context: &GpuContext) {
         self.textures.end_frame();
         self.masks.end_frame();
+
+        // Pipelines made this frame go to disk, from this thread and not the UI's.
+        context.save_pipeline_cache();
     }
 
     /// Draws only the `damage` of `scene` into `target`, which holds the previous frame; everything
@@ -577,7 +580,7 @@ impl Renderer {
             );
             report.unsupported += part.unsupported;
         }
-        self.end_frame();
+        self.end_frame(context);
         report
     }
 
