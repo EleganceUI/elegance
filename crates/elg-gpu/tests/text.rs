@@ -316,6 +316,15 @@ fn a_full_page_starts_over_for_a_scene_with_other_glyphs_and_draws_them() {
     fresh.set_glyph_page_limits(128, 128);
 
     assert_eq!(draw(&mut fresh, "QRSTUVWXYZ"), other);
+
+    // Which glyphs fit must not depend on which worker finished first.
+    for _ in 0..8 {
+        let mut again = elg_gpu::Renderer::new();
+        again.set_fonts(fonts.clone());
+        again.set_glyph_page_limits(128, 128);
+
+        assert_eq!(draw(&mut again, "ABCDEFGHIJKLMNOP"), first);
+    }
     assert_eq!(
         context.errors().count(),
         0,

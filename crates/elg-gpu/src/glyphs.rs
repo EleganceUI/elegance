@@ -86,8 +86,11 @@ pub struct GlyphAtlas {
     worker: GlyphWorker,
     mode: GlyphMode,
 
-    /// Keys asked of the worker and not yet back.
-    pending: HashSet<GlyphKey>,
+    /// Keys asked of the worker and not yet back, with the order they were asked in.
+    pending: HashMap<GlyphKey, u64>,
+
+    /// How many keys have been asked for.
+    asked: u64,
 
     /// Glyphs put on the page since the last [`take_arrived`](Self::take_arrived).
     arrived: HashSet<GlyphKey>,
@@ -143,7 +146,8 @@ impl GlyphAtlas {
             known: HashMap::new(),
             worker: GlyphWorker::new(fonts, cache, worker_threads(), waker),
             mode,
-            pending: HashSet::new(),
+            pending: HashMap::new(),
+            asked: 0,
             arrived: HashSet::new(),
             full: false,
         }
@@ -315,7 +319,13 @@ impl GlyphAtlas {
 
     /// Puts every field the worker has finished on the page.
     pub fn poll(&mut self, context: &GpuContext) {
-        for (key, field) in self.worker.take_done() {
+        let mut done = self.worker.take_done();
+
+        // Workers finish in any order. Placing in the order the glyphs were asked for makes the
+        // page, and what is left out when it is full, the same every time.
+        done.sort_by_key(|(key, _)| self.pending.get(key).copied().unwrap_or(u64::MAX));
+
+        for (key, field) in done {
             self.pending.remove(&key);
 
             self.place_field(context, key, field);
@@ -325,9 +335,13 @@ impl GlyphAtlas {
     /// Asks for the fields of `keys` that are neither on the page nor already asked for.
     fn request_missing(&mut self, keys: &[GlyphKey]) {
         for key in keys {
-            if !self.known.contains_key(key) && self.pending.insert(*key) {
-                self.worker.request(*key);
+            if self.known.contains_key(key) || self.pending.contains_key(key) {
+                continue;
             }
+
+            self.pending.insert(*key, self.asked);
+            self.asked += 1;
+            self.worker.request(*key);
         }
     }
 
