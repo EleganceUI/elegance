@@ -1,0 +1,356 @@
+//! The system's windows, through winit.
+//!
+//! winit hands its event loop's thread to a callback; Elegance wants to wait for an event with a
+//! timeout, poll, and be woken by other threads. The loop is pumped one turn at a time, which winit
+//! supports on Linux, Windows and macOS, and the events it delivers are collected in a queue.
+//! Windows can only be made from inside a callback, so a request is made and the loop is pumped
+//! until it has been served.
+
+use elg_core::Error;
+use elg_platform::{Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use winit::application::ApplicationHandler;
+use winit::dpi::LogicalSize;
+use winit::event::WindowEvent;
+use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
+use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
+
+/// Whether a platform exists: winit makes one event loop to a process.
+static MADE: AtomicBool = AtomicBool::new(false);
+
+/// How many turns of the loop a window gets to be made in.
+const MOST_TURNS_TO_MAKE_A_WINDOW: usize = 100;
+
+/// What another thread sends to wake the loop.
+struct Wake;
+
+struct WinitWindow {
+    id: WindowId,
+    window: winit::window::Window,
+    /// Whether the program has shown the window, as winit cannot always say.
+    shown: Cell<bool>,
+    /// Where a request to close the window is put, to be told as the user's is.
+    closes: Rc<RefCell<Vec<WindowId>>>,
+}
+
+impl Window for WinitWindow {
+    fn id(&self) -> WindowId {
+        self.id
+    }
+
+    fn pixel_size(&self) -> (u32, u32) {
+        let size = self.window.inner_size();
+
+        (size.width, size.height)
+    }
+
+    fn scale(&self) -> f32 {
+        self.window.scale_factor() as f32
+    }
+
+    fn visible(&self) -> bool {
+        self.shown.get() && !self.window.is_minimized().unwrap_or(false)
+    }
+
+    fn set_title(&self, title: &str) {
+        self.window.set_title(title);
+    }
+
+    fn show(&self) {
+        self.shown.set(true);
+        self.window.set_visible(true);
+    }
+
+    fn hide(&self) {
+        self.shown.set(false);
+        self.window.set_visible(false);
+    }
+
+    fn request_size(&self, size: (f32, f32)) {
+        let size = LogicalSize::new(f64::from(size.0), f64::from(size.1));
+
+        // The system may do otherwise, and says what it did with a resize event.
+        let _ = self.window.request_inner_size(size);
+    }
+
+    fn request_close(&self) {
+        // winit has no call for this: the program is told, as it is when the user asks.
+        self.closes.borrow_mut().push(self.id);
+    }
+
+    fn handles(&self) -> Result<Handles, Error> {
+        let display = self
+            .window
+            .display_handle()
+            .map_err(|e| Error::gpu(format!("the window has no display handle: {e}")))?;
+        let window = self
+            .window
+            .window_handle()
+            .map_err(|e| Error::gpu(format!("the window has no window handle: {e}")))?;
+
+        Ok(Handles {
+            display: display.as_raw(),
+            window: window.as_raw(),
+        })
+    }
+}
+
+/// The part of the platform that winit calls into.
+#[derive(Default)]
+struct State {
+    windows: HashMap<WindowId, WinitWindow>,
+    by_winit: HashMap<winit::window::WindowId, WindowId>,
+    /// Windows asked for and not made yet.
+    requests: Vec<(WindowId, WindowDesc)>,
+    /// What came of each request.
+    made: HashMap<WindowId, Result<(), Error>>,
+    events: VecDeque<Event>,
+    /// Windows that were asked to close from the program.
+    closes: Rc<RefCell<Vec<WindowId>>>,
+}
+
+impl State {
+    /// Makes the windows that were asked for. It needs the active loop, which only callbacks have.
+    fn serve(&mut self, event_loop: &ActiveEventLoop) {
+        for (id, desc) in std::mem::take(&mut self.requests) {
+            let mut attributes = winit::window::Window::default_attributes()
+                .with_title(desc.title.clone())
+                .with_inner_size(LogicalSize::new(
+                    f64::from(desc.size.0),
+                    f64::from(desc.size.1),
+                ))
+                .with_resizable(desc.resizable)
+                .with_visible(false);
+
+            if let Some((width, height)) = desc.min_size {
+                attributes = attributes
+                    .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
+            }
+
+            let result = match event_loop.create_window(attributes) {
+                Ok(window) => {
+                    self.by_winit.insert(window.id(), id);
+                    self.windows.insert(
+                        id,
+                        WinitWindow {
+                            id,
+                            window,
+                            shown: Cell::new(false),
+                            closes: self.closes.clone(),
+                        },
+                    );
+
+                    Ok(())
+                }
+                Err(error) => Err(Error::gpu(format!("could not make a window: {error}"))),
+            };
+
+            self.made.insert(id, result);
+        }
+    }
+}
+
+impl ApplicationHandler<Wake> for State {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        self.serve(event_loop);
+    }
+
+    fn new_events(&mut self, event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
+        self.serve(event_loop);
+    }
+
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: Wake) {
+        self.events.push_back(Event::Wake);
+        self.serve(event_loop);
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.serve(event_loop);
+    }
+
+    fn window_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        winit_id: winit::window::WindowId,
+        event: WindowEvent,
+    ) {
+        let Some(&window) = self.by_winit.get(&winit_id) else {
+            return;
+        };
+
+        let mapped = match event {
+            WindowEvent::Resized(size) => Some(Event::Resized {
+                window,
+                pixel_size: (size.width, size.height),
+            }),
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => Some(Event::ScaleChanged {
+                window,
+                scale: scale_factor as f32,
+            }),
+            WindowEvent::CloseRequested => Some(Event::CloseRequested(window)),
+            WindowEvent::Focused(focused) => Some(Event::FocusChanged { window, focused }),
+            WindowEvent::Occluded(occluded) => Some(Event::VisibilityChanged {
+                window,
+                visible: !occluded,
+            }),
+            WindowEvent::RedrawRequested => Some(Event::Exposed(window)),
+            _ => None,
+        };
+
+        self.events.extend(mapped);
+    }
+}
+
+/// The platform: one event loop, and the windows made in it.
+pub struct WinitPlatform {
+    // The windows are dropped before the loop they were made in.
+    state: State,
+    event_loop: EventLoop<Wake>,
+    proxy: EventLoopProxy<Wake>,
+    next_id: u32,
+}
+
+impl WinitPlatform {
+    /// Makes the platform. There is one to a process: a second fails while the first exists.
+    pub fn new() -> Result<Self, Error> {
+        if MADE.swap(true, Ordering::SeqCst) {
+            return Err(Error::gpu("a platform already exists in this process"));
+        }
+
+        let built = EventLoop::<Wake>::with_user_event().build();
+
+        let event_loop = match built {
+            Ok(event_loop) => event_loop,
+            Err(error) => {
+                MADE.store(false, Ordering::SeqCst);
+
+                return Err(Error::gpu(format!(
+                    "could not start the event loop: {error}"
+                )));
+            }
+        };
+
+        let proxy = event_loop.create_proxy();
+
+        Ok(Self {
+            state: State::default(),
+            event_loop,
+            proxy,
+            next_id: 1,
+        })
+    }
+
+    /// Turns the requests to close that the program made into events.
+    fn collect_closes(&mut self) {
+        let closes: Vec<WindowId> = self.state.closes.borrow_mut().drain(..).collect();
+
+        self.state
+            .events
+            .extend(closes.into_iter().map(Event::CloseRequested));
+    }
+
+    /// Lets winit deliver what it has, waiting at most `timeout`.
+    fn pump(&mut self, timeout: Option<Duration>) {
+        let status = self.event_loop.pump_app_events(timeout, &mut self.state);
+
+        if let PumpStatus::Exit(_) = status {
+            self.state.events.push_back(Event::Quit);
+        }
+    }
+}
+
+impl Drop for WinitPlatform {
+    fn drop(&mut self) {
+        MADE.store(false, Ordering::SeqCst);
+    }
+}
+
+impl Platform for WinitPlatform {
+    fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error> {
+        let id = WindowId(self.next_id);
+
+        self.next_id += 1;
+        self.state.requests.push((id, desc.clone()));
+
+        for _ in 0..MOST_TURNS_TO_MAKE_A_WINDOW {
+            self.pump(Some(Duration::ZERO));
+
+            if let Some(result) = self.state.made.remove(&id) {
+                return result.map(|()| id);
+            }
+        }
+
+        self.state.requests.retain(|(request, _)| *request != id);
+
+        Err(Error::gpu("the window system did not make the window"))
+    }
+
+    fn destroy_window(&mut self, window: WindowId) {
+        if let Some(gone) = self.state.windows.remove(&window) {
+            self.state.by_winit.remove(&gone.window.id());
+        }
+    }
+
+    fn window(&self, window: WindowId) -> Option<&dyn Window> {
+        self.state.windows.get(&window).map(|w| w as &dyn Window)
+    }
+
+    fn wait_event(&mut self, timeout: Option<Duration>) -> Option<Event> {
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+
+        loop {
+            self.collect_closes();
+
+            if let Some(event) = self.state.events.pop_front() {
+                return Some(event);
+            }
+
+            let left = match deadline {
+                None => None,
+                Some(deadline) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+
+                    if left.is_zero() {
+                        return None;
+                    }
+
+                    Some(left)
+                }
+            };
+
+            // Events that mean nothing to Elegance end a turn too, so go round until the time.
+            self.pump(left);
+        }
+    }
+
+    fn poll_event(&mut self) -> Option<Event> {
+        self.collect_closes();
+
+        if self.state.events.is_empty() {
+            self.pump(Some(Duration::ZERO));
+        }
+
+        self.state.events.pop_front()
+    }
+
+    fn waker(&self) -> Waker {
+        let proxy = self.proxy.clone();
+
+        std::sync::Arc::new(move || {
+            let _ = proxy.send_event(Wake);
+        })
+    }
+
+    fn shows_before_first_frame(&self) -> bool {
+        // A window on Wayland has no surface to draw in until it is shown.
+        matches!(
+            self.event_loop.display_handle().map(|h| h.as_raw()),
+            Ok(RawDisplayHandle::Wayland(_))
+        )
+    }
+}
