@@ -438,7 +438,7 @@ fn a_thread_that_is_asked_to_stop_stops_and_waiters_are_let_go() {
         thread, mailbox, ..
     } = h;
 
-    thread.stop();
+    assert!(thread.stop(), "it stopped");
 
     assert!(started.elapsed() < Duration::from_secs(5));
 
@@ -766,4 +766,25 @@ fn a_device_lost_before_an_image_is_shown_again_answers_for_the_frame_that_had_n
     std::thread::sleep(Duration::from_millis(150));
 
     assert!(h.results().is_empty(), "it is not answered twice");
+}
+
+#[test]
+fn a_thread_that_does_not_stop_in_time_says_so_and_finishes_by_itself_later() {
+    let Some(h) = start() else { return };
+
+    // The thread is held inside a command for longer than stopping waits.
+    let release = hold(&h);
+
+    let Harness {
+        thread, mailbox, ..
+    } = h;
+    let started = Instant::now();
+
+    assert!(!thread.stop(), "it did not stop in time");
+    assert!(started.elapsed() >= elg_render::STOP_TIMEOUT);
+
+    // Let go of it, and it ends by itself: the mailbox is closed when it is done.
+    release.send(()).unwrap();
+
+    assert!(mailbox.wait_until_done(u64::MAX, LONG));
 }

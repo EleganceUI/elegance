@@ -615,14 +615,18 @@ impl RenderThread {
         *self.finished.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stops the thread and waits for it, for at most [`STOP_TIMEOUT`].
-    pub fn stop(mut self) {
-        self.stop_in_place();
+    /// Stops the thread and waits for it, for at most [`STOP_TIMEOUT`]. Returns whether it has
+    /// stopped. When it has not, it may still hold surfaces made from the handles of its windows, and
+    /// the windows, and the platform whose connection to the display they use, must not be destroyed:
+    /// they are left alone, and leaked.
+    #[must_use = "a thread that did not stop may still use its windows, which must then not be destroyed"]
+    pub fn stop(mut self) -> bool {
+        self.stop_in_place()
     }
 
-    fn stop_in_place(&mut self) {
+    fn stop_in_place(&mut self) -> bool {
         let Some(handle) = self.handle.take() else {
-            return;
+            return true;
         };
 
         self.mailbox.request_stop();
@@ -636,8 +640,12 @@ impl RenderThread {
 
         if *done {
             let _ = handle.join();
+
+            true
         } else {
             log_error("the render thread did not stop in time and is left to finish by itself");
+
+            false
         }
     }
 }

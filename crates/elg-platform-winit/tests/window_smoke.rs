@@ -298,7 +298,9 @@ fn run() -> Result<(), String> {
 
     let errors = thread.device_errors();
 
-    thread.stop();
+    if !thread.stop() {
+        return Err("the render thread did not stop".into());
+    }
 
     // Events of the window that nobody has taken yet when it is destroyed: one resize is taken,
     // and what came with it, and a request to close, are left.
