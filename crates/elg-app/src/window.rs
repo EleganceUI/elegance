@@ -1,0 +1,191 @@
+//! What an app gives for a window, and what it holds to act on one.
+
+use elg_display::Scene;
+use elg_geometry::Size;
+use elg_platform::WindowDesc as PlatformWindowDesc;
+use elg_render::{Callback, WindowPresentation};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// How a window is asked for. Sizes are in points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WindowDesc {
+    pub title: String,
+    pub width: i32,
+    pub height: i32,
+    pub resizable: bool,
+    pub min_size: Option<Size>,
+}
+
+impl Default for WindowDesc {
+    fn default() -> Self {
+        Self {
+            title: "Elegance".into(),
+            width: 1280,
+            height: 720,
+            resizable: true,
+            min_size: None,
+        }
+    }
+}
+
+impl WindowDesc {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn size(mut self, width: i32, height: i32) -> Self {
+        self.width = width;
+        self.height = height;
+
+        self
+    }
+
+    pub fn resizable(mut self, resizable: bool) -> Self {
+        self.resizable = resizable;
+
+        self
+    }
+
+    pub fn min_size(mut self, width: f32, height: f32) -> Self {
+        self.min_size = Some(Size::new(width, height));
+
+        self
+    }
+
+    /// What the platform is asked for.
+    pub(crate) fn for_platform(&self) -> PlatformWindowDesc {
+        PlatformWindowDesc {
+            title: self.title.clone(),
+            size: (self.width.max(1) as f32, self.height.max(1) as f32),
+            min_size: self.min_size.map(|size| (size.width, size.height)),
+            resizable: self.resizable,
+        }
+    }
+}
+
+/// What a window asks of its content for one frame.
+#[derive(Debug, Clone)]
+pub struct FrameRequest {
+    /// The window the frame is for.
+    pub window: WindowHandle,
+    /// The size of the content in points.
+    pub size: Size,
+    /// Pixels to a point.
+    pub scale: f32,
+    /// The size of the content in pixels, which is the window's own.
+    pub pixel_size: (u32, u32),
+    /// The time of the frame, in seconds, as animations see it.
+    pub time: f64,
+}
+
+/// What content gives for a frame.
+pub struct Built {
+    pub scene: Scene,
+    /// Whether another frame is wanted at once, because something animates.
+    pub animating: bool,
+}
+
+/// What a window shows. This stands in for a view tree until there is one: the app builds a scene for
+/// each frame the window needs.
+pub trait WindowContent {
+    /// Builds the scene of a frame, which is asked for when the window is made, when it changes size
+    /// or scale or needs showing again, when [`WindowHandle::request_frame`] asks, and while the last
+    /// frame said it animates.
+    fn build(&mut self, request: &FrameRequest) -> Built;
+}
+
+/// The state of one window that the app and the loop share. It belongs to the UI thread.
+pub(crate) struct WindowState {
+    pub presentation: RefCell<WindowPresentation>,
+    /// Set to have the window drawn again.
+    pub frame_requested: Cell<bool>,
+    /// Set to have the window closed, as the user would.
+    pub close_requested: Cell<bool>,
+    /// Whether the window is open.
+    pub open: Cell<bool>,
+}
+
+/// A window an app can act on. It is cheap to copy, belongs to the UI thread, and does nothing once
+/// the window is gone or the app is not running.
+#[derive(Clone)]
+pub struct WindowHandle {
+    state: Option<Rc<WindowState>>,
+}
+
+impl std::fmt::Debug for WindowHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.is_none() {
+            "WindowHandle(none)"
+        } else {
+            "WindowHandle"
+        })
+    }
+}
+
+impl Default for WindowHandle {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+impl PartialEq for WindowHandle {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.state, &other.state) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
+impl WindowHandle {
+    /// A handle to no window, on which everything does nothing.
+    pub fn none() -> Self {
+        Self { state: None }
+    }
+
+    pub(crate) fn of(state: Rc<WindowState>) -> Self {
+        Self { state: Some(state) }
+    }
+
+    pub fn is_none(&self) -> bool {
+        self.state.is_none()
+    }
+
+    /// Asks for the window to be drawn again.
+    pub fn request_frame(&self) {
+        if let Some(state) = &self.state {
+            state.frame_requested.set(true);
+        }
+    }
+
+    /// Closes the window, as the user does. The app quits when its last window closes.
+    pub fn close(&self) {
+        if let Some(state) = &self.state {
+            state.close_requested.set(true);
+        }
+    }
+
+    /// Asks to be told whether the window's frame was presented: `callback` is called once, on the
+    /// UI thread, between events and never inside this call, with true if it was and false if the
+    /// window was hidden or minimized or closed before the result was known. The frame it is about is
+    /// the one the asking turn posts, or the next one when the turn leaves changes for a frame, or
+    /// else the last one drawn.
+    ///
+    /// No platform reports that a frame is on the screen yet: true means it was submitted for
+    /// presentation. Callbacks of a window that is still open when the app stops, of a window that
+    /// has closed, and of a handle to no window, are dropped without being called.
+    pub fn on_presented(&self, callback: impl FnOnce(bool) + 'static) {
+        let Some(state) = &self.state else {
+            return;
+        };
+
+        let callback: Callback = Box::new(callback);
+
+        state.presentation.borrow_mut().ask(callback);
+    }
+}

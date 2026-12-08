@@ -406,6 +406,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "elg-app"
+version = "0.1.0"
+dependencies = [
+ "elg-animation",
+ "elg-core",
+ "elg-display",
+ "elg-geometry",
+ "elg-gpu",
+ "elg-paint",
+ "elg-platform",
+ "elg-platform-winit",
+ "elg-reactive",
+ "elg-render",
+]
+
+[[package]]
 name = "elg-core"
 version = "0.1.0"
 
