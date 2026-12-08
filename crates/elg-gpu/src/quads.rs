@@ -270,9 +270,10 @@ impl Builder {
     fn path(&mut self, c: &PathCommand, clip: &ClipState) {
         let s = self.scale;
         let scale = c.scale * s;
+        // In the pass's own pixels, like every other command's place.
         let offset = Point::new(
-            (c.offset.x + clip.shift.x) * s,
-            (c.offset.y + clip.shift.y) * s,
+            (c.offset.x + clip.shift.x) * s - clip.origin.x,
+            (c.offset.y + clip.shift.y) * s - clip.origin.y,
         );
         let b = c.bounds;
         let shape = Rect::new(

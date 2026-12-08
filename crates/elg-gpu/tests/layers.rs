@@ -306,3 +306,25 @@ fn with_fewer_effects_a_backdrop_blur_is_a_flat_fill() {
     // It does not read what is behind it: 85% white over black, about 0.85 linear.
     assert!(frame.at(4, 4)[0] > 220, "{:?}", frame.at(4, 4));
 }
+
+#[test]
+fn a_path_inside_a_layer_that_does_not_start_at_the_window_corner_lands_in_the_right_place() {
+    let Some(context) = context() else { return };
+    let square = path(
+        &[&[(0.0, 0.0), (6.0, 0.0), (6.0, 6.0), (0.0, 6.0)]],
+        Rect::new(0.0, 0.0, 6.0, 6.0),
+        elg_geometry::Point::new(14.0, 14.0),
+        Color::WHITE,
+        elg_geometry::FillRule::NonZero,
+    );
+    // The layer's image starts at (10, 10), not at the window's corner.
+    let grouped = layer(Rect::new(10.0, 10.0, 16.0, 16.0), 1.0, vec![square]);
+    let frame = draw(&context, &scene(32, 32, Color::BLACK, vec![grouped]));
+    assert_eq!(
+        frame.at(16, 16)[0],
+        255,
+        "the square is where the path put it"
+    );
+    assert_eq!(frame.at(11, 11)[0], 0, "and not at the layer's corner");
+    assert_eq!(frame.at(24, 24)[0], 0);
+}
