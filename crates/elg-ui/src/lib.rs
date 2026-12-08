@@ -5,14 +5,19 @@ mod container;
 mod decoration;
 mod effects;
 mod environment;
+mod environment_ext;
+mod event_element;
+mod events;
 mod frame;
 mod grid;
+mod handlers;
 mod layout;
 mod modifiers;
 mod paint;
 mod prop;
 mod shapes;
 mod stacks;
+mod target;
 mod theme;
 mod tree;
 mod view;
@@ -21,8 +26,16 @@ pub use container::{ContainerLayout, container};
 pub use decoration::DecorationExt;
 pub use effects::EffectsExt;
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
+pub use environment_ext::EnvironmentExt;
+pub use event_element::{DisabledKey, HoverDelayKey};
+pub use events::{
+    ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
+    GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
+    PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
+};
 pub use frame::{Frame, build_frame};
 pub use grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
+pub use handlers::EventExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
 pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
@@ -31,6 +44,7 @@ pub use paint::DisplayList;
 pub use prop::{IntoProp, Prop};
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
+pub use target::{EventBinding, EventTarget};
 pub use theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
     ThemeColors, ThemeKey, TintKey,

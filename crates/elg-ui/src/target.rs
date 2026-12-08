@@ -1,0 +1,158 @@
+//! An element's handler as the dispatcher uses it, with what a disabled view still hears.
+
+use crate::environment::EnvironmentValues;
+use crate::event_element::HoverDelayKey;
+use crate::events::{
+    EventHandler, EventPhase, EventResult, FocusRole, HoverDelay, KeyEvent, MagnifyEvent,
+    PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
+};
+use crate::tree::ElementId;
+use elg_geometry::{Point, Rect};
+use elg_reactive::untrack;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// A handler shared between the element that has it and the dispatcher, which calls it outside any
+/// borrow of the tree.
+pub(crate) type HandlerRef = Rc<RefCell<dyn EventHandler>>;
+
+/// What an element with a handler gives the dispatcher.
+#[derive(Clone)]
+pub struct EventBinding {
+    pub(crate) handler: HandlerRef,
+    pub(crate) enabled: bool,
+    /// Where the element is: its hover delay is read there unless its handler has its own.
+    pub(crate) environment: EnvironmentValues,
+}
+
+/// One element's handler, as it is now. While the view is disabled it hears hover, the end of a
+/// press, scrolling and the loss of focus, and nothing else: its presses go on to the handlers
+/// outside it.
+///
+/// It keeps the handler as it was when it was made, so it can still be used after the element is
+/// gone.
+#[derive(Clone)]
+pub struct EventTarget {
+    id: ElementId,
+    binding: EventBinding,
+}
+
+impl PartialEq for EventTarget {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl EventTarget {
+    pub(crate) fn new(id: ElementId, binding: EventBinding) -> Self {
+        Self { id, binding }
+    }
+
+    pub fn id(&self) -> ElementId {
+        self.id
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.binding.enabled
+    }
+
+    /// Runs `f` on the handler. A handler that is already running, which only happens when it was
+    /// called from itself, hears nothing more.
+    fn with<R: Default>(&self, f: impl FnOnce(&mut dyn EventHandler) -> R) -> R {
+        match self.binding.handler.try_borrow_mut() {
+            Ok(mut handler) => f(&mut *handler),
+            Err(_) => R::default(),
+        }
+    }
+
+    fn while_enabled<R: Default>(&self, f: impl FnOnce(&mut dyn EventHandler) -> R) -> R {
+        if self.binding.enabled {
+            self.with(f)
+        } else {
+            R::default()
+        }
+    }
+
+    pub fn pointer(&self, event: &PointerEvent, frame: Rect) -> EventResult {
+        let passes = matches!(event.kind, PointerKind::Hover | PointerKind::Cancel);
+
+        if self.binding.enabled || passes {
+            self.with(|handler| handler.pointer(event, frame))
+        } else {
+            EventResult::NONE
+        }
+    }
+
+    pub fn hover(&self, inside: bool) -> EventResult {
+        self.with(|handler| handler.hover(inside))
+    }
+
+    pub fn scroll(&self, event: &ScrollEvent, frame: Rect) -> EventResult {
+        self.with(|handler| handler.scroll(event, frame))
+    }
+
+    pub fn focus(&self, focused: bool) -> EventResult {
+        self.with(|handler| handler.focus(focused))
+    }
+
+    pub fn key(&self, event: &KeyEvent) -> EventResult {
+        self.while_enabled(|handler| handler.key(event))
+    }
+
+    pub fn text_input(&self, event: &TextInputEvent) -> EventResult {
+        self.while_enabled(|handler| handler.text_input(event))
+    }
+
+    pub fn magnify(&self, event: &MagnifyEvent) -> EventResult {
+        self.while_enabled(|handler| handler.magnify(event))
+    }
+
+    pub fn rotate(&self, event: &RotateEvent) -> EventResult {
+        self.while_enabled(|handler| handler.rotate(event))
+    }
+
+    pub fn two_finger_double_tap(&self, location: Point) -> EventResult {
+        self.while_enabled(|handler| handler.two_finger_double_tap(location))
+    }
+
+    pub fn pointer_style(&self, location: Point) -> PointerStyle {
+        if self.binding.enabled {
+            self.with(|handler| handler.pointer_style(location))
+        } else {
+            PointerStyle::Automatic
+        }
+    }
+
+    pub fn focusable(&self) -> bool {
+        self.binding.enabled && self.with(|handler| handler.focusable())
+    }
+
+    pub fn accepts_text_input(&self) -> bool {
+        self.binding.enabled && self.with(|handler| handler.accepts_text_input())
+    }
+
+    pub fn phase(&self) -> EventPhase {
+        self.with(|handler| handler.phase())
+    }
+
+    /// How the element takes part in keyboard focus. A disabled view that takes focus out of
+    /// what is inside it still does.
+    pub fn focus_role(&self) -> FocusRole {
+        self.with(|handler| handler.focus_role())
+    }
+
+    pub fn covers_frame(&self) -> bool {
+        self.with(|handler| handler.covers_frame())
+    }
+
+    pub fn drags_window(&self) -> bool {
+        self.with(|handler| handler.drags_window())
+    }
+
+    /// The delay before this handler hears hover changes: its own, or the environment's.
+    pub fn hover_delay(&self) -> HoverDelay {
+        let own = self.with(|handler| handler.hover_delay());
+
+        own.unwrap_or_else(|| untrack(|| self.binding.environment.get::<HoverDelayKey>()))
+    }
+}

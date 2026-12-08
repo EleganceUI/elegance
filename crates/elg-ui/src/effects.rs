@@ -274,6 +274,10 @@ impl ElementKind for EffectElement {
         self.add_faded(inner.commands, list);
     }
 
+    fn content_offset(&self) -> Point {
+        self.offset
+    }
+
     fn hit(
         &mut self,
         layout: &mut Layout<'_>,

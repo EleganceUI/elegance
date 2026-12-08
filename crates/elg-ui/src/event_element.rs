@@ -1,0 +1,171 @@
+//! The element of a view that has a handler of events, and the environment values that say how
+//! handlers behave.
+
+use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::events::{EventHandler, HoverDelay, contains};
+use crate::layout::Layout;
+use crate::paint::DisplayList;
+use crate::prop::Prop;
+use crate::target::{EventBinding, HandlerRef};
+use crate::tree::{Change, ElementId, ElementKind};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// Whether the views below are disabled: their handlers hear no presses, keys or text, and focus
+/// leaves them.
+pub struct DisabledKey;
+
+impl EnvironmentKey for DisabledKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.disabled";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
+
+/// The hover delay of the handlers below that have none of their own.
+pub struct HoverDelayKey;
+
+impl EnvironmentKey for HoverDelayKey {
+    type Value = HoverDelay;
+
+    const NAME: &'static str = "elg.hover_delay";
+
+    fn default_value(_: &EnvironmentValues) -> HoverDelay {
+        HoverDelay::default()
+    }
+}
+
+/// A view's element that hears events. Layout, painting and hit testing pass through to the
+/// content, which is its one child.
+pub(crate) struct EventElement {
+    binding: EventBinding,
+}
+
+impl EventElement {
+    fn content(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+}
+
+impl ElementKind for EventElement {
+    fn name(&self) -> &'static str {
+        "Event"
+    }
+
+    fn event_binding(&self) -> Option<EventBinding> {
+        Some(self.binding.clone())
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        Self::content(layout, id).map_or(Size::default(), |content| {
+            layout.size_that_fits(content, proposal)
+        })
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        if let Some(content) = Self::content(layout, id) {
+            layout.place(content, Point::new(bounds.x, bounds.y), proposal);
+        }
+    }
+
+    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        Self::content(layout, id).map_or(0.0, |content| layout.layout_priority(content))
+    }
+
+    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        Self::content(layout, id).map_or(0.0, |content| layout.z_index(content))
+    }
+
+    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
+        Self::content(layout, id).is_some_and(|content| layout.is_spacer(content))
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        if let Some(content) = Self::content(layout, id) {
+            layout.paint(content, list);
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        let hit =
+            Self::content(layout, id).is_some_and(|content| layout.hit_test(content, point, path));
+
+        // A handler that covers its frame is hit in all of it, where the content is not.
+        hit || (self.binding.handler.borrow().covers_frame()
+            && contains(layout.frame_of(id), point))
+    }
+}
+
+/// A view with a handler of events around it.
+struct Handled {
+    content: View,
+    make: Rc<dyn Fn(&LowerContext) -> HandlerRef>,
+}
+
+impl ViewNode for Handled {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let handler = (self.make)(context);
+        let drags_window = handler.borrow().drags_window();
+
+        let id = context.tree().insert(EventElement {
+            binding: EventBinding {
+                handler,
+                enabled: true,
+                environment: context.environment().clone(),
+            },
+        });
+
+        // A window drag area moves the window even when it is disabled.
+        if !drags_window {
+            context.bind(
+                id,
+                Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+                |element: &mut EventElement, enabled| {
+                    element.binding.enabled = enabled;
+
+                    Change::None
+                },
+            );
+        }
+
+        let content = self.content.lower(context);
+
+        context.tree().attach(id, content);
+
+        id
+    }
+}
+
+/// A handler to share between its element and the dispatcher.
+pub(crate) fn handler_ref(handler: impl EventHandler + 'static) -> HandlerRef {
+    Rc::new(RefCell::new(handler))
+}
+
+/// Puts a handler around `content`. A handler is made for each mount, so it can keep what it
+/// needs of a press or a gesture.
+pub(crate) fn handled(
+    content: impl IntoView,
+    make: impl Fn(&LowerContext) -> HandlerRef + 'static,
+) -> View {
+    View::new(Handled {
+        content: content.into_view(),
+        make: Rc::new(make),
+    })
+}

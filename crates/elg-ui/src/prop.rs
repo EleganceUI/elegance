@@ -1,6 +1,7 @@
 //! Reactive arguments: a plain value, or anything that produces one.
 
 use crate::environment::EnvironmentValues;
+use crate::events::PointerStyle;
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Binding, Computed, Signal, State};
 use std::rc::Rc;
@@ -149,7 +150,17 @@ macro_rules! closure_props {
 }
 
 closure_props!(
-    bool, f32, f64, i32, i64, u32, usize, String, Color, ShapeStyle
+    bool,
+    f32,
+    f64,
+    i32,
+    i64,
+    u32,
+    usize,
+    String,
+    Color,
+    ShapeStyle,
+    PointerStyle,
 );
 
 impl IntoProp<ShapeStyle> for State<Color> {

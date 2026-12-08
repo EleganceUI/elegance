@@ -532,6 +532,7 @@ dependencies = [
  "elg-display",
  "elg-geometry",
  "elg-paint",
+ "elg-platform",
  "elg-reactive",
 ]
 

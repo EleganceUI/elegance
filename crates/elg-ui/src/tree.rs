@@ -9,6 +9,7 @@
 
 use crate::layout::{Layout, LayoutState};
 use crate::paint::DisplayList;
+use crate::target::{EventBinding, EventTarget};
 use elg_core::throw_usage;
 use elg_geometry::{Point, ProposedSize, Size};
 use elg_reactive::DeferEffects;
@@ -76,6 +77,16 @@ pub trait ElementKind: Any {
     /// [`Layout::layout_children`] does: it takes no space and no gap.
     fn flattened_by_layouts(&self) -> bool {
         false
+    }
+
+    /// The handler of events the element has, if it has one.
+    fn event_binding(&self) -> Option<EventBinding> {
+        None
+    }
+
+    /// How far what is inside the element is drawn, and hit, from where it was laid out.
+    fn content_offset(&self) -> Point {
+        Point::default()
     }
 
     /// The sizes kept for the element were dropped: it, or something inside it, changed. Runs
@@ -435,6 +446,48 @@ impl TreeRef {
         }
 
         Some(())
+    }
+
+    /// The handler of events of the element, as it is now; `None` for an element that has none, or
+    /// that is gone.
+    pub fn event_target(&self, id: ElementId) -> Option<EventTarget> {
+        let binding = self.borrow().get(id)?.kind.as_ref()?.event_binding()?;
+
+        Some(EventTarget::new(id, binding))
+    }
+
+    /// How far what is drawn inside the element is from where it was laid out: the offsets of the
+    /// elements above it. A point in the window is moved back by it to be where the element was
+    /// laid out.
+    pub fn drawn_shift(&self, id: ElementId) -> Point {
+        let tree = self.borrow();
+        let mut shift = Point::default();
+        let mut above = tree.get(id).and_then(|content| content.parent);
+
+        while let Some(parent) = above {
+            let Some(content) = tree.get(parent) else {
+                break;
+            };
+
+            if let Some(kind) = &content.kind {
+                let offset = kind.content_offset();
+
+                shift = Point::new(shift.x + offset.x, shift.y + offset.y);
+            }
+
+            above = content.parent;
+        }
+
+        shift
+    }
+
+    /// What the element draws is different: a frame is needed.
+    pub fn invalidate_paint(&self, id: ElementId) {
+        let mut tree = self.borrow_mut();
+
+        if tree.get(id).is_some() {
+            tree.changed = true;
+        }
     }
 
     /// Something that affects the size of the element changed: sizes kept for it and what is above
