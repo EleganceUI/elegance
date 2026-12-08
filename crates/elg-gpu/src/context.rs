@@ -133,13 +133,22 @@ impl PipelineCaching {
     }
 }
 
-/// Picks the adapter the options ask for.
-fn pick_adapter(instance: &wgpu::Instance, options: GpuOptions) -> Result<wgpu::Adapter, Error> {
+/// Picks the adapter the options ask for, one that can present to `surface` when there is one.
+fn pick_adapter(
+    instance: &wgpu::Instance,
+    options: GpuOptions,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, Error> {
+    let presents =
+        |adapter: &wgpu::Adapter| surface.is_none_or(|s| adapter.is_surface_supported(s));
+
     // A software adapter is asked for by type: the fallback flag alone does not reliably pick one.
     let software = options.prefer_software.then(|| {
         pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
             .into_iter()
-            .find(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
+            .find(|adapter| {
+                adapter.get_info().device_type == wgpu::DeviceType::Cpu && presents(adapter)
+            })
     });
 
     if let Some(adapter) = software.flatten() {
@@ -148,6 +157,7 @@ fn pick_adapter(instance: &wgpu::Instance, options: GpuOptions) -> Result<wgpu::
 
     let request = wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: surface,
         ..Default::default()
     };
 
@@ -210,10 +220,21 @@ impl GpuContext {
     /// Creates a device. Errors the device reports later are logged and counted in
     /// [`errors`](Self::errors), never fatal.
     pub fn new(options: GpuOptions) -> Result<Self, Error> {
+        Self::new_for_surface(options, |_| None).map(|(context, _)| context)
+    }
+
+    /// Like [`new`](Self::new), on an adapter that can present to the surface that `make_surface`
+    /// makes from the context's instance. A surface must come from the instance its adapter does,
+    /// so it is made here and handed back. When `make_surface` gives none, any adapter will do.
+    pub fn new_for_surface(
+        options: GpuOptions,
+        make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
+    ) -> Result<(Self, Option<wgpu::Surface<'static>>), Error> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
 
-        let adapter = pick_adapter(&instance, options)?;
+        let surface = make_surface(&instance);
+        let adapter = pick_adapter(&instance, options, surface.as_ref())?;
         let info = adapter.get_info();
 
         let errors = Arc::new(ErrorLog::default());
@@ -221,7 +242,7 @@ impl GpuContext {
 
         let effects = resolve_effects(options.effects, kind_of(&info));
 
-        Ok(Self {
+        let context = Self {
             instance,
             adapter,
             device,
@@ -232,7 +253,9 @@ impl GpuContext {
             errors,
             generation: 0,
             pipelines: PipelineCaching::none(),
-        })
+        };
+
+        Ok((context, surface))
     }
 
     /// Replaces a lost device with a new one, on the same adapter when it still works and on a
@@ -240,6 +263,12 @@ impl GpuContext {
     /// the device was not lost. Everything made on the old device is useless afterwards, which
     /// [`generation`](Self::generation) tells renderers. Fails only when no device can be made.
     pub fn recover(&mut self) -> Result<bool, Error> {
+        self.recover_for(None)
+    }
+
+    /// Like [`recover`](Self::recover); a fresh choice of adapter is one that can present to
+    /// `surface`, when there is one.
+    pub fn recover_for(&mut self, surface: Option<&wgpu::Surface<'_>>) -> Result<bool, Error> {
         if !self.errors.device_lost() {
             return Ok(false);
         }
@@ -250,7 +279,7 @@ impl GpuContext {
             Ok(opened) => opened,
             Err(_) => {
                 // The adapter went with the device: choose again.
-                let adapter = pick_adapter(&self.instance, self.options)?;
+                let adapter = pick_adapter(&self.instance, self.options, surface)?;
                 let opened = open_device(&adapter, &self.errors)?;
 
                 self.info = adapter.get_info();
