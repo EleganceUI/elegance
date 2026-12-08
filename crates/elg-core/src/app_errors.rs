@@ -183,21 +183,23 @@ pub fn report_app_exception(exception: AppException, code: AppCode) {
         resume_unwind(exception.into_payload());
     }
     let message = exception.message();
-    let repeated = with(|s| {
-        let frame = s.frame;
-        match &mut s.streak {
-            Some(streak)
-                if streak.code == code
-                    && streak.message == message
-                    && frame - streak.frame <= 1 =>
-            {
-                streak.times += 1;
-                streak.frame = frame;
-                true
+    // An out-of-memory report always counts: it must reach `fatal` even right after a repeat.
+    let repeated = !exception.is_out_of_memory()
+        && with(|s| {
+            let frame = s.frame;
+            match &mut s.streak {
+                Some(streak)
+                    if streak.code == code
+                        && streak.message == message
+                        && frame - streak.frame <= 1 =>
+                {
+                    streak.times += 1;
+                    streak.frame = frame;
+                    true
+                }
+                _ => false,
             }
-            _ => false,
-        }
-    });
+        });
     if repeated {
         return;
     }
@@ -364,6 +366,16 @@ mod tests {
             codes,
             [AppCode::Body, AppCode::Effect, AppCode::Body, AppCode::Body]
         );
+        end_app_errors();
+    }
+
+    #[test]
+    fn running_out_of_memory_right_after_a_repeat_still_ends_the_run() {
+        begin_app_errors();
+        run_app_code(AppCode::Body, || throw_usage("out of memory"));
+        run_app_code(AppCode::Body, || std::panic::panic_any(OutOfMemory));
+        let (_, ended) = collect(ErrorAction::Resume);
+        assert!(ended.unwrap().is_out_of_memory());
         end_app_errors();
     }
 

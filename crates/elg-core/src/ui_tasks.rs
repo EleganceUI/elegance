@@ -54,7 +54,16 @@ pub fn post_ui_task(task: impl FnOnce() + Send + 'static) {
 /// Starts a run: Elegance's tasks from earlier runs are dropped unrun.
 pub fn begin_ui_tasks() {
     let run = RUN.fetch_add(1, Ordering::Relaxed) + 1;
-    lock(&QUEUE).retain(|task| task.app || task.run == run);
+    let dropped: Vec<Task> = {
+        let mut queue = lock(&QUEUE);
+        let (keep, stale): (VecDeque<Task>, VecDeque<Task>) = std::mem::take(&mut *queue)
+            .into_iter()
+            .partition(|task| task.app || task.run == run);
+        *queue = keep;
+        stale.into()
+    };
+    // Dropped outside the lock: a captured value may post a task as it goes.
+    drop(dropped);
 }
 
 /// Ends a run: Elegance's tasks that have not run are dropped, the app's stay queued.
@@ -195,6 +204,23 @@ mod tests {
         run_ui_tasks();
         assert_eq!(*lock(&seen), ["app"]);
         end_ui_tasks();
+    }
+
+    #[test]
+    fn dropping_a_stale_task_that_posts_a_task_does_not_deadlock() {
+        struct PostsOnDrop;
+        impl Drop for PostsOnDrop {
+            fn drop(&mut self) {
+                post_to_ui_thread(|| {});
+            }
+        }
+        let _guard = serial();
+        begin_ui_tasks();
+        let held = PostsOnDrop;
+        post_ui_task(move || drop(held));
+        begin_ui_tasks();
+        end_ui_tasks();
+        run_ui_tasks();
     }
 
     #[test]
