@@ -4,13 +4,16 @@
 //! and not the elements: what it holds can go from the tree at any time, and is let go of, with a
 //! cancel for what had begun, the next time the dispatcher is used.
 
-use crate::events::{EventPhase, EventResult, FocusRole, PointerEvent, PointerKind, PointerStyle};
+use crate::events::{
+    EventPhase, EventResult, FocusRole, KeyEvent, KeyKind, MagnifyEvent, PointerEvent, PointerKind,
+    PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
+};
 use crate::focus::{FocusManager, is_stop};
 use crate::target::EventTarget;
 use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
-use elg_platform::{Modifiers, PointerButton};
+use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
 use elg_reactive::DeferEffects;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -44,7 +47,26 @@ pub struct EventDispatcher {
     press_dead: bool,
     last_location: Point,
     pointer_inside: bool,
+    /// Up and Down, Home and End move focus, as in menus.
+    menu_navigation: bool,
+    /// Where scrolling stays until it pauses: with the view that took its first event.
+    wheel_latched: Option<EventTarget>,
+    /// The scroll that is latched came in phases.
+    wheel_phased: bool,
+    last_wheel: f64,
+    last_wheel_location: Point,
+    /// Pinches and twists stay with the view that took their beginning.
+    magnify_latched: Option<EventTarget>,
+    rotate_latched: Option<EventTarget>,
+    magnify_scale: f32,
+    rotate_degrees: f32,
 }
+
+/// How long a wheel gesture goes on without events.
+const WHEEL_PAUSE: f64 = 0.5;
+/// The pointer moving this far, this long after the wheel, ends the wheel gesture.
+const WHEEL_MOVE_GRACE: f64 = 0.1;
+const WHEEL_MOVE_SLOP: f32 = 4.0;
 
 impl EventDispatcher {
     pub fn new(tree: &TreeRef, root: ElementId, focus: FocusManager) -> Self {
@@ -59,6 +81,15 @@ impl EventDispatcher {
             press_dead: false,
             last_location: Point::default(),
             pointer_inside: false,
+            menu_navigation: false,
+            wheel_latched: None,
+            wheel_phased: false,
+            last_wheel: 0.0,
+            last_wheel_location: Point::default(),
+            magnify_latched: None,
+            rotate_latched: None,
+            magnify_scale: 1.0,
+            rotate_degrees: 0.0,
         }
     }
 
@@ -142,6 +173,45 @@ impl EventDispatcher {
 
             this.update_hover(&[])
         })
+    }
+
+    /// Up and Down move focus like Tab and Shift+Tab, and Home and End go to the first and last
+    /// stop, for the keys that nothing took: for menus.
+    pub fn set_menu_navigation(&mut self, enabled: bool) {
+        self.menu_navigation = enabled;
+    }
+
+    /// A key went down or up. It goes to the view that has focus and then to the views around
+    /// it; with no focus, to the root of the window alone. What nothing takes, Tab moves focus
+    /// with.
+    pub fn key(&mut self, event: KeyEvent) -> bool {
+        self.entry(false, |this| this.key_now(&event))
+    }
+
+    /// Text typed, or composed by an input method. It goes to the view that has focus and the
+    /// views around it, and is dropped when nothing has focus.
+    pub fn text_input(&mut self, event: &TextInputEvent) -> bool {
+        self.entry(false, |this| this.text_now(event))
+    }
+
+    /// The wheel or a touch pad scrolled, with the location in the window.
+    pub fn scroll(&mut self, event: ScrollEvent) -> bool {
+        self.entry(false, |this| this.scroll_now(event))
+    }
+
+    /// A pinch. Its `scale` is worked out here, from the deltas since it began.
+    pub fn magnify(&mut self, event: MagnifyEvent) -> bool {
+        self.entry(false, |this| this.magnify_now(event))
+    }
+
+    /// A twist. Its `degrees` are worked out here, from the deltas since it began.
+    pub fn rotate(&mut self, event: RotateEvent) -> bool {
+        self.entry(false, |this| this.rotate_now(event))
+    }
+
+    /// A tap of two fingers, twice.
+    pub fn two_finger_double_tap(&mut self, location: Point) -> bool {
+        self.entry(false, |this| this.double_tap_now(location))
     }
 
     /// Tells the handlers whose hover delay has passed.
@@ -287,9 +357,54 @@ impl EventDispatcher {
             }
         }
 
+        let gone = |held: &Option<EventTarget>, tree: &TreeRef| {
+            held.as_ref().is_some_and(|held| !tree.contains(held.id()))
+        };
+
+        if gone(&self.wheel_latched, &self.tree) {
+            self.wheel_latched = None;
+        }
+
+        if gone(&self.magnify_latched, &self.tree)
+            && let Some(latched) = self.magnify_latched.take()
+        {
+            redraw |= self.cancel_magnify(&latched);
+        }
+
+        if gone(&self.rotate_latched, &self.tree)
+            && let Some(latched) = self.rotate_latched.take()
+        {
+            redraw |= self.cancel_rotate(&latched);
+        }
+
         self.focus.release_gone();
 
         redraw
+    }
+
+    /// Tells the handler, as it is, that its pinch was cancelled.
+    fn cancel_magnify(&self, target: &EventTarget) -> bool {
+        let event = MagnifyEvent {
+            location: self.last_location,
+            scale: self.magnify_scale,
+            delta: 1.0,
+            phase: GesturePhase::Cancelled,
+        };
+        let result = target.with_real(|handler| handler.magnify(&event));
+
+        self.drawn(target, result).redraw
+    }
+
+    fn cancel_rotate(&self, target: &EventTarget) -> bool {
+        let event = RotateEvent {
+            location: self.last_location,
+            degrees: self.rotate_degrees,
+            delta: 0.0,
+            phase: GesturePhase::Cancelled,
+        };
+        let result = target.with_real(|handler| handler.rotate(&event));
+
+        self.drawn(target, result).redraw
     }
 
     /// The event as the element sees it: where the element was laid out, which differs from where
@@ -460,6 +575,19 @@ impl EventDispatcher {
     }
 
     fn moved(&mut self, location: Point) -> bool {
+        // Moving the mouse ends a wheel gesture, but not right after the wheel, when a hand on the
+        // wheel moves it a little.
+        let from = self.last_wheel_location;
+        let apart = (location.x - from.x).hypot(location.y - from.y);
+
+        if self.wheel_latched.is_some()
+            && !self.wheel_phased
+            && seconds_now() - self.last_wheel > WHEEL_MOVE_GRACE
+            && apart > WHEEL_MOVE_SLOP
+        {
+            self.wheel_latched = None;
+        }
+
         self.last_location = location;
         self.pointer_inside = true;
 
@@ -564,6 +692,22 @@ impl EventDispatcher {
                 .redraw;
         }
 
+        for kind in [GestureKind::Magnify, GestureKind::Rotate] {
+            let disabled = self
+                .latched(kind)
+                .clone()
+                .filter(|latched| !self.fresh(latched).enabled());
+
+            if let Some(latched) = disabled {
+                *self.latched(kind) = None;
+
+                redraw |= match kind {
+                    GestureKind::Magnify => self.cancel_magnify(&latched),
+                    GestureKind::Rotate => self.cancel_rotate(&latched),
+                };
+            }
+        }
+
         // Focus leaves a view that cannot have it any more.
         if let Some(focused) = self.focus.focused()
             && !self
@@ -572,6 +716,285 @@ impl EventDispatcher {
                 .is_some_and(|target| is_stop(&self.tree, focused, &target))
         {
             redraw |= self.focus.focus(None, false, false);
+        }
+
+        redraw
+    }
+}
+
+/// The gestures of two fingers that are followed from their beginning.
+#[derive(Clone, Copy)]
+enum GestureKind {
+    Magnify,
+    Rotate,
+}
+
+impl EventDispatcher {
+    fn latched(&mut self, kind: GestureKind) -> &mut Option<EventTarget> {
+        match kind {
+            GestureKind::Magnify => &mut self.magnify_latched,
+            GestureKind::Rotate => &mut self.rotate_latched,
+        }
+    }
+
+    /// The handlers of the focused element and of what is around it, outermost first; with
+    /// nothing focused, those of the root alone if `or_root`.
+    fn route(&self, or_root: bool) -> Vec<EventTarget> {
+        match self.focus.focused() {
+            Some(focused) => self.chain_to(focused),
+            None if or_root => self.tree.event_target(self.root).into_iter().collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// Offers an event to the handlers of a route, the capture phase from the outermost in and
+    /// then the bubble phase from the innermost out, until one takes it. `offer` gives it to
+    /// one handler.
+    fn offer_along(
+        &mut self,
+        route: &[EventTarget],
+        mut offer: impl FnMut(&mut Self, &EventTarget) -> EventResult,
+    ) -> bool {
+        let mut redraw = false;
+
+        for phase in [EventPhase::Capture, EventPhase::Bubble] {
+            let order: Vec<&EventTarget> = match phase {
+                EventPhase::Capture => route.iter().collect(),
+                EventPhase::Bubble => route.iter().rev().collect(),
+            };
+
+            for target in order.into_iter().filter(|target| target.phase() == phase) {
+                let result = offer(self, target);
+                let result = self.drawn(target, result);
+
+                redraw |= result.redraw;
+
+                if result.consumed {
+                    self.consumed = true;
+
+                    return redraw;
+                }
+            }
+        }
+
+        redraw
+    }
+
+    fn key_now(&mut self, event: &KeyEvent) -> bool {
+        let route = self.route(true);
+        let redraw = self.offer_along(&route, |_, target| target.key(event));
+
+        if self.consumed {
+            return redraw;
+        }
+
+        let held = &event.modifiers;
+        let plain_tab = event.kind == KeyKind::Down
+            && event.key == Key::Tab
+            && !(held.control || held.alt || held.super_key);
+
+        if plain_tab {
+            return redraw | self.move_focus(!held.shift);
+        }
+
+        if self.menu_navigation && event.kind == KeyKind::Down {
+            return redraw
+                | match event.key {
+                    Key::Down => self.move_focus(true),
+                    Key::Up => self.move_focus(false),
+                    Key::Home => self.focus_edge(true),
+                    Key::End => self.focus_edge(false),
+                    _ => false,
+                };
+        }
+
+        redraw
+    }
+
+    /// Moves focus to the next stop in tree order, or the previous one, from the one that has it,
+    /// or to the first or last when none has. It wraps around at the ends.
+    fn move_focus(&mut self, forward: bool) -> bool {
+        let order = self.focus.order(self.root);
+
+        if order.is_empty() {
+            return false;
+        }
+
+        let current = self
+            .focus
+            .focused()
+            .and_then(|focused| order.iter().position(|id| *id == focused));
+        let next = match current {
+            None if forward => order[0],
+            None => order[order.len() - 1],
+            Some(index) if forward => order[(index + 1) % order.len()],
+            Some(index) => order[(index + order.len() - 1) % order.len()],
+        };
+
+        // The dispatcher moved focus on its own.
+        self.consumed = true;
+
+        self.focus.focus(Some(next), true, true)
+    }
+
+    fn focus_edge(&mut self, first: bool) -> bool {
+        let order = self.focus.order(self.root);
+        let edge = if first { order.first() } else { order.last() };
+
+        let Some(edge) = edge.copied() else {
+            return false;
+        };
+
+        self.consumed = true;
+
+        self.focus.focus(Some(edge), true, true)
+    }
+
+    fn text_now(&mut self, event: &TextInputEvent) -> bool {
+        let route = self.route(false);
+
+        self.offer_along(&route, |_, target| target.text_input(event))
+    }
+
+    fn scroll_now(&mut self, mut event: ScrollEvent) -> bool {
+        let location = event.location;
+        let now = seconds_now();
+        let phased = event.phase != GesturePhase::None;
+
+        event.window_location = location;
+        self.last_location = location;
+        self.pointer_inside = true;
+
+        // Fingers touching down start a gesture of their own, and so does a wheel that paused.
+        let new_gesture = if phased {
+            event.phase == GesturePhase::Began && !event.momentum
+        } else {
+            self.wheel_phased || now - self.last_wheel > WHEEL_PAUSE
+        };
+
+        if new_gesture {
+            self.wheel_latched = None;
+        }
+
+        self.wheel_phased = phased;
+        self.last_wheel = now;
+        self.last_wheel_location = location;
+
+        // Latched: to that view and the ones around it, wherever the pointer is. Otherwise to
+        // what is under the pointer, and the view that takes it is latched.
+        let path = match &self.wheel_latched {
+            Some(latched) => self.chain_to(latched.id()),
+            None => self.path_at(location),
+        };
+
+        self.offer_along(&path, |this, target| {
+            let local = this.local_scroll(&event, target);
+            let result = target.scroll(&local, this.frame_of(target));
+
+            if result.consumed && this.wheel_latched.is_none() {
+                this.wheel_latched = Some(target.clone());
+            }
+
+            result
+        })
+    }
+
+    /// The scroll as the view sees it, where it was laid out.
+    fn local_scroll(&self, event: &ScrollEvent, target: &EventTarget) -> ScrollEvent {
+        let shift = self.tree.drawn_shift(target.id());
+
+        ScrollEvent {
+            location: Point::new(event.location.x - shift.x, event.location.y - shift.y),
+            ..*event
+        }
+    }
+
+    fn magnify_now(&mut self, mut event: MagnifyEvent) -> bool {
+        self.magnify_scale = match event.phase {
+            GesturePhase::Began => event.delta,
+            _ => self.magnify_scale * event.delta,
+        };
+        event.scale = self.magnify_scale;
+
+        self.last_location = event.location;
+
+        self.follow(
+            GestureKind::Magnify,
+            event.location,
+            event.phase,
+            |target| target.magnify(&event),
+        )
+    }
+
+    fn rotate_now(&mut self, mut event: RotateEvent) -> bool {
+        self.rotate_degrees = match event.phase {
+            GesturePhase::Began => event.delta,
+            _ => self.rotate_degrees + event.delta,
+        };
+        event.degrees = self.rotate_degrees;
+
+        self.last_location = event.location;
+
+        self.follow(GestureKind::Rotate, event.location, event.phase, |target| {
+            target.rotate(&event)
+        })
+    }
+
+    /// The beginning of a pinch or twist goes to the innermost view under the pointer that takes
+    /// it, and the rest to that one.
+    fn follow(
+        &mut self,
+        kind: GestureKind,
+        location: Point,
+        phase: GesturePhase,
+        deliver: impl Fn(&EventTarget) -> EventResult,
+    ) -> bool {
+        let mut redraw = false;
+
+        if matches!(phase, GesturePhase::Began | GesturePhase::None) {
+            *self.latched(kind) = None;
+
+            for target in self.path_at(location).into_iter().rev() {
+                let result = self.drawn(&target, deliver(&target));
+
+                redraw |= result.redraw;
+
+                if result.consumed {
+                    self.consumed = true;
+                    *self.latched(kind) = Some(target);
+
+                    break;
+                }
+            }
+        } else if let Some(latched) = self.latched(kind).clone() {
+            let latched = self.fresh(&latched);
+
+            let result = self.drawn(&latched, deliver(&latched));
+
+            redraw = result.redraw;
+            self.consumed |= result.consumed;
+        }
+
+        if matches!(phase, GesturePhase::Ended | GesturePhase::Cancelled) {
+            *self.latched(kind) = None;
+        }
+
+        redraw
+    }
+
+    fn double_tap_now(&mut self, location: Point) -> bool {
+        let mut redraw = false;
+
+        for target in self.path_at(location).into_iter().rev() {
+            let result = self.drawn(&target, target.two_finger_double_tap(location));
+
+            redraw |= result.redraw;
+
+            if result.consumed {
+                self.consumed = true;
+
+                break;
+            }
         }
 
         redraw

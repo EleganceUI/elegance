@@ -65,6 +65,11 @@ impl EventTarget {
         }
     }
 
+    /// Runs `f` on the handler as it is, whether the view is disabled or not.
+    pub(crate) fn with_real<R: Default>(&self, f: impl FnOnce(&mut dyn EventHandler) -> R) -> R {
+        self.with(f)
+    }
+
     fn while_enabled<R: Default>(&self, f: impl FnOnce(&mut dyn EventHandler) -> R) -> R {
         if self.binding.enabled {
             self.with(f)

@@ -1,76 +1,14 @@
 //! Keyboard focus: what can take it, the order of Tab, and the views that follow it. The cases are
-//! those of the C++ tab order tests, as far as they do not need Tab itself, which the dispatcher
-//! brings.
+//! those of the C++ tab order tests, as far as they do not need Tab itself, which the tests of the
+//! dispatcher do.
 
 mod common;
 
-use common::Window;
+use common::{Stops, Window, small_square as square};
 use elg_reactive::State;
-use elg_ui::{
-    EventExt, EventHandler, EventResult, FocusRole, HStack, IntoView, Rectangle, ShapeExt, VStack,
-    View, ViewExt,
-};
-use std::cell::{Cell, RefCell};
+use elg_ui::{EventExt, FocusRole, HStack, VStack};
+use std::cell::Cell;
 use std::rc::Rc;
-
-/// A focus stop that logs its name when it gets focus, and counts how often it is asked whether it
-/// can take it.
-struct Stop {
-    name: &'static str,
-    log: Rc<RefCell<Vec<String>>>,
-    asked: Rc<Cell<u32>>,
-}
-
-impl EventHandler for Stop {
-    fn focusable(&self) -> bool {
-        self.asked.set(self.asked.get() + 1);
-
-        true
-    }
-
-    fn focus(&mut self, focused: bool) -> EventResult {
-        self.log
-            .borrow_mut()
-            .push(format!("{}{}", if focused { "+" } else { "-" }, self.name));
-
-        EventResult::NONE
-    }
-}
-
-struct Stops {
-    log: Rc<RefCell<Vec<String>>>,
-    asked: Rc<Cell<u32>>,
-}
-
-impl Stops {
-    fn new() -> Self {
-        Self {
-            log: Rc::default(),
-            asked: Rc::default(),
-        }
-    }
-
-    fn stop(&self, name: &'static str) -> View {
-        let (log, asked) = (self.log.clone(), self.asked.clone());
-
-        square().with_handler(move || Stop {
-            name,
-            log: log.clone(),
-            asked: asked.clone(),
-        })
-    }
-
-    fn log(&self) -> Vec<String> {
-        self.log.borrow().clone()
-    }
-}
-
-fn square() -> View {
-    Rectangle
-        .fill(common::black())
-        .frame(20.0, 20.0)
-        .into_view()
-}
 
 #[test]
 fn the_order_is_the_stops_in_tree_order_and_a_scope_with_nothing_inside_is_one() {

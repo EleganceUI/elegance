@@ -9,6 +9,9 @@ use elg_ui::{
     ElementId, EnvironmentValues, EventDispatcher, EventTarget, FocusKey, FocusManager, IntoView,
     Mount, PointerKind, Rectangle, ShapeExt, TreeRef, View, ViewExt, ZStack,
 };
+use elg_ui::{EventExt, EventHandler, EventResult};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 pub struct Window {
     pub tree: TreeRef,
@@ -160,5 +163,82 @@ impl Clock {
 impl Drop for Clock {
     fn drop(&mut self) {
         elg_core::set_time_override(None);
+    }
+}
+
+/// A focus stop that logs its name when it gets focus, and counts how often it is asked whether it
+/// can take it.
+pub struct Stop {
+    name: &'static str,
+    log: Rc<RefCell<Vec<String>>>,
+    asked: Rc<Cell<u32>>,
+}
+
+impl EventHandler for Stop {
+    fn focusable(&self) -> bool {
+        self.asked.set(self.asked.get() + 1);
+
+        true
+    }
+
+    fn focus(&mut self, focused: bool) -> EventResult {
+        self.log
+            .borrow_mut()
+            .push(format!("{}{}", if focused { "+" } else { "-" }, self.name));
+
+        EventResult::NONE
+    }
+}
+
+pub struct Stops {
+    pub log: Rc<RefCell<Vec<String>>>,
+    pub asked: Rc<Cell<u32>>,
+}
+
+impl Stops {
+    pub fn new() -> Self {
+        Self {
+            log: Rc::default(),
+            asked: Rc::default(),
+        }
+    }
+
+    pub fn stop(&self, name: &'static str) -> View {
+        let (log, asked) = (self.log.clone(), self.asked.clone());
+
+        small_square().with_handler(move || Stop {
+            name,
+            log: log.clone(),
+            asked: asked.clone(),
+        })
+    }
+
+    pub fn log(&self) -> Vec<String> {
+        self.log.borrow().clone()
+    }
+}
+
+/// A 20 by 20 square, which is what a stop is made of.
+pub fn small_square() -> View {
+    Rectangle.fill(black()).frame(20.0, 20.0).into_view()
+}
+
+impl Window {
+    pub fn key(&mut self, kind: elg_ui::KeyKind, key: elg_platform::Key) -> bool {
+        self.events.key(elg_ui::KeyEvent::new(kind, key))
+    }
+
+    /// A key going down and up.
+    pub fn press(&mut self, key: elg_platform::Key) {
+        self.press_with(key, Modifiers::default());
+    }
+
+    pub fn press_with(&mut self, key: elg_platform::Key, modifiers: Modifiers) {
+        for kind in [elg_ui::KeyKind::Down, elg_ui::KeyKind::Up] {
+            let mut event = elg_ui::KeyEvent::new(kind, key);
+
+            event.modifiers = modifiers;
+            self.events.key(event);
+        }
     }
 }
