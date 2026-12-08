@@ -49,7 +49,6 @@ pub struct Reader {
 /// One leaf command with its place in the window.
 #[derive(Debug, Clone)]
 pub struct Item<'a> {
-    /// The command.
     pub leaf: &'a Command,
     /// The containers around it, outermost first.
     pub context: Vec<Header<'a>>,

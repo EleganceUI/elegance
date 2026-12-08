@@ -3,18 +3,14 @@
 /// A size in whole pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PixelSize {
-    /// Width in pixels.
     pub width: u32,
-    /// Height in pixels.
     pub height: u32,
 }
 
 /// A position.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Point {
-    /// Horizontal position.
     pub x: f32,
-    /// Vertical position.
     pub y: f32,
 }
 
@@ -28,9 +24,7 @@ impl Point {
 /// A width and a height.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Size {
-    /// Width.
     pub width: f32,
-    /// Height.
     pub height: f32,
 }
 
@@ -48,9 +42,7 @@ pub struct Rect {
     pub x: f32,
     /// Top edge.
     pub y: f32,
-    /// Width.
     pub width: f32,
-    /// Height.
     pub height: f32,
 }
 
