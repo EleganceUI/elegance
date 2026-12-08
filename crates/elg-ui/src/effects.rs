@@ -109,8 +109,8 @@ pub struct AnchorOptions {
 }
 
 impl AnchorOptions {
-    pub fn anchor(mut self, anchor: UnitPoint) -> Self {
-        self.anchor = anchor;
+    pub fn anchor(mut self, anchor: impl Into<UnitPoint>) -> Self {
+        self.anchor = anchor.into();
 
         self
     }
@@ -191,7 +191,11 @@ impl EffectElement {
             }
         }
 
-        let opacity = self.opacity.clamp(0.0, 1.0);
+        let opacity = if self.opacity.is_nan() {
+            1.0
+        } else {
+            self.opacity.clamp(0.0, 1.0)
+        };
         let blur = self.blur.max(0.0);
         let matrix = self.color_matrix();
         let needs_layer = blur > 0.0
@@ -254,6 +258,7 @@ impl EffectElement {
         let Command::Rect(shape) = &commands[at] else {
             return false;
         };
+        let (rect, radii) = (shape.rect, shape.radii);
         let fill = match matrix {
             Some(matrix) => filtered(&shape.fill, matrix),
             None => Some(shape.fill.clone()),
@@ -279,14 +284,10 @@ impl EffectElement {
             }
         }
 
-        let Command::Rect(shape) = commands[at].clone() else {
-            return false;
-        };
-
         if let Some(inner) = &self.inner_shadow {
             commands.push(Command::InnerShadow(InnerShadowCommand {
-                rect: shape.rect,
-                radii: shape.radii,
+                rect,
+                radii,
                 color: adjust(inner.color),
                 radius: inner.radius,
                 offset: Point::new(inner.x, inner.y),
@@ -308,15 +309,12 @@ impl EffectElement {
             commands.insert(
                 0,
                 Command::BoxShadow(BoxShadowCommand {
-                    rect: shape
-                        .rect
-                        .translated(shadow.x, shadow.y)
-                        .inset(-shadow.spread),
+                    rect: rect.translated(shadow.x, shadow.y).inset(-shadow.spread),
                     radii: CornerRadii {
-                        top_left: grow(shape.radii.top_left),
-                        top_right: grow(shape.radii.top_right),
-                        bottom_right: grow(shape.radii.bottom_right),
-                        bottom_left: grow(shape.radii.bottom_left),
+                        top_left: grow(radii.top_left),
+                        top_right: grow(radii.top_right),
+                        bottom_right: grow(radii.bottom_right),
+                        bottom_left: grow(radii.bottom_left),
                     },
                     color: adjust(shadow.color),
                     radius: shadow.radius,
@@ -556,6 +554,11 @@ impl ViewNode for Effected {
 
             if let ColorFilter::Multiply(color) = filter {
                 context.bind(id, color.clone(), |effect: &mut EffectElement, color| {
+                    let finite = [color.r, color.g, color.b, color.a]
+                        .iter()
+                        .all(|channel| channel.is_finite());
+                    let color = if finite { color } else { Color::WHITE };
+
                     changed(&mut effect.filter_color, color)
                 });
             }
@@ -865,11 +868,11 @@ pub trait EffectsExt: IntoView + Sized {
     }
 
     /// How what the view draws combines with what is behind it.
-    fn blend_mode(self, mode: BlendMode) -> View {
+    fn blend_mode(self, mode: impl Into<BlendMode>) -> View {
         effected(
             self,
             Effects {
-                blend_mode: Some(mode),
+                blend_mode: Some(mode.into()),
                 ..Effects::default()
             },
         )

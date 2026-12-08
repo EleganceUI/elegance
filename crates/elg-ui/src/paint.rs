@@ -217,7 +217,9 @@ pub(crate) fn contains_scroll(commands: &[Command]) -> bool {
     commands.iter().any(|command| match command {
         Command::Scroll(_) => true,
         Command::Clip(c) => contains_scroll(&c.children),
-        Command::Layer(layer) => contains_scroll(&layer.children),
+        Command::Layer(layer) => {
+            contains_scroll(&layer.children) || layer.mask.as_deref().is_some_and(contains_scroll)
+        }
         _ => false,
     })
 }

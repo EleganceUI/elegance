@@ -632,3 +632,20 @@ fn a_scale_about_a_corner_moves_the_pivot_of_a_rotation_inside_it() {
     assert_eq!(transform.pivot, Point::new(40.0, 20.0));
     assert!(near(transform.b, 1.0));
 }
+
+#[test]
+fn an_opacity_that_is_not_a_number_is_opaque() {
+    let commands = paint(&square().opacity(f32::NAN).brightness(0.1));
+
+    assert_eq!(
+        rect_of(&commands[0]).fill,
+        style(ColorMatrix::brightness(0.1).apply(red()))
+    );
+}
+
+#[test]
+fn a_multiplying_colour_that_is_not_a_number_multiplies_by_white() {
+    let commands = paint(&square().color_multiply(Color::new(f32::NAN, 1.0, 1.0, 1.0)));
+
+    assert_eq!(rect_of(&commands[0]).fill, style(red()));
+}

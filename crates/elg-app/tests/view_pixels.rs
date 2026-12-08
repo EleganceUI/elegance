@@ -15,8 +15,12 @@ const WIDTH: u32 = 64;
 const HEIGHT: u32 = 48;
 
 fn context() -> Option<GpuContext> {
+    context_with(EffectsSetting::Full)
+}
+
+fn context_with(effects: EffectsSetting) -> Option<GpuContext> {
     match GpuContext::new(GpuOptions {
-        effects: EffectsSetting::Full,
+        effects,
         ..GpuOptions::from_env()
     }) {
         Ok(context) => Some(context),
@@ -433,4 +437,17 @@ fn a_positive_rotation_turns_clockwise_about_the_anchor() {
     );
     assert_colour(&pixels, 30, 24, background(), "where it was");
     assert_colour(&pixels, 7, 8, background(), "and not up");
+}
+
+#[test]
+fn a_views_blur_is_not_drawn_with_fewer_effects() {
+    let Some(context) = context_with(EffectsSetting::Fewer) else {
+        return;
+    };
+    let view = Rectangle.fill(Color::BLACK).frame(30.0, 20.0).blur(8.0);
+    let pixels = render(&context, &view);
+
+    // The shape is from (17, 14) to (47, 34), as sharp as without the blur.
+    assert_colour(&pixels, 32, 24, [0, 0, 0], "inside");
+    assert_colour(&pixels, 15, 24, background(), "just outside");
 }
