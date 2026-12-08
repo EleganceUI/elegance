@@ -24,6 +24,17 @@ pub struct ScrollChanges {
 /// Finds the changes in the content of each scroll view of `new` against the same scroll view of
 /// `old`. Without an old scene every scroll's content counts as changed.
 pub fn scroll_changes(old: Option<&Scene>, new: &Scene) -> ScrollChanges {
+    scroll_changes_with(old, new, &|_| false)
+}
+
+/// Like [`scroll_changes`], and every command of the new scene's scroll views for which `extra`
+/// is true counts as changed too, wherever the layers around it put it: text whose glyphs were not
+/// ready when it was last drawn, for example.
+pub fn scroll_changes_with(
+    old: Option<&Scene>,
+    new: &Scene,
+    extra: &dyn Fn(&Command) -> bool,
+) -> ScrollChanges {
     let now = scrolls_of(new);
     let before = old.map(scrolls_of).unwrap_or_default();
 
@@ -38,7 +49,12 @@ pub fn scroll_changes(old: Option<&Scene>, new: &Scene) -> ScrollChanges {
         }
 
         let previous = before.iter().find(|other| other.id == scroll.id);
-        let areas = content_changes(previous.copied(), scroll, new.scale, old.map(|o| o.scale));
+        let areas = content_changes(
+            previous.copied(),
+            scroll,
+            (new.scale, old.map(|o| o.scale)),
+            extra,
+        );
 
         changes.changed.insert(scroll.id, areas);
     }
@@ -49,8 +65,8 @@ pub fn scroll_changes(old: Option<&Scene>, new: &Scene) -> ScrollChanges {
 fn content_changes(
     old: Option<&Scroll>,
     new: &Scroll,
-    scale: f32,
-    old_scale: Option<f32>,
+    (scale, old_scale): (f32, Option<f32>),
+    extra: &dyn Fn(&Command) -> bool,
 ) -> Vec<Rect> {
     let mut after = Vec::new();
 
@@ -62,8 +78,11 @@ fn content_changes(
         collect(&old.children, old_scale, &mut Vec::new(), &mut before);
     }
 
+    let wanted = after.iter().filter(|item| extra(item.leaf));
+
     changed(&before, &after)
         .into_iter()
+        .chain(wanted)
         .map(|item| item.drawn)
         .filter(|area| !area.is_empty())
         .collect()

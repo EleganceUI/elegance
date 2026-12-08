@@ -2,10 +2,10 @@
 //! changed.
 
 use crate::{GpuContext, Renderer, Target};
-use elg_display::{Command, Damage, Scene, damage_with, items, scroll_changes};
+use elg_display::{Command, Damage, GlyphRun, Scene, damage_with, items, scroll_changes_with};
 use elg_geometry::Rect;
 use elg_text::GlyphKey;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 /// What drawing a frame did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,13 +122,13 @@ impl FrameRenderer {
             return;
         };
 
-        let mut changes = scroll_changes(Some(previous), scene);
+        // Text that waited for glyphs is drawn again, wherever the layers around it put it.
+        let waited = |command: &Command| match command {
+            Command::Glyphs(run) => waits_for(run, arrived),
+            _ => false,
+        };
 
-        for (id, areas) in arrived_in_scrolls(scene, arrived) {
-            if let Some(known) = changes.changed.get_mut(&id) {
-                known.extend(areas);
-            }
-        }
+        let changes = scroll_changes_with(Some(previous), scene, &waited);
 
         self.renderer.release_tiles(&changes);
     }
@@ -180,60 +180,6 @@ impl FrameRenderer {
     }
 }
 
-/// The areas, in each scroll view's own content, of the glyph runs that draw one of the `arrived`
-/// glyphs. A scroll view inside another adds its viewport to the one around it.
-fn arrived_in_scrolls(scene: &Scene, arrived: &HashSet<GlyphKey>) -> HashMap<u64, Vec<Rect>> {
-    let mut found = HashMap::new();
-
-    if !arrived.is_empty() {
-        waiting(&scene.commands, arrived, &mut found, &mut Vec::new());
-    }
-
-    found
-}
-
-/// Adds to `areas` where the glyph runs among `commands` wait for an arrived glyph, and to `found`
-/// the same for each scroll view among them.
-fn waiting(
-    commands: &[Command],
-    arrived: &HashSet<GlyphKey>,
-    found: &mut HashMap<u64, Vec<Rect>>,
-    areas: &mut Vec<Rect>,
-) {
-    for command in commands {
-        match command {
-            Command::Glyphs(run) => {
-                let waited = run.glyphs.iter().any(|glyph| {
-                    arrived.contains(&crate::glyph_key(run.font, glyph.glyph, run.kind))
-                });
-
-                if waited {
-                    areas.push(run.bounds.outset(1.0));
-                }
-            }
-            Command::Clip(clip) => waiting(&clip.children, arrived, found, areas),
-            Command::Layer(layer) => {
-                waiting(&layer.children, arrived, found, areas);
-
-                if let Some(mask) = &layer.mask {
-                    waiting(mask, arrived, found, areas);
-                }
-            }
-            Command::Scroll(scroll) => {
-                let mut inside = Vec::new();
-
-                waiting(&scroll.children, arrived, found, &mut inside);
-
-                if !inside.is_empty() {
-                    found.entry(scroll.id).or_default().extend(inside);
-                    areas.push(scroll.viewport);
-                }
-            }
-            _ => {}
-        }
-    }
-}
-
 /// The areas of the glyph runs in `scene` that draw one of the `arrived` glyphs.
 fn areas_with(scene: &Scene, arrived: &HashSet<GlyphKey>) -> Vec<Rect> {
     if arrived.is_empty() {
@@ -247,15 +193,17 @@ fn areas_with(scene: &Scene, arrived: &HashSet<GlyphKey>) -> Vec<Rect> {
             continue;
         };
 
-        let waited = run
-            .glyphs
-            .iter()
-            .any(|glyph| arrived.contains(&crate::glyph_key(run.font, glyph.glyph, run.kind)));
-
-        if waited {
+        if waits_for(run, arrived) {
             areas.push(item.drawn);
         }
     }
 
     areas
+}
+
+/// Whether `run` draws one of the `arrived` glyphs.
+fn waits_for(run: &GlyphRun, arrived: &HashSet<GlyphKey>) -> bool {
+    run.glyphs
+        .iter()
+        .any(|glyph| arrived.contains(&crate::glyph_key(run.font, glyph.glyph, run.kind)))
 }

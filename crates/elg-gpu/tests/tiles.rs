@@ -271,3 +271,69 @@ fn a_scroll_view_inside_another_follows_its_own_offset_and_content_while_the_out
         "the outer tile was drawn again"
     );
 }
+
+#[test]
+fn text_in_a_scaled_layer_in_a_scroll_view_is_redrawn_in_the_tile_it_lands_in() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    // The layer enlarges its text 25 times about the origin, so text drawn in the first tile's
+    // rows lands far below them, in other tiles.
+    let make = |fonts: &std::sync::Arc<elg_text::FontLibrary>| {
+        let word = text(fonts, ids[0], "HI", 12.0, (2.0, 2.0), Color::WHITE);
+        let layer = Command::Layer(Box::new(elg_display::Layer {
+            bounds: Rect::new(0.0, 0.0, 60.0, 30.0),
+            opacity: 1.0,
+            shadow: None,
+            inner_shadow: None,
+            blur: 0.0,
+            blur_opaque: false,
+            color_matrix: None,
+            blend: elg_paint::BlendMode::Normal,
+            transform: Some(elg_paint::LayerTransform::rotate_scale(
+                0.0,
+                25.0,
+                25.0,
+                Point::new(0.0, 0.0),
+            )),
+            mask: None,
+            children: vec![word],
+        }));
+        let scroll = Command::Scroll(Scroll {
+            id: 4,
+            viewport: Rect::new(10.0, 10.0, 150.0, 60.0),
+            offset: Point::new(0.0, 300.0),
+            children: vec![layer],
+        });
+
+        scene(180, 90, Color::BLACK, vec![scroll])
+    };
+
+    let shown = make(&fonts);
+    let mut frames = FrameRenderer::new();
+
+    frames.set_fonts(fonts.clone());
+    frames.set_glyph_mode(GlyphMode::Background);
+    frames.render(&context, &shown);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+
+    while frames.needs_frame() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames.render(&context, &shown);
+    }
+
+    let drawn = frames.image().unwrap().read_pixels(&context);
+
+    let mut reference = FrameRenderer::new();
+
+    reference.set_fonts(fonts.clone());
+    reference.set_full_redraw(true);
+    reference.render(&context, &shown);
+
+    let expected = reference.image().unwrap().read_pixels(&context);
+    let lit = |pixels: &[u8]| pixels.chunks(4).filter(|p| p[0] > 128).count();
+
+    assert!(lit(&expected) > 200, "the enlarged text shows");
+    assert!(largest_difference(&drawn, &expected) <= 1);
+}

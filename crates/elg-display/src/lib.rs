@@ -12,4 +12,4 @@ pub use command::{
 };
 pub use damage::{Damage, PixelRect, damage, damage_with};
 pub use items::{Header, Item, Reader, items};
-pub use scrolls::{ScrollChanges, duplicate_scroll_ids, scroll_changes};
+pub use scrolls::{ScrollChanges, duplicate_scroll_ids, scroll_changes, scroll_changes_with};
