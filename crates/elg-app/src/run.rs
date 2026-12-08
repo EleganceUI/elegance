@@ -6,21 +6,23 @@
 
 use crate::app::PendingWindow;
 use crate::window::WindowState;
-use crate::{App, Backend, Built, FrameRequest, WindowContent, WindowHandle};
+use crate::{App, AppError, Backend, Built, FrameRequest, WindowContent, WindowHandle};
 use elg_animation::set_frame_time;
-use elg_core::ui_tasks::{begin_ui_tasks, end_ui_tasks, set_ui_task_waker};
+use elg_core::ui_tasks::{begin_ui_tasks, end_ui_tasks, run_ui_tasks, set_ui_task_waker};
 use elg_core::{
-    AppCode, AppException, Error, ErrorKind, app_frame_ended, begin_app_errors, end_app_errors,
-    run_app_code, seconds_now, set_ui_thread,
+    AppCode, AppException, Error, ErrorAction, ErrorKind, app_frame_ended, begin_app_errors,
+    end_app_errors, handle_app_errors, run_app_code, seconds_now, set_ui_thread,
 };
 use elg_geometry::Size;
 use elg_platform::{Event, Platform, WindowId};
 use elg_reactive::{
-    DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, has_lifecycle_actions,
-    has_scheduled_effects, next_timer_due,
+    DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
+    has_lifecycle_actions, has_scheduled_effects, next_timer_due, run_due_timers,
+    run_lifecycle_actions,
 };
 use elg_render::{
     Call, FrameMailbox, RenderCommand, RenderThread, WindowFrame, WindowId as RenderId,
+    call_presented,
 };
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -339,6 +341,66 @@ impl Run<'_> {
         }
     }
 
+    /// Whether a callback can be called, or one asked from a callback waits for a turn of its own.
+    fn presented_pending(&self) -> bool {
+        !self.closed_calls.is_empty()
+            || self.live.iter().any(|w| {
+                let presentation = w.state.presentation.borrow();
+
+                presentation.ready() || presentation.deferred()
+            })
+    }
+
+    /// Calls the callbacks that have an answer, those of closed windows first. `closed_only`: only
+    /// those, as the run ends.
+    fn run_presented(&mut self, closed_only: bool) -> bool {
+        let mut calls = std::mem::take(&mut self.closed_calls);
+
+        if !closed_only {
+            for window in &self.live {
+                window
+                    .state
+                    .presentation
+                    .borrow_mut()
+                    .take_ready(&mut calls);
+            }
+        }
+
+        let any = !calls.is_empty();
+
+        call_presented(&mut calls);
+
+        any
+    }
+
+    fn handle_errors(&mut self) {
+        let slot = self.app.error_handler.clone();
+
+        let ended = handle_app_errors(&mut |exception, code| {
+            // Taken out while it runs, so that it can set another handler.
+            let Some(mut handler) = slot.borrow_mut().take() else {
+                return ErrorAction::Resume;
+            };
+
+            let answer = handler(&AppError::of(exception, code));
+
+            let replaced = slot.borrow().is_some();
+
+            if !replaced {
+                *slot.borrow_mut() = Some(handler);
+            }
+
+            answer
+        });
+
+        if let Some(error) = ended
+            && self.exit_error.is_none()
+        {
+            self.exit_error = Some(error);
+            self.quit = true;
+        }
+    }
+
     fn deliver(&mut self, event: Event) {
         match event {
             Event::Quit => self.quit = true,
@@ -419,9 +481,15 @@ impl Run<'_> {
         // were called join it.
         self.collect_results();
 
+        let presented_due = self.presented_pending();
+
         for window in &self.live {
             window.state.presentation.borrow_mut().begin_turn();
         }
+
+        // Errors reported since the last turn, before the loop decides whether to wait: one that
+        // ends the run must not wait for an event.
+        self.handle_errors();
 
         if self.app.quit.load(Ordering::SeqCst) {
             self.quit = true;
@@ -432,8 +500,12 @@ impl Run<'_> {
             .live
             .iter()
             .any(|w| w.dirty || w.state.frame_requested.get() || w.state.close_requested.get());
-        let busy =
-            animating || wanted || self.quit || has_lifecycle_actions() || has_scheduled_effects();
+        let busy = animating
+            || wanted
+            || presented_due
+            || self.quit
+            || has_lifecycle_actions()
+            || has_scheduled_effects();
 
         if !busy {
             let timeout =
@@ -446,6 +518,24 @@ impl Run<'_> {
 
         while let Some(event) = self.platform().poll_event() {
             self.deliver(event);
+        }
+
+        flush_effects();
+        run_ui_tasks();
+        flush_effects();
+
+        if self.run_presented(false) {
+            flush_effects();
+        }
+
+        self.handle_errors();
+
+        if run_due_timers(seconds_now()) {
+            flush_effects();
+        }
+
+        if run_lifecycle_actions() {
+            flush_effects();
         }
 
         if self.app.quit.load(Ordering::SeqCst) {
@@ -504,6 +594,12 @@ impl Run<'_> {
     /// Ends the run: the callbacks of windows that closed are called once more, errors are handled,
     /// and everything is taken down in the order that keeps the windows' handles valid.
     fn finish(mut self) -> Result<ExitCode, Error> {
+        if self.run_presented(true) {
+            flush_effects();
+        }
+
+        self.handle_errors();
+
         // Windows still open when the run ends drop their callbacks uncalled.
         for window in &self.live {
             window.state.presentation.borrow_mut().end();

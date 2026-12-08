@@ -12,8 +12,6 @@ pub struct AppError {
 }
 
 impl AppError {
-    // Used by the turn that handles errors, which comes next.
-    #[allow(dead_code)]
     pub(crate) fn of(exception: &AppException, code: AppCode) -> Self {
         let error = exception.as_error();
 
