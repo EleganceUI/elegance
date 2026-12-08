@@ -2,18 +2,15 @@
 
 use crate::GpuContext;
 
-/// The format everything is drawn in: 8-bit with an sRGB view, so shaders output linear colour and
-/// the hardware encodes it, and blending happens on decoded (linear) values.
-pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-
-/// The sRGB view format of [`TARGET_FORMAT`], used for rendering.
-pub const TARGET_VIEW_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+/// The format everything is drawn in: 8-bit sRGB. Shaders output linear colour, the hardware
+/// encodes it on write and decodes it when blending, so blending happens in linear light.
+pub const TARGET_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// An offscreen image that can be drawn into and read back.
 pub struct Target {
     /// The texture.
     pub texture: wgpu::Texture,
-    /// A view that renders through the sRGB encoding.
+    /// A view for rendering into the texture.
     pub view: wgpu::TextureView,
     /// Width in pixels.
     pub width: u32,
@@ -38,13 +35,10 @@ impl Target {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[TARGET_VIEW_FORMAT],
+            view_formats: &[],
             texture_binding_view_dimension: None,
         });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(TARGET_VIEW_FORMAT),
-            ..Default::default()
-        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             texture,
             view,

@@ -1,7 +1,7 @@
 //! The quad pipeline: one instanced, shader-drawn primitive for rectangles, shadows, glyphs,
 //! images and layers, in painter's order.
 
-use crate::{GpuContext, TARGET_VIEW_FORMAT};
+use crate::{GpuContext, TARGET_FORMAT};
 use bytemuck::{Pod, Zeroable};
 use std::sync::OnceLock;
 
@@ -185,7 +185,7 @@ impl QuadPipeline {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: TARGET_VIEW_FORMAT,
+                    format: TARGET_FORMAT,
                     blend: Some(wgpu::BlendState {
                         color: over,
                         alpha: over,

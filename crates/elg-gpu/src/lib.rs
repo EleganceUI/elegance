@@ -10,4 +10,4 @@ pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, Gp
 pub use quad::{Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline};
 pub use quads::{QuadBatch, build_quads, clear_color};
 pub use renderer::{RenderReport, Renderer};
-pub use target::{TARGET_FORMAT, TARGET_VIEW_FORMAT, Target};
+pub use target::{TARGET_FORMAT, Target};
