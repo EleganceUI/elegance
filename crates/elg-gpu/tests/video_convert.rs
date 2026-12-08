@@ -328,3 +328,24 @@ fn a_sources_textures_are_released_after_five_seconds_unused_and_kept_while_a_fr
     assert!(textures.is_empty());
     assert_eq!(textures.bytes(), 0);
 }
+
+#[test]
+fn a_frame_wider_than_the_device_allows_makes_nothing() {
+    let Some(context) = context() else { return };
+    let mut textures = VideoTextures::default();
+
+    textures.begin_frame(1, 0.0);
+
+    let width = context.device.limits().max_texture_dimension_2d + 1;
+    let pixels = vec![0; width as usize * 4];
+    let wide = frame(
+        PixelFormat::Bgra,
+        (width, 1),
+        YuvMatrix::Bt601,
+        true,
+        pixels,
+    );
+
+    assert!(textures.convert(&context, &wide).is_none());
+    assert!(textures.is_empty());
+}

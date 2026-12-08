@@ -333,7 +333,11 @@ impl Builder<'_> {
             return;
         };
 
-        if c.opacity.is_nan() || c.opacity <= 0.0 {
+        let finite = [c.rect.x, c.rect.y, c.rect.width, c.rect.height]
+            .iter()
+            .all(|v| v.is_finite());
+
+        if !finite || c.opacity.is_nan() || c.opacity <= 0.0 {
             return;
         }
 

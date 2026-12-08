@@ -432,3 +432,21 @@ fn a_new_frame_in_a_scroll_view_is_drawn_in_the_tiles_that_hold_it() {
 
     assert!(largest_gap(&empty, &whole_redraw(&context, &next)) <= 1);
 }
+
+#[test]
+fn video_in_a_rectangle_of_no_size_or_no_end_is_not_drawn() {
+    let feed = Feed::new();
+
+    feed.show_grey((4, 4), 1, &[100]);
+
+    let odd = |rect: Rect| {
+        let scene = big_scene(vec![video(&feed, rect, WHOLE, 1.0, Some(ContentMode::Fit))]);
+
+        instances(&planned(&scene)).len()
+    };
+
+    assert_eq!(odd(Rect::new(0.0, 0.0, f32::INFINITY, 50.0)), 0);
+    assert_eq!(odd(Rect::new(0.0, 0.0, 50.0, f32::NAN)), 0);
+    assert_eq!(odd(Rect::new(0.0, 0.0, 0.0, 50.0)), 0);
+    assert_eq!(odd(Rect::new(0.0, 0.0, 50.0, 50.0)), 1);
+}

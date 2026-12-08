@@ -658,6 +658,7 @@ impl Renderer {
         );
         let limits = self.page_limits;
         let keep_tiles = self.keep_tiles;
+        let video_frames = self.video_frames.take();
         let direct_scrolls = self.direct_scrolls;
         let frame = self.frame;
 
@@ -668,6 +669,7 @@ impl Renderer {
         self.glyph_waker = waker;
         self.page_limits = limits;
         self.keep_tiles = keep_tiles;
+        self.video_frames = video_frames;
         self.direct_scrolls = direct_scrolls;
         self.frame = frame;
         self.generation = context.generation();

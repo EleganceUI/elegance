@@ -219,6 +219,15 @@ impl FrameRenderer {
     /// background changed, or full redraws are on; otherwise only what differs from the previous
     /// frame.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene) -> FrameOutcome {
+        let outcome = self.render_frame(context, scene);
+
+        // The frames of the video sources are for this frame only.
+        self.renderer.set_video_frames(None);
+
+        outcome
+    }
+
+    fn render_frame(&mut self, context: &GpuContext, scene: &Scene) -> FrameOutcome {
         // Glyph fields finished since the last frame: the text that waited for them is redrawn.
         let arrived = self.renderer.poll_glyphs(context);
 

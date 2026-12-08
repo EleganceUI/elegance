@@ -216,6 +216,10 @@ impl VideoTextures {
 
     /// Makes the image of `frame`'s source show `frame`, unless it already does. `None` for a frame
     /// that cannot be drawn.
+    ///
+    /// A source has one image, written over by each new frame. Everything drawn in one call of the
+    /// renderer must therefore be drawn from one frame of each source, as the renderer does by
+    /// taking the frames once.
     pub fn convert(&mut self, context: &GpuContext, frame: &VideoFrame) -> Option<&Target> {
         if !frame.is_drawable() {
             return None;
@@ -397,7 +401,8 @@ impl VideoTextures {
     }
 
     /// The image of the frame's source bound for drawing with the quad pipeline, converting the
-    /// frame first if its image does not show it.
+    /// frame first if its image does not show it. The layout and sampler are those of the quad
+    /// pipeline, which a renderer never changes, so the bind group is made once.
     pub fn bind_group(
         &mut self,
         context: &GpuContext,
