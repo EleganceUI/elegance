@@ -82,6 +82,11 @@ fn main() -> ExitCode {
                     &["test", "-p", "elg-render"],
                     &[("ELG_GPU_SOFTWARE", "1")],
                 )
+                && run_with(
+                    "cargo",
+                    &["test", "-p", "elg-app"],
+                    &[("ELG_GPU_SOFTWARE", "1")],
+                )
                 && window_smoke()
         }
         _ => {

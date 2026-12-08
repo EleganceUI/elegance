@@ -3,11 +3,14 @@
 mod common;
 
 use common::*;
-use elg_app::{AppError, WindowDesc};
+use elg_app::{App, AppError, WindowDesc};
 use elg_core::{AppCode, ErrorAction, ErrorKind};
-use elg_platform::WindowId;
-use std::cell::RefCell;
+use elg_platform::{Event, WindowId};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 fn desc() -> WindowDesc {
     WindowDesc::new("test").size(60, 40)
@@ -203,4 +206,282 @@ fn a_handler_that_quits_ends_the_run_with_a_panic_raised_again_or_an_error_retur
 
     assert_eq!(error.kind(), ErrorKind::Usage);
     assert_eq!(error.message(), "used wrongly");
+}
+
+#[test]
+fn a_task_posted_from_another_thread_runs_on_the_ui_thread_and_wakes_an_idle_loop() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let running = Arc::new(AtomicBool::new(false));
+    let ran_on = Arc::new(std::sync::Mutex::new(None));
+    let started = running.clone();
+
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |_, _| {
+            started.store(true, Ordering::SeqCst);
+
+            false
+        }),
+    );
+
+    let ui = std::thread::current().id();
+    let slot = ran_on.clone();
+
+    let poster = std::thread::spawn(move || {
+        while !running.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        std::thread::sleep(Duration::from_millis(100));
+
+        elg_core::post_to_ui_thread(move || {
+            *slot.lock().unwrap() = Some(std::thread::current().id());
+        });
+        handle.quit();
+    });
+
+    assert!(h.run().is_ok());
+
+    poster.join().unwrap();
+
+    assert_eq!(*ran_on.lock().unwrap(), Some(ui));
+    assert!(
+        h.control.waits.get() < 20,
+        "an idle loop waits: {} waits",
+        h.control.waits.get()
+    );
+}
+
+#[test]
+fn closing_a_window_that_is_not_the_last_removes_it_and_the_app_goes_on() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |_, request| {
+            request.window.request_frame();
+
+            if control.destroyed.borrow().contains(&WindowId(2)) {
+                handle.quit();
+            }
+
+            false
+        }),
+    );
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), |number, request| {
+            if number == 1 {
+                request.window.close();
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    // The second went first, while the app ran; the first with the app.
+    assert_eq!(
+        *h.control.destroyed.borrow(),
+        vec![WindowId(2), WindowId(1)]
+    );
+}
+
+#[test]
+fn closing_the_last_window_ends_the_run_and_calls_its_callbacks() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let log = heard.clone();
+
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |number, request| {
+            if number == 1 {
+                let log = log.clone();
+
+                request
+                    .window
+                    .on_presented(move |presented| log.borrow_mut().push(presented));
+                request.window.close();
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(
+        heard.borrow().len(),
+        1,
+        "called once, before the run returned"
+    );
+}
+
+#[test]
+fn a_window_that_animates_gets_frames_until_it_says_it_does_not() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let seen = Rc::new(Seen::default());
+    let handle = h.app.handle();
+
+    h.app.window(
+        desc(),
+        Counting::new(seen.clone(), move |number, _| {
+            if number == 6 {
+                handle.quit();
+            }
+
+            number < 6
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(seen.frames.borrow().len(), 6);
+}
+
+#[test]
+fn a_frame_of_a_hidden_window_is_not_presented() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let heard: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let log = heard.clone();
+
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |number, request| {
+            if number == 1 {
+                control.send(Event::VisibilityChanged {
+                    window: WindowId(1),
+                    visible: false,
+                });
+            }
+
+            if number == 2 {
+                let log = log.clone();
+                let quit = handle.clone();
+
+                request.window.on_presented(move |presented| {
+                    log.borrow_mut().push(presented);
+                    quit.quit();
+                });
+            }
+
+            // The second frame is asked for once the window is hidden.
+            if number == 1 {
+                request.window.request_frame();
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(*heard.borrow(), vec![false]);
+}
+
+#[test]
+fn only_one_app_runs_at_a_time_and_an_app_with_no_window_does_not_run() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let inner: Rc<RefCell<Option<String>>> = Rc::default();
+    let slot = inner.clone();
+
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |_, _| {
+            // Another app, run from inside this one.
+            let mut other = Harness::new();
+
+            other.app.window(
+                WindowDesc::new("other"),
+                Counting::new(Rc::default(), |_, _| false),
+            );
+
+            *slot.borrow_mut() = other.run().err().map(|e| e.message().to_owned());
+            handle.quit();
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert!(
+        inner
+            .borrow()
+            .as_deref()
+            .unwrap_or("")
+            .contains("already running"),
+        "{:?}",
+        inner.borrow()
+    );
+
+    let mut empty = Harness::new();
+    let error = empty.run().expect_err("no windows");
+
+    assert_eq!(error.kind(), ErrorKind::Usage);
+
+    // And a run that failed to start leaves the process as it found it.
+    let mut again = Harness::new();
+    let handle = again.app.handle();
+
+    again.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |_, _| {
+            handle.quit();
+
+            false
+        }),
+    );
+
+    assert!(again.run().is_ok());
+}
+
+#[test]
+fn a_handle_to_no_window_does_nothing() {
+    let none = elg_app::WindowHandle::none();
+    let called = Rc::new(Cell::new(false));
+    let flag = called.clone();
+
+    none.on_presented(move |_| flag.set(true));
+    none.request_frame();
+    none.close();
+
+    assert!(none.is_none());
+    assert!(!called.get());
+    assert_eq!(none, elg_app::WindowHandle::none());
+
+    let _ = App::new();
 }
