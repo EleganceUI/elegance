@@ -2,10 +2,10 @@
 //! changed.
 
 use crate::{GpuContext, Renderer, Target};
-use elg_display::{Command, Damage, Scene, damage_with, items};
+use elg_display::{Command, Damage, Scene, damage_with, items, scroll_changes};
 use elg_geometry::Rect;
 use elg_text::GlyphKey;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// What drawing a frame did.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,8 +35,13 @@ impl Default for FrameRenderer {
 impl FrameRenderer {
     /// A renderer with no previous frame, so the first frame draws the whole window.
     pub fn new() -> Self {
+        let mut renderer = Renderer::new();
+
+        // The tiles of a scroll view stay good from frame to frame; this renderer says what changed.
+        renderer.keep_tiles(true);
+
         Self {
-            renderer: Renderer::new(),
+            renderer,
             image: None,
             previous: None,
             full_redraw: false,
@@ -97,6 +102,37 @@ impl FrameRenderer {
         &self.renderer
     }
 
+    /// The scroll view tiles that are kept.
+    pub fn tiles(&self) -> &crate::TileCache {
+        self.renderer.tiles()
+    }
+
+    /// How many scroll view tiles have been drawn since this renderer was made.
+    pub fn tiles_drawn(&self) -> u64 {
+        self.renderer.tiles().drawn()
+    }
+
+    /// Releases the scroll view tiles that no longer match `scene`: those whose content changed
+    /// since the previous frame, whether it is on show or not, and those that waited for glyphs
+    /// that have arrived.
+    fn release_tiles(&mut self, scene: &Scene, arrived: &HashSet<GlyphKey>) {
+        let Some(previous) = self.previous.as_ref().filter(|_| !self.full_redraw) else {
+            self.renderer.release_all_tiles();
+
+            return;
+        };
+
+        let mut changes = scroll_changes(Some(previous), scene);
+
+        for (id, areas) in arrived_in_scrolls(scene, arrived) {
+            if let Some(known) = changes.changed.get_mut(&id) {
+                known.extend(areas);
+            }
+        }
+
+        self.renderer.release_tiles(&changes, scene.scale);
+    }
+
     /// Draws `scene`: the whole window when there is no previous frame, its size, scale or
     /// background changed, or full redraws are on; otherwise only what differs from the previous
     /// frame.
@@ -109,6 +145,8 @@ impl FrameRenderer {
             self.invalidate();
             self.generation = context.generation();
         }
+
+        self.release_tiles(scene, &arrived);
 
         let size = (
             (scene.size.width * scene.scale).ceil().max(1.0) as u32,
@@ -139,6 +177,60 @@ impl FrameRenderer {
         self.previous = Some(scene.clone());
         self.frames_drawn += 1;
         FrameOutcome::Drawn(damage)
+    }
+}
+
+/// The areas, in each scroll view's own content, of the glyph runs that draw one of the `arrived`
+/// glyphs. A scroll view inside another adds its viewport to the one around it.
+fn arrived_in_scrolls(scene: &Scene, arrived: &HashSet<GlyphKey>) -> HashMap<u64, Vec<Rect>> {
+    let mut found = HashMap::new();
+
+    if !arrived.is_empty() {
+        waiting(&scene.commands, arrived, &mut found, &mut Vec::new());
+    }
+
+    found
+}
+
+/// Adds to `areas` where the glyph runs among `commands` wait for an arrived glyph, and to `found`
+/// the same for each scroll view among them.
+fn waiting(
+    commands: &[Command],
+    arrived: &HashSet<GlyphKey>,
+    found: &mut HashMap<u64, Vec<Rect>>,
+    areas: &mut Vec<Rect>,
+) {
+    for command in commands {
+        match command {
+            Command::Glyphs(run) => {
+                let waited = run.glyphs.iter().any(|glyph| {
+                    arrived.contains(&crate::glyph_key(run.font, glyph.glyph, run.kind))
+                });
+
+                if waited {
+                    areas.push(run.bounds.outset(1.0));
+                }
+            }
+            Command::Clip(clip) => waiting(&clip.children, arrived, found, areas),
+            Command::Layer(layer) => {
+                waiting(&layer.children, arrived, found, areas);
+
+                if let Some(mask) = &layer.mask {
+                    waiting(mask, arrived, found, areas);
+                }
+            }
+            Command::Scroll(scroll) => {
+                let mut inside = Vec::new();
+
+                waiting(&scroll.children, arrived, found, &mut inside);
+
+                if !inside.is_empty() {
+                    found.entry(scroll.id).or_default().extend(inside);
+                    areas.push(scroll.viewport);
+                }
+            }
+            _ => {}
+        }
     }
 }
 

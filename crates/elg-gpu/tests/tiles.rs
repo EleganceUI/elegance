@@ -1,0 +1,206 @@
+//! A scroll view drawn from tiles by a window's renderer: scrolling draws only the tiles that come
+//! into view, and every frame equals a full redraw of the same frame.
+
+mod common;
+
+use common::*;
+use elg_display::{Command, Scene, Scroll};
+use elg_geometry::{Point, Rect};
+use elg_gpu::{FrameOutcome, FrameRenderer, GlyphMode, GpuContext};
+use elg_paint::Color;
+
+/// A renderer that redraws everything every frame, to compare against.
+fn whole(context: &GpuContext, scene: &Scene) -> Vec<u8> {
+    let mut frames = FrameRenderer::new();
+
+    frames.set_full_redraw(true);
+    frames.render(context, scene);
+
+    frames.image().unwrap().read_pixels(context)
+}
+
+#[test]
+fn a_scroll_view_scrolled_draws_only_the_tiles_that_come_into_view() {
+    let Some(context) = context() else { return };
+    let mut partial = FrameRenderer::new();
+
+    let mut frame = |scrolled: f32, changed: Option<usize>| {
+        let scene = scroll_scene(scrolled, changed);
+
+        partial.render(&context, &scene);
+
+        let drawn = partial.image().unwrap().read_pixels(&context);
+
+        assert!(largest_difference(&drawn, &whole(&context, &scene)) <= 1);
+
+        partial.tiles_drawn()
+    };
+
+    // Content rows 0 to 200: the first tile.
+    assert_eq!(frame(0.0, None), 1);
+
+    // 100 to 300: the second tile comes into view.
+    assert_eq!(frame(100.0, None), 2);
+
+    // 50 to 250: the first tile again, as it was kept.
+    assert_eq!(frame(50.0, None), 2);
+
+    // A row inside the first tile changes, and only that tile is drawn again.
+    assert_eq!(frame(50.0, Some(6)), 3);
+
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn a_change_below_the_view_is_there_when_the_content_scrolls_to_it() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+
+    // The second tile is drawn while it shows, then scrolled away from.
+    frames.render(&context, &scroll_scene(100.0, None));
+    frames.render(&context, &scroll_scene(0.0, None));
+
+    // Row 14 (content rows 280 to 300) changes while nothing of it is on show.
+    let hidden = scroll_scene(0.0, Some(14));
+
+    assert_eq!(frames.render(&context, &hidden), FrameOutcome::NoDamage);
+
+    let scrolled = scroll_scene(100.0, Some(14));
+
+    frames.render(&context, &scrolled);
+
+    let drawn = frames.image().unwrap().read_pixels(&context);
+
+    assert!(largest_difference(&drawn, &whole(&context, &scrolled)) <= 1);
+
+    // The changed row is red where it shows: content row 290 is window row 190.
+    let red = Frame {
+        pixels: drawn,
+        width: SIDE,
+    }
+    .at(100, 190);
+
+    assert!(red[0] > 200 && red[1] < 60, "{red:?}");
+}
+
+#[test]
+fn a_scroll_view_that_is_gone_or_replaced_leaves_no_stale_tiles() {
+    let Some(context) = context() else { return };
+    let mut frames = FrameRenderer::new();
+
+    frames.render(&context, &scroll_scene(0.0, None));
+
+    assert!(!frames.tiles().is_empty());
+
+    // The same id with other content, in another colour.
+    let other = scene(SIDE as u32, SIDE as u32, Color::WHITE, vec![]);
+
+    frames.render(&context, &other);
+
+    assert_eq!(frames.tiles().len(), 0, "the scroll view is gone");
+}
+
+fn glyph_scene(
+    offset: f32,
+    fonts: &std::sync::Arc<elg_text::FontLibrary>,
+    font: elg_text::FontId,
+) -> Scene {
+    let word = text(fonts, font, "HELLO", 24.0, (10.0, 100.0), Color::WHITE);
+
+    let scroll = Command::Scroll(Scroll {
+        id: 2,
+        viewport: Rect::new(10.0, 10.0, 150.0, 60.0),
+        offset: Point::new(0.0, offset),
+        children: vec![word],
+    });
+
+    scene(180, 90, Color::BLACK, vec![scroll])
+}
+
+#[test]
+fn text_in_a_scroll_view_whose_glyphs_arrive_late_is_drawn_when_it_shows() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    let mut frames = FrameRenderer::new();
+
+    frames.set_fonts(fonts.clone());
+    frames.set_glyph_mode(GlyphMode::Background);
+
+    // The text is below the view: nothing of it shows, and its glyphs are made meanwhile.
+    let hidden = glyph_scene(0.0, &fonts, ids[0]);
+
+    frames.render(&context, &hidden);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+
+    while frames.needs_frame() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames.render(&context, &hidden);
+    }
+
+    // Scrolled into view, it shows as a full redraw with the glyphs would.
+    let shown = glyph_scene(60.0, &fonts, ids[0]);
+
+    frames.render(&context, &shown);
+
+    let drawn = frames.image().unwrap().read_pixels(&context);
+
+    let mut reference = FrameRenderer::new();
+
+    reference.set_fonts(fonts.clone());
+    reference.set_full_redraw(true);
+    reference.render(&context, &shown);
+
+    let expected = reference.image().unwrap().read_pixels(&context);
+    let lit = |pixels: &[u8]| pixels.chunks(4).filter(|p| p[0] > 128).count();
+
+    assert!(lit(&expected) > 60, "the reference shows text");
+    assert!(largest_difference(&drawn, &expected) <= 1);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn text_in_a_scroll_view_is_redrawn_when_its_glyphs_arrive_after_its_tile_was_drawn() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    let mut frames = FrameRenderer::new();
+
+    frames.set_fonts(fonts.clone());
+    frames.set_glyph_mode(GlyphMode::Background);
+
+    // The text shows at once, before its glyphs exist: the tile is drawn without it.
+    let shown = glyph_scene(60.0, &fonts, ids[0]);
+
+    frames.render(&context, &shown);
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+
+    while frames.needs_frame() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        frames.render(&context, &shown);
+    }
+
+    let drawn = frames.image().unwrap().read_pixels(&context);
+
+    let mut reference = FrameRenderer::new();
+
+    reference.set_fonts(fonts.clone());
+    reference.set_full_redraw(true);
+    reference.render(&context, &shown);
+
+    let expected = reference.image().unwrap().read_pixels(&context);
+
+    assert!(largest_difference(&drawn, &expected) <= 1);
+}
