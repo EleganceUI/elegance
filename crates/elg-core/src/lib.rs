@@ -1,8 +1,13 @@
-//! Foundations shared by every Elegance crate: errors, logging, numeric helpers and UTF-8.
+//! Foundations shared by every Elegance crate: errors, logging, numeric helpers, UTF-8, and the
+//! UI-thread plumbing (task queue and app-error reporting).
 
+pub mod app_errors;
 pub mod error;
 pub mod log;
 pub mod numeric;
+mod sync;
+pub mod ui_tasks;
+pub mod ui_thread;
 pub mod utf8;
 
 pub use error::{AppCode, Error, ErrorAction, ErrorKind, Result, throw_usage};
@@ -11,3 +16,5 @@ pub use log::{
     recent_log_lines, set_internal_error_observer,
 };
 pub use numeric::{ClampedInt, clamped_cast, clamped_cast_full};
+pub use ui_tasks::post_to_ui_thread;
+pub use ui_thread::{check_ui_thread, is_ui_thread, set_ui_thread};
