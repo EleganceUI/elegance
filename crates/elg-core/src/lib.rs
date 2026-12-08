@@ -6,6 +6,7 @@ pub mod error;
 pub mod log;
 pub mod numeric;
 mod sync;
+pub mod time;
 pub mod ui_tasks;
 pub mod ui_thread;
 pub mod utf8;
@@ -20,5 +21,6 @@ pub use log::{
     recent_log_lines, set_internal_error_observer,
 };
 pub use numeric::{ClampedInt, clamped_cast, clamped_cast_full};
+pub use time::{seconds_now, set_time_override};
 pub use ui_tasks::post_to_ui_thread;
 pub use ui_thread::{check_ui_thread, is_ui_thread, set_ui_thread};

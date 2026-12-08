@@ -82,6 +82,12 @@ impl Drop for Scope {
     }
 }
 
+impl ScopeInner {
+    pub(crate) fn add_cleanup(&self, cleanup: Box<dyn FnOnce()>) {
+        self.cleanups.borrow_mut().push(cleanup);
+    }
+}
+
 pub(crate) fn current_scope() -> Option<Rc<ScopeInner>> {
     with_runtime(|rt| rt.scope.borrow().clone())
 }

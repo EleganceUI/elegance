@@ -7,6 +7,7 @@ mod computed;
 mod runtime;
 mod scope;
 mod state;
+mod timers;
 
 use runtime::{try_with_runtime, with_runtime};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -16,6 +17,10 @@ pub use computed::{Binding, Computed, Signal};
 pub use runtime::Transaction;
 pub use scope::{Scope, ScopeGuard, has_scope, on_scope_end};
 pub use state::State;
+pub use timers::{
+    Timer, after, cancel_all_timers, clear_lifecycle_actions, every, has_lifecycle_actions,
+    next_timer_due, queue_lifecycle_action, run_due_timers, run_lifecycle_actions,
+};
 
 use elg_core::{AppCode, run_app_code, throw_usage};
 use runtime::{Kind, Outcome};
@@ -152,3 +157,6 @@ pub fn end_update() {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod timer_tests;
