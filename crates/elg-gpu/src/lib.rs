@@ -13,6 +13,7 @@ mod quads;
 mod renderer;
 mod retention;
 mod target;
+mod tiles;
 
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
@@ -29,3 +30,4 @@ pub use quads::{
 pub use renderer::{RenderReport, Renderer};
 pub use retention::{Limits, Stamp, evict};
 pub use target::{TARGET_FORMAT, Target};
+pub use tiles::{TILE_SIDE, TileCache, TileKey, TileLookup, TileUse};
