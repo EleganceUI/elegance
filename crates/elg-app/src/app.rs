@@ -1,0 +1,128 @@
+//! The app: windows, an error handler, and a run.
+
+use crate::{AppError, Backend, SurfaceBackend, WindowContent, WindowDesc};
+use elg_core::{Error, ErrorAction, ErrorKind};
+use elg_gpu::GpuOptions;
+use elg_platform::Platform;
+use elg_platform_winit::WinitPlatform;
+use std::cell::RefCell;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(crate) type ErrorHandler = Box<dyn FnMut(&AppError) -> ErrorAction>;
+
+pub(crate) struct PendingWindow {
+    pub desc: WindowDesc,
+    pub content: Box<dyn WindowContent>,
+}
+
+/// An app. It belongs to the UI thread, which must be the process's main thread when it is run.
+pub struct App {
+    pub(crate) windows: RefCell<Vec<PendingWindow>>,
+    pub(crate) error_handler: Rc<RefCell<Option<ErrorHandler>>>,
+    pub(crate) quit: Arc<AtomicBool>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Ends a run from anywhere. A handle to an app that is not running does nothing.
+#[derive(Clone)]
+pub struct AppHandle {
+    quit: Arc<AtomicBool>,
+}
+
+impl AppHandle {
+    /// Asks the run to end after the event it is handling. Callable from any thread: it is carried
+    /// to the UI thread as a task of the run, so it ends the run it is made in and no later one.
+    pub fn quit(&self) {
+        let flag = self.quit.clone();
+
+        elg_core::ui_tasks::post_ui_task(move || flag.store(true, Ordering::SeqCst));
+    }
+}
+
+impl App {
+    pub fn new() -> Self {
+        Self {
+            windows: RefCell::new(Vec::new()),
+            error_handler: Rc::new(RefCell::new(None)),
+            quit: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    /// Adds a window, which is opened when the app runs. A run uses up the windows it opens.
+    pub fn window(&self, desc: WindowDesc, content: impl WindowContent + 'static) -> &Self {
+        self.windows.borrow_mut().push(PendingWindow {
+            desc,
+            content: Box::new(content),
+        });
+
+        self
+    }
+
+    /// Sets what is told of every error or panic that escapes app code while the app runs. The handler
+    /// is called on the UI thread, between events and before the next frame is drawn, after the
+    /// report has been logged, and answers whether the app goes on or the run ends. It can be set
+    /// before or during the run, and again from inside itself.
+    pub fn on_error(&self, handler: impl FnMut(&AppError) -> ErrorAction + 'static) -> &Self {
+        *self.error_handler.borrow_mut() = Some(Box::new(handler));
+
+        self
+    }
+
+    /// A handle that ends the run from any thread.
+    pub fn handle(&self) -> AppHandle {
+        AppHandle {
+            quit: self.quit.clone(),
+        }
+    }
+
+    /// Ends the run after the event it is handling.
+    pub fn quit(&self) {
+        self.handle().quit();
+    }
+
+    /// Opens the windows and runs the app until its last window closes or it quits. Returns when
+    /// it has stopped, with an error if the run could not start, or if the error handler ended it
+    /// with one; a panic the handler ends it with is raised again here.
+    ///
+    /// This must be called on the process's main thread. Only one app runs in a process at a time.
+    pub fn run(&self) -> Result<ExitCode, Error> {
+        let platform = on_main_thread(WinitPlatform::new)?;
+        let backend = SurfaceBackend {
+            options: GpuOptions::from_env(),
+        };
+
+        self.run_with(Box::new(platform), Box::new(backend))
+    }
+
+    /// Like [`run`](Self::run), on the platform and graphics backend it is given, which is how tests
+    /// and embedding run an app. It does not check which thread it is on.
+    pub fn run_with(
+        &self,
+        platform: Box<dyn Platform>,
+        backend: Box<dyn Backend>,
+    ) -> Result<ExitCode, Error> {
+        crate::run::run(self, platform, backend)
+    }
+}
+
+/// Makes the platform, which the window system only lets the main thread do. A refusal is reported
+/// as the misuse it is, not as a panic.
+fn on_main_thread<P>(make: impl FnOnce() -> Result<P, Error>) -> Result<P, Error> {
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
+
+    match made {
+        Ok(platform) => platform,
+        Err(_) => Err(Error::new(
+            ErrorKind::Usage,
+            "App::run() must be called on the process's main thread",
+        )),
+    }
+}

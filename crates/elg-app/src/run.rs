@@ -1,0 +1,560 @@
+//! The loop of a run: what happens in a turn, and in what order, and how a run starts and ends.
+//!
+//! A turn takes what the render thread reported, waits for something to happen unless something
+//! already needs doing, handles events, runs queued work, calls the callbacks that have an answer,
+//! posts a frame for each window that needs one, and settles what the app asked of its windows.
+
+use crate::app::PendingWindow;
+use crate::window::WindowState;
+use crate::{App, Backend, Built, FrameRequest, WindowContent, WindowHandle};
+use elg_animation::set_frame_time;
+use elg_core::ui_tasks::{begin_ui_tasks, end_ui_tasks, set_ui_task_waker};
+use elg_core::{
+    AppCode, AppException, Error, ErrorKind, app_frame_ended, begin_app_errors, end_app_errors,
+    run_app_code, seconds_now, set_ui_thread,
+};
+use elg_geometry::Size;
+use elg_platform::{Event, Platform, WindowId};
+use elg_reactive::{
+    DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, has_lifecycle_actions,
+    has_scheduled_effects, next_timer_due,
+};
+use elg_render::{
+    Call, FrameMailbox, RenderCommand, RenderThread, WindowFrame, WindowId as RenderId,
+};
+use std::cell::RefCell;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// Whether an app is running: the UI thread and the queue of its tasks are the process's.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// How long the first frames are waited for, in seconds, before the windows are shown anyway.
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How long a window that closes is waited for to be removed from the render thread.
+const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a turn that is animating waits for its last frame to be drawn, which paces it.
+const ANIMATION_FRAME_TIMEOUT: Duration = Duration::from_millis(50);
+
+/// What a run changes in the process, and puts back when it ends however it ends.
+struct Session;
+
+impl Session {
+    fn begin(platform: &dyn Platform) -> Result<Self, Error> {
+        if RUNNING.swap(true, Ordering::SeqCst) {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "App::run(): an app is already running in this process",
+            ));
+        }
+
+        set_ui_thread(Some(std::thread::current().id()));
+        begin_ui_tasks();
+        set_ui_task_waker(Some(platform.waker()));
+        begin_app_errors();
+
+        Ok(Self)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        cancel_all_timers();
+        clear_lifecycle_actions();
+        end_ui_tasks();
+        set_ui_task_waker(None);
+        end_app_errors();
+        set_ui_thread(None);
+
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// One open window.
+struct Live {
+    id: WindowId,
+    content: Box<dyn WindowContent>,
+    state: Rc<WindowState>,
+    handle: WindowHandle,
+    /// Needs a frame.
+    dirty: bool,
+    /// The last frame built said something animates.
+    animating: bool,
+    /// The sequence of the last frame posted.
+    last_frame: u64,
+    /// Its close has been dealt with, and what is left is the teardown at the end of the run.
+    closed: bool,
+}
+
+fn render_id(id: WindowId) -> RenderId {
+    RenderId(id.0)
+}
+
+struct Run<'a> {
+    app: &'a App,
+    platform: Option<Box<dyn Platform>>,
+    mailbox: Arc<FrameMailbox<RenderCommand>>,
+    thread: Option<RenderThread>,
+    live: Vec<Live>,
+    /// The callbacks of windows that have closed, waiting to be called.
+    closed_calls: Vec<Call>,
+    quit: bool,
+    /// What ends the run with an error, when the error handler said to.
+    exit_error: Option<AppException>,
+}
+
+pub(crate) fn run(
+    app: &App,
+    platform: Box<dyn Platform>,
+    backend: Box<dyn Backend>,
+) -> Result<ExitCode, Error> {
+    let _session = Session::begin(platform.as_ref())?;
+
+    app.quit.store(false, Ordering::SeqCst);
+
+    let pending = std::mem::take(&mut *app.windows.borrow_mut());
+
+    if pending.is_empty() {
+        return Err(Error::new(
+            ErrorKind::Usage,
+            "App::run(): the app has no windows",
+        ));
+    }
+
+    let mailbox = Arc::new(FrameMailbox::new());
+
+    // Before the render thread starts, as the mailbox asks.
+    mailbox.set_results_waker(platform.waker());
+
+    let mut run = Run {
+        app,
+        platform: Some(platform),
+        mailbox,
+        thread: None,
+        live: Vec::new(),
+        closed_calls: Vec::new(),
+        quit: false,
+        exit_error: None,
+    };
+
+    let started = run.start(pending, backend);
+
+    if let Err(error) = started {
+        run.teardown();
+
+        return Err(error);
+    }
+
+    run.turns();
+    run.finish()
+}
+
+impl Run<'_> {
+    fn platform(&mut self) -> &mut dyn Platform {
+        self.platform
+            .as_deref_mut()
+            .expect("the platform is there until the run ends")
+    }
+
+    /// Opens the windows, starts the render thread, and draws and shows the first frames.
+    fn start(
+        &mut self,
+        pending: Vec<PendingWindow>,
+        mut backend: Box<dyn Backend>,
+    ) -> Result<(), Error> {
+        for PendingWindow { desc, content } in pending {
+            let id = self.platform().create_window(&desc.for_platform())?;
+            let state = Rc::new(WindowState {
+                presentation: RefCell::default(),
+                frame_requested: Default::default(),
+                close_requested: Default::default(),
+                open: Default::default(),
+            });
+
+            state.open.set(true);
+
+            self.live.push(Live {
+                id,
+                content,
+                handle: WindowHandle::of(state.clone()),
+                state,
+                dirty: true,
+                animating: false,
+                last_frame: 0,
+                closed: false,
+            });
+        }
+
+        let first = self.live[0].id;
+        let mailbox = self.mailbox.clone();
+
+        let thread = {
+            let platform = self.platform.as_deref().expect("there");
+            let window = platform
+                .window(first)
+                .ok_or_else(|| Error::new(ErrorKind::Platform, "the first window is not there"))?;
+
+            backend.start(mailbox, (render_id(first), window))?
+        };
+
+        self.thread = Some(thread);
+
+        for index in 1..self.live.len() {
+            let id = self.live[index].id;
+            let command = {
+                let platform = self.platform.as_deref().expect("there");
+                let window = platform
+                    .window(id)
+                    .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))?;
+
+                backend.add_window(render_id(id), window)?
+            };
+
+            self.mailbox.post_command(command);
+        }
+
+        // A window that has no surface to draw in until it is shown is shown first.
+        if self.platform().shows_before_first_frame() {
+            self.show_all();
+        }
+
+        set_frame_time(seconds_now());
+
+        for index in 0..self.live.len() {
+            self.post_frame(index);
+        }
+
+        // Windows are shown once their first frame is ready, so that none appears blank.
+        let last = self.live.iter().map(|w| w.last_frame).max().unwrap_or(0);
+
+        self.mailbox.wait_until_done(last, FIRST_FRAME_TIMEOUT);
+        self.collect_results();
+        self.show_all();
+
+        // Starting is a turn of its own: what the first frames' content asked is settled.
+        self.settle();
+
+        Ok(())
+    }
+
+    fn show_all(&mut self) {
+        let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
+
+        for id in ids {
+            if let Some(window) = self.platform().window(id) {
+                window.show();
+            }
+        }
+    }
+
+    /// Builds the frame of a window and posts it.
+    fn post_frame(&mut self, index: usize) {
+        let id = self.live[index].id;
+
+        // What a frame is asked for is cleared first, so that building it can ask again.
+        self.live[index].dirty = false;
+        self.live[index].state.frame_requested.set(false);
+
+        let Some(request) = self.request_for(index, id) else {
+            return;
+        };
+
+        let mut built: Option<Built> = None;
+
+        {
+            // Effects written to while a frame is built wait until it is built.
+            let _defer = DeferEffects::new();
+            let live = &mut self.live[index];
+
+            run_app_code(AppCode::Body, || {
+                built = Some(live.content.build(&request));
+            });
+        }
+
+        let Some(built) = built else {
+            // The content threw: no frame this time, and it is asked again when it is next needed.
+            return;
+        };
+
+        let live = &mut self.live[index];
+
+        live.animating = built.animating;
+
+        let frame = WindowFrame::new(
+            render_id(id),
+            request.pixel_size,
+            request.scale,
+            Arc::new(built.scene),
+        );
+
+        live.last_frame = self.mailbox.post_frame(frame);
+
+        live.state.presentation.borrow_mut().posted(live.last_frame);
+    }
+
+    fn request_for(&mut self, index: usize, id: WindowId) -> Option<FrameRequest> {
+        let (pixel_size, scale) = {
+            let window = self.platform().window(id)?;
+
+            (window.pixel_size(), window.scale())
+        };
+
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+
+        Some(FrameRequest {
+            window: self.live[index].handle.clone(),
+            size: Size::new(pixel_size.0 as f32 / scale, pixel_size.1 as f32 / scale),
+            scale,
+            pixel_size,
+            time: seconds_now(),
+        })
+    }
+
+    /// Hands what the render thread reported to the windows' callbacks.
+    fn collect_results(&mut self) {
+        let waiting = self
+            .live
+            .iter()
+            .any(|w| w.state.presentation.borrow().waiting());
+
+        let mut results = Vec::new();
+
+        self.mailbox.take_results(&mut results, waiting);
+
+        for result in results {
+            let window = self.live.iter().find(|w| render_id(w.id) == result.window);
+
+            if let Some(window) = window {
+                window
+                    .state
+                    .presentation
+                    .borrow_mut()
+                    .resulted(result.sequence, result.outcome);
+            }
+        }
+    }
+
+    fn deliver(&mut self, event: Event) {
+        match event {
+            Event::Quit => self.quit = true,
+            Event::Wake => {}
+            Event::Exposed(window)
+            | Event::Resized { window, .. }
+            | Event::ScaleChanged { window, .. } => self.mark_dirty(window),
+            Event::FocusChanged { .. } => {}
+            Event::VisibilityChanged { window, visible } => {
+                self.mailbox.post_command(RenderCommand::SetVisible {
+                    window: render_id(window),
+                    visible,
+                });
+
+                if visible {
+                    self.mark_dirty(window);
+                }
+            }
+            Event::CloseRequested(window) => self.close_window(window),
+        }
+    }
+
+    fn mark_dirty(&mut self, window: WindowId) {
+        if let Some(live) = self.live.iter_mut().find(|w| w.id == window) {
+            live.dirty = true;
+        }
+    }
+
+    /// A window closes: its callbacks are handed over, and it goes. The last window closing ends the
+    /// app, and is taken down with the rest at the end of the run.
+    fn close_window(&mut self, window: WindowId) {
+        let Some(index) = self.live.iter().position(|w| w.id == window && !w.closed) else {
+            return;
+        };
+
+        let open = self.live.iter().filter(|w| !w.closed).count();
+
+        self.live[index].closed = true;
+        self.live[index].state.open.set(false);
+        self.live[index]
+            .state
+            .presentation
+            .borrow_mut()
+            .close(&mut self.closed_calls);
+
+        if open <= 1 {
+            self.quit = true;
+
+            return;
+        }
+
+        self.remove_from_render_thread(window);
+
+        let gone = self.live.remove(index);
+
+        drop(gone);
+
+        self.platform().destroy_window(window);
+    }
+
+    fn remove_from_render_thread(&mut self, window: WindowId) {
+        let sequence = self
+            .mailbox
+            .post_command(RenderCommand::RemoveWindow(render_id(window)));
+
+        self.mailbox.wait_until_done(sequence, REMOVE_TIMEOUT);
+    }
+
+    /// Turns until the app quits.
+    fn turns(&mut self) {
+        while !self.quit {
+            self.turn();
+        }
+    }
+
+    fn turn(&mut self) {
+        // What the render thread reported is known before the turn; callbacks asked while callbacks
+        // were called join it.
+        self.collect_results();
+
+        for window in &self.live {
+            window.state.presentation.borrow_mut().begin_turn();
+        }
+
+        if self.app.quit.load(Ordering::SeqCst) {
+            self.quit = true;
+        }
+
+        let animating = self.live.iter().any(|w| w.animating);
+        let wanted = self
+            .live
+            .iter()
+            .any(|w| w.dirty || w.state.frame_requested.get() || w.state.close_requested.get());
+        let busy =
+            animating || wanted || self.quit || has_lifecycle_actions() || has_scheduled_effects();
+
+        if !busy {
+            let timeout =
+                next_timer_due().map(|due| Duration::from_secs_f64((due - seconds_now()).max(0.0)));
+
+            if let Some(event) = self.platform().wait_event(timeout) {
+                self.deliver(event);
+            }
+        }
+
+        while let Some(event) = self.platform().poll_event() {
+            self.deliver(event);
+        }
+
+        if self.app.quit.load(Ordering::SeqCst) {
+            self.quit = true;
+        }
+
+        let closing: Vec<WindowId> = self
+            .live
+            .iter()
+            .filter(|w| w.state.close_requested.replace(false) && !w.closed)
+            .map(|w| w.id)
+            .collect();
+
+        for window in closing {
+            self.close_window(window);
+        }
+
+        set_frame_time(seconds_now());
+
+        for index in 0..self.live.len() {
+            let live = &self.live[index];
+
+            if !live.closed && (live.dirty || live.animating || live.state.frame_requested.get()) {
+                self.post_frame(index);
+            }
+        }
+
+        end_update();
+        app_frame_ended();
+
+        self.settle();
+
+        // A turn that animates waits for its last frame to be drawn, which paces it.
+        let last = self
+            .live
+            .iter()
+            .filter(|w| w.animating)
+            .map(|w| w.last_frame)
+            .max();
+
+        if let Some(last) = last {
+            self.mailbox.wait_until_done(last, ANIMATION_FRAME_TIMEOUT);
+        }
+    }
+
+    /// The turn is over: what was asked in it is about the frame that is scheduled, or the last one
+    /// drawn.
+    fn settle(&mut self) {
+        for window in &self.live {
+            let scheduled = window.dirty || window.animating || window.state.frame_requested.get();
+
+            window.state.presentation.borrow_mut().settle(scheduled);
+        }
+    }
+
+    /// Ends the run: the callbacks of windows that closed are called once more, errors are handled,
+    /// and everything is taken down in the order that keeps the windows' handles valid.
+    fn finish(mut self) -> Result<ExitCode, Error> {
+        // Windows still open when the run ends drop their callbacks uncalled.
+        for window in &self.live {
+            window.state.presentation.borrow_mut().end();
+        }
+
+        self.teardown();
+
+        match self.exit_error.take() {
+            None => Ok(ExitCode::SUCCESS),
+            Some(exception) => match exception.as_error() {
+                Some(error) => Err(error.clone()),
+                None => std::panic::resume_unwind(exception.into_payload()),
+            },
+        }
+    }
+
+    /// The render thread stops, then the windows are destroyed, then the platform goes. When the
+    /// render thread did not stop it may still hold surfaces made from the windows, which are left
+    /// alone, and so is the platform.
+    fn teardown(&mut self) {
+        let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
+
+        let mut last = 0;
+
+        for id in &ids {
+            last = self
+                .mailbox
+                .post_command(RenderCommand::RemoveWindow(render_id(*id)));
+        }
+
+        if last > 0 {
+            self.mailbox.wait_until_done(last, REMOVE_TIMEOUT);
+        }
+
+        let stopped = self.thread.take().is_none_or(RenderThread::stop);
+
+        let Some(mut platform) = self.platform.take() else {
+            return;
+        };
+
+        if !stopped {
+            // The render thread may still use them: nothing of the windows or the platform is freed.
+            std::mem::forget(platform);
+
+            return;
+        }
+
+        for id in ids {
+            platform.destroy_window(id);
+        }
+
+        drop(platform);
+    }
+}
