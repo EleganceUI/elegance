@@ -14,6 +14,40 @@ fn run_with(program: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// Whether a program can be started.
+fn have(program: &str) -> bool {
+    Command::new(program).arg("--help").output().is_ok()
+}
+
+/// A real window drawn in, on a virtual X server, at a scale of 1 and at 1.5. A virtual X server
+/// has no adapter but the CPU one that can present, which is the one asked for. Without `xvfb-run`
+/// the check is left out, and says so.
+fn window_smoke() -> bool {
+    if !have("xvfb-run") {
+        eprintln!("xtask: no xvfb-run, so the window smoke test is not run");
+
+        return true;
+    }
+
+    ["1", "1.5"].iter().all(|scale| {
+        run_with(
+            "xvfb-run",
+            &[
+                "-a",
+                "-s",
+                "-screen 0 1024x768x24",
+                "cargo",
+                "test",
+                "-p",
+                "elg-platform-winit",
+                "--test",
+                "window_smoke",
+            ],
+            &[("ELG_GPU_SOFTWARE", "1"), ("WINIT_X11_SCALE_FACTOR", scale)],
+        )
+    })
+}
+
 fn main() -> ExitCode {
     let command = std::env::args().nth(1).unwrap_or_default();
     let ok = match command.as_str() {
@@ -38,6 +72,12 @@ fn main() -> ExitCode {
                     &["test", "-p", "elg-gpu"],
                     &[("ELG_GPU_SOFTWARE", "1")],
                 )
+                && run_with(
+                    "cargo",
+                    &["test", "-p", "elg-render"],
+                    &[("ELG_GPU_SOFTWARE", "1")],
+                )
+                && window_smoke()
         }
         _ => {
             eprintln!(

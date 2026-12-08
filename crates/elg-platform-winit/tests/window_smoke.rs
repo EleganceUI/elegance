@@ -1,0 +1,295 @@
+//! A real window drawn in through the surface presenter and the render thread: made hidden, shown
+//! once its first frame has been presented, resized, hidden and shown, asked to close, and removed in
+//! the order that keeps its handles valid.
+//!
+//! It is one program that runs its scenes in order, as winit makes one event loop to a process. With
+//! no display it says so and ends well. The adapter must be one that can present, which under a
+//! virtual X server is the CPU one: run it with `ELG_GPU_SOFTWARE=1`.
+
+use elg_display::{Command, RectCommand, Scene};
+use elg_geometry::{CornerRadii, Rect, Size};
+use elg_gpu::{GpuOptions, RawWindow};
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{Event, Platform, WindowDesc};
+use elg_platform_winit::WinitPlatform;
+use elg_render::{FrameMailbox, FrameOutcome, RenderCommand, RenderThread, WindowFrame, WindowId};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const WAIT: Duration = Duration::from_secs(20);
+
+fn main() {
+    let has_display =
+        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+
+    if !has_display {
+        println!("window_smoke: no display, skipping");
+
+        return;
+    }
+
+    match run() {
+        Ok(()) => println!("window_smoke: ok"),
+        Err(message) => {
+            eprintln!("window_smoke: {message}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn scene_for(pixels: (u32, u32), scale: f32, step: u32) -> Arc<Scene> {
+    let (width, height) = (pixels.0 as f32 / scale, pixels.1 as f32 / scale);
+    let shade = 0.2 + 0.2 * (step % 4) as f32;
+
+    let command = Command::Rect(RectCommand {
+        rect: Rect::new(5.0, 5.0, width - 10.0, height - 10.0),
+        radii: CornerRadii::all(6.0),
+        fill: ShapeStyle::Color(Color::new(shade, 0.4, 0.9, 1.0)),
+        border: Color::CLEAR,
+        border_width: 0.0,
+    });
+
+    Arc::new(Scene {
+        size: Size::new(width, height),
+        scale,
+        background: Color::new(0.1, 0.1, 0.1, 1.0),
+        commands: vec![command],
+    })
+}
+
+/// Pumps the platform for `time`, keeping the events it gives.
+fn pump(platform: &mut WinitPlatform, time: Duration) -> Vec<Event> {
+    let end = Instant::now() + time;
+    let mut events = Vec::new();
+
+    while let Some(event) = platform.wait_event(Some(end.saturating_duration_since(Instant::now())))
+    {
+        events.push(event);
+    }
+
+    events
+}
+
+/// Posts a frame of the window as it is now, and says what became of it.
+fn frame(
+    platform: &mut WinitPlatform,
+    mailbox: &FrameMailbox<RenderCommand>,
+    window: elg_platform::WindowId,
+    step: u32,
+) -> Result<FrameOutcome, String> {
+    let (pixels, scale) = {
+        let window = platform.window(window).ok_or("the window is gone")?;
+
+        (window.pixel_size(), window.scale())
+    };
+
+    let frame = WindowFrame::new(WindowId(1), pixels, scale, scene_for(pixels, scale, step));
+    let sequence = mailbox.post_frame(frame);
+
+    // The UI thread goes on serving the window system while it waits.
+    let end = Instant::now() + WAIT;
+
+    while !mailbox.wait_until_done(sequence, Duration::from_millis(20)) {
+        platform.poll_event();
+
+        if Instant::now() > end {
+            return Err(format!("frame {sequence} was not done in time"));
+        }
+    }
+
+    let mut results = Vec::new();
+
+    mailbox.take_results(&mut results, false);
+
+    results
+        .iter()
+        .find(|r| r.sequence == sequence)
+        .map(|r| r.outcome)
+        .ok_or_else(|| format!("frame {sequence} has no outcome"))
+}
+
+fn expect(what: &str, got: FrameOutcome, want: FrameOutcome) -> Result<(), String> {
+    if got == want {
+        Ok(())
+    } else {
+        Err(format!("{what}: {got:?}, not {want:?}"))
+    }
+}
+
+fn run() -> Result<(), String> {
+    let mut platform = WinitPlatform::new().map_err(|e| e.to_string())?;
+
+    // A second platform in the same process is refused.
+    if WinitPlatform::new().is_ok() {
+        return Err("a second platform was made".into());
+    }
+
+    let window = platform
+        .create_window(&WindowDesc {
+            title: "Elegance smoke".into(),
+            size: (100.0, 60.0),
+            ..WindowDesc::default()
+        })
+        .map_err(|e| e.to_string())?;
+
+    // The window is made hidden.
+    if platform.window(window).ok_or("no window")?.visible() {
+        return Err("the window was made shown".into());
+    }
+
+    let scale = platform.window(window).ok_or("no window")?.scale();
+
+    let handles = platform
+        .window(window)
+        .ok_or("no window")?
+        .handles()
+        .map_err(|e| e.to_string())?;
+
+    // SAFETY: the window is kept until the render thread has finished with it, which is until the
+    // window has been removed from it and the thread has been stopped, as the end of this function
+    // does in that order.
+    let raw = unsafe { RawWindow::new(handles.display, handles.window) };
+
+    let mailbox = Arc::new(FrameMailbox::new());
+
+    let started = RenderThread::start(
+        mailbox.clone(),
+        GpuOptions::from_env(),
+        Some((WindowId(1), raw)),
+    );
+
+    let thread = match started {
+        Ok(thread) => thread,
+        Err(error) if std::env::var_os("ELG_GPU_REQUIRED").is_none() => {
+            println!("window_smoke: no adapter that can present, skipping: {error}");
+
+            return Ok(());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+
+    // 1. The first frame, before the window is shown, is presented; then the window is shown.
+    expect(
+        "the first frame",
+        frame(&mut platform, &mailbox, window, 0)?,
+        FrameOutcome::Presented,
+    )?;
+
+    platform.window(window).ok_or("no window")?.show();
+    pump(&mut platform, Duration::from_millis(300));
+
+    if !platform.window(window).ok_or("no window")?.visible() {
+        return Err("the window is not shown after show".into());
+    }
+
+    // 2. Resized: the system says how big it is now, and a frame of that size is presented.
+    let before = platform.window(window).ok_or("no window")?.pixel_size();
+
+    platform
+        .window(window)
+        .ok_or("no window")?
+        .request_size((140.0, 90.0));
+
+    let end = Instant::now() + WAIT;
+    let mut resized = None;
+
+    while resized.is_none() && Instant::now() < end {
+        for event in pump(&mut platform, Duration::from_millis(100)) {
+            if let Event::Resized { pixel_size, .. } = event
+                && pixel_size != before
+            {
+                resized = Some(pixel_size);
+            }
+        }
+    }
+
+    let Some(size) = resized else {
+        return Err("the window was not resized".into());
+    };
+
+    let now = platform.window(window).ok_or("no window")?.pixel_size();
+
+    if now != size {
+        return Err(format!(
+            "the window says {now:?} after a resize event of {size:?}"
+        ));
+    }
+
+    expect(
+        "the frame after the resize",
+        frame(&mut platform, &mailbox, window, 1)?,
+        FrameOutcome::Presented,
+    )?;
+
+    // 3. Hidden, a frame is not drawn, and shown again it is.
+    platform.window(window).ok_or("no window")?.hide();
+    mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: false,
+    });
+
+    expect(
+        "a frame while hidden",
+        frame(&mut platform, &mailbox, window, 2)?,
+        FrameOutcome::Hidden,
+    )?;
+
+    platform.window(window).ok_or("no window")?.show();
+    mailbox.post_command(RenderCommand::SetVisible {
+        window: WindowId(1),
+        visible: true,
+    });
+
+    expect(
+        "a frame once shown again",
+        frame(&mut platform, &mailbox, window, 3)?,
+        FrameOutcome::Presented,
+    )?;
+
+    // 4. A request to close is told as an event, and closes nothing by itself.
+    platform.window(window).ok_or("no window")?.request_close();
+
+    let closing = pump(&mut platform, Duration::from_millis(200));
+
+    if !closing.contains(&Event::CloseRequested(window)) {
+        return Err(format!("no request to close among {closing:?}"));
+    }
+
+    // 5. A thread wakes the loop.
+    let waker = platform.waker();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(50));
+        waker();
+    });
+
+    if platform.wait_event(Some(WAIT)) != Some(Event::Wake) {
+        return Err("the loop was not woken".into());
+    }
+
+    // 6. The window is removed in the order that keeps its handles valid: the render thread is
+    // done with it, then the window is destroyed, then the render thread stops, then the platform
+    // goes.
+    let removal = mailbox.post_command(RenderCommand::RemoveWindow(WindowId(1)));
+
+    if !mailbox.wait_until_done(removal, WAIT) {
+        return Err("the window was not removed in time".into());
+    }
+
+    platform.destroy_window(window);
+
+    let errors = thread.device_errors();
+
+    thread.stop();
+
+    if errors != 0 {
+        return Err(format!("the device reported {errors} errors"));
+    }
+
+    println!(
+        "window_smoke: scale {scale}, resized to {} by {}",
+        size.0, size.1
+    );
+
+    Ok(())
+}

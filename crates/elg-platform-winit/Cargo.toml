@@ -20,3 +20,9 @@ elg-render.workspace = true
 
 [lints]
 workspace = true
+
+# winit allows one event loop to a process, and wants it on the main thread: one program that goes
+# through its scenes in order, not a test harness.
+[[test]]
+name = "window_smoke"
+harness = false
