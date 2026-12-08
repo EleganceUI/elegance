@@ -23,8 +23,9 @@ use winit::platform::pump_events::{EventLoopExtPumpEvents, PumpStatus};
 /// Whether a platform exists: winit makes one event loop to a process.
 static MADE: AtomicBool = AtomicBool::new(false);
 
-/// How many turns of the loop a window gets to be made in.
-const MOST_TURNS_TO_MAKE_A_WINDOW: usize = 100;
+/// How long a window gets to be made in. The window system may need turns of the loop before it
+/// serves the request.
+const TIME_TO_MAKE_A_WINDOW: Duration = Duration::from_secs(5);
 
 /// What another thread sends to wake the loop.
 struct Wake;
@@ -36,6 +37,8 @@ struct WinitWindow {
     shown: Cell<bool>,
     /// Where a request to close the window is put, to be told as the user's is.
     closes: Rc<RefCell<Vec<WindowId>>>,
+    /// Whether the window system says the window is covered or otherwise cannot be seen.
+    occluded: Cell<bool>,
 }
 
 impl Window for WinitWindow {
@@ -54,7 +57,7 @@ impl Window for WinitWindow {
     }
 
     fn visible(&self) -> bool {
-        self.shown.get() && !self.window.is_minimized().unwrap_or(false)
+        self.shown.get() && !self.occluded.get() && !self.window.is_minimized().unwrap_or(false)
     }
 
     fn set_title(&self, title: &str) {
@@ -142,6 +145,7 @@ impl State {
                             window,
                             shown: Cell::new(false),
                             closes: self.closes.clone(),
+                            occluded: Cell::new(false),
                         },
                     );
 
@@ -194,10 +198,16 @@ impl ApplicationHandler<Wake> for State {
             }),
             WindowEvent::CloseRequested => Some(Event::CloseRequested(window)),
             WindowEvent::Focused(focused) => Some(Event::FocusChanged { window, focused }),
-            WindowEvent::Occluded(occluded) => Some(Event::VisibilityChanged {
-                window,
-                visible: !occluded,
-            }),
+            WindowEvent::Occluded(occluded) => {
+                if let Some(known) = self.windows.get(&window) {
+                    known.occluded.set(occluded);
+                }
+
+                Some(Event::VisibilityChanged {
+                    window,
+                    visible: !occluded,
+                })
+            }
             WindowEvent::RedrawRequested => Some(Event::Exposed(window)),
             _ => None,
         };
@@ -206,13 +216,37 @@ impl ApplicationHandler<Wake> for State {
     }
 }
 
+/// Lets another platform be made when it is dropped, which is after everything the platform holds.
+struct Made;
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        MADE.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The window an event is about, if it is about one.
+fn event_window(event: &Event) -> Option<WindowId> {
+    match event {
+        Event::Quit | Event::Wake => None,
+        Event::Exposed(window)
+        | Event::CloseRequested(window)
+        | Event::Resized { window, .. }
+        | Event::ScaleChanged { window, .. }
+        | Event::FocusChanged { window, .. }
+        | Event::VisibilityChanged { window, .. } => Some(*window),
+    }
+}
+
 /// The platform: one event loop, and the windows made in it.
 pub struct WinitPlatform {
-    // The windows are dropped before the loop they were made in.
+    // The windows are dropped before the loop they were made in, and the claim on the process's
+    // one event loop is let go of last.
     state: State,
     event_loop: EventLoop<Wake>,
     proxy: EventLoopProxy<Wake>,
     next_id: u32,
+    _made: Made,
 }
 
 impl WinitPlatform {
@@ -242,12 +276,19 @@ impl WinitPlatform {
             event_loop,
             proxy,
             next_id: 1,
+            _made: Made,
         })
     }
 
     /// Turns the requests to close that the program made into events.
     fn collect_closes(&mut self) {
-        let closes: Vec<WindowId> = self.state.closes.borrow_mut().drain(..).collect();
+        let closes: Vec<WindowId> = self
+            .state
+            .closes
+            .borrow_mut()
+            .drain(..)
+            .filter(|window| self.state.windows.contains_key(window))
+            .collect();
 
         self.state
             .events
@@ -264,12 +305,6 @@ impl WinitPlatform {
     }
 }
 
-impl Drop for WinitPlatform {
-    fn drop(&mut self) {
-        MADE.store(false, Ordering::SeqCst);
-    }
-}
-
 impl Platform for WinitPlatform {
     fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error> {
         let id = WindowId(self.next_id);
@@ -277,8 +312,11 @@ impl Platform for WinitPlatform {
         self.next_id += 1;
         self.state.requests.push((id, desc.clone()));
 
-        for _ in 0..MOST_TURNS_TO_MAKE_A_WINDOW {
-            self.pump(Some(Duration::ZERO));
+        let deadline = Instant::now() + TIME_TO_MAKE_A_WINDOW;
+
+        while Instant::now() < deadline {
+            self.collect_closes();
+            self.pump(Some(Duration::from_millis(5)));
 
             if let Some(result) = self.state.made.remove(&id) {
                 return result.map(|()| id);
@@ -294,6 +332,11 @@ impl Platform for WinitPlatform {
         if let Some(gone) = self.state.windows.remove(&window) {
             self.state.by_winit.remove(&gone.window.id());
         }
+
+        // What was told of the window and not yet taken is of no use to whoever took it for gone.
+        self.state
+            .events
+            .retain(|event| event_window(event) != Some(window));
     }
 
     fn window(&self, window: WindowId) -> Option<&dyn Window> {

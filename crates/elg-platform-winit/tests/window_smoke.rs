@@ -168,7 +168,13 @@ fn run() -> Result<(), String> {
         Err(error) => return Err(error.to_string()),
     };
 
-    // 1. The first frame, before the window is shown, is presented; then the window is shown.
+    // 1. The first frame is presented, before the window is shown where the window system allows
+    // it and after where it does not; then the window is shown.
+    if platform.shows_before_first_frame() {
+        platform.window(window).ok_or("no window")?.show();
+        pump(&mut platform, Duration::from_millis(300));
+    }
+
     expect(
         "the first frame",
         frame(&mut platform, &mailbox, window, 0)?,
@@ -255,6 +261,11 @@ fn run() -> Result<(), String> {
         return Err(format!("no request to close among {closing:?}"));
     }
 
+    // Nothing has closed: that is for the program to do.
+    if platform.window(window).is_none() {
+        return Err("the window closed by itself".into());
+    }
+
     // 5. A thread wakes the loop.
     let waker = platform.waker();
 
@@ -263,24 +274,49 @@ fn run() -> Result<(), String> {
         waker();
     });
 
-    if platform.wait_event(Some(WAIT)) != Some(Event::Wake) {
-        return Err("the loop was not woken".into());
+    // Whatever else the window system had to say comes first.
+    let end = Instant::now() + WAIT;
+
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+
+        match platform.wait_event(Some(left)) {
+            Some(Event::Wake) => break,
+            Some(_) => {}
+            None => return Err("the loop was not woken".into()),
+        }
     }
 
     // 6. The window is removed in the order that keeps its handles valid: the render thread is
-    // done with it, then the window is destroyed, then the render thread stops, then the platform
-    // goes.
+    // done with the window, then the render thread stops, then the window is destroyed, then the
+    // platform goes.
     let removal = mailbox.post_command(RenderCommand::RemoveWindow(WindowId(1)));
 
     if !mailbox.wait_until_done(removal, WAIT) {
         return Err("the window was not removed in time".into());
     }
 
-    platform.destroy_window(window);
-
     let errors = thread.device_errors();
 
     thread.stop();
+    platform.destroy_window(window);
+
+    // Nothing is told of a window that is gone.
+    for event in pump(&mut platform, Duration::from_millis(200)) {
+        let about = match event {
+            Event::Exposed(w)
+            | Event::CloseRequested(w)
+            | Event::Resized { window: w, .. }
+            | Event::ScaleChanged { window: w, .. }
+            | Event::FocusChanged { window: w, .. }
+            | Event::VisibilityChanged { window: w, .. } => Some(w),
+            Event::Quit | Event::Wake => None,
+        };
+
+        if about == Some(window) {
+            return Err(format!("{event:?} came for a window that was destroyed"));
+        }
+    }
 
     if errors != 0 {
         return Err(format!("the device reported {errors} errors"));

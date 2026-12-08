@@ -43,7 +43,12 @@ fn window_smoke() -> bool {
                 "--test",
                 "window_smoke",
             ],
-            &[("ELG_GPU_SOFTWARE", "1"), ("WINIT_X11_SCALE_FACTOR", scale)],
+            // The test must not pass by skipping: an adapter that can present is required.
+            &[
+                ("ELG_GPU_SOFTWARE", "1"),
+                ("ELG_GPU_REQUIRED", "1"),
+                ("WINIT_X11_SCALE_FACTOR", scale),
+            ],
         )
     })
 }
