@@ -128,12 +128,12 @@ impl<'a> Layout<'a> {
             return *size;
         }
 
-        let size = self
-            .tree
-            .with_taken(id, |tree, kind| {
-                kind.measure(&mut Layout::new(tree), id, proposal)
-            })
-            .unwrap_or_default();
+        // An element whose behaviour is out, as it is being measured, has no answer to keep.
+        let Some(size) = self.tree.with_taken(id, |tree, kind| {
+            kind.measure(&mut Layout::new(tree), id, proposal)
+        }) else {
+            return Size::default();
+        };
 
         if let Some(content) = self.tree.get_mut(id) {
             let cache = &mut content.layout.size_cache;

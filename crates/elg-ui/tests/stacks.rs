@@ -396,12 +396,9 @@ fn a_z_stack_is_the_union_of_what_is_sized_by_the_children_of_the_highest_priori
 
     let frames = frames_of(&mixed, ProposedSize::unspecified());
 
-    assert_eq!(frames[0].width, 10.0);
-    assert_eq!(
-        frames[0],
-        Rect::new(20.0, 20.0, 10.0, 10.0).intersection(frames[0])
-    );
-    assert_eq!((frames[1].x, frames[1].y), (0.0, 0.0));
+    // Centred in the 50 by 50 the other one makes.
+    assert_eq!(frames[0], Rect::new(20.0, 20.0, 10.0, 10.0));
+    assert_eq!(frames[1], Rect::new(0.0, 0.0, 50.0, 50.0));
 
     // A lower priority that is larger still overflows, and the stack is the union.
     let overflowing = ZStack::new()
@@ -474,4 +471,67 @@ fn a_stack_inside_a_stack_is_an_ordinary_child_with_no_priority() {
         size_of(&outer, both(INFINITY, INFINITY)),
         Size::new(30.0, 33.0)
     );
+}
+
+/// A layout that panics while told to, and otherwise gives the size of its only child.
+struct Breaking {
+    fail: std::rc::Rc<std::cell::Cell<bool>>,
+    calls: std::rc::Rc<std::cell::Cell<u32>>,
+}
+
+impl ContainerLayout for Breaking {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        self.calls.set(self.calls.get() + 1);
+
+        assert!(!self.fail.get(), "the layout is broken");
+
+        children[0].size_that_fits(layout, proposal)
+    }
+
+    fn place_children(&self, _: &mut Layout<'_>, _: Rect, _: ProposedSize, _: &[LayoutChild]) {}
+}
+
+#[test]
+fn a_layout_that_panicked_is_not_asked_again_until_something_inside_it_changes() {
+    let tree = TreeRef::new();
+    let fail = std::rc::Rc::new(std::cell::Cell::new(true));
+    let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+    let view = container(
+        Breaking {
+            fail: fail.clone(),
+            calls: calls.clone(),
+        },
+        vec![fixed(30.0, 30.0)],
+    );
+
+    elg_core::begin_app_errors();
+
+    let mounted = mount(&tree, &view);
+    let root = mounted.root();
+
+    assert_eq!(
+        tree.size_that_fits(root, both(100.0, 100.0)),
+        Size::default()
+    );
+    assert_eq!(tree.size_that_fits(root, both(50.0, 50.0)), Size::default());
+
+    // The second ask did not run the layout.
+    assert_eq!(calls.get(), 1);
+
+    // Something inside changes: it is asked again, and works now.
+    fail.set(false);
+    tree.invalidate_layout(tree.children(root)[0]);
+
+    assert_eq!(
+        tree.size_that_fits(root, both(100.0, 100.0)),
+        Size::new(30.0, 30.0)
+    );
+    assert_eq!(calls.get(), 2);
+
+    elg_core::end_app_errors();
 }
