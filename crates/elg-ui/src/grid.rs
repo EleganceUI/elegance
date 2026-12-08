@@ -1,0 +1,262 @@
+//! How the tracks of a grid take their sizes.
+
+use crate::layout::DEFAULT_STACK_SPACING;
+use elg_core::clamped_cast;
+use elg_geometry::Alignment;
+
+/// The most tracks an adaptive item becomes.
+const MAX_ADAPTIVE_TRACKS: usize = 10_000;
+
+/// How an item of a grid takes its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GridKind {
+    /// Exactly `minimum` points.
+    Fixed,
+    /// A share of the space, within `minimum` and `maximum`.
+    Flexible,
+    /// As many tracks as fit in its share, each within `minimum` and `maximum`.
+    Adaptive,
+}
+
+/// How a column of a vertical grid, or a row of a horizontal one, is sized.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridItem {
+    pub kind: GridKind,
+    /// The smallest size in points: the size of a fixed track, and of a flexible or adaptive one
+    /// when the grid has no length to share, which is its ideal size.
+    pub minimum: f32,
+    /// The largest size in points, for flexible and adaptive tracks.
+    pub maximum: f32,
+    /// The space after this track, between its tracks too for an adaptive item. Unset: the grid's.
+    pub spacing: Option<f32>,
+    /// Where views sit in this track's cells. Unset: the grid's.
+    pub alignment: Option<Alignment>,
+}
+
+impl GridItem {
+    /// A track of exactly `size` points.
+    pub const fn fixed(size: f32) -> Self {
+        Self::of(GridKind::Fixed, size, size)
+    }
+
+    /// A track that takes an equal share of the space the fixed tracks leave, within its limits.
+    pub const fn flexible(minimum: f32, maximum: f32) -> Self {
+        Self::of(GridKind::Flexible, minimum, maximum)
+    }
+
+    /// As many tracks as fit in an equal share of the space, each at least `minimum` points (one
+    /// squeezed track if not even one fits), but at most 10,000: past that they are wider. With no
+    /// length to share, one track of `minimum`.
+    pub const fn adaptive(minimum: f32, maximum: f32) -> Self {
+        Self::of(GridKind::Adaptive, minimum, maximum)
+    }
+
+    const fn of(kind: GridKind, minimum: f32, maximum: f32) -> Self {
+        Self {
+            kind,
+            minimum,
+            maximum,
+            spacing: None,
+            alignment: None,
+        }
+    }
+
+    /// The same item with `spacing` after its track.
+    pub const fn with_spacing(mut self, spacing: f32) -> Self {
+        self.spacing = Some(spacing);
+
+        self
+    }
+
+    /// The same item with the views of its cells at `alignment`.
+    pub const fn with_alignment(mut self, alignment: Alignment) -> Self {
+        self.alignment = Some(alignment);
+
+        self
+    }
+}
+
+impl Default for GridItem {
+    /// A flexible track of at least 10 points.
+    fn default() -> Self {
+        Self::flexible(10.0, f32::INFINITY)
+    }
+}
+
+/// One resolved track: its size, the space after it, and the alignment of its cells if it has one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GridTrack {
+    /// The size across the track, in points.
+    pub size: f32,
+    /// The space after the track, in points; unused after the last.
+    pub spacing: f32,
+    /// Where views sit in its cells. Unset: the grid's.
+    pub alignment: Option<Alignment>,
+}
+
+/// A length that can be shared: not a missing one and not an infinite one.
+fn finite(length: Option<f32>) -> Option<f32> {
+    length.filter(|length| length.is_finite())
+}
+
+/// The tracks `items` make in `length` points. Fixed tracks take their size; the others share what
+/// is left equally, within their limits; an adaptive item becomes as many tracks as fit in its
+/// share. At least one track results. No items count as one flexible item.
+///
+/// `length` of `None` or infinity asks for the tracks' ideal sizes. `spacing` is the space after
+/// items that have none of their own.
+pub fn resolve_grid_tracks(
+    items: &[GridItem],
+    length: Option<f32>,
+    spacing: Option<f32>,
+) -> Vec<GridTrack> {
+    let items: Vec<GridItem> = if items.is_empty() {
+        vec![GridItem::default()]
+    } else {
+        items.to_vec()
+    };
+
+    let default_gap = spacing.unwrap_or(DEFAULT_STACK_SPACING);
+    let gap = |item: &GridItem| item.spacing.unwrap_or(default_gap);
+    let available = finite(length);
+
+    let shares = shares(&items, available, &gap);
+
+    let mut tracks = Vec::new();
+
+    for (item, share) in items.iter().zip(shares) {
+        if item.kind != GridKind::Adaptive {
+            tracks.push(GridTrack {
+                size: share,
+                spacing: gap(item),
+                alignment: item.alignment,
+            });
+
+            continue;
+        }
+
+        let (count, size) = adaptive_tracks(item, share, gap(item), available.is_some());
+
+        for _ in 0..count {
+            tracks.push(GridTrack {
+                size,
+                spacing: gap(item),
+                alignment: item.alignment,
+            });
+        }
+    }
+
+    tracks
+}
+
+/// What each item gets of the space: fixed items their size, the others equal shares.
+fn shares(items: &[GridItem], available: Option<f32>, gap: &impl Fn(&GridItem) -> f32) -> Vec<f32> {
+    let mut share = vec![0.0_f32; items.len()];
+    let mut open: Vec<usize> = Vec::new();
+    let mut remaining = available.unwrap_or(0.0);
+
+    for (i, item) in items.iter().enumerate() {
+        if i + 1 < items.len() {
+            remaining -= gap(item);
+        }
+
+        if item.kind == GridKind::Fixed {
+            share[i] = 0.0_f32.max(item.minimum);
+            remaining -= share[i];
+        } else {
+            open.push(i);
+        }
+    }
+
+    if available.is_none() {
+        // Ideal sizes: flexible items at their minimum, adaptive ones as one track.
+        for &i in &open {
+            share[i] = 0.0_f32.max(items[i].minimum);
+        }
+
+        return share;
+    }
+
+    // Equal shares. An item whose limit binds takes its limit, and the others split the rest
+    // again. Adaptive items have no limits here: their minimum decides how many tracks fit, and
+    // their maximum caps each track.
+    remaining = remaining.max(0.0);
+
+    while !open.is_empty() {
+        let each = remaining / open.len() as f32;
+        let mut unbound = Vec::new();
+        let mut bound = false;
+
+        for &i in &open {
+            let adaptive = items[i].kind == GridKind::Adaptive;
+            let low = if adaptive {
+                0.0
+            } else {
+                0.0_f32.max(items[i].minimum)
+            };
+            let high = if adaptive {
+                f32::INFINITY
+            } else {
+                low.max(items[i].maximum)
+            };
+            let clamped = each.clamp(low, high);
+
+            if clamped != each {
+                share[i] = clamped;
+                remaining -= clamped;
+                bound = true;
+            } else {
+                unbound.push(i);
+            }
+        }
+
+        if !bound {
+            for &i in &unbound {
+                share[i] = each;
+            }
+
+            break;
+        }
+
+        remaining = remaining.max(0.0);
+        open = unbound;
+    }
+
+    share
+}
+
+/// How many tracks an adaptive item makes of its share, and how wide each is.
+fn adaptive_tracks(item: &GridItem, share: f32, gap: f32, has_length: bool) -> (usize, f32) {
+    let minimum = 1.0_f32.max(item.minimum);
+
+    if !has_length {
+        return (1, minimum.max(0.0));
+    }
+
+    // A huge share, or a gap that cancels the minimum, asks for more tracks than make sense.
+    let count = clamped_cast(
+        f64::from(((share + gap) / (minimum + gap)).floor()),
+        1_usize,
+        MAX_ADAPTIVE_TRACKS,
+    );
+    let size = 0.0_f32
+        .max(item.maximum)
+        .min((share - gap * (count - 1) as f32) / count as f32);
+
+    (count, size.max(0.0))
+}
+
+/// The space all of `tracks` take, with the spacing between them.
+pub fn grid_tracks_length(tracks: &[GridTrack]) -> f32 {
+    let mut length = 0.0;
+
+    for (i, track) in tracks.iter().enumerate() {
+        length += track.size;
+
+        if i + 1 < tracks.len() {
+            length += track.spacing;
+        }
+    }
+
+    length
+}

@@ -12,6 +12,7 @@ members = [
     "crates/elg-render",
     "crates/elg-platform",
     "crates/elg-platform-winit",
+    "crates/elg-ui",
     "crates/elg-app",
     "xtask",
 ]
@@ -38,6 +39,7 @@ elg-text = { path = "crates/elg-text" }
 elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-platform-winit = { path = "crates/elg-platform-winit" }
+elg-ui = { path = "crates/elg-ui" }
 elg-app = { path = "crates/elg-app" }
 
 # The window handle types wgpu uses; one version for the whole workspace.

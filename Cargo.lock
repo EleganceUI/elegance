@@ -524,6 +524,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "elg-ui"
+version = "0.1.0"
+dependencies = [
+ "elg-core",
+ "elg-geometry",
+]
+
+[[package]]
 name = "equivalent"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
