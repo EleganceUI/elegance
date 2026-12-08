@@ -110,3 +110,20 @@ pub fn draw(context: &GpuContext, scene: &Scene) -> Frame {
 pub fn near(actual: u8, expected: u8, tolerance: u8) -> bool {
     actual.abs_diff(expected) <= tolerance
 }
+
+/// A layer with only opacity: no effects.
+pub fn layer(bounds: Rect, opacity: f32, children: Vec<Command>) -> Command {
+    Command::Layer(Box::new(elg_display::Layer {
+        bounds,
+        opacity,
+        shadow: None,
+        inner_shadow: None,
+        blur: 0.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: None,
+        mask: None,
+        children,
+    }))
+}

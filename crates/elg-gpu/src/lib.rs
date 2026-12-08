@@ -12,6 +12,6 @@ pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, Gp
 pub use images::{MipPipeline, TextureCache};
 pub use paths::{MASK_FORMAT, MASK_SAMPLES, MaskKey, PathMask, PathMasks};
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};
-pub use quads::{QuadBatch, Source, build_quads, clear_color};
+pub use quads::{Pass, Plan, QuadBatch, Source, build_plan, clear_color};
 pub use renderer::{RenderReport, Renderer};
 pub use target::{TARGET_FORMAT, Target};

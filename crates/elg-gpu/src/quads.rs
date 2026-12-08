@@ -3,12 +3,13 @@
 use crate::PathMask;
 use crate::{Kind, Paint, QuadInstance};
 use elg_display::{
-    BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, PathCommand, RectCommand,
-    Scene,
+    BoxShadowCommand, Command, Image, ImageCommand, InnerShadowCommand, Layer, PathCommand,
+    RectCommand, Scene,
 };
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{
-    AngularGradient, Color, EllipticalGradient, LinearGradient, RadialGradient, ShapeStyle, Stops,
+    AngularGradient, BlendMode, Color, EllipticalGradient, LinearGradient, RadialGradient,
+    ShapeStyle, Stops,
 };
 use std::sync::Arc;
 
@@ -19,6 +20,27 @@ pub enum Source {
     Image(Arc<Image>),
     /// A path's coverage mask.
     Mask(PathMask),
+    /// The image of a layer pass drawn earlier in the frame.
+    Layer(u32),
+}
+
+/// One render pass: a layer's image, or the window itself (the last pass).
+#[derive(Debug, Default)]
+pub struct Pass {
+    /// The layer this pass draws, or `None` for the window.
+    pub layer: Option<u32>,
+    /// The size of the image in pixels (the window's, for the last pass).
+    pub size: (u32, u32),
+    /// What it draws.
+    pub batch: QuadBatch,
+}
+
+/// All the passes of a frame, in the order they must run: each layer before whatever uses it, the
+/// window last.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// The passes.
+    pub passes: Vec<Pass>,
 }
 
 /// Instances in painter's order, the gradient stops they refer to, and what could not be drawn.
@@ -43,11 +65,17 @@ struct ClipState {
     scissor: Rect,
     /// Scroll offsets accumulated so far, in points.
     shift: Point,
+    /// Where the current pass's image sits in the window, in pixels.
+    origin: Point,
 }
 
 struct Builder {
     scale: f32,
-    batch: QuadBatch,
+    /// The quads of the pass being built.
+    current: QuadBatch,
+    /// Passes that are done: layers, innermost first.
+    finished: Vec<Pass>,
+    next_layer: u32,
 }
 
 fn radii_in_pixels(radii: CornerRadii, scale: f32, rect: Rect) -> [f32; 4] {
@@ -70,8 +98,8 @@ impl Builder {
     fn pixels(&self, rect: Rect, clip: &ClipState) -> Rect {
         let s = self.scale;
         Rect::new(
-            (rect.x + clip.shift.x) * s,
-            (rect.y + clip.shift.y) * s,
+            (rect.x + clip.shift.x) * s - clip.origin.x,
+            (rect.y + clip.shift.y) * s - clip.origin.y,
             rect.width * s,
             rect.height * s,
         )
@@ -89,11 +117,11 @@ impl Builder {
 
     fn push_stops(&mut self, stops: &Stops) -> (u32, u32) {
         let sorted = stops.sorted();
-        let first = (self.batch.stops.len() / 2) as u32;
+        let first = (self.current.stops.len() / 2) as u32;
         for stop in &sorted {
             let c = stop.color;
-            self.batch.stops.push([c.r, c.g, c.b, c.a]);
-            self.batch.stops.push([stop.location, 0.0, 0.0, 0.0]);
+            self.current.stops.push([c.r, c.g, c.b, c.a]);
+            self.current.stops.push([stop.location, 0.0, 0.0, 0.0]);
         }
         (first, sorted.len() as u32)
     }
@@ -170,7 +198,7 @@ impl Builder {
             quad.border_color = c.border.to_linear_premultiplied();
         }
         let Some(quad) = self.fill(quad, &c.fill, rect) else {
-            self.batch.unsupported += 1;
+            self.current.unsupported += 1;
             return;
         };
         self.push(quad, None);
@@ -212,8 +240,8 @@ impl Builder {
         let uv = c.uv;
         quad.shape = [uv.x, uv.y, uv.max_x(), uv.max_y()];
         quad.color = [0.0, 0.0, 0.0, c.opacity.min(1.0)];
-        self.batch.instances.push(quad);
-        self.batch
+        self.current.instances.push(quad);
+        self.current
             .sources
             .push(Some(Source::Image(c.image.clone())));
     }
@@ -249,7 +277,7 @@ impl Builder {
         let mut quad = self.instance(Kind::Path, area, clip);
         quad.shape = [0.0, 0.0, size.0 as f32, size.1 as f32];
         let Some(quad) = self.fill(quad, &c.fill, shape) else {
-            self.batch.unsupported += 1;
+            self.current.unsupported += 1;
             return;
         };
         let mask = PathMask {
@@ -263,9 +291,65 @@ impl Builder {
         self.push(quad, Some(Source::Mask(mask)));
     }
 
+    fn layer(&mut self, l: &Layer, clip: &ClipState) {
+        // Effects other than opacity come in later stages.
+        let plain = l.shadow.is_none()
+            && l.inner_shadow.is_none()
+            && l.blur <= 0.0
+            && l.color_matrix.is_none()
+            && l.blend == BlendMode::Normal
+            && l.transform.is_none()
+            && l.mask.is_none();
+        if l.opacity.is_nan() || l.opacity <= 0.0 {
+            return;
+        }
+        if !plain {
+            self.current.unsupported += 1;
+            return;
+        }
+        // The layer's image covers its bounds where they are visible, however large they are.
+        let visible = clip.scissor.intersection(clip.shape);
+        let bounds = self.pixels(l.bounds, clip).intersection(visible);
+        if bounds.is_empty() {
+            return;
+        }
+        let (x0, y0) = (bounds.min_x().floor(), bounds.min_y().floor());
+        let (x1, y1) = (bounds.max_x().ceil(), bounds.max_y().ceil());
+        let extent = Rect::new(x0, y0, x1 - x0, y1 - y0);
+        let size = (extent.width as u32, extent.height as u32);
+        let inside = Rect::new(0.0, 0.0, extent.width, extent.height);
+        let inner = ClipState {
+            shape: inside,
+            radii: [0.0; 4],
+            scissor: inside,
+            shift: clip.shift,
+            origin: Point::new(clip.origin.x + x0, clip.origin.y + y0),
+        };
+        let id = self.next_layer;
+        self.next_layer += 1;
+        let outer = std::mem::take(&mut self.current);
+        self.commands(&l.children, &inner);
+        let batch = std::mem::replace(&mut self.current, outer);
+        self.current.unsupported += batch.unsupported;
+        self.finished.push(Pass {
+            layer: Some(id),
+            size,
+            batch: QuadBatch {
+                unsupported: 0,
+                ..batch
+            },
+        });
+        // The layer's pixels, copied one for one into place, with the layer's opacity.
+        let mut quad = self.instance(Kind::Layer, extent, clip);
+        quad.shape = [0.0, 0.0, extent.width, extent.height];
+        quad.color = [0.0, 0.0, 0.0, l.opacity.min(1.0)];
+        quad.params[3] = 1.0;
+        self.push(quad, Some(Source::Layer(id)));
+    }
+
     fn push(&mut self, quad: QuadInstance, source: Option<Source>) {
-        self.batch.instances.push(quad);
-        self.batch.sources.push(source);
+        self.current.instances.push(quad);
+        self.current.sources.push(source);
     }
 
     fn commands(&mut self, commands: &[Command], clip: &ClipState) {
@@ -276,6 +360,7 @@ impl Builder {
                 Command::InnerShadow(c) => self.inner_shadow(c, clip),
                 Command::Image(c) => self.image(c, clip),
                 Command::Path(c) => self.path(c, clip),
+                Command::Layer(c) => self.layer(c, clip),
                 Command::Clip(c) => {
                     let rect = self.pixels(c.rect, clip);
                     self.clipped(
@@ -297,8 +382,8 @@ impl Builder {
                     );
                     self.clipped(viewport, [0.0; 4], clip, shift, &c.children);
                 }
-                Command::Glyphs(_) | Command::Video(_) | Command::Layer(_) => {
-                    self.batch.unsupported += 1;
+                Command::Glyphs(_) | Command::Video(_) => {
+                    self.current.unsupported += 1;
                 }
             }
         }
@@ -323,13 +408,14 @@ impl Builder {
             radii,
             scissor: scissor.intersection(outer.scissor),
             shift,
+            origin: outer.origin,
         };
         self.commands(children, &inner);
     }
 }
 
-/// The quads for `scene`. Commands the quad pipeline cannot draw yet are counted, not drawn.
-pub fn build_quads(scene: &Scene) -> QuadBatch {
+/// The passes that draw `scene`. Commands the quad pipeline cannot draw yet are counted, not drawn.
+pub fn build_plan(scene: &Scene) -> Plan {
     let s = scene.scale;
     let window = Rect::new(
         0.0,
@@ -339,16 +425,25 @@ pub fn build_quads(scene: &Scene) -> QuadBatch {
     );
     let mut builder = Builder {
         scale: s,
-        batch: QuadBatch::default(),
+        current: QuadBatch::default(),
+        finished: Vec::new(),
+        next_layer: 0,
     };
     let clip = ClipState {
         shape: window,
         radii: [0.0; 4],
         scissor: window,
         shift: Point::default(),
+        origin: Point::default(),
     };
     builder.commands(&scene.commands, &clip);
-    builder.batch
+    let mut passes = builder.finished;
+    passes.push(Pass {
+        layer: None,
+        size: (window.width as u32, window.height as u32),
+        batch: builder.current,
+    });
+    Plan { passes }
 }
 
 /// The colour the window is cleared to, as linear premultiplied.

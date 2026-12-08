@@ -11,6 +11,8 @@ use std::sync::OnceLock;
 pub enum Kind {
     /// A rounded rectangle with fill and border.
     Rect = 0,
+    /// A layer's image.
+    Layer = 2,
     /// A box shadow.
     BoxShadow = 4,
     /// A filled path, through its coverage mask.

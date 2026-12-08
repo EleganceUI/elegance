@@ -3,9 +3,10 @@
 use crate::quad::{Draw, Run};
 use crate::{
     Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks,
-    QuadBatch, Source, Target, TextureCache, build_quads, clear_color,
+    QuadBatch, Source, Target, TextureCache, build_plan, clear_color,
 };
 use elg_display::Scene;
+use std::collections::HashMap;
 use std::sync::OnceLock;
 
 /// What a call to [`Renderer::render`] could not draw.
@@ -20,6 +21,7 @@ pub struct RenderReport {
 enum RunKey {
     Image(u64),
     Mask(MaskKey),
+    Layer(u32),
 }
 
 /// Draws scenes. Pipelines are created when a frame first needs them.
@@ -53,7 +55,12 @@ impl Renderer {
     }
 
     /// Groups consecutive instances that sample the same texture, making textures as needed.
-    fn runs(&mut self, context: &GpuContext, batch: &QuadBatch) -> Vec<Run> {
+    fn runs(
+        &mut self,
+        context: &GpuContext,
+        batch: &QuadBatch,
+        layers: &HashMap<u32, wgpu::BindGroup>,
+    ) -> Vec<Run> {
         let pipeline = self.quads.get(context);
         let mips = self
             .mips
@@ -70,6 +77,7 @@ impl Renderer {
             let key = source.as_ref().map(|s| match s {
                 Source::Image(image) => RunKey::Image(image.id()),
                 Source::Mask(mask) => RunKey::Mask(mask.key(samples)),
+                Source::Layer(id) => RunKey::Layer(*id),
             });
             let index = index as u32;
             if let Some(run) = runs.last_mut()
@@ -93,6 +101,7 @@ impl Renderer {
                     &pipeline.image_layout,
                     &pipeline.sampler,
                 ),
+                Some(Source::Layer(id)) => layers.get(id).cloned(),
                 None => None,
             };
             // A texture that cannot be made leaves the blank one bound, which is transparent, so
@@ -108,21 +117,60 @@ impl Renderer {
 
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
-        let batch = build_quads(scene);
-        let runs = self.runs(context, &batch);
-        self.quads.get(context).draw(
-            context,
-            &target.view,
-            (target.width, target.height),
-            Some(clear_color(scene.background)),
-            &Draw {
-                instances: &batch.instances,
-                stops: &batch.stops,
+        let plan = build_plan(scene);
+        let mut layers: HashMap<u32, wgpu::BindGroup> = HashMap::new();
+        // Kept until the frame is submitted: the passes that sample them hold only views.
+        let mut images = Vec::new();
+        let mut unsupported = 0;
+        for pass in &plan.passes {
+            unsupported += pass.batch.unsupported;
+            let runs = self.runs(context, &pass.batch, &layers);
+            let draw = Draw {
+                instances: &pass.batch.instances,
+                stops: &pass.batch.stops,
                 runs: &runs,
-            },
-        );
-        RenderReport {
-            unsupported: batch.unsupported,
+            };
+            match pass.layer {
+                None => {
+                    self.quads.get(context).draw(
+                        context,
+                        &target.view,
+                        (target.width, target.height),
+                        Some(clear_color(scene.background)),
+                        &draw,
+                    );
+                }
+                Some(id) => {
+                    let image = Target::offscreen(context, pass.size.0, pass.size.1);
+                    self.quads.get(context).draw(
+                        context,
+                        &image.view,
+                        pass.size,
+                        Some([0.0; 4]),
+                        &draw,
+                    );
+                    let quad = self.quads.get(context);
+                    let group = context
+                        .device
+                        .create_bind_group(&wgpu::BindGroupDescriptor {
+                            label: Some("layer"),
+                            layout: &quad.image_layout,
+                            entries: &[
+                                wgpu::BindGroupEntry {
+                                    binding: 0,
+                                    resource: wgpu::BindingResource::TextureView(&image.view),
+                                },
+                                wgpu::BindGroupEntry {
+                                    binding: 1,
+                                    resource: wgpu::BindingResource::Sampler(&quad.sampler),
+                                },
+                            ],
+                        });
+                    layers.insert(id, group);
+                    images.push(image);
+                }
+            }
         }
+        RenderReport { unsupported }
     }
 }
