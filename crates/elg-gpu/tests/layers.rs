@@ -328,3 +328,169 @@ fn a_path_inside_a_layer_that_does_not_start_at_the_window_corner_lands_in_the_r
     assert_eq!(frame.at(11, 11)[0], 0, "and not at the layer's corner");
     assert_eq!(frame.at(24, 24)[0], 0);
 }
+
+fn masked(bounds: Rect, content: Vec<Command>, mask: Vec<Command>) -> Command {
+    Command::Layer(Box::new(elg_display::Layer {
+        bounds,
+        opacity: 1.0,
+        shadow: None,
+        inner_shadow: None,
+        blur: 0.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: None,
+        mask: Some(mask),
+        children: content,
+    }))
+}
+
+#[test]
+fn a_mask_keeps_only_where_its_alpha_is() {
+    let Some(context) = context() else { return };
+    let all = Rect::new(0.0, 0.0, 16.0, 16.0);
+    let content = vec![rect(all, CornerRadii::default(), Color::WHITE)];
+    // The mask: opaque on the left half, half-transparent on a strip, absent on the right.
+    let mask = vec![
+        rect(
+            Rect::new(0.0, 0.0, 8.0, 16.0),
+            CornerRadii::default(),
+            Color::BLACK,
+        ),
+        rect(
+            Rect::new(8.0, 0.0, 4.0, 16.0),
+            CornerRadii::default(),
+            Color::BLACK.with_alpha(0.5),
+        ),
+    ];
+    let frame = draw(
+        &context,
+        &scene(16, 16, Color::BLACK, vec![masked(all, content, mask)]),
+    );
+    assert_eq!(
+        frame.at(4, 8)[0],
+        255,
+        "where the mask is opaque, the content shows"
+    );
+    assert!(
+        near(frame.at(10, 8)[0], 188, 3),
+        "half-way through: {:?}",
+        frame.at(10, 8)
+    );
+    assert_eq!(
+        frame.at(14, 8)[0],
+        0,
+        "where there is no mask, nothing shows"
+    );
+}
+
+#[test]
+fn a_mask_can_be_a_filled_path() {
+    let Some(context) = context() else { return };
+    let all = Rect::new(0.0, 0.0, 24.0, 24.0);
+    let content = vec![rect(all, CornerRadii::default(), Color::WHITE)];
+    let diamond = path(
+        &[&[(12.0, 2.0), (22.0, 12.0), (12.0, 22.0), (2.0, 12.0)]],
+        all,
+        elg_geometry::Point::default(),
+        Color::BLACK,
+        elg_geometry::FillRule::NonZero,
+    );
+    let frame = draw(
+        &context,
+        &scene(
+            24,
+            24,
+            Color::BLACK,
+            vec![masked(all, content, vec![diamond])],
+        ),
+    );
+    assert_eq!(frame.at(12, 12)[0], 255);
+    assert_eq!(frame.at(2, 2)[0], 0, "the corner is outside the diamond");
+    assert_eq!(frame.at(21, 21)[0], 0);
+}
+
+fn with_inner_shadow(content: Vec<Command>, shadow: elg_paint::Shadow) -> Command {
+    Command::Layer(Box::new(elg_display::Layer {
+        bounds: Rect::new(0.0, 0.0, 40.0, 40.0),
+        opacity: 1.0,
+        shadow: None,
+        inner_shadow: Some(shadow),
+        blur: 0.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: None,
+        mask: None,
+        children: content,
+    }))
+}
+
+#[test]
+fn a_layers_inner_shadow_darkens_inside_its_edges_and_leaves_the_middle() {
+    let Some(context) = context() else { return };
+    let content = vec![rect(
+        Rect::new(8.0, 8.0, 24.0, 24.0),
+        CornerRadii::default(),
+        Color::WHITE,
+    )];
+    let shadow = elg_paint::Shadow {
+        color: Color::BLACK,
+        radius: 8.0,
+        x: 0.0,
+        y: 0.0,
+        spread: 0.0,
+    };
+    let frame = draw(
+        &context,
+        &scene(
+            40,
+            40,
+            Color::BLACK,
+            vec![with_inner_shadow(content, shadow)],
+        ),
+    );
+    let (edge, middle) = (frame.at(9, 20)[0], frame.at(20, 20)[0]);
+    assert!(
+        edge < middle,
+        "darker near the edge: {edge} against {middle}"
+    );
+    assert!(middle > 240, "{middle}");
+    assert_eq!(
+        frame.at(2, 20)[0],
+        0,
+        "outside the content nothing is drawn"
+    );
+}
+
+#[test]
+fn an_inner_shadow_moved_down_shows_more_at_the_top_edge() {
+    let Some(context) = context() else { return };
+    let content = vec![rect(
+        Rect::new(8.0, 8.0, 24.0, 24.0),
+        CornerRadii::default(),
+        Color::WHITE,
+    )];
+    let shadow = elg_paint::Shadow {
+        color: Color::BLACK,
+        radius: 6.0,
+        x: 0.0,
+        y: 4.0,
+        spread: 0.0,
+    };
+    let frame = draw(
+        &context,
+        &scene(
+            40,
+            40,
+            Color::BLACK,
+            vec![with_inner_shadow(content, shadow)],
+        ),
+    );
+    assert!(
+        frame.at(20, 10)[0] < frame.at(20, 30)[0],
+        "{} against {}",
+        frame.at(20, 10)[0],
+        frame.at(20, 30)[0]
+    );
+}

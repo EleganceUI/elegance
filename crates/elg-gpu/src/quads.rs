@@ -24,6 +24,8 @@ pub enum Source {
     Layer(u32),
     /// The blurred alpha of a layer drawn earlier, for its shadow.
     LayerShadow(u32),
+    /// The blurred inverse alpha of a layer drawn earlier, over the layer itself, for its inner shadow.
+    LayerInnerShadow(u32),
 }
 
 /// One render pass: a layer's image, or the window itself (the last pass).
@@ -37,6 +39,10 @@ pub struct Pass {
     pub blur: Option<BlurSpec>,
     /// A blur of the image's alpha, for the layer's drop shadow.
     pub shadow_blur: Option<f32>,
+    /// A blur of the image's inverse alpha, for the layer's inner shadow.
+    pub inner_shadow_blur: Option<f32>,
+    /// A pass drawn earlier whose alpha limits what this image shows.
+    pub mask: Option<u32>,
     /// What it draws.
     pub batch: QuadBatch,
 }
@@ -358,13 +364,7 @@ impl Builder {
     }
 
     fn layer(&mut self, l: &Layer, clip: &ClipState) {
-        // Shadows, blur, blend modes and masks come in later stages.
-        let plain = l.inner_shadow.is_none() && l.mask.is_none();
         if l.opacity.is_nan() || l.opacity <= 0.0 {
-            return;
-        }
-        if !plain {
-            self.current.unsupported += 1;
             return;
         }
         // The layer's image covers its bounds where they are visible, however large they are.
@@ -430,9 +430,43 @@ impl Builder {
         self.commands(&l.children, &inner);
         let batch = std::mem::replace(&mut self.current, outer);
         self.current.unsupported += batch.unsupported;
+        // The mask is drawn into an image of its own, the same size and place; the layer's image
+        // keeps only what the mask's alpha leaves of it.
+        let mask = l.mask.as_ref().map(|children| {
+            let mask_id = self.next_layer;
+            self.next_layer += 1;
+            let outer = std::mem::take(&mut self.current);
+            self.commands(children, &inner);
+            let batch = std::mem::replace(&mut self.current, outer);
+            self.current.unsupported += batch.unsupported;
+            self.finished.push(Pass {
+                layer: Some(mask_id),
+                size,
+                blur: None,
+                shadow_blur: None,
+                inner_shadow_blur: None,
+                mask: None,
+                batch: QuadBatch {
+                    unsupported: 0,
+                    ..batch
+                },
+            });
+            mask_id
+        });
+        // An inner shadow follows the layer's own image, so it is skipped for turned or blurred
+        // layers, whose image is not drawn one for one.
+        let inner_shadow = l.inner_shadow.filter(|s| s.color.a > 0.0 && !fewer);
+        let inner_ok = l.transform.is_none() && sigma <= 0.0;
+        if inner_shadow.is_some() && !inner_ok {
+            self.current.unsupported += 1;
+        }
+        let inner_shadow = inner_shadow.filter(|_| inner_ok);
+        let inner_sigma = inner_shadow.map_or(0.0, |s| s.radius.max(0.0) * self.scale / 2.0);
         self.finished.push(Pass {
             layer: Some(id),
             size,
+            mask,
+            inner_shadow_blur: inner_shadow.map(|_| inner_sigma),
             shadow_blur: shadow.map(|_| shadow_sigma),
             blur: (sigma > 0.0).then_some(BlurSpec {
                 sigma,
@@ -500,6 +534,22 @@ impl Builder {
             None => {}
         }
         self.push_reading(quad, Some(Source::Layer(id)), reader);
+        if let Some(shadow) = inner_shadow {
+            let factor = downsample_factor(inner_sigma) as f32;
+            let mut quad = self.instance(Kind::LayerInnerShadow, extent, clip);
+            quad.shape = [0.0, 0.0, extent.width, extent.height];
+            quad.color = shadow
+                .color
+                .with_opacity(l.opacity.min(1.0))
+                .to_linear_premultiplied();
+            quad.border_color = [
+                shadow.x * self.scale,
+                shadow.y * self.scale,
+                1.0 / factor,
+                0.0,
+            ];
+            self.push(quad, Some(Source::LayerInnerShadow(id)));
+        }
     }
 
     fn push(&mut self, quad: QuadInstance, source: Option<Source>) {
@@ -655,6 +705,8 @@ pub fn build_plan(scene: &Scene, effects: Effects) -> Plan {
         size: (window.width as u32, window.height as u32),
         blur: None,
         shadow_blur: None,
+        inner_shadow_blur: None,
+        mask: None,
         batch: builder.current,
     });
     Plan { passes }

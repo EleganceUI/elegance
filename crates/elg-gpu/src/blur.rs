@@ -15,13 +15,15 @@ pub enum Channels {
     Color,
     /// The alpha of the source, into one channel (shadows): `R16Float`.
     Alpha,
+    /// One minus the alpha of the source, into one channel (inner shadows): `R16Float`.
+    InverseAlpha,
 }
 
 impl Channels {
     fn format(self) -> wgpu::TextureFormat {
         match self {
             Channels::Color => wgpu::TextureFormat::Rgba16Float,
-            Channels::Alpha => wgpu::TextureFormat::R16Float,
+            Channels::Alpha | Channels::InverseAlpha => wgpu::TextureFormat::R16Float,
         }
     }
 
@@ -29,6 +31,7 @@ impl Channels {
         match self {
             Channels::Color => 2.0,
             Channels::Alpha => 0.0,
+            Channels::InverseAlpha => 3.0,
         }
     }
 }
@@ -280,7 +283,7 @@ impl Blur {
         };
         // The first step reads the source in its own channels; the later ones read what it wrote.
         let first_mode = channels.mode();
-        let later_mode = if channels == Channels::Alpha {
+        let later_mode = if channels != Channels::Color {
             1.0
         } else {
             2.0

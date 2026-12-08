@@ -23,6 +23,8 @@ pub enum Kind {
     Image = 6,
     /// An inner shadow.
     InnerShadow = 7,
+    /// A layer's inner shadow: its blurred inverse alpha where the layer's content is.
+    LayerInnerShadow = 8,
 }
 
 /// How a rectangle is filled (`params.z`).
@@ -102,6 +104,8 @@ pub struct Draw<'a> {
     /// The second image (group 2): a snapshot of what the pass drew before, for the instances
     /// that read it. A blank texel when there is none.
     pub second: Option<&'a wgpu::BindGroup>,
+    /// Draw by keeping only the destination's share the source's alpha leaves, to mask it.
+    pub masking: bool,
 }
 
 /// A stretch of instances drawn with the same image bound, or none.
@@ -110,11 +114,14 @@ pub struct Run {
     pub instances: std::ops::Range<u32>,
     /// The image's texture and sampler.
     pub image: Option<wgpu::BindGroup>,
+    /// A second image for just this run, instead of the pass's.
+    pub second: Option<wgpu::BindGroup>,
 }
 
 /// The pipeline, created when the first frame needs it.
 pub struct QuadPipeline {
     pipeline: wgpu::RenderPipeline,
+    masking: wgpu::RenderPipeline,
     /// Layout of group 0 and group 2: a texture and a sampler.
     pub image_layout: wgpu::BindGroupLayout,
     /// Layout of group 1: gradient stops and the frame uniform.
@@ -202,41 +209,60 @@ impl QuadPipeline {
             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
             operation: wgpu::BlendOperation::Add,
         };
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("quad"),
-            layout: Some(&layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs_main"),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: std::mem::size_of::<QuadInstance>() as u64,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &attributes,
-                })],
+        let make = |label: &'static str, blend: wgpu::BlendState| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<QuadInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &attributes,
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: TARGET_FORMAT,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let pipeline = make(
+            "quad",
+            wgpu::BlendState {
+                color: over,
+                alpha: over,
             },
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs_main"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: TARGET_FORMAT,
-                    blend: Some(wgpu::BlendState {
-                        color: over,
-                        alpha: over,
-                    }),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleStrip,
-                ..Default::default()
+        );
+        // Masking keeps the destination's share that the source's alpha leaves.
+        let keep = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::SrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let masking = make(
+            "quad masking",
+            wgpu::BlendState {
+                color: keep,
+                alpha: keep,
             },
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            multiview_mask: None,
-            cache: None,
-        });
+        );
         // Groups 0 and 2 hold a transparent texel until a primitive needs a real image.
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("quad blank"),
@@ -276,6 +302,7 @@ impl QuadPipeline {
         });
         Self {
             pipeline,
+            masking,
             image_layout,
             frame_layout,
             sampler,
@@ -299,6 +326,7 @@ impl QuadPipeline {
             stops,
             runs,
             second,
+            masking,
         } = *draw;
         let device = &context.device;
         let stop_data: &[[f32; 4]] = if stops.is_empty() {
@@ -368,12 +396,21 @@ impl QuadPipeline {
                 multiview_mask: None,
             });
             if let Some(buffer) = &instance_buffer {
-                pass.set_pipeline(&self.pipeline);
+                pass.set_pipeline(if masking {
+                    &self.masking
+                } else {
+                    &self.pipeline
+                });
                 pass.set_bind_group(1, &frame_group, &[]);
                 pass.set_bind_group(2, second.unwrap_or(&self.image), &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 for run in runs {
                     pass.set_bind_group(0, run.image.as_ref().unwrap_or(&self.image), &[]);
+                    pass.set_bind_group(
+                        2,
+                        run.second.as_ref().or(second).unwrap_or(&self.image),
+                        &[],
+                    );
                     pass.draw(0..4, run.instances.clone());
                 }
             }

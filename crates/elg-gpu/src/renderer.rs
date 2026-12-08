@@ -1,12 +1,12 @@
 //! Drawing a scene into a target.
 
-use crate::ReaderSpec;
 use crate::quad::{Draw, Run};
 use crate::{
     Blur, Blurred, Channels, Effects, GpuContext, LazyQuadPipeline, MASK_SAMPLES, MaskKey,
     MipPipeline, PathMasks, QuadBatch, Source, TARGET_FORMAT, Target, TextureCache, build_plan,
     clear_color,
 };
+use crate::{Kind, QuadInstance, ReaderSpec};
 use elg_display::Scene;
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -25,6 +25,16 @@ enum RunKey {
     Mask(MaskKey),
     Layer(u32),
     Shadow(u32),
+    InnerShadow(u32),
+}
+
+/// What the frame's earlier passes made, by layer: the layer's image (blurred if it is), the blurred
+/// alpha for its drop shadow, and for its inner shadow the blurred inverse alpha with the raw image.
+#[derive(Default)]
+struct Done {
+    layers: HashMap<u32, wgpu::BindGroup>,
+    shadows: HashMap<u32, wgpu::BindGroup>,
+    inner: HashMap<u32, (wgpu::BindGroup, wgpu::BindGroup)>,
 }
 
 /// Draws scenes. Pipelines are created when a frame first needs them.
@@ -59,13 +69,7 @@ impl Renderer {
     }
 
     /// Groups consecutive instances that sample the same texture, making textures as needed.
-    fn runs(
-        &mut self,
-        context: &GpuContext,
-        batch: &QuadBatch,
-        layers: &HashMap<u32, wgpu::BindGroup>,
-        shadows: &HashMap<u32, wgpu::BindGroup>,
-    ) -> Vec<Run> {
+    fn runs(&mut self, context: &GpuContext, batch: &QuadBatch, done: &Done) -> Vec<Run> {
         let pipeline = self.quads.get(context);
         let mips = self
             .mips
@@ -84,6 +88,7 @@ impl Renderer {
                 Source::Mask(mask) => RunKey::Mask(mask.key(samples)),
                 Source::Layer(id) => RunKey::Layer(*id),
                 Source::LayerShadow(id) => RunKey::Shadow(*id),
+                Source::LayerInnerShadow(id) => RunKey::InnerShadow(*id),
             });
             let index = index as u32;
             if let Some(run) = runs.last_mut()
@@ -92,6 +97,7 @@ impl Renderer {
                 run.instances.end = index + 1;
                 continue;
             }
+            let mut second = None;
             let group = match source {
                 Some(Source::Image(image)) => self.textures.bind_group(
                     context,
@@ -107,8 +113,12 @@ impl Renderer {
                     &pipeline.image_layout,
                     &pipeline.sampler,
                 ),
-                Some(Source::Layer(id)) => layers.get(id).cloned(),
-                Some(Source::LayerShadow(id)) => shadows.get(id).cloned(),
+                Some(Source::Layer(id)) => done.layers.get(id).cloned(),
+                Some(Source::LayerShadow(id)) => done.shadows.get(id).cloned(),
+                Some(Source::LayerInnerShadow(id)) => done.inner.get(id).map(|(blurred, raw)| {
+                    second = Some(raw.clone());
+                    blurred.clone()
+                }),
                 None => None,
             };
             // A texture that cannot be made leaves the blank one bound, which is transparent, so
@@ -116,6 +126,7 @@ impl Renderer {
             runs.push(Run {
                 instances: index..index + 1,
                 image: group,
+                second,
             });
             current = key;
         }
@@ -227,11 +238,10 @@ impl Renderer {
         size: (u32, u32),
         clear: [f32; 4],
         batch: &QuadBatch,
-        layers: &HashMap<u32, wgpu::BindGroup>,
-        shadows: &HashMap<u32, wgpu::BindGroup>,
+        done: &Done,
         keep: &mut Vec<Blurred>,
     ) {
-        let runs = self.runs(context, batch, layers, shadows);
+        let runs = self.runs(context, batch, done);
         let count = batch.instances.len();
         let mut start = 0;
         while start < count || start == 0 {
@@ -246,6 +256,7 @@ impl Renderer {
                     stops: &[],
                     runs: &[],
                     second: None,
+                    masking: false,
                 };
                 self.quads
                     .get(context)
@@ -260,6 +271,7 @@ impl Renderer {
                     instances: run.instances.start.max(start as u32) - start as u32
                         ..run.instances.end.min(end as u32) - start as u32,
                     image: run.image.clone(),
+                    second: run.second.clone(),
                 })
                 .collect();
             let draw = Draw {
@@ -267,6 +279,7 @@ impl Renderer {
                 stops: &batch.stops,
                 runs: &part,
                 second: second.as_ref(),
+                masking: false,
             };
             // The first part clears the image; the rest draw over it.
             let load = if start == 0 && reader.is_none() {
@@ -284,11 +297,45 @@ impl Renderer {
         }
     }
 
+    /// Keeps only what `mask`'s alpha leaves of `image`, by drawing the mask over it with the
+    /// masking blend.
+    fn apply_mask(&mut self, context: &GpuContext, image: &Target, mask: &wgpu::BindGroup) {
+        let size = (image.width as f32, image.height as f32);
+        let everything = [0.0, 0.0, size.0, size.1];
+        let quad = QuadInstance {
+            rect: everything,
+            shape: everything,
+            color: [0.0, 0.0, 0.0, 1.0],
+            params: [0.0, Kind::Layer as u32 as f32, 0.0, 1.0],
+            clip_rect: everything,
+            clip_scissor: everything,
+            ..QuadInstance::default()
+        };
+        let runs = [Run {
+            instances: 0..1,
+            image: Some(mask.clone()),
+            second: None,
+        }];
+        let draw = Draw {
+            instances: &[quad],
+            stops: &[],
+            runs: &runs,
+            second: None,
+            masking: true,
+        };
+        self.quads.get(context).draw(
+            context,
+            &image.view,
+            (image.width, image.height),
+            None,
+            &draw,
+        );
+    }
+
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
         let plan = build_plan(scene, context.effects());
-        let mut layers: HashMap<u32, wgpu::BindGroup> = HashMap::new();
-        let mut shadows: HashMap<u32, wgpu::BindGroup> = HashMap::new();
+        let mut done = Done::default();
         // Kept until the frame is submitted: bind groups hold only views.
         let mut images = Vec::new();
         let mut blurs = Vec::new();
@@ -304,8 +351,7 @@ impl Renderer {
                     (target.width, target.height),
                     clear,
                     &pass.batch,
-                    &layers,
-                    &shadows,
+                    &done,
                     &mut blurs,
                 );
                 continue;
@@ -326,10 +372,12 @@ impl Renderer {
                 pass.size,
                 [0.0; 4],
                 &pass.batch,
-                &layers,
-                &shadows,
+                &done,
                 &mut blurs,
             );
+            if let Some(mask) = pass.mask.and_then(|id| done.layers.get(&id)).cloned() {
+                self.apply_mask(context, &image, &mask);
+            }
             let layout = self.quads.get(context).image_layout.clone();
             // A blurred layer is sampled from its blurred image instead.
             let blurred = pass.blur.map(|b| {
@@ -344,7 +392,7 @@ impl Renderer {
                 )
             });
             let group = self.bind(context, blurred.as_ref().map_or(&image.view, |b| &b.view));
-            layers.insert(id, group);
+            done.layers.insert(id, group);
             blurs.extend(blurred);
             if let Some(sigma) = pass.shadow_blur {
                 let alpha = self.blur.blur(
@@ -356,8 +404,27 @@ impl Renderer {
                     Channels::Alpha,
                     false,
                 );
-                shadows.insert(id, self.bind(context, &alpha.view));
+                done.shadows.insert(id, self.bind(context, &alpha.view));
                 blurs.push(alpha);
+            }
+            if let Some(sigma) = pass.inner_shadow_blur {
+                let inverse = self.blur.blur(
+                    context,
+                    &layout,
+                    &image.view,
+                    pass.size,
+                    sigma,
+                    Channels::InverseAlpha,
+                    false,
+                );
+                done.inner.insert(
+                    id,
+                    (
+                        self.bind(context, &inverse.view),
+                        self.bind(context, &image.view),
+                    ),
+                );
+                blurs.push(inverse);
             }
             images.push(image);
         }
