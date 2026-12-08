@@ -26,3 +26,8 @@ workspace = true
 [[test]]
 name = "window_smoke"
 harness = false
+
+# Real input into a window needs a virtual X server and `xdotool`: one program like window_smoke.
+[[test]]
+name = "input_smoke"
+harness = false

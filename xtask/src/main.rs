@@ -32,9 +32,17 @@ fn window_smoke() -> bool {
 
     let tests = [
         ("elg-platform-winit", "window_smoke"),
+        ("elg-platform-winit", "input_smoke"),
         ("elg-app", "run_smoke"),
         ("elg-app", "run_thread"),
     ];
+
+    // Real input is driven by `xdotool`: without it that test says so and is not asked to pass.
+    let has_xdotool = have("xdotool");
+
+    if !has_xdotool {
+        eprintln!("xtask: no xdotool, so the real input test is not required");
+    }
 
     tests.iter().all(|(package, test)| {
         ["1", "1.5"].iter().all(|scale| {
@@ -56,6 +64,7 @@ fn window_smoke() -> bool {
                     ("ELG_GPU_SOFTWARE", "1"),
                     ("ELG_GPU_REQUIRED", "1"),
                     ("WINIT_X11_SCALE_FACTOR", scale),
+                    ("ELG_INPUT_REQUIRED", if has_xdotool { "1" } else { "" }),
                 ],
             )
         })
