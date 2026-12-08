@@ -1,5 +1,47 @@
-//! Animation curves, transitions and the frame clock.
+//! Animation curves, transitions, animated values and the frame clock.
 
+mod animated;
 mod animation;
+mod clock;
+mod transition;
 
+use elg_reactive::{
+    Transaction, begin_transaction, current_transaction, end_transaction, take_flush_transaction,
+};
+use std::rc::Rc;
+
+pub use animated::{Animated, ImplicitAnimation, Interpolate};
 pub use animation::Animation;
+pub use clock::{LayoutAnimationScope, frame_time, layout_animation, set_frame_time};
+pub use transition::{Pose, Transition};
+
+/// Runs `changes`, so that the effects its writes schedule run with `animation`. Calls nest: the
+/// inner animation applies inside, and the outer one again after it returns.
+pub fn with_animation<R>(animation: &Animation, changes: impl FnOnce() -> R) -> R {
+    struct Restore(Option<Transaction>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            end_transaction(self.0.take());
+        }
+    }
+    let _restore = Restore(begin_transaction(Some(Rc::new(animation.clone()))));
+    changes()
+}
+
+fn as_animation(transaction: Option<Transaction>) -> Option<Rc<Animation>> {
+    transaction.and_then(|transaction| transaction.downcast::<Animation>().ok())
+}
+
+/// The animation the running effect was scheduled with, if any.
+pub fn current_animation() -> Option<Rc<Animation>> {
+    as_animation(current_transaction())
+}
+
+/// The latest animation an effect ran with since the last call, and forgets it. The app hands it
+/// to [`LayoutAnimationScope`] around layout.
+pub fn take_flush_animation() -> Option<Rc<Animation>> {
+    as_animation(take_flush_transaction())
+}
+
+#[cfg(test)]
+mod tests;
