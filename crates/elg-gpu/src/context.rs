@@ -1,6 +1,6 @@
 //! The wgpu instance, adapter, device and queue, and what the renderer needs to know about them.
 
-use crate::{CacheIdentity, PipelineCacheStore};
+use crate::{CacheIdentity, PipelineCacheSettings, PipelineCacheStore};
 use elg_core::{Error, log_error};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -287,6 +287,15 @@ impl GpuContext {
         let store = PipelineCacheStore::new(dir, &CacheIdentity::of(&self.info), cap);
 
         self.use_pipeline_store(store);
+    }
+
+    /// Keeps compiled pipelines as `settings` say: in its folder, within its limit, or not at all.
+    /// Call it before any pipeline is made.
+    pub fn apply_pipeline_cache_settings(&mut self, settings: &PipelineCacheSettings) {
+        match &settings.folder {
+            Some(folder) => self.enable_pipeline_cache(folder, settings.limit),
+            None => self.pipelines = PipelineCaching::none(),
+        }
     }
 
     fn use_pipeline_store(&mut self, store: PipelineCacheStore) {

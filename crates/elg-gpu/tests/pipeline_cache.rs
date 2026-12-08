@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use elg_display::Scene;
 use elg_geometry::{CornerRadii, Rect};
-use elg_gpu::{GpuContext, GpuOptions, Renderer, Target};
+use elg_gpu::{GpuContext, GpuOptions, PipelineCacheSettings, Renderer, Target};
 use elg_paint::Color;
 
 fn temp_dir(name: &str) -> std::path::PathBuf {
@@ -183,4 +183,37 @@ fn a_context_without_a_cache_makes_no_files_and_saves_nothing() {
 
     assert!(context.pipeline_cache().is_none());
     assert!(!context.save_pipeline_cache());
+}
+
+#[test]
+fn settings_put_the_cache_in_their_folder_or_leave_it_out() {
+    let dir = temp_dir("settings");
+
+    let Ok(mut moved) = GpuContext::new(GpuOptions::from_env()) else {
+        return;
+    };
+
+    moved.apply_pipeline_cache_settings(&PipelineCacheSettings::in_folder(&dir));
+
+    if moved.pipeline_cache().is_none() {
+        return;
+    }
+
+    let target = Target::offscreen(&moved, 32, 32);
+    Renderer::new().render(&moved, &small_scene(), &target);
+
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    // Settings that say no cache end one that was on.
+    let mut without = GpuContext::new(GpuOptions::from_env()).unwrap();
+
+    without.apply_pipeline_cache_settings(&PipelineCacheSettings::in_folder(&dir));
+    without.apply_pipeline_cache_settings(&PipelineCacheSettings::off());
+
+    let target = Target::offscreen(&without, 32, 32);
+    Renderer::new().render(&without, &small_scene(), &target);
+
+    assert!(without.pipeline_cache().is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

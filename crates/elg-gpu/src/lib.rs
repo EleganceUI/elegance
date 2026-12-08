@@ -7,6 +7,7 @@ mod glyphs;
 mod images;
 mod paths;
 mod pipeline_cache;
+mod pipeline_settings;
 mod quad;
 mod quads;
 mod renderer;
@@ -20,6 +21,7 @@ pub use glyphs::{GlyphAtlas, GlyphMode, GlyphPlacement, GlyphPlacements, key as 
 pub use images::{MipPipeline, TextureCache};
 pub use paths::{MASK_FORMAT, MASK_SAMPLES, MaskKey, PathMask, PathMasks};
 pub use pipeline_cache::{CacheIdentity, DEFAULT_CAP as PIPELINE_CACHE_CAP, PipelineCacheStore};
+pub use pipeline_settings::PipelineCacheSettings;
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};
 pub use quads::{
     BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, build_plan, build_plan_in, clear_color,

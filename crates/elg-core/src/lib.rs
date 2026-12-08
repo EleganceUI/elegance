@@ -7,6 +7,7 @@ compile_error!(
 );
 
 pub mod app_errors;
+pub mod cache_folder;
 pub mod error;
 pub mod log;
 pub mod numeric;
