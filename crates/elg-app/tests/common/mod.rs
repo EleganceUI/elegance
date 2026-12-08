@@ -1,0 +1,384 @@
+//! A platform that is only data, so an app can be run with no display, and content that counts what
+//! it is asked for.
+#![allow(dead_code)]
+
+use elg_app::{App, Built, FrameRequest, OffscreenBackend, Shown, WindowContent};
+use elg_core::Error;
+use elg_display::{Command, RectCommand, Scene};
+use elg_geometry::{CornerRadii, Rect, Size};
+use elg_gpu::GpuOptions;
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, VecDeque};
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// Only one app runs in a process at a time, so tests that run one take turns.
+static LOOPS: Mutex<()> = Mutex::new(());
+
+pub fn one_at_a_time() -> MutexGuard<'static, ()> {
+    LOOPS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the machine has an adapter to run on.
+pub fn have_gpu() -> bool {
+    match elg_gpu::GpuContext::new(GpuOptions::from_env()) {
+        Ok(_) => true,
+        Err(error) => {
+            assert!(
+                std::env::var("ELG_GPU_REQUIRED").is_err(),
+                "no adapter, and ELG_GPU_REQUIRED is set: {error}"
+            );
+            eprintln!("skipping: {error}");
+
+            false
+        }
+    }
+}
+
+type Events = Arc<(Mutex<VecDeque<Event>>, Condvar)>;
+
+/// What happened to a window, as the app asked.
+#[derive(Default)]
+pub struct WindowLog {
+    pub shown: Cell<bool>,
+    pub shown_count: Cell<u32>,
+    /// How many images had been shown in it when it was shown.
+    pub images_when_shown: Cell<Option<u64>>,
+}
+
+pub struct FakeWindow {
+    id: WindowId,
+    pub pixel_size: Cell<(u32, u32)>,
+    pub scale: Cell<f32>,
+    pub log: Rc<WindowLog>,
+    /// What counts how many images the window has been shown, for `images_when_shown`.
+    images: RefCell<Option<Box<dyn Fn() -> u64>>>,
+}
+
+impl Window for FakeWindow {
+    fn id(&self) -> WindowId {
+        self.id
+    }
+
+    fn pixel_size(&self) -> (u32, u32) {
+        self.pixel_size.get()
+    }
+
+    fn scale(&self) -> f32 {
+        self.scale.get()
+    }
+
+    fn visible(&self) -> bool {
+        self.log.shown.get()
+    }
+
+    fn set_title(&self, _title: &str) {}
+
+    fn show(&self) {
+        self.log.shown.set(true);
+        self.log.shown_count.set(self.log.shown_count.get() + 1);
+
+        if let Some(images) = self.images.borrow().as_ref() {
+            self.log.images_when_shown.set(Some(images()));
+        }
+    }
+
+    fn hide(&self) {
+        self.log.shown.set(false);
+    }
+
+    fn request_size(&self, _size: (f32, f32)) {}
+
+    fn request_close(&self) {}
+
+    fn handles(&self) -> Result<Handles, Error> {
+        Err(Error::new(
+            elg_core::ErrorKind::Platform,
+            "a fake window has no handles",
+        ))
+    }
+}
+
+/// Shared between the platform the app owns and the test that scripts it.
+#[derive(Default)]
+pub struct Control {
+    events: Events,
+    windows: RefCell<Vec<Rc<FakeWindowShared>>>,
+    pub destroyed: RefCell<Vec<WindowId>>,
+    pub waits: Cell<u64>,
+}
+
+struct FakeWindowShared {
+    id: WindowId,
+    pixel_size: Cell<(u32, u32)>,
+    scale: Cell<f32>,
+    log: Rc<WindowLog>,
+}
+
+impl Control {
+    /// Tells the app something happened.
+    pub fn send(&self, event: Event) {
+        let (queue, signal) = &*self.events;
+
+        queue.lock().unwrap().push_back(event);
+        signal.notify_all();
+    }
+
+    /// Makes a window another size, and tells the app.
+    pub fn resize(&self, window: WindowId, pixel_size: (u32, u32)) {
+        if let Some(shared) = self.windows.borrow().iter().find(|w| w.id == window) {
+            shared.pixel_size.set(pixel_size);
+        }
+
+        self.send(Event::Resized { window, pixel_size });
+    }
+
+    pub fn log(&self, window: WindowId) -> Rc<WindowLog> {
+        self.windows
+            .borrow()
+            .iter()
+            .find(|w| w.id == window)
+            .map(|w| w.log.clone())
+            .expect("the window exists")
+    }
+}
+
+pub struct FakePlatform {
+    control: Rc<Control>,
+    windows: HashMap<WindowId, FakeWindow>,
+    next: u32,
+    shown: Shown,
+}
+
+impl FakePlatform {
+    pub fn new(shown: Shown) -> (Self, Rc<Control>) {
+        let control = Rc::new(Control::default());
+
+        (
+            Self {
+                control: control.clone(),
+                windows: HashMap::new(),
+                next: 1,
+                shown,
+            },
+            control,
+        )
+    }
+}
+
+impl Platform for FakePlatform {
+    fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error> {
+        let id = WindowId(self.next);
+
+        self.next += 1;
+
+        let log = Rc::new(WindowLog::default());
+        let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
+
+        let shared = Rc::new(FakeWindowShared {
+            id,
+            pixel_size: Cell::new(pixel_size),
+            scale: Cell::new(1.0),
+            log: log.clone(),
+        });
+
+        self.control.windows.borrow_mut().push(shared.clone());
+
+        let shown = self.shown.clone();
+        let images = Box::new(move || {
+            shown
+                .lock()
+                .unwrap()
+                .get(&elg_render::WindowId(id.0))
+                .map_or(0, |record| record.lock().unwrap().count)
+        });
+
+        self.windows.insert(
+            id,
+            FakeWindow {
+                id,
+                pixel_size: Cell::new(pixel_size),
+                scale: Cell::new(1.0),
+                log,
+                images: RefCell::new(Some(images)),
+            },
+        );
+
+        Ok(id)
+    }
+
+    fn destroy_window(&mut self, window: WindowId) {
+        self.windows.remove(&window);
+        self.control.destroyed.borrow_mut().push(window);
+    }
+
+    fn window(&self, window: WindowId) -> Option<&dyn Window> {
+        let fake = self.windows.get(&window)?;
+
+        // What the test changed through the control is what the window says.
+        if let Some(shared) = self
+            .control
+            .windows
+            .borrow()
+            .iter()
+            .find(|w| w.id == window)
+        {
+            fake.pixel_size.set(shared.pixel_size.get());
+            fake.scale.set(shared.scale.get());
+        }
+
+        Some(fake)
+    }
+
+    fn wait_event(&mut self, timeout: Option<Duration>) -> Option<Event> {
+        self.control.waits.set(self.control.waits.get() + 1);
+
+        let (queue, signal) = &*self.control.events;
+        let mut events = queue.lock().unwrap();
+        let end = timeout.map(|t| Instant::now() + t);
+
+        loop {
+            if let Some(event) = events.pop_front() {
+                return Some(event);
+            }
+
+            events = match end {
+                None => signal.wait(events).unwrap(),
+                Some(end) => {
+                    let left = end.saturating_duration_since(Instant::now());
+
+                    if left.is_zero() {
+                        return None;
+                    }
+
+                    signal.wait_timeout(events, left).unwrap().0
+                }
+            };
+        }
+    }
+
+    fn poll_event(&mut self) -> Option<Event> {
+        self.control.events.0.lock().unwrap().pop_front()
+    }
+
+    fn waker(&self) -> Waker {
+        let events = self.control.events.clone();
+
+        Arc::new(move || {
+            events.0.lock().unwrap().push_back(Event::Wake);
+            events.1.notify_all();
+        })
+    }
+
+    fn shows_before_first_frame(&self) -> bool {
+        false
+    }
+}
+
+/// One frame a window's content was asked for: its size in points, the scale and its size in pixels.
+pub type SeenFrame = (Size, f32, (u32, u32));
+
+/// What a window's content was asked for.
+#[derive(Default)]
+pub struct Seen {
+    pub frames: RefCell<Vec<SeenFrame>>,
+}
+
+/// What content does as it builds frame number `n` (from 1): true when it animates.
+pub type OnBuild = Box<dyn FnMut(usize, &FrameRequest) -> bool>;
+
+/// Content that draws a bar and records every frame it is asked for.
+pub struct Counting {
+    pub seen: Rc<Seen>,
+    /// Called with the frame's number, from 1, as it is built.
+    pub on_build: OnBuild,
+}
+
+impl Counting {
+    pub fn new(
+        seen: Rc<Seen>,
+        on_build: impl FnMut(usize, &FrameRequest) -> bool + 'static,
+    ) -> Self {
+        Self {
+            seen,
+            on_build: Box::new(on_build),
+        }
+    }
+}
+
+impl WindowContent for Counting {
+    fn build(&mut self, request: &FrameRequest) -> Built {
+        let number = {
+            let mut frames = self.seen.frames.borrow_mut();
+
+            frames.push((request.size, request.scale, request.pixel_size));
+
+            frames.len()
+        };
+
+        let animating = (self.on_build)(number, request);
+
+        let bar = Command::Rect(RectCommand {
+            // A little further each frame, so that every frame has something to draw.
+            rect: Rect::new(2.0 + (number % 20) as f32, 2.0, 10.0, 10.0),
+            radii: CornerRadii::default(),
+            fill: ShapeStyle::Color(Color::new(0.9, 0.2, 0.2, 1.0)),
+            border: Color::CLEAR,
+            border_width: 0.0,
+        });
+
+        Built {
+            scene: Scene {
+                size: request.size,
+                scale: request.scale,
+                background: Color::BLACK,
+                commands: vec![bar],
+            },
+            animating,
+        }
+    }
+}
+
+/// An app run on a fake platform and an offscreen backend.
+pub struct Harness {
+    pub app: App,
+    pub control: Rc<Control>,
+    pub shown: Shown,
+    platform: Option<FakePlatform>,
+    backend: Option<OffscreenBackend>,
+}
+
+impl Harness {
+    pub fn new() -> Self {
+        let (backend, shown) = OffscreenBackend::new(GpuOptions::from_env());
+        let (platform, control) = FakePlatform::new(shown.clone());
+
+        Self {
+            app: App::new(),
+            control,
+            shown,
+            platform: Some(platform),
+            backend: Some(backend),
+        }
+    }
+
+    pub fn run(&mut self) -> Result<ExitCode, Error> {
+        let platform = self.platform.take().expect("run once");
+        let backend = self.backend.take().expect("run once");
+
+        self.app.run_with(Box::new(platform), Box::new(backend))
+    }
+
+    /// How many images were shown in the window.
+    pub fn images(&self, window: u32) -> u64 {
+        self.shown
+            .lock()
+            .unwrap()
+            .get(&elg_render::WindowId(window))
+            .map_or(0, |record| record.lock().unwrap().count)
+    }
+}
