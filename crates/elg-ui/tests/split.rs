@@ -358,3 +358,76 @@ fn a_hidden_sidebar_gives_its_width_to_the_others() {
     assert_eq!(clips.len(), 1);
     assert!(near(clips[0].rect.width, 520.0), "{:?}", clips[0].rect);
 }
+
+fn toggled_split(shown: &elg_reactive::State<bool>) -> Window {
+    Window::sized(
+        NavigationSplitView::two(
+            side("Sidebar"),
+            side("Detail"),
+            NavigationSplitViewOptions {
+                sidebar_visible: Some(elg_ui::IntoProp::into_prop(shown.clone())),
+                ..NavigationSplitViewOptions::default()
+            },
+        )
+        .frame(520.0, 160.0),
+        520.0,
+        160.0,
+    )
+}
+
+/// What the app does for a frame: the effects, then the layout under their animation.
+fn animated_frame(window: &mut Window) {
+    window.frame();
+
+    let scope = elg_animation::LayoutAnimationScope::new(elg_animation::take_flush_animation());
+
+    window.relayout();
+    drop(scope);
+    elg_reactive::end_update();
+}
+
+#[test]
+fn the_sidebar_slides_out_while_the_detail_takes_its_width_when_it_is_hidden_inside_an_animation() {
+    use elg_animation::{Animation, set_frame_time, with_animation};
+
+    set_frame_time(100.0);
+
+    let shown = elg_reactive::State::new(true);
+    let mut window = toggled_split(&shown);
+
+    animated_frame(&mut window);
+
+    with_animation(&Animation::linear(1.0), || shown.set(false));
+    animated_frame(&mut window);
+    set_frame_time(100.5);
+
+    let drawn = clips(&window);
+    let commands = window.tree.paint(window.root, 1.0).commands;
+
+    // The sidebar is still drawn, half way out to the left: 120 of its 240 are left of the window.
+    let sidebar = commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Rect(rect) if rect.rect.width == 240.0 => Some(rect.rect),
+            _ => None,
+        })
+        .expect("the sidebar is still drawn");
+
+    assert!(near(sidebar.x, -120.0), "{sidebar:?}");
+
+    // The detail is half way from where it was to the left edge.
+    let detail = drawn.last().unwrap().rect;
+
+    assert!(detail.x > 100.0 && detail.x < 241.0, "{detail:?}");
+
+    set_frame_time(102.0);
+    window.tree.paint(window.root, 1.0);
+    animated_frame(&mut window);
+
+    let settled = clips(&window);
+
+    assert_eq!(settled.len(), 1, "only the detail is left");
+    assert!(near(settled[0].rect.x, 0.0), "{:?}", settled[0].rect);
+
+    set_frame_time(0.0);
+}

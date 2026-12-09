@@ -247,6 +247,28 @@ impl<'a> Layout<'a> {
         }
     }
 
+    /// Paints what is on its way out of the lists inside the element, which a layout that paints
+    /// its own children does not otherwise reach, and asks for what is over to be removed.
+    pub fn paint_exiting(&mut self, id: ElementId, list: &mut DisplayList) {
+        let shown = self.children_seen(id, false);
+
+        for child in self.children_seen(id, true) {
+            if shown.contains(&child) {
+                continue;
+            }
+
+            self.paint(child, list);
+
+            if self.exit_finished(child) {
+                if let Some(owner) = self.parent_of(child) {
+                    self.request_sync(owner);
+                }
+
+                list.animating = true;
+            }
+        }
+    }
+
     /// The children of the element as a layout around them sees them, back to front: by z-index,
     /// and in the order they are in where that is the same.
     pub fn paint_order(&mut self, id: ElementId) -> Vec<ElementId> {

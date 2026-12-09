@@ -13,10 +13,12 @@ use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
 use crate::target::EventBinding;
 use crate::theme::{ThemeColor, TintKey};
+use crate::transition::TransitionExt;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Transition;
 use elg_display::{Clip, Command, RectCommand};
-use elg_geometry::{Alignment, Axis, CornerRadii, Point, ProposedSize, Rect, Size};
+use elg_geometry::{Alignment, Axis, CornerRadii, Edges, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::PointerButton;
 use std::cell::{Cell, RefCell};
@@ -534,7 +536,7 @@ impl ElementKind for SplitElement {
         }
     }
 
-    fn paint(&mut self, layout: &mut Layout<'_>, _: ElementId, list: &mut DisplayList) {
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let (axis, panes, rects, dividers) = {
             let state = self.shared.borrow();
 
@@ -563,6 +565,9 @@ impl ElementKind for SplitElement {
                 children: inside.commands,
             }));
         }
+
+        // A pane that is going is drawn where it is, uncut, behind the dividers.
+        layout.paint_exiting(id, list);
 
         // The dividers are over the panes, which they reach into.
         for divider in dividers {
@@ -793,6 +798,9 @@ pub struct ColumnWidth {
 pub struct NavigationSplitViewOptions {
     /// Whether the sidebar shows; unset, it always does.
     pub sidebar_visible: Option<Prop<bool>>,
+    /// How the sidebar comes and goes, when `sidebar_visible` changes inside `with_animation`:
+    /// by default it slides out to the leading edge and in from it.
+    pub sidebar_transition: Transition,
     /// What is behind the sidebar; clear for nothing.
     pub sidebar_background: Prop<ShapeStyle>,
     pub sidebar_width: ColumnWidth,
@@ -807,6 +815,7 @@ impl Default for NavigationSplitViewOptions {
     fn default() -> Self {
         Self {
             sidebar_visible: None,
+            sidebar_transition: Transition::slide_to(Edges::LEADING),
             sidebar_background: ThemeColor::Surface.into_prop(),
             sidebar_width: ColumnWidth {
                 min: 180.0,
@@ -845,7 +854,11 @@ fn sidebar_column(sidebar: View, options: &NavigationSplitViewOptions) -> View {
 
     match &options.sidebar_visible {
         // Hidden: the other columns have its width.
-        Some(visible) => crate::branch::If::new(visible.clone(), column).into_view(),
+        Some(visible) => crate::branch::If::new(
+            visible.clone(),
+            column.transition(options.sidebar_transition),
+        )
+        .into_view(),
         None => column,
     }
 }
