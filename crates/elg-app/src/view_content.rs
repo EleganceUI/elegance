@@ -1,5 +1,6 @@
 //! A window that shows a view.
 
+use crate::AppHandle;
 use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
 use elg_core::seconds_now;
 use elg_geometry::Size;
@@ -7,8 +8,9 @@ use elg_platform::InputEvent;
 use elg_reactive::{State, flush_effects};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
-    EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, Mount,
-    TextInputState, ThemeColor, TreeRef, View, build_frame, window_layer,
+    EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, KeyEvent, KeyKind,
+    KeyboardShortcut, MenuBar, MenuRequest, Mount, TextInputState, ThemeColor, TreeRef, View,
+    build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -30,6 +32,8 @@ pub struct ViewContent {
     clipboard: ClipboardHandle,
     /// Whether the window is drawn with fewer effects, which views read.
     fewer_effects: State<bool>,
+    /// The menu bar of the app, and what ends its run.
+    menu_bar: Option<(MenuBar, AppHandle)>,
 }
 
 /// The clipboard of a window, for the views in it.
@@ -62,6 +66,7 @@ impl ViewContent {
             wake_at: None,
             clipboard: ClipboardHandle::new(),
             fewer_effects: State::new(false),
+            menu_bar: None,
         }
     }
 
@@ -92,7 +97,12 @@ impl ViewContent {
         }
 
         // What floats, such as a popover, is shown in a layer above the view.
-        let view = window_layer(self.view.clone());
+        // The menus of the app are a bar in the window where the system has none.
+        let content = match &self.menu_bar {
+            Some((bar, _)) if MenuBar::draws_in_content() => bar.wrap(self.view.clone()),
+            _ => self.view.clone(),
+        };
+        let view = window_layer(content);
         let mount = Mount::new(&self.tree, &view, environment);
 
         let root = mount.root();
@@ -101,6 +111,37 @@ impl ViewContent {
         self.mount = Some(mount);
 
         root
+    }
+
+    /// What the items that were chosen ask of the app and of this window.
+    fn serve_menu_requests(&mut self) -> bool {
+        let Some((bar, app)) = &self.menu_bar else {
+            return false;
+        };
+        let mut redraw = false;
+
+        for request in bar.take_requests() {
+            match request {
+                MenuRequest::Quit => app.quit(),
+                // The key goes to the view with focus, as if it were typed: not as a shortcut again.
+                MenuRequest::Key(shortcut) => {
+                    if let Some(events) = &mut self.events {
+                        let mut event = KeyEvent::new(KeyKind::Down, shortcut.key);
+
+                        event.modifiers = shortcut.modifiers;
+                        redraw |= events.key(event);
+                        redraw |= events.key(KeyEvent {
+                            kind: KeyKind::Up,
+                            ..event
+                        });
+                    }
+                }
+                // Not something the window can be asked to do yet.
+                MenuRequest::Minimize | MenuRequest::Zoom => {}
+            }
+        }
+
+        redraw
     }
 
     /// Gives what reads the clipboard the window to read it through.
@@ -186,11 +227,29 @@ impl WindowContent for ViewContent {
             return false;
         };
 
-        let redraw = events.input(event);
+        let mut redraw = events.input(event);
+
+        // A key that no view wanted is a shortcut of the menus, unless it repeats.
+        if let InputEvent::Key {
+            pressed: true,
+            key,
+            modifiers,
+            repeat: false,
+        } = event
+            && !events.consumed()
+            && let Some((bar, _)) = &self.menu_bar
+        {
+            redraw |= bar.choose_shortcut(&KeyboardShortcut {
+                key: *key,
+                modifiers: *modifiers,
+            });
+        }
 
         if let Some(text) = events.take_copied() {
             window.set_clipboard_text(&text);
         }
+
+        redraw |= self.serve_menu_requests();
 
         redraw
     }
@@ -237,6 +296,10 @@ impl WindowContent for ViewContent {
             (Some(events), Some(wake)) => Some(events.min(wake)),
             (events, wake) => events.or(wake),
         }
+    }
+
+    fn attach_menu_bar(&mut self, bar: &MenuBar, app: &AppHandle) {
+        self.menu_bar = Some((bar.clone(), app.clone()));
     }
 
     fn changed(&mut self) -> bool {

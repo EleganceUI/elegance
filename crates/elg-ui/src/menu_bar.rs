@@ -1,0 +1,840 @@
+//! The menu bar of an app: the menus it gives, as items with titles, shortcuts and actions; what
+//! the platform shows of them; and the bar that is drawn in a window where the system has none.
+
+use crate::branch::If;
+use crate::button::{ButtonExt, PlainButtonStyle};
+use crate::decoration::DecorationExt;
+use crate::font::Font;
+use crate::foreach::ForEach;
+use crate::handlers::EventExt;
+use crate::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
+use crate::modifiers::ViewExt;
+use crate::prop::{IntoProp, Prop};
+use crate::separator::Separator;
+use crate::stacks::{HStack, Spacer, VStack};
+use crate::text::Text;
+use crate::theme::ThemeColor;
+use crate::view::{IntoView, View};
+use elg_geometry::EdgeInsets;
+use elg_platform::{Key, Modifiers, primary_modifier};
+use elg_reactive::State;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// A key with the modifiers held for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyboardShortcut {
+    pub key: Key,
+    pub modifiers: Modifiers,
+}
+
+impl KeyboardShortcut {
+    /// The key with the modifier that shortcuts are made with: Command on macOS, Control elsewhere.
+    pub fn primary(key: Key) -> Self {
+        Self {
+            key,
+            modifiers: primary_modifier(),
+        }
+    }
+
+    fn with(key: Key, extra: impl FnOnce(&mut Modifiers)) -> Self {
+        let mut modifiers = primary_modifier();
+
+        extra(&mut modifiers);
+
+        Self { key, modifiers }
+    }
+}
+
+/// What a menu item is for, which gives it a title, a shortcut and something to do where it has
+/// none of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuRole {
+    #[default]
+    None,
+    App,
+    Window,
+    Help,
+    About,
+    Settings,
+    Quit,
+    Hide,
+    HideOthers,
+    ShowAll,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Minimize,
+    Zoom,
+    ToggleFullscreen,
+}
+
+/// An item of the menu bar: a menu, with items in it, or one of those, or a separator.
+#[derive(Clone)]
+pub struct MenuBarItem {
+    /// Empty, with no role and no items: a separator. With a role, the title of the role.
+    pub title: String,
+    pub action: Option<Rc<dyn Fn()>>,
+    /// An item with a check mark, which choosing turns on or off.
+    pub checked: Option<bool>,
+    /// Told the mark that choosing gave the item.
+    pub toggled: Option<Rc<dyn Fn(bool)>>,
+    pub enabled: bool,
+    pub shortcut: Option<KeyboardShortcut>,
+    pub role: MenuRole,
+    pub submenu: Vec<MenuBarItem>,
+}
+
+impl Default for MenuBarItem {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            action: None,
+            checked: None,
+            toggled: None,
+            enabled: true,
+            shortcut: None,
+            role: MenuRole::None,
+            submenu: Vec::new(),
+        }
+    }
+}
+
+impl MenuBarItem {
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            title: title.into(),
+            ..Self::default()
+        }
+    }
+
+    pub fn separator() -> Self {
+        Self::default()
+    }
+
+    /// An item for a role, with its title and shortcut.
+    pub fn of_role(role: MenuRole) -> Self {
+        Self {
+            role,
+            ..Self::default()
+        }
+    }
+
+    pub fn action(mut self, action: impl Fn() + 'static) -> Self {
+        self.action = Some(Rc::new(action));
+
+        self
+    }
+
+    pub fn checked(mut self, checked: bool) -> Self {
+        self.checked = Some(checked);
+
+        self
+    }
+
+    pub fn toggled(mut self, toggled: impl Fn(bool) + 'static) -> Self {
+        self.toggled = Some(Rc::new(toggled));
+
+        self
+    }
+
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: KeyboardShortcut) -> Self {
+        self.shortcut = Some(shortcut);
+
+        self
+    }
+
+    pub fn role(mut self, role: MenuRole) -> Self {
+        self.role = role;
+
+        self
+    }
+
+    pub fn submenu(mut self, items: impl IntoIterator<Item = MenuBarItem>) -> Self {
+        self.submenu = items.into_iter().collect();
+
+        self
+    }
+}
+
+/// What choosing an item does: it is given the menus the item was shown from, and its id.
+pub type MenuCommand = Rc<dyn Fn(&MenuSource, u32)>;
+
+/// The menus an app gave, shared by the items that came from them.
+pub type MenuSource = Rc<Vec<MenuBarItem>>;
+
+/// An item as it is shown, with what the platform makes of it.
+#[derive(Clone)]
+pub struct MenuItemShown {
+    /// Where it is in the menus the app gave, counting from 1 in a walk that goes down into each
+    /// item before the next; 0 for separators and for menus that were added.
+    pub id: u32,
+    pub title: String,
+    pub separator: bool,
+    pub enabled: bool,
+    pub checked: Option<bool>,
+    pub shortcut: Option<KeyboardShortcut>,
+    pub role: MenuRole,
+    pub submenu: Vec<MenuItemShown>,
+    /// The menus it was shown from, in which its id is that of its item.
+    pub source: Option<MenuSource>,
+}
+
+impl PartialEq for MenuItemShown {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.title == other.title
+            && self.separator == other.separator
+            && self.enabled == other.enabled
+            && self.checked == other.checked
+            && self.shortcut == other.shortcut
+            && self.role == other.role
+            && self.submenu == other.submenu
+            && match (&self.source, &other.source) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+fn macos_only(role: MenuRole) -> bool {
+    matches!(
+        role,
+        MenuRole::Hide | MenuRole::HideOthers | MenuRole::ShowAll | MenuRole::ToggleFullscreen
+    )
+}
+
+fn standard_title(role: MenuRole, macos: bool) -> &'static str {
+    match role {
+        MenuRole::About => {
+            if macos {
+                ""
+            } else {
+                "About"
+            }
+        }
+        MenuRole::Settings => {
+            if macos {
+                "Settings…"
+            } else {
+                "Settings"
+            }
+        }
+        MenuRole::Quit => {
+            if macos {
+                ""
+            } else if cfg!(windows) {
+                "Exit"
+            } else {
+                "Quit"
+            }
+        }
+        MenuRole::HideOthers => "Hide Others",
+        MenuRole::ShowAll => "Show All",
+        MenuRole::Undo => "Undo",
+        MenuRole::Redo => "Redo",
+        MenuRole::Cut => "Cut",
+        MenuRole::Copy => "Copy",
+        MenuRole::Paste => "Paste",
+        MenuRole::SelectAll => "Select All",
+        MenuRole::Minimize => "Minimize",
+        MenuRole::Zoom => {
+            if macos {
+                "Zoom"
+            } else {
+                "Maximize"
+            }
+        }
+        MenuRole::ToggleFullscreen => "Enter Full Screen",
+        MenuRole::Window => "Window",
+        MenuRole::Help => "Help",
+        _ => "",
+    }
+}
+
+/// The shortcut that a role has where the item has none of its own.
+pub fn standard_shortcut(role: MenuRole) -> Option<KeyboardShortcut> {
+    let letter = |c: char| Key::Letter(c);
+
+    match role {
+        MenuRole::Quit if cfg!(windows) => None,
+        MenuRole::Quit => Some(KeyboardShortcut::primary(letter('Q'))),
+        MenuRole::Hide => Some(KeyboardShortcut::primary(letter('H'))),
+        MenuRole::HideOthers => Some(KeyboardShortcut::with(letter('H'), |m| m.alt = true)),
+        MenuRole::Undo => Some(KeyboardShortcut::primary(letter('Z'))),
+        MenuRole::Redo if cfg!(windows) => Some(KeyboardShortcut::primary(letter('Y'))),
+        MenuRole::Redo => Some(KeyboardShortcut::with(letter('Z'), |m| m.shift = true)),
+        MenuRole::Cut => Some(KeyboardShortcut::primary(letter('X'))),
+        MenuRole::Copy => Some(KeyboardShortcut::primary(letter('C'))),
+        MenuRole::Paste => Some(KeyboardShortcut::primary(letter('V'))),
+        MenuRole::SelectAll => Some(KeyboardShortcut::primary(letter('A'))),
+        MenuRole::Minimize if cfg!(target_os = "macos") => {
+            Some(KeyboardShortcut::primary(letter('M')))
+        }
+        MenuRole::ToggleFullscreen => {
+            Some(KeyboardShortcut::with(letter('F'), |m| m.control = true))
+        }
+        _ => None,
+    }
+}
+
+/// The key that an item of a role gives the view with focus: what editing is done with.
+pub fn edit_key(role: MenuRole) -> Option<KeyboardShortcut> {
+    let letter = |c: char| Key::Letter(c);
+
+    match role {
+        MenuRole::Undo => Some(KeyboardShortcut::primary(letter('Z'))),
+        MenuRole::Redo => Some(KeyboardShortcut::with(letter('Z'), |m| m.shift = true)),
+        MenuRole::Cut => Some(KeyboardShortcut::primary(letter('X'))),
+        MenuRole::Copy => Some(KeyboardShortcut::primary(letter('C'))),
+        MenuRole::Paste => Some(KeyboardShortcut::primary(letter('V'))),
+        MenuRole::SelectAll => Some(KeyboardShortcut::primary(letter('A'))),
+        _ => None,
+    }
+}
+
+fn key_name(key: Key) -> String {
+    match key {
+        Key::Letter(c) => c.to_string(),
+        Key::Digit(d) => d.to_string(),
+        Key::Function(n) => format!("F{n}"),
+        Key::Enter => "Enter".to_owned(),
+        Key::Escape => "Esc".to_owned(),
+        Key::Backspace => "Backspace".to_owned(),
+        Key::Tab => "Tab".to_owned(),
+        Key::Space => "Space".to_owned(),
+        Key::Delete => "Del".to_owned(),
+        Key::Insert => "Ins".to_owned(),
+        Key::Home => "Home".to_owned(),
+        Key::End => "End".to_owned(),
+        Key::PageUp => "PgUp".to_owned(),
+        Key::PageDown => "PgDn".to_owned(),
+        Key::Left => "Left".to_owned(),
+        Key::Right => "Right".to_owned(),
+        Key::Up => "Up".to_owned(),
+        Key::Down => "Down".to_owned(),
+        Key::Menu | Key::Unknown => String::new(),
+    }
+}
+
+/// A shortcut as it is written next to an item: `Ctrl+Shift+Z`.
+pub fn shortcut_text(shortcut: &KeyboardShortcut) -> String {
+    let mut text = String::new();
+    let held = &shortcut.modifiers;
+
+    if held.control {
+        text.push_str("Ctrl+");
+    }
+
+    if held.alt {
+        text.push_str("Alt+");
+    }
+
+    if held.shift {
+        text.push_str("Shift+");
+    }
+
+    if held.super_key {
+        text.push_str(if cfg!(windows) { "Win+" } else { "Super+" });
+    }
+
+    text.push_str(&key_name(shortcut.key));
+
+    text
+}
+
+fn keeps(item: &MenuBarItem, macos: bool) -> bool {
+    if !macos && macos_only(item.role) {
+        return false;
+    }
+
+    // Nothing to do without an action.
+    !(!macos && item.action.is_none() && matches!(item.role, MenuRole::About | MenuRole::Settings))
+}
+
+fn resolve_item(item: &MenuBarItem, id: &mut u32, macos: bool) -> MenuItemShown {
+    let own = *id;
+
+    *id += 1;
+
+    let mut submenu = Vec::new();
+
+    for child in &item.submenu {
+        if keeps(child, macos) {
+            submenu.push(resolve_item(child, id, macos));
+        } else {
+            // What is left out still has its place in the count.
+            *id += 1;
+
+            let mut stack = vec![child];
+
+            while let Some(next) = stack.pop() {
+                for grandchild in &next.submenu {
+                    *id += 1;
+
+                    stack.push(grandchild);
+                }
+            }
+        }
+    }
+
+    MenuItemShown {
+        id: own,
+        title: if item.title.is_empty() {
+            standard_title(item.role, macos).to_owned()
+        } else {
+            item.title.clone()
+        },
+        separator: item.title.is_empty() && item.role == MenuRole::None && item.submenu.is_empty(),
+        enabled: item.enabled,
+        checked: item.checked,
+        shortcut: item.shortcut.or_else(|| standard_shortcut(item.role)),
+        role: item.role,
+        submenu,
+        source: None,
+    }
+}
+
+/// Leaves out separators at the ends and in a row, which leaving items out can make.
+fn tidy(items: &mut Vec<MenuItemShown>) {
+    let mut kept: Vec<MenuItemShown> = Vec::new();
+
+    for mut item in std::mem::take(items) {
+        tidy(&mut item.submenu);
+
+        if item.separator && kept.last().is_none_or(|last| last.separator) {
+            continue;
+        }
+
+        kept.push(item);
+    }
+
+    while kept.last().is_some_and(|last| last.separator) {
+        kept.pop();
+    }
+
+    *items = kept;
+}
+
+fn attach(items: &mut [MenuItemShown], source: &MenuSource) {
+    for item in items {
+        if item.id != 0 {
+            item.source = Some(source.clone());
+        }
+
+        attach(&mut item.submenu, source);
+    }
+}
+
+/// The menus as they are shown: what is only for macOS and has nothing to do elsewhere is left out,
+/// roles have their titles and shortcuts, and elsewhere the items of the app menu join the first
+/// menu, ahead of its own.
+pub fn resolve_menus(menus: &MenuSource, macos: bool) -> Vec<MenuItemShown> {
+    let mut result = Vec::new();
+    let mut app_items = Vec::new();
+    let mut id = 1;
+
+    for menu in menus.iter() {
+        let resolved = resolve_item(menu, &mut id, macos);
+
+        if !macos && menu.role == MenuRole::App {
+            app_items.extend(resolved.submenu);
+
+            continue;
+        }
+
+        result.push(resolved);
+    }
+
+    if !app_items.is_empty() {
+        if result.is_empty() {
+            result.push(MenuItemShown {
+                id: 0,
+                title: "File".to_owned(),
+                separator: false,
+                enabled: true,
+                checked: None,
+                shortcut: None,
+                role: MenuRole::None,
+                submenu: Vec::new(),
+                source: None,
+            });
+        }
+
+        let first = &mut result[0].submenu;
+
+        if !first.is_empty() {
+            app_items.push(MenuItemShown {
+                id: 0,
+                title: String::new(),
+                separator: true,
+                enabled: true,
+                checked: None,
+                shortcut: None,
+                role: MenuRole::None,
+                submenu: Vec::new(),
+                source: None,
+            });
+        }
+
+        first.splice(0..0, app_items);
+    }
+
+    tidy(&mut result);
+    attach(&mut result, menus);
+
+    result
+}
+
+/// The item of `menus` that has `id`.
+pub fn find_menu_item(menus: &[MenuBarItem], id: u32) -> Option<&MenuBarItem> {
+    let mut at = 1;
+    let mut stack: Vec<&MenuBarItem> = menus.iter().rev().collect();
+
+    while let Some(item) = stack.pop() {
+        if at == id {
+            return Some(item);
+        }
+
+        at += 1;
+
+        stack.extend(item.submenu.iter().rev());
+    }
+
+    None
+}
+
+/// The id of the first item with an action that `shortcut` is the shortcut of; 0 for none. An item
+/// that is not enabled has no shortcut, nor do the items in it.
+pub fn match_shortcut(menus: &[MenuItemShown], shortcut: &KeyboardShortcut) -> u32 {
+    for item in menus {
+        if !item.enabled {
+            continue;
+        }
+
+        if item.submenu.is_empty() && item.shortcut.as_ref() == Some(shortcut) {
+            return item.id;
+        }
+
+        let found = match_shortcut(&item.submenu, shortcut);
+
+        if found != 0 {
+            return found;
+        }
+    }
+
+    0
+}
+
+/// What a chosen item asks of the window or the app, beyond what it does by its own action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MenuRequest {
+    Quit,
+    Minimize,
+    Zoom,
+    /// The key to give the view with focus.
+    Key(KeyboardShortcut),
+}
+
+struct BarState {
+    /// What the app gave.
+    menus: RefCell<Vec<MenuBarItem>>,
+    /// The marks that choosing gave to items with one.
+    checks: RefCell<HashMap<u32, bool>>,
+    source: RefCell<MenuSource>,
+    shown: State<Vec<MenuItemShown>>,
+    shown_checks: State<HashMap<u32, bool>>,
+    requests: RefCell<Vec<MenuRequest>>,
+    macos: bool,
+}
+
+/// The menu bar of an app, shared by its windows.
+#[derive(Clone)]
+pub struct MenuBar {
+    state: Rc<BarState>,
+}
+
+impl Default for MenuBar {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MenuBar {
+    pub fn new() -> Self {
+        let source: MenuSource = Rc::default();
+
+        Self {
+            state: Rc::new(BarState {
+                menus: RefCell::new(Vec::new()),
+                checks: RefCell::new(HashMap::new()),
+                shown: State::new(resolve_menus(&source, cfg!(target_os = "macos"))),
+                source: RefCell::new(source),
+                shown_checks: State::new(HashMap::new()),
+                requests: RefCell::new(Vec::new()),
+                macos: cfg!(target_os = "macos"),
+            }),
+        }
+    }
+
+    /// Gives the menus. The marks that were chosen so far are forgotten.
+    pub fn set(&self, menus: Vec<MenuBarItem>) {
+        let state = &self.state;
+
+        *state.menus.borrow_mut() = menus.clone();
+        state.checks.borrow_mut().clear();
+
+        let source: MenuSource = Rc::new(menus);
+
+        *state.source.borrow_mut() = source.clone();
+        state.shown.set(resolve_menus(&source, state.macos));
+        state.shown_checks.set(HashMap::new());
+    }
+
+    /// The menus that the shown items came from.
+    pub fn current_source(&self) -> MenuSource {
+        self.state.source.borrow().clone()
+    }
+
+    /// What is asked of the window or the app by what was chosen, since this was last called.
+    pub fn take_requests(&self) -> Vec<MenuRequest> {
+        std::mem::take(&mut self.state.requests.borrow_mut())
+    }
+
+    /// Chooses the item that has `id` in `source`, which is the menus it was shown from; an id is
+    /// never looked for in menus that were given since, where it may be another item.
+    pub fn choose(&self, source: &MenuSource, id: u32) {
+        let state = &self.state;
+        let Some(found) = find_menu_item(source, id) else {
+            return;
+        };
+
+        if !found.enabled {
+            return;
+        }
+
+        // Copied: its callbacks may give the app other menus.
+        let item = found.clone();
+        let current = Rc::ptr_eq(source, &state.source.borrow());
+
+        if let Some(initial) = item.checked {
+            if current {
+                let now = !state.checks.borrow().get(&id).copied().unwrap_or(initial);
+
+                state.checks.borrow_mut().insert(id, now);
+                state.shown_checks.set(state.checks.borrow().clone());
+
+                if let Some(toggled) = &item.toggled {
+                    toggled(now);
+                }
+            } else if let Some(toggled) = &item.toggled {
+                // From menus that were replaced: its own callback, with nothing shown to update.
+                toggled(!initial);
+            }
+        }
+
+        // An action replaces what the role does.
+        if let Some(action) = &item.action {
+            action();
+
+            return;
+        }
+
+        let request = match item.role {
+            MenuRole::Quit => Some(MenuRequest::Quit),
+            MenuRole::Minimize => Some(MenuRequest::Minimize),
+            MenuRole::Zoom => Some(MenuRequest::Zoom),
+            role => edit_key(role).map(MenuRequest::Key),
+        };
+
+        if let Some(request) = request {
+            state.requests.borrow_mut().push(request);
+        }
+    }
+
+    /// The item of the shown menus that `shortcut` is for, and the menus they are, if there is one.
+    pub fn choose_shortcut(&self, shortcut: &KeyboardShortcut) -> bool {
+        let id = elg_reactive::untrack(|| match_shortcut(&self.state.shown.get(), shortcut));
+
+        if id == 0 {
+            return false;
+        }
+
+        let source = self.state.source.borrow().clone();
+
+        self.choose(&source, id);
+
+        true
+    }
+
+    /// Whether the menus are drawn in the windows: where the system does not draw them.
+    pub fn draws_in_content() -> bool {
+        !cfg!(any(target_os = "macos", windows))
+    }
+
+    /// The bar for the top of a window, and `content` under it.
+    pub fn wrap(&self, content: View) -> View {
+        let shown = self.state.shown.clone();
+        let choose = self.clone();
+        let checks = self.state.clone();
+        let bar = menu_bar_view(
+            Prop::from_fn({
+                let shown = shown.clone();
+
+                move || shown.get()
+            }),
+            Rc::new(move |source: &MenuSource, id| choose.choose(source, id)),
+            Rc::new(move |id| {
+                if let Some(mark) = checks.shown_checks.get().get(&id) {
+                    return *mark;
+                }
+
+                // Not chosen yet: as given.
+                fn initial(items: &[MenuItemShown], id: u32) -> Option<bool> {
+                    for item in items {
+                        if item.id == id {
+                            return item.checked;
+                        }
+
+                        if let Some(inner) = initial(&item.submenu, id) {
+                            return Some(inner);
+                        }
+                    }
+
+                    None
+                }
+
+                initial(&checks.shown.get(), id).unwrap_or(false)
+            }),
+        );
+
+        VStack::new()
+            .spacing(0.0)
+            .child(If::new(Prop::from_fn(move || !shown.get().is_empty()), bar))
+            .child(
+                content.frame_flexible(crate::modifiers::FlexibleFrameOptions {
+                    max_width: Some(f32::INFINITY),
+                    max_height: Some(f32::INFINITY),
+                    ..Default::default()
+                }),
+            )
+            .into_view()
+    }
+}
+
+fn menu_entries(
+    items: &[MenuItemShown],
+    command: MenuCommand,
+    checked: Rc<dyn Fn(u32) -> bool>,
+) -> View {
+    let mut views = Vec::new();
+
+    for item in items {
+        if item.separator {
+            views.push(Separator::horizontal().into_view());
+
+            continue;
+        }
+
+        let view = if item.submenu.is_empty() {
+            let (run, source, id) = (command.clone(), item.source.clone(), item.id);
+            let mut entry = MenuItem::new(item.title.clone(), move || {
+                if let Some(source) = &source {
+                    run(source, id);
+                }
+            });
+
+            if let Some(shortcut) = &item.shortcut {
+                entry = entry.shortcut(shortcut_text(shortcut));
+            }
+
+            if item.checked.is_some() {
+                let (checked, id) = (checked.clone(), item.id);
+
+                entry = entry.checked(Prop::from_fn(move || checked(id)));
+            }
+
+            entry.into_view()
+        } else {
+            let (submenu, command, checked) =
+                (item.submenu.clone(), command.clone(), checked.clone());
+
+            Submenu::new(item.title.clone(), move || {
+                menu_entries(&submenu, command.clone(), checked.clone())
+            })
+            .into_view()
+        };
+
+        views.push(if item.enabled {
+            view
+        } else {
+            view.disabled(true)
+        });
+    }
+
+    Menu::new().children(views).into_view()
+}
+
+/// The bar: a button for each menu, which opens it.
+pub fn menu_bar_view(
+    menus: Prop<Vec<MenuItemShown>>,
+    command: MenuCommand,
+    checked: Rc<dyn Fn(u32) -> bool>,
+) -> View {
+    let indexed = Prop::from_environment(move |environment| {
+        menus
+            .get(environment)
+            .into_iter()
+            .enumerate()
+            .collect::<Vec<_>>()
+    });
+    HStack::new()
+        .spacing(0.0)
+        .child(ForEach::new(
+            indexed,
+            |entry: &(usize, MenuItemShown)| entry.0,
+            move |entry: &(usize, MenuItemShown)| {
+                let menu = entry.1.clone();
+                let (command, checked) = (command.clone(), checked.clone());
+                let submenu = menu.submenu.clone();
+
+                MenuButton::new(
+                    Text::new(menu.title.clone())
+                        .font(Font::callout())
+                        .into_view()
+                        .padding_insets(EdgeInsets {
+                            top: 4.0,
+                            leading: 10.0,
+                            bottom: 4.0,
+                            trailing: 10.0,
+                        }),
+                    move || menu_entries(&submenu, command.clone(), checked.clone()),
+                )
+                .options(MenuButtonOptions {
+                    shows_indicator: false.into_prop(),
+                    ..MenuButtonOptions::default()
+                })
+                .into_view()
+                .button_style(PlainButtonStyle)
+                .disabled(!menu.enabled)
+            },
+        ))
+        .child(Spacer::new())
+        .into_view()
+        .frame_flexible(crate::modifiers::FlexibleFrameOptions {
+            max_width: Some(f32::INFINITY),
+            ..Default::default()
+        })
+        .background(ThemeColor::Surface)
+}

@@ -204,7 +204,9 @@ impl Run<'_> {
         pending: Vec<PendingWindow>,
         mut backend: Box<dyn Backend>,
     ) -> Result<(), Error> {
-        for PendingWindow { desc, content } in pending {
+        for PendingWindow { desc, mut content } in pending {
+            content.attach_menu_bar(&self.app.menu_bar, &self.app.handle());
+
             let id = self.platform().create_window(&desc.for_platform())?;
             let state = Rc::new(WindowState {
                 presentation: RefCell::default(),

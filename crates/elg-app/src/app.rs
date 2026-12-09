@@ -25,6 +25,7 @@ pub struct App {
     pub(crate) error_handler: Rc<RefCell<Option<ErrorHandler>>>,
     pub(crate) quit: Arc<AtomicBool>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
+    pub(crate) menu_bar: elg_ui::MenuBar,
 }
 
 impl Default for App {
@@ -56,6 +57,7 @@ impl App {
             error_handler: Rc::new(RefCell::new(None)),
             quit: Arc::new(AtomicBool::new(false)),
             fonts: RefCell::new(None),
+            menu_bar: elg_ui::MenuBar::new(),
         }
     }
 
@@ -63,6 +65,15 @@ impl App {
     /// They are given to every window's content and to the renderer when the app runs.
     pub fn set_fonts(&self, fonts: Fonts) -> &Self {
         *self.fonts.borrow_mut() = Some(fonts);
+
+        self
+    }
+
+    /// The menus of the app. Windows that draw them show them as they are given, and what is chosen
+    /// in them runs the item's action or, with none, what its role does. It can be called while the
+    /// app runs, which shows the new menus; the marks that were chosen so far are forgotten.
+    pub fn menu_bar(&self, menus: Vec<elg_ui::MenuBarItem>) -> &Self {
+        self.menu_bar.set(menus);
 
         self
     }

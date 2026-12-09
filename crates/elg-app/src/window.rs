@@ -140,6 +140,10 @@ pub trait WindowContent {
         None
     }
 
+    /// Gives the content the menu bar of the app and a way to end the run, before the window opens.
+    /// Content that draws the bar in its window, or hears the shortcuts of its items, takes it.
+    fn attach_menu_bar(&mut self, _bar: &elg_ui::MenuBar, _app: &crate::AppHandle) {}
+
     /// Whether something changed that a frame has to show, since this was last asked. It is asked
     /// at the start of each turn and again before the frames of the turn are made, so a change that
     /// state makes by itself, with no call to [`WindowHandle::request_frame`], still gets a frame.

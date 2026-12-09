@@ -35,6 +35,7 @@ mod image;
 mod layout;
 mod lazy;
 mod menu;
+mod menu_bar;
 mod menu_picker;
 mod modifiers;
 mod navigation;
@@ -124,6 +125,11 @@ pub use menu::{
     AnyMenuStyle, ContextMenuExt, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
     MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt, MenuStyleKey,
     PlainMenuStyle, Submenu,
+};
+pub use menu_bar::{
+    KeyboardShortcut, MenuBar, MenuBarItem, MenuItemShown, MenuRequest, MenuRole, MenuSource,
+    edit_key, find_menu_item, match_shortcut, menu_bar_view, resolve_menus, shortcut_text,
+    standard_shortcut,
 };
 pub use menu_picker::MenuPickerStyle;
 pub use modifiers::{
