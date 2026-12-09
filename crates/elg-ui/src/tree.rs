@@ -92,8 +92,14 @@ pub trait ElementKind: Any {
     }
 
     /// Where the item `key` of a lazy list is along the list, if the element is one that has it.
-    fn item_offset(&self, _key: &crate::foreach::ItemKey) -> Option<f32> {
+    fn item_offset(&self, _key: &crate::foreach::ItemKey) -> Option<(elg_geometry::Axis, f32)> {
         None
+    }
+
+    /// The lists inside that make their rows by what shows, which are laid out again when it
+    /// changes.
+    fn lists(&self) -> Vec<ElementId> {
+        Vec::new()
     }
 
     /// Brings `rect`, a place of something inside the element as it is drawn now and in the space
@@ -571,15 +577,23 @@ impl TreeRef {
             let rect = drawn.translated(-outer.x, -outer.y);
 
             let mut tree = self.borrow_mut();
+            let mut lists = Vec::new();
 
             if let Some(kind) = tree
                 .get_mut(ancestor)
                 .and_then(|content| content.kind.as_mut())
+                && kind.reveal(rect)
             {
-                scrolled |= kind.reveal(rect);
+                scrolled = true;
+                lists = kind.lists();
             }
 
             drop(tree);
+
+            // What shows changed, and the lists inside make their rows by it.
+            for list in lists {
+                self.invalidate_layout(list);
+            }
 
             above = self.parent(ancestor);
         }

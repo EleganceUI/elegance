@@ -3,7 +3,7 @@
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, Tree};
 use elg_geometry::{
-    Alignment, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
+    Alignment, Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 
@@ -74,7 +74,11 @@ impl<'a> Layout<'a> {
     }
 
     /// Where the item `key` of a list inside the element is along the list, if one has it.
-    pub fn item_offset(&mut self, id: ElementId, key: &crate::foreach::ItemKey) -> Option<f32> {
+    pub fn item_offset(
+        &mut self,
+        id: ElementId,
+        key: &crate::foreach::ItemKey,
+    ) -> Option<(Axis, f32)> {
         self.tree
             .with_taken(id, |_, kind| kind.item_offset(key))
             .flatten()

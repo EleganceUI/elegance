@@ -343,6 +343,9 @@ impl Lazy {
             }
         }
 
+        // The size of an item that went is forgotten, whether its row was made or not.
+        self.sizes.retain(|key, _| first_with_key.contains_key(key));
+
         self.items = items;
         self.occurrences = occurrences;
         self.shown.clear();
@@ -649,26 +652,20 @@ impl ElementKind for LazyElement {
         }
 
         // Scroll anchoring: items above the first one in sight changed size, or were inserted, so
-        // the scroll view moves by as much, and everything is placed that much earlier, and nothing
-        // that shows jumps.
-        let mut shift = 0.0;
-
+        // the scroll view moves by as much and nothing that shows jumps: the rows are placed where
+        // they are in the stack, and the view draws them moved by its offset.
         if let (Some((_, before)), Some(now), Some(info)) =
             (&lazy.anchor, anchor_now, lazy.info.clone())
             && now != *before
         {
-            let delta = now - *before;
-
-            if info.anchor_shift(lazy.axis, delta) {
-                shift = delta;
-            }
+            info.anchor_shift(lazy.axis, now - *before);
         }
 
         lazy.anchor = None;
         lazy.shown.clear();
 
         for placed in &placements {
-            let at = placed.position - shift;
+            let at = placed.position;
             let point = if vertical {
                 Point::new(bounds.x + placed.cross_offset, bounds.y + at)
             } else {
@@ -681,7 +678,7 @@ impl ElementKind for LazyElement {
             // The new anchor: the first row that reaches into what shows.
             if lazy.anchor.is_none()
                 && let Some(start) = visible_start
-                && placed.position + placed.size > start + shift
+                && placed.position + placed.size > start
             {
                 lazy.anchor = Some((lazy.items[placed.index].key.clone(), placed.position));
             }
@@ -773,14 +770,14 @@ impl ElementKind for LazyElement {
             .any(|element| layout.hit_test(element, point, path))
     }
 
-    fn item_offset(&self, key: &ItemKey) -> Option<f32> {
+    fn item_offset(&self, key: &ItemKey) -> Option<(Axis, f32)> {
         let lazy = self.lazy.borrow();
         let estimate = lazy.estimate();
         let mut position = 0.0_f64;
 
         for (index, item) in lazy.items.iter().enumerate() {
             if item.key == *key {
-                return Some(position as f32);
+                return Some((lazy.axis, position as f32));
             }
 
             position += f64::from(lazy.size_at(index, estimate) + lazy.spacing);

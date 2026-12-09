@@ -400,7 +400,10 @@ impl ScrollState {
             } else {
                 0.0
             };
-        let full = (track * view / content).clamp(MIN_THUMB.min(track), track.max(0.0));
+        // Not `clamp`, which panics when the track is not a number.
+        let full = (track * view / content)
+            .max(MIN_THUMB.min(track))
+            .min(track.max(0.0));
         let travel = track - full;
         let max = if vertical {
             self.max_offset().y
@@ -623,9 +626,13 @@ impl ViewNode for ScrollView {
 }
 
 /// The list inside `from` that has the item `key`, and where the item is along it.
-fn find_item(layout: &mut Layout<'_>, from: ElementId, key: &ItemKey) -> Option<(ElementId, f32)> {
-    if let Some(offset) = layout.item_offset(from, key) {
-        return Some((from, offset));
+fn find_item(
+    layout: &mut Layout<'_>,
+    from: ElementId,
+    key: &ItemKey,
+) -> Option<(ElementId, Axis, f32)> {
+    if let Some((axis, offset)) = layout.item_offset(from, key) {
+        return Some((from, axis, offset));
     }
 
     layout
@@ -827,6 +834,10 @@ impl ElementKind for ScrollElement {
     fn reveal(&mut self, rect: Rect) -> bool {
         self.state.borrow_mut().reveal(rect)
     }
+
+    fn lists(&self) -> Vec<ElementId> {
+        self.state.borrow().lists.clone()
+    }
 }
 
 impl ScrollElement {
@@ -852,12 +863,18 @@ impl ScrollElement {
         let found = find_item(layout, content, &key);
         let mut state = self.state.borrow_mut();
 
-        if let Some((stack, offset)) = found {
-            let y = layout.frame_of(stack).y - bounds.y + offset;
+        if let Some((stack, axis, offset)) = found {
+            let frame = layout.frame_of(stack);
+            let mut target = state.target;
 
-            let x = state.target.x;
+            // Along the axis that the list lays out along.
+            if axis == Axis::Vertical {
+                target.y = frame.y - bounds.y + offset;
+            } else {
+                target.x = frame.x - bounds.x + offset;
+            }
 
-            state.scroll_to(Point::new(x, y), None);
+            state.scroll_to(target, None);
             state.show_indicators();
             state.fade_indicators();
         }

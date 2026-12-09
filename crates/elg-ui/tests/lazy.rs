@@ -335,6 +335,89 @@ fn a_view_that_scrolls_a_long_way_keeps_what_shows_where_it_is_as_estimates_beco
     assert_eq!(row_at_top(&mut window), before);
 }
 
+/// What shows: the width that tells each row apart, and where it is on the screen.
+fn on_screen(window: &Window) -> Vec<(i32, f32)> {
+    let offset = match &window.tree.paint(window.root, 1.0).commands[0] {
+        Command::Scroll(scroll) => scroll.offset.y,
+        other => panic!("{other:?}"),
+    };
+
+    rects(window)
+        .iter()
+        .map(|rect| (rect.rect.width as i32, rect.rect.y - offset))
+        .filter(|(_, y)| *y > -40.0 && *y < 100.0)
+        .collect()
+}
+
+#[test]
+fn the_rows_that_show_stay_on_the_screen_where_they_are_while_estimates_become_sizes() {
+    let items: Vec<i32> = (0..400).collect();
+    let mut window = Window::sized(
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                items,
+                |item| *item,
+                |item| square().frame(10.0 + *item as f32 % 40.0, 40.0),
+            ))
+            .spacing(0.0),
+        ),
+        60.0,
+        100.0,
+    );
+
+    let mut event = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 4400.0);
+
+    event.precise = true;
+    window.events.scroll(event);
+    refresh(&mut window);
+    refresh(&mut window);
+
+    let before = on_screen(&window);
+
+    assert!(!before.is_empty());
+
+    for _ in 0..6 {
+        refresh(&mut window);
+
+        let now = on_screen(&window);
+
+        for (width, y) in &now {
+            if let Some((_, was)) = before.iter().find(|(other, _)| other == width) {
+                assert!(near(*y, *was), "row {width}: {y} where it was {was}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_view_scrolls_along_a_row_to_the_item_in_a_horizontal_list() {
+    let position = ScrollPosition::new();
+    let made = Rc::new(Cell::new(0));
+    let mut window = Window::sized(
+        ScrollView::new(LazyHStack::new(rows(1000, &made)).spacing(0.0))
+            .axes(elg_ui::ScrollAxes::Horizontal)
+            .position(position.clone()),
+        100.0,
+        20.0,
+    );
+
+    position.scroll_to(500);
+
+    for _ in 0..8 {
+        refresh(&mut window);
+    }
+
+    let offset = match &window.tree.paint(window.root, 1.0).commands[0] {
+        Command::Scroll(scroll) => scroll.offset,
+        other => panic!("{other:?}"),
+    };
+
+    assert!(
+        near(offset.x, 10_000.0) && near(offset.y, 0.0),
+        "{offset:?}"
+    );
+}
+
 #[test]
 fn a_key_that_goes_ends_its_row_and_the_list_after_it_moves_up() {
     let items = State::new(vec![1, 2, 3]);
