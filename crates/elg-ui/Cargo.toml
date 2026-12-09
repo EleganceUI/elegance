@@ -14,6 +14,7 @@ elg-paint.workspace = true
 elg-platform.workspace = true
 elg-reactive.workspace = true
 elg-text.workspace = true
+image.workspace = true
 
 [features]
 # Also embeds the thin, light and duotone faces of the Phosphor icons.

@@ -2,21 +2,51 @@
 //! one.
 
 use crate::effects::EffectsExt;
+use crate::events::contains;
 use crate::font::{Font, FontKey};
 use crate::icons::resolve;
+use crate::layout::Layout;
+use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
+use crate::raster::{ImageAsset, ImageLimits, Source, load_asset};
 use crate::stacks::{HStack, ZStack};
 use crate::text::{Text, TextAlignment};
 use crate::theme::ForegroundKey;
+use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, View};
+use crate::view::{LowerContext, ViewNode};
 use elg_core::throw_usage;
+use elg_display::{Command, ImageCommand};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
+use std::rc::Rc;
+use std::sync::Arc;
 
-/// An icon, by the name it has in its set: `phosphor.heart`, or `heart` in the default set, with a
-/// variant at the end: `heart.fill`. It is a glyph, so it takes the size and weight of the font
-/// around it, and the foreground colour, and sits on the baseline of the text next to it.
+/// What an image is of.
+enum Kind {
+    Icon {
+        family: String,
+        layers: Vec<(String, f32)>,
+    },
+    Raster {
+        source: Source,
+        scale: f32,
+        limits: ImageLimits,
+        resizable: bool,
+    },
+}
+
+/// An image: an icon of an icon set, which is a glyph of the font of the set, or a picture from a
+/// file or from encoded data.
+///
+/// An icon is named as `phosphor.heart`, or `heart` in the default set, with a variant at the end:
+/// `heart.fill`. It takes the size and weight of the font around it, and the foreground colour,
+/// and sits on the baseline of the text next to it.
+///
+/// A picture is PNG, JPEG, GIF (the first frame), BMP, TIFF, ICO or WebP, upright by its EXIF
+/// orientation. It is as large as its pixels say, divided by `scale`, unless it is resizable. It is
+/// read and its size known at once and decoded in the background; until then nothing is drawn.
 pub struct Image {
-    family: String,
-    layers: Vec<(String, f32)>,
+    kind: Kind,
 }
 
 impl Image {
@@ -27,50 +57,217 @@ impl Image {
     pub fn system(name: &str) -> Self {
         match resolve(name) {
             Ok(icon) => Self {
-                family: icon.family,
-                layers: icon.layers,
+                kind: Kind::Icon {
+                    family: icon.family,
+                    layers: icon.layers,
+                },
             },
             Err(error) => throw_usage(error.to_string()),
         }
     }
 
-    /// A layer of the icon: one glyph, in its font, in the size and weight of the environment.
-    fn layer(&self, glyph: &str, opacity: f32) -> View {
-        let family = self.family.clone();
-        let glyph = Text::new(glyph.to_owned())
-            .font(Prop::from_environment(move |environment| {
-                let font = environment.get::<FontKey>();
-
-                Font::custom(family.clone(), font.size(), font.font_weight())
-            }))
-            .foreground_style(Prop::from_environment(|environment| {
-                environment.get::<ForegroundKey>()
-            }))
-            .line_limit(1)
-            .multiline_text_alignment(TextAlignment::Center)
-            .into_view();
-
-        if opacity < 1.0 {
-            glyph.opacity(opacity)
-        } else {
-            glyph
+    fn raster(source: Source) -> Self {
+        Self {
+            kind: Kind::Raster {
+                source,
+                scale: 1.0,
+                limits: ImageLimits::default(),
+                resizable: false,
+            },
         }
+    }
+
+    /// The picture in a file.
+    pub fn file(path: impl Into<std::path::PathBuf>) -> Self {
+        Self::raster(Source::File(path.into()))
+    }
+
+    /// The picture in encoded data.
+    pub fn data(data: impl Into<std::sync::Arc<[u8]>>) -> Self {
+        Self::raster(Source::Data(data.into()))
+    }
+
+    /// How many pixels of a picture make a point; below 1 counts as 1.
+    pub fn scale(mut self, scale: f32) -> Self {
+        if let Kind::Raster { scale: own, .. } = &mut self.kind {
+            *own = if scale > 0.0 { scale } else { 1.0 };
+        }
+
+        self
+    }
+
+    /// The most pixels a picture may have, which is checked before it is decoded; 0 is the default
+    /// of 2^27.
+    pub fn max_pixels(mut self, max_pixels: u64) -> Self {
+        if let Kind::Raster { limits, .. } = &mut self.kind {
+            *limits = ImageLimits::new(max_pixels, limits.max_side);
+        }
+
+        self
+    }
+
+    /// The longest side a picture is decoded at: a larger one is scaled down while it is decoded,
+    /// and its size in points does not change; 0 is the default of 8192.
+    pub fn max_side(mut self, max_side: u32) -> Self {
+        if let Kind::Raster { limits, .. } = &mut self.kind {
+            *limits = ImageLimits::new(limits.max_pixels, max_side);
+        }
+
+        self
+    }
+
+    /// The picture takes the size it is proposed, and its own size where none is.
+    ///
+    /// Panics with a usage error for an icon, which is sized by the font.
+    pub fn resizable(mut self) -> Self {
+        match &mut self.kind {
+            Kind::Raster { resizable, .. } => *resizable = true,
+            Kind::Icon { .. } => throw_usage(
+                "resizable() applies to Images of files and data (icons size with .font())",
+            ),
+        }
+
+        self
+    }
+}
+
+/// A layer of an icon: one glyph, in its font, in the size and weight of the environment.
+fn icon_layer(family: &str, glyph: &str, opacity: f32) -> View {
+    let family = family.to_owned();
+    let glyph = Text::new(glyph.to_owned())
+        .font(Prop::from_environment(move |environment| {
+            let font = environment.get::<FontKey>();
+
+            Font::custom(family.clone(), font.size(), font.font_weight())
+        }))
+        .foreground_style(Prop::from_environment(|environment| {
+            environment.get::<ForegroundKey>()
+        }))
+        .line_limit(1)
+        .multiline_text_alignment(TextAlignment::Center)
+        .into_view();
+
+    if opacity < 1.0 {
+        glyph.opacity(opacity)
+    } else {
+        glyph
     }
 }
 
 impl IntoView for Image {
     fn into_view(self) -> View {
-        // A two-tone icon is its layers on each other, each at its own opacity.
-        match self.layers.as_slice() {
-            [(glyph, opacity)] => self.layer(glyph, *opacity),
-            layers => ZStack::new()
-                .children(
-                    layers
-                        .iter()
-                        .map(|(glyph, opacity)| self.layer(glyph, *opacity)),
-                )
-                .into_view(),
+        match self.kind {
+            // A two-tone icon is its layers on each other, each at its own opacity.
+            Kind::Icon { family, layers } => match layers.as_slice() {
+                [(glyph, opacity)] => icon_layer(&family, glyph, *opacity),
+                layers => ZStack::new()
+                    .children(
+                        layers
+                            .iter()
+                            .map(|(glyph, opacity)| icon_layer(&family, glyph, *opacity)),
+                    )
+                    .into_view(),
+            },
+            Kind::Raster {
+                source,
+                scale,
+                limits,
+                resizable,
+            } => View::new(RasterNode {
+                source,
+                scale,
+                limits,
+                resizable,
+            }),
         }
+    }
+}
+
+/// The element of a picture.
+struct RasterElement {
+    asset: Rc<ImageAsset>,
+    scale: f32,
+    resizable: bool,
+    pixels: Option<Arc<elg_display::Image>>,
+}
+
+impl ElementKind for RasterElement {
+    fn name(&self) -> &'static str {
+        "Image"
+    }
+
+    /// Its own size, where a picture that was not read is none; a resizable one takes what is
+    /// proposed.
+    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
+        let natural = if self.asset.failed {
+            Size::default()
+        } else {
+            Size::new(
+                self.asset.info.width as f32 / self.scale,
+                self.asset.info.height as f32 / self.scale,
+            )
+        };
+
+        if self.resizable {
+            proposal.replacing_unspecified(natural)
+        } else {
+            natural
+        }
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let Some(image) = &self.pixels else {
+            return;
+        };
+
+        list.commands.push(Command::Image(ImageCommand {
+            rect: layout.frame_of(id),
+            uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+            image: image.clone(),
+            opacity: 1.0,
+        }));
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        _: &mut Vec<ElementId>,
+    ) -> bool {
+        contains(layout.frame_of(id), point)
+    }
+}
+
+struct RasterNode {
+    source: Source,
+    scale: f32,
+    limits: ImageLimits,
+    resizable: bool,
+}
+
+impl ViewNode for RasterNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let asset = load_asset(&self.source, self.limits);
+        let id = context.tree().insert(RasterElement {
+            asset: asset.clone(),
+            scale: self.scale,
+            resizable: self.resizable,
+            pixels: None,
+        });
+
+        // The pixels arrive when they are decoded: the picture is drawn, and is shown then.
+        context.bind(
+            id,
+            Prop::from_fn(move || asset.pixels.get()),
+            |element: &mut RasterElement, pixels| {
+                element.pixels = pixels;
+
+                Change::Paint
+            },
+        );
+
+        id
     }
 }
 

@@ -44,6 +44,7 @@ mod picker;
 mod popover;
 mod progress;
 mod prop;
+mod raster;
 mod scroll;
 mod selection;
 mod separator;
@@ -149,6 +150,9 @@ pub use progress::{
     ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
 };
 pub use prop::{IntoProp, Prop};
+pub use raster::{
+    ImageInfo, ImageLimits, decode_image, max_texture_side, probe_image, set_max_texture_side,
+};
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use selection::SelectionSlot;
 pub use separator::Separator;
