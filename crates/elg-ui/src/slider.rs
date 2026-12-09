@@ -41,12 +41,21 @@ impl Range {
     /// The range for what the app gave. What is not a number, or a maximum that is not above the
     /// minimum, is replaced: the minimum by 0, the maximum by the minimum plus 1, a step by none.
     fn new(min: f32, max: f32, step: f32) -> Self {
-        let min = if min.is_finite() { min } else { 0.0 };
+        // Far enough in from the ends of what a float holds that the length of the range is a number.
+        let limit = f32::MAX / 4.0;
+        let min = if min.is_finite() {
+            min.clamp(-limit, limit)
+        } else {
+            0.0
+        };
         let max = if max.is_finite() && max > min {
-            max
+            max.min(limit)
         } else {
             min + 1.0
         };
+
+        // Where adding 1 changes nothing, the next number is the end.
+        let max = if max > min { max } else { next_above(min) };
         let step = if step.is_finite() && step > 0.0 {
             step
         } else {
@@ -58,11 +67,13 @@ impl Range {
 
     /// Where `value` is in the range, from 0 to 1.
     fn fraction(&self, value: f32) -> f32 {
-        if value.is_nan() {
-            return 0.0;
-        }
+        let fraction = (value - self.min) / (self.max - self.min);
 
-        ((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+        if fraction.is_nan() {
+            0.0
+        } else {
+            fraction.clamp(0.0, 1.0)
+        }
     }
 
     /// `value` on a step, counted from the minimum, and inside the range.
@@ -93,6 +104,13 @@ impl Range {
     fn page(&self) -> f32 {
         self.increment().max((self.max - self.min) / 10.0)
     }
+}
+
+/// The smallest number above `value`, which is a finite one.
+fn next_above(value: f32) -> f32 {
+    let bits = value.to_bits();
+
+    f32::from_bits(if value >= 0.0 { bits + 1 } else { bits - 1 })
 }
 
 /// What a [`SliderStyle`] draws its parts from: where the value is and the state of the slider. The
@@ -619,9 +637,12 @@ impl EventHandler for SliderHandler {
                     return EventResult::consumed();
                 }
 
-                self.dragging = true;
+                // A press while one is down, as when its release was lost, goes on the same drag.
+                if !std::mem::replace(&mut self.dragging, true) {
+                    self.editing(true);
+                }
+
                 self.pressed.set(true);
-                self.editing(true);
                 self.write_at(event.location.x, frame);
 
                 // It follows the pointer itself, so gestures around it cannot take the press.

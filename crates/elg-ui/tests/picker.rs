@@ -335,3 +335,32 @@ fn the_segmented_style_can_be_set_by_name() {
 
     assert_eq!(rects(&window).len(), 4);
 }
+
+#[test]
+fn of_options_with_equal_values_only_the_first_segment_is_raised() {
+    let selection = State::new(1);
+    let window = Window::sized(
+        Picker::new(selection.clone(), [(1, "A"), (1, "B"), (2, "C")]),
+        200.0,
+        60.0,
+    );
+    let shown = rects(&window);
+
+    assert!(close(fill(&shown[1]), role(ThemeColor::SurfaceRaised)));
+    assert_eq!(fill(&shown[2]), Color::CLEAR);
+    assert_eq!(fill(&shown[3]), Color::CLEAR);
+}
+
+#[test]
+fn a_picker_with_no_options_is_an_empty_track() {
+    let selection = State::new(1);
+    let window = Window::sized(
+        Picker::new(selection.clone(), Vec::<(i32, &str)>::new()),
+        200.0,
+        60.0,
+    );
+    let shown = rects(&window);
+
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].rect.width <= 200.0 && shown[0].rect.height.is_finite());
+}

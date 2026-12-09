@@ -688,3 +688,48 @@ fn a_maximum_that_is_infinite_is_made_the_minimum_plus_1_and_no_infinite_value_i
 
     assert!(near(value.get(), 0.5), "{}", value.get());
 }
+
+#[test]
+fn a_range_that_has_no_length_in_floats_or_too_long_for_them_still_places_the_knob() {
+    for (min, max, value) in [
+        (1.0e8_f32, 1.0e8_f32, 1.0e8_f32),
+        (16_777_216.0, 16_777_217.0, 16_777_216.0),
+        (-3.0e38, 3.0e38, 0.0),
+        (-f32::MAX, f32::MAX, 0.0),
+    ] {
+        let state = State::new(value);
+        let mut window = Window::fill(Slider::new(state.clone()).min(min).max(max));
+        let [track, fill, thumb] = parts(&window);
+
+        for part in [track, fill, thumb] {
+            assert!(
+                part.x.is_finite() && part.width.is_finite(),
+                "{min} {max}: {part:?}"
+            );
+        }
+
+        window.click(60.0, 10.0);
+
+        assert!(state.get().is_finite(), "{min} {max}: {}", state.get());
+
+        key(&mut window, Key::Right);
+        assert!(state.get().is_finite(), "{min} {max}");
+    }
+}
+
+#[test]
+fn a_second_press_without_a_release_goes_on_the_same_drag() {
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let log = told.clone();
+    let mut window = Window::fill(
+        Slider::new(State::new(0.0_f32))
+            .on_editing_changed(move |editing| log.borrow_mut().push(editing)),
+    );
+
+    window.move_to(30.0, 10.0);
+    window.down(30.0, 10.0);
+    window.down(40.0, 10.0);
+    window.up(40.0, 10.0);
+
+    assert_eq!(*told.borrow(), [true, false]);
+}
