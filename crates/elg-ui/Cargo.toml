@@ -13,6 +13,7 @@ elg-display.workspace = true
 elg-paint.workspace = true
 elg-platform.workspace = true
 elg-reactive.workspace = true
+elg-net.workspace = true
 elg-text.workspace = true
 image.workspace = true
 
