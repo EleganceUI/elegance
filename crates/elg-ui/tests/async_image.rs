@@ -5,7 +5,8 @@ mod common;
 use common::Window;
 use elg_core::ui_tasks::run_ui_tasks;
 use elg_ui::{
-    AsyncImageOptions, AsyncImagePhase, View, async_image, async_image_with, clear_image_cache,
+    AsyncImageOptions, AsyncImagePhase, ImageCacheOptions, View, async_image, async_image_with,
+    clear_image_cache, set_image_cache,
 };
 use std::cell::RefCell;
 use std::io::{Cursor, Read, Write};
@@ -75,7 +76,7 @@ fn answer(mut stream: TcpStream) {
         _ => ("404 Not Found", b"no".to_vec()),
     };
     let head = format!(
-        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nCache-Control: max-age=600\r\nConnection: close\r\n\r\n",
         body.len()
     );
 
@@ -87,7 +88,15 @@ fn answer(mut stream: TcpStream) {
 fn ui() -> std::sync::MutexGuard<'static, ()> {
     static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    let turn = TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+
+    // Nothing of the tests is kept in the folders of the user.
+    set_image_cache(ImageCacheOptions {
+        disk: false,
+        ..ImageCacheOptions::default()
+    });
+
+    turn
 }
 
 /// The kinds of the phases that the view was asked for, as the last one it was asked for.
@@ -243,4 +252,51 @@ fn the_view_without_content_shows_the_picture_in_the_room_it_has() {
     }
 
     assert!(drawn);
+}
+
+#[test]
+fn what_is_fetched_is_kept_on_disk_unless_the_view_or_the_cache_says_not() {
+    let _turn = ui();
+    let directory = std::env::temp_dir().join(format!("elg-async-image-{}", std::process::id()));
+
+    let _ = std::fs::remove_dir_all(&directory);
+
+    set_image_cache(ImageCacheOptions {
+        directory: Some(directory.clone()),
+        ..ImageCacheOptions::default()
+    });
+    clear_image_cache();
+
+    let server = Server::start();
+    let files = || {
+        std::fs::read_dir(&directory).map_or(0, |buckets| {
+            buckets
+                .flatten()
+                .map(|bucket| {
+                    std::fs::read_dir(bucket.path()).map_or(0, |files| files.flatten().count())
+                })
+                .sum::<usize>()
+        })
+    };
+    let off = AsyncImageOptions {
+        disk_cache: false,
+        ..AsyncImageOptions::default()
+    };
+
+    assert_eq!(load(&server.url("/small.png"), off)[1], "success");
+    assert_eq!(files(), 0, "the view said not");
+
+    clear_image_cache();
+
+    assert_eq!(
+        load(&server.url("/small.png"), AsyncImageOptions::default())[1],
+        "success"
+    );
+    assert_eq!(files(), 1);
+
+    clear_image_cache();
+
+    assert_eq!(files(), 0);
+
+    let _ = std::fs::remove_dir_all(&directory);
 }

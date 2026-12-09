@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// What a request may read and how long it may take.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone)]
 pub struct FetchOptions {
     /// The most that the header section of a response may be.
     pub max_header_bytes: usize,
@@ -27,6 +27,8 @@ pub struct FetchOptions {
     pub max_redirects: u32,
     /// How long the request takes at most, with its redirects.
     pub timeout: Duration,
+    /// Where responses are kept, if they are.
+    pub cache: Option<Arc<HttpCache>>,
 }
 
 impl Default for FetchOptions {
@@ -36,6 +38,7 @@ impl Default for FetchOptions {
             max_body_bytes: 64 << 20,
             max_redirects: 5,
             timeout: Duration::from_secs(30),
+            cache: None,
         }
     }
 }
@@ -48,51 +51,233 @@ pub struct Response {
     pub url: String,
 }
 
-/// Fetches `url` and waits for it, on the calling thread.
-pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Error> {
-    let deadline = Instant::now() + options.timeout;
-    let mut current = url.to_owned();
+/// What one request to a server got.
+struct Reply {
+    status: u32,
+    location: String,
+    cache: CacheHeaders,
+    body: Vec<u8>,
+}
 
-    for _ in 0..=options.max_redirects {
-        let remaining = deadline
-            .checked_duration_since(Instant::now())
-            .filter(|left| !left.is_zero())
-            .ok_or_else(|| Error::platform("the request took longer than its time limit"))?;
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .max_response_header_size(options.max_header_bytes)
-            .timeout_global(Some(remaining))
-            .build()
-            .into();
-        let mut response = agent.get(&current).call().map_err(describe)?;
-        let status = response.status().as_u16();
+/// What the stored copy lets the server be asked: whether it is still good.
+struct Validators {
+    etag: String,
+    last_modified: String,
+}
 
-        if matches!(status, 301 | 302 | 303 | 307 | 308) {
-            let location = response
-                .headers()
-                .get("location")
-                .and_then(|value| value.to_str().ok())
-                .map(str::to_owned)
-                .ok_or_else(|| Error::resource("a redirect has no place to go to"))?;
+/// All the fields of a name, joined as one.
+fn joined(response: &ureq::http::Response<ureq::Body>, name: &str) -> String {
+    response
+        .headers()
+        .get_all(name)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
-            current = resolve(&current, &location)?;
+fn first(response: &ureq::http::Response<ureq::Body>, name: &str) -> String {
+    response
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_owned()
+}
 
-            continue;
+/// One request, without redirects. The body is read for a success.
+fn attempt(
+    url: &str,
+    options: &FetchOptions,
+    remaining: Duration,
+    validators: Option<&Validators>,
+) -> Result<Reply, Error> {
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .http_status_as_error(false)
+        .max_response_header_size(options.max_header_bytes)
+        .timeout_global(Some(remaining))
+        .build()
+        .into();
+    let mut request = agent.get(url);
+
+    if let Some(validators) = validators {
+        if !validators.etag.is_empty() {
+            request = request.header("If-None-Match", &validators.etag);
         }
 
-        if !(200..300).contains(&status) {
-            return Err(Error::platform(format!("the server answered {status}")));
+        if !validators.last_modified.is_empty() {
+            request = request.header("If-Modified-Since", &validators.last_modified);
         }
+    }
 
-        let body = response
+    let mut response = request.call().map_err(describe)?;
+    let status = u32::from(response.status().as_u16());
+    let cache = CacheHeaders {
+        cache_control: joined(&response, "cache-control"),
+        expires: first(&response, "expires"),
+        date: first(&response, "date"),
+        age: first(&response, "age"),
+        etag: first(&response, "etag"),
+        last_modified: first(&response, "last-modified"),
+        vary: joined(&response, "vary"),
+    };
+    let location = first(&response, "location");
+    let body = if (200..300).contains(&status) {
+        response
             .body_mut()
             .with_config()
             .limit(options.max_body_bytes)
             .read_to_vec()
-            .map_err(describe)?;
+            .map_err(describe)?
+    } else {
+        Vec::new()
+    };
 
-        return Ok(Response { body, url: current });
+    Ok(Reply {
+        status,
+        location,
+        cache,
+        body,
+    })
+}
+
+/// Fetches `url` and waits for it, on the calling thread.
+///
+/// With a cache, what is fresh in it is used with no request, what is stale and can be asked about
+/// is asked with its validators, and a server that cannot be reached is answered by a stale copy
+/// unless the server said not to. A redirect is kept under the URL that returned it and the
+/// response under the URL that returned that.
+pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Error> {
+    let deadline = Instant::now() + options.timeout;
+    let mut current = url.to_owned();
+    let generation = options.cache.as_ref().map_or(0, |cache| cache.generation());
+    let keep = |entry: CacheEntry| {
+        if let Some(cache) = &options.cache {
+            cache.store(&entry, generation);
+        }
+    };
+
+    for _ in 0..=options.max_redirects {
+        let key = current.clone();
+        let cached = options.cache.as_ref().and_then(|cache| cache.find(&key));
+        let location;
+
+        if let Some(entry) = cached.as_ref().filter(|entry| entry.fresh(unix_now())) {
+            if !entry.redirect() {
+                return Ok(Response {
+                    body: entry.body.clone(),
+                    url: key,
+                });
+            }
+
+            location = entry.location.clone();
+        } else {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .filter(|left| !left.is_zero())
+                .ok_or_else(|| Error::platform("the request took longer than its time limit"))?;
+            let validators = cached
+                .as_ref()
+                .filter(|entry| entry.revalidates())
+                .map(|entry| Validators {
+                    etag: entry.headers.etag.clone(),
+                    last_modified: entry.headers.last_modified.clone(),
+                });
+
+            match attempt(&current, options, remaining, validators.as_ref()) {
+                Err(error) => {
+                    // No answer at all: what is stored is better than nothing, unless the server
+                    // said otherwise.
+                    let Some(entry) = cached.filter(CacheEntry::usable_stale) else {
+                        return Err(error);
+                    };
+
+                    if !entry.redirect() {
+                        return Ok(Response {
+                            body: entry.body,
+                            url: key,
+                        });
+                    }
+
+                    location = entry.location;
+                }
+                Ok(reply) if reply.status == 304 && validators.is_some() => {
+                    let mut entry = cached.expect("it was asked about");
+
+                    if forbids_storing(&reply.cache) {
+                        // It answers this once, and is not kept.
+                        if let Some(cache) = &options.cache {
+                            cache.remove(&key);
+                        }
+                    } else {
+                        refresh_cache_entry(&mut entry, &reply.cache, unix_now());
+                        keep(entry.clone());
+                    }
+
+                    if !entry.redirect() {
+                        return Ok(Response {
+                            body: entry.body,
+                            url: key,
+                        });
+                    }
+
+                    location = entry.location;
+                }
+                Ok(reply) if is_redirect_status(reply.status) && !reply.location.is_empty() => {
+                    if let Some(entry) = make_cache_entry(
+                        &key,
+                        reply.status,
+                        &reply.location,
+                        &reply.cache,
+                        Vec::new(),
+                        unix_now(),
+                    ) {
+                        keep(entry);
+                    }
+
+                    location = reply.location;
+                }
+                Ok(reply) if !(200..300).contains(&reply.status) => {
+                    return Err(Error::platform(format!(
+                        "the server answered {}",
+                        reply.status
+                    )));
+                }
+                Ok(reply) => {
+                    let entry = (reply.status == 200)
+                        .then(|| {
+                            make_cache_entry(
+                                &key,
+                                200,
+                                "",
+                                &reply.cache,
+                                reply.body.clone(),
+                                unix_now(),
+                            )
+                        })
+                        .flatten();
+
+                    match entry {
+                        Some(entry) => keep(entry),
+                        // What is stored is of an older response that this one replaced.
+                        None if cached.is_some() => {
+                            if let Some(cache) = &options.cache {
+                                cache.remove(&key);
+                            }
+                        }
+                        None => {}
+                    }
+
+                    return Ok(Response {
+                        body: reply.body,
+                        url: key,
+                    });
+                }
+            }
+        }
+
+        current = resolve(&current, &location)?;
     }
 
     Err(Error::resource(format!(

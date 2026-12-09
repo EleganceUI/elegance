@@ -13,7 +13,7 @@ use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_core::ui_tasks::post_ui_task;
-use elg_net::{FetchOptions, FetchTask, Response, fetch};
+use elg_net::{FetchOptions, FetchTask, HttpCache, Response, fetch};
 use elg_reactive::State;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -39,6 +39,8 @@ pub struct AsyncImageOptions {
     pub content_mode: Option<ContentMode>,
     pub max_pixels: u64,
     pub max_side: u32,
+    /// Whether what is fetched is kept on disk, where the image cache has a place for it.
+    pub disk_cache: bool,
 }
 
 impl Default for AsyncImageOptions {
@@ -48,6 +50,7 @@ impl Default for AsyncImageOptions {
             content_mode: None,
             max_pixels: ImageLimits::DEFAULT_MAX_PIXELS,
             max_side: ImageLimits::DEFAULT_MAX_SIDE,
+            disk_cache: true,
         }
     }
 }
@@ -71,8 +74,88 @@ thread_local! {
 
 static NEXT_LOADER: AtomicU64 = AtomicU64::new(1);
 
-/// Forgets what was fetched.
+/// Where fetched pictures are kept on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageCacheOptions {
+    /// Whether they are kept on disk.
+    pub disk: bool,
+    /// How much of the disk they may take: the files that were used longest ago go first.
+    pub disk_limit: u64,
+    /// Where; none is `<user cache folder>/elegance/<the app>/images`.
+    pub directory: Option<std::path::PathBuf>,
+}
+
+impl Default for ImageCacheOptions {
+    fn default() -> Self {
+        Self {
+            disk: true,
+            disk_limit: 256 << 20,
+            directory: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Disk {
+    options: ImageCacheOptions,
+    cache: Option<Arc<HttpCache>>,
+}
+
+thread_local! {
+    static DISK: RefCell<Disk> = RefCell::new(Disk::default());
+}
+
+/// The cache on disk, made when it is first wanted: none when the options or the environment
+/// (`ELG_IMAGE_CACHE=off`) say so, or when the system has no place for it.
+fn disk_cache() -> Option<Arc<HttpCache>> {
+    DISK.with(|disk| {
+        let mut disk = disk.borrow_mut();
+
+        if !disk.options.disk || std::env::var("ELG_IMAGE_CACHE").is_ok_and(|value| value == "off")
+        {
+            return None;
+        }
+
+        if disk.cache.is_none() {
+            let directory = disk.options.directory.clone().or_else(|| {
+                let app = std::env::current_exe()
+                    .ok()
+                    .and_then(|path| {
+                        path.file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                    })
+                    .unwrap_or_else(|| "app".to_owned());
+
+                HttpCache::default_directory(&app)
+            })?;
+
+            disk.cache = Some(Arc::new(HttpCache::new(directory, disk.options.disk_limit)));
+        }
+
+        disk.cache.clone()
+    })
+}
+
+/// Changes where fetched pictures are kept on disk. What the old cache had is left where it is, and
+/// nothing more is stored in it.
+pub fn set_image_cache(options: ImageCacheOptions) {
+    DISK.with(|disk| {
+        let mut disk = disk.borrow_mut();
+
+        if let Some(old) = disk.cache.take() {
+            old.retire();
+        }
+
+        disk.options = options;
+    });
+}
+
+/// Forgets what was fetched, in memory and on disk.
 pub fn clear_image_cache() {
+    if let Some(cache) = disk_cache() {
+        cache.clear();
+    }
+
     DOWNLOADS.with(|downloads| {
         let mut downloads = downloads.borrow_mut();
         let generation = downloads.generation + 1;
@@ -114,6 +197,7 @@ fn store_download(url: &str, data: Arc<[u8]>) {
 struct Loader {
     url: String,
     limits: ImageLimits,
+    disk_cache: bool,
     generation: u64,
     phase: State<i32>,
     bytes: RefCell<Option<Arc<[u8]>>>,
@@ -142,7 +226,11 @@ impl Loader {
 
         LOADERS.with(|loaders| loaders.borrow_mut().insert(id, Rc::downgrade(self)));
 
-        let task = fetch(&self.url, FetchOptions::default(), move |result| {
+        let options = FetchOptions {
+            cache: self.disk_cache.then(disk_cache).flatten(),
+            ..FetchOptions::default()
+        };
+        let task = fetch(&self.url, options, move |result| {
             post_ui_task(move || {
                 let loader =
                     LOADERS.with(|loaders| loaders.borrow().get(&id).and_then(Weak::upgrade));
@@ -205,6 +293,7 @@ impl ViewNode for AsyncImageNode {
         let loader = Rc::new(Loader {
             url: self.url.clone(),
             limits,
+            disk_cache: self.options.disk_cache,
             generation: DOWNLOADS.with(|downloads| downloads.borrow().generation),
             phase: State::new(0),
             bytes: RefCell::new(None),

@@ -68,7 +68,8 @@ mod when;
 mod wipe;
 
 pub use async_image::{
-    AsyncImageOptions, AsyncImagePhase, async_image, async_image_with, clear_image_cache,
+    AsyncImageOptions, AsyncImagePhase, ImageCacheOptions, async_image, async_image_with,
+    clear_image_cache, set_image_cache,
 };
 pub use branch::If;
 pub use button::{
