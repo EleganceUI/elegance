@@ -27,6 +27,21 @@ pub fn primary_modifier() -> Modifiers {
     }
 }
 
+/// The modifier that moves by words and deletes them in text: Option on macOS, Control elsewhere.
+pub fn word_modifier() -> Modifiers {
+    if cfg!(target_os = "macos") {
+        Modifiers {
+            alt: true,
+            ..Modifiers::default()
+        }
+    } else {
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerButton {
     Left,

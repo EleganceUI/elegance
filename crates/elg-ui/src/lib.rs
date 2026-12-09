@@ -3,10 +3,13 @@
 
 mod button;
 mod checkbox;
+mod clipboard;
 mod container;
 mod control;
 mod decoration;
 mod dispatcher;
+#[allow(dead_code)]
+mod editor;
 mod effects;
 mod environment;
 mod environment_ext;
@@ -36,6 +39,8 @@ mod toggle;
 mod tokens;
 mod tree;
 mod view;
+#[allow(dead_code)]
+mod wipe;
 
 pub use button::{
     AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
@@ -45,6 +50,7 @@ pub use checkbox::{
     AnyCheckboxStyle, BoxCheckboxStyle, Checkbox, CheckboxConfiguration, CheckboxExt,
     CheckboxStyle, CheckboxStyleKey,
 };
+pub use clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
 pub use container::{ContainerLayout, container};
 pub use control::IntoBinding;
 pub use decoration::DecorationExt;
