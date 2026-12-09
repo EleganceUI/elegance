@@ -243,6 +243,12 @@ impl Run<'_> {
 
         self.thread = Some(thread);
 
+        // What the renderer draws glyphs with is what text was laid out with.
+        if let Some(fonts) = self.app.fonts.borrow().as_ref() {
+            self.mailbox
+                .post_command(RenderCommand::SetFonts(fonts.library().clone()));
+        }
+
         for index in 1..self.live.len() {
             let id = self.live[index].id;
             let command = {
@@ -351,6 +357,7 @@ impl Run<'_> {
             scale,
             pixel_size,
             time: seconds_now(),
+            fonts: self.app.fonts.borrow().clone(),
         })
     }
 

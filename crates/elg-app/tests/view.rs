@@ -291,3 +291,39 @@ fn what_a_view_made_ends_while_the_window_is_still_there() {
     // The view ended with the window's content, before the window was destroyed.
     assert_eq!(destroyed_at_drop.get(), Some(0));
 }
+
+#[test]
+fn text_in_the_view_is_laid_out_with_the_fonts_of_the_app_and_drawn_with_them() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+
+    h.app.set_fonts(test_fonts());
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(elg_ui::IntoView::into_view(elg_ui::Text::new("Save"))),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    assert!(
+        scenes[0]
+            .commands
+            .iter()
+            .any(|command| matches!(command, Command::Glyphs(run) if run.glyphs.len() == 4)),
+        "{:?}",
+        scenes[0].commands
+    );
+}

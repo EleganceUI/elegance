@@ -11,6 +11,10 @@ use elg_ui::{
     ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
 };
 
+mod common;
+
+use common::test_fonts;
+
 const WIDTH: u32 = 64;
 const HEIGHT: u32 = 48;
 
@@ -55,8 +59,16 @@ impl Pixels {
 
 /// The view in a window of 64 by 48, on the theme's background, as the app draws it.
 fn render(context: &GpuContext, view: &View) -> Pixels {
+    render_with(context, view, EnvironmentValues::new(), None)
+}
+
+fn render_with(
+    context: &GpuContext,
+    view: &View,
+    environment: EnvironmentValues,
+    fonts: Option<elg_ui::Fonts>,
+) -> Pixels {
     let tree = TreeRef::new();
-    let environment = EnvironmentValues::new();
     let background = environment.color(ThemeColor::Background);
     let mounted = Mount::new(&tree, view, environment);
     let frame = build_frame(
@@ -68,7 +80,13 @@ fn render(context: &GpuContext, view: &View) -> Pixels {
     );
 
     let target = Target::offscreen(context, WIDTH, HEIGHT);
-    let report = Renderer::new().render(context, &frame.scene, &target);
+    let mut renderer = Renderer::new();
+
+    if let Some(fonts) = fonts {
+        renderer.set_fonts(fonts.library().clone());
+    }
+
+    let report = renderer.render(context, &frame.scene, &target);
 
     assert_eq!(report.unsupported, 0);
 
@@ -450,4 +468,34 @@ fn a_views_blur_is_not_drawn_with_fewer_effects() {
     // The shape is from (17, 14) to (47, 34), as sharp as without the blur.
     assert_colour(&pixels, 32, 24, [0, 0, 0], "inside");
     assert_colour(&pixels, 15, 24, background(), "just outside");
+}
+
+#[test]
+fn text_is_drawn_in_the_foreground_colour_where_its_glyphs_are() {
+    let Some(context) = context() else {
+        return;
+    };
+    let fonts = test_fonts();
+    let mut environment = EnvironmentValues::new();
+
+    environment.set::<elg_ui::FontsKey>(Some(fonts.clone()));
+
+    let view = elg_ui::Text::new("MMMM")
+        .font(elg_ui::Font::system(30.0, elg_ui::Weight::Bold))
+        .foreground_style(red())
+        .into_view();
+    let pixels = render_with(&context, &view, environment, Some(fonts));
+
+    // Four bold capitals at 30 points are about 100 wide: they cover the middle of the window.
+    let reds = (0..WIDTH as usize)
+        .flat_map(|x| (0..HEIGHT as usize).map(move |y| (x, y)))
+        .filter(|(x, y)| {
+            let pixel = pixels.at(*x, *y);
+
+            pixel[0] > 200 && pixel[1] < 120 && pixel[2] < 120
+        })
+        .count();
+
+    assert!(reds > 200, "only {reds} pixels are the colour of the text");
+    assert_colour(&pixels, 1, 1, background(), "outside the text");
 }

@@ -18,6 +18,9 @@ elg-reactive.workspace = true
 elg-ui.workspace = true
 elg-render.workspace = true
 
+[dev-dependencies]
+elg-text.workspace = true
+
 [lints]
 workspace = true
 

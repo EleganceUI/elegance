@@ -1,0 +1,276 @@
+//! Fonts as views ask for them: a family, a size, a weight and a slant, and the registered fonts
+//! that they are drawn with.
+
+use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::prop::{IntoProp, Prop};
+use crate::theme::ForegroundKey;
+use crate::view::{IntoView, View};
+use elg_paint::Color;
+use elg_text::{FontId, FontLibrary};
+use std::sync::Arc;
+
+/// How heavy a font is: the named weights, and any between them, from 1 to 1000. A font that has
+/// no face of the weight is drawn with the nearest it has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Weight(u16);
+
+#[allow(non_upper_case_globals)]
+impl Weight {
+    pub const UltraLight: Self = Self(100);
+    pub const Thin: Self = Self(200);
+    pub const Light: Self = Self(300);
+    pub const Regular: Self = Self(400);
+    pub const Medium: Self = Self(500);
+    pub const Semibold: Self = Self(600);
+    pub const Bold: Self = Self(700);
+    pub const Heavy: Self = Self(800);
+    pub const Black: Self = Self(900);
+
+    /// The weight `value`, which is held to 1 to 1000.
+    pub const fn new(value: u16) -> Self {
+        Self(if value < 1 {
+            1
+        } else if value > 1000 {
+            1000
+        } else {
+            value
+        })
+    }
+
+    pub const fn value(self) -> u16 {
+        self.0
+    }
+}
+
+impl Default for Weight {
+    fn default() -> Self {
+        Self::Regular
+    }
+}
+
+impl From<u16> for Weight {
+    fn from(value: u16) -> Self {
+        Self::new(value)
+    }
+}
+
+/// A font: a family, where an empty one is the system font, a size in points, a weight and
+/// whether it is slanted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Font {
+    family: String,
+    size: f32,
+    weight: Weight,
+    italic: bool,
+}
+
+impl Default for Font {
+    fn default() -> Self {
+        Self::body()
+    }
+}
+
+impl Font {
+    /// The system font.
+    pub fn system(size: f32, weight: impl Into<Weight>) -> Self {
+        Self::custom("", size, weight)
+    }
+
+    /// A font of a family that was registered.
+    pub fn custom(family: impl Into<String>, size: f32, weight: impl Into<Weight>) -> Self {
+        Self {
+            family: family.into(),
+            size,
+            weight: weight.into(),
+            italic: false,
+        }
+    }
+
+    pub fn weight(mut self, weight: impl Into<Weight>) -> Self {
+        self.weight = weight.into();
+
+        self
+    }
+
+    pub fn bold(self) -> Self {
+        self.weight(Weight::Bold)
+    }
+
+    pub fn with_size(mut self, size: f32) -> Self {
+        self.size = size;
+
+        self
+    }
+
+    pub fn italic(mut self, italic: bool) -> Self {
+        self.italic = italic;
+
+        self
+    }
+
+    pub fn family(&self) -> &str {
+        &self.family
+    }
+
+    pub fn size(&self) -> f32 {
+        self.size
+    }
+
+    pub fn font_weight(&self) -> Weight {
+        self.weight
+    }
+
+    pub fn is_italic(&self) -> bool {
+        self.italic
+    }
+
+    pub fn large_title() -> Self {
+        Self::system(30.0, Weight::Bold)
+    }
+
+    pub fn title() -> Self {
+        Self::system(24.0, Weight::Semibold)
+    }
+
+    pub fn title2() -> Self {
+        Self::system(20.0, Weight::Semibold)
+    }
+
+    pub fn title3() -> Self {
+        Self::system(17.0, Weight::Semibold)
+    }
+
+    pub fn headline() -> Self {
+        Self::system(15.0, Weight::Semibold)
+    }
+
+    pub fn body() -> Self {
+        Self::system(15.0, Weight::Regular)
+    }
+
+    pub fn callout() -> Self {
+        Self::system(14.0, Weight::Regular)
+    }
+
+    pub fn subheadline() -> Self {
+        Self::system(13.0, Weight::Regular)
+    }
+
+    pub fn footnote() -> Self {
+        Self::system(12.0, Weight::Regular)
+    }
+
+    pub fn caption() -> Self {
+        Self::system(12.0, Weight::Regular)
+    }
+
+    pub fn caption2() -> Self {
+        Self::system(11.0, Weight::Regular)
+    }
+}
+
+/// The font of the text below, which a text takes unless it is given another. Its size and weight
+/// are those of the tokens `classic.font.default.size` and `classic.font.default.weight`.
+pub struct FontKey;
+
+impl EnvironmentKey for FontKey {
+    type Value = Font;
+
+    const NAME: &'static str = "elg.font";
+
+    fn default_value(environment: &EnvironmentValues) -> Font {
+        Font::system(
+            environment.token_font_size("classic.font.default.size"),
+            Weight::new(environment.token_font_weight("classic.font.default.weight")),
+        )
+    }
+}
+
+/// The fonts that are registered and the family that the system font is drawn with.
+#[derive(Clone)]
+pub struct Fonts {
+    library: Arc<FontLibrary>,
+    system_family: String,
+}
+
+impl Fonts {
+    /// `library` has the fonts, and the faces of `system_family` are the system font.
+    pub fn new(library: Arc<FontLibrary>, system_family: impl Into<String>) -> Self {
+        Self {
+            library,
+            system_family: system_family.into(),
+        }
+    }
+
+    pub fn library(&self) -> &Arc<FontLibrary> {
+        &self.library
+    }
+
+    /// The registered face that draws `font`: of its family, or the system font's when the family
+    /// is empty or has no face, with the nearest weight.
+    pub fn resolve(&self, font: &Font) -> Option<FontId> {
+        let weight = elg_text::Weight(font.weight.value());
+        let family = if font.family.is_empty() {
+            &self.system_family
+        } else {
+            &font.family
+        };
+
+        self.library
+            .find(family, weight, font.italic)
+            .or_else(|| self.library.find(&self.system_family, weight, font.italic))
+    }
+}
+
+impl std::fmt::Debug for Fonts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Fonts")
+            .field("fonts", &self.library.len())
+            .field("system_family", &self.system_family)
+            .finish()
+    }
+}
+
+/// The registered fonts of the window the views below are in. None: nothing has a face to be drawn
+/// with, and text takes no room.
+pub struct FontsKey;
+
+impl EnvironmentKey for FontsKey {
+    type Value = Option<Fonts>;
+
+    const NAME: &'static str = "elg.fonts";
+
+    fn default_value(_: &EnvironmentValues) -> Option<Fonts> {
+        None
+    }
+}
+
+/// The modifiers that set the font and the foreground for what is inside.
+pub trait FontExt: IntoView + Sized {
+    /// The font of the text inside, unless it is given another.
+    fn font(self, font: impl IntoProp<Font>) -> View {
+        use crate::environment_ext::EnvironmentExt;
+
+        self.environment::<FontKey>(font)
+    }
+
+    /// The weight of the font inside, which keeps its size and family.
+    fn font_weight(self, weight: impl IntoProp<Weight>) -> View {
+        use crate::environment_ext::EnvironmentExt;
+
+        let weight: Prop<Weight> = weight.into_prop();
+
+        self.environment::<FontKey>(Prop::from_environment(move |environment| {
+            environment.get::<FontKey>().weight(weight.get(environment))
+        }))
+    }
+
+    /// The colour of the text and the shapes that are not filled in another.
+    fn foreground_style(self, color: impl IntoProp<Color>) -> View {
+        use crate::environment_ext::EnvironmentExt;
+
+        self.environment::<ForegroundKey>(color)
+    }
+}
+
+impl<V: IntoView> FontExt for V {}

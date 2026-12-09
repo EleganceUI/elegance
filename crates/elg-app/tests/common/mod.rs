@@ -469,3 +469,31 @@ impl Harness {
             .map_or(0, |record| record.lock().unwrap().count)
     }
 }
+
+/// The fonts the checked-in test files make, as the system font.
+pub fn test_fonts() -> elg_ui::Fonts {
+    use elg_text::{FontDescription, FontLibrary, Weight};
+
+    let mut library = FontLibrary::new();
+
+    for (data, weight) in [
+        (
+            &include_bytes!("../../../elg-text/tests/data/NotoSans-Regular-golden.ttf")[..],
+            400,
+        ),
+        (
+            &include_bytes!("../../../elg-text/tests/data/NotoSans-Bold-golden.ttf")[..],
+            700,
+        ),
+    ] {
+        let description = FontDescription {
+            family: "Noto Sans".to_owned(),
+            weight: Weight(weight),
+            italic: false,
+        };
+
+        library.register(data, 0, description).expect("a font");
+    }
+
+    elg_ui::Fonts::new(std::sync::Arc::new(library), "Noto Sans")
+}

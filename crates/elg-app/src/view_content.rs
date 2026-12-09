@@ -6,8 +6,8 @@ use elg_geometry::Size;
 use elg_platform::InputEvent;
 use elg_reactive::flush_effects;
 use elg_ui::{
-    ColorSchemeKey, ElementId, EnvironmentValues, EventDispatcher, FocusKey, FocusManager, Mount,
-    ThemeColor, TreeRef, View, build_frame,
+    ColorSchemeKey, ElementId, EnvironmentValues, EventDispatcher, FocusKey, FocusManager, Fonts,
+    FontsKey, Mount, ThemeColor, TreeRef, View, build_frame,
 };
 
 /// Shows a view in a window: it is mounted when the first frame is built, and a frame is made of
@@ -50,7 +50,7 @@ impl ViewContent {
 
     /// Mounts the view, with the focus of the window in its environment, and makes what routes
     /// the input to it.
-    fn mount(&mut self) -> ElementId {
+    fn mount(&mut self, fonts: Option<Fonts>) -> ElementId {
         if let Some(mount) = &self.mount {
             return mount.root();
         }
@@ -59,6 +59,11 @@ impl ViewContent {
         let mut environment = self.environment.clone();
 
         environment.set::<FocusKey>(Some(focus.clone()));
+
+        // The app's fonts, unless the content was made with others.
+        if let Some(fonts) = fonts.filter(|_| environment.get::<FontsKey>().is_none()) {
+            environment.set::<FontsKey>(Some(fonts));
+        }
 
         let mount = Mount::new(&self.tree, &self.view, environment);
 
@@ -94,7 +99,7 @@ impl ViewContent {
 impl WindowContent for ViewContent {
     fn build(&mut self, request: &FrameRequest) -> Built {
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
-        let root = self.mount();
+        let root = self.mount(request.fonts.clone());
         let background = self.environment.color(ThemeColor::Background);
         let size = Size::new(request.size.width, request.size.height);
         let frame = build_frame(&self.tree, root, size, request.scale, background);

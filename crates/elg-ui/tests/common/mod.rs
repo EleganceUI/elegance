@@ -242,3 +242,37 @@ impl Window {
         }
     }
 }
+
+/// The fonts the checked-in test files make: Noto Sans in regular and bold, as the system font.
+pub fn test_fonts() -> elg_ui::Fonts {
+    use elg_text::{FontDescription, FontLibrary, Weight};
+
+    const REGULAR: &[u8] =
+        include_bytes!("../../../elg-text/tests/data/NotoSans-Regular-golden.ttf");
+    const BOLD: &[u8] = include_bytes!("../../../elg-text/tests/data/NotoSans-Bold-golden.ttf");
+
+    let mut library = FontLibrary::new();
+
+    for (data, weight) in [(REGULAR, Weight(400)), (BOLD, Weight(700))] {
+        let description = FontDescription {
+            family: "Noto Sans".to_owned(),
+            weight,
+            italic: false,
+        };
+
+        library
+            .register(data, 0, description)
+            .expect("the test font is a font");
+    }
+
+    elg_ui::Fonts::new(std::sync::Arc::new(library), "Noto Sans")
+}
+
+/// An environment where text has the test fonts.
+pub fn environment_with_fonts() -> EnvironmentValues {
+    let mut environment = EnvironmentValues::new();
+
+    environment.set::<elg_ui::FontsKey>(Some(test_fonts()));
+
+    environment
+}

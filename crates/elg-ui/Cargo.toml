@@ -12,8 +12,6 @@ elg-display.workspace = true
 elg-paint.workspace = true
 elg-platform.workspace = true
 elg-reactive.workspace = true
-
-[dev-dependencies]
 elg-text.workspace = true
 
 [lints]

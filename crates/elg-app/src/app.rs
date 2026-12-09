@@ -5,6 +5,7 @@ use elg_core::{Error, ErrorAction, ErrorKind};
 use elg_gpu::GpuOptions;
 use elg_platform::Platform;
 use elg_platform_winit::WinitPlatform;
+use elg_ui::Fonts;
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -23,6 +24,7 @@ pub struct App {
     pub(crate) windows: RefCell<Vec<PendingWindow>>,
     pub(crate) error_handler: Rc<RefCell<Option<ErrorHandler>>>,
     pub(crate) quit: Arc<AtomicBool>,
+    pub(crate) fonts: RefCell<Option<Fonts>>,
 }
 
 impl Default for App {
@@ -53,7 +55,16 @@ impl App {
             windows: RefCell::new(Vec::new()),
             error_handler: Rc::new(RefCell::new(None)),
             quit: Arc::new(AtomicBool::new(false)),
+            fonts: RefCell::new(None),
         }
+    }
+
+    /// The fonts that text is laid out and drawn with, and the family that is the system font.
+    /// They are given to every window's content and to the renderer when the app runs.
+    pub fn set_fonts(&self, fonts: Fonts) -> &Self {
+        *self.fonts.borrow_mut() = Some(fonts);
+
+        self
     }
 
     /// Adds a window, which is opened when the app runs. A run uses up the windows it opens.

@@ -7,6 +7,7 @@ use elg_geometry::{Rect, Size};
 use elg_platform::InputEvent;
 use elg_platform::WindowDesc as PlatformWindowDesc;
 use elg_render::{Callback, WindowPresentation};
+use elg_ui::Fonts;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -95,6 +96,8 @@ pub struct FrameRequest {
     pub pixel_size: (u32, u32),
     /// The time of the frame, in seconds, as animations see it.
     pub time: f64,
+    /// The fonts of the app, if it has been given any.
+    pub fonts: Option<Fonts>,
 }
 
 /// What content gives for a frame.

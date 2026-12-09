@@ -10,6 +10,7 @@ mod environment_ext;
 mod event_element;
 mod events;
 mod focus;
+mod font;
 mod frame;
 mod gestures;
 mod grid;
@@ -21,6 +22,7 @@ mod prop;
 mod shapes;
 mod stacks;
 mod target;
+mod text;
 mod theme;
 mod tokens;
 mod tree;
@@ -39,6 +41,7 @@ pub use events::{
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
 pub use focus::{FocusKey, FocusManager};
+pub use font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
 pub use frame::{Frame, build_frame};
 pub use gestures::{
     DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
@@ -55,9 +58,10 @@ pub use prop::{IntoProp, Prop};
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use target::{EventBinding, EventTarget};
+pub use text::{Text, TextAlignment};
 pub use theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
-    ThemeColors, ThemeKey, TintKey,
+    ThemeColors, ThemeKey, TintExt, TintKey,
 };
 pub use tokens::{
     ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
