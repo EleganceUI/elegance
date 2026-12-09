@@ -1,0 +1,505 @@
+//! Design tokens: named colours, fills, opacities, lengths, font sizes, font weights and shadows,
+//! the set that is shipped, and how views read them and replace them.
+//!
+//! Reading is by name and for the colour scheme of the environment, through [`EnvironmentValues`],
+//! which is not `Send`: a token cannot be read off the UI thread.
+
+#[rustfmt::skip]
+mod default_tokens;
+
+use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::prop::{IntoProp, Prop};
+use crate::theme::{ColorScheme, ColorSchemeKey};
+use crate::tree::ElementId;
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_core::throw_usage;
+use elg_paint::Color;
+use elg_reactive::untrack;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// A value of the table of shipped tokens.
+#[derive(Clone, Copy)]
+pub(crate) enum Value {
+    Colour(u32),
+    Opacity(f32),
+    Fill(&'static [(u32, f32)]),
+    Length(f32),
+    FontSize(f32),
+    FontWeight(u16),
+    Shadow {
+        x: f32,
+        y: f32,
+        blur: f32,
+        color: u32,
+        opacity: f32,
+    },
+}
+
+/// How the table gives a token: one value for both schemes, or one for each.
+pub(crate) enum Def {
+    Both(Value),
+    Schemes(Value, Value),
+}
+
+/// What a token is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenKind {
+    Colour,
+    Fill,
+    Opacity,
+    Length,
+    FontSize,
+    FontWeight,
+    Shadow,
+}
+
+/// A shadow as a token gives it: where, how blurred, and in which colour and opacity.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ShadowToken {
+    pub x: f32,
+    pub y: f32,
+    pub blur: f32,
+    pub color: Color,
+    pub opacity: f32,
+}
+
+/// The value of a token for one colour scheme.
+#[derive(Debug, Clone, PartialEq)]
+pub enum TokenValue {
+    Colour(Color),
+    /// Layers from the bottom to the top, each a colour and an opacity.
+    Fill(Vec<(Color, f32)>),
+    Opacity(f32),
+    Length(f32),
+    FontSize(f32),
+    /// 100 to 900.
+    FontWeight(u16),
+    Shadow(ShadowToken),
+}
+
+impl TokenValue {
+    pub fn kind(&self) -> TokenKind {
+        match self {
+            Self::Colour(_) => TokenKind::Colour,
+            Self::Fill(_) => TokenKind::Fill,
+            Self::Opacity(_) => TokenKind::Opacity,
+            Self::Length(_) => TokenKind::Length,
+            Self::FontSize(_) => TokenKind::FontSize,
+            Self::FontWeight(_) => TokenKind::FontWeight,
+            Self::Shadow(_) => TokenKind::Shadow,
+        }
+    }
+}
+
+/// A colour from red, green, blue and alpha bytes in one number.
+fn colour_of(rgba: u32) -> Color {
+    let byte = |shift: u32| ((rgba >> shift) & 0xFF) as f32 / 255.0;
+
+    Color::new(byte(24), byte(16), byte(8), byte(0))
+}
+
+impl From<Value> for TokenValue {
+    fn from(value: Value) -> Self {
+        match value {
+            Value::Colour(rgba) => Self::Colour(colour_of(rgba)),
+            Value::Opacity(opacity) => Self::Opacity(opacity),
+            Value::Fill(layers) => Self::Fill(
+                layers
+                    .iter()
+                    .map(|(base, opacity)| (colour_of(*base), *opacity))
+                    .collect(),
+            ),
+            Value::Length(length) => Self::Length(length),
+            Value::FontSize(size) => Self::FontSize(size),
+            Value::FontWeight(weight) => Self::FontWeight(weight),
+            Value::Shadow {
+                x,
+                y,
+                blur,
+                color,
+                opacity,
+            } => Self::Shadow(ShadowToken {
+                x,
+                y,
+                blur,
+                color: colour_of(color),
+                opacity,
+            }),
+        }
+    }
+}
+
+/// The one colour, with an alpha, that the layers of a fill make when each is drawn over the one
+/// below it, in straight alpha on sRGB values.
+fn flattened(layers: &[(Color, f32)]) -> Color {
+    let (mut r, mut g, mut b, mut a) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+
+    for (base, opacity) in layers {
+        let source = base.a * opacity;
+        let alpha = source + a * (1.0 - source);
+
+        if alpha > 0.0 {
+            let mix = |source_channel: f32, below: f32| {
+                (source_channel * source + below * a * (1.0 - source)) / alpha
+            };
+
+            (r, g, b) = (mix(base.r, r), mix(base.g, g), mix(base.b, b));
+        }
+
+        a = alpha;
+    }
+
+    Color::new(r, g, b, a)
+}
+
+/// A token: its value for the light scheme and for the dark one, of one kind.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Token {
+    light: TokenValue,
+    dark: TokenValue,
+}
+
+impl Token {
+    pub fn kind(&self) -> TokenKind {
+        self.light.kind()
+    }
+
+    pub fn value(&self, scheme: ColorScheme) -> &TokenValue {
+        match scheme {
+            ColorScheme::Light => &self.light,
+            ColorScheme::Dark => &self.dark,
+        }
+    }
+}
+
+/// Whether `name` is made of lowercase letters, digits and `_`, in parts separated by `.`.
+fn is_token_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.split('.').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        })
+}
+
+/// Tokens with different names. Made to replace tokens of the views below one view, or to be the
+/// shipped set.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TokenSet {
+    tokens: BTreeMap<String, Token>,
+}
+
+impl TokenSet {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a token with a value for each colour scheme, which are of one kind.
+    ///
+    /// Panics with a usage error for a name that is not a token name, one that is in the set
+    /// already, and values of two kinds.
+    pub fn token_schemes(mut self, name: &str, light: TokenValue, dark: TokenValue) -> Self {
+        if !is_token_name(name) {
+            throw_usage(format!(
+                "`{name}` is not a token name: lowercase letters, digits and `_`, in parts separated by `.`"
+            ));
+        }
+
+        if light.kind() != dark.kind() {
+            throw_usage(format!(
+                "the token `{name}` has values of two kinds for the two colour schemes"
+            ));
+        }
+
+        if self.tokens.contains_key(name) {
+            throw_usage(format!(
+                "the token `{name}` is given twice in one token set"
+            ));
+        }
+
+        self.tokens.insert(name.to_owned(), Token { light, dark });
+
+        self
+    }
+
+    /// Adds a token with one value for both colour schemes.
+    pub fn token(self, name: &str, value: TokenValue) -> Self {
+        self.token_schemes(name, value.clone(), value)
+    }
+
+    pub fn colour(self, name: &str, color: Color) -> Self {
+        self.token(name, TokenValue::Colour(color))
+    }
+
+    pub fn opacity(self, name: &str, opacity: f32) -> Self {
+        self.token(name, TokenValue::Opacity(opacity))
+    }
+
+    pub fn length(self, name: &str, length: f32) -> Self {
+        self.token(name, TokenValue::Length(length))
+    }
+
+    pub fn font_size(self, name: &str, size: f32) -> Self {
+        self.token(name, TokenValue::FontSize(size))
+    }
+
+    pub fn font_weight(self, name: &str, weight: u16) -> Self {
+        self.token(name, TokenValue::FontWeight(weight))
+    }
+
+    pub fn get(&self, name: &str) -> Option<&Token> {
+        self.tokens.get(name)
+    }
+
+    pub fn len(&self) -> usize {
+        self.tokens.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.tokens.is_empty()
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.tokens.keys().map(String::as_str)
+    }
+
+    /// The tokens that are shipped: every token of the design set, and every token of the classic
+    /// set whose name the design set does not have.
+    fn shipped() -> Self {
+        let mut tokens = BTreeMap::new();
+
+        for (name, def) in default_tokens::DESIGN.iter().chain(default_tokens::CLASSIC) {
+            let (light, dark) = match def {
+                Def::Both(value) => (*value, *value),
+                Def::Schemes(light, dark) => (*light, *dark),
+            };
+
+            tokens.entry((*name).to_owned()).or_insert(Token {
+                light: light.into(),
+                dark: dark.into(),
+            });
+        }
+
+        Self { tokens }
+    }
+}
+
+struct Layer {
+    set: TokenSet,
+    below: Option<Tokens>,
+}
+
+/// The tokens of an environment: the shipped ones, with the replacements of the views above, the
+/// nearest first.
+#[derive(Clone)]
+pub struct Tokens {
+    layer: Rc<Layer>,
+}
+
+thread_local! {
+    static SHIPPED: Tokens = Tokens {
+        layer: Rc::new(Layer {
+            set: TokenSet::shipped(),
+            below: None,
+        }),
+    };
+}
+
+impl Tokens {
+    /// The shipped tokens.
+    pub fn shipped() -> Self {
+        SHIPPED.with(Clone::clone)
+    }
+
+    /// The token of that name that is nearest: in the replacements, and then in what they are over.
+    pub fn get(&self, name: &str) -> Option<&Token> {
+        self.layer
+            .set
+            .get(name)
+            .or_else(|| self.layer.below.as_ref()?.get(name))
+    }
+
+    /// These tokens with `set` over them: each token of the set has the value it gives, and the
+    /// others keep theirs.
+    ///
+    /// Panics with a usage error for a token of the set that is not here and whose name does not
+    /// start with the part `app`, and for one that is here with a value of another kind.
+    pub fn replaced_by(&self, set: &TokenSet) -> Self {
+        for (name, token) in &set.tokens {
+            match self.get(name) {
+                Some(existing) if existing.kind() != token.kind() => throw_usage(format!(
+                    "the token `{name}` is {:?} and cannot be replaced by a {:?}",
+                    existing.kind(),
+                    token.kind()
+                )),
+                Some(_) => {}
+                None if name.split('.').next() == Some("app") => {}
+                None => throw_usage(format!(
+                    "`{name}` is not a token; a token of your own has a name that starts with `app.`"
+                )),
+            }
+        }
+
+        Self {
+            layer: Rc::new(Layer {
+                set: set.clone(),
+                below: Some(self.clone()),
+            }),
+        }
+    }
+
+    /// The names of all the tokens, once each, in order.
+    pub fn names(&self) -> Vec<String> {
+        let mut names = std::collections::BTreeSet::new();
+        let mut layer = Some(self);
+
+        while let Some(tokens) = layer {
+            names.extend(tokens.layer.set.names().map(str::to_owned));
+            layer = tokens.layer.below.as_ref();
+        }
+
+        names.into_iter().collect()
+    }
+
+    fn token(&self, name: &str) -> &Token {
+        self.get(name)
+            .unwrap_or_else(|| throw_usage(format!("`{name}` is not in the token set")))
+    }
+
+    fn wrong_kind(name: &str, wanted: &str, found: TokenKind) -> ! {
+        throw_usage(format!(
+            "the token `{name}` is {found:?} and cannot be read as {wanted}"
+        ))
+    }
+
+    /// A colour or a fill, as a colour with an alpha.
+    pub fn colour(&self, name: &str, scheme: ColorScheme) -> Color {
+        match self.token(name).value(scheme) {
+            TokenValue::Colour(color) => *color,
+            TokenValue::Fill(layers) => flattened(layers),
+            other => Self::wrong_kind(name, "a colour", other.kind()),
+        }
+    }
+
+    pub fn opacity(&self, name: &str, scheme: ColorScheme) -> f32 {
+        match self.token(name).value(scheme) {
+            TokenValue::Opacity(opacity) => *opacity,
+            other => Self::wrong_kind(name, "an opacity", other.kind()),
+        }
+    }
+
+    pub fn length(&self, name: &str, scheme: ColorScheme) -> f32 {
+        match self.token(name).value(scheme) {
+            TokenValue::Length(length) => *length,
+            other => Self::wrong_kind(name, "a length", other.kind()),
+        }
+    }
+
+    pub fn font_size(&self, name: &str, scheme: ColorScheme) -> f32 {
+        match self.token(name).value(scheme) {
+            TokenValue::FontSize(size) => *size,
+            other => Self::wrong_kind(name, "a font size", other.kind()),
+        }
+    }
+
+    pub fn font_weight(&self, name: &str, scheme: ColorScheme) -> u16 {
+        match self.token(name).value(scheme) {
+            TokenValue::FontWeight(weight) => *weight,
+            other => Self::wrong_kind(name, "a font weight", other.kind()),
+        }
+    }
+
+    pub fn shadow(&self, name: &str, scheme: ColorScheme) -> ShadowToken {
+        match self.token(name).value(scheme) {
+            TokenValue::Shadow(shadow) => *shadow,
+            other => Self::wrong_kind(name, "a shadow", other.kind()),
+        }
+    }
+}
+
+/// The tokens that views below read.
+pub struct TokensKey;
+
+impl EnvironmentKey for TokensKey {
+    type Value = Tokens;
+
+    const NAME: &'static str = "elg.tokens";
+
+    fn default_value(_: &EnvironmentValues) -> Tokens {
+        Tokens::shipped()
+    }
+}
+
+/// Reading tokens where views are built, for the colour scheme of the environment. These are
+/// tracked reads, so a view that reads one in a reactive argument follows a change of a token and
+/// of the colour scheme.
+impl EnvironmentValues {
+    /// The tokens here.
+    pub fn tokens(&self) -> Tokens {
+        self.get::<TokensKey>()
+    }
+
+    pub fn token_colour(&self, name: &str) -> Color {
+        self.tokens().colour(name, self.get::<ColorSchemeKey>())
+    }
+
+    pub fn token_opacity(&self, name: &str) -> f32 {
+        self.tokens().opacity(name, self.get::<ColorSchemeKey>())
+    }
+
+    pub fn token_length(&self, name: &str) -> f32 {
+        self.tokens().length(name, self.get::<ColorSchemeKey>())
+    }
+
+    pub fn token_font_size(&self, name: &str) -> f32 {
+        self.tokens().font_size(name, self.get::<ColorSchemeKey>())
+    }
+
+    pub fn token_font_weight(&self, name: &str) -> u16 {
+        self.tokens()
+            .font_weight(name, self.get::<ColorSchemeKey>())
+    }
+
+    pub fn token_shadow(&self, name: &str) -> ShadowToken {
+        self.tokens().shadow(name, self.get::<ColorSchemeKey>())
+    }
+}
+
+struct Replaced {
+    content: View,
+    set: Prop<TokenSet>,
+}
+
+impl ViewNode for Replaced {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let mut environment = context.environment().clone();
+        let below = environment.get::<TokensKey>();
+        let outside = context.environment().clone();
+        let set = self.set.clone();
+
+        // What is wrong with the tokens is said where the view is built, and not at the first
+        // read.
+        untrack(|| below.replaced_by(&set.get(&outside)));
+
+        environment.set::<TokensKey>(Prop::from_fn(move || below.replaced_by(&set.get(&outside))));
+
+        self.content.lower(&context.with_environment(environment))
+    }
+}
+
+/// The modifier that replaces tokens.
+pub trait TokensExt: IntoView + Sized {
+    /// Replaces tokens for this view and what is inside it: each token of `set` has the value it
+    /// gives, the others keep theirs, and the nearest replacement applies. A token of your own has
+    /// a name that starts with `app.`.
+    fn tokens(self, set: impl IntoProp<TokenSet>) -> View {
+        View::new(Replaced {
+            content: self.into_view(),
+            set: set.into_prop(),
+        })
+    }
+}
+
+impl<V: IntoView> TokensExt for V {}

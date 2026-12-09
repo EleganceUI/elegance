@@ -1,5 +1,7 @@
 //! Developer tasks: `cargo xtask <command>`.
 
+mod tokens;
+
 use std::process::{Command, ExitCode};
 
 fn run(program: &str, args: &[&str]) -> bool {
@@ -76,6 +78,7 @@ fn main() -> ExitCode {
     let ok = match command.as_str() {
         "ci" => {
             run("cargo", &["fmt", "--all", "--check"])
+                && tokens::design_tokens(true)
                 && run(
                     "cargo",
                     &[
@@ -107,9 +110,12 @@ fn main() -> ExitCode {
                 )
                 && window_smoke()
         }
+        "design-tokens" => {
+            tokens::design_tokens(std::env::args().nth(2).as_deref() == Some("--check"))
+        }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }

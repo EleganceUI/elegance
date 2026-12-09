@@ -2,6 +2,7 @@
 
 use crate::environment::EnvironmentValues;
 use crate::events::PointerStyle;
+use crate::tokens::TokenSet;
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Binding, Computed, Signal, State};
 use std::rc::Rc;
@@ -161,6 +162,7 @@ closure_props!(
     Color,
     ShapeStyle,
     PointerStyle,
+    TokenSet,
 );
 
 impl IntoProp<ShapeStyle> for State<Color> {
