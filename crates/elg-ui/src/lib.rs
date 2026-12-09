@@ -82,7 +82,7 @@ pub use checkbox::{
 pub use clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
 pub use container::{ContainerLayout, container};
 pub use control::IntoBinding;
-pub use decoration::DecorationExt;
+pub use decoration::{BackdropExt, BackdropOptions, DecorationExt};
 pub use dispatcher::EventDispatcher;
 pub use effects::{AnchorOptions, BlurOptions, ColorFilter, EffectsExt, FewerEffectsKey};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};

@@ -3,7 +3,7 @@
 
 use crate::layout::{Layout, aligned_position};
 use crate::paint::{DisplayList, draw_bounds};
-use crate::prop::IntoProp;
+use crate::prop::{IntoProp, Prop};
 use crate::shapes::{IntoShape, Shape};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -256,3 +256,57 @@ pub trait DecorationExt: IntoView + Sized {
 }
 
 impl<V: IntoView> DecorationExt for V {}
+
+/// How a backdrop blur adjusts what it blurs.
+#[derive(Clone)]
+pub struct BackdropOptions {
+    /// 1 leaves the colours as they are, 0 is grey, above 1 is more vivid.
+    pub saturation: Prop<f32>,
+    /// Added to the brightness, 0 for none.
+    pub brightness: Prop<f32>,
+    /// How much film grain is added, 0 for none.
+    pub noise: Prop<f32>,
+}
+
+impl Default for BackdropOptions {
+    fn default() -> Self {
+        Self {
+            saturation: 1.0.into_prop(),
+            brightness: 0.0.into_prop(),
+            noise: 0.0.into_prop(),
+        }
+    }
+}
+
+/// The modifiers that blur what is behind a view.
+pub trait BackdropExt: IntoView + Sized {
+    /// A blurred copy of what is behind this view, in its frame and behind it, `radius` points
+    /// soft: what a tint behind the view lets through. Where the window is drawn with fewer effects
+    /// it is the background colour of the theme instead.
+    fn backdrop_blur(self, radius: impl IntoProp<f32>, options: BackdropOptions) -> View {
+        self.backdrop_blur_in(radius, Shape::rectangle(), options)
+    }
+
+    /// The same in the shape given.
+    fn backdrop_blur_in(
+        self,
+        radius: impl IntoProp<f32>,
+        shape: impl IntoShape,
+        options: BackdropOptions,
+    ) -> View {
+        let radius: Prop<f32> = radius.into_prop();
+        let style = Prop::from_environment(move |environment| {
+            ShapeStyle::Backdrop(elg_paint::BackdropFill {
+                blur: radius.get(environment),
+                saturation: options.saturation.get(environment),
+                brightness: options.brightness.get(environment),
+                noise: options.noise.get(environment),
+                tint: environment.color(crate::theme::ThemeColor::Background),
+            })
+        });
+
+        self.background_in(style, shape)
+    }
+}
+
+impl<V: IntoView> BackdropExt for V {}
