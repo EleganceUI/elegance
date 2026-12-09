@@ -12,7 +12,9 @@ use elg_display::{Command, Scene};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Event, WindowId};
 use elg_reactive::State;
-use elg_ui::{EffectsExt, EventExt, HoverDelay, Rectangle, ShapeExt, Text, View, ViewExt};
+use elg_ui::{
+    EffectsExt, EventExt, HoverDelay, IntoView, Rectangle, ShapeExt, Text, TextField, View, ViewExt,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -110,9 +112,20 @@ fn tab() -> InputEvent {
 /// send. A run that does not end by itself is ended from outside, to fail and not to hang.
 fn run(
     view: View,
+    act: impl FnMut(usize, &dyn Fn(InputEvent), &elg_app::AppHandle) + 'static,
+) -> (Vec<Scene>, Harness) {
+    run_with(view, |_| {}, act)
+}
+
+/// The same, after `setup` was given what scripts the platform.
+fn run_with(
+    view: View,
+    setup: impl FnOnce(&Control),
     mut act: impl FnMut(usize, &dyn Fn(InputEvent), &elg_app::AppHandle) + 'static,
 ) -> (Vec<Scene>, Harness) {
     let mut h = Harness::new();
+
+    setup(&h.control);
 
     h.app.set_fonts(test_fonts());
 
@@ -425,4 +438,86 @@ fn the_selected_text_of_a_window_is_put_on_the_clipboard_by_the_key_for_copying(
     });
 
     assert_eq!(*h.control.clipboard.borrow(), ["Hello world"]);
+}
+
+#[test]
+fn a_focused_text_field_starts_the_platforms_text_input_tells_it_where_the_caret_is_and_pastes() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let content = State::new("ab".to_owned());
+    let view = TextField::new("", content.clone()).into_view();
+    let (_, h) = run_with(
+        view,
+        |control| *control.clipboard_now.borrow_mut() = Some("XY".to_owned()),
+        |number, send, handle| match number {
+            1 => {
+                send(tab());
+                send(primary_key('A'));
+                send(primary_key('V'));
+            }
+            _ => handle.quit(),
+        },
+    );
+
+    assert_eq!(content.get(), "XY");
+
+    let log = h.control.log(WindowId(1)).text_input.borrow().clone();
+
+    assert_eq!(log[0], "start false");
+    assert!(log.iter().any(|entry| entry.starts_with("area")), "{log:?}");
+}
+
+#[test]
+fn a_focused_secure_field_starts_a_secure_text_input_and_gives_the_clipboard_nothing() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let content = State::new("secret".to_owned());
+    let view = TextField::new("", content.clone()).secure(true).into_view();
+    let (_, h) = run(view, |number, send, handle| match number {
+        1 => {
+            send(tab());
+            send(primary_key('A'));
+            send(primary_key('C'));
+        }
+        _ => handle.quit(),
+    });
+
+    assert_eq!(
+        h.control.log(WindowId(1)).text_input.borrow()[0],
+        "start true"
+    );
+    assert!(h.control.clipboard.borrow().is_empty());
+}
+
+#[test]
+fn a_caret_that_blinks_wakes_the_loop_for_a_frame_each_time_it_changes_with_nothing_else_going_on()
+{
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let view = TextField::new("", State::new("ab".to_owned())).into_view();
+    let started = std::time::Instant::now();
+    let (scenes, _) = run(view, move |number, send, handle| {
+        if number == 1 {
+            // A press puts the caret in, where Tab would have selected all of the text.
+            send(moved(30.0, 20.0));
+            send(button(true, 30.0, 20.0));
+            send(button(false, 30.0, 20.0));
+        }
+
+        if started.elapsed() > Duration::from_millis(1300) {
+            handle.quit();
+        }
+    });
+
+    // The frame of the focus, and one for each time the caret hid and showed again.
+    assert!(scenes.len() >= 3, "{}", scenes.len());
 }
