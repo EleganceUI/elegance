@@ -1,6 +1,15 @@
 //! Fetching over HTTP: a request on a thread of its own, with limits on what it reads, redirects
 //! that it follows itself, a time it may take, and a way to cancel it.
 
+mod cache;
+mod sha256;
+
+pub use cache::{
+    CacheEntry, CacheHeaders, HttpCache, forbids_storing, format_http_date, is_redirect_status,
+    make_cache_entry, parse_http_date, refresh_cache_entry, unix_now,
+};
+pub use sha256::sha256_hex;
+
 use elg_core::Error;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::{Sender, channel};
