@@ -4,7 +4,7 @@
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::shapes::{fill_command, stroke_command};
-use crate::tree::{ElementId, ElementKind, TreeRef};
+use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
 use elg_display::{Clip, Command, RectCommand};
@@ -253,9 +253,9 @@ impl ViewNode for CanvasNode {
         // The drawing is run when the canvas is painted, and what it reads is tracked then: when
         // any of it changes the canvas asks for a frame, which runs the drawing again.
         let element: Rc<Cell<Option<ElementId>>> = Rc::default();
-        let (tree, slot): (TreeRef, _) = (context.tree().clone(), element.clone());
+        let (tree, slot) = (context.tree().downgrade(), element.clone());
         let reads = tracker(move || {
-            if let Some(id) = slot.get() {
+            if let (Some(id), Some(tree)) = (slot.get(), tree.upgrade()) {
                 tree.invalidate_paint(id);
             }
         });

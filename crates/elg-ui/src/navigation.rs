@@ -116,6 +116,9 @@ struct StackState {
     swipe_active: bool,
     swipe_declined: bool,
     swipe_start: f32,
+    /// When the swipe was let go far enough to go back, so that one the app did not follow is not
+    /// taken for the start of a later change.
+    swipe_committed_at: f64,
     moves: Vec<(f64, f32)>,
 }
 
@@ -275,6 +278,12 @@ impl EventHandler for StackHandler {
             state.swipe_declined = false;
             state.moves.clear();
 
+            // A swipe whose end this never heard of is over.
+            if state.swipe_active {
+                state.swipe_active = false;
+                state.swipe.set(0.0, None);
+            }
+
             // Fingers down: scroll views under hear it too.
             if event.dx == 0.0 && event.dy == 0.0 {
                 return EventResult::NONE;
@@ -313,6 +322,10 @@ impl EventHandler for StackHandler {
 
             if commit {
                 state.swipe_start = moved;
+                state.swipe_committed_at = elg_core::seconds_now();
+
+                // If the path does not change, it snaps back; if it does, the change takes over.
+                state.swipe.set(0.0, Some(&Animation::smooth(0.3)));
 
                 drop(state);
                 (self.pop)();
@@ -756,6 +769,11 @@ impl StackContext {
             // An unfinished transition ends here, and so does a swipe: one that was let go far
             // enough carries on from where the fingers left the page.
             let start = std::mem::take(&mut state.swipe_start);
+            let start = if elg_core::seconds_now() - state.swipe_committed_at < 1.0 {
+                start
+            } else {
+                0.0
+            };
 
             state.swipe_active = false;
             state.swipe.set(0.0, None);
@@ -870,6 +888,7 @@ impl ViewNode for StackNode {
             swipe_active: false,
             swipe_declined: false,
             swipe_start: 0.0,
+            swipe_committed_at: 0.0,
             moves: Vec::new(),
         }));
         let binding = self.behavior.back_gestures.then(|| EventBinding {
