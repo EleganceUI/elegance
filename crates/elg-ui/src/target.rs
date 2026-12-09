@@ -159,6 +159,14 @@ impl EventTarget {
         self.binding.enabled && self.with(|handler| handler.focusable())
     }
 
+    pub fn secure_text_input(&self) -> bool {
+        self.with(|handler| handler.secure_text_input())
+    }
+
+    pub fn text_input_area(&self) -> Option<(Rect, f32)> {
+        self.with(|handler| handler.text_input_area())
+    }
+
     pub fn accepts_text_input(&self) -> bool {
         self.binding.enabled && self.with(|handler| handler.accepts_text_input())
     }

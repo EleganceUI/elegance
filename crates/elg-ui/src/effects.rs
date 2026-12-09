@@ -402,7 +402,7 @@ impl ElementKind for EffectElement {
 
                 layout.paint(content, &mut clipped);
 
-                inner.animating |= clipped.animating;
+                inner.absorb(&clipped);
 
                 match shape.mask(frame, list.scale) {
                     Some(mask) => {
@@ -446,7 +446,7 @@ impl ElementKind for EffectElement {
             }
         }
 
-        list.animating |= inner.animating;
+        list.absorb(&inner);
 
         translate(&mut inner.commands, self.offset.x, self.offset.y);
 

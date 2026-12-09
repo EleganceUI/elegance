@@ -10,6 +10,8 @@ use elg_paint::Color;
 pub struct Frame {
     pub scene: Scene,
     pub animating: bool,
+    /// When the window needs a frame, though nothing animates: a caret blinks.
+    pub wake_at: Option<f64>,
 }
 
 /// Lays out `root` in a window of `size` points, centred at the size it measured, and paints it at
@@ -44,5 +46,6 @@ pub fn build_frame(
             commands: list.commands,
         },
         animating: list.animating,
+        wake_at: list.wake_at,
     }
 }

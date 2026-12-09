@@ -366,6 +366,18 @@ pub trait EventHandler {
         EventResult::NONE
     }
 
+    /// Whether the text input of the platform is for a secret: no learning of what is typed, and no
+    /// input method.
+    fn secure_text_input(&self) -> bool {
+        false
+    }
+
+    /// Where the text is put, as a rectangle in the window and where the caret is across it, for
+    /// the input method to show what it has next to it.
+    fn text_input_area(&self) -> Option<(Rect, f32)> {
+        None
+    }
+
     /// The delay of this handler alone; `None` uses the environment's.
     fn hover_delay(&self) -> Option<HoverDelay> {
         None

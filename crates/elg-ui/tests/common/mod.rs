@@ -13,7 +13,26 @@ use elg_ui::{EventExt, EventHandler, EventResult};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+/// A clipboard that holds a text, and records what was put on it.
+#[derive(Default)]
+pub struct Pad {
+    pub content: RefCell<Option<String>>,
+    pub written: RefCell<Vec<String>>,
+}
+
+impl elg_ui::ClipboardBackend for Pad {
+    fn text(&self) -> Option<String> {
+        self.content.borrow().clone()
+    }
+
+    fn set_text(&self, text: &str) {
+        self.written.borrow_mut().push(text.to_owned());
+        *self.content.borrow_mut() = Some(text.to_owned());
+    }
+}
+
 pub struct Window {
+    pub pad: Rc<Pad>,
     pub tree: TreeRef,
     pub focus: FocusManager,
     pub events: EventDispatcher,
@@ -58,6 +77,12 @@ impl Window {
         environment.set::<FocusKey>(Some(focus.clone()));
         environment.set::<elg_ui::FontsKey>(Some(test_fonts()));
 
+        let pad = Rc::new(Pad::default());
+        let clipboard = elg_ui::ClipboardHandle::new();
+
+        clipboard.connect(pad.clone());
+        environment.set::<elg_ui::ClipboardKey>(clipboard);
+
         let mount = Mount::new(&tree, &view.into_view(), environment);
         let root = mount.root();
         let proposal = ProposedSize {
@@ -71,6 +96,7 @@ impl Window {
         let events = EventDispatcher::new(&tree, root, focus.clone());
 
         Self {
+            pad,
             tree,
             focus,
             events,

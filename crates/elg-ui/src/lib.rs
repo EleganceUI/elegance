@@ -64,7 +64,7 @@ pub use events::{
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
-pub use focus::{FocusKey, FocusManager};
+pub use focus::{FocusKey, FocusManager, TextInputState};
 pub use font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
 pub use frame::{Frame, build_frame};
 pub use gestures::{

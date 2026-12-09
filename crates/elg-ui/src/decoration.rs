@@ -109,7 +109,8 @@ impl ElementKind for DecorationElement {
                 layout.paint(content, &mut shown);
                 layout.paint(decoration, &mut mask);
 
-                list.animating |= shown.animating || mask.animating;
+                list.absorb(&shown);
+                list.absorb(&mask);
 
                 let Some(bounds) = draw_bounds(&shown.commands) else {
                     return;

@@ -6,9 +6,11 @@ use elg_geometry::Size;
 use elg_platform::InputEvent;
 use elg_reactive::flush_effects;
 use elg_ui::{
-    ColorSchemeKey, ElementId, EnvironmentValues, EventDispatcher, FocusKey, FocusManager, Fonts,
-    FontsKey, Mount, ThemeColor, TreeRef, View, build_frame,
+    ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
+    EventDispatcher, FocusKey, FocusManager, Fonts, FontsKey, Mount, TextInputState, ThemeColor,
+    TreeRef, View, build_frame,
 };
+use std::rc::Rc;
 
 /// Shows a view in a window: it is mounted when the first frame is built, and a frame is made of
 /// it each time the window needs one, and when anything it shows changes. What the user does with
@@ -21,7 +23,24 @@ pub struct ViewContent {
     /// There from the time the view is mounted.
     events: Option<EventDispatcher>,
     /// Whether the platform's text input is on for the view that has focus.
-    text_input: bool,
+    text_input: Option<TextInputState>,
+    /// When a frame is needed next though nothing else changes, from the last one.
+    wake_at: Option<f64>,
+    /// What views read the clipboard of the window through, once the window is known.
+    clipboard: ClipboardHandle,
+}
+
+/// The clipboard of a window, for the views in it.
+struct WindowClipboard(WindowHandle);
+
+impl ClipboardBackend for WindowClipboard {
+    fn text(&self) -> Option<String> {
+        self.0.clipboard_text()
+    }
+
+    fn set_text(&self, text: &str) {
+        self.0.set_clipboard_text(text);
+    }
 }
 
 impl ViewContent {
@@ -37,7 +56,9 @@ impl ViewContent {
             tree: TreeRef::new(),
             mount: None,
             events: None,
-            text_input: false,
+            text_input: None,
+            wake_at: None,
+            clipboard: ClipboardHandle::new(),
         }
     }
 
@@ -59,6 +80,7 @@ impl ViewContent {
         let mut environment = self.environment.clone();
 
         environment.set::<FocusKey>(Some(focus.clone()));
+        environment.set::<ClipboardKey>(self.clipboard.clone());
 
         // The app's fonts, unless the content was made with others.
         if let Some(fonts) = fonts.filter(|_| environment.get::<FontsKey>().is_none()) {
@@ -75,23 +97,48 @@ impl ViewContent {
         root
     }
 
-    /// Turns the platform's text input on or off to follow the view that has focus.
+    /// Gives what reads the clipboard the window to read it through.
+    fn connect_clipboard(&self, window: &WindowHandle) {
+        if !self.clipboard.is_connected() {
+            self.clipboard
+                .connect(Rc::new(WindowClipboard(window.clone())));
+        }
+    }
+
+    /// Turns the platform's text input on or off to follow the view that has focus, tells it the
+    /// text is a secret or not, and where it is.
     fn follow_text_input(&mut self, window: &WindowHandle) {
         let Some(events) = &self.events else {
             return;
         };
-        let wanted = events.focus().accepts_text_input();
+        let wanted = events.focus().text_input();
 
         if wanted == self.text_input {
             return;
         }
 
+        let before = self.text_input;
+
         self.text_input = wanted;
 
-        if wanted {
-            window.start_text_input(false);
-        } else {
-            window.stop_text_input();
+        match wanted {
+            None => window.stop_text_input(),
+            Some(now) => {
+                // A text that becomes a secret, or stops being one, is another kind of input.
+                if before.is_none_or(|before| before.secure != now.secure) {
+                    if before.is_some() {
+                        window.stop_text_input();
+                    }
+
+                    window.start_text_input(now.secure);
+                }
+
+                if let Some((area, cursor)) = now.area
+                    && before.and_then(|before| before.area) != now.area
+                {
+                    window.set_text_input_area(area, cursor);
+                }
+            }
         }
     }
 }
@@ -106,6 +153,7 @@ impl WindowContent for ViewContent {
 
         // Making the frame is what changed things to show: it needs no frame of its own.
         self.tree.take_changed();
+        self.wake_at = frame.wake_at;
 
         // What is under the pointer may be different now that things are somewhere else, or are
         // drawn somewhere else, as when they animate.
@@ -120,6 +168,8 @@ impl WindowContent for ViewContent {
     }
 
     fn input(&mut self, window: &WindowHandle, event: &InputEvent) -> bool {
+        self.connect_clipboard(window);
+
         let Some(events) = &mut self.events else {
             return false;
         };
@@ -134,6 +184,8 @@ impl WindowContent for ViewContent {
     }
 
     fn update(&mut self, window: &WindowHandle) -> bool {
+        self.connect_clipboard(window);
+
         let Some(events) = &mut self.events else {
             return false;
         };
@@ -152,15 +204,27 @@ impl WindowContent for ViewContent {
             redraw |= events.tick();
         }
 
+        // A caret that blinks.
+        if self.wake_at.is_some_and(|due| due <= seconds_now()) {
+            self.wake_at = None;
+            redraw = true;
+        }
+
         self.follow_text_input(window);
 
         redraw
     }
 
     fn next_deadline(&self) -> Option<f64> {
-        self.events
+        let events = self
+            .events
             .as_ref()
-            .and_then(EventDispatcher::next_deadline)
+            .and_then(EventDispatcher::next_deadline);
+
+        match (events, self.wake_at) {
+            (Some(events), Some(wake)) => Some(events.min(wake)),
+            (events, wake) => events.or(wake),
+        }
     }
 
     fn changed(&mut self) -> bool {

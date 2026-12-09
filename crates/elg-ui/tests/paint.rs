@@ -760,3 +760,16 @@ fn a_mask_that_draws_nothing_masks_everything_away_and_still_draws_the_content_i
     assert_eq!(layer.mask.as_ref().map(Vec::len), Some(0));
     assert_eq!(layer.children.len(), 1);
 }
+
+#[test]
+fn a_list_keeps_the_earliest_time_a_frame_was_asked_for() {
+    let mut list = elg_ui::DisplayList::new(1.0);
+
+    assert_eq!(list.wake_at, None);
+
+    list.wake_at(5.0);
+    list.wake_at(3.0);
+    list.wake_at(4.0);
+
+    assert_eq!(list.wake_at, Some(3.0));
+}

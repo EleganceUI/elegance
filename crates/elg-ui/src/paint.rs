@@ -13,6 +13,8 @@ pub struct DisplayList {
     pub commands: Vec<Command>,
     /// Something is mid-animation: the window needs another frame.
     pub animating: bool,
+    /// When the window needs a frame next, as of a caret that blinks, though nothing else changes.
+    pub wake_at: Option<f64>,
 }
 
 impl DisplayList {
@@ -21,6 +23,21 @@ impl DisplayList {
             scale,
             commands: Vec::new(),
             animating: false,
+            wake_at: None,
+        }
+    }
+
+    /// Asks for a frame at `time`, in seconds; the earliest of the requests counts.
+    pub fn wake_at(&mut self, time: f64) {
+        self.wake_at = Some(self.wake_at.map_or(time, |earlier| earlier.min(time)));
+    }
+
+    /// Takes in what was made known while `other` was painted.
+    pub(crate) fn absorb(&mut self, other: &DisplayList) {
+        self.animating |= other.animating;
+
+        if let Some(time) = other.wake_at {
+            self.wake_at(time);
         }
     }
 

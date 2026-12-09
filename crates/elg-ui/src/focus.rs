@@ -9,6 +9,14 @@ use crate::tree::{ElementId, TreeRef, WeakTreeRef};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// What the platform's text input is told while an element takes text.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TextInputState {
+    pub secure: bool,
+    /// A rectangle in the window, and where the caret is across it.
+    pub area: Option<(elg_geometry::Rect, f32)>,
+}
+
 /// The focus of the window the views below are in. Views that follow it, as `focused` does, are
 /// not tied to it where none is set.
 pub struct FocusKey;
@@ -100,6 +108,18 @@ impl FocusManager {
         self.focused()
             .and_then(|focused| tree.event_target(focused))
             .is_some_and(|target| target.accepts_text_input())
+    }
+
+    /// How the platform's text input is to be, if the element that has focus takes text input: for
+    /// a secret or not, and where the text is.
+    pub fn text_input(&self) -> Option<TextInputState> {
+        let tree = self.tree()?;
+        let target = tree.event_target(self.focused()?)?;
+
+        target.accepts_text_input().then(|| TextInputState {
+            secure: target.secure_text_input(),
+            area: target.text_input_area(),
+        })
     }
 
     /// Gives focus to `element`, or to nothing, and tells the handlers that lost and gained it.

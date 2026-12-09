@@ -245,10 +245,6 @@ impl Editor {
         self.caret
     }
 
-    pub fn anchor(&self) -> usize {
-        self.anchor
-    }
-
     pub fn is_secure(&self) -> bool {
         self.secure
     }
@@ -381,7 +377,9 @@ impl Editor {
         true
     }
 
-    /// The text is replaced as an assistive technology sets it; the app is told.
+    /// The text is replaced as an assistive technology sets it; the app is told. Nothing here
+    /// does that yet.
+    #[allow(dead_code)]
     pub fn replace_all(&mut self, value: &str) {
         let cleaned = self.cleaned(value);
 
