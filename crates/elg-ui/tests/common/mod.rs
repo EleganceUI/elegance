@@ -299,7 +299,7 @@ pub fn test_fonts() -> elg_ui::Fonts {
             .expect("the test font is a font");
     }
 
-    elg_ui::Fonts::new(std::sync::Arc::new(library), "Noto Sans")
+    elg_ui::Fonts::with_icons(library, "Noto Sans")
 }
 
 /// An environment where text has the test fonts.

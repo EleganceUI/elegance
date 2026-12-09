@@ -202,6 +202,14 @@ impl Fonts {
         }
     }
 
+    /// The same, with the fonts of the icon sets that are registered now added to `library`: icons
+    /// are drawn with them.
+    pub fn with_icons(mut library: FontLibrary, system_family: impl Into<String>) -> Self {
+        crate::icons::register_icon_fonts(&mut library);
+
+        Self::new(Arc::new(library), system_family)
+    }
+
     pub fn library(&self) -> &Arc<FontLibrary> {
         &self.library
     }
