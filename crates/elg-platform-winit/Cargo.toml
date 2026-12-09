@@ -11,6 +11,9 @@ elg-platform.workspace = true
 raw-window-handle.workspace = true
 arboard.workspace = true
 winit = "0.30"
+# The tree for screen readers: through the winit adapter, which needs the winit of this crate.
+accesskit = "0.25"
+accesskit_winit = "0.34"
 
 [dev-dependencies]
 elg-display.workspace = true

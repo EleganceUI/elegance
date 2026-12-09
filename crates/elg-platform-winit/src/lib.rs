@@ -16,6 +16,7 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
+mod access;
 mod input;
 
 use input::{Translator, key_events, key_of};
@@ -34,8 +35,17 @@ static MADE: AtomicBool = AtomicBool::new(false);
 /// serves the request.
 const TIME_TO_MAKE_A_WINDOW: Duration = Duration::from_secs(5);
 
-/// What another thread sends to wake the loop.
-struct Wake;
+/// What another thread sends the loop: a wake, or what a screen reader did.
+enum Wake {
+    Plain,
+    Access(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for Wake {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::Access(event)
+    }
+}
 
 struct WinitWindow {
     id: WindowId,
@@ -50,6 +60,8 @@ struct WinitWindow {
     fullscreen_told: Cell<bool>,
     /// Whether the program has started text input in the window.
     text_input: Cell<bool>,
+    /// What gives the tree of the window to the screen readers of the system.
+    access: RefCell<accesskit_winit::Adapter>,
 }
 
 impl Window for WinitWindow {
@@ -158,6 +170,8 @@ struct State {
     /// Windows that were asked to close from the program.
     closes: Rc<RefCell<Vec<WindowId>>>,
     translator: Translator,
+    /// How the screen readers reach the loop.
+    proxy: Option<EventLoopProxy<Wake>>,
 }
 
 impl State {
@@ -189,6 +203,31 @@ impl State {
 }
 
 impl State {
+    /// What a screen reader did, as events of the program.
+    fn access_event(&mut self, event: accesskit_winit::Event) {
+        let Some(&window) = self.by_winit.get(&event.window_id) else {
+            return;
+        };
+
+        match event.window_event {
+            accesskit_winit::WindowEvent::InitialTreeRequested => {
+                self.events.push_back(Event::AccessibilityRequested(window));
+            }
+            accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+                self.events.push_back(Event::AccessibilityEnded(window));
+            }
+            accesskit_winit::WindowEvent::ActionRequested(request) => {
+                if let Some((target, action)) = access::action_of(&request) {
+                    self.events.push_back(Event::AccessRequested {
+                        window,
+                        target,
+                        action,
+                    });
+                }
+            }
+        }
+    }
+
     /// Makes the windows that were asked for. It needs the active loop, which only callbacks have.
     fn serve(&mut self, event_loop: &ActiveEventLoop) {
         for (id, desc) in std::mem::take(&mut self.requests) {
@@ -209,6 +248,12 @@ impl State {
 
             let result = match event_loop.create_window(attributes) {
                 Ok(window) => {
+                    // Before the window is shown; it is not, and nothing is asked of a screen reader
+                    // until it asks.
+                    let access = self.proxy.clone().map(|proxy| {
+                        accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy)
+                    });
+
                     self.by_winit.insert(window.id(), id);
                     self.windows.insert(
                         id,
@@ -220,6 +265,7 @@ impl State {
                             occluded: Cell::new(false),
                             fullscreen_told: Cell::new(false),
                             text_input: Cell::new(false),
+                            access: RefCell::new(access.expect("the platform has a proxy")),
                         },
                     );
 
@@ -269,8 +315,12 @@ impl ApplicationHandler<Wake> for State {
         self.serve(event_loop);
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: Wake) {
-        self.events.push_back(Event::Wake);
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Wake) {
+        match event {
+            Wake::Plain => self.events.push_back(Event::Wake),
+            Wake::Access(event) => self.access_event(event),
+        }
+
         self.serve(event_loop);
     }
 
@@ -287,6 +337,14 @@ impl ApplicationHandler<Wake> for State {
         let Some(&window) = self.by_winit.get(&winit_id) else {
             return;
         };
+
+        // The adapter of the window sees every event of it, before the program does.
+        if let Some(known) = self.windows.get(&window) {
+            known
+                .access
+                .borrow_mut()
+                .process_event(&known.window, &event);
+        }
 
         let inputs = self.input_events(window, &event);
 
@@ -428,7 +486,10 @@ impl WinitPlatform {
         let proxy = event_loop.create_proxy();
 
         Ok(Self {
-            state: State::default(),
+            state: State {
+                proxy: Some(proxy.clone()),
+                ..State::default()
+            },
             event_loop,
             proxy,
             next_id: 1,
@@ -540,11 +601,24 @@ impl Platform for WinitPlatform {
         self.state.events.pop_front()
     }
 
+    fn update_accessibility(&mut self, window: WindowId, tree: &elg_platform::AccessSnapshot) {
+        let Some(known) = self.state.windows.get(&window) else {
+            return;
+        };
+        let scale = known.window.scale_factor() as f32;
+
+        // Only if a screen reader asked: the tree is made then.
+        known
+            .access
+            .borrow_mut()
+            .update_if_active(|| access::convert(tree, scale));
+    }
+
     fn waker(&self) -> Waker {
         let proxy = self.proxy.clone();
 
         std::sync::Arc::new(move || {
-            let _ = proxy.send_event(Wake);
+            let _ = proxy.send_event(Wake::Plain);
         })
     }
 

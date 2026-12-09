@@ -156,6 +156,31 @@ fn run() -> Result<(), String> {
         return Err("the window was made shown".into());
     }
 
+    // Support for screen readers does not wait for one, where none is running: giving a tree that
+    // none asked for returns at once, and nothing is told of a screen reader.
+    let before = Instant::now();
+
+    platform.update_accessibility(
+        window,
+        &elg_platform::AccessSnapshot {
+            nodes: Vec::new(),
+            focus: elg_platform::AccessSnapshot::ROOT,
+        },
+    );
+
+    if before.elapsed() > Duration::from_millis(100) {
+        return Err("giving a tree to no screen reader took long".into());
+    }
+
+    for event in pump(&mut platform, Duration::from_millis(50)) {
+        if matches!(
+            event,
+            Event::AccessibilityRequested(_) | Event::AccessRequested { .. }
+        ) {
+            return Err(format!("{event:?} came with no screen reader"));
+        }
+    }
+
     let scale = platform.window(window).ok_or("no window")?.scale();
 
     let handles = platform
