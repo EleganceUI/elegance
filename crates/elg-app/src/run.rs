@@ -359,6 +359,11 @@ impl Run<'_> {
             pixel_size,
             time: seconds_now(),
             fonts: self.app.fonts.borrow().clone(),
+            fewer_effects: self
+                .thread
+                .as_ref()
+                .and_then(RenderThread::effects)
+                .is_some_and(|effects| effects == elg_gpu::Effects::Fewer),
         })
     }
 

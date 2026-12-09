@@ -7,12 +7,12 @@ use crate::{
 use elg_core::{Error, log_error};
 use elg_display::PixelRect;
 use elg_gpu::{
-    FrameOutcome as Drew, FrameRenderer, GlyphMode, GpuContext, GpuOptions, RawWindow, Shown,
-    SurfacePresenter,
+    Effects, FrameOutcome as Drew, FrameRenderer, GlyphMode, GpuContext, GpuOptions, RawWindow,
+    Shown, SurfacePresenter,
 };
 use elg_text::FontLibrary;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -92,6 +92,8 @@ struct Worker {
     turns: Arc<AtomicU64>,
     /// How many errors the device has reported, for whoever looks from another thread.
     device_errors: Arc<AtomicUsize>,
+    /// Which effects the device draws, for whoever looks from another thread.
+    effects: Arc<AtomicU8>,
     failure: Option<Error>,
     context: GpuContext,
 }
@@ -102,11 +104,13 @@ impl Worker {
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         turns: Arc<AtomicU64>,
         device_errors: Arc<AtomicUsize>,
+        effects: Arc<AtomicU8>,
     ) -> Self {
         // A device lost while nothing is happening is replaced at once.
         let waking = mailbox.clone();
 
         context.set_loss_waker(Arc::new(move || waking.wake()));
+        publish_effects(&effects, &context);
 
         Self {
             context,
@@ -116,6 +120,7 @@ impl Worker {
             fruitless: 0,
             turns,
             device_errors,
+            effects,
             failure: None,
         }
     }
@@ -308,6 +313,9 @@ impl Worker {
             return answers;
         }
 
+        // A new device may be another kind of adapter, which draws other effects.
+        publish_effects(&self.effects, &self.context);
+
         let mut drew = false;
         let had_something = self.windows.values().any(|w| w.visible && w.last.is_some());
 
@@ -444,6 +452,7 @@ pub struct RenderThread {
     failure: Arc<Mutex<Option<Error>>>,
     turns: Arc<AtomicU64>,
     device_errors: Arc<AtomicUsize>,
+    effects: Arc<AtomicU8>,
 }
 
 impl RenderThread {
@@ -467,15 +476,17 @@ impl RenderThread {
         let failure = Arc::new(Mutex::new(None));
         let turns = Arc::new(AtomicU64::new(0));
         let device_errors = Arc::new(AtomicUsize::new(0));
+        let effects = Arc::new(AtomicU8::new(EFFECTS_UNKNOWN));
         let (ready, started) = std::sync::mpsc::channel::<Result<(), Error>>();
 
         let spawned = {
-            let (mailbox, finished, failure, turns, errors) = (
+            let (mailbox, finished, failure, turns, errors, drawn) = (
                 mailbox.clone(),
                 finished.clone(),
                 failure.clone(),
                 turns.clone(),
                 device_errors.clone(),
+                effects.clone(),
             );
 
             std::thread::Builder::new()
@@ -483,7 +494,7 @@ impl RenderThread {
                 .stack_size(STACK_SIZE)
                 .spawn(move || {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        run_thread(&mailbox, make_context, &ready, &turns, &errors)
+                        run_thread(&mailbox, make_context, &ready, &turns, &errors, &drawn)
                     }));
 
                     let error = match outcome {
@@ -518,6 +529,7 @@ impl RenderThread {
                 failure,
                 turns,
                 device_errors,
+                effects,
             }),
             Ok(Err(error)) => {
                 let _ = handle.join();
@@ -602,6 +614,15 @@ impl RenderThread {
 
     /// How many errors the device has reported: validation errors and the like, which are logged and
     /// never fatal. Tests expect none.
+    /// Which effects the device draws now: none known until the device exists.
+    pub fn effects(&self) -> Option<Effects> {
+        match self.effects.load(Ordering::Relaxed) {
+            EFFECTS_FULL => Some(Effects::Full),
+            EFFECTS_FEWER => Some(Effects::Fewer),
+            _ => None,
+        }
+    }
+
     pub fn device_errors(&self) -> usize {
         self.device_errors.load(Ordering::Relaxed)
     }
@@ -663,6 +684,21 @@ pub struct Prepared {
     pub first: Option<(WindowId, Box<dyn Presenter>)>,
 }
 
+const EFFECTS_UNKNOWN: u8 = 0;
+const EFFECTS_FULL: u8 = 1;
+const EFFECTS_FEWER: u8 = 2;
+
+/// Says which effects the device of `context` draws.
+fn publish_effects(published: &AtomicU8, context: &GpuContext) {
+    published.store(
+        match context.effects() {
+            Effects::Full => EFFECTS_FULL,
+            Effects::Fewer => EFFECTS_FEWER,
+        },
+        Ordering::Relaxed,
+    );
+}
+
 /// The thread's whole life. Returns the error it ended with, if any.
 fn run_thread(
     mailbox: &Arc<FrameMailbox<RenderCommand>>,
@@ -670,6 +706,7 @@ fn run_thread(
     ready: &std::sync::mpsc::Sender<Result<(), Error>>,
     turns: &Arc<AtomicU64>,
     device_errors: &Arc<AtomicUsize>,
+    effects: &Arc<AtomicU8>,
 ) -> Option<Error> {
     let prepared = match make_context() {
         Ok(prepared) => prepared,
@@ -685,6 +722,7 @@ fn run_thread(
         mailbox.clone(),
         turns.clone(),
         device_errors.clone(),
+        effects.clone(),
     );
 
     if let Some((id, presenter)) = prepared.first {

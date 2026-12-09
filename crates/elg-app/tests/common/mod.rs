@@ -471,7 +471,11 @@ pub struct Harness {
 
 impl Harness {
     pub fn new() -> Self {
-        let (backend, shown) = OffscreenBackend::new(GpuOptions::from_env());
+        Self::with_options(GpuOptions::from_env())
+    }
+
+    pub fn with_options(options: GpuOptions) -> Self {
+        let (backend, shown) = OffscreenBackend::new(options);
         let (platform, control) = FakePlatform::new(shown.clone());
 
         Self {

@@ -98,6 +98,8 @@ pub struct FrameRequest {
     pub time: f64,
     /// The fonts of the app, if it has been given any.
     pub fonts: Option<Fonts>,
+    /// Whether the window is drawn with fewer effects, as on a CPU adapter.
+    pub fewer_effects: bool,
 }
 
 /// What content gives for a frame.

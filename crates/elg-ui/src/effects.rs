@@ -1,5 +1,6 @@
 //! Effects: how a view's content is hit, clipped and moved, without changing its layout.
 
+use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::layout::Layout;
 use crate::paint::{
     DisplayList, contains_scroll, draw_bounds, filtered, is_clear, scaled, translate, with_opacity,
@@ -11,6 +12,21 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_display::{BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, UnitPoint};
+
+/// Whether the window is drawn with fewer effects, as on a CPU adapter: backdrop blurs are a flat tint,
+/// views are not blurred, and only the shadows of single shapes are drawn. A view can read it to choose
+/// another design, such as an opaque background where it would blur what is behind it.
+pub struct FewerEffectsKey;
+
+impl EnvironmentKey for FewerEffectsKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.fewer_effects";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
 
 /// What one effect modifier asks for. Each modifier is an element of its own, so chained ones
 /// apply one after the other.

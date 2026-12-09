@@ -327,3 +327,64 @@ fn text_in_the_view_is_laid_out_with_the_fonts_of_the_app_and_drawn_with_them() 
         scenes[0].commands
     );
 }
+
+/// The colour of the first rectangle of the first frame of a view that is red while the window is
+/// drawn with fewer effects and blue while it is not.
+fn first_color(setting: elg_gpu::EffectsSetting) -> Color {
+    use elg_gpu::GpuOptions;
+    use elg_ui::{EnvironmentValues, FewerEffectsKey, IntoView, Prop};
+
+    let mut h = Harness::with_options(GpuOptions {
+        effects: setting,
+        ..GpuOptions::from_env()
+    });
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let fill = Prop::from_environment(|environment: &EnvironmentValues| {
+        ShapeStyle::Color(if environment.get::<FewerEffectsKey>() {
+            Color::hex(0xFF0000)
+        } else {
+            Color::hex(0x0000FF)
+        })
+    });
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(fill).into_view()),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    match &scenes[0].commands[0] {
+        Command::Rect(rect) => match rect.fill {
+            ShapeStyle::Color(color) => color,
+            _ => panic!("{rect:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn views_can_tell_whether_the_window_is_drawn_with_fewer_effects() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    assert_eq!(
+        first_color(elg_gpu::EffectsSetting::Fewer),
+        Color::hex(0xFF0000)
+    );
+    assert_eq!(
+        first_color(elg_gpu::EffectsSetting::Full),
+        Color::hex(0x0000FF)
+    );
+}

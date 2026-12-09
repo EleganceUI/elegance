@@ -4,11 +4,11 @@ use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
 use elg_core::seconds_now;
 use elg_geometry::Size;
 use elg_platform::InputEvent;
-use elg_reactive::flush_effects;
+use elg_reactive::{State, flush_effects};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
-    EventDispatcher, FocusKey, FocusManager, Fonts, FontsKey, Mount, TextInputState, ThemeColor,
-    TreeRef, View, build_frame,
+    EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, Mount,
+    TextInputState, ThemeColor, TreeRef, View, build_frame,
 };
 use std::rc::Rc;
 
@@ -28,6 +28,8 @@ pub struct ViewContent {
     wake_at: Option<f64>,
     /// What views read the clipboard of the window through, once the window is known.
     clipboard: ClipboardHandle,
+    /// Whether the window is drawn with fewer effects, which views read.
+    fewer_effects: State<bool>,
 }
 
 /// The clipboard of a window, for the views in it.
@@ -59,6 +61,7 @@ impl ViewContent {
             text_input: None,
             wake_at: None,
             clipboard: ClipboardHandle::new(),
+            fewer_effects: State::new(false),
         }
     }
 
@@ -81,6 +84,7 @@ impl ViewContent {
 
         environment.set::<FocusKey>(Some(focus.clone()));
         environment.set::<ClipboardKey>(self.clipboard.clone());
+        environment.set::<FewerEffectsKey>(self.fewer_effects.clone());
 
         // The app's fonts, unless the content was made with others.
         if let Some(fonts) = fonts.filter(|_| environment.get::<FontsKey>().is_none()) {
@@ -145,6 +149,12 @@ impl ViewContent {
 
 impl WindowContent for ViewContent {
     fn build(&mut self, request: &FrameRequest) -> Built {
+        // What the device draws, which views read; effects that read it run before the next frame.
+        if self.fewer_effects.peek() != request.fewer_effects {
+            self.fewer_effects.set(request.fewer_effects);
+            flush_effects();
+        }
+
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
         let root = self.mount(request.fonts.clone());
         let background = self.environment.color(ThemeColor::Background);
