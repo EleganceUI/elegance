@@ -8,7 +8,7 @@ use crate::environment_ext::EnvironmentExt;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement,
 };
-use crate::floating_view::floating_view;
+use crate::floating_view::{FloatingKind, floating_view};
 use crate::modifiers::ViewExt;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
@@ -164,7 +164,7 @@ pub trait PopoverExt: IntoView + Sized {
                 boundary: options.boundary,
                 dismiss: FloatingDismiss::default(),
             },
-            true,
+            FloatingKind::default(),
         )
     }
 

@@ -3,7 +3,7 @@
 use crate::control::IntoBinding;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::floating::FloatingOptions;
-use crate::floating_layer::{FloatingLayer, FloatingLayerKey, NewPanel};
+use crate::floating_layer::{FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, ElementKind};
@@ -12,6 +12,18 @@ use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{Binding, Scope, State, effect, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// What sort of content a floating view opens.
+#[derive(Clone, Default)]
+pub(crate) struct FloatingKind {
+    /// Whether the pointer does not reach the content: a tooltip is only looked at.
+    pub look_only: bool,
+    /// The content is a menu: one deeper than the menu it is opened from, if any.
+    pub menu: bool,
+    /// Where the content is near instead of the view, in the window as it is drawn, as a menu
+    /// opened at the pointer is.
+    pub at: Option<Rc<Cell<Option<Rect>>>>,
+}
 
 /// What the view knows of its content being open.
 #[derive(Default)]
@@ -35,8 +47,7 @@ struct Shared {
     /// Makes the content, where the environment of the view is current.
     content: Rc<dyn Fn(&EnvironmentValues) -> View>,
     options: FloatingOptions,
-    /// Whether the pointer reaches the content: a tooltip is only looked at.
-    interactive: bool,
+    kind: FloatingKind,
     is_presented: Binding<bool>,
     /// Counts the closings by the user, so that the effect that follows the binding runs after one
     /// even if the binding ignored what was written to it.
@@ -94,13 +105,22 @@ impl Shared {
         };
 
         let scope = Scope::new();
-        let environment = self.context.environment().clone();
+        let mut environment = self.context.environment().clone();
+        let menu_level = self.kind.menu.then(|| {
+            // One deeper than the menu this is opened from.
+            let level = untrack(|| environment.get::<MenuLevelKey>()) + 1;
+
+            environment.set::<MenuLevelKey>(level);
+
+            level
+        });
+        let context = self.context.with_environment(environment.clone());
         let element = scope.run(|| {
             untrack(|| {
                 // The content is made, and mounted, in the environment of the view that opens it.
                 let _environment = EnvironmentScope::enter(&environment);
 
-                (self.content)(&environment).lower(&self.context)
+                (self.content)(&environment).lower(&context)
             })
         });
 
@@ -109,9 +129,11 @@ impl Shared {
             placement: self.options.placement,
             dismiss: self.options.dismiss,
             dismissed: Some(self.closed_by_user()),
-            interactive: self.interactive,
+            interactive: !self.kind.look_only,
             element,
             scope,
+            menu_level,
+            anchor_rect: self.kind.at.as_ref().and_then(|at| at.get()),
         });
 
         self.token.set(Some(token));
@@ -274,7 +296,7 @@ struct FloatingNode {
     content: Rc<dyn Fn(&EnvironmentValues) -> View>,
     is_presented: Binding<bool>,
     options: FloatingOptions,
-    interactive: bool,
+    kind: FloatingKind,
 }
 
 impl ViewNode for FloatingNode {
@@ -285,7 +307,7 @@ impl ViewNode for FloatingNode {
             context: context.clone(),
             content: self.content.clone(),
             options: self.options,
-            interactive: self.interactive,
+            kind: self.kind.clone(),
             is_presented: self.is_presented.clone(),
             dismissals: dismissals.clone(),
             element: Cell::new(None),
@@ -339,14 +361,14 @@ pub(crate) fn floating_view(
     is_presented: Binding<bool>,
     content: Rc<dyn Fn(&EnvironmentValues) -> View>,
     options: FloatingOptions,
-    interactive: bool,
+    kind: FloatingKind,
 ) -> View {
     View::new(FloatingNode {
         anchor,
         content,
         is_presented,
         options,
-        interactive,
+        kind,
     })
 }
 
@@ -366,7 +388,7 @@ pub trait FloatingExt: IntoView + Sized {
             is_presented.into_binding(),
             Rc::new(move |_| content()),
             options,
-            true,
+            FloatingKind::default(),
         )
     }
 }

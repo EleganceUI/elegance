@@ -1,0 +1,757 @@
+//! Menus: a panel of items that opens from a button, from a submenu row or at the pointer, shown
+//! in the layer of the window above the views. Up and Down move through the items, Enter chooses,
+//! Escape closes, Left leaves a submenu and Right enters one.
+
+use crate::branch::If;
+use crate::button::{ButtonConfiguration, ButtonStyleKey};
+use crate::control::{ControlOptions, lower_control_with};
+use crate::decoration::DecorationExt;
+use crate::effects::EffectsExt;
+use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
+use crate::environment_ext::EnvironmentExt;
+use crate::event_element::{DisabledKey, handled, handled_then, handler_ref};
+use crate::events::{
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
+};
+use crate::floating::{
+    FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
+};
+use crate::floating_layer::{FloatingLayerKey, MenuLevelKey};
+use crate::floating_view::{FloatingKind, floating_view};
+use crate::focus::FocusKey;
+use crate::font::{Font, FontExt, Weight};
+use crate::icon::{Icon, icon};
+use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::popover::panel_shadow;
+use crate::prop::{IntoProp, Prop};
+use crate::shapes::Shape;
+use crate::stacks::{HStack, Spacer, VStack};
+use crate::text::Text;
+use crate::theme::ThemeColor;
+use crate::tree::{ElementId, WeakTreeRef};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, Rect, VerticalAlignment};
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{Key, PointerButton};
+use elg_reactive::{State, untrack};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// What a [`MenuStyle`] draws a menu from.
+#[derive(Clone)]
+pub struct MenuConfiguration {
+    items: View,
+}
+
+impl MenuConfiguration {
+    /// The items of the menu, one under the other.
+    pub fn items(&self) -> View {
+        self.items.clone()
+    }
+}
+
+/// What a [`MenuStyle`] draws a menu item from. The reads are tracked, so use them in reactive
+/// arguments; the body is made once.
+#[derive(Clone)]
+pub struct MenuItemConfiguration {
+    title: View,
+    leading: View,
+    trailing: View,
+    highlighted: Rc<dyn Fn() -> bool>,
+    enabled: Rc<dyn Fn() -> bool>,
+    destructive: Rc<dyn Fn() -> bool>,
+}
+
+impl MenuItemConfiguration {
+    pub fn title(&self) -> View {
+        self.title.clone()
+    }
+
+    /// What goes before the title, such as a check mark; the empty view if nothing does.
+    pub fn leading(&self) -> View {
+        self.leading.clone()
+    }
+
+    /// What goes after the title, such as a shortcut; the empty view if nothing does.
+    pub fn trailing(&self) -> View {
+        self.trailing.clone()
+    }
+
+    /// The pointer is over the item, or it has focus.
+    pub fn is_highlighted(&self) -> bool {
+        (self.highlighted)()
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        (self.enabled)()
+    }
+
+    pub fn is_destructive(&self) -> bool {
+        (self.destructive)()
+    }
+}
+
+/// How menus look: the panel, and each item in it. The panel is made each time a menu opens, and
+/// the items as they are made, where the environment of the view that opens the menu is current.
+pub trait MenuStyle: 'static {
+    fn make_body(&self, menu: MenuConfiguration) -> View;
+
+    /// One item. The default is a row of the leading view, the title, space and the trailing view,
+    /// in the colour of the item, highlighted on a rounded background.
+    fn make_item(&self, item: MenuItemConfiguration) -> View {
+        let mut parts = Vec::new();
+
+        if !item.leading().is_empty() {
+            parts.push(item.leading());
+        }
+
+        parts.push(item.title());
+        parts.push(Spacer::new().min_length(24.0).into_view());
+
+        if !item.trailing().is_empty() {
+            parts.push(item.trailing());
+        }
+
+        let colored = item.clone();
+        let highlighted = item.clone();
+
+        HStack::new()
+            .alignment(VerticalAlignment::Center)
+            .spacing(8.0)
+            .children(parts)
+            .padding_insets(EdgeInsets::symmetric(10.0, 6.0))
+            .frame_flexible(FlexibleFrameOptions {
+                max_width: Some(f32::INFINITY),
+                alignment: Alignment::LEADING,
+                ..FlexibleFrameOptions::default()
+            })
+            .foreground_style(Prop::from_environment(move |environment| {
+                if !colored.is_enabled() {
+                    environment.color(ThemeColor::Tertiary)
+                } else if colored.is_destructive() {
+                    environment.color(ThemeColor::Danger)
+                } else {
+                    environment.color(ThemeColor::Primary)
+                }
+            }))
+            .background_in(
+                Prop::from_environment(move |environment| {
+                    ShapeStyle::Color(
+                        if highlighted.is_enabled() && highlighted.is_highlighted() {
+                            environment.color(ThemeColor::Outline).with_opacity(0.55)
+                        } else {
+                            Color::new(0.0, 0.0, 0.0, 0.0)
+                        },
+                    )
+                }),
+                Shape::rounded_rectangle(5.0),
+            )
+    }
+}
+
+/// A style of menus as the environment holds it.
+#[derive(Clone)]
+pub struct AnyMenuStyle(Rc<dyn MenuStyle>);
+
+impl AnyMenuStyle {
+    pub fn new(style: impl MenuStyle) -> Self {
+        Self(Rc::new(style))
+    }
+}
+
+/// The style of the menus below.
+pub struct MenuStyleKey;
+
+impl EnvironmentKey for MenuStyleKey {
+    type Value = AnyMenuStyle;
+
+    const NAME: &'static str = "elg.menu_style";
+
+    fn default_value(_: &EnvironmentValues) -> AnyMenuStyle {
+        AnyMenuStyle::new(DefaultMenuStyle)
+    }
+}
+
+/// A raised panel with rounded corners, an outline and a shadow, at least 200 points wide, the
+/// items with space around them.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DefaultMenuStyle;
+
+impl MenuStyle for DefaultMenuStyle {
+    fn make_body(&self, menu: MenuConfiguration) -> View {
+        menu.items()
+            .padding(5.0)
+            .frame_flexible(FlexibleFrameOptions {
+                min_width: Some(200.0),
+                ..FlexibleFrameOptions::default()
+            })
+            .background_in(ThemeColor::Surface, Shape::rounded_rectangle(9.0))
+            .overlay(Shape::rounded_rectangle(9.0).stroke_border(ThemeColor::Outline, 1.0))
+            .shadow(panel_shadow(12.0))
+    }
+}
+
+/// Just the items.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlainMenuStyle;
+
+impl MenuStyle for PlainMenuStyle {
+    fn make_body(&self, menu: MenuConfiguration) -> View {
+        menu.items()
+    }
+}
+
+/// A panel of items, the way the style of the environment draws it.
+struct MenuPanel {
+    items: View,
+}
+
+impl ViewNode for MenuPanel {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let style = untrack(|| context.environment().get::<MenuStyleKey>());
+        let body = {
+            let _environment = EnvironmentScope::enter(context.environment());
+
+            style.0.make_body(MenuConfiguration {
+                items: self.items.clone(),
+            })
+        };
+
+        body.lower(context)
+    }
+}
+
+/// A menu: items, one under the other, in a panel.
+#[derive(Default)]
+pub struct Menu {
+    items: Vec<View>,
+}
+
+impl Menu {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn child(mut self, item: impl IntoView) -> Self {
+        self.items.push(item.into_view());
+
+        self
+    }
+
+    pub fn children(mut self, items: impl IntoIterator<Item = impl IntoView>) -> Self {
+        self.items
+            .extend(items.into_iter().map(IntoView::into_view));
+
+        self
+    }
+}
+
+impl IntoView for Menu {
+    fn into_view(self) -> View {
+        View::new(MenuPanel {
+            items: VStack::new()
+                .alignment(HorizontalAlignment::Leading)
+                .spacing(2.0)
+                .children(self.items)
+                .into_view(),
+        })
+    }
+}
+
+/// A view made by a function that lowers it.
+struct Lowered(Box<dyn Fn(&LowerContext) -> ElementId>);
+
+impl ViewNode for Lowered {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        (self.0)(context)
+    }
+}
+
+/// A row of a menu: a control that highlights as the pointer is over it or it has focus, takes
+/// focus as the pointer comes, and closes the menus deeper than its own while it is hovered.
+fn menu_row(
+    title: View,
+    leading: View,
+    trailing: View,
+    destructive: Prop<bool>,
+    action: Rc<dyn Fn()>,
+    extra_key: Option<Key>,
+    closes_deeper: bool,
+) -> View {
+    View::new(Lowered(Box::new(move |context| {
+        let environment = context.environment().clone();
+        let level = untrack(|| environment.get::<MenuLevelKey>());
+        let layer = untrack(|| environment.get::<FloatingLayerKey>());
+        let focus = untrack(|| environment.get::<FocusKey>());
+        let style = untrack(|| environment.get::<MenuStyleKey>());
+
+        let on_hover = Rc::new(move |inside: bool, id: ElementId| {
+            if !inside {
+                return;
+            }
+
+            // The keys go on from the row the pointer is on.
+            if let Some(focus) = &focus {
+                focus.focus(Some(id), false, false);
+            }
+
+            if closes_deeper
+                && level >= 0
+                && let Some(layer) = &layer
+            {
+                layer.close_menus_from(level + 1);
+            }
+        });
+        let (title, leading, trailing) = (title.clone(), leading.clone(), trailing.clone());
+        let destructive = destructive.clone();
+
+        lower_control_with(
+            context,
+            "MenuItem",
+            action.clone(),
+            ControlOptions {
+                no_ring: true,
+                extra_key,
+                on_hover: Some(on_hover),
+            },
+            move |state| {
+                let (hovered, focused) = (state.hovered.clone(), state.focused.clone());
+                let row_environment = environment.clone();
+                let configuration = MenuItemConfiguration {
+                    title,
+                    leading,
+                    trailing,
+                    highlighted: Rc::new(move || hovered.get() || focused.get()),
+                    enabled: state.enabled.clone(),
+                    destructive: Rc::new(move || destructive.get(&row_environment)),
+                };
+                let _environment = EnvironmentScope::enter(&environment);
+
+                style.0.make_item(configuration)
+            },
+        )
+    })))
+}
+
+/// An item of a menu: a title that runs an action when it is chosen, by a click, or by Enter or
+/// Space while it has focus. The menus close first. Disable it with `disabled`.
+pub struct MenuItem {
+    title: Prop<String>,
+    action: Rc<dyn Fn()>,
+    shortcut: Prop<String>,
+    destructive: Prop<bool>,
+    checked: Option<Prop<bool>>,
+}
+
+impl MenuItem {
+    pub fn new(title: impl IntoProp<String>, action: impl Fn() + 'static) -> Self {
+        Self {
+            title: title.into_prop(),
+            action: Rc::new(action),
+            shortcut: String::new().into_prop(),
+            destructive: false.into_prop(),
+            checked: None,
+        }
+    }
+
+    /// A hint at the end of the row, such as "Ctrl+R". It binds no keys.
+    pub fn shortcut(mut self, shortcut: impl IntoProp<String>) -> Self {
+        self.shortcut = shortcut.into_prop();
+
+        self
+    }
+
+    /// The title in the colour of danger.
+    pub fn destructive(mut self, destructive: impl IntoProp<bool>) -> Self {
+        self.destructive = destructive.into_prop();
+
+        self
+    }
+
+    /// A check mark in front while `checked` is true.
+    pub fn checked(mut self, checked: impl IntoProp<bool>) -> Self {
+        self.checked = Some(checked.into_prop());
+
+        self
+    }
+}
+
+impl IntoView for MenuItem {
+    fn into_view(self) -> View {
+        let leading = match self.checked {
+            Some(checked) => If::new(checked, icon(Icon::Check, 13.0, Weight::Bold))
+                .into_view()
+                .frame(14.0, 14.0),
+            None => View::empty(),
+        };
+        let hint = Text::new(self.shortcut.clone())
+            .font(Font::system(12.0, Weight::Regular))
+            .foreground_style(ThemeColor::Tertiary)
+            .into_view();
+        let trailing = match self.shortcut.static_value() {
+            Some(shortcut) if shortcut.is_empty() => View::empty(),
+            Some(_) => hint,
+            None => {
+                let shortcut = self.shortcut.clone();
+
+                If::new(
+                    Prop::from_environment(move |environment| {
+                        !shortcut.get(environment).is_empty()
+                    }),
+                    hint,
+                )
+                .into_view()
+            }
+        };
+        let action = self.action.clone();
+        let title = Text::new(self.title).into_view();
+        let destructive = self.destructive;
+
+        // The menus close, then the action runs.
+        View::new(Lowered(Box::new(move |context| {
+            let layer = untrack(|| context.environment().get::<FloatingLayerKey>());
+            let action = action.clone();
+            let chosen: Rc<dyn Fn()> = Rc::new(move || {
+                if let Some(layer) = &layer {
+                    layer.close_menus_from(0);
+                }
+
+                action();
+            });
+
+            menu_row(
+                title.clone(),
+                leading.clone(),
+                trailing.clone(),
+                destructive.clone(),
+                chosen,
+                None,
+                true,
+            )
+            .lower(context)
+        })))
+    }
+}
+
+/// Opens its submenu once the pointer has rested on the row.
+struct DelayedHover {
+    open: State<bool>,
+}
+
+impl EventHandler for DelayedHover {
+    fn hover_delay(&self) -> Option<HoverDelay> {
+        Some(HoverDelay {
+            enter: 0.25,
+            exit: 0.0,
+        })
+    }
+
+    fn hover(&mut self, inside: bool) -> EventResult {
+        if inside {
+            self.open.set(true);
+        }
+
+        EventResult::NONE
+    }
+}
+
+/// A row of a menu that opens a menu beside it: by a click, Enter, Space or Right, or after the
+/// pointer rests on it.
+pub struct Submenu {
+    title: Prop<String>,
+    menu: Rc<dyn Fn() -> View>,
+}
+
+impl Submenu {
+    pub fn new(title: impl IntoProp<String>, menu: impl Fn() -> View + 'static) -> Self {
+        Self {
+            title: title.into_prop(),
+            menu: Rc::new(menu),
+        }
+    }
+}
+
+impl IntoView for Submenu {
+    fn into_view(self) -> View {
+        let title = self.title;
+        let menu = self.menu;
+
+        View::new(Lowered(Box::new(move |context| {
+            let open = State::new(false);
+            let opener = open.clone();
+            let row = menu_row(
+                Text::new(title.clone()).into_view(),
+                View::empty(),
+                icon(Icon::ChevronRight, 12.0, Weight::Regular),
+                false.into_prop(),
+                Rc::new(move || opener.set(true)),
+                Some(Key::Right),
+                false,
+            );
+            let menu = menu.clone();
+            let anchor = floating_view(
+                row,
+                open.binding(),
+                Rc::new(move |_| menu()),
+                FloatingOptions {
+                    // Beside the row, overlapping it a little.
+                    placement: FloatingPlacement {
+                        edge: FloatingEdge::Trailing,
+                        spacing: -2.0,
+                        offset: Point::new(0.0, -4.0),
+                        ..FloatingPlacement::default()
+                    },
+                    boundary: FloatingBoundary::Window,
+                    dismiss: FloatingDismiss::default(),
+                },
+                FloatingKind {
+                    menu: true,
+                    ..FloatingKind::default()
+                },
+            );
+            let resting = open.clone();
+
+            handled(anchor, move |_| {
+                handler_ref(DelayedHover {
+                    open: resting.clone(),
+                })
+            })
+            .lower(context)
+        })))
+    }
+}
+
+/// How a menu button is made.
+#[derive(Clone)]
+pub struct MenuButtonOptions {
+    /// Below the button, a little away from it, and above it when there is no room.
+    pub placement: FloatingPlacement,
+    /// A chevron after the label.
+    pub shows_indicator: Prop<bool>,
+}
+
+impl Default for MenuButtonOptions {
+    fn default() -> Self {
+        Self {
+            placement: FloatingPlacement {
+                spacing: 4.0,
+                ..FloatingPlacement::default()
+            },
+            shows_indicator: true.into_prop(),
+        }
+    }
+}
+
+/// A button that opens a menu below it, drawn by the button style of the environment.
+pub struct MenuButton {
+    label: View,
+    menu: Rc<dyn Fn() -> View>,
+    options: MenuButtonOptions,
+}
+
+impl MenuButton {
+    pub fn new(label: impl crate::button::IntoLabel, menu: impl Fn() -> View + 'static) -> Self {
+        Self {
+            label: label.into_label(),
+            menu: Rc::new(menu),
+            options: MenuButtonOptions::default(),
+        }
+    }
+
+    pub fn options(mut self, options: MenuButtonOptions) -> Self {
+        self.options = options;
+
+        self
+    }
+}
+
+impl IntoView for MenuButton {
+    fn into_view(self) -> View {
+        let open = State::new(false);
+        let opener = open.clone();
+        let label = If::new(
+            self.options.shows_indicator,
+            HStack::new()
+                .spacing(6.0)
+                .child(self.label.clone())
+                .child(icon(Icon::ChevronDown, 12.0, Weight::Bold)),
+        )
+        .otherwise(self.label)
+        .into_view();
+        let button = View::new(Lowered(Box::new(move |context| {
+            let style = untrack(|| context.environment().get::<ButtonStyleKey>());
+            let (label, opener) = (label.clone(), opener.clone());
+
+            lower_control_with(
+                context,
+                "MenuButton",
+                Rc::new(move || opener.set(true)),
+                ControlOptions::default(),
+                move |state| style.make_body(ButtonConfiguration::new(label, state)),
+            )
+        })));
+        let menu = self.menu;
+
+        floating_view(
+            button,
+            open.binding(),
+            Rc::new(move |_| menu()),
+            FloatingOptions {
+                placement: self.options.placement,
+                boundary: FloatingBoundary::Window,
+                dismiss: FloatingDismiss::default(),
+            },
+            FloatingKind {
+                menu: true,
+                ..FloatingKind::default()
+            },
+        )
+    }
+}
+
+/// Opens a menu at the pointer when the right button is released over the view, or from the keyboard
+/// with the Menu key or Shift+F10.
+struct ContextMenuHandler {
+    open: State<bool>,
+    at: Rc<Cell<Option<Rect>>>,
+    environment: EnvironmentValues,
+    /// The tree and the element, which the handler needs for where the view is drawn.
+    place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>>,
+}
+
+impl ContextMenuHandler {
+    fn disabled(&self) -> bool {
+        untrack(|| self.environment.get::<DisabledKey>())
+    }
+
+    /// Where the view is drawn, in the window.
+    fn drawn(&self) -> Option<(Rect, Point)> {
+        let place = self.place.borrow();
+        let (tree, id) = place.as_ref()?;
+        let tree = tree.upgrade()?;
+
+        Some((tree.frame(*id)?, tree.drawn_shift(*id)))
+    }
+
+    fn show_at(&self, at: Rect) {
+        self.at.set(Some(at));
+
+        // Closed and opened again, so that it moves if it was open.
+        if self.open.peek() {
+            self.open.set(false);
+        }
+
+        self.open.set(true);
+    }
+}
+
+impl EventHandler for ContextMenuHandler {
+    fn pointer(&mut self, event: &PointerEvent, _frame: Rect) -> EventResult {
+        if event.button != PointerButton::Right || self.disabled() {
+            return EventResult::NONE;
+        }
+
+        // Opens on release; the press is taken so that nothing else reacts to it.
+        if event.kind == PointerKind::Up
+            && let Some((_, shift)) = self.drawn()
+        {
+            self.show_at(Rect::new(
+                event.location.x + shift.x,
+                event.location.y + shift.y,
+                0.0,
+                0.0,
+            ));
+        }
+
+        EventResult {
+            consumed: true,
+            cancellable: true,
+            ..EventResult::NONE
+        }
+    }
+
+    fn key(&mut self, event: &KeyEvent) -> EventResult {
+        if event.kind != KeyKind::Down || self.disabled() {
+            return EventResult::NONE;
+        }
+
+        let shift_f10 = event.key == Key::Function(10) && event.modifiers.shift;
+
+        if event.key == Key::Menu || shift_f10 {
+            if let Some((frame, shift)) = self.drawn() {
+                // Below the bottom leading corner of the view.
+                self.show_at(Rect::new(
+                    frame.x + shift.x,
+                    frame.max_y() + shift.y,
+                    0.0,
+                    0.0,
+                ));
+            }
+
+            return EventResult::consumed();
+        }
+
+        EventResult::NONE
+    }
+}
+
+/// A menu that opens from a view.
+pub trait ContextMenuExt: IntoView + Sized {
+    /// Shows `menu` at the pointer when the right button is released over this view, or below it
+    /// when the Menu key or Shift+F10 is pressed while it has focus.
+    fn context_menu(self, menu: impl Fn() -> View + 'static) -> View {
+        let content = self.into_view();
+        let menu: Rc<dyn Fn() -> View> = Rc::new(menu);
+
+        View::new(Lowered(Box::new(move |context| {
+            let open = State::new(false);
+            let at: Rc<Cell<Option<Rect>>> = Rc::default();
+            let place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>> = Rc::default();
+            let menu = menu.clone();
+            let anchor = floating_view(
+                content.clone(),
+                open.binding(),
+                Rc::new(move |_| menu()),
+                FloatingOptions {
+                    boundary: FloatingBoundary::Window,
+                    ..FloatingOptions::default()
+                },
+                FloatingKind {
+                    menu: true,
+                    at: Some(at.clone()),
+                    ..FloatingKind::default()
+                },
+            );
+            let (handler_place, environment) = (place.clone(), context.environment().clone());
+            let (handler_open, handler_at) = (open.clone(), at.clone());
+            let tree = context.tree().downgrade();
+
+            handled_then(
+                anchor,
+                move |_| {
+                    handler_ref(ContextMenuHandler {
+                        open: handler_open.clone(),
+                        at: handler_at.clone(),
+                        environment: environment.clone(),
+                        place: handler_place.clone(),
+                    })
+                },
+                move |_, id| {
+                    *place.borrow_mut() = Some((tree.clone(), id));
+                },
+            )
+            .lower(context)
+        })))
+    }
+}
+
+impl<V: IntoView> ContextMenuExt for V {}
+
+/// The style of the menus inside a view.
+pub trait MenuStyleExt: IntoView + Sized {
+    fn menu_style(self, style: impl MenuStyle) -> View {
+        self.environment::<MenuStyleKey>(AnyMenuStyle::new(style))
+    }
+}
+
+impl<V: IntoView> MenuStyleExt for V {}

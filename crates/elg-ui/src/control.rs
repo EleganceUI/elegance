@@ -20,7 +20,7 @@ use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, Shadow};
 use elg_platform::{Key, PointerButton};
 use elg_reactive::{Binding, State, untrack};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// What a style of a control looks at: whether it is pressed, hovered, focused and enabled. The
@@ -59,6 +59,21 @@ pub(crate) struct ControlHandler {
     down: bool,
     /// Space went down while it had focus: the action runs when it comes up.
     space_down: bool,
+    /// What else the control does.
+    options: ControlOptions,
+    /// Where the control is, once it is made.
+    id: Rc<Cell<Option<ElementId>>>,
+}
+
+/// What a control does besides the usual.
+#[derive(Default)]
+pub(crate) struct ControlOptions {
+    /// The control shows focus by its look, not with a ring.
+    pub no_ring: bool,
+    /// A key that runs the action as Enter does.
+    pub extra_key: Option<Key>,
+    /// Told when the pointer enters or leaves, with the control.
+    pub on_hover: Option<Rc<dyn Fn(bool, ElementId)>>,
 }
 
 impl ControlHandler {
@@ -125,12 +140,24 @@ impl EventHandler for ControlHandler {
     fn hover(&mut self, inside: bool) -> EventResult {
         self.hovered.set(inside);
 
+        if let (Some(on_hover), Some(id)) = (self.options.on_hover.clone(), self.id.get()) {
+            on_hover(inside, id);
+        }
+
         EventResult::NONE
     }
 
     /// Like native buttons: Enter activates on press, and Space looks pressed while held and
     /// activates on release.
     fn key(&mut self, event: &KeyEvent) -> EventResult {
+        if self.options.extra_key == Some(event.key) {
+            if event.kind == KeyKind::Down && !event.repeat && self.enabled() {
+                (self.action)();
+            }
+
+            return EventResult::consumed();
+        }
+
         if !matches!(event.key, Key::Space | Key::Enter) || !self.enabled() {
             return EventResult::NONE;
         }
@@ -249,10 +276,23 @@ pub(crate) fn lower_control(
     action: Rc<dyn Fn()>,
     body: impl FnOnce(ControlState) -> View,
 ) -> ElementId {
+    lower_control_with(context, name, action, ControlOptions::default(), body)
+}
+
+/// The same, with what else the control does.
+pub(crate) fn lower_control_with(
+    context: &LowerContext,
+    name: &'static str,
+    action: Rc<dyn Fn()>,
+    options: ControlOptions,
+    body: impl FnOnce(ControlState) -> View,
+) -> ElementId {
     let environment = context.environment().clone();
     let state = ControlState::new(&environment);
     let body = body(state.clone());
 
+    let slot = Rc::new(Cell::new(None));
+    let no_ring = options.no_ring;
     let handler: HandlerRef = Rc::new(RefCell::new(ControlHandler {
         action,
         environment: environment.clone(),
@@ -261,8 +301,10 @@ pub(crate) fn lower_control(
         focused: state.focused,
         down: false,
         space_down: false,
+        options,
+        id: slot.clone(),
     }));
-    let focus = untrack(|| Ring::focus_of(&environment));
+    let focus = untrack(|| Ring::focus_of(&environment)).filter(|_| !no_ring);
     let id = context.tree().insert(ControlElement {
         name,
         binding: EventBinding {
@@ -273,6 +315,8 @@ pub(crate) fn lower_control(
         },
         focus: focus.map(|focus| (focus, untrack(|| Ring::of(&environment)))),
     });
+
+    slot.set(Some(id));
 
     context.bind(
         id,

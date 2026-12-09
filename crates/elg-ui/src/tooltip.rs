@@ -9,7 +9,7 @@ use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, Pointer
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
 };
-use crate::floating_view::floating_view;
+use crate::floating_view::{FloatingKind, floating_view};
 use crate::font::{Font, FontExt, Weight};
 use crate::modifiers::ViewExt;
 use crate::popover::panel_shadow;
@@ -179,7 +179,10 @@ impl ViewNode for TooltipNode {
                     escape: false,
                 },
             },
-            false,
+            FloatingKind {
+                look_only: true,
+                ..FloatingKind::default()
+            },
         );
         let delay = self.options.delay;
 

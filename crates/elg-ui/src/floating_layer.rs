@@ -8,6 +8,7 @@ use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
 use crate::floating::{FloatingDismiss, FloatingPlacement, place_floating};
+use crate::focus::{FocusKey, FocusManager};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::target::EventBinding;
@@ -34,6 +35,10 @@ struct Panel {
     element: ElementId,
     /// Owns what the content made. Ended before the content is removed.
     scope: Option<Scope>,
+    /// For a menu, how many menus are open around it: a menu opened from another is one deeper.
+    menu_level: Option<i32>,
+    /// Where it is near instead of the anchor, in the window as it is drawn.
+    anchor_rect: Option<Rect>,
 }
 
 /// What a view gives the layer to show.
@@ -45,6 +50,8 @@ pub(crate) struct NewPanel {
     pub interactive: bool,
     pub element: ElementId,
     pub scope: Scope,
+    pub menu_level: Option<i32>,
+    pub anchor_rect: Option<Rect>,
 }
 
 struct LayerInner {
@@ -53,6 +60,10 @@ struct LayerInner {
     /// Oldest first.
     panels: RefCell<Vec<Panel>>,
     next_token: Cell<u64>,
+    /// The focus of the window, which a menu takes while it is open.
+    focus: RefCell<Option<FocusManager>>,
+    /// What had focus when the first menu opened, and whether the ring showed.
+    saved_focus: Cell<Option<(ElementId, bool)>>,
 }
 
 /// The layer of a window, as the views in it reach it.
@@ -72,6 +83,20 @@ impl EnvironmentKey for FloatingLayerKey {
     }
 }
 
+/// How many menus are open around the views below, counting from 0 for the outermost; -1 where
+/// none is.
+pub struct MenuLevelKey;
+
+impl EnvironmentKey for MenuLevelKey {
+    type Value = i32;
+
+    const NAME: &'static str = "elg.menu_level";
+
+    fn default_value(_: &EnvironmentValues) -> i32 {
+        -1
+    }
+}
+
 impl FloatingLayer {
     fn new(tree: &TreeRef) -> Self {
         Self(Rc::new(LayerInner {
@@ -79,11 +104,19 @@ impl FloatingLayer {
             tree: tree.downgrade(),
             panels: RefCell::new(Vec::new()),
             next_token: Cell::new(1),
+            focus: RefCell::new(None),
+            saved_focus: Cell::new(None),
         }))
     }
 
     /// Shows `panel` above what is in the layer. Returns the token that removes it.
     pub(crate) fn add(&self, panel: NewPanel) -> u64 {
+        // A menu opened at a level closes the menus at that level and deeper.
+        if let Some(level) = panel.menu_level {
+            self.close_menus_from(level);
+            self.take_focus_for_menus();
+        }
+
         let token = self.0.next_token.get();
 
         self.0.next_token.set(token + 1);
@@ -102,6 +135,8 @@ impl FloatingLayer {
             interactive: panel.interactive,
             element: panel.element,
             scope: Some(panel.scope),
+            menu_level: panel.menu_level,
+            anchor_rect: panel.anchor_rect,
         });
 
         token
@@ -133,6 +168,143 @@ impl FloatingLayer {
                 tree.invalidate_layout(id);
             }
         }
+
+        if panel.menu_level.is_some() {
+            self.give_focus_back();
+        }
+    }
+
+    /// Closes the menus that are open at `level` and deeper, the deepest first, the way the user
+    /// does.
+    pub(crate) fn close_menus_from(&self, level: i32) {
+        let closing: Vec<usize> = self
+            .0
+            .panels
+            .borrow()
+            .iter()
+            .enumerate()
+            .filter(|(_, panel)| panel.menu_level.is_some_and(|open| open >= level))
+            .map(|(index, _)| index)
+            .rev()
+            .collect();
+        let tokens: Vec<u64> = {
+            let panels = self.0.panels.borrow();
+
+            closing.iter().map(|index| panels[*index].token).collect()
+        };
+
+        for token in tokens {
+            let index = self
+                .0
+                .panels
+                .borrow()
+                .iter()
+                .position(|panel| panel.token == token);
+
+            if let Some(index) = index {
+                self.dismiss(index);
+            }
+        }
+    }
+
+    /// Gives the window's focus to the layer: while a menu is open the keys are its, not those of
+    /// the view that had focus.
+    pub(crate) fn follow_focus(&self, focus: Option<FocusManager>) {
+        *self.0.focus.borrow_mut() = focus;
+    }
+
+    fn take_focus_for_menus(&self) {
+        let focus = self.0.focus.borrow().clone();
+        let Some(focus) = focus else {
+            return;
+        };
+
+        let menus_open = self
+            .0
+            .panels
+            .borrow()
+            .iter()
+            .any(|panel| panel.menu_level.is_some());
+
+        if menus_open || self.0.saved_focus.get().is_some() {
+            return;
+        }
+
+        if let Some(focused) = focus.focused() {
+            self.0
+                .saved_focus
+                .set(Some((focused, focus.ring_visible())));
+            focus.focus(None, false, false);
+        }
+    }
+
+    fn give_focus_back(&self) {
+        let still_open = self
+            .0
+            .panels
+            .borrow()
+            .iter()
+            .any(|panel| panel.menu_level.is_some());
+        let focus = self.0.focus.borrow().clone();
+
+        if still_open {
+            return;
+        }
+
+        let (Some(focus), Some((saved, visible)), Some(tree)) =
+            (focus, self.0.saved_focus.take(), self.0.tree.upgrade())
+        else {
+            return;
+        };
+
+        // Where it was, unless focus went somewhere on its own since.
+        if tree.contains(saved) && focus.focused().is_none() {
+            focus.focus(Some(saved), visible, false);
+        }
+    }
+
+    /// The deepest menu that is open, and how deep it is.
+    fn top_menu(&self) -> Option<(ElementId, i32)> {
+        self.0
+            .panels
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|panel| panel.menu_level.map(|level| (panel.element, level)))
+    }
+
+    /// Moves focus among what the deepest menu has that takes it, as the arrow keys do. Returns
+    /// whether the key was one of those.
+    fn navigate_menu(&self, key: Key) -> bool {
+        let focus = self.0.focus.borrow().clone();
+        let (Some(focus), Some((menu, _)), Some(tree)) =
+            (focus, self.top_menu(), self.0.tree.upgrade())
+        else {
+            return false;
+        };
+
+        let order = focus.order(menu);
+
+        if order.is_empty() {
+            return false;
+        }
+
+        let current = focus
+            .focused()
+            .and_then(|focused| order.iter().position(|id| *id == focused));
+        let next = match (key, current) {
+            (Key::Home, _) => order[0],
+            (Key::End, _) => order[order.len() - 1],
+            (Key::Down, None) => order[0],
+            (Key::Up, None) => order[order.len() - 1],
+            (Key::Down, Some(index)) => order[(index + 1) % order.len()],
+            _ => order[(current.unwrap_or(0) + order.len() - 1) % order.len()],
+        };
+
+        focus.focus(Some(next), true, true);
+        tree.reveal(next);
+
+        true
     }
 
     /// The newest panel that a press outside closes, or that Escape closes.
@@ -181,6 +353,14 @@ impl FloatingLayer {
         }
     }
 
+    fn is_menu(&self, index: usize) -> bool {
+        self.0
+            .panels
+            .borrow()
+            .get(index)
+            .is_some_and(|panel| panel.menu_level.is_some())
+    }
+
     /// What is shown, oldest first: the element and whether the pointer reaches it.
     fn shown(&self) -> Vec<(ElementId, bool)> {
         self.0
@@ -212,7 +392,12 @@ impl EventHandler for LayerHandler {
             return EventResult::consumed();
         }
 
-        self.layer.dismiss(index);
+        // A press outside the menus closes all of them, not the one that is deepest.
+        if self.layer.is_menu(index) {
+            self.layer.close_menus_from(0);
+        } else {
+            self.layer.dismiss(index);
+        }
 
         EventResult {
             consumed: true,
@@ -222,7 +407,36 @@ impl EventHandler for LayerHandler {
     }
 
     fn key(&mut self, event: &KeyEvent) -> EventResult {
-        if event.kind != KeyKind::Down || event.key != Key::Escape {
+        if event.kind != KeyKind::Down {
+            return EventResult::NONE;
+        }
+
+        // The arrows go through what the deepest menu has, and Left leaves a submenu.
+        if matches!(event.key, Key::Up | Key::Down | Key::Home | Key::End)
+            && self.layer.navigate_menu(event.key)
+        {
+            return EventResult {
+                consumed: true,
+                redraw: true,
+                cancellable: false,
+            };
+        }
+
+        if event.key == Key::Left
+            && let Some((_, level)) = self.layer.top_menu()
+            && level > 0
+            && let Some(index) = self.layer.top(true)
+        {
+            self.layer.dismiss(index);
+
+            return EventResult {
+                consumed: true,
+                redraw: true,
+                cancellable: false,
+            };
+        }
+
+        if event.key != Key::Escape {
             return EventResult::NONE;
         }
 
@@ -259,16 +473,23 @@ impl FloatingLayerElement {
         // The anchors are where they are drawn, and what is shown here is drawn moved by what moves
         // this layer, so it is put that much back.
         let moved = layout.drawn_shift(id);
-        let panels: Vec<(ElementId, ElementId, FloatingPlacement)> = self
+        let panels: Vec<(ElementId, ElementId, FloatingPlacement, Option<Rect>)> = self
             .layer
             .0
             .panels
             .borrow()
             .iter()
-            .map(|panel| (panel.element, panel.anchor, panel.placement))
+            .map(|panel| {
+                (
+                    panel.element,
+                    panel.anchor,
+                    panel.placement,
+                    panel.anchor_rect,
+                )
+            })
             .collect();
 
-        for (element, anchor, placement) in panels {
+        for (element, anchor, placement, anchor_rect) in panels {
             if !layout.contains(anchor) {
                 continue;
             }
@@ -287,9 +508,12 @@ impl FloatingLayerElement {
             }
 
             let shift = layout.drawn_shift(anchor);
-            let anchor = layout
-                .frame_of(anchor)
-                .translated(shift.x - moved.x, shift.y - moved.y);
+            let anchor = match anchor_rect {
+                Some(rect) => rect.translated(-moved.x, -moved.y),
+                None => layout
+                    .frame_of(anchor)
+                    .translated(shift.x - moved.x, shift.y - moved.y),
+            };
             let origin = place_floating(size, anchor, &placement, bounds);
 
             layout.place(
@@ -396,6 +620,7 @@ impl ViewNode for WindowLayer {
         });
 
         layer.0.id.set(Some(id));
+        layer.follow_focus(context.environment().get::<FocusKey>());
 
         let mut environment = context.environment().clone();
 

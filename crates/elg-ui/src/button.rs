@@ -28,6 +28,10 @@ pub struct ButtonConfiguration {
 }
 
 impl ButtonConfiguration {
+    pub(crate) fn new(label: View, state: ControlState) -> Self {
+        Self { label, state }
+    }
+
     /// What the button shows.
     pub fn label(&self) -> View {
         self.label.clone()
@@ -67,6 +71,10 @@ pub struct AnyButtonStyle(Rc<dyn ButtonStyle>);
 impl AnyButtonStyle {
     pub fn new(style: impl ButtonStyle) -> Self {
         Self(Rc::new(style))
+    }
+
+    pub(crate) fn make_body(&self, button: ButtonConfiguration) -> View {
+        self.0.make_body(button)
     }
 }
 

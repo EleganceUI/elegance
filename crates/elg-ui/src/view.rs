@@ -113,6 +113,11 @@ impl View {
         Self::default()
     }
 
+    /// Whether the view is the empty one, which shows nothing.
+    pub fn is_empty(&self) -> bool {
+        self.node.is_none()
+    }
+
     pub fn new(node: impl ViewNode + 'static) -> Self {
         Self {
             node: Some(Rc::new(node)),

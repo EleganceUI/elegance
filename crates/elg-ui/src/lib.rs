@@ -27,8 +27,10 @@ mod frame;
 mod gestures;
 mod grid;
 mod handlers;
+mod icon;
 mod layout;
 mod lazy;
+mod menu;
 mod modifiers;
 mod number_input;
 mod paint;
@@ -82,7 +84,7 @@ pub use floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingPlacement, place_floating,
 };
-pub use floating_layer::{FloatingLayer, FloatingLayerKey, window_layer};
+pub use floating_layer::{FloatingLayer, FloatingLayerKey, MenuLevelKey, window_layer};
 pub use floating_view::FloatingExt;
 pub use focus::{FocusKey, FocusManager, TextInputState};
 pub use font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
@@ -94,8 +96,14 @@ pub use gestures::{
 };
 pub use grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use handlers::EventExt;
+pub use icon::{Icon, icon};
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
 pub use lazy::{LazyHStack, LazyVStack, StackSeparators};
+pub use menu::{
+    AnyMenuStyle, ContextMenuExt, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
+    MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt, MenuStyleKey,
+    PlainMenuStyle, Submenu,
+};
 pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
 };
