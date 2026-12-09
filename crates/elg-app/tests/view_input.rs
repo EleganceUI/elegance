@@ -12,7 +12,7 @@ use elg_display::{Command, Scene};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Event, WindowId};
 use elg_reactive::State;
-use elg_ui::{EffectsExt, EventExt, HoverDelay, Rectangle, ShapeExt, View, ViewExt};
+use elg_ui::{EffectsExt, EventExt, HoverDelay, Rectangle, ShapeExt, Text, View, ViewExt};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -113,6 +113,9 @@ fn run(
     mut act: impl FnMut(usize, &dyn Fn(InputEvent), &elg_app::AppHandle) + 'static,
 ) -> (Vec<Scene>, Harness) {
     let mut h = Harness::new();
+
+    h.app.set_fonts(test_fonts());
+
     let handle = h.app.handle();
     let control = h.control.clone();
     let scenes = Rc::new(RefCell::new(Vec::new()));
@@ -389,4 +392,37 @@ fn what_is_under_the_pointer_is_looked_at_again_when_views_are_only_drawn_somewh
         fill_of(&scenes[scenes.len() - 1]),
         ShapeStyle::Color(blue())
     );
+}
+
+fn primary_key(letter: char) -> InputEvent {
+    InputEvent::Key {
+        pressed: true,
+        key: Key::Letter(letter),
+        modifiers: elg_app::primary_modifier(),
+        repeat: false,
+    }
+}
+
+#[test]
+fn the_selected_text_of_a_window_is_put_on_the_clipboard_by_the_key_for_copying() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let view = Text::new("Hello world").selectable(true).frame(60.0, 40.0);
+    let (_, h) = run(view, |number, send, handle| match number {
+        1 => {
+            // A key with nothing selected is not a copy.
+            send(primary_key('C'));
+            send(moved(30.0, 10.0));
+            send(button(true, 30.0, 10.0));
+            send(button(false, 30.0, 10.0));
+            send(primary_key('A'));
+            send(primary_key('C'));
+        }
+        _ => handle.quit(),
+    });
+
+    assert_eq!(*h.control.clipboard.borrow(), ["Hello world"]);
 }

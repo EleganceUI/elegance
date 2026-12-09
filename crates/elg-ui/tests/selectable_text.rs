@@ -2,14 +2,15 @@
 
 mod common;
 
-use common::Window;
+use common::{Window, square};
 use elg_display::Command;
 use elg_geometry::{HorizontalAlignment, Point, Rect};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Modifiers, PointerButton};
+use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    DragGesture, EventExt, PointerKind, PointerStyle, Text, TextAlignment, VStack, ViewExt,
+    DragGesture, EventExt, KeyEvent, KeyKind, PointerKind, PointerStyle, Text, TextAlignment,
+    VStack, ViewExt,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -418,4 +419,232 @@ fn a_window_has_one_selected_text_and_a_press_in_another_one_takes_it() {
 
     assert_eq!(shown.len(), 1, "{shown:?}");
     assert!(shown[0].0.y > 15.0, "{shown:?}");
+}
+
+fn primary() -> Modifiers {
+    elg_platform::primary_modifier()
+}
+
+/// Sends the key going down with the modifiers, and whether anything took it.
+fn key_down(window: &mut Window, key: Key, modifiers: Modifiers) -> bool {
+    let mut event = KeyEvent::new(KeyKind::Down, key);
+
+    event.modifiers = modifiers;
+    window.events.key(event);
+
+    window.events.consumed()
+}
+
+#[test]
+fn a_press_outside_the_selected_text_clears_it_whatever_the_button() {
+    for button in [
+        PointerButton::Left,
+        PointerButton::Right,
+        PointerButton::Middle,
+    ] {
+        let mut window = Window::fill(selectable(SAMPLE));
+
+        drag(&mut window, (1.0, 5.0), (30.0, 5.0));
+        assert!(copied(&window).is_some());
+
+        // A release elsewhere is not a press.
+        window.move_to(80.0, 80.0);
+        window.button(PointerKind::Up, 80.0, 80.0, button, 1);
+        assert!(copied(&window).is_some(), "{button:?}");
+
+        window.button(PointerKind::Down, 80.0, 80.0, button, 1);
+
+        assert_eq!(copied(&window), None, "{button:?}");
+        assert_eq!(window.focus.selection().selected(), None, "{button:?}");
+        assert!(highlights(&window).is_empty(), "{button:?}");
+    }
+}
+
+#[test]
+fn a_press_that_is_not_the_left_button_on_the_selected_text_keeps_it() {
+    let mut window = Window::fill(selectable(SAMPLE));
+
+    drag(&mut window, (1.0, 5.0), (30.0, 5.0));
+
+    window.move_to(10.0, 5.0);
+    window.button(PointerKind::Down, 10.0, 5.0, PointerButton::Right, 1);
+
+    assert_eq!(copied(&window).as_deref(), Some("Hell"));
+}
+
+#[test]
+fn a_press_on_a_view_with_a_click_clears_the_selection_before_it_is_dispatched() {
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    let mut window = Window::fill(
+        VStack::new()
+            .alignment(HorizontalAlignment::Leading)
+            .spacing(0.0)
+            .child(selectable(SAMPLE))
+            .child(
+                square()
+                    .frame(40.0, 40.0)
+                    .on_click(move |_| counted.set(counted.get() + 1)),
+            ),
+    );
+
+    drag(&mut window, (1.0, 5.0), (30.0, 5.0));
+    window.click(10.0, 40.0);
+
+    assert_eq!(clicks.get(), 1);
+    assert_eq!(copied(&window), None);
+}
+
+#[test]
+fn the_primary_modifier_with_c_copies_the_selected_text_and_takes_the_key() {
+    let mut window = Window::fill(selectable(SAMPLE));
+
+    drag(&mut window, (1.0, 5.0), (30.0, 5.0));
+
+    assert!(key_down(&mut window, Key::Letter('C'), primary()));
+    assert_eq!(window.events.take_copied().as_deref(), Some("Hell"));
+    assert_eq!(window.events.take_copied(), None);
+
+    // The selection stays.
+    assert_eq!(copied(&window).as_deref(), Some("Hell"));
+}
+
+#[test]
+fn a_line_break_is_in_what_is_copied_only_where_the_content_has_one() {
+    // In 50 points the words are one to a line, and the content has no line break.
+    let mut window = Window::top_leading(selectable("aaa bbb ccc"));
+
+    window.click(25.0, 5.0);
+    assert!(key_down(&mut window, Key::Letter('A'), primary()));
+    assert!(highlights(&window).len() > 1);
+
+    assert!(key_down(&mut window, Key::Letter('C'), primary()));
+    assert_eq!(window.events.take_copied().as_deref(), Some("aaa bbb ccc"));
+}
+
+#[test]
+fn other_keys_and_modifiers_do_not_copy() {
+    let mut window = Window::fill(selectable(SAMPLE));
+    let primary = primary();
+
+    drag(&mut window, (1.0, 5.0), (30.0, 5.0));
+
+    let others = [
+        (Key::Letter('C'), Modifiers::default()),
+        (
+            Key::Letter('C'),
+            Modifiers {
+                shift: true,
+                ..primary
+            },
+        ),
+        (
+            Key::Letter('C'),
+            Modifiers {
+                alt: true,
+                ..primary
+            },
+        ),
+        (Key::Letter('X'), primary),
+        (Key::Letter('V'), primary),
+    ];
+
+    for (key, modifiers) in others {
+        assert!(
+            !key_down(&mut window, key, modifiers),
+            "{key:?} {modifiers:?}"
+        );
+        assert_eq!(window.events.take_copied(), None);
+    }
+
+    // A release is not a press.
+    let mut up = KeyEvent::new(KeyKind::Up, Key::Letter('C'));
+
+    up.modifiers = primary;
+    window.events.key(up);
+
+    assert!(!window.events.consumed());
+    assert_eq!(window.events.take_copied(), None);
+}
+
+#[test]
+fn nothing_is_copied_and_the_key_goes_on_without_a_selection_that_is_not_empty() {
+    let mut window = Window::fill(selectable(SAMPLE));
+
+    assert!(!key_down(&mut window, Key::Letter('C'), primary()));
+
+    // A press with no drag has an empty selection.
+    window.click(30.0, 5.0);
+
+    assert!(!key_down(&mut window, Key::Letter('C'), primary()));
+    assert_eq!(window.events.take_copied(), None);
+}
+
+#[test]
+fn a_handler_on_the_route_that_takes_the_key_is_asked_first() {
+    let seen = Rc::new(Cell::new(0));
+    let counted = seen.clone();
+    let mut window = Window::fill(selectable(SAMPLE).on_key(move |_| {
+        counted.set(counted.get() + 1);
+
+        true
+    }));
+
+    drag(&mut window, (1.0, 5.0), (30.0, 5.0));
+
+    assert!(key_down(&mut window, Key::Letter('C'), primary()));
+    assert_eq!(seen.get(), 1);
+    assert_eq!(window.events.take_copied(), None);
+}
+
+#[test]
+fn the_primary_modifier_with_a_selects_all_of_the_selected_text_even_after_a_plain_click() {
+    let mut window = Window::fill(selectable("one two"));
+
+    window.click(30.0, 5.0);
+    assert_eq!(copied(&window), None);
+
+    assert!(key_down(&mut window, Key::Letter('A'), primary()));
+    assert_eq!(copied(&window).as_deref(), Some("one two"));
+    assert_eq!(highlights(&window).len(), 1);
+
+    // Without the modifier, or a selected text, the key goes on.
+    assert!(!key_down(
+        &mut window,
+        Key::Letter('A'),
+        Modifiers::default()
+    ));
+
+    let mut other = Window::fill(selectable("one two"));
+
+    assert!(!key_down(&mut other, Key::Letter('A'), primary()));
+}
+
+#[test]
+fn select_all_leaves_out_what_a_line_limit_leaves_out() {
+    let mut window = Window::fill(selectable("one\ntwo\nthree").line_limit(1));
+
+    window.click(5.0, 5.0);
+
+    assert!(key_down(&mut window, Key::Letter('A'), primary()));
+
+    let text = copied(&window).expect("all of what is shown is selected");
+
+    assert!(text.starts_with("one") && !text.contains("two"), "{text:?}");
+}
+
+#[test]
+fn a_selected_text_that_is_removed_is_not_copied() {
+    let mut window = Window::fill(selectable(SAMPLE));
+
+    drag(&mut window, (1.0, 5.0), (30.0, 5.0));
+
+    let id = *window.path_at(5.0, 5.0).last().expect("the text");
+
+    window.tree.remove(id);
+    window.changed();
+
+    assert!(!key_down(&mut window, Key::Letter('C'), primary()));
+    assert_eq!(window.events.take_copied(), None);
+    assert_eq!(window.focus.selection().selected(), None);
 }

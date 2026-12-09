@@ -13,7 +13,7 @@ use crate::target::EventTarget;
 use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
-use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton};
+use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier};
 use elg_reactive::DeferEffects;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -72,6 +72,8 @@ pub struct EventDispatcher {
     rotate_latched: Option<EventTarget>,
     magnify_scale: f32,
     rotate_degrees: f32,
+    /// What the window's selected text asked to have on the clipboard, until it is taken.
+    copied: Option<String>,
 }
 
 /// Tells the gesture that watched a press, whether the view is disabled or not, that it is over.
@@ -109,7 +111,13 @@ impl EventDispatcher {
             rotate_latched: None,
             magnify_scale: 1.0,
             rotate_degrees: 0.0,
+            copied: None,
         }
+    }
+
+    /// The text to put on the clipboard that keys have asked for since this was last called.
+    pub fn take_copied(&mut self) -> Option<String> {
+        self.copied.take()
     }
 
     pub fn focus(&self) -> &FocusManager {
@@ -798,6 +806,7 @@ impl EventDispatcher {
             return redraw;
         }
 
+        redraw |= self.clear_selection_outside(&path, &event);
         redraw |= self.focus_press(&path);
         redraw |= self.bubble(&path, &event);
 
@@ -806,6 +815,21 @@ impl EventDispatcher {
         }
 
         redraw
+    }
+
+    /// A press anywhere but in the window's selected text, with any button, ends its selection
+    /// before the press is dispatched.
+    fn clear_selection_outside(&mut self, path: &[EventTarget], event: &PointerEvent) -> bool {
+        if event.kind != PointerKind::Down {
+            return false;
+        }
+
+        let slot = self.focus.selection();
+
+        match slot.selected() {
+            Some(selected) if path.iter().any(|target| target.id() == selected) => false,
+            _ => slot.clear(),
+        }
     }
 
     /// The gestures under a press watch it: those inside the handler that took it, and those
@@ -1158,6 +1182,10 @@ impl EventDispatcher {
             return redraw;
         }
 
+        if let Some(redraw_selection) = self.selection_key(event) {
+            return redraw | redraw_selection;
+        }
+
         let held = &event.modifiers;
         let plain_tab = event.kind == KeyKind::Down
             && event.key == Key::Tab
@@ -1179,6 +1207,38 @@ impl EventDispatcher {
         }
 
         redraw
+    }
+
+    /// Copies the selected text for the primary modifier with C, and selects all of it with A,
+    /// when no handler took the key. None for any other key, or when the window has no selected
+    /// text to do it to.
+    fn selection_key(&mut self, event: &KeyEvent) -> Option<bool> {
+        if event.kind != KeyKind::Down || event.modifiers != primary_modifier() {
+            return None;
+        }
+
+        let slot = self.focus.selection();
+
+        match event.key {
+            Key::Letter('C') => {
+                let text = slot.copy_text()?;
+
+                self.copied = Some(text);
+                self.consumed = true;
+
+                Some(false)
+            }
+            Key::Letter('A') => {
+                if !slot.select_all() {
+                    return None;
+                }
+
+                self.consumed = true;
+
+                Some(true)
+            }
+            _ => None,
+        }
     }
 
     /// Moves focus to the next stop in tree order, or the previous one, from the one that has it,

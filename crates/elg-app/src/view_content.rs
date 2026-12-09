@@ -119,11 +119,18 @@ impl WindowContent for ViewContent {
         }
     }
 
-    fn input(&mut self, _window: &WindowHandle, event: &InputEvent) -> bool {
+    fn input(&mut self, window: &WindowHandle, event: &InputEvent) -> bool {
         let Some(events) = &mut self.events else {
             return false;
         };
-        events.input(event)
+
+        let redraw = events.input(event);
+
+        if let Some(text) = events.take_copied() {
+            window.set_clipboard_text(&text);
+        }
+
+        redraw
     }
 
     fn update(&mut self, window: &WindowHandle) -> bool {
