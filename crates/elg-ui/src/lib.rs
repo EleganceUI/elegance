@@ -16,6 +16,7 @@ mod environment_ext;
 mod event_element;
 mod events;
 mod field_state;
+mod floating;
 mod focus;
 mod focus_ring;
 mod font;
@@ -73,6 +74,7 @@ pub use events::{
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
+pub use floating::{FloatingAlignment, FloatingEdge, FloatingPlacement, place_floating};
 pub use focus::{FocusKey, FocusManager, TextInputState};
 pub use font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
 pub use foreach::{ForEach, IntoItemKey, ItemKey};

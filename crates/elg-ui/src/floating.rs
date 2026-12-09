@@ -1,0 +1,134 @@
+//! Floating content: what is shown above the views of a window, near one of them, such as a menu, a
+//! popover or a tooltip. This is where it is put.
+
+use elg_geometry::{Point, Rect, Size};
+
+/// The side of its anchor that floating content is put on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FloatingEdge {
+    #[default]
+    Bottom,
+    Top,
+    Trailing,
+    Leading,
+}
+
+impl FloatingEdge {
+    fn opposite(self) -> Self {
+        match self {
+            Self::Bottom => Self::Top,
+            Self::Top => Self::Bottom,
+            Self::Trailing => Self::Leading,
+            Self::Leading => Self::Trailing,
+        }
+    }
+}
+
+/// Where floating content is along the side of its anchor it is put on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FloatingAlignment {
+    /// Its start is at the start of the anchor.
+    #[default]
+    Start,
+    Center,
+    /// Its end is at the end of the anchor.
+    End,
+}
+
+/// Where floating content goes.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FloatingPlacement {
+    /// The side of the anchor it is on, and the opposite one when there is no room.
+    pub edge: FloatingEdge,
+    pub alignment: FloatingAlignment,
+    /// The space between it and the anchor; negative for overlapping it.
+    pub spacing: f32,
+    /// How far it is moved after it was placed.
+    pub offset: Point,
+    /// Where its leading top corner is, in the anchor's coordinates, instead of at an edge.
+    pub position: Option<Point>,
+}
+
+/// Where content of `size` goes by `anchor`, inside `area`. It is on the edge that `placement`
+/// says, or on the opposite one if it does not fit there and does there; lined up with the anchor
+/// along that edge, at the other end of it if it does not fit one way and does the other; moved by the
+/// offset; and then kept inside `area`.
+pub fn place_floating(
+    size: Size,
+    anchor: Rect,
+    placement: &FloatingPlacement,
+    area: Rect,
+) -> Point {
+    let mut origin = match placement.position {
+        Some(position) => Point::new(anchor.x + position.x, anchor.y + position.y),
+        None => along_edge(size, anchor, placement, area),
+    };
+
+    origin.x += placement.offset.x;
+    origin.y += placement.offset.y;
+
+    // Inside the area, and at its start where it does not fit.
+    origin.x = origin
+        .x
+        .clamp(area.x, area.x.max(area.max_x() - size.width));
+    origin.y = origin
+        .y
+        .clamp(area.y, area.y.max(area.max_y() - size.height));
+
+    origin
+}
+
+fn along_edge(size: Size, anchor: Rect, placement: &FloatingPlacement, area: Rect) -> Point {
+    let spacing = placement.spacing;
+    let at = |edge: FloatingEdge| match edge {
+        FloatingEdge::Bottom => anchor.max_y() + spacing,
+        FloatingEdge::Top => anchor.y - spacing - size.height,
+        FloatingEdge::Trailing => anchor.max_x() + spacing,
+        FloatingEdge::Leading => anchor.x - spacing - size.width,
+    };
+    let fits = |edge: FloatingEdge, at: f32| match edge {
+        FloatingEdge::Bottom => at + size.height <= area.max_y(),
+        FloatingEdge::Top => at >= area.y,
+        FloatingEdge::Trailing => at + size.width <= area.max_x(),
+        FloatingEdge::Leading => at >= area.x,
+    };
+
+    let mut edge = placement.edge;
+    let mut normal = at(edge);
+
+    if !fits(edge, normal) && fits(edge.opposite(), at(edge.opposite())) {
+        edge = edge.opposite();
+        normal = at(edge);
+    }
+
+    // Across: lined up with the anchor, at its other end if that fits and this does not.
+    let vertical = matches!(edge, FloatingEdge::Bottom | FloatingEdge::Top);
+    let (start, extent, length, area_start, area_end) = if vertical {
+        (anchor.x, anchor.width, size.width, area.x, area.max_x())
+    } else {
+        (anchor.y, anchor.height, size.height, area.y, area.max_y())
+    };
+    let across = match placement.alignment {
+        FloatingAlignment::Start => {
+            if start + length > area_end && start + extent - length >= area_start {
+                start + extent - length
+            } else {
+                start
+            }
+        }
+        FloatingAlignment::Center => start + (extent - length) / 2.0,
+        FloatingAlignment::End => {
+            if start + extent - length < area_start && start + length <= area_end {
+                start
+            } else {
+                start + extent - length
+            }
+        }
+    };
+
+    if vertical {
+        Point::new(across, normal)
+    } else {
+        Point::new(normal, across)
+    }
+}
