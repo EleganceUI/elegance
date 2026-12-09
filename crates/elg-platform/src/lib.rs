@@ -4,7 +4,13 @@
 //! This is the interface; a platform crate implements it. Input events (the pointer, the keyboard,
 //! text input, drag and drop) are not here yet: they arrive with the UI layer that consumes them.
 
+mod access;
 mod input;
+
+pub use access::{
+    AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
+    AccessibilityInfo, ToggleState,
+};
 
 pub use input::{
     GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier, word_modifier,
@@ -74,6 +80,16 @@ pub enum Event {
     FullscreenChanged { window: WindowId, fullscreen: bool },
     /// The user did something with the window: the pointer, the wheel, a key or text.
     Input { window: WindowId, event: InputEvent },
+    /// A screen reader wants the tree of the window: it is given by [`Platform::update_accessibility`].
+    AccessibilityRequested(WindowId),
+    /// The screen readers of the window are gone: nothing more is wanted until one asks again.
+    AccessibilityEnded(WindowId),
+    /// A screen reader asks for something of a node of the tree that was given.
+    AccessRequested {
+        window: WindowId,
+        target: u64,
+        action: AccessibilityAction,
+    },
 }
 
 /// What wakes the loop from another thread. Calling it makes the waiting call return with
@@ -176,6 +192,11 @@ pub trait Platform {
     fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
         None
     }
+
+    /// Gives the screen readers of the window its tree, or what changed of it since the last: a call
+    /// that no screen reader wants is ignored, and none is made before
+    /// [`Event::AccessibilityRequested`].
+    fn update_accessibility(&mut self, _window: WindowId, _tree: &AccessSnapshot) {}
 
     /// Whether a window must be shown before its first frame is drawn, as on window systems that
     /// give a window no surface to draw in before it is.

@@ -573,6 +573,7 @@ name = "elg-platform"
 version = "0.1.0"
 dependencies = [
  "elg-core",
+ "elg-geometry",
  "raw-window-handle",
 ]
 

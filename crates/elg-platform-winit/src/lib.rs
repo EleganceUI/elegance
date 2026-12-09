@@ -345,7 +345,10 @@ fn event_window(event: &Event) -> Option<WindowId> {
         | Event::FocusChanged { window, .. }
         | Event::VisibilityChanged { window, .. }
         | Event::FullscreenChanged { window, .. }
-        | Event::Input { window, .. } => Some(*window),
+        | Event::Input { window, .. }
+        | Event::AccessibilityRequested(window)
+        | Event::AccessibilityEnded(window)
+        | Event::AccessRequested { window, .. } => Some(*window),
     }
 }
 

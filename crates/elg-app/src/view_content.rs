@@ -34,6 +34,8 @@ pub struct ViewContent {
     fewer_effects: State<bool>,
     /// The menu bar of the app, and what ends its run.
     menu_bar: Option<(MenuBar, AppHandle)>,
+    /// The tree a screen reader was last given: what the actions it asks for are done by.
+    access: Option<elg_ui::AccessTree>,
 }
 
 /// The clipboard of a window, for the views in it.
@@ -67,6 +69,7 @@ impl ViewContent {
             clipboard: ClipboardHandle::new(),
             fewer_effects: State::new(false),
             menu_bar: None,
+            access: None,
         }
     }
 
@@ -296,6 +299,50 @@ impl WindowContent for ViewContent {
             (Some(events), Some(wake)) => Some(events.min(wake)),
             (events, wake) => events.or(wake),
         }
+    }
+
+    fn accessibility(
+        &mut self,
+        title: &str,
+        size: (f32, f32),
+    ) -> Option<elg_platform::AccessSnapshot> {
+        let root = self.mount.as_ref()?.root();
+        let focused = self
+            .events
+            .as_ref()
+            .and_then(|events| events.focus().focused());
+        let tree = elg_ui::build_accessibility_tree(
+            &self.tree,
+            root,
+            title,
+            Size::new(size.0, size.1),
+            focused,
+        );
+        let snapshot = tree.snapshot();
+
+        self.access = Some(tree);
+
+        Some(snapshot)
+    }
+
+    fn perform_accessibility(
+        &mut self,
+        target: u64,
+        action: &elg_platform::AccessibilityAction,
+    ) -> bool {
+        let (Some(mount), Some(events), Some(tree)) = (&self.mount, &self.events, &self.access)
+        else {
+            return false;
+        };
+
+        elg_ui::perform_access_request(
+            &self.tree,
+            mount.root(),
+            events.focus(),
+            tree,
+            target,
+            action,
+        )
     }
 
     fn attach_menu_bar(&mut self, bar: &MenuBar, app: &AppHandle) {

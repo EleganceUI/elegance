@@ -140,6 +140,26 @@ pub trait WindowContent {
         None
     }
 
+    /// The tree that a screen reader is told of the window, which has `title` and is `size` points
+    /// across and high: none where the content has nothing to tell.
+    fn accessibility(
+        &mut self,
+        _title: &str,
+        _size: (f32, f32),
+    ) -> Option<elg_platform::AccessSnapshot> {
+        None
+    }
+
+    /// Does what a screen reader asked of a node of the tree that was last given. Returns whether
+    /// anything was done. Called as an event handler, like [`input`](Self::input).
+    fn perform_accessibility(
+        &mut self,
+        _target: u64,
+        _action: &elg_platform::AccessibilityAction,
+    ) -> bool {
+        false
+    }
+
     /// Gives the content the menu bar of the app and a way to end the run, before the window opens.
     /// Content that draws the bar in its window, or hears the shortcuts of its items, takes it.
     fn attach_menu_bar(&mut self, _bar: &elg_ui::MenuBar, _app: &crate::AppHandle) {}

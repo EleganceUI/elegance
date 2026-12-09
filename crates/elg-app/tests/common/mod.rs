@@ -148,6 +148,8 @@ pub struct Control {
     pub clipboard_now: RefCell<Option<String>>,
     /// Makes putting something on the clipboard, and reading it, fail.
     pub clipboard_fails: Cell<bool>,
+    /// The trees that screen readers were given, in order.
+    pub access: RefCell<Vec<(WindowId, elg_platform::AccessSnapshot)>>,
 }
 
 struct FakeWindowShared {
@@ -246,6 +248,13 @@ impl FakePlatform {
 }
 
 impl Platform for FakePlatform {
+    fn update_accessibility(&mut self, window: WindowId, tree: &elg_platform::AccessSnapshot) {
+        self.control
+            .access
+            .borrow_mut()
+            .push((window, tree.clone()));
+    }
+
     fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error> {
         if self
             .control
