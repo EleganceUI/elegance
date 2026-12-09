@@ -333,12 +333,15 @@ impl RowSelection {
     fn reveal(&self, key: &ItemKey) {
         let row = self.rows.borrow().get(key).copied();
 
+        // A row that is made but not placed yet has no place to scroll to.
+        let placed = |tree: &crate::tree::TreeRef, row| tree.frame(row).is_some();
+
         match (row, self.tree()) {
-            (Some(row), Some(tree)) => {
+            (Some(row), Some(tree)) if placed(&tree, row) => {
                 self.pending.borrow_mut().take();
                 tree.reveal(row);
             }
-            (None, Some(tree)) => {
+            (_, Some(tree)) => {
                 *self.pending.borrow_mut() = Some((key.clone(), REVEAL_TRIES));
 
                 self.reveal_near(&tree, key);

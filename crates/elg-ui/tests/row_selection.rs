@@ -575,3 +575,44 @@ fn the_rows_of_a_lazy_stack_are_selected_by_key_built_or_not() {
 
     elg_animation::set_frame_time(0.0);
 }
+
+#[test]
+fn a_row_that_is_far_out_in_a_lazy_stack_of_rows_that_differ_in_height_is_brought_into_sight() {
+    elg_animation::set_frame_time(100.0);
+
+    let chosen = State::new(None::<i32>);
+    let items: Vec<i32> = (0..1000).collect();
+    let mut window = Window::fill(ScrollView::new(
+        LazyVStack::new(ForEach::new(
+            State::new(items),
+            |item| *item,
+            // What is made is not what the stack first thinks the rows are.
+            |item| square().frame(100.0, if *item < 500 { 20.0 } else { 60.0 }),
+        ))
+        .spacing(0.0)
+        .selection(chosen.clone())
+        .row_style(PlainRowStyle),
+    ));
+
+    flush(&mut window);
+    window.click(50.0, 10.0);
+    flush(&mut window);
+    press(&mut window, Key::End, Modifiers::default());
+
+    for step in 0..80 {
+        elg_animation::set_frame_time(100.0 + f64::from(step) * 0.05);
+        flush(&mut window);
+    }
+
+    assert_eq!(chosen.get(), Some(999));
+
+    // The last row, 60 points high, is at the bottom of the view.
+    window.click(50.0, 90.0);
+    flush(&mut window);
+    assert_eq!(chosen.get(), Some(999));
+
+    press(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(chosen.get(), Some(998));
+
+    elg_animation::set_frame_time(0.0);
+}
