@@ -8,13 +8,13 @@ mod container;
 mod control;
 mod decoration;
 mod dispatcher;
-#[allow(dead_code)]
 mod editor;
 mod effects;
 mod environment;
 mod environment_ext;
 mod event_element;
 mod events;
+mod field_state;
 mod focus;
 mod focus_ring;
 mod font;
@@ -34,6 +34,7 @@ mod slider;
 mod stacks;
 mod target;
 mod text;
+mod text_field;
 mod theme;
 mod toggle;
 mod tokens;
@@ -96,6 +97,10 @@ pub use slider::{
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use target::{EventBinding, EventTarget};
 pub use text::{Text, TextAlignment};
+pub use text_field::{
+    AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextField,
+    TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
+};
 pub use theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
     ThemeColors, ThemeKey, TintExt, TintKey,
