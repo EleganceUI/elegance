@@ -128,6 +128,8 @@ pub trait NumberInputExt: IntoView + Sized {
 
 impl<V: IntoView> NumberInputExt for V {}
 
+/// The most digits that a number can be asked to show after the point.
+const MOST_DIGITS: usize = 30;
 /// The most digits that a number without a number of decimals shows after the point.
 const MOST_DECIMALS: usize = 6;
 /// How far the pointer goes before a press scrubs.
@@ -457,15 +459,28 @@ impl Logic {
         }
     }
 
+    /// What a step is, which is 1 where the app gave something that is not a number or is not finite.
     fn step(&self) -> f64 {
-        self.step.get(&self.environment)
+        let step = self.step.get(&self.environment);
+
+        if step.is_finite() { step } else { 1.0 }
     }
 
-    /// The number held in range, and whole for a whole number.
+    /// The number held in range, and whole for a whole number, which is in range too: the range is
+    /// narrowed to the whole numbers it holds, as from 2.6 down to 2.
     fn clamped(&self, value: f64) -> f64 {
-        let value = value.clamp(self.min(), self.max());
+        if !self.integer {
+            return value.clamp(self.min(), self.max());
+        }
 
-        if self.integer { value.round() } else { value }
+        let (min, max) = (self.min().ceil(), self.max().floor());
+
+        // A range with no whole number in it holds the one nearest what is asked.
+        if min > max {
+            return value.round().clamp(max, min);
+        }
+
+        value.round().clamp(min, max)
     }
 
     fn format(&self, value: f64) -> String {
@@ -476,7 +491,9 @@ impl Logic {
         let decimals = if self.integer {
             Some(0)
         } else {
-            usize::try_from(self.decimals.get(&self.environment)).ok()
+            usize::try_from(self.decimals.get(&self.environment))
+                .ok()
+                .map(|decimals| decimals.min(MOST_DIGITS))
         };
 
         default_format(value, decimals)
@@ -573,16 +590,16 @@ impl Logic {
 
                 let live = untrack(|| write.live.get(&write.environment));
 
-                if live
-                    && let Some(number) = write.parse(&typed)
-                    && number >= untrack(|| write.min())
-                    && number <= untrack(|| write.max())
-                {
-                    write.value.set(if write.integer {
+                if live && let Some(number) = write.parse(&typed) {
+                    let number = if write.integer {
                         number.round()
                     } else {
                         number
-                    });
+                    };
+
+                    if number >= untrack(|| write.min()) && number <= untrack(|| write.max()) {
+                        write.value.set(number);
+                    }
                 }
 
                 write.text.set(typed);
@@ -678,6 +695,13 @@ struct ScrubHandler {
 impl EventHandler for ScrubHandler {
     fn pointer(&mut self, event: &PointerEvent, _: Rect) -> EventResult {
         if event.button != PointerButton::Left && event.kind != PointerKind::Cancel {
+            return EventResult::NONE;
+        }
+
+        // A number input that cannot be changed cannot be scrubbed, or edited by a click.
+        if event.kind == PointerKind::Down
+            && untrack(|| self.logic.environment.get::<DisabledKey>())
+        {
             return EventResult::NONE;
         }
 

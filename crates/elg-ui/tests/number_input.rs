@@ -562,3 +562,66 @@ fn a_live_input_does_not_apply_a_number_below_the_range_either() {
 
     assert_eq!(value.get(), 5.0);
 }
+
+#[test]
+fn a_disabled_number_input_is_not_scrubbed_and_a_click_does_not_edit_it() {
+    let value = State::new(10.0_f64);
+    let mut window = Window::sized(
+        NumberInput::new(value.clone())
+            .into_view()
+            .frame(120.0, 32.0)
+            .disabled(true),
+        200.0,
+        60.0,
+    );
+
+    window.move_to(40.0, 16.0);
+    window.down(40.0, 16.0);
+    window.move_to(80.0, 16.0);
+    window.up(80.0, 16.0);
+    assert_eq!(value.get(), 10.0);
+
+    window.click(40.0, 16.0);
+    assert_eq!(window.focus.focused(), None);
+}
+
+#[test]
+fn a_whole_number_stays_inside_a_range_that_has_a_fraction_at_its_end() {
+    let value = State::new(1_i32);
+    let mut window = window(NumberInput::integer(value.clone()).min(0.5).max(2.6));
+
+    focus_field(&mut window);
+    type_(&mut window, "9");
+    key(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(value.get(), 2);
+
+    type_(&mut window, "-4");
+    key(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(value.get(), 1);
+}
+
+#[test]
+fn a_step_that_is_not_a_number_or_not_finite_is_a_step_of_one() {
+    for step in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let value = State::new(5.0_f64);
+        let mut window = window(NumberInput::new(value.clone()).step(step));
+
+        focus_field(&mut window);
+        key(&mut window, Key::Up, Modifiers::default());
+        assert_eq!(value.get(), 6.0, "{step}");
+
+        window.move_to(40.0, 16.0);
+        window.down(40.0, 16.0);
+        window.move_to(48.0, 16.0);
+        assert!(value.get().is_finite(), "{step}");
+        window.up(48.0, 16.0);
+    }
+}
+
+#[test]
+fn a_huge_number_of_decimals_is_held_to_a_number_that_fits() {
+    let value = State::new(1.0_f64);
+    let mut window = window(NumberInput::new(value).decimals(i32::MAX));
+
+    assert!(shown(&mut window).len() <= 40);
+}

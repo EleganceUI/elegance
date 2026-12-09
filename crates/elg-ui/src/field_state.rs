@@ -444,7 +444,7 @@ impl FieldState {
                     self.scroll.x = caret_x - room;
                 }
 
-                self.scroll.x = self.scroll.x.clamp(0.0, content_width - room);
+                self.scroll.x = self.scroll.x.max(0.0).min((content_width - room).max(0.0));
             }
         }
 
