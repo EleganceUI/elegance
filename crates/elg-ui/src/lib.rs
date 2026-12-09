@@ -26,6 +26,7 @@ mod progress;
 mod prop;
 mod selection;
 mod shapes;
+mod slider;
 mod stacks;
 mod target;
 mod text;
@@ -77,6 +78,10 @@ pub use progress::{
 pub use prop::{IntoProp, Prop};
 pub use selection::SelectionSlot;
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
+pub use slider::{
+    AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
+    SliderStyleKey,
+};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use target::{EventBinding, EventTarget};
 pub use text::{Text, TextAlignment};

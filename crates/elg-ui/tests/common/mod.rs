@@ -19,6 +19,7 @@ pub struct Window {
     pub events: EventDispatcher,
     pub root: ElementId,
     mount: Mount,
+    proposal: ProposedSize,
 }
 
 fn white() -> Color {
@@ -75,7 +76,14 @@ impl Window {
             events,
             root,
             mount,
+            proposal,
         }
+    }
+
+    /// Lays the window's content out again, as the app does before each frame.
+    pub fn relayout(&self) {
+        self.tree.size_that_fits(self.root, self.proposal);
+        self.tree.place(self.root, Point::default(), self.proposal);
     }
 
     pub fn path_at(&self, x: f32, y: f32) -> Vec<ElementId> {
