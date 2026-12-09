@@ -364,3 +364,57 @@ fn a_picker_with_no_options_is_an_empty_track() {
     assert_eq!(shown.len(), 1);
     assert!(shown[0].rect.width <= 200.0 && shown[0].rect.height.is_finite());
 }
+
+#[test]
+fn a_menu_picker_shows_the_chosen_option_on_a_button_and_chooses_from_a_menu() {
+    let choice = State::new(2);
+    let mut window = Window::sized(
+        elg_ui::window_layer(
+            Picker::new(choice.clone(), [(1, "One"), (2, "Two"), (3, "Three")])
+                .into_view()
+                .picker_style(elg_ui::MenuPickerStyle),
+        ),
+        300.0,
+        200.0,
+    );
+
+    window.frame();
+    window.relayout();
+
+    let rows = |window: &Window| {
+        fn walk(window: &Window, id: elg_ui::ElementId, found: &mut Vec<elg_ui::ElementId>) {
+            if window.tree.name(id) == Some("MenuItem") {
+                found.push(id);
+            }
+
+            for child in window.tree.children(id) {
+                walk(window, child, found);
+            }
+        }
+
+        let mut found = Vec::new();
+
+        walk(window, window.root, &mut found);
+
+        found
+    };
+
+    assert!(rows(&window).is_empty());
+
+    window.click(20.0, 15.0);
+    window.frame();
+    window.relayout();
+
+    let found = rows(&window);
+
+    assert_eq!(found.len(), 3, "a row for each option");
+
+    let third = window.tree.frame(found[2]).unwrap();
+
+    window.click(third.x + 5.0, third.y + 5.0);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(choice.get(), 3);
+    assert!(rows(&window).is_empty(), "the menu closed");
+}

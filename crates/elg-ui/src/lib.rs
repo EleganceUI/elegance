@@ -32,6 +32,7 @@ mod icon;
 mod layout;
 mod lazy;
 mod menu;
+mod menu_picker;
 mod modifiers;
 mod navigation;
 mod navigation_style;
@@ -109,6 +110,7 @@ pub use menu::{
     MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt, MenuStyleKey,
     PlainMenuStyle, Submenu,
 };
+pub use menu_picker::MenuPickerStyle;
 pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
 };
