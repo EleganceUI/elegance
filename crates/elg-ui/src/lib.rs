@@ -20,6 +20,7 @@ mod handlers;
 mod layout;
 mod modifiers;
 mod paint;
+mod progress;
 mod prop;
 mod selection;
 mod shapes;
@@ -61,6 +62,10 @@ pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
 };
 pub use paint::DisplayList;
+pub use progress::{
+    AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
+    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
+};
 pub use prop::{IntoProp, Prop};
 pub use selection::SelectionSlot;
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};

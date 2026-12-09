@@ -1,0 +1,568 @@
+//! The progress indicator: how far along something is, or that it is busy. A style draws it; the
+//! built-in ones are a bar and a ring.
+//!
+//! Without a fraction, the default style is a ring of 20 points with a line of 3 points, in the
+//! tint, that makes one turn a second at a constant speed. With one it is a bar as wide as it is
+//! offered (160 points where the width is open) and 6 points tall, filled with the tint to the
+//! fraction on a track in the outline colour. The sizes are the tokens
+//! `classic.size.progress.*` and `classic.stroke.progress.ring_line`.
+
+use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::environment_ext::EnvironmentExt;
+use crate::layout::Layout;
+use crate::paint::DisplayList;
+use crate::prop::{IntoProp, Prop};
+use crate::shapes::stroke_command;
+use crate::theme::{ThemeColor, TintKey};
+use crate::tree::{Change, ElementId, ElementKind};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_core::seconds_now;
+use elg_display::{Clip, Command, RectCommand};
+use elg_geometry::{CornerRadii, LineCap, Path, Point, ProposedSize, Rect, Size, StrokeStyle};
+use elg_paint::{Color, ShapeStyle};
+use elg_reactive::untrack;
+use std::f32::consts::TAU;
+use std::rc::Rc;
+
+/// How long the ring that shows activity takes to turn once, in seconds.
+pub const RING_PERIOD: f64 = 1.0;
+/// How long a segment of the bar that shows activity takes to cross it, in seconds.
+const BAR_PERIOD: f64 = 1.4;
+
+/// What a [`ProgressStyle`] draws from.
+#[derive(Clone)]
+pub struct ProgressConfiguration {
+    fraction: Prop<Option<f32>>,
+    environment: EnvironmentValues,
+}
+
+impl ProgressConfiguration {
+    /// How far along it is, from 0 to 1; none while that is not known. A tracked read.
+    pub fn fraction(&self) -> Option<f32> {
+        self.fraction.get(&self.environment)
+    }
+
+    /// The fraction as a prop, to give to what draws it.
+    pub fn fraction_prop(&self) -> Prop<Option<f32>> {
+        let fraction = self.fraction.clone();
+        let environment = self.environment.clone();
+
+        Prop::from_fn(move || fraction.get(&environment))
+    }
+}
+
+/// How a progress indicator looks.
+pub trait ProgressStyle: 'static {
+    /// The appearance of an indicator, made once for it, where the environment of the indicator is
+    /// current.
+    fn make_body(&self, progress: ProgressConfiguration) -> View;
+}
+
+/// A style of progress indicators as the environment holds it.
+#[derive(Clone)]
+pub struct AnyProgressStyle(Rc<dyn ProgressStyle>);
+
+impl AnyProgressStyle {
+    pub fn new(style: impl ProgressStyle) -> Self {
+        Self(Rc::new(style))
+    }
+}
+
+/// The style of the progress indicators below, which is read when one is made.
+pub struct ProgressStyleKey;
+
+impl EnvironmentKey for ProgressStyleKey {
+    type Value = AnyProgressStyle;
+
+    const NAME: &'static str = "elg.progress_style";
+
+    fn default_value(_: &EnvironmentValues) -> AnyProgressStyle {
+        AnyProgressStyle::new(DefaultProgressStyle)
+    }
+}
+
+/// The style of the progress indicators inside a view.
+pub trait ProgressExt: IntoView + Sized {
+    fn progress_style(self, style: impl ProgressStyle) -> View {
+        self.environment::<ProgressStyleKey>(AnyProgressStyle::new(style))
+    }
+}
+
+impl<V: IntoView> ProgressExt for V {}
+
+/// How far along something is, or that it is busy. Its look is the style's.
+#[derive(Clone)]
+pub struct Progress {
+    fraction: Prop<Option<f32>>,
+}
+
+impl Progress {
+    /// A progress that is `fraction` of the way, from 0 to 1.
+    pub fn new(fraction: impl IntoProp<f32>) -> Self {
+        let fraction = fraction.into_prop();
+
+        Self::optional(Prop::from_environment(move |environment| {
+            Some(fraction.get(environment))
+        }))
+    }
+
+    /// A progress that is `fraction` of the way, or busy while that is none.
+    pub fn optional(fraction: impl IntoProp<Option<f32>>) -> Self {
+        Self {
+            fraction: fraction.into_prop(),
+        }
+    }
+
+    /// A progress that shows activity of unknown length.
+    pub fn indeterminate() -> Self {
+        Self::optional(None)
+    }
+}
+
+impl Default for Progress {
+    fn default() -> Self {
+        Self::indeterminate()
+    }
+}
+
+impl IntoView for Progress {
+    fn into_view(self) -> View {
+        View::new(self)
+    }
+}
+
+impl ViewNode for Progress {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let environment = context.environment().clone();
+        let style = untrack(|| environment.get::<ProgressStyleKey>());
+        let body = style.0.make_body(ProgressConfiguration {
+            fraction: self.fraction.clone(),
+            environment,
+        });
+
+        body.lower(context)
+    }
+}
+
+/// What a built-in style draws.
+#[derive(Clone, Copy, PartialEq)]
+enum Look {
+    /// A bar, whatever the fraction.
+    Bar,
+    /// A ring, whatever the fraction.
+    Ring,
+    /// A bar with a fraction and a ring without.
+    Default,
+}
+
+/// The sizes of the indicator, from what the style says and the tokens.
+#[derive(Clone, Copy, PartialEq)]
+struct Metrics {
+    thickness: f32,
+    default_width: f32,
+    diameter: f32,
+    line_width: f32,
+}
+
+#[derive(Clone)]
+struct Indicator {
+    look: Look,
+    thickness: Option<f32>,
+    diameter: Option<f32>,
+    line_width: Option<f32>,
+    track: Prop<Color>,
+    fill: Option<Prop<Color>>,
+    fraction: Prop<Option<f32>>,
+}
+
+impl Indicator {
+    fn metrics(&self) -> Prop<Metrics> {
+        let (thickness, diameter, line_width) = (self.thickness, self.diameter, self.line_width);
+
+        Prop::from_environment(move |environment| Metrics {
+            thickness: thickness.unwrap_or_else(|| {
+                environment.token_length("classic.size.progress.linear_thickness")
+            }),
+            default_width: environment.token_length("classic.size.progress.default_width"),
+            diameter: diameter
+                .unwrap_or_else(|| environment.token_length("classic.size.progress.ring_diameter")),
+            line_width: line_width
+                .unwrap_or_else(|| environment.token_length("classic.stroke.progress.ring_line")),
+        })
+    }
+}
+
+impl ViewNode for Indicator {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(IndicatorElement {
+            look: self.look,
+            metrics: Metrics {
+                thickness: 0.0,
+                default_width: 0.0,
+                diameter: 0.0,
+                line_width: 0.0,
+            },
+            fraction: None,
+            track: Color::CLEAR,
+            fill: Color::CLEAR,
+        });
+
+        context.bind(
+            id,
+            self.metrics(),
+            |element: &mut IndicatorElement, metrics| {
+                if element.metrics == metrics {
+                    return Change::None;
+                }
+
+                element.metrics = metrics;
+
+                Change::Layout
+            },
+        );
+
+        context.bind(
+            id,
+            self.fraction.clone(),
+            |element: &mut IndicatorElement, fraction| {
+                let fraction = fraction.map(|fraction| fraction.clamp(0.0, 1.0));
+
+                if element.fraction == fraction {
+                    return Change::None;
+                }
+
+                let was_ring = element.is_ring();
+
+                element.fraction = fraction;
+
+                // A ring and a bar are not the same size.
+                if was_ring == element.is_ring() {
+                    Change::Paint
+                } else {
+                    Change::Layout
+                }
+            },
+        );
+
+        context.bind(
+            id,
+            self.track.clone(),
+            |element: &mut IndicatorElement, color| {
+                if element.track == color {
+                    return Change::None;
+                }
+
+                element.track = color;
+
+                Change::Paint
+            },
+        );
+
+        let fill = self
+            .fill
+            .clone()
+            .unwrap_or_else(|| Prop::from_environment(|environment| environment.get::<TintKey>()));
+
+        context.bind(id, fill, |element: &mut IndicatorElement, color| {
+            if element.fill == color {
+                return Change::None;
+            }
+
+            element.fill = color;
+
+            Change::Paint
+        });
+
+        id
+    }
+}
+
+struct IndicatorElement {
+    look: Look,
+    metrics: Metrics,
+    /// From 0 to 1; none while busy.
+    fraction: Option<f32>,
+    track: Color,
+    fill: Color,
+}
+
+impl IndicatorElement {
+    fn is_ring(&self) -> bool {
+        match self.look {
+            Look::Bar => false,
+            Look::Ring => true,
+            Look::Default => self.fraction.is_none(),
+        }
+    }
+}
+
+fn capsule(rect: Rect, color: Color) -> Command {
+    Command::Rect(RectCommand {
+        rect,
+        radii: CornerRadii::all(rect.width.min(rect.height) / 2.0),
+        fill: ShapeStyle::Color(color),
+        border: Color::CLEAR,
+        border_width: 0.0,
+    })
+}
+
+impl ElementKind for IndicatorElement {
+    fn name(&self) -> &'static str {
+        "Progress"
+    }
+
+    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
+        if self.is_ring() {
+            return Size::new(self.metrics.diameter, self.metrics.diameter);
+        }
+
+        let width = proposal
+            .width
+            .filter(|width| width.is_finite())
+            .unwrap_or(self.metrics.default_width);
+
+        Size::new(width, self.metrics.thickness)
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let frame = layout.frame_of(id);
+
+        // Busy: another frame is needed after each one.
+        list.animating |= self.fraction.is_none();
+
+        if self.is_ring() {
+            self.paint_ring(frame, list);
+        } else {
+            self.paint_bar(frame, list);
+        }
+    }
+}
+
+impl IndicatorElement {
+    fn paint_bar(&self, frame: Rect, list: &mut DisplayList) {
+        list.commands.push(capsule(frame, self.track));
+
+        match self.fraction {
+            Some(fraction) => {
+                let width = frame.width * fraction;
+
+                if width > 0.0 {
+                    // Never narrower than the bar is tall, or the ends would not be round.
+                    let width = width.max(frame.height);
+
+                    list.commands.push(capsule(
+                        Rect::new(frame.x, frame.y, width, frame.height),
+                        self.fill,
+                    ));
+                }
+            }
+            None => self.paint_sweep(frame, list),
+        }
+    }
+
+    /// A segment sweeping across, easing in and out each time.
+    fn paint_sweep(&self, frame: Rect, list: &mut DisplayList) {
+        let t = ((seconds_now() % BAR_PERIOD) / BAR_PERIOD) as f32;
+        let eased = t * t * (3.0 - 2.0 * t);
+        let segment = frame.width * 0.3;
+        let x = frame.x - segment + (frame.width + segment) * eased;
+
+        list.commands.push(Command::Clip(Clip {
+            rect: frame,
+            radii: CornerRadii::all(frame.height / 2.0),
+            children: vec![capsule(
+                Rect::new(x, frame.y, segment, frame.height),
+                self.fill,
+            )],
+        }));
+    }
+
+    fn paint_ring(&self, frame: Rect, list: &mut DisplayList) {
+        let line = self.metrics.line_width.min(frame.width / 2.0);
+        let radius = (frame.width.min(frame.height) - line) / 2.0;
+        let center = Point::new(frame.width / 2.0, frame.height / 2.0);
+        let origin = Point::new(frame.x, frame.y);
+        let track = StrokeStyle {
+            width: line,
+            ..StrokeStyle::default()
+        };
+        let stroke = StrokeStyle {
+            width: line,
+            cap: LineCap::Round,
+            ..StrokeStyle::default()
+        };
+
+        let mut circle = Path::new();
+
+        circle.add_circle(center, radius);
+
+        list.commands.extend(stroke_command(
+            &circle, &track, self.track, origin, list.scale,
+        ));
+
+        // In turns, clockwise from the top.
+        let (start, sweep) = match self.fraction {
+            Some(fraction) => (0.0, fraction),
+            None => (((seconds_now() % RING_PERIOD) / RING_PERIOD) as f32, 0.25),
+        };
+
+        if sweep <= 0.0 {
+            return;
+        }
+
+        let steps = ((sweep * 64.0).ceil() as usize).clamp(2, 64);
+        let mut arc = Path::new();
+
+        for step in 0..=steps {
+            let turn = start + sweep * step as f32 / steps as f32;
+            let angle = (turn - 0.25) * TAU;
+            let point = Point::new(
+                center.x + radius * angle.cos(),
+                center.y + radius * angle.sin(),
+            );
+
+            if step == 0 {
+                arc.move_to(point);
+            } else {
+                arc.line_to(point);
+            }
+        }
+
+        list.commands
+            .extend(stroke_command(&arc, &stroke, self.fill, origin, list.scale));
+    }
+}
+
+/// What a built-in style draws: the options it leaves out are the track in the outline colour,
+/// the fill in the tint, and the sizes of the tokens.
+fn indicator(
+    look: Look,
+    sizes: (Option<f32>, Option<f32>, Option<f32>),
+    colors: (Option<Prop<Color>>, Option<Prop<Color>>),
+    progress: ProgressConfiguration,
+) -> View {
+    let (thickness, diameter, line_width) = sizes;
+    let (track, fill) = colors;
+
+    View::new(Indicator {
+        look,
+        thickness,
+        diameter,
+        line_width,
+        track: track.unwrap_or_else(|| ThemeColor::Outline.into_prop()),
+        fill,
+        fraction: progress.fraction_prop(),
+    })
+}
+
+/// A bar as wide as it is offered, filled to the fraction; while busy, with a segment sweeping
+/// across it.
+#[derive(Clone, Default)]
+pub struct LinearProgressStyle {
+    track: Option<Prop<Color>>,
+    fill: Option<Prop<Color>>,
+    thickness: Option<f32>,
+}
+
+impl LinearProgressStyle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The colour behind the fill.
+    pub fn track(mut self, color: impl IntoProp<Color>) -> Self {
+        self.track = Some(color.into_prop());
+
+        self
+    }
+
+    /// The colour of the fill, instead of the tint.
+    pub fn fill(mut self, color: impl IntoProp<Color>) -> Self {
+        self.fill = Some(color.into_prop());
+
+        self
+    }
+
+    /// The height of the bar, in points.
+    pub fn thickness(mut self, thickness: f32) -> Self {
+        self.thickness = Some(thickness);
+
+        self
+    }
+}
+
+impl ProgressStyle for LinearProgressStyle {
+    fn make_body(&self, progress: ProgressConfiguration) -> View {
+        indicator(
+            Look::Bar,
+            (self.thickness, None, None),
+            (self.track.clone(), self.fill.clone()),
+            progress,
+        )
+    }
+}
+
+/// A ring filled clockwise from the top to the fraction; while busy, with an arc turning round it.
+#[derive(Clone, Default)]
+pub struct CircularProgressStyle {
+    track: Option<Prop<Color>>,
+    fill: Option<Prop<Color>>,
+    size: Option<f32>,
+    line_width: Option<f32>,
+}
+
+impl CircularProgressStyle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The colour of the ring behind the fill.
+    pub fn track(mut self, color: impl IntoProp<Color>) -> Self {
+        self.track = Some(color.into_prop());
+
+        self
+    }
+
+    /// The colour of the fill, instead of the tint.
+    pub fn fill(mut self, color: impl IntoProp<Color>) -> Self {
+        self.fill = Some(color.into_prop());
+
+        self
+    }
+
+    /// The diameter of the ring, in points.
+    pub fn size(mut self, size: f32) -> Self {
+        self.size = Some(size);
+
+        self
+    }
+
+    /// The width of the line of the ring, in points.
+    pub fn line_width(mut self, width: f32) -> Self {
+        self.line_width = Some(width);
+
+        self
+    }
+}
+
+impl ProgressStyle for CircularProgressStyle {
+    fn make_body(&self, progress: ProgressConfiguration) -> View {
+        indicator(
+            Look::Ring,
+            (None, self.size, self.line_width),
+            (self.track.clone(), self.fill.clone()),
+            progress,
+        )
+    }
+}
+
+/// What a progress indicator is when no style is set: the bar of [`LinearProgressStyle`] with a
+/// fraction, and the ring of [`CircularProgressStyle`] without.
+#[derive(Clone, Copy)]
+pub struct DefaultProgressStyle;
+
+impl ProgressStyle for DefaultProgressStyle {
+    fn make_body(&self, progress: ProgressConfiguration) -> View {
+        indicator(Look::Default, (None, None, None), (None, None), progress)
+    }
+}

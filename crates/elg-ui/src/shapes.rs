@@ -912,3 +912,26 @@ impl ViewNode for Shape {
         id
     }
 }
+
+/// The command that draws the line along `path`, with its origin at `origin`. None when the line
+/// has no area.
+pub(crate) fn stroke_command(
+    path: &Path,
+    style: &StrokeStyle,
+    color: Color,
+    origin: Point,
+    scale: f32,
+) -> Option<Command> {
+    let tolerance = FLATTEN_TOLERANCE / scale.max(0.25);
+    let polygons = polygons_with(&path.stroked(style, tolerance), tolerance);
+    let (polygons, bounds) = command_polygons(&polygons)?;
+
+    Some(Command::Path(PathCommand {
+        polygons,
+        bounds,
+        scale: 1.0,
+        offset: origin,
+        fill: ShapeStyle::Color(color),
+        rule: FillRule::NonZero,
+    }))
+}
