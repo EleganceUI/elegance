@@ -2,6 +2,7 @@
 //! them.
 
 mod button;
+mod checkbox;
 mod container;
 mod control;
 mod decoration;
@@ -37,6 +38,10 @@ mod view;
 pub use button::{
     AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
     ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
+};
+pub use checkbox::{
+    AnyCheckboxStyle, BoxCheckboxStyle, Checkbox, CheckboxConfiguration, CheckboxExt,
+    CheckboxStyle, CheckboxStyleKey,
 };
 pub use container::{ContainerLayout, container};
 pub use control::IntoBinding;
