@@ -32,7 +32,8 @@ pub struct TooltipOptions {
     pub boundary: FloatingBoundary,
     /// How long the pointer rests on the view before the tooltip shows, in seconds.
     pub delay: f64,
-    /// What it does as it comes and goes.
+    /// What it does as it comes and goes; unset, what the style says, and `PopupMotion::none()` for
+    /// none whatever the style says.
     pub motion: Option<PopupMotion>,
 }
 

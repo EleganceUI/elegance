@@ -27,7 +27,8 @@ pub struct PopoverOptions {
     pub boundary: FloatingBoundary,
     /// Whether the content has space around it.
     pub padded: Prop<bool>,
-    /// What it does as it comes and goes.
+    /// What it does as it comes and goes; unset, what the style says, and `PopupMotion::none()` for
+    /// none whatever the style says.
     pub motion: Option<PopupMotion>,
 }
 

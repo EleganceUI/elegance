@@ -431,3 +431,48 @@ fn the_sidebar_slides_out_while_the_detail_takes_its_width_when_it_is_hidden_ins
 
     set_frame_time(0.0);
 }
+
+#[test]
+fn the_sidebar_slides_in_while_the_detail_gives_up_its_width_when_it_is_shown_inside_an_animation()
+{
+    use elg_animation::{Animation, set_frame_time, with_animation};
+
+    set_frame_time(100.0);
+
+    let shown = elg_reactive::State::new(false);
+    let mut window = toggled_split(&shown);
+
+    animated_frame(&mut window);
+
+    with_animation(&Animation::linear(1.0), || shown.set(true));
+    animated_frame(&mut window);
+    set_frame_time(100.5);
+
+    let commands = window.tree.paint(window.root, 1.0).commands;
+    let sidebar = commands.iter().find_map(|command| match command {
+        Command::Rect(rect) if rect.rect.width == 240.0 => Some(rect.rect),
+        Command::Clip(clip) => clip.children.iter().find_map(|child| match child {
+            Command::Rect(rect) if rect.rect.width == 240.0 => Some(rect.rect),
+            _ => None,
+        }),
+        _ => None,
+    });
+
+    // It is half way in from the left, and the detail is half way to where it goes.
+    assert!(near(sidebar.expect("the sidebar is drawn").x, -120.0));
+
+    let detail = clips(&window).last().unwrap().rect;
+
+    assert!(detail.x > 100.0 && detail.x < 241.0, "{detail:?}");
+
+    set_frame_time(102.0);
+    window.tree.paint(window.root, 1.0);
+    animated_frame(&mut window);
+
+    let settled = clips(&window);
+
+    assert_eq!(settled.len(), 2);
+    assert!(near(settled[0].rect.x, 0.0) && near(settled[1].rect.x, 241.0));
+
+    set_frame_time(0.0);
+}
