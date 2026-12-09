@@ -164,6 +164,7 @@ pub trait PopoverExt: IntoView + Sized {
                 boundary: options.boundary,
                 dismiss: FloatingDismiss::default(),
             },
+            true,
         )
     }
 

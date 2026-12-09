@@ -48,6 +48,7 @@ mod text_field;
 mod theme;
 mod toggle;
 mod tokens;
+mod tooltip;
 mod tree;
 mod view;
 mod when;
@@ -142,6 +143,10 @@ pub use toggle::{
 };
 pub use tokens::{
     ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
+};
+pub use tooltip::{
+    AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipExt,
+    TooltipOptions, TooltipStyle, TooltipStyleKey,
 };
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};

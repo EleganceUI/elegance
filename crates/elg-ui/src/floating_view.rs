@@ -35,6 +35,8 @@ struct Shared {
     /// Makes the content, where the environment of the view is current.
     content: Rc<dyn Fn(&EnvironmentValues) -> View>,
     options: FloatingOptions,
+    /// Whether the pointer reaches the content: a tooltip is only looked at.
+    interactive: bool,
     is_presented: Binding<bool>,
     /// Counts the closings by the user, so that the effect that follows the binding runs after one
     /// even if the binding ignored what was written to it.
@@ -107,7 +109,7 @@ impl Shared {
             placement: self.options.placement,
             dismiss: self.options.dismiss,
             dismissed: Some(self.closed_by_user()),
-            interactive: true,
+            interactive: self.interactive,
             element,
             scope,
         });
@@ -272,6 +274,7 @@ struct FloatingNode {
     content: Rc<dyn Fn(&EnvironmentValues) -> View>,
     is_presented: Binding<bool>,
     options: FloatingOptions,
+    interactive: bool,
 }
 
 impl ViewNode for FloatingNode {
@@ -282,6 +285,7 @@ impl ViewNode for FloatingNode {
             context: context.clone(),
             content: self.content.clone(),
             options: self.options,
+            interactive: self.interactive,
             is_presented: self.is_presented.clone(),
             dismissals: dismissals.clone(),
             element: Cell::new(None),
@@ -335,12 +339,14 @@ pub(crate) fn floating_view(
     is_presented: Binding<bool>,
     content: Rc<dyn Fn(&EnvironmentValues) -> View>,
     options: FloatingOptions,
+    interactive: bool,
 ) -> View {
     View::new(FloatingNode {
         anchor,
         content,
         is_presented,
         options,
+        interactive,
     })
 }
 
@@ -360,6 +366,7 @@ pub trait FloatingExt: IntoView + Sized {
             is_presented.into_binding(),
             Rc::new(move |_| content()),
             options,
+            true,
         )
     }
 }
