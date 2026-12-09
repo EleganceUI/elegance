@@ -913,6 +913,28 @@ impl ViewNode for Shape {
     }
 }
 
+/// The command that fills `path` with `fill`, with its origin at `origin`. Every subpath counts as
+/// closed. None when nothing is enclosed.
+pub(crate) fn fill_command(
+    path: &Path,
+    fill: ShapeStyle,
+    rule: FillRule,
+    origin: Point,
+    scale: f32,
+) -> Option<Command> {
+    let tolerance = FLATTEN_TOLERANCE / scale.max(0.25);
+    let (polygons, bounds) = command_polygons(&polygons_with(path, tolerance))?;
+
+    Some(Command::Path(PathCommand {
+        polygons,
+        bounds,
+        scale: 1.0,
+        offset: origin,
+        fill,
+        rule,
+    }))
+}
+
 /// The command that draws the line along `path`, with its origin at `origin`. None when the line
 /// has no area.
 pub(crate) fn stroke_command(

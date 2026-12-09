@@ -316,6 +316,27 @@ impl Runtime {
         ok
     }
 
+    /// Runs `f` with the node as what reads, so that it depends on what `f` reads instead of on
+    /// what it read before.
+    pub(crate) fn run_reading<R>(&self, id: NodeId, f: impl FnOnce() -> R) -> R {
+        self.unlink_sources(id);
+
+        let previous = self.observer.replace(Some(id));
+
+        self.running.set(self.running.get() + 1);
+
+        let result = catch_unwind(AssertUnwindSafe(f));
+
+        self.observer.set(previous);
+        self.running.set(self.running.get() - 1);
+        self.with_node(id, |n| n.status = Status::Clean);
+
+        match result {
+            Ok(value) => value,
+            Err(payload) => resume_unwind(payload),
+        }
+    }
+
     fn run(&self, id: NodeId) -> bool {
         let Some((kind, f)) = self.with_node(id, |n| (n.kind, n.run.take())) else {
             return true;

@@ -53,6 +53,47 @@ pub fn start_effect(mut f: impl FnMut() + 'static, priority: bool) {
     });
 }
 
+/// A place to read state in, on demand: what [`Tracker::track`] reads is what the tracker depends
+/// on, and once any of it changes, the tracker tells that, once, and depends on nothing until it is
+/// asked to track again.
+pub struct Tracker {
+    id: runtime::NodeId,
+}
+
+/// Starts a tracker owned by the current scope, which calls `changed` after something it read
+/// changed. Panics with a usage error when no scope is current.
+pub fn tracker(mut changed: impl FnMut() + 'static) -> Tracker {
+    let Some(scope) = scope::current_scope() else {
+        throw_usage(
+            "tracker() must be called while building views, so it has an owner that ends it",
+        );
+    };
+    let owner: Weak<_> = Rc::downgrade(&scope);
+    let mut started = false;
+    let run = Box::new(move || {
+        // The first run is the start; after it, what runs is a change of what was read.
+        if std::mem::replace(&mut started, true) {
+            changed();
+        }
+
+        Outcome::Unchanged
+    });
+    let id = with_runtime(|rt| rt.new_node(Kind::Effect, Some(run), Some(owner), false));
+
+    scope.nodes.borrow_mut().push(id);
+    with_runtime(|rt| rt.update(id));
+
+    Tracker { id }
+}
+
+impl Tracker {
+    /// Runs `f` and returns what it returns, and depends on what it reads, instead of on what it
+    /// read the last time.
+    pub fn track<R>(&self, f: impl FnOnce() -> R) -> R {
+        with_runtime(|rt| rt.run_reading(self.id, f))
+    }
+}
+
 /// Runs `f` without making the running effect or computed value depend on what `f` reads.
 pub fn untrack<R>(f: impl FnOnce() -> R) -> R {
     struct Restore;

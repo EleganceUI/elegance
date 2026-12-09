@@ -597,3 +597,66 @@ fn a_computed_can_be_read_again_from_inside_its_own_with() {
     });
     assert_eq!(seen, (2, 10));
 }
+
+#[test]
+fn a_tracker_tells_once_that_what_it_read_changed_and_reads_again_when_asked() {
+    let _owner = owner();
+    let (a, b) = (State::new(1), State::new(10));
+    let told = log();
+    let sink = told.clone();
+    let tracker = tracker(move || push(&sink, "changed"));
+
+    // Creating it is not a change, and reading outside it is not tracked.
+    flush_effects();
+    assert!(told.borrow().is_empty());
+
+    let read = tracker.track(|| a.get() + 1);
+
+    assert_eq!(read, 2);
+
+    b.set(11);
+    flush_effects();
+    assert!(told.borrow().is_empty(), "b was not read");
+
+    a.set(2);
+    flush_effects();
+    assert_eq!(*told.borrow(), ["changed"]);
+
+    // It depends on nothing until it tracks again.
+    a.set(3);
+    flush_effects();
+    assert_eq!(told.borrow().len(), 1);
+
+    // What it tracks now is what it depends on, not what it read before.
+    tracker.track(|| b.get());
+    a.set(4);
+    flush_effects();
+    assert_eq!(told.borrow().len(), 1);
+    b.set(12);
+    flush_effects();
+    assert_eq!(told.borrow().len(), 2);
+}
+
+#[test]
+fn a_panic_in_what_a_tracker_tracks_goes_on_and_the_tracker_works_after() {
+    let _owner = owner();
+    let state = State::new(0);
+    let told = Rc::new(std::cell::Cell::new(0));
+    let sink = told.clone();
+    let tracker = tracker(move || sink.set(sink.get() + 1));
+    let read = state.clone();
+    let caught = catch_unwind(AssertUnwindSafe(|| {
+        tracker.track(|| {
+            read.get();
+            panic!("drawing");
+        })
+    }));
+
+    assert!(caught.is_err());
+
+    // What was read before the panic still counts.
+    state.set(1);
+    flush_effects();
+    assert_eq!(told.get(), 1);
+    assert_eq!(tracker.track(|| state.get()), 1);
+}

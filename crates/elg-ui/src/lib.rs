@@ -3,6 +3,7 @@
 
 mod branch;
 mod button;
+mod canvas;
 mod checkbox;
 mod clipboard;
 mod container;
@@ -62,6 +63,7 @@ pub use button::{
     AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
     ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
 };
+pub use canvas::{GraphicsContext, canvas};
 pub use checkbox::{
     AnyCheckboxStyle, BoxCheckboxStyle, Checkbox, CheckboxConfiguration, CheckboxExt,
     CheckboxStyle, CheckboxStyleKey,
