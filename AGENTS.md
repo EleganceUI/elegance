@@ -28,8 +28,9 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-geometry` | points, rectangles, transforms, paths |
 | `elg-reactive` | state, bindings, computed values, effects, scopes, timers |
 | `elg-animation` | frame clock, curves, springs, `Animated`, transactions |
-| `elg-paint`, `elg-display` | colours and shape styles; the display list a frame is drawn from |
-| `elg-text` | fonts, shaping, layout of text, glyph atlas |
+| `elg-paint` | colours, gradients, shape styles, filters |
+| `elg-text` | fonts, shaping, layout of text, glyph fields and the atlas |
+| `elg-display` | the display list that a frame is drawn from |
 | `elg-net` | HTTP fetching and the HTTP cache |
 | `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
 | `elg-platform`, `elg-platform-winit` | the platform interface; its winit implementation |
@@ -45,8 +46,8 @@ Do not reopen these in a change; if one is in the way, say so and ask.
 - No C API. Rust is the only public surface.
 - Windowing is winit 0.30, with small per-OS crates for menus, tray, notifications and dialogs.
   Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30.
-- Text is pure Rust (rustybuzz, swash or skrifa, our own MSDF generation). No HarfBuzz, FreeType or
-  msdfgen.
+- Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
+  multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.
 - Rendering is wgpu, pinned to exactly `=31.0.1`: GPU image interop uses wgpu-hal hooks that semver
   does not cover.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
@@ -119,9 +120,9 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - GPU tests skip when there is no adapter; set `ELG_GPU_REQUIRED=1` to make that a failure. Real
   window tests run under `xvfb-run` on the software adapter, at scales 1 and 1.5; `cargo xtask ci`
   does that when `xvfb-run` is installed.
-- Some state is global to the process: the UI task queue, frame time, the reactive runtime of the
-  thread. A test that depends on it takes the mutex of its file or resets what it set (for example
-  `set_frame_time(0.0)` at its end).
+- Some state is shared between tests. The UI task queue is global to the process, so a test that
+  waits for pixels or a fetch takes the mutex of its file. Frame time and the reactive runtime belong
+  to the thread; a test that moves the clock puts it back (`set_frame_time(0.0)` at its end).
 - Drive the window the way the app does. In `elg-ui` tests, call `window.frame()` between pointer
   events when effects must run, and put an animated layout under `LayoutAnimationScope` the way the
   run loop does.
