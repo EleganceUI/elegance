@@ -1,0 +1,564 @@
+//! The scroll view: its layout, what the wheel, the keys, the bars and focus do to the offset, and
+//! how what is under the pointer follows it.
+
+mod common;
+
+use common::{Stops, Window, square};
+use elg_animation::set_frame_time;
+use elg_display::{Command, RectCommand, Scroll};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_paint::ShapeStyle;
+use elg_platform::Key;
+use elg_reactive::State;
+use elg_ui::{
+    EventExt, If, KeyKind, ScrollAxes, ScrollEvent, ScrollPosition, ScrollView, VStack, ViewExt,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+/// A scroll view of 20 by 100 over a column 400 tall, from the corner of the window.
+fn tall() -> Window {
+    Window::sized(ScrollView::new(square().frame(20.0, 400.0)), 20.0, 100.0)
+}
+
+fn wheel(window: &mut Window, dx: f32, dy: f32, precise: bool) -> bool {
+    let mut event = ScrollEvent::new(Point::new(5.0, 5.0), dx, dy);
+
+    event.precise = precise;
+    window.events.scroll(event);
+
+    window.events.consumed()
+}
+
+fn scrolls(window: &Window, scale: f32) -> Vec<Scroll> {
+    window
+        .tree
+        .paint(window.root, scale)
+        .commands
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Scroll(scroll) => Some(scroll),
+            _ => None,
+        })
+        .collect()
+}
+
+/// How far the first scroll view in the window is scrolled, as it is drawn.
+fn offset(window: &Window) -> Point {
+    scrolls(window, 1.0)[0].offset
+}
+
+fn rects(window: &Window) -> Vec<RectCommand> {
+    window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .into_iter()
+        .filter_map(|command| match command {
+            Command::Rect(rect) => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The thumbs of the scroll bars, which are drawn after the scroll command.
+fn bars(window: &Window) -> Vec<Rect> {
+    rects(window)
+        .into_iter()
+        .filter(|rect| {
+            near(rect.radii.top_left, 3.0) && matches!(rect.fill, ShapeStyle::Color(c) if c.a < 0.6)
+        })
+        .map(|rect| rect.rect)
+        .collect()
+}
+
+fn key(window: &mut Window, key: Key) -> bool {
+    window.key(KeyKind::Down, key)
+}
+
+/// Lets time pass for what is gliding.
+fn after(seconds: f64) {
+    set_frame_time(seconds);
+}
+
+#[test]
+fn a_scroll_view_takes_all_it_is_offered_and_its_contents_size_where_nothing_is() {
+    let window = tall();
+
+    assert_eq!(
+        window.tree.frame(window.root).unwrap().size(),
+        Size::new(20.0, 100.0)
+    );
+
+    let ideal = window
+        .tree
+        .size_that_fits(window.root, ProposedSize::default());
+
+    assert_eq!(ideal, Size::new(20.0, 400.0));
+
+    let across = window.tree.size_that_fits(
+        window.root,
+        ProposedSize {
+            width: Some(50.0),
+            height: None,
+        },
+    );
+
+    assert_eq!(across, Size::new(50.0, 400.0));
+}
+
+#[test]
+fn the_content_starts_at_the_corner_along_the_axes_that_scroll_and_is_centred_across_them() {
+    let window = Window::sized(ScrollView::new(square().frame(160.0, 288.0)), 180.0, 100.0);
+    let scroll = &scrolls(&window, 1.0)[0];
+    let Command::Rect(content) = &scroll.children[0] else {
+        panic!("{scroll:?}");
+    };
+
+    assert!(near(content.rect.x, 10.0) && near(content.rect.y, 0.0));
+
+    let both = Window::sized(
+        ScrollView::new(square().frame(400.0, 288.0)).axes(ScrollAxes::Both),
+        180.0,
+        100.0,
+    );
+    let scroll = &scrolls(&both, 1.0)[0];
+    let Command::Rect(content) = &scroll.children[0] else {
+        panic!("{scroll:?}");
+    };
+
+    assert!(near(content.rect.x, 0.0) && near(content.rect.width, 400.0));
+}
+
+#[test]
+fn a_wheel_scrolls_by_what_it_says_and_a_notch_glides_where_a_fine_scroll_does_not() {
+    let mut window = tall();
+
+    after(10.0);
+    assert!(wheel(&mut window, 0.0, 30.0, true));
+    assert_eq!(offset(&window), Point::new(0.0, 30.0));
+
+    // A notch glides over 0.16 seconds.
+    after(20.0);
+    assert!(wheel(&mut window, 0.0, 48.0, false));
+    assert_eq!(offset(&window), Point::new(0.0, 30.0));
+
+    after(20.08);
+    let half = offset(&window).y;
+
+    assert!(half > 30.0 && half < 78.0, "{half}");
+
+    after(20.2);
+    assert_eq!(offset(&window), Point::new(0.0, 78.0));
+    after(0.0);
+}
+
+#[test]
+fn the_offset_is_held_in_range_and_a_wheel_that_cannot_move_it_goes_to_the_view_around() {
+    let mut window = tall();
+
+    assert!(wheel(&mut window, 0.0, 1000.0, true));
+    assert_eq!(offset(&window), Point::new(0.0, 300.0));
+
+    // At the end it is not taken.
+    assert!(!wheel(&mut window, 0.0, 5.0, true));
+
+    assert!(wheel(&mut window, 0.0, -1000.0, true));
+    assert_eq!(offset(&window), Point::new(0.0, 0.0));
+    assert!(!wheel(&mut window, 0.0, -5.0, true));
+
+    // A view that does not scroll that way does not take that way.
+    assert!(!wheel(&mut window, 20.0, 0.0, true));
+}
+
+#[test]
+fn an_inner_scroll_view_that_cannot_move_lets_the_outer_one_scroll() {
+    // The inner view has all its content in sight, so what it is given is the outer view's.
+    let inner = ScrollView::new(square().frame(20.0, 100.0)).frame(20.0, 100.0);
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(inner)
+                .child(square().frame(20.0, 300.0)),
+        ),
+        20.0,
+        200.0,
+    );
+
+    assert!(wheel(&mut window, 0.0, 30.0, true));
+    assert_eq!(offset(&window), Point::new(0.0, 30.0));
+}
+
+#[test]
+fn a_view_that_scrolls_sideways_only_takes_the_notches_of_a_wheel() {
+    let mut window = Window::sized(
+        ScrollView::new(square().frame(300.0, 20.0)).axes(ScrollAxes::Horizontal),
+        100.0,
+        20.0,
+    );
+
+    // A notch of a wheel is sideways; a fine scroll of a touch pad is not turned.
+    assert!(wheel(&mut window, 0.0, 30.0, false));
+    after(10.0);
+    assert_eq!(offset(&window), Point::new(30.0, 0.0));
+    assert!(!wheel(&mut window, 0.0, 30.0, true));
+    set_frame_time(0.0);
+}
+
+#[test]
+fn the_offset_the_renderer_is_given_is_on_whole_pixels_of_the_window() {
+    let mut window = tall();
+
+    assert!(wheel(&mut window, 0.0, 10.3, true));
+
+    for (scale, expected) in [(1.0_f32, 10.0_f32), (2.0, 10.5), (1.5, 10.0), (1.25, 10.4)] {
+        let offset = scrolls(&window, scale)[0].offset.y;
+
+        assert!(near(offset, expected), "{scale}: {offset}");
+    }
+}
+
+#[test]
+fn what_is_under_the_pointer_is_what_is_drawn_there_after_scrolling() {
+    let clicks = Rc::new(Cell::new(Vec::new()));
+    let log = clicks.clone();
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(60.0, 100.0))
+                .child(square().frame(60.0, 100.0).on_click(move |_| {
+                    let mut seen = log.take();
+
+                    seen.push(2);
+                    log.set(seen);
+                }))
+                .child(square().frame(60.0, 100.0)),
+        ),
+        60.0,
+        100.0,
+    );
+
+    window.click(10.0, 50.0);
+    assert!(clicks.take().is_empty());
+
+    assert!(wheel(&mut window, 0.0, 100.0, true));
+    window.click(10.0, 50.0);
+
+    assert_eq!(clicks.take(), vec![2]);
+}
+
+#[test]
+fn the_keys_a_view_inside_does_not_take_scroll_by_a_line_a_page_or_to_an_end() {
+    let stops = Stops::new();
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(stops.stop("a"))
+                .child(square().frame(20.0, 400.0)),
+        ),
+        50.0,
+        100.0,
+    );
+
+    window.press(Key::Tab);
+
+    let top = |window: &Window| offset(window).y;
+
+    assert!(key(&mut window, Key::Down));
+    after(10.0);
+    assert_eq!(top(&window), 40.0);
+
+    assert!(key(&mut window, Key::PageDown));
+    after(20.0);
+    assert_eq!(top(&window), 130.0);
+
+    assert!(key(&mut window, Key::Up));
+    after(30.0);
+    assert_eq!(top(&window), 90.0);
+
+    assert!(key(&mut window, Key::End));
+    after(40.0);
+    let end = top(&window);
+
+    assert!(end > 300.0);
+    assert!(
+        !key(&mut window, Key::End),
+        "nothing more to do: the key goes on"
+    );
+
+    assert!(key(&mut window, Key::Home));
+    after(50.0);
+    assert_eq!(top(&window), 0.0);
+
+    // Keys that are not for it are not taken.
+    assert!(!key(&mut window, Key::Letter('Q')));
+    assert!(!key(&mut window, Key::Space));
+    set_frame_time(0.0);
+}
+
+#[test]
+fn tab_to_a_view_that_is_out_of_sight_scrolls_to_it() {
+    let stops = Stops::new();
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(stops.stop("a"))
+                .child(square().frame(20.0, 300.0))
+                .child(stops.stop("b")),
+        ),
+        50.0,
+        100.0,
+    );
+
+    set_frame_time(0.0);
+    window.press(Key::Tab);
+    assert_eq!(offset(&window).y, 0.0);
+
+    window.press(Key::Tab);
+    set_frame_time(10.0);
+
+    // The second view is at the bottom of the content: it is in sight now.
+    assert!(offset(&window).y > 200.0, "{:?}", offset(&window));
+
+    window.press(Key::Tab);
+    set_frame_time(20.0);
+    assert!(offset(&window).y < 5.0, "back to the first");
+    set_frame_time(0.0);
+}
+
+fn long_view() -> Window {
+    // The content of the golden dump: 160 by 288 in a view of 180 by 100.
+    Window::sized(
+        ScrollView::new(square().frame(160.0, 288.0)).frame(180.0, 100.0),
+        200.0,
+        60.0,
+    )
+}
+
+#[test]
+fn the_bars_are_hidden_until_the_pointer_is_over_and_then_the_thumb_is_the_one_of_the_golden_dump()
+{
+    let mut window = long_view();
+
+    set_frame_time(0.0);
+    assert!(bars(&window).is_empty());
+
+    window.move_to(90.0, 50.0);
+    window.frame();
+    set_frame_time(1.0);
+
+    let shown = bars(&window);
+
+    assert_eq!(shown.len(), 1);
+    assert!(near(shown[0].x, 172.0) && near(shown[0].y, 2.0));
+    assert!(near(shown[0].width, 6.0) && near(shown[0].height, 33.333));
+
+    // Fading out when the pointer leaves, after a pause.
+    window.events.pointer_left();
+    window.frame();
+    set_frame_time(1.5);
+    assert!(!bars(&window).is_empty());
+    set_frame_time(5.0);
+    assert!(bars(&window).is_empty());
+    set_frame_time(0.0);
+}
+
+#[test]
+fn both_axes_have_a_bar_and_the_corner_is_left_free() {
+    let mut window = Window::sized(
+        ScrollView::new(square().frame(400.0, 288.0))
+            .axes(ScrollAxes::Both)
+            .frame(180.0, 100.0),
+        200.0,
+        60.0,
+    );
+
+    window.move_to(90.0, 50.0);
+    window.frame();
+    set_frame_time(1.0);
+
+    let shown = bars(&window);
+
+    assert_eq!(shown.len(), 2);
+    assert!(near(shown[0].height, 33.333));
+    assert!(near(shown[1].x, 2.0) && near(shown[1].y, 92.0));
+    assert!(near(shown[1].width, 75.6) && near(shown[1].height, 6.0));
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_view_that_fits_has_no_bar_and_bars_can_be_left_out() {
+    let mut window = Window::sized(
+        ScrollView::new(square().frame(160.0, 50.0)).frame(180.0, 100.0),
+        200.0,
+        60.0,
+    );
+
+    window.move_to(90.0, 50.0);
+    window.frame();
+    set_frame_time(1.0);
+    assert!(bars(&window).is_empty());
+
+    let mut none = Window::sized(
+        ScrollView::new(square().frame(160.0, 288.0))
+            .shows_indicators(false)
+            .frame(180.0, 100.0),
+        200.0,
+        60.0,
+    );
+
+    none.move_to(90.0, 50.0);
+    none.frame();
+    assert!(bars(&none).is_empty());
+    set_frame_time(0.0);
+}
+
+#[test]
+fn dragging_a_thumb_scrolls_by_its_travel_and_the_press_is_the_bars_and_not_the_contents() {
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    let mut window = Window::sized(
+        ScrollView::new(
+            square()
+                .frame(180.0, 288.0)
+                .on_click(move |_| counted.set(counted.get() + 1)),
+        )
+        .frame(180.0, 100.0),
+        200.0,
+        60.0,
+    );
+
+    set_frame_time(0.0);
+    window.move_to(90.0, 50.0);
+    window.frame();
+    set_frame_time(1.0);
+
+    // The thumb is 33.3 long on a track of 96: the travel is 62.7 for the range of 188.
+    window.move_to(175.0, 10.0);
+    window.down(175.0, 10.0);
+    window.move_to(175.0, 10.0 + 31.35);
+    window.up(175.0, 10.0 + 31.35);
+
+    let moved = offset(&window).y;
+
+    assert!(near(moved, 94.0), "{moved}");
+    assert_eq!(clicks.get(), 0, "the press was the bar's");
+
+    // Where there is no bar, the content has it.
+    window.click(50.0, 50.0);
+    assert_eq!(clicks.get(), 1);
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_scroll_position_scrolls_it_from_code_also_before_it_is_built() {
+    let position = ScrollPosition::new();
+
+    position.scroll_to_end(false);
+
+    let window = Window::sized(
+        ScrollView::new(square().frame(20.0, 400.0)).position(position.clone()),
+        20.0,
+        100.0,
+    );
+
+    assert_eq!(offset(&window).y, 300.0);
+
+    position.scroll_to_top(false);
+    window.relayout();
+    assert_eq!(offset(&window).y, 0.0);
+
+    position.scroll_to_end(true);
+    window.relayout();
+    assert_eq!(offset(&window).y, 0.0, "it glides");
+    set_frame_time(100.0);
+    assert_eq!(offset(&window).y, 300.0);
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_position_that_outlives_its_scroll_view_does_nothing() {
+    let position = ScrollPosition::new();
+
+    {
+        let window = Window::sized(
+            ScrollView::new(square().frame(20.0, 400.0)).position(position.clone()),
+            20.0,
+            100.0,
+        );
+
+        position.scroll_to_end(false);
+        window.relayout();
+    }
+
+    position.scroll_to_end(false);
+    position.scroll_to_top(true);
+}
+
+#[test]
+fn a_view_that_sticks_to_the_end_stays_there_as_the_content_grows_and_stays_put_when_scrolled_back()
+{
+    let more = State::new(false);
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 100.0))
+                .child(square().frame(20.0, 100.0))
+                .child(If::new(more.clone(), square().frame(20.0, 100.0))),
+        )
+        .sticks_to_end(true),
+        20.0,
+        100.0,
+    );
+
+    // It starts at the end.
+    assert_eq!(offset(&window).y, 100.0);
+
+    more.set(true);
+    window.frame();
+    window.relayout();
+    assert_eq!(offset(&window).y, 200.0, "it went with the end");
+
+    // Scrolled back, it stays where it is as the content grows.
+    assert!(wheel(&mut window, 0.0, -1000.0, true));
+    more.set(false);
+    window.frame();
+    window.relayout();
+    more.set(true);
+    window.frame();
+    window.relayout();
+    assert_eq!(offset(&window).y, 0.0);
+}
+
+#[test]
+fn a_view_that_shrinks_its_content_is_held_in_range() {
+    let more = State::new(true);
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 200.0))
+                .child(If::new(more.clone(), square().frame(20.0, 200.0))),
+        ),
+        20.0,
+        100.0,
+    );
+
+    assert!(wheel(&mut window, 0.0, 1000.0, true));
+    assert_eq!(offset(&window).y, 300.0);
+
+    more.set(false);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(offset(&window).y, 100.0);
+}

@@ -1,0 +1,944 @@
+//! The scroll view: content that is larger than the room it has, shown through it and moved by the
+//! wheel, the keys, the scroll bars, and what takes focus.
+
+use crate::environment::EnvironmentValues;
+use crate::events::{
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
+    ScrollEvent, contains,
+};
+use crate::layout::Layout;
+use crate::paint::DisplayList;
+use crate::prop::{IntoProp, Prop};
+use crate::target::{EventBinding, HandlerRef};
+use crate::theme::ThemeColor;
+use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::{Animated, Animation};
+use elg_display::{Command, RectCommand, Scroll};
+use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{GesturePhase, Key, PointerButton};
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+/// What an arrow key scrolls.
+const LINE: f32 = 40.0;
+/// How much room is left around what is scrolled into sight.
+const REVEAL_MARGIN: f32 = 8.0;
+/// The space between a scroll bar and the edge.
+const BAR_INSET: f32 = 2.0;
+const BAR_THICKNESS: f32 = 6.0;
+const MIN_THUMB: f32 = 24.0;
+/// Extra room to grab a thumb in.
+const THUMB_GRAB_SLOP: f32 = 4.0;
+/// How opaque a scroll bar is when it shows fully.
+const INDICATOR_ALPHA: f32 = 0.55;
+
+/// Which ways a scroll view scrolls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScrollAxes {
+    Vertical,
+    Horizontal,
+    Both,
+}
+
+impl ScrollAxes {
+    fn scrolls(self, axis: Axis) -> bool {
+        matches!(
+            (self, axis),
+            (Self::Both, _)
+                | (Self::Vertical, Axis::Vertical)
+                | (Self::Horizontal, Axis::Horizontal)
+        )
+    }
+}
+
+/// What a scroll position was asked to do.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Request {
+    Top { animated: bool },
+    End { animated: bool },
+}
+
+/// Scrolls a scroll view from code: make one, give it to the scroll view, and call it from event
+/// handlers. Copies are of the same scroll view.
+#[derive(Clone, Default)]
+pub struct ScrollPosition {
+    target: Rc<RefCell<Target>>,
+}
+
+#[derive(Default)]
+struct Target {
+    state: Option<Weak<RefCell<ScrollState>>>,
+    request: Option<Request>,
+}
+
+impl ScrollPosition {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Scrolls to the top, keeping the horizontal offset. It is done in the next layout of the scroll
+    /// view; before it is built, in its first.
+    pub fn scroll_to_top(&self, animated: bool) {
+        self.ask(Request::Top { animated });
+    }
+
+    /// Scrolls to the end, keeping the horizontal offset.
+    pub fn scroll_to_end(&self, animated: bool) {
+        self.ask(Request::End { animated });
+    }
+
+    fn ask(&self, request: Request) {
+        let state = {
+            let mut target = self.target.borrow_mut();
+
+            target.request = Some(request);
+            target.state.as_ref().and_then(Weak::upgrade)
+        };
+
+        // The view that asks to be laid out again, if it is there.
+        if let Some(state) = state {
+            let (tree, id) = {
+                let state = state.borrow();
+
+                (state.tree.as_ref().and_then(WeakTreeRef::upgrade), state.id)
+            };
+
+            if let (Some(tree), Some(id)) = (tree, id) {
+                tree.invalidate_layout(id);
+            }
+        }
+    }
+}
+
+/// Content that is shown through a window of its own, which is all the room that the scroll view is
+/// offered: the content has its ideal size along the axes that scroll, and what is offered across.
+/// The wheel, a touch pad, the keys that the view in focus does not take (the arrows, Page Up and Down,
+/// Home and End), dragging the scroll bars, and Tab to a view that is out of sight scroll it.
+pub struct ScrollView {
+    content: View,
+    axes: ScrollAxes,
+    shows_indicators: Prop<bool>,
+    sticks_to_end: Prop<bool>,
+    position: Option<ScrollPosition>,
+}
+
+impl ScrollView {
+    /// A scroll view that scrolls up and down.
+    pub fn new(content: impl IntoView) -> Self {
+        Self {
+            content: content.into_view(),
+            axes: ScrollAxes::Vertical,
+            shows_indicators: Prop::Value(true),
+            sticks_to_end: Prop::Value(false),
+            position: None,
+        }
+    }
+
+    pub fn axes(mut self, axes: ScrollAxes) -> Self {
+        self.axes = axes;
+
+        self
+    }
+
+    /// Whether scroll bars show, while it scrolls or the pointer is over it; they do by default.
+    pub fn shows_indicators(mut self, shows: impl IntoProp<bool>) -> Self {
+        self.shows_indicators = shows.into_prop();
+
+        self
+    }
+
+    /// For logs: it starts at the end, and while it is scrolled to the end it stays there as the
+    /// content grows, without animating. Scrolled back, it stays where it is.
+    pub fn sticks_to_end(mut self, sticks: impl IntoProp<bool>) -> Self {
+        self.sticks_to_end = sticks.into_prop();
+
+        self
+    }
+
+    /// A position to scroll it from code with.
+    pub fn position(mut self, position: ScrollPosition) -> Self {
+        self.position = Some(position);
+
+        self
+    }
+}
+
+impl IntoView for ScrollView {
+    fn into_view(self) -> View {
+        View::new(self)
+    }
+}
+
+/// What is known of a scroll view where its handler and its element both need it.
+struct ScrollState {
+    axes: ScrollAxes,
+    shows_indicators: bool,
+    sticks_to_end: bool,
+    /// Where it was laid out, and the size of the content then.
+    viewport: Rect,
+    content_size: Size,
+    /// Where the offset is heading.
+    target: Point,
+    offset_x: Animated<f32>,
+    offset_y: Animated<f32>,
+    /// How opaque the scroll bars are.
+    indicators: Animated<f32>,
+    /// It is scrolled to the end, so that a view that sticks to it goes with it.
+    pinned: bool,
+    hovered: bool,
+    /// The scroll bar being dragged, and where the press was and the offset then.
+    dragging: Option<Axis>,
+    drag_start: Point,
+    drag_offset: Point,
+    id: Option<ElementId>,
+    tree: Option<WeakTreeRef>,
+    position: Option<ScrollPosition>,
+    environment: EnvironmentValues,
+}
+
+/// The scroll bar of an axis: where it is, and how far the thumb can move.
+struct Thumb {
+    rect: Rect,
+    travel: f32,
+}
+
+impl ScrollState {
+    fn scrolls(&self, axis: Axis) -> bool {
+        self.axes.scrolls(axis)
+    }
+
+    /// How far the content can be scrolled along each axis.
+    fn max_offset(&self) -> Point {
+        Point::new(
+            if self.scrolls(Axis::Horizontal) {
+                (self.content_size.width - self.viewport.width).max(0.0)
+            } else {
+                0.0
+            },
+            if self.scrolls(Axis::Vertical) {
+                (self.content_size.height - self.viewport.height).max(0.0)
+            } else {
+                0.0
+            },
+        )
+    }
+
+    /// Where the offset is now, within the range.
+    fn offset(&self) -> Point {
+        let max = self.max_offset();
+
+        Point::new(
+            self.offset_x.current().clamp(0.0, max.x),
+            self.offset_y.current().clamp(0.0, max.y),
+        )
+    }
+
+    fn asks_for_frames(&self) -> bool {
+        self.offset_x.animating() || self.offset_y.animating() || self.indicators.animating()
+    }
+
+    /// Scrolls to `target`, within the range, gliding there if there is an animation. Returns whether
+    /// it moved.
+    fn scroll_to(&mut self, target: Point, animation: Option<&Animation>) -> bool {
+        let max = self.max_offset();
+        let clamp = |value: f32, max: f32| {
+            if value.is_nan() {
+                0.0
+            } else {
+                value.clamp(0.0, max)
+            }
+        };
+        let target = Point::new(clamp(target.x, max.x), clamp(target.y, max.y));
+
+        if target == self.target {
+            return false;
+        }
+
+        self.target = target;
+        self.offset_x.set(target.x, animation);
+        self.offset_y.set(target.y, animation);
+        // At the end: it follows the end as the content grows.
+        self.pinned = target.y >= max.y - 0.5;
+
+        true
+    }
+
+    fn show_indicators(&mut self) {
+        self.indicators.set(1.0, None);
+    }
+
+    /// Fades the scroll bars out after a pause, unless the pointer is on the view or a bar is held.
+    fn fade_indicators(&mut self) {
+        if self.hovered || self.dragging.is_some() {
+            return;
+        }
+
+        let fade = Animation::ease_out(0.4).delay(0.8);
+
+        self.indicators.set(0.0, Some(&fade));
+    }
+
+    fn thumb(&self, axis: Axis) -> Option<Thumb> {
+        let vertical = axis == Axis::Vertical;
+        let (view, content) = if vertical {
+            (self.viewport.height, self.content_size.height)
+        } else {
+            (self.viewport.width, self.content_size.width)
+        };
+
+        if !self.shows_indicators || !self.scrolls(axis) || content <= view + 0.5 {
+            return None;
+        }
+
+        // The corner is left free when both bars show.
+        let other = axis == Axis::Horizontal && self.thumb(Axis::Vertical).is_some();
+        let track = view
+            - 2.0 * BAR_INSET
+            - if other {
+                BAR_THICKNESS + BAR_INSET
+            } else {
+                0.0
+            };
+        let full = (track * view / content).clamp(MIN_THUMB.min(track), track.max(0.0));
+        let travel = track - full;
+        let max = if vertical {
+            self.max_offset().y
+        } else {
+            self.max_offset().x
+        };
+        let offset = if vertical {
+            self.offset_y.current()
+        } else {
+            self.offset_x.current()
+        }
+        .clamp(0.0, max);
+        let position = if max > 0.0 {
+            offset / max * travel
+        } else {
+            0.0
+        };
+        let rect = if vertical {
+            Rect::new(
+                self.viewport.max_x() - BAR_INSET - BAR_THICKNESS,
+                self.viewport.y + BAR_INSET + position,
+                BAR_THICKNESS,
+                full,
+            )
+        } else {
+            Rect::new(
+                self.viewport.x + BAR_INSET + position,
+                self.viewport.max_y() - BAR_INSET - BAR_THICKNESS,
+                full,
+                BAR_THICKNESS,
+            )
+        };
+
+        Some(Thumb { rect, travel })
+    }
+
+    /// The scroll bar a point is on, if the bars show.
+    fn thumb_at(&self, point: Point) -> Option<Axis> {
+        // Bars that are hidden do not take clicks from the content.
+        if !self.hovered && self.indicators.current() < 0.05 {
+            return None;
+        }
+
+        [Axis::Vertical, Axis::Horizontal].into_iter().find(|axis| {
+            self.thumb(*axis)
+                .is_some_and(|thumb| contains(thumb.rect.inset(-THUMB_GRAB_SLOP), point))
+        })
+    }
+
+    /// Does what a scroll position was asked, now that sizes are known.
+    fn apply_request(&mut self) {
+        let Some(position) = self.position.clone() else {
+            return;
+        };
+        let Some(request) = position.target.borrow_mut().request.take() else {
+            return;
+        };
+
+        let animation = Animation::smooth(0.45);
+        let how = |animated: bool| animated.then_some(&animation);
+        let max = self.max_offset();
+
+        match request {
+            Request::Top { animated } => {
+                self.scroll_to(Point::new(self.target.x, 0.0), how(animated));
+            }
+            Request::End { animated } => {
+                self.scroll_to(Point::new(self.target.x, max.y), how(animated));
+            }
+        }
+
+        self.show_indicators();
+        self.fade_indicators();
+    }
+
+    /// Scrolls the least that brings `rect`, which is in the scroll view's own space as drawn, into
+    /// sight with a margin, or to its start where it is longer than the view.
+    fn reveal(&mut self, rect: Rect) -> bool {
+        let offset = self.offset();
+        let fit = |start: f32, length: f32, view: f32, current: f32| {
+            let start = start - REVEAL_MARGIN;
+            let length = length + 2.0 * REVEAL_MARGIN;
+
+            if start < current || length > view {
+                start
+            } else if start + length > current + view {
+                start + length - view
+            } else {
+                current
+            }
+        };
+        let mut target = self.target;
+
+        if self.scrolls(Axis::Vertical) {
+            target.y = fit(
+                rect.y - self.viewport.y + offset.y,
+                rect.height,
+                self.viewport.height,
+                self.target.y,
+            );
+        }
+
+        if self.scrolls(Axis::Horizontal) {
+            target.x = fit(
+                rect.x - self.viewport.x + offset.x,
+                rect.width,
+                self.viewport.width,
+                self.target.x,
+            );
+        }
+
+        let animation = Animation::ease_out(0.25);
+        let moved = self.scroll_to(target, Some(&animation));
+
+        if moved {
+            self.show_indicators();
+            self.fade_indicators();
+        }
+
+        moved
+    }
+}
+
+type Shared = Rc<RefCell<ScrollState>>;
+
+impl ViewNode for ScrollView {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let state: Shared = Rc::new(RefCell::new(ScrollState {
+            axes: self.axes,
+            shows_indicators: true,
+            sticks_to_end: false,
+            viewport: Rect::default(),
+            content_size: Size::default(),
+            target: Point::default(),
+            offset_x: Animated::new(0.0),
+            offset_y: Animated::new(0.0),
+            indicators: Animated::new(0.0),
+            pinned: true,
+            hovered: false,
+            dragging: None,
+            drag_start: Point::default(),
+            drag_offset: Point::default(),
+            id: None,
+            tree: Some(context.tree().downgrade()),
+            position: self.position.clone(),
+            environment: context.environment().clone(),
+        }));
+
+        if let Some(position) = &self.position {
+            position.target.borrow_mut().state = Some(Rc::downgrade(&state));
+        }
+
+        let handler: HandlerRef = Rc::new(RefCell::new(ScrollHandler {
+            state: state.clone(),
+        }));
+        let id = context.tree().insert(ScrollElement {
+            state: state.clone(),
+            binding: EventBinding {
+                handler,
+                enabled: true,
+                filtered: true,
+                environment: context.environment().clone(),
+            },
+        });
+
+        state.borrow_mut().id = Some(id);
+
+        context.bind(
+            id,
+            self.shows_indicators.clone(),
+            |element: &mut ScrollElement, shows| {
+                element.state.borrow_mut().shows_indicators = shows;
+
+                Change::Paint
+            },
+        );
+
+        context.bind(
+            id,
+            self.sticks_to_end.clone(),
+            |element: &mut ScrollElement, sticks| {
+                let mut state = element.state.borrow_mut();
+
+                if state.sticks_to_end == sticks {
+                    return Change::None;
+                }
+
+                state.sticks_to_end = sticks;
+
+                Change::Layout
+            },
+        );
+
+        let content = self.content.lower(&context.with_spacer_axis(None));
+
+        context.tree().attach(id, content);
+
+        id
+    }
+}
+
+struct ScrollElement {
+    state: Shared,
+    binding: EventBinding,
+}
+
+impl ScrollElement {
+    fn content(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+}
+
+impl ElementKind for ScrollElement {
+    fn name(&self) -> &'static str {
+        "ScrollView"
+    }
+
+    fn event_binding(&self) -> Option<EventBinding> {
+        Some(self.binding.clone())
+    }
+
+    /// The content is laid out in place, and drawn and hit moved by the offset.
+    fn content_offset(&self) -> Point {
+        let offset = self.state.borrow().offset();
+
+        Point::new(-offset.x, -offset.y)
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        let Some(content) = Self::content(layout, id) else {
+            return Size::default();
+        };
+        let ideal = layout.size_that_fits(content, self.content_proposal(proposal));
+
+        // It takes all it is offered; where nothing is, it is as big as its content.
+        Size::new(
+            proposal
+                .width
+                .filter(|w| w.is_finite())
+                .unwrap_or(ideal.width),
+            proposal
+                .height
+                .filter(|h| h.is_finite())
+                .unwrap_or(ideal.height),
+        )
+    }
+
+    fn arrange(&mut self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect, _: ProposedSize) {
+        let Some(content) = Self::content(layout, id) else {
+            return;
+        };
+        let inner = self.content_proposal(ProposedSize {
+            width: Some(bounds.width),
+            height: Some(bounds.height),
+        });
+        let size = layout.size_that_fits(content, inner);
+
+        {
+            let mut state = self.state.borrow_mut();
+
+            state.viewport = bounds;
+            state.content_size = size;
+
+            let max = state.max_offset();
+
+            // Staying in range when the content or the view changed size.
+            if state.target.x > max.x || state.target.y > max.y {
+                let target = Point::new(state.target.x.min(max.x), state.target.y.min(max.y));
+
+                state.target = target;
+                state.offset_x.set(target.x, None);
+                state.offset_y.set(target.y, None);
+            }
+
+            // Following the end, which moved: go with it.
+            if state.sticks_to_end
+                && state.pinned
+                && state.scrolls(Axis::Vertical)
+                && state.target.y != max.y
+            {
+                state.target.y = max.y;
+                state.offset_y.set(max.y, None);
+            }
+
+            state.apply_request();
+        }
+
+        // Along the axes that scroll the content starts at the corner; across them it is centred.
+        let state = self.state.borrow();
+        let x = if state.scrolls(Axis::Horizontal) {
+            bounds.x
+        } else {
+            bounds.x + (bounds.width - size.width) / 2.0
+        };
+        let y = if state.scrolls(Axis::Vertical) {
+            bounds.y
+        } else {
+            bounds.y + (bounds.height - size.height) / 2.0
+        };
+
+        drop(state);
+
+        layout.place(content, Point::new(x, y), inner);
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let Some(content) = Self::content(layout, id) else {
+            return;
+        };
+        let viewport = layout.frame_of(id);
+        let mut inner = list.scratch();
+
+        layout.paint(content, &mut inner);
+        list.absorb(&inner);
+
+        let state = self.state.borrow();
+        let offset = state.offset();
+        let scale = if list.scale > 0.0 { list.scale } else { 1.0 };
+        let whole = |value: f32| (value * scale).round() / scale;
+
+        // The content is where it was laid out, and the renderer moves it by the offset, on whole
+        // pixels of the window.
+        list.commands.push(Command::Scroll(Scroll {
+            id: id.number() + 1,
+            viewport,
+            offset: Point::new(whole(offset.x), whole(offset.y)),
+            children: inner.commands,
+        }));
+
+        if state.asks_for_frames() {
+            list.animating = true;
+        }
+
+        let visibility = state.indicators.current().clamp(0.0, 1.0);
+
+        if visibility <= 0.0 {
+            return;
+        }
+
+        let mut color = state.environment.color(ThemeColor::Secondary);
+
+        color.a *= INDICATOR_ALPHA * visibility;
+
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            if let Some(thumb) = state.thumb(axis) {
+                list.commands.push(Command::Rect(RectCommand {
+                    rect: thumb.rect,
+                    radii: CornerRadii::all(BAR_THICKNESS / 2.0),
+                    fill: ShapeStyle::Color(color),
+                    border: Color::CLEAR,
+                    border_width: 0.0,
+                }));
+            }
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        let frame = layout.frame_of(id);
+
+        if !contains(frame, point) {
+            // Clipped.
+            return false;
+        }
+
+        let (on_bar, offset) = {
+            let state = self.state.borrow();
+
+            (state.thumb_at(point).is_some(), state.offset())
+        };
+
+        if !on_bar && let Some(content) = Self::content(layout, id) {
+            // The content is drawn moved by the offset, and so is hit there.
+            layout.hit_test(
+                content,
+                Point::new(point.x + offset.x, point.y + offset.y),
+                path,
+            );
+        }
+
+        // The empty space inside still scrolls.
+        true
+    }
+
+    fn reveal(&mut self, rect: Rect) -> bool {
+        self.state.borrow_mut().reveal(rect)
+    }
+}
+
+impl ScrollElement {
+    /// The content has its ideal size along the axes that scroll, and the size offered across them.
+    fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
+        let state = self.state.borrow();
+
+        ProposedSize {
+            width: if state.scrolls(Axis::Horizontal) {
+                None
+            } else {
+                proposal.width
+            },
+            height: if state.scrolls(Axis::Vertical) {
+                None
+            } else {
+                proposal.height
+            },
+        }
+    }
+}
+
+struct ScrollHandler {
+    state: Shared,
+}
+
+impl ScrollHandler {
+    /// Another frame is wanted, as what is shown moved.
+    fn moved(&self) {
+        let (tree, id) = {
+            let state = self.state.borrow();
+
+            (state.tree.as_ref().and_then(WeakTreeRef::upgrade), state.id)
+        };
+
+        if let (Some(tree), Some(id)) = (tree, id) {
+            tree.invalidate_paint(id);
+        }
+    }
+
+    fn wheel(&self, event: &ScrollEvent) -> EventResult {
+        let mut dx = event.dx;
+        let mut dy = event.dy;
+        let mut state = self.state.borrow_mut();
+
+        // The notches of a wheel scroll a view that scrolls only sideways, which it only gets when a
+        // gesture starts over it. A touch pad scrolls sideways by itself.
+        if state.axes == ScrollAxes::Horizontal && dx == 0.0 && !event.precise {
+            std::mem::swap(&mut dx, &mut dy);
+        }
+
+        let dx = if state.scrolls(Axis::Horizontal) {
+            dx
+        } else {
+            0.0
+        };
+        let dy = if state.scrolls(Axis::Vertical) {
+            dy
+        } else {
+            0.0
+        };
+
+        if dx == 0.0 && dy == 0.0 {
+            return EventResult::NONE;
+        }
+
+        let animation = Animation::ease_out(0.16);
+        let target = Point::new(state.target.x + dx, state.target.y + dy);
+        let moved = state.scroll_to(target, (!event.precise).then_some(&animation));
+
+        // At the end, an outer scroll view may take it.
+        if !moved {
+            return EventResult::NONE;
+        }
+
+        state.show_indicators();
+        state.fade_indicators();
+
+        EventResult {
+            consumed: true,
+            redraw: true,
+            cancellable: false,
+        }
+    }
+}
+
+impl EventHandler for ScrollHandler {
+    fn scroll(&mut self, event: &ScrollEvent, _: Rect) -> EventResult {
+        // A touch pad's gesture follows its fingers, and the coasting that the system adds is not
+        // taken: a view glides on its own.
+        if event.momentum {
+            return EventResult::NONE;
+        }
+
+        let result = match event.phase {
+            GesturePhase::None
+            | GesturePhase::Began
+            | GesturePhase::Changed
+            | GesturePhase::Ended
+            | GesturePhase::Cancelled => self.wheel(event),
+        };
+
+        if result.redraw {
+            self.moved();
+        }
+
+        result
+    }
+
+    fn hover(&mut self, inside: bool) -> EventResult {
+        {
+            let mut state = self.state.borrow_mut();
+
+            state.hovered = inside;
+
+            if inside {
+                let appear = Animation::ease_out(0.15);
+
+                state.indicators.set(1.0, Some(&appear));
+            } else {
+                state.fade_indicators();
+            }
+        }
+
+        self.moved();
+
+        EventResult::NONE
+    }
+
+    fn hover_delay(&self) -> Option<HoverDelay> {
+        Some(HoverDelay::default())
+    }
+
+    fn pointer(&mut self, event: &PointerEvent, _: Rect) -> EventResult {
+        let result = {
+            let mut state = self.state.borrow_mut();
+
+            match event.kind {
+                PointerKind::Down if event.button == PointerButton::Left => {
+                    state.dragging = state.thumb_at(event.location);
+
+                    if state.dragging.is_none() {
+                        return EventResult::NONE;
+                    }
+
+                    state.drag_start = event.location;
+                    state.drag_offset = state.target;
+                    state.show_indicators();
+
+                    EventResult {
+                        consumed: true,
+                        redraw: true,
+                        cancellable: false,
+                    }
+                }
+                PointerKind::Move => {
+                    let Some(axis) = state.dragging else {
+                        return EventResult::NONE;
+                    };
+
+                    let Some(thumb) = state.thumb(axis).filter(|thumb| thumb.travel > 0.0) else {
+                        return EventResult::consumed();
+                    };
+
+                    // The thumb follows the pointer: its travel is the whole range.
+                    let max = state.max_offset();
+                    let mut target = state.drag_offset;
+
+                    if axis == Axis::Vertical {
+                        target.y += (event.location.y - state.drag_start.y) * max.y / thumb.travel;
+                    } else {
+                        target.x += (event.location.x - state.drag_start.x) * max.x / thumb.travel;
+                    }
+
+                    state.scroll_to(target, None);
+
+                    EventResult {
+                        consumed: true,
+                        redraw: true,
+                        cancellable: false,
+                    }
+                }
+                PointerKind::Up | PointerKind::Cancel => {
+                    if state.dragging.take().is_none() {
+                        return EventResult::NONE;
+                    }
+
+                    state.fade_indicators();
+
+                    EventResult {
+                        consumed: true,
+                        redraw: true,
+                        cancellable: false,
+                    }
+                }
+                _ => return EventResult::NONE,
+            }
+        };
+
+        self.moved();
+
+        result
+    }
+
+    fn key(&mut self, event: &KeyEvent) -> EventResult {
+        if event.kind != KeyKind::Down {
+            return EventResult::NONE;
+        }
+
+        let result = {
+            let mut state = self.state.borrow_mut();
+            let page = (state.viewport.height * 0.9).max(LINE);
+            let max = state.max_offset();
+            let mut target = state.target;
+
+            match event.key {
+                Key::Up => target.y -= LINE,
+                Key::Down => target.y += LINE,
+                Key::PageUp => target.y -= page,
+                Key::PageDown => target.y += page,
+                Key::Home => target.y = 0.0,
+                Key::End => target.y = max.y,
+                Key::Left => target.x -= LINE,
+                Key::Right => target.x += LINE,
+                _ => return EventResult::NONE,
+            }
+
+            let animation = Animation::ease_out(0.2);
+
+            if !state.scroll_to(target, Some(&animation)) {
+                return EventResult::NONE;
+            }
+
+            state.show_indicators();
+            state.fade_indicators();
+
+            EventResult {
+                consumed: true,
+                redraw: true,
+                cancellable: false,
+            }
+        };
+
+        self.moved();
+
+        result
+    }
+}

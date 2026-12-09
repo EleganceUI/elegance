@@ -25,6 +25,13 @@ pub struct ElementId {
     generation: u32,
 }
 
+impl ElementId {
+    /// A number that is the element's and no other that is, or was, in the tree.
+    pub(crate) fn number(self) -> u64 {
+        u64::from(self.generation) << 32 | u64::from(self.index)
+    }
+}
+
 /// What an element is and does. Layout, painting and hit testing are methods of it in the slices
 /// that bring them.
 pub trait ElementKind: Any {
@@ -82,6 +89,12 @@ pub trait ElementKind: Any {
     /// The handler of events the element has, if it has one.
     fn event_binding(&self) -> Option<EventBinding> {
         None
+    }
+
+    /// Brings `rect`, a place of something inside the element as it is drawn now and in the space
+    /// that the element is laid out in, into sight, by scrolling. Returns whether anything moved.
+    fn reveal(&mut self, _rect: elg_geometry::Rect) -> bool {
+        false
     }
 
     /// How far what is inside the element is drawn, and hit, from where it was laid out.
@@ -454,6 +467,43 @@ impl TreeRef {
         let binding = self.borrow().get(id)?.kind.as_ref()?.event_binding()?;
 
         Some(EventTarget::new(id, binding))
+    }
+
+    /// Scrolls the views that scroll what is around the element `id` far enough that it is in
+    /// sight, where it is drawn now, and returns whether any scrolled.
+    pub fn reveal(&self, id: ElementId) -> bool {
+        let Some(frame) = self.frame(id) else {
+            return false;
+        };
+        let shift = self.drawn_shift(id);
+        let drawn = frame.translated(shift.x, shift.y);
+        let mut scrolled = false;
+        let mut above = self.parent(id);
+
+        while let Some(ancestor) = above {
+            // Where it is drawn, in the space that the ancestor is laid out in.
+            let outer = self.drawn_shift(ancestor);
+            let rect = drawn.translated(-outer.x, -outer.y);
+
+            let mut tree = self.borrow_mut();
+
+            if let Some(kind) = tree
+                .get_mut(ancestor)
+                .and_then(|content| content.kind.as_mut())
+            {
+                scrolled |= kind.reveal(rect);
+            }
+
+            drop(tree);
+
+            above = self.parent(ancestor);
+        }
+
+        if scrolled {
+            self.borrow_mut().changed = true;
+        }
+
+        scrolled
     }
 
     /// How far what is drawn inside the element is from where it was laid out: the offsets of the

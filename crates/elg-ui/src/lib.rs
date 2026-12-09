@@ -30,6 +30,7 @@ mod paint;
 mod picker;
 mod progress;
 mod prop;
+mod scroll;
 mod selection;
 mod separator;
 mod shapes;
@@ -98,6 +99,7 @@ pub use progress::{
     ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
 };
 pub use prop::{IntoProp, Prop};
+pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use selection::SelectionSlot;
 pub use separator::Separator;
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
