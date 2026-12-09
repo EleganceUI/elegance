@@ -1229,13 +1229,13 @@ impl EventDispatcher {
                 Some(false)
             }
             Key::Letter('A') => {
-                if !slot.select_all() {
-                    return None;
-                }
+                // The key is taken when the window has a selected text, even one with nothing to
+                // select.
+                slot.selected()?;
 
                 self.consumed = true;
 
-                Some(true)
+                Some(slot.select_all())
             }
             _ => None,
         }

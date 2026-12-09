@@ -348,3 +348,19 @@ fn the_track_is_the_outline_of_the_theme_in_the_scheme_of_the_window() {
     assert_eq!(rects(&commands)[0].2, dark);
     assert_ne!(dark, outline());
 }
+
+#[test]
+fn a_fraction_that_is_not_a_number_is_none_of_the_way() {
+    let ring = Shown::new(
+        Progress::new(f32::NAN)
+            .into_view()
+            .progress_style(CircularProgressStyle::new()),
+    );
+    let (commands, _) = ring.painted(None);
+
+    assert_eq!(commands.len(), 1, "a track and no arc");
+
+    let (commands, _) = Shown::new(Progress::new(f32::NAN)).painted(Some(100.0));
+
+    assert_eq!(rects(&commands).len(), 1, "a track and no fill");
+}

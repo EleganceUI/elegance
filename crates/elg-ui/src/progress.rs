@@ -225,7 +225,14 @@ impl ViewNode for Indicator {
             id,
             self.fraction.clone(),
             |element: &mut IndicatorElement, fraction| {
-                let fraction = fraction.map(|fraction| fraction.clamp(0.0, 1.0));
+                // Nothing is as far along as a fraction that is not a number.
+                let fraction = fraction.map(|fraction| {
+                    if fraction.is_nan() {
+                        0.0
+                    } else {
+                        fraction.clamp(0.0, 1.0)
+                    }
+                });
 
                 if element.fraction == fraction {
                     return Change::None;
@@ -378,8 +385,11 @@ impl IndicatorElement {
     }
 
     fn paint_ring(&self, frame: Rect, list: &mut DisplayList) {
-        let line = self.metrics.line_width.min(frame.width / 2.0);
-        let radius = (frame.width.min(frame.height) - line) / 2.0;
+        let line = self
+            .metrics
+            .line_width
+            .min(frame.width.min(frame.height) / 2.0);
+        let radius = ((frame.width.min(frame.height) - line) / 2.0).max(0.0);
         let center = Point::new(frame.width / 2.0, frame.height / 2.0);
         let origin = Point::new(frame.x, frame.y);
         let track = StrokeStyle {
