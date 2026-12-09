@@ -1,6 +1,7 @@
 //! The view layer: views, the elements they are mounted as, layout, and the dispatch of input to
 //! them.
 
+mod branch;
 mod button;
 mod checkbox;
 mod clipboard;
@@ -30,6 +31,7 @@ mod picker;
 mod progress;
 mod prop;
 mod selection;
+mod separator;
 mod shapes;
 mod slider;
 mod stacks;
@@ -45,6 +47,7 @@ mod when;
 #[allow(dead_code)]
 mod wipe;
 
+pub use branch::If;
 pub use button::{
     AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
     ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
@@ -96,6 +99,7 @@ pub use progress::{
 };
 pub use prop::{IntoProp, Prop};
 pub use selection::SelectionSlot;
+pub use separator::Separator;
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
 pub use slider::{
     AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
