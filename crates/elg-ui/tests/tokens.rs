@@ -1,5 +1,5 @@
 //! Design tokens: the set that is shipped, reading them for the colour scheme of the environment,
-//! and replacing them below a view. The C and binding parts of the requirements do not apply here.
+//! and replacing them below a view.
 
 use elg_core::{Error, ErrorKind};
 use elg_paint::{Color, ShapeStyle};

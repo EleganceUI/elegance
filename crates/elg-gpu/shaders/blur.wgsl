@@ -35,7 +35,7 @@ fn erf(x: f32) -> f32 {
 }
 
 // The share of a Gaussian of `sigma` texels over the texel `offset` texels from the center: the
-// source's texels are squares (ELGSPEC-0024.R2), so a sigma of 0 leaves them as they are.
+// source's texels are squares, so a sigma of 0 leaves them as they are.
 fn texel_weight(offset: f32, sigma: f32) -> f32 {
     let k = 0.7071067811865476 / sigma;
     return 0.5 * (erf((offset + 0.5) * k) - erf((offset - 0.5) * k));

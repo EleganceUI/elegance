@@ -297,7 +297,7 @@ fn sample_texels(texels: vec2f) -> vec4f {
 }
 
 // A straight-alpha image at `uv`, filtered bilinearly with premultiplied alpha: a transparent
-// texel's color adds nothing to the pixels around it (ELGSPEC-0024.R1). Clamped at the edges, as
+// texel's color adds nothing to the pixels around it. Clamped at the edges, as
 // the sampler is.
 fn sample_straight(uv: vec2f) -> vec4f {
     let size = vec2i(textureDimensions(image));
@@ -347,7 +347,7 @@ fn gaussian_between(c: f32, lo: f32, hi: f32, sigma: f32) -> f32 {
 }
 
 // Along one axis, at the pixel centered at `c` (window pixels): [lo, hi] as its pixels cover it,
-// each pixel a square, blurred by a Gaussian of `sigma` (ELGSPEC-0024.R2). The pixels at its
+// each pixel a square, blurred by a Gaussian of `sigma`. The pixels at its
 // edges are covered in part, those between in full; with a sigma of 0, it's the pixel's own
 // coverage.
 fn square_share(c: f32, lo: f32, hi: f32, sigma: f32) -> f32 {
