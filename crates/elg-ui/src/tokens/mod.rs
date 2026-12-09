@@ -9,12 +9,13 @@ mod default_tokens;
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::prop::{IntoProp, Prop};
-use crate::theme::{ColorScheme, ColorSchemeKey};
+use crate::theme::{ColorScheme, ColorSchemeKey, Theme};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_paint::Color;
 use elg_reactive::{Computed, untrack};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -324,6 +325,8 @@ impl TokenSet {
 struct Layer {
     set: TokenSet,
     below: Option<Tokens>,
+    /// The theme these tokens make, once it is asked for.
+    theme: OnceCell<Theme>,
 }
 
 /// The tokens of an environment: the shipped ones, with the replacements of the views above, the
@@ -345,6 +348,7 @@ thread_local! {
         layer: Rc::new(Layer {
             set: TokenSet::shipped(),
             below: None,
+            theme: OnceCell::new(),
         }),
     };
 }
@@ -388,8 +392,14 @@ impl Tokens {
             layer: Rc::new(Layer {
                 set: set.clone(),
                 below: Some(self.clone()),
+                theme: OnceCell::new(),
             }),
         }
+    }
+
+    /// The theme these tokens make: what colours and blurs are, unless the app sets a theme.
+    pub fn theme(&self) -> Theme {
+        *self.layer.theme.get_or_init(|| Theme::from_tokens(self))
     }
 
     /// The names of all the tokens, once each, in order.

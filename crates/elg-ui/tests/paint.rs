@@ -158,7 +158,7 @@ fn a_shape_with_neither_fill_nor_line_is_filled_with_the_foreground() {
 
     let light = paint(&view);
 
-    assert_eq!(rect_of(&light[0]).fill, style(Color::hex(0x1C1C1E)));
+    assert_eq!(rect_of(&light[0]).fill, style(Color::hex(0x000000)));
 
     let mut environment = EnvironmentValues::new();
 
@@ -166,12 +166,12 @@ fn a_shape_with_neither_fill_nor_line_is_filled_with_the_foreground() {
 
     let dark = paint_with(&view, ProposedSize::unspecified(), 1.0, environment);
 
-    assert_eq!(rect_of(&dark[0]).fill, style(Color::hex(0xF2F2F7)));
+    assert_eq!(rect_of(&dark[0]).fill, style(Color::hex(0xFFFFFF)));
 
     // A theme colour is read where the shape is.
     let accent = paint(&Rectangle.fill(ThemeColor::Accent).frame(10.0, 10.0));
 
-    assert_eq!(rect_of(&accent[0]).fill, style(Color::hex(0x0A84FF)));
+    assert_eq!(rect_of(&accent[0]).fill, style(Color::hex(0x0066FF)));
 }
 
 #[test]

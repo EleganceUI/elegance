@@ -3,6 +3,7 @@
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::prop::{IntoProp, Prop};
+use crate::tokens::Tokens;
 use crate::view::{IntoView, View};
 use elg_paint::{Color, ShapeStyle};
 
@@ -130,6 +131,51 @@ pub struct Theme {
 }
 
 impl Theme {
+    /// The theme that `tokens` make: the roles `accent`, `on_accent`, `primary` and `secondary` are
+    /// the values of the tokens `color.accent`, `color.on_accent`, `color.text` and
+    /// `color.text_secondary`, and each other role and each blur is that of the token of the classic
+    /// file for it.
+    pub fn from_tokens(tokens: &Tokens) -> Self {
+        let colors = |scheme: ColorScheme| {
+            let classic = |name: &str| tokens.colour(&format!("classic.color.{name}"), scheme);
+
+            ThemeColors {
+                background: classic("background"),
+                surface: classic("surface"),
+                surface_raised: classic("surface_raised"),
+                outline: classic("outline"),
+                primary: tokens.colour("color.text", scheme),
+                secondary: tokens.colour("color.text_secondary", scheme),
+                tertiary: classic("tertiary"),
+                accent: tokens.colour("color.accent", scheme),
+                on_accent: tokens.colour("color.on_accent", scheme),
+                danger: classic("danger"),
+                success: classic("success"),
+                warning: classic("warning"),
+                glass_ultra_thin: classic("glass_ultra_thin"),
+                glass_thin: classic("glass_thin"),
+                glass_regular: classic("glass_regular"),
+                glass_thick: classic("glass_thick"),
+                glass_ultra_thick: classic("glass_ultra_thick"),
+            }
+        };
+        let blur = |name: &str| tokens.length(&format!("classic.blur.{name}"), ColorScheme::Light);
+
+        Self {
+            light: colors(ColorScheme::Light),
+            dark: colors(ColorScheme::Dark),
+            blur: BlurTokens {
+                xs: blur("xs"),
+                sm: blur("sm"),
+                md: blur("md"),
+                lg: blur("lg"),
+                xl: blur("xl"),
+                xxl: blur("xxl"),
+                xxxl: blur("xxxl"),
+            },
+        }
+    }
+
     /// The colours of `scheme`.
     pub fn colors(&self, scheme: ColorScheme) -> &ThemeColors {
         match scheme {
@@ -138,8 +184,8 @@ impl Theme {
         }
     }
 
-    /// The theme views have unless it is replaced.
-    pub fn standard() -> Self {
+    /// The classic theme: the colours and blurs that views had before they read tokens.
+    pub fn classic() -> Self {
         let glass = |r: f32, g: f32, b: f32, alphas: [f32; 5]| {
             alphas.map(|alpha| Color::new(r, g, b, alpha))
         };
@@ -210,15 +256,15 @@ impl EnvironmentKey for ColorSchemeKey {
     }
 }
 
-/// The colours and blurs in use. The standard theme unless set.
+/// The colours and blurs in use. Unless set, the theme that the tokens of the environment make.
 pub struct ThemeKey;
 
 impl EnvironmentKey for ThemeKey {
     type Value = Theme;
     const NAME: &'static str = "elg.theme";
 
-    fn default_value(_: &EnvironmentValues) -> Theme {
-        Theme::standard()
+    fn default_value(environment: &EnvironmentValues) -> Theme {
+        environment.tokens().theme()
     }
 }
 

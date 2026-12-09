@@ -515,7 +515,7 @@ fn a_button_is_drawn_as_a_rounded_fill_with_its_label_on_it() {
 
     // 62.77 by 34.43, in the middle of 64 by 48: the fill is the accent in the padding, and the
     // label is white on it.
-    assert_colour(&pixels, 4, 24, [10, 132, 255], "the padding");
+    assert_colour(&pixels, 4, 24, [0, 102, 255], "the padding");
     assert_colour(&pixels, 32, 5, background(), "above the button");
 
     let whites = (8..56_usize)

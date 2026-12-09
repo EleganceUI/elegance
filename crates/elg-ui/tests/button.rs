@@ -13,7 +13,7 @@ use elg_reactive::{State, flush_effects};
 use elg_ui::{
     BorderedButtonStyle, Button, ButtonExt, ButtonStyle, ColorScheme, ColorSchemeKey,
     EnvironmentExt, EventExt, IntoView, KeyKind, PlainButtonStyle, PointerKind,
-    ProminentButtonStyle, TintExt, View,
+    ProminentButtonStyle, Theme, ThemeKey, TintExt, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -44,9 +44,10 @@ fn save(style: impl ButtonStyle) -> View {
     Button::new("Save", || {}).into_view().button_style(style)
 }
 
-/// A button in the window's corner, as the golden scenes have it.
+/// A button in the window's corner, as the golden scenes have it, in the classic theme whose
+/// colours the C++ reference drawings have.
 fn window(view: View) -> Window {
-    Window::fill(view)
+    Window::fill(view.environment::<ThemeKey>(Theme::classic()))
 }
 
 fn paint(window: &Window) -> Vec<Command> {
@@ -902,4 +903,43 @@ fn a_press_of_the_pointer_while_space_is_held_is_the_one_that_activates() {
     window.key(KeyKind::Up, Key::Space);
 
     assert_eq!(clicks.get(), 1, "the held key was given up");
+}
+
+#[test]
+fn in_the_default_theme_the_accent_and_the_text_are_those_of_the_design() {
+    let mut window = Window::fill(save(ProminentButtonStyle));
+    let commands = paint(&window);
+
+    // The accent is #0066FF in the design, and the text on it stays white.
+    assert!(colour_is(
+        plain_colour(&rect(&commands[0]).fill),
+        0.0,
+        0.4,
+        1.0,
+        1.0
+    ));
+    assert!(colour_is(text_colour(&commands), 1.0, 1.0, 1.0, 1.0));
+
+    // The ring is the tint, and so is the label of a bordered button.
+    let mut bordered = Window::fill(save(BorderedButtonStyle));
+
+    tab(&mut bordered);
+
+    let commands = paint(&bordered);
+
+    assert!(colour_is(text_colour(&commands), 0.0, 0.4, 1.0, 1.0));
+    assert!(colour_is(
+        rect(commands.last().expect("the ring")).border,
+        0.0,
+        0.4,
+        1.0,
+        1.0
+    ));
+
+    // The plain label is in the text colour of the design: black.
+    let plain = Window::fill(save(PlainButtonStyle));
+
+    assert!(colour_is(text_colour(&paint(&plain)), 0.0, 0.0, 0.0, 1.0));
+
+    tab(&mut window);
 }
