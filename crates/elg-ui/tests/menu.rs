@@ -524,3 +524,45 @@ fn a_key_that_is_nothing_to_a_menu_is_not_heard_by_the_app_while_a_menu_is_open(
     window.events.key(letter());
     assert!(window.events.consumed());
 }
+
+#[test]
+fn a_menu_takes_its_motion_from_the_menu_style() {
+    struct Fading;
+
+    impl elg_ui::MenuStyle for Fading {
+        fn make_body(&self, menu: elg_ui::MenuConfiguration) -> View {
+            menu.items()
+        }
+
+        fn motion(&self) -> Option<elg_ui::PopupMotion> {
+            Some(elg_ui::PopupMotion::new(
+                elg_animation::Transition::opacity(),
+                elg_animation::Animation::linear(1.0),
+            ))
+        }
+    }
+
+    elg_animation::set_frame_time(100.0);
+
+    let mut window = Window::sized(
+        window_layer(
+            MenuButton::new("File", || {
+                Menu::new().child(MenuItem::new("A", || {})).into_view()
+            })
+            .menu_style(Fading),
+        ),
+        400.0,
+        300.0,
+    );
+
+    layout(&mut window);
+    assert!(!window.tree.paint(window.root, 1.0).animating);
+
+    window.click(20.0, 15.0);
+    layout(&mut window);
+
+    assert_eq!(rows(&window).len(), 1);
+    assert!(window.tree.paint(window.root, 1.0).animating, "it comes in");
+
+    elg_animation::set_frame_time(0.0);
+}

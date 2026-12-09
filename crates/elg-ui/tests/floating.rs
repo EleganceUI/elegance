@@ -568,3 +568,64 @@ fn content_with_a_motion_comes_and_goes_by_it_and_takes_no_press_while_it_goes()
 
     set_frame_time(0.0);
 }
+
+/// A style of popovers that fades them, and one that has no motion.
+struct Fading;
+
+impl elg_ui::PopoverStyle for Fading {
+    fn make_body(&self, popover: elg_ui::PopoverConfiguration) -> View {
+        popover.content()
+    }
+
+    fn motion(&self) -> Option<elg_ui::PopupMotion> {
+        Some(elg_ui::PopupMotion::new(
+            elg_animation::Transition::opacity(),
+            elg_animation::Animation::linear(1.0),
+        ))
+    }
+}
+
+fn styled_popover(style: impl elg_ui::PopoverStyle, motion: Option<elg_ui::PopupMotion>) -> Window {
+    let shown = State::new(false);
+    let mut window = layered(
+        square()
+            .frame(50.0, 20.0)
+            .popover(
+                shown.binding(),
+                || square().frame(80.0, 40.0).into_view(),
+                elg_ui::PopoverOptions {
+                    boundary: FloatingBoundary::Window,
+                    padded: elg_ui::IntoProp::into_prop(false),
+                    motion,
+                    ..Default::default()
+                },
+            )
+            .popover_style(style),
+    );
+
+    layout(&mut window);
+
+    // Opened by the view, inside the animation of a frame.
+    shown.set(true);
+    layout(&mut window);
+
+    window
+}
+
+#[test]
+fn a_popover_takes_its_motion_from_its_style_unless_its_options_give_one() {
+    elg_animation::set_frame_time(100.0);
+
+    let styled = styled_popover(Fading, None);
+    let own = styled_popover(Fading, Some(elg_ui::PopupMotion::none()));
+    let plain = styled_popover(elg_ui::DefaultPopoverStyle, None);
+
+    assert!(styled.tree.paint(styled.root, 1.0).animating, "the style's");
+    assert!(!own.tree.paint(own.root, 1.0).animating, "its own: none");
+    assert!(
+        !plain.tree.paint(plain.root, 1.0).animating,
+        "no style motion"
+    );
+
+    elg_animation::set_frame_time(0.0);
+}

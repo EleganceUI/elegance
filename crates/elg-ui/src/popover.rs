@@ -70,6 +70,11 @@ impl PopoverConfiguration {
 /// environment of the view that opens it is current.
 pub trait PopoverStyle: 'static {
     fn make_body(&self, popover: PopoverConfiguration) -> View;
+
+    /// How popovers come and go, unless a popover is given its own: with none, at once.
+    fn motion(&self) -> Option<PopupMotion> {
+        None
+    }
 }
 
 /// A style of popovers as the environment holds it.
@@ -169,7 +174,10 @@ pub trait PopoverExt: IntoView + Sized {
                 dismiss: FloatingDismiss::default(),
                 motion: options.motion,
             },
-            FloatingKind::default(),
+            FloatingKind {
+                style_motion: Some(|environment| environment.get::<PopoverStyleKey>().0.motion()),
+                ..FloatingKind::default()
+            },
         )
     }
 

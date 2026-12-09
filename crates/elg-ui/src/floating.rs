@@ -87,6 +87,8 @@ impl Default for FloatingDismiss {
 pub struct PopupMotion {
     pub transition: elg_animation::Transition,
     pub animation: elg_animation::Animation,
+    /// Says that there is none, as a popup's own choice over what its style says.
+    none: bool,
 }
 
 impl PopupMotion {
@@ -94,7 +96,22 @@ impl PopupMotion {
         Self {
             transition,
             animation,
+            none: false,
         }
+    }
+
+    /// No motion: the popup is there at once and goes at once, whatever its style says.
+    pub fn none() -> Self {
+        Self {
+            transition: elg_animation::Transition::identity(),
+            animation: elg_animation::Animation::linear(0.0),
+            none: true,
+        }
+    }
+
+    /// Whether it moves anything.
+    pub fn animates(&self) -> bool {
+        !self.none
     }
 }
 

@@ -3,7 +3,7 @@
 use crate::control::IntoBinding;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::floating::FloatingBoundary;
-use crate::floating::FloatingOptions;
+use crate::floating::{FloatingOptions, PopupMotion};
 use crate::floating_layer::{
     ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
 };
@@ -26,7 +26,12 @@ pub(crate) struct FloatingKind {
     /// Where the content is near instead of the view, in the window as it is drawn, as a menu
     /// opened at the pointer is.
     pub at: Option<Rc<Cell<Option<Rect>>>>,
+    /// The motion that the style of the content has, for when the options give none.
+    pub style_motion: Option<StyleMotion>,
 }
+
+/// What the style of a popup says of how it comes and goes, in the environment of its view.
+pub(crate) type StyleMotion = fn(&EnvironmentValues) -> Option<PopupMotion>;
 
 /// What the view knows of its content being open.
 #[derive(Default)]
@@ -145,7 +150,17 @@ impl Shared {
             scope,
             menu_level,
             anchor_rect: self.kind.at.as_ref().and_then(|at| at.get()),
-            motion: self.options.motion.clone(),
+            // What the options say, even that there is none, and else what the style says.
+            motion: self
+                .options
+                .motion
+                .clone()
+                .or_else(|| {
+                    self.kind
+                        .style_motion
+                        .and_then(|style| untrack(|| style(&environment)))
+                })
+                .filter(PopupMotion::animates),
         });
 
         self.token.set(Some(token));

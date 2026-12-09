@@ -16,6 +16,7 @@ use crate::events::{
 };
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
+    PopupMotion,
 };
 use crate::floating_layer::{FloatingLayerKey, MenuLevelKey};
 use crate::floating_view::{FloatingKind, floating_view};
@@ -96,6 +97,11 @@ impl MenuItemConfiguration {
 /// the items as they are made, where the environment of the view that opens the menu is current.
 pub trait MenuStyle: 'static {
     fn make_body(&self, menu: MenuConfiguration) -> View;
+
+    /// How menus come and go, submenus and context menus included: with none, at once.
+    fn motion(&self) -> Option<PopupMotion> {
+        None
+    }
 
     /// One item. The default is a row of the leading view, the title, space and the trailing view,
     /// in the colour of the item, highlighted on a rounded background.
@@ -508,6 +514,7 @@ impl IntoView for Submenu {
                 },
                 FloatingKind {
                     menu: true,
+                    style_motion: Some(menu_motion),
                     ..FloatingKind::default()
                 },
             );
@@ -523,6 +530,11 @@ impl IntoView for Submenu {
     }
 }
 
+/// How the menu style of the environment says menus come and go.
+fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion> {
+    environment.get::<MenuStyleKey>().0.motion()
+}
+
 /// How a menu button is made.
 #[derive(Clone)]
 pub struct MenuButtonOptions {
@@ -530,6 +542,8 @@ pub struct MenuButtonOptions {
     pub placement: FloatingPlacement,
     /// A chevron after the label.
     pub shows_indicator: Prop<bool>,
+    /// How the menu comes and goes; with none, what the menu style says.
+    pub motion: Option<PopupMotion>,
 }
 
 impl Default for MenuButtonOptions {
@@ -540,6 +554,7 @@ impl Default for MenuButtonOptions {
                 ..FloatingPlacement::default()
             },
             shows_indicator: true.into_prop(),
+            motion: None,
         }
     }
 }
@@ -603,10 +618,11 @@ impl IntoView for MenuButton {
                 placement: self.options.placement,
                 boundary: FloatingBoundary::Window,
                 dismiss: FloatingDismiss::default(),
-                motion: None,
+                motion: self.options.motion.clone(),
             },
             FloatingKind {
                 menu: true,
+                style_motion: Some(menu_motion),
                 ..FloatingKind::default()
             },
         )
@@ -723,6 +739,7 @@ pub trait ContextMenuExt: IntoView + Sized {
                 FloatingKind {
                     menu: true,
                     at: Some(at.clone()),
+                    style_motion: Some(menu_motion),
                     ..FloatingKind::default()
                 },
             );

@@ -68,6 +68,11 @@ impl TooltipConfiguration {
 /// environment of the view it is for is current.
 pub trait TooltipStyle: 'static {
     fn make_body(&self, tooltip: TooltipConfiguration) -> View;
+
+    /// How tooltips come and go, unless a tooltip is given its own: with none, at once.
+    fn motion(&self) -> Option<PopupMotion> {
+        None
+    }
 }
 
 /// A style of tooltips as the environment holds it.
@@ -186,6 +191,7 @@ impl ViewNode for TooltipNode {
             },
             FloatingKind {
                 look_only: true,
+                style_motion: Some(|environment| environment.get::<TooltipStyleKey>().0.motion()),
                 ..FloatingKind::default()
             },
         );
