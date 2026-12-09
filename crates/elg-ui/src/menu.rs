@@ -503,6 +503,7 @@ impl IntoView for Submenu {
                     },
                     boundary: FloatingBoundary::Window,
                     dismiss: FloatingDismiss::default(),
+                    motion: None,
                 },
                 FloatingKind {
                     menu: true,
@@ -600,6 +601,7 @@ impl IntoView for MenuButton {
                 placement: self.options.placement,
                 boundary: FloatingBoundary::Window,
                 dismiss: FloatingDismiss::default(),
+                motion: None,
             },
             FloatingKind {
                 menu: true,

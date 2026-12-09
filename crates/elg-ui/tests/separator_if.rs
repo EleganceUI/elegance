@@ -7,7 +7,7 @@ use elg_display::{Command, RectCommand};
 use elg_geometry::{ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_reactive::State;
-use elg_ui::{EventExt, HStack, If, IntoView, Separator, Text, VStack, ViewExt};
+use elg_ui::{EventExt, HStack, If, IntoView, Separator, Spacer, Text, VStack, ViewExt};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -129,6 +129,21 @@ fn a_branch_that_is_shown_is_a_direct_child_of_a_stack_and_an_empty_one_takes_no
     window.relayout();
 
     assert_eq!(height(&window), 80.0);
+}
+
+#[test]
+fn a_spacer_in_a_branch_still_takes_the_room_that_is_left() {
+    let window = Window::sized(
+        HStack::new()
+            .child(square().frame(20.0, 20.0))
+            .child(If::new(true, Spacer::new()))
+            .child(square().frame(20.0, 20.0)),
+        100.0,
+        20.0,
+    );
+    let xs: Vec<f32> = rects(&window).iter().map(|rect| rect.rect.x).collect();
+
+    assert_eq!(xs, vec![0.0, 80.0]);
 }
 
 #[test]

@@ -95,6 +95,11 @@ impl<'a> Layout<'a> {
     /// The children of an element as a layout around them sees them: those it shows now, with
     /// what is flattened (an empty view, which takes no place) replaced by what is inside it.
     pub fn layout_children(&self, id: ElementId) -> Vec<ElementId> {
+        self.children_seen(id, false)
+    }
+
+    /// The same, with what is on its way out, which is drawn and takes no place.
+    fn children_seen(&self, id: ElementId, with_leaving: bool) -> Vec<ElementId> {
         let mut found = Vec::new();
 
         for child in self.children(id) {
@@ -105,7 +110,23 @@ impl<'a> Layout<'a> {
                 .is_some_and(|kind| kind.flattened_by_layouts());
 
             if flattened {
-                found.extend(self.layout_children(child));
+                let leaving = self
+                    .tree
+                    .get(child)
+                    .and_then(|content| content.kind.as_ref())
+                    .map(|kind| kind.exiting_children())
+                    .unwrap_or_default();
+
+                // What is leaving is behind what came.
+                if with_leaving {
+                    found.extend(leaving.iter().copied());
+                }
+
+                found.extend(
+                    self.children_seen(child, with_leaving)
+                        .into_iter()
+                        .filter(|id| !leaving.contains(id)),
+                );
             } else {
                 found.push(child);
             }
@@ -120,6 +141,20 @@ impl<'a> Layout<'a> {
             .get(id)
             .map(|content| content.layout.frame)
             .unwrap_or_default()
+    }
+
+    /// What the element is inside.
+    pub fn parent_of(&self, id: ElementId) -> Option<ElementId> {
+        self.tree.get(id).and_then(|content| content.parent)
+    }
+
+    /// Whether the element is a transition that was removed and has finished leaving.
+    pub fn exit_finished(&self, id: ElementId) -> bool {
+        self.tree
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .and_then(|kind| kind.exit_finished())
+            .unwrap_or(false)
     }
 
     /// Whether the element is still in the tree.
@@ -179,7 +214,7 @@ impl<'a> Layout<'a> {
     /// and in the order they are in where that is the same.
     pub fn paint_order(&mut self, id: ElementId) -> Vec<ElementId> {
         let mut order: Vec<(f32, ElementId)> = self
-            .layout_children(id)
+            .children_seen(id, true)
             .into_iter()
             .map(|child| (self.z_index(child), child))
             .collect();

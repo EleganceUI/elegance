@@ -82,12 +82,30 @@ impl Default for FloatingDismiss {
     }
 }
 
+/// How floating content comes in and goes out: what it does, and how long it takes.
+#[derive(Clone)]
+pub struct PopupMotion {
+    pub transition: elg_animation::Transition,
+    pub animation: elg_animation::Animation,
+}
+
+impl PopupMotion {
+    pub fn new(transition: elg_animation::Transition, animation: elg_animation::Animation) -> Self {
+        Self {
+            transition,
+            animation,
+        }
+    }
+}
+
 /// How floating content is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Default)]
 pub struct FloatingOptions {
     pub placement: FloatingPlacement,
     pub boundary: FloatingBoundary,
     pub dismiss: FloatingDismiss,
+    /// What it does as it comes and goes; none: it is there at once and goes at once.
+    pub motion: Option<PopupMotion>,
 }
 
 /// Where content of `size` goes by `anchor`, inside `area`. It is on the edge that `placement`

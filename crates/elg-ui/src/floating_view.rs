@@ -145,6 +145,7 @@ impl Shared {
             scope,
             menu_level,
             anchor_rect: self.kind.at.as_ref().and_then(|at| at.get()),
+            motion: self.options.motion.clone(),
         });
 
         self.token.set(Some(token));
@@ -317,7 +318,7 @@ impl ViewNode for FloatingNode {
             presence: RefCell::default(),
             context: context.clone(),
             content: self.content.clone(),
-            options: self.options,
+            options: self.options.clone(),
             kind: self.kind.clone(),
             is_presented: self.is_presented.clone(),
             dismissals: dismissals.clone(),

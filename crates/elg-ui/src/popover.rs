@@ -7,6 +7,7 @@ use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement,
+    PopupMotion,
 };
 use crate::floating_view::{FloatingKind, floating_view};
 use crate::modifiers::ViewExt;
@@ -26,6 +27,8 @@ pub struct PopoverOptions {
     pub boundary: FloatingBoundary,
     /// Whether the content has space around it.
     pub padded: Prop<bool>,
+    /// What it does as it comes and goes.
+    pub motion: Option<PopupMotion>,
 }
 
 impl Default for PopoverOptions {
@@ -38,6 +41,7 @@ impl Default for PopoverOptions {
             },
             boundary: FloatingBoundary::default(),
             padded: true.into_prop(),
+            motion: None,
         }
     }
 }
@@ -163,6 +167,7 @@ pub trait PopoverExt: IntoView + Sized {
                 placement: options.placement,
                 boundary: options.boundary,
                 dismiss: FloatingDismiss::default(),
+                motion: options.motion,
             },
             FloatingKind::default(),
         )

@@ -62,6 +62,7 @@ mod theme;
 mod toggle;
 mod tokens;
 mod tooltip;
+mod transition;
 mod tree;
 mod view;
 mod when;
@@ -103,7 +104,7 @@ pub use events::{
 };
 pub use floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
-    FloatingPlacement, place_floating,
+    FloatingPlacement, PopupMotion, place_floating,
 };
 pub use floating_layer::{
     ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, MenuLevelKey,
@@ -204,6 +205,7 @@ pub use tooltip::{
     AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipExt,
     TooltipOptions, TooltipStyle, TooltipStyleKey,
 };
+pub use transition::TransitionExt;
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
 pub use when::when;

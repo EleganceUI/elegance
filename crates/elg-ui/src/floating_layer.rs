@@ -7,7 +7,7 @@ use crate::event_element::handler_ref;
 use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
-use crate::floating::{FloatingDismiss, FloatingPlacement, place_floating};
+use crate::floating::{FloatingDismiss, FloatingPlacement, PopupMotion, place_floating};
 use crate::focus::{FocusKey, FocusManager};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
@@ -41,6 +41,7 @@ struct Panel {
     anchor_rect: Option<Rect>,
     /// In a container, the entry that the layer of the window has for it.
     stub: Option<u64>,
+    motion: Option<PopupMotion>,
 }
 
 /// What the layer of a window has for content that a container shows: the press outside and Escape
@@ -65,6 +66,7 @@ pub(crate) struct NewPanel {
     pub scope: Scope,
     pub menu_level: Option<i32>,
     pub anchor_rect: Option<Rect>,
+    pub motion: Option<PopupMotion>,
 }
 
 struct LayerInner {
@@ -77,6 +79,8 @@ struct LayerInner {
     focus: RefCell<Option<FocusManager>>,
     /// What had focus when the first menu opened, and whether the ring showed.
     saved_focus: Cell<Option<(ElementId, bool)>>,
+    /// What is leaving, still drawn: its transition, and when it is over it goes.
+    exiting: Rc<RefCell<Vec<ElementId>>>,
     /// Entries for what containers show.
     stubs: RefCell<Vec<Stub>>,
     /// A layer of a container: it is within a view, and the window's layer closes what it shows.
@@ -124,6 +128,7 @@ impl FloatingLayer {
             next_token: Cell::new(1),
             focus: RefCell::new(None),
             saved_focus: Cell::new(None),
+            exiting: Rc::default(),
             stubs: RefCell::new(Vec::new()),
             container,
             window: RefCell::new(None),
@@ -142,8 +147,20 @@ impl FloatingLayer {
 
         self.0.next_token.set(token + 1);
 
+        // With a motion it is in a transition, which brings it in.
+        let element = match (&panel.motion, self.0.tree.upgrade()) {
+            (Some(motion), Some(tree)) => {
+                let wrapped = tree.with_transition(panel.element, motion.transition);
+
+                tree.transition_in(wrapped, Some(&motion.animation));
+
+                wrapped
+            }
+            _ => panel.element,
+        };
+
         if let (Some(tree), Some(id)) = (self.0.tree.upgrade(), self.0.id.get()) {
-            tree.attach(id, panel.element);
+            tree.attach(id, element);
             tree.invalidate_layout(id);
         }
 
@@ -168,11 +185,12 @@ impl FloatingLayer {
             dismiss: panel.dismiss,
             dismissed: panel.dismissed,
             interactive: panel.interactive,
-            element: panel.element,
+            element,
             scope: Some(panel.scope),
             menu_level: panel.menu_level,
             anchor_rect: panel.anchor_rect,
             stub,
+            motion: panel.motion,
         });
 
         token
@@ -217,7 +235,17 @@ impl FloatingLayer {
         drop(panel.scope.take());
 
         if let Some(tree) = self.0.tree.upgrade() {
-            tree.remove(panel.element);
+            // It goes out with its motion, drawn where it was, and is removed when that is over.
+            let leaving = panel
+                .motion
+                .as_ref()
+                .is_some_and(|motion| tree.transition_out(panel.element, Some(&motion.animation)));
+
+            if leaving {
+                self.0.exiting.borrow_mut().push(panel.element);
+            } else {
+                tree.remove(panel.element);
+            }
 
             if let Some(id) = self.0.id.get() {
                 tree.invalidate_layout(id);
@@ -673,13 +701,28 @@ impl ElementKind for FloatingLayerElement {
             layout.paint(content, list);
         }
 
-        let shown = self.layer.shown();
+        let shown: Vec<ElementId> = self
+            .layer
+            .shown()
+            .into_iter()
+            .map(|(element, _)| element)
+            .collect();
+        let leaving = self.layer.0.exiting.borrow().clone();
+
+        if leaving.iter().any(|old| layout.exit_finished(*old)) {
+            layout.request_sync(id);
+
+            list.animating = true;
+        }
+
+        // What is leaving is drawn where it was, behind what is shown, and goes when it is over.
+        let elements: Vec<ElementId> = leaving.into_iter().chain(shown).collect();
 
         // What a container shows is cut to it.
-        if self.layer.0.container && !shown.is_empty() {
+        if self.layer.0.container && !elements.is_empty() {
             let mut inside = list.scratch();
 
-            for (element, _) in shown {
+            for element in elements {
                 layout.paint(element, &mut inside);
             }
 
@@ -694,7 +737,7 @@ impl ElementKind for FloatingLayerElement {
             return;
         }
 
-        for (element, _) in shown {
+        for element in elements {
             layout.paint(element, list);
         }
     }
@@ -740,6 +783,38 @@ impl ElementKind for FloatingLayerElement {
     }
 }
 
+impl FloatingLayer {
+    /// What finished leaving is removed after a layout, outside it.
+    fn finish_exits_after_layout(&self, tree: &TreeRef, id: ElementId) {
+        let (leaving, weak) = (self.0.exiting.clone(), tree.downgrade());
+
+        tree.register_sync(
+            id,
+            Rc::new(move || {
+                let Some(tree) = weak.upgrade() else {
+                    return;
+                };
+                let gone: Vec<ElementId> = leaving
+                    .borrow()
+                    .iter()
+                    .copied()
+                    .filter(|element| tree.exit_is_over(*element))
+                    .collect();
+
+                leaving
+                    .borrow_mut()
+                    .retain(|element| !gone.contains(element));
+
+                for element in gone {
+                    tree.remove(element);
+                }
+
+                tree.invalidate_layout(id);
+            }),
+        );
+    }
+}
+
 /// A view in a layer for what is shown above it.
 struct WindowLayer {
     content: View,
@@ -762,6 +837,7 @@ impl ViewNode for WindowLayer {
         });
 
         layer.0.id.set(Some(id));
+        layer.finish_exits_after_layout(context.tree(), id);
         layer.follow_focus(context.environment().get::<FocusKey>());
 
         let mut environment = context.environment().clone();
@@ -811,6 +887,7 @@ impl ViewNode for ContainerLayer {
         });
 
         layer.0.id.set(Some(id));
+        layer.finish_exits_after_layout(context.tree(), id);
         *layer.0.window.borrow_mut() = untrack(|| context.environment().get::<FloatingLayerKey>());
 
         let mut environment = context.environment().clone();

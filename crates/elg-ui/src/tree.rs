@@ -105,6 +105,17 @@ pub trait ElementKind: Any {
         None
     }
 
+    /// The children that are on their way out: still drawn, where they were, but not part of the
+    /// layout and not hit. A layout around a flattened element leaves them out.
+    fn exiting_children(&self) -> Vec<ElementId> {
+        Vec::new()
+    }
+
+    /// For a transition: whether it was removed and has finished leaving. None for any other element.
+    fn exit_finished(&self) -> Option<bool> {
+        None
+    }
+
     /// What the `accessibility_*` modifiers set, for an element that holds them.
     fn accessibility_spec(&self) -> Option<&crate::accessibility::AccessibilitySpec> {
         None
@@ -570,6 +581,14 @@ impl TreeRef {
     /// The elements made since the matching [`begin_recording`](Self::begin_recording).
     pub(crate) fn end_recording(&self) -> Vec<ElementId> {
         self.borrow_mut().recordings.pop().unwrap_or_default()
+    }
+
+    /// Whether layouts see through the element, as for an empty view.
+    pub(crate) fn is_flattened_by_layouts(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .is_some_and(|kind| kind.flattened_by_layouts())
     }
 
     /// Changes the element of kind `K` with `f`, and returns what `f` returns. `None` when the

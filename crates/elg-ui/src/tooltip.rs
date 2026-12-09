@@ -8,6 +8,7 @@ use crate::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
+    PopupMotion,
 };
 use crate::floating_view::{FloatingKind, floating_view};
 use crate::font::{Font, FontExt, Weight};
@@ -24,13 +25,15 @@ use elg_reactive::{State, untrack};
 use std::rc::Rc;
 
 /// How a tooltip is shown.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct TooltipOptions {
     /// Below the view, a little away from it, and above it when there is no room.
     pub placement: FloatingPlacement,
     pub boundary: FloatingBoundary,
     /// How long the pointer rests on the view before the tooltip shows, in seconds.
     pub delay: f64,
+    /// What it does as it comes and goes.
+    pub motion: Option<PopupMotion>,
 }
 
 impl Default for TooltipOptions {
@@ -43,6 +46,7 @@ impl Default for TooltipOptions {
             },
             boundary: FloatingBoundary::default(),
             delay: 0.6,
+            motion: None,
         }
     }
 }
@@ -178,6 +182,7 @@ impl ViewNode for TooltipNode {
                     outside_click: false,
                     escape: false,
                 },
+                motion: self.options.motion.clone(),
             },
             FloatingKind {
                 look_only: true,

@@ -1,0 +1,232 @@
+//! Transitions: what a view does as it comes into a view that is changing or goes out of it.
+
+use crate::layout::Layout;
+use crate::paint::{DisplayList, append_faded, scaled, translate};
+use crate::tree::{ElementId, ElementKind, TreeRef};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::{Animated, Animation, Transition};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
+
+/// The element of a view that has a transition. It lays out as what is inside it, and draws it as the
+/// transition says while it comes in or goes out.
+pub(crate) struct TransitionElement {
+    transition: Transition,
+    /// 0 is out and 1 is in.
+    progress: Animated<f32>,
+    removing: bool,
+}
+
+impl TransitionElement {
+    fn new(transition: Transition) -> Self {
+        Self {
+            transition,
+            progress: Animated::new(1.0),
+            removing: false,
+        }
+    }
+}
+
+impl ElementKind for TransitionElement {
+    fn name(&self) -> &'static str {
+        "Transition"
+    }
+
+    fn exit_finished(&self) -> Option<bool> {
+        Some(self.removing && !self.progress.animating())
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        layout
+            .children(id)
+            .first()
+            .map_or(Size::default(), |content| {
+                layout.size_that_fits(*content, proposal)
+            })
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        if let Some(content) = layout.children(id).first().copied() {
+            layout.place(content, Point::new(bounds.x, bounds.y), proposal);
+        }
+    }
+
+    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        layout
+            .children(id)
+            .first()
+            .map_or(0.0, |content| layout.layout_priority(*content))
+    }
+
+    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        layout
+            .children(id)
+            .first()
+            .map_or(0.0, |content| layout.z_index(*content))
+    }
+
+    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
+        layout
+            .children(id)
+            .first()
+            .is_some_and(|content| layout.is_spacer(*content))
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let Some(content) = layout.children(id).first().copied() else {
+            return;
+        };
+        let progress = self.progress.current();
+
+        if self.progress.animating() {
+            list.animating = true;
+        } else if self.removing {
+            // It is over: whatever holds it takes it away after the layout, which needs a frame.
+            if let Some(holder) = layout.parent_of(id) {
+                layout.request_sync(holder);
+            }
+
+            list.animating = true;
+        }
+
+        if progress >= 1.0 && !self.removing {
+            layout.paint(content, list);
+
+            return;
+        }
+
+        let bounds = layout.frame_of(id);
+        let pose = self.transition.pose(progress, self.removing, bounds.size());
+        let mut inside = list.scratch();
+
+        layout.paint(content, &mut inside);
+        list.absorb(&inside);
+
+        let mut commands = inside.commands;
+
+        // Scaled about its anchor, then moved.
+        let pivot = Point::new(
+            bounds.x + bounds.width * pose.anchor_x,
+            bounds.y + bounds.height * pose.anchor_y,
+        );
+
+        if (pose.scale - 1.0).abs() > f32::EPSILON {
+            scaled(&mut commands, pose.scale, pivot);
+        }
+
+        translate(&mut commands, pose.x, pose.y);
+        append_faded(list, commands, pose.opacity);
+    }
+
+    /// What is leaving takes no input.
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        !self.removing
+            && layout
+                .children(id)
+                .first()
+                .copied()
+                .is_some_and(|content| layout.hit_test(content, point, path))
+    }
+}
+
+impl TreeRef {
+    /// Wraps `element` in a transition, unless it is one, and returns what is to be attached.
+    pub(crate) fn with_transition(&self, element: ElementId, default: Transition) -> ElementId {
+        // What takes no place of its own (an empty view, a branch) has nothing to animate.
+        if self.is_transition(element) || self.is_flattened(element) {
+            return element;
+        }
+
+        let wrapper = self.insert(TransitionElement::new(default));
+
+        self.attach(wrapper, element);
+
+        wrapper
+    }
+
+    fn is_flattened(&self, id: ElementId) -> bool {
+        self.is_flattened_by_layouts(id)
+    }
+
+    pub(crate) fn is_transition(&self, id: ElementId) -> bool {
+        self.with_kind_mut::<TransitionElement, _>(id, |_| ())
+            .is_some()
+    }
+
+    /// Whether the element is a transition that finished leaving.
+    pub(crate) fn exit_is_over(&self, id: ElementId) -> bool {
+        self.with_kind_mut::<TransitionElement, _>(id, |element| {
+            element.removing && !element.progress.animating()
+        })
+        .unwrap_or(true)
+    }
+
+    /// The element comes in with `animation`; with none it is there at once.
+    pub(crate) fn transition_in(&self, id: ElementId, animation: Option<&Animation>) {
+        if let Some(animation) = animation {
+            self.with_kind_mut::<TransitionElement, _>(id, |element| {
+                element.progress.set(0.0, None);
+                element.progress.set(1.0, Some(animation));
+            });
+            self.invalidate_paint(id);
+        }
+    }
+
+    /// The element starts to leave with `animation`. False when there is nothing to animate: it is
+    /// not a transition, or there is no animation, and it is to be removed now.
+    pub(crate) fn transition_out(&self, id: ElementId, animation: Option<&Animation>) -> bool {
+        let Some(animation) = animation else {
+            return false;
+        };
+        let started = self.with_kind_mut::<TransitionElement, _>(id, |element| {
+            element.removing = true;
+            element.progress.set(0.0, Some(animation));
+        });
+
+        self.invalidate_paint(id);
+
+        started.is_some()
+    }
+}
+
+struct TransitionNode {
+    content: View,
+    transition: Transition,
+}
+
+impl ViewNode for TransitionNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context
+            .tree()
+            .insert(TransitionElement::new(self.transition));
+        let content = self.content.lower(context);
+
+        context.tree().attach(id, content);
+
+        id
+    }
+}
+
+/// What a view does as it comes in and goes out.
+pub trait TransitionExt: IntoView + Sized {
+    /// How this view comes in and goes out of a view that changes, inside `with_animation`.
+    fn transition(self, transition: Transition) -> View {
+        View::new(TransitionNode {
+            content: self.into_view(),
+            transition,
+        })
+    }
+}
+
+impl<V: IntoView> TransitionExt for V {}

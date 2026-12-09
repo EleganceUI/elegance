@@ -508,3 +508,63 @@ fn what_is_shown_follows_its_anchor_when_the_view_it_is_in_scrolls() {
     window.click(285.0, 190.0);
     assert_eq!(scene.content_clicks.get(), 2, "it moved with the anchor");
 }
+
+#[test]
+fn content_with_a_motion_comes_and_goes_by_it_and_takes_no_press_while_it_goes() {
+    use elg_animation::{Animation, Transition, set_frame_time};
+    use elg_ui::PopupMotion;
+
+    set_frame_time(100.0);
+
+    let scene = Scene::new();
+    let options = FloatingOptions {
+        motion: Some(PopupMotion::new(
+            Transition::opacity(),
+            Animation::linear(1.0),
+        )),
+        ..FloatingOptions::default()
+    };
+    let mut window = scene.window(options);
+    let closed = window.tree.paint(window.root, 1.0).commands.len();
+
+    scene.shown.set(true);
+    layout(&mut window);
+
+    // It is coming in.
+    assert!(window.tree.paint(window.root, 1.0).animating);
+
+    set_frame_time(100.5);
+
+    assert!(window.tree.paint(window.root, 1.0).commands.len() > closed);
+
+    set_frame_time(102.0);
+    window.tree.paint(window.root, 1.0);
+    layout(&mut window);
+
+    assert!(!window.tree.paint(window.root, 1.0).animating, "it is in");
+
+    // Going out: still drawn, and what is under it is not covered by it.
+    scene.shown.set(false);
+    layout(&mut window);
+
+    assert!(window.tree.paint(window.root, 1.0).animating);
+    assert!(window.tree.paint(window.root, 1.0).commands.len() > closed);
+
+    window.click(110.0, 105.0);
+
+    assert_eq!(
+        scene.anchor_clicks.get(),
+        1,
+        "the press reached the view under it"
+    );
+    assert_eq!(scene.content_clicks.get(), 0);
+
+    set_frame_time(104.0);
+    window.tree.paint(window.root, 1.0);
+    layout(&mut window);
+    layout(&mut window);
+
+    assert_eq!(window.tree.paint(window.root, 1.0).commands.len(), closed);
+
+    set_frame_time(0.0);
+}
