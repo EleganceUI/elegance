@@ -29,6 +29,7 @@ mod stacks;
 mod target;
 mod text;
 mod theme;
+mod toggle;
 mod tokens;
 mod tree;
 mod view;
@@ -38,6 +39,7 @@ pub use button::{
     ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
 };
 pub use container::{ContainerLayout, container};
+pub use control::IntoBinding;
 pub use decoration::DecorationExt;
 pub use dispatcher::EventDispatcher;
 pub use effects::{AnchorOptions, BlurOptions, ColorFilter, EffectsExt};
@@ -76,6 +78,10 @@ pub use text::{Text, TextAlignment};
 pub use theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
     ThemeColors, ThemeKey, TintExt, TintKey,
+};
+pub use toggle::{
+    AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle,
+    ToggleStyleKey,
 };
 pub use tokens::{
     ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,

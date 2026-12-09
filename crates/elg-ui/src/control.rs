@@ -2,7 +2,7 @@
 //! activated with Space or Enter, show whether they are pressed, hovered and focused, and take the
 //! presses on what is inside them.
 
-use crate::environment::EnvironmentValues;
+use crate::environment::{Environment, EnvironmentValues};
 use crate::event_element::{DisabledKey, InControlKey};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
@@ -12,11 +12,14 @@ use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::Prop;
 use crate::target::{EventBinding, HandlerRef};
+use crate::theme::{ColorSchemeKey, ThemeColor};
+use crate::tokens::TokensKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{LowerContext, View};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_paint::{Color, Shadow};
 use elg_platform::{Key, PointerButton};
-use elg_reactive::{State, untrack};
+use elg_reactive::{Binding, State, untrack};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -303,4 +306,55 @@ pub(crate) fn lower_control(
     context.tree().attach(id, body);
 
     id
+}
+
+/// What can stand for the value that a toggle or a check box changes: a binding, or a state.
+pub trait IntoBinding<T: 'static> {
+    fn into_binding(self) -> Binding<T>;
+}
+
+impl<T: 'static> IntoBinding<T> for Binding<T> {
+    fn into_binding(self) -> Binding<T> {
+        self
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> IntoBinding<T> for State<T> {
+    fn into_binding(self) -> Binding<T> {
+        self.binding()
+    }
+}
+
+/// A length token as it is where the control is made.
+pub(crate) fn length_here(name: &str) -> f32 {
+    let tokens = Environment::<TokensKey>::new().get();
+
+    tokens.length(name, Environment::<ColorSchemeKey>::new().get())
+}
+
+/// A shadow token as it is where the control is made.
+pub(crate) fn shadow_here(name: &str) -> Shadow {
+    let tokens = Environment::<TokensKey>::new().get();
+    let token = tokens.shadow(name, Environment::<ColorSchemeKey>::new().get());
+
+    Shadow {
+        color: token.color.with_opacity(token.opacity),
+        radius: token.blur,
+        x: token.x,
+        y: token.y,
+        spread: 0.0,
+    }
+}
+
+/// The colour of the label of a control: the primary one, and the tertiary while it is disabled.
+pub(crate) fn label_color(state: &ControlState) -> Prop<Color> {
+    let enabled = state.enabled.clone();
+
+    Prop::from_environment(move |environment| {
+        environment.color(if enabled() {
+            ThemeColor::Primary
+        } else {
+            ThemeColor::Tertiary
+        })
+    })
 }
