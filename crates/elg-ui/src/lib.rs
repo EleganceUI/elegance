@@ -90,7 +90,10 @@ pub use floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingPlacement, place_floating,
 };
-pub use floating_layer::{FloatingLayer, FloatingLayerKey, MenuLevelKey, window_layer};
+pub use floating_layer::{
+    ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, MenuLevelKey,
+    window_layer,
+};
 pub use floating_view::FloatingExt;
 pub use focus::{FocusKey, FocusManager, TextInputState};
 pub use font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};

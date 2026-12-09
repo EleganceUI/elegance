@@ -16,7 +16,7 @@ use crate::tree::{ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_platform::Key;
-use elg_reactive::Scope;
+use elg_reactive::{Scope, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -39,6 +39,19 @@ struct Panel {
     menu_level: Option<i32>,
     /// Where it is near instead of the anchor, in the window as it is drawn.
     anchor_rect: Option<Rect>,
+    /// In a container, the entry that the layer of the window has for it.
+    stub: Option<u64>,
+}
+
+/// What the layer of a window has for content that a container shows: the press outside and Escape
+/// that close it are the window's.
+struct Stub {
+    token: u64,
+    dismiss: FloatingDismiss,
+    dismissed: Option<Rc<dyn Fn()>>,
+    interactive: bool,
+    /// The top of what the container shows.
+    hosted: ElementId,
 }
 
 /// What a view gives the layer to show.
@@ -64,6 +77,11 @@ struct LayerInner {
     focus: RefCell<Option<FocusManager>>,
     /// What had focus when the first menu opened, and whether the ring showed.
     saved_focus: Cell<Option<(ElementId, bool)>>,
+    /// Entries for what containers show.
+    stubs: RefCell<Vec<Stub>>,
+    /// A layer of a container: it is within a view, and the window's layer closes what it shows.
+    container: bool,
+    window: RefCell<Option<FloatingLayer>>,
 }
 
 /// The layer of a window, as the views in it reach it.
@@ -98,7 +116,7 @@ impl EnvironmentKey for MenuLevelKey {
 }
 
 impl FloatingLayer {
-    fn new(tree: &TreeRef) -> Self {
+    fn new(tree: &TreeRef, container: bool) -> Self {
         Self(Rc::new(LayerInner {
             id: Cell::new(None),
             tree: tree.downgrade(),
@@ -106,6 +124,9 @@ impl FloatingLayer {
             next_token: Cell::new(1),
             focus: RefCell::new(None),
             saved_focus: Cell::new(None),
+            stubs: RefCell::new(Vec::new()),
+            container,
+            window: RefCell::new(None),
         }))
     }
 
@@ -126,6 +147,20 @@ impl FloatingLayer {
             tree.invalidate_layout(id);
         }
 
+        // What a container shows is closed by the window's layer: it has an entry for it.
+        let window = self.0.window.borrow().clone();
+        let stub = window
+            .filter(|_| panel.dismiss.escape || panel.dismiss.outside_click)
+            .map(|window| {
+                window.add_stub(Stub {
+                    token: 0,
+                    dismiss: panel.dismiss,
+                    dismissed: panel.dismissed.clone(),
+                    interactive: panel.interactive,
+                    hosted: panel.element,
+                })
+            });
+
         self.0.panels.borrow_mut().push(Panel {
             token,
             anchor: panel.anchor,
@@ -137,9 +172,25 @@ impl FloatingLayer {
             scope: Some(panel.scope),
             menu_level: panel.menu_level,
             anchor_rect: panel.anchor_rect,
+            stub,
         });
 
         token
+    }
+
+    /// An entry for what a container shows. Returns its token.
+    fn add_stub(&self, mut stub: Stub) -> u64 {
+        let token = self.0.next_token.get();
+
+        self.0.next_token.set(token + 1);
+        stub.token = token;
+        self.0.stubs.borrow_mut().push(stub);
+
+        token
+    }
+
+    fn remove_stub(&self, token: u64) {
+        self.0.stubs.borrow_mut().retain(|stub| stub.token != token);
     }
 
     /// Ends what the panel shows, and removes it. Content inside that is shown in the layer too is
@@ -157,6 +208,10 @@ impl FloatingLayer {
         let Some(mut panel) = panel else {
             return;
         };
+
+        if let (Some(stub), Some(window)) = (panel.stub, self.0.window.borrow().clone()) {
+            window.remove_stub(stub);
+        }
 
         // What the content made ends before its elements go.
         drop(panel.scope.take());
@@ -201,8 +256,8 @@ impl FloatingLayer {
                 .iter()
                 .position(|panel| panel.token == token);
 
-            if let Some(index) = index {
-                self.dismiss(index);
+            if index.is_some() {
+                self.dismiss(token);
             }
         }
     }
@@ -307,58 +362,110 @@ impl FloatingLayer {
         true
     }
 
-    /// The newest panel that a press outside closes, or that Escape closes.
-    fn top(&self, escape: bool) -> Option<usize> {
-        self.0.panels.borrow().iter().rposition(|panel| {
+    /// The token of the newest panel that a press outside closes, or that Escape closes: of those
+    /// shown here and those that containers show.
+    fn top(&self, escape: bool) -> Option<u64> {
+        let wants = |dismiss: &FloatingDismiss| {
             if escape {
-                panel.dismiss.escape
+                dismiss.escape
             } else {
-                panel.dismiss.outside_click
+                dismiss.outside_click
             }
-        })
-    }
-
-    /// Whether `point`, in the space of the layer, is on a panel from `from` on that the pointer
-    /// reaches.
-    fn on_panel(&self, from: usize, point: Point) -> bool {
-        let Some(tree) = self.0.tree.upgrade() else {
-            return false;
         };
-
-        self.0
+        let own = self
+            .0
             .panels
             .borrow()
             .iter()
-            .skip(from)
-            .filter(|panel| panel.interactive)
-            .filter_map(|panel| tree.frame(panel.element))
+            .filter(|panel| wants(&panel.dismiss))
+            .map(|panel| panel.token)
+            .max();
+        let hosted = self
+            .0
+            .stubs
+            .borrow()
+            .iter()
+            .filter(|stub| wants(&stub.dismiss))
+            .map(|stub| stub.token)
+            .max();
+
+        own.max(hosted)
+    }
+
+    /// Whether `point`, in the window, is on what is shown from the panel `from` on and is
+    /// reached by the pointer.
+    fn on_panel(&self, from: u64, point: Point) -> bool {
+        let Some(tree) = self.0.tree.upgrade() else {
+            return false;
+        };
+        let drawn = |element: ElementId| {
+            let shift = tree.drawn_shift(element);
+
+            tree.frame(element)
+                .map(|frame| frame.translated(shift.x, shift.y))
+        };
+        let own = self
+            .0
+            .panels
+            .borrow()
+            .iter()
+            .filter(|panel| panel.token >= from && panel.interactive)
+            .filter_map(|panel| drawn(panel.element))
+            .any(|frame| contains(frame, point));
+
+        own || self
+            .0
+            .stubs
+            .borrow()
+            .iter()
+            .filter(|stub| stub.token >= from && stub.interactive)
+            .filter_map(|stub| drawn(stub.hosted))
             .any(|frame| contains(frame, point))
     }
 
     /// Closes the panel the way the user does: its view is told, and takes it down by its binding,
     /// after the event. A panel nobody follows goes now.
-    fn dismiss(&self, index: usize) {
-        let (token, dismissed) = {
-            let panels = self.0.panels.borrow();
+    fn dismiss(&self, token: u64) {
+        let panel = self
+            .0
+            .panels
+            .borrow()
+            .iter()
+            .find(|panel| panel.token == token)
+            .map(|panel| panel.dismissed.clone());
+        let stub = self
+            .0
+            .stubs
+            .borrow()
+            .iter()
+            .find(|stub| stub.token == token)
+            .map(|stub| stub.dismissed.clone());
 
-            match panels.get(index) {
-                Some(panel) => (panel.token, panel.dismissed.clone()),
-                None => return,
-            }
-        };
-
-        match dismissed {
-            Some(dismissed) => dismissed(),
-            None => self.remove(token),
+        match (panel, stub) {
+            (Some(Some(dismissed)), _) | (None, Some(Some(dismissed))) => dismissed(),
+            (Some(None), _) => self.remove(token),
+            (None, Some(None)) => self.remove_stub(token),
+            (None, None) => {}
         }
     }
 
-    fn is_menu(&self, index: usize) -> bool {
+    fn is_menu(&self, token: u64) -> bool {
         self.0
             .panels
             .borrow()
-            .get(index)
+            .iter()
+            .find(|panel| panel.token == token)
             .is_some_and(|panel| panel.menu_level.is_some())
+    }
+
+    /// Whether the press on content that is hit by `path` is on what a container shows, for a
+    /// panel as new as `from` or newer: it is the container's, and not outside.
+    fn hosted_in(&self, from: u64, path: &[ElementId]) -> bool {
+        self.0
+            .stubs
+            .borrow()
+            .iter()
+            .any(|stub| stub.token >= from && stub.interactive && path.contains(&stub.hosted))
     }
 
     /// What is shown, oldest first: the element and whether the pointer reaches it.
@@ -457,7 +564,7 @@ impl EventHandler for LayerHandler {
 /// Holds the content of the window, and what is shown above it.
 struct FloatingLayerElement {
     layer: FloatingLayer,
-    binding: EventBinding,
+    binding: Option<EventBinding>,
 }
 
 impl FloatingLayerElement {
@@ -534,7 +641,7 @@ impl ElementKind for FloatingLayerElement {
     }
 
     fn event_binding(&self) -> Option<EventBinding> {
-        Some(self.binding.clone())
+        self.binding.clone()
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -566,7 +673,28 @@ impl ElementKind for FloatingLayerElement {
             layout.paint(content, list);
         }
 
-        for (element, _) in self.layer.shown() {
+        let shown = self.layer.shown();
+
+        // What a container shows is cut to it.
+        if self.layer.0.container && !shown.is_empty() {
+            let mut inside = list.scratch();
+
+            for (element, _) in shown {
+                layout.paint(element, &mut inside);
+            }
+
+            list.absorb(&inside);
+            list.commands
+                .push(elg_display::Command::Clip(elg_display::Clip {
+                    rect: bounds,
+                    radii: elg_geometry::CornerRadii::default(),
+                    children: inside.commands,
+                }));
+
+            return;
+        }
+
+        for (element, _) in shown {
             layout.paint(element, list);
         }
     }
@@ -589,8 +717,22 @@ impl ElementKind for FloatingLayerElement {
             }
         }
 
-        // While something closes on a press outside, the press is the layer's.
-        if self.layer.top(false).is_some() {
+        // While something closes on a press outside, the press is the layer's, unless it is on
+        // what a container shows for it or something newer.
+        if !self.layer.0.container
+            && let Some(modal) = self.layer.top(false)
+        {
+            let depth = path.len();
+
+            if let Some(content) = Self::content(layout, id)
+                && layout.hit_test(content, point, path)
+                && self.layer.hosted_in(modal, path)
+            {
+                return true;
+            }
+
+            path.truncate(depth);
+
             return true;
         }
 
@@ -605,15 +747,15 @@ struct WindowLayer {
 
 impl ViewNode for WindowLayer {
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let layer = FloatingLayer::new(context.tree());
-        let binding = EventBinding {
+        let layer = FloatingLayer::new(context.tree(), false);
+        let binding = Some(EventBinding {
             handler: handler_ref(LayerHandler {
                 layer: layer.clone(),
             }),
             enabled: true,
             filtered: false,
             environment: context.environment().clone(),
-        };
+        });
         let id = context.tree().insert(FloatingLayerElement {
             layer: layer.clone(),
             binding,
@@ -640,3 +782,59 @@ pub fn window_layer(content: impl IntoView) -> View {
         content: content.into_view(),
     })
 }
+
+/// The layer of the container that the views below are in, if there is one: what is shown there
+/// is above what the container holds, under what is outside it, and kept within and cut to it.
+pub struct ContainerLayerKey;
+
+impl EnvironmentKey for ContainerLayerKey {
+    type Value = Option<FloatingLayer>;
+
+    const NAME: &'static str = "elg.container_layer";
+
+    fn default_value(_: &EnvironmentValues) -> Option<FloatingLayer> {
+        None
+    }
+}
+
+/// A view in a layer of its own.
+struct ContainerLayer {
+    content: View,
+}
+
+impl ViewNode for ContainerLayer {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let layer = FloatingLayer::new(context.tree(), true);
+        let id = context.tree().insert(FloatingLayerElement {
+            layer: layer.clone(),
+            binding: None,
+        });
+
+        layer.0.id.set(Some(id));
+        *layer.0.window.borrow_mut() = untrack(|| context.environment().get::<FloatingLayerKey>());
+
+        let mut environment = context.environment().clone();
+
+        environment.set::<ContainerLayerKey>(Some(layer));
+
+        let content = self.content.lower(&context.with_environment(environment));
+
+        context.tree().attach(id, content);
+
+        id
+    }
+}
+
+/// Marks a view as a container for what floats with the boundary `Container`.
+pub trait FloatingContainerExt: IntoView + Sized {
+    /// What floats inside this view with the boundary `Container` is above what this view holds and
+    /// under the views outside it, kept within it and cut to it, and moves with it when it scrolls
+    /// or moves. Escape and a press outside still close it, as in the window.
+    fn floating_container(self) -> View {
+        View::new(ContainerLayer {
+            content: self.into_view(),
+        })
+    }
+}
+
+impl<V: IntoView> FloatingContainerExt for V {}

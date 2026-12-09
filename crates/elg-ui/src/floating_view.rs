@@ -2,8 +2,11 @@
 
 use crate::control::IntoBinding;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::floating::FloatingBoundary;
 use crate::floating::FloatingOptions;
-use crate::floating_layer::{FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel};
+use crate::floating_layer::{
+    ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
+};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, ElementKind};
@@ -99,7 +102,15 @@ impl Shared {
             presence.generation += 1;
         }
 
-        let layer = untrack(|| self.context.environment().get::<FloatingLayerKey>());
+        let layer = untrack(|| {
+            let environment = self.context.environment();
+            let container = match self.options.boundary {
+                FloatingBoundary::Container => environment.get::<ContainerLayerKey>(),
+                _ => None,
+            };
+
+            container.or_else(|| environment.get::<FloatingLayerKey>())
+        });
         let (Some(layer), Some(anchor)) = (layer, self.element.get()) else {
             return;
         };
