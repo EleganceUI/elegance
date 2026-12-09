@@ -10,6 +10,7 @@ pub use input::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary
 
 use elg_core::Error;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -134,6 +135,15 @@ pub trait Window {
     fn handles(&self) -> Result<Handles, Error>;
 }
 
+/// The system clipboard, as plain text. It belongs to the UI thread.
+pub trait Clipboard {
+    /// The text on the clipboard; none where there is no text on it.
+    fn text(&self) -> Result<Option<String>, Error>;
+
+    /// Puts `text` on the clipboard.
+    fn set_text(&self, text: &str) -> Result<(), Error>;
+}
+
 /// The system's windows and the events that happen to them.
 ///
 /// There is one platform to a process, made on the thread that is the UI thread. The graphics
@@ -159,9 +169,10 @@ pub trait Platform {
     /// What wakes [`wait_event`](Self::wait_event) from another thread.
     fn waker(&self) -> Waker;
 
-    /// Puts `text` on the system clipboard, as plain text. A platform with no clipboard fails.
-    fn set_clipboard_text(&mut self, _text: &str) -> Result<(), Error> {
-        Err(Error::platform("the platform has no clipboard"))
+    /// The system clipboard, which is the same one each time it is asked for. None where there is
+    /// no clipboard.
+    fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
+        None
     }
 
     /// Whether a window must be shown before its first frame is drawn, as on window systems that

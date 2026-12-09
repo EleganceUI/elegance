@@ -10,7 +10,7 @@ use elg_display::{Command, RectCommand, Scene};
 use elg_geometry::{CornerRadii, Rect, Size};
 use elg_gpu::GpuOptions;
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
+use elg_platform::{Clipboard, Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::process::ExitCode;
@@ -144,7 +144,9 @@ pub struct Control {
     pub window_limit: Cell<Option<usize>>,
     /// What was put on the clipboard, in order.
     pub clipboard: RefCell<Vec<String>>,
-    /// Makes putting something on the clipboard fail.
+    /// What is on the clipboard now.
+    pub clipboard_now: RefCell<Option<String>>,
+    /// Makes putting something on the clipboard, and reading it, fail.
     pub clipboard_fails: Cell<bool>,
 }
 
@@ -192,6 +194,31 @@ impl Control {
             .find(|w| w.id == window)
             .map(|w| w.log.clone())
             .expect("the window exists")
+    }
+}
+
+struct FakeClipboard {
+    control: Rc<Control>,
+}
+
+impl Clipboard for FakeClipboard {
+    fn text(&self) -> Result<Option<String>, Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        Ok(self.control.clipboard_now.borrow().clone())
+    }
+
+    fn set_text(&self, text: &str) -> Result<(), Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        self.control.clipboard.borrow_mut().push(text.to_owned());
+        *self.control.clipboard_now.borrow_mut() = Some(text.to_owned());
+
+        Ok(())
     }
 }
 
@@ -336,14 +363,10 @@ impl Platform for FakePlatform {
         })
     }
 
-    fn set_clipboard_text(&mut self, text: &str) -> Result<(), Error> {
-        if self.control.clipboard_fails.get() {
-            return Err(Error::platform("the fake clipboard is closed"));
-        }
-
-        self.control.clipboard.borrow_mut().push(text.to_owned());
-
-        Ok(())
+    fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
+        Some(Rc::new(FakeClipboard {
+            control: self.control.clone(),
+        }))
     }
 
     fn shows_before_first_frame(&self) -> bool {

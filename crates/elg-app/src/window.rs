@@ -158,8 +158,8 @@ pub(crate) struct WindowState {
     pub open: Cell<bool>,
     pub fullscreen: WindowFullscreen,
     pub text_input: TextInputRequests,
-    /// The text last asked to be put on the clipboard, until the platform is given it.
-    pub clipboard: RefCell<Option<String>>,
+    /// The system clipboard, where there is one.
+    pub clipboard: Option<Rc<dyn elg_platform::Clipboard>>,
 }
 
 /// A window an app can act on. It is cheap to copy, belongs to the UI thread, and does nothing once
@@ -277,11 +277,32 @@ impl WindowHandle {
     /// Puts `text` on the system clipboard. Does nothing for a window that has closed; if the
     /// platform cannot, a warning is logged.
     pub fn set_clipboard_text(&self, text: &str) {
-        if let Some(state) = &self.state
-            && state.open.get()
-        {
-            *state.clipboard.borrow_mut() = Some(text.to_owned());
+        let Some(clipboard) = self.clipboard() else {
+            return;
+        };
+
+        if let Err(error) = clipboard.set_text(text) {
+            elg_core::log_warning(&format!("could not copy to the clipboard: {error}"));
         }
+    }
+
+    /// The text on the system clipboard. None for a window that has closed, where there is no
+    /// clipboard or no text on it, or when the platform cannot read it, which logs a warning.
+    pub fn clipboard_text(&self) -> Option<String> {
+        match self.clipboard()?.text() {
+            Ok(text) => text,
+            Err(error) => {
+                elg_core::log_warning(&format!("could not read the clipboard: {error}"));
+
+                None
+            }
+        }
+    }
+
+    fn clipboard(&self) -> Option<Rc<dyn elg_platform::Clipboard>> {
+        let state = self.state.as_ref().filter(|state| state.open.get())?;
+
+        state.clipboard.clone()
     }
 
     fn ask_text_input(&self, request: TextInputRequest) {

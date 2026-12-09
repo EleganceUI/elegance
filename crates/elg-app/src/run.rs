@@ -213,7 +213,7 @@ impl Run<'_> {
                 open: Default::default(),
                 fullscreen: WindowFullscreen::new(),
                 text_input: TextInputRequests::default(),
-                clipboard: RefCell::default(),
+                clipboard: self.platform().clipboard(),
             });
 
             state.open.set(true);
@@ -661,8 +661,7 @@ impl Run<'_> {
                     || w.state.frame_requested.get()
                     || w.state.close_requested.get()
                     || w.state.fullscreen.has_requests()
-                    || !w.state.text_input.is_empty()
-                    || w.state.clipboard.borrow().is_some())
+                    || !w.state.text_input.is_empty())
         });
         let busy = animating
             || wanted
@@ -732,7 +731,6 @@ impl Run<'_> {
 
         self.give_fullscreen_requests();
         self.give_text_input_requests();
-        self.give_clipboard_requests();
 
         // What effects changed since the turn began is in this turn's frames.
         self.poll_changes();
@@ -810,22 +808,6 @@ impl Run<'_> {
                         window.set_text_input_area(area, cursor);
                     }
                 }
-            }
-        }
-    }
-
-    /// Puts on the clipboard the text a window last asked to have there.
-    fn give_clipboard_requests(&mut self) {
-        let texts: Vec<String> = self
-            .live
-            .iter()
-            .filter(|w| !w.closed)
-            .filter_map(|w| w.state.clipboard.borrow_mut().take())
-            .collect();
-
-        for text in texts {
-            if let Err(error) = self.platform().set_clipboard_text(&text) {
-                elg_core::log_warning(&format!("could not copy to the clipboard: {error}"));
             }
         }
     }

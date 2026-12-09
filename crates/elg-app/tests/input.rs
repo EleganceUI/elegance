@@ -413,7 +413,7 @@ fn button_events_carry_what_they_were_given() {
 }
 
 #[test]
-fn text_a_window_puts_on_the_clipboard_reaches_the_platform_once_and_a_failure_is_not_fatal() {
+fn a_window_puts_text_on_the_clipboard_and_reads_it_and_a_failure_is_not_fatal() {
     if !have_gpu() {
         return;
     }
@@ -423,6 +423,8 @@ fn text_a_window_puts_on_the_clipboard_reaches_the_platform_once_and_a_failure_i
     let handle = h.app.handle();
     let control = h.control.clone();
     let sender = h.control.sender();
+    let read: Rc<RefCell<Vec<Option<String>>>> = Rc::default();
+    let reads = read.clone();
 
     h.app.window(
         desc(),
@@ -442,6 +444,7 @@ fn text_a_window_puts_on_the_clipboard_reaches_the_platform_once_and_a_failure_i
             if matches!(event, InputEvent::Key { .. }) {
                 window.set_clipboard_text("first");
                 window.set_clipboard_text("copied");
+                reads.borrow_mut().push(window.clipboard_text());
                 sender(Event::Wake);
             }
 
@@ -459,6 +462,8 @@ fn text_a_window_puts_on_the_clipboard_reaches_the_platform_once_and_a_failure_i
 
     drop(watchdog);
 
-    // Of two asked for in one turn the last is given, and a platform that cannot does not end the run.
-    assert_eq!(*h.control.clipboard.borrow(), ["copied"]);
+    // What was put there is what is read, and a platform that cannot neither takes nor gives text
+    // and does not end the run.
+    assert_eq!(*h.control.clipboard.borrow(), ["first", "copied"]);
+    assert_eq!(*read.borrow(), [Some("copied".to_owned()), None]);
 }
