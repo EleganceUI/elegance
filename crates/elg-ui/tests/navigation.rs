@@ -5,12 +5,13 @@ mod common;
 use common::Window;
 use elg_animation::set_frame_time;
 use elg_display::Command;
-use elg_platform::{Key, Modifiers};
+use elg_geometry::{Point, Rect};
+use elg_platform::{GesturePhase, Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
-    Button, IntoView, KeyEvent, KeyKind, NavigationStack, NavigationStackConfiguration,
-    NavigationStackOptions, NavigationStackStyle, NavigationStackStyleExt, PageTransition, Text,
-    View,
+    BarNavigationStackStyle, Button, IntoView, KeyEvent, KeyKind, NavigationStack,
+    NavigationStackConfiguration, NavigationStackOptions, NavigationStackStyle,
+    NavigationStackStyleExt, PageTransition, ScrollEvent, Text, View,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -335,4 +336,122 @@ fn alt_left_goes_back_unless_back_gestures_are_off() {
 
         assert_eq!(path.get().is_empty(), gestures);
     }
+}
+
+#[test]
+fn the_bar_shows_the_title_and_a_back_button_with_the_title_of_the_page_before() {
+    let path = State::new(Vec::<i32>::new());
+    let mut window = Window::sized(
+        NavigationStack::new(path.clone(), Text::new("Home"), |route: &i32| {
+            Text::new(format!("Page {route}")).into_view()
+        })
+        .options(NavigationStackOptions {
+            root_title: elg_ui::IntoProp::into_prop("Inbox".to_owned()),
+            title: Some(Rc::new(|route: &i32| format!("Page {route}"))),
+            ..immediately()
+        })
+        .into_view()
+        .navigation_stack_style(BarNavigationStackStyle::default()),
+        360.0,
+        160.0,
+    );
+
+    layout(&mut window);
+
+    let rects = |window: &Window| -> Vec<Rect> {
+        window
+            .tree
+            .paint(window.root, 1.0)
+            .commands
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Rect(rect) => Some(rect.rect),
+                _ => None,
+            })
+            .collect()
+    };
+
+    // The bar is 44 high, with a line under it, and the page starts below.
+    let at_root = rects(&window);
+
+    assert!(
+        at_root
+            .iter()
+            .any(|rect| *rect == Rect::new(0.0, 0.0, 360.0, 44.0)),
+        "{at_root:?}"
+    );
+    assert!(
+        at_root
+            .iter()
+            .any(|rect| *rect == Rect::new(0.0, 44.0, 360.0, 1.0)),
+        "{at_root:?}"
+    );
+
+    let buttons = window.focus.order(window.root).len();
+
+    assert_eq!(buttons, 0, "no back button at the root");
+
+    push(&mut window, &path, 1);
+
+    assert_eq!(window.focus.order(window.root).len(), 1, "a back button");
+
+    // It goes back.
+    let back = window.focus.order(window.root)[0];
+    let frame = window.tree.frame(back).unwrap();
+
+    window.click(frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
+    layout(&mut window);
+
+    assert!(path.get().is_empty());
+}
+
+fn swipe(window: &mut Window, phase: GesturePhase, dx: f32, time: f64) {
+    let mut event = ScrollEvent::new(Point::new(150.0, 100.0), dx, 0.0);
+
+    event.precise = true;
+    event.phase = phase;
+    event.time = time;
+
+    window.events.scroll(event);
+    layout(window);
+}
+
+#[test]
+fn a_swipe_to_the_right_with_two_fingers_goes_back_when_it_goes_far_enough() {
+    set_frame_time(100.0);
+
+    let path = State::new(vec![1]);
+    let mounts = Rc::default();
+    let mut window = Window::sized(stack(&path, immediately(), &mounts), 300.0, 200.0);
+
+    layout(&mut window);
+
+    // A long way: the fingers move toward the start.
+    swipe(&mut window, GesturePhase::Began, 0.0, 1.0);
+    swipe(&mut window, GesturePhase::Changed, -60.0, 1.1);
+    swipe(&mut window, GesturePhase::Changed, -60.0, 1.2);
+    swipe(&mut window, GesturePhase::Ended, 0.0, 1.5);
+
+    assert!(path.get().is_empty());
+
+    // A short one, let go slowly, snaps back.
+    let path = State::new(vec![1]);
+    let mut window = Window::sized(stack(&path, immediately(), &mounts), 300.0, 200.0);
+
+    layout(&mut window);
+    swipe(&mut window, GesturePhase::Began, 0.0, 1.0);
+    swipe(&mut window, GesturePhase::Changed, -20.0, 1.1);
+    swipe(&mut window, GesturePhase::Ended, 0.0, 2.0);
+
+    assert_eq!(path.get(), [1]);
+
+    // Up and down is not a swipe back.
+    let mut event = ScrollEvent::new(Point::new(150.0, 100.0), 2.0, 40.0);
+
+    event.precise = true;
+    event.phase = GesturePhase::Began;
+
+    window.events.scroll(event);
+
+    set_frame_time(0.0);
 }
