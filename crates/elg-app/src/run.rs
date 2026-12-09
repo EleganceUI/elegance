@@ -9,7 +9,7 @@ use crate::fullscreen::WindowFullscreen;
 use crate::text_input::{TextInputRequest, TextInputRequests};
 use crate::window::WindowState;
 use crate::{App, AppError, Backend, Built, FrameRequest, WindowContent, WindowHandle};
-use elg_animation::set_frame_time;
+use elg_animation::{LayoutAnimationScope, set_frame_time, take_flush_animation};
 use elg_core::ui_tasks::{begin_ui_tasks, end_ui_tasks, run_ui_tasks, set_ui_task_waker};
 use elg_core::{
     AppCode, AppException, Error, ErrorAction, ErrorKind, app_frame_ended, begin_app_errors,
@@ -289,8 +289,13 @@ impl Run<'_> {
 
         set_frame_time(seconds_now());
 
-        for index in 0..self.live.len() {
-            self.post_frame(index);
+        {
+            // What moved in the layout of these frames moves in the animation of the last change.
+            let _animated = LayoutAnimationScope::new(take_flush_animation());
+
+            for index in 0..self.live.len() {
+                self.post_frame(index);
+            }
         }
 
         // Windows are shown once their first frame is ready, so that none appears blank.
@@ -878,11 +883,18 @@ impl Run<'_> {
 
         set_frame_time(seconds_now());
 
-        for index in 0..self.live.len() {
-            let live = &self.live[index];
+        {
+            // The same animation lays out the frames of every window of the turn.
+            let _animated = LayoutAnimationScope::new(take_flush_animation());
 
-            if !live.closed && (live.dirty || live.animating || live.state.frame_requested.get()) {
-                self.post_frame(index);
+            for index in 0..self.live.len() {
+                let live = &self.live[index];
+
+                if !live.closed
+                    && (live.dirty || live.animating || live.state.frame_requested.get())
+                {
+                    self.post_frame(index);
+                }
             }
         }
 

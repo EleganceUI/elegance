@@ -2,6 +2,7 @@
 
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, Tree};
+use elg_animation::{Animated, layout_animation};
 use elg_geometry::{
     Alignment, Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
@@ -42,7 +43,10 @@ pub(crate) struct LayoutState {
     /// It or something inside it changed since it was last arranged.
     pub needs_arrange: bool,
     pub last_proposal: Option<ProposedSize>,
+    /// Where the element was last placed to be: what its children were arranged inside.
     pub frame: Rect,
+    /// Where it is drawn now: on its way to `frame` when the layout that moved it was animated.
+    pub shown: Animated<Rect>,
 }
 
 impl Default for LayoutState {
@@ -53,6 +57,7 @@ impl Default for LayoutState {
             needs_arrange: true,
             last_proposal: None,
             frame: Rect::default(),
+            shown: Animated::new(Rect::default()),
         }
     }
 }
@@ -135,12 +140,28 @@ impl<'a> Layout<'a> {
         found
     }
 
-    /// Where the element was last placed; empty for one that never was.
+    /// Where the element is drawn now; empty for one that was never placed. While a layout that
+    /// moved it is animated, that is on the way to [`target_of`](Self::target_of).
     pub fn frame_of(&self, id: ElementId) -> Rect {
+        self.tree
+            .get(id)
+            .map(|content| content.layout.shown.current())
+            .unwrap_or_default()
+    }
+
+    /// Where the element was last placed to be, whatever it is drawn at now.
+    pub fn target_of(&self, id: ElementId) -> Rect {
         self.tree
             .get(id)
             .map(|content| content.layout.frame)
             .unwrap_or_default()
+    }
+
+    /// Whether the element is still on its way to where it was placed.
+    pub fn is_moving(&self, id: ElementId) -> bool {
+        self.tree
+            .get(id)
+            .is_some_and(|content| content.layout.shown.animating())
     }
 
     /// What the element is inside.
@@ -208,6 +229,11 @@ impl<'a> Layout<'a> {
         self.tree.with_taken(id, |tree, kind| {
             kind.paint(&mut Layout::new(tree), id, list);
         });
+
+        // A frame is made while it moves, until it is where it was placed.
+        if self.is_moving(id) {
+            list.animating = true;
+        }
     }
 
     /// The children of the element as a layout around them sees them, back to front: by z-index,
@@ -316,6 +342,14 @@ impl<'a> Layout<'a> {
             return;
         }
 
+        // A change of place is animated by the layout animation, unless it is the first one.
+        if !state.placed || state.frame != target {
+            let animated = state.placed && finite(target) && finite(state.shown.current());
+            let animation = layout_animation().filter(|_| animated);
+
+            state.shown.set(target, animation.as_deref());
+        }
+
         state.placed = true;
         state.frame = target;
         state.last_proposal = Some(proposal);
@@ -336,4 +370,11 @@ impl<'a> Layout<'a> {
             resume_unwind(payload);
         }
     }
+}
+
+/// Whether every number of the rectangle is one a drawing can use.
+fn finite(rect: Rect) -> bool {
+    [rect.x, rect.y, rect.width, rect.height]
+        .iter()
+        .all(|value| value.is_finite())
 }

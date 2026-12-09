@@ -756,8 +756,17 @@ impl TreeRef {
         self.layout(|layout| layout.place(id, position, proposal));
     }
 
-    /// Where the element was last placed; `None` for one that is gone or was never placed.
+    /// Where the element is drawn now; `None` for one that is gone or was never placed. While a
+    /// layout that moved it is animated, that is on the way to [`target_frame`](Self::target_frame).
     pub fn frame(&self, id: ElementId) -> Option<elg_geometry::Rect> {
+        let tree = self.borrow();
+        let layout = &tree.get(id)?.layout;
+
+        layout.placed.then(|| layout.shown.current())
+    }
+
+    /// Where the element was last placed to be; `None` for one that is gone or was never placed.
+    pub fn target_frame(&self, id: ElementId) -> Option<elg_geometry::Rect> {
         let tree = self.borrow();
         let layout = &tree.get(id)?.layout;
 
