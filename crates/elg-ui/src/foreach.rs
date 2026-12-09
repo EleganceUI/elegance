@@ -220,7 +220,21 @@ struct Fragment {
 }
 
 impl ViewNode for Fragment {
+    fn is_for_each(&self) -> bool {
+        true
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
+        // The first list to take the selection of rows has them; what is inside its rows does not.
+        let (items, context) = match context.rows() {
+            Some(rows) => (
+                rows.claim(&self.items, context.spacer_axis()),
+                context.with_rows(None),
+            ),
+            None => (self.items.clone(), context.clone()),
+        };
+        let context = &context;
+
         let exiting: Rc<RefCell<Vec<ElementId>>> = Rc::default();
         let holder = context.tree().insert(FragmentElement {
             exiting: exiting.clone(),
@@ -231,7 +245,6 @@ impl ViewNode for Fragment {
 
         let list_state = ListState::default();
         let (tree, context) = (context.tree().clone(), context.clone());
-        let items = self.items.clone();
         let environment = context.environment().clone();
         let ending = children.clone();
         let exiting = exiting.clone();

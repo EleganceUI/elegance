@@ -152,8 +152,21 @@ impl ViewNode for Container {
 
         let inner = context.with_spacer_axis(axis);
 
+        // Selectable rows are those of the ForEach children; the others are not rows, and nothing
+        // inside them is to take the selection.
+        let for_each = self.children.iter().any(View::is_for_each);
+        let others = if for_each {
+            inner.with_rows(None)
+        } else {
+            inner.clone()
+        };
+
         for child in &self.children {
-            let child = child.lower(&inner);
+            let child = child.lower(if for_each && !child.is_for_each() {
+                &others
+            } else {
+                &inner
+            });
 
             context.tree().attach(id, child);
         }

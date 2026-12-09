@@ -48,6 +48,7 @@ mod popover;
 mod progress;
 mod prop;
 mod raster;
+mod row_selection;
 mod scroll;
 mod selection;
 mod separator;
@@ -170,6 +171,10 @@ pub use progress::{
 pub use prop::{IntoProp, Prop};
 pub use raster::{
     ImageInfo, ImageLimits, decode_image, max_texture_side, probe_image, set_max_texture_side,
+};
+pub use row_selection::{
+    AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
+    RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey,
 };
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use selection::SelectionSlot;

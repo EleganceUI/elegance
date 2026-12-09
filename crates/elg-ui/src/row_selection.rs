@@ -1,0 +1,928 @@
+//! Rows of a stack over a `ForEach` that can be selected: by the pointer and by the keyboard, by
+//! their keys in the list, drawn by a style.
+
+use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
+use crate::decoration::DecorationExt;
+use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::environment_ext::EnvironmentExt;
+use crate::event_element::{DisabledKey, InControlKey, handled_no_ring, handled_then, handler_ref};
+use crate::events::{
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
+};
+use crate::focus::{FocusKey, FocusManager};
+use crate::font::FontExt;
+use crate::foreach::{ForEachItem, IntoItemKey, ItemKey, Items};
+use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::prop::{IntoProp, Prop};
+use crate::shapes::Shape;
+use crate::theme::{ForegroundKey, ThemeColor, TintKey};
+use crate::tree::{ElementId, WeakTreeRef};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_core::log_warning;
+use elg_geometry::{Alignment, Axis, EdgeInsets, Rect};
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{Key, Modifiers, PointerButton, primary_modifier};
+use elg_reactive::{Binding, Computed, State, on_scope_end, untrack};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
+use std::rc::Rc;
+
+/// What can be the key of a selectable row: what keys a `ForEach`, and can be made from the key
+/// again.
+pub trait SelectionKey: IntoItemKey + Clone + Ord + 'static {
+    /// The key that `key` is, if it is one of this type.
+    fn from_item_key(key: &ItemKey) -> Option<Self>;
+}
+
+macro_rules! number_selection_keys {
+    ($($number:ty),*) => {$(
+        impl SelectionKey for $number {
+            fn from_item_key(key: &ItemKey) -> Option<Self> {
+                match key {
+                    ItemKey::Number(number) => Some(*number as $number),
+                    ItemKey::Text(_) => None,
+                }
+            }
+        }
+    )*};
+}
+
+number_selection_keys!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+impl SelectionKey for String {
+    fn from_item_key(key: &ItemKey) -> Option<Self> {
+        match key {
+            ItemKey::Text(text) => Some(text.clone()),
+            ItemKey::Number(number) => Some(number.to_string()),
+        }
+    }
+}
+
+/// What holds which rows are selected: the key of one row or none, or a set of keys.
+pub trait Selection: Clone + 'static {
+    type Key: SelectionKey;
+
+    /// Whether any number of rows can be selected.
+    const MULTIPLE: bool;
+
+    /// The keys that are selected. A tracked read.
+    fn keys(&self) -> Vec<Self::Key>;
+
+    /// Makes `keys` the selection; with one row, the first.
+    fn set_keys(&self, keys: Vec<Self::Key>);
+}
+
+macro_rules! selections {
+    ($($holder:ident),*) => {$(
+        impl<K: SelectionKey> Selection for $holder<Option<K>> {
+            type Key = K;
+
+            const MULTIPLE: bool = false;
+
+            fn keys(&self) -> Vec<K> {
+                self.get().into_iter().collect()
+            }
+
+            fn set_keys(&self, keys: Vec<K>) {
+                self.set(keys.into_iter().next());
+            }
+        }
+
+        impl<K: SelectionKey> Selection for $holder<BTreeSet<K>> {
+            type Key = K;
+
+            const MULTIPLE: bool = true;
+
+            fn keys(&self) -> Vec<K> {
+                self.get().into_iter().collect()
+            }
+
+            fn set_keys(&self, keys: Vec<K>) {
+                self.set(keys.into_iter().collect());
+            }
+        }
+    )*};
+}
+
+selections!(State, Binding);
+
+/// What is done with the key of a row that is activated.
+type Activate = Box<dyn Fn(&ItemKey)>;
+
+/// The same, as the app gives it: with the key as it keys the selection.
+type ActivateKey<K> = Rc<dyn Fn(&K)>;
+
+/// The selection as the rows have it: by the keys of the `ForEach`, and not by their type.
+struct Model {
+    multiple: bool,
+    get: Box<dyn Fn() -> Vec<ItemKey>>,
+    set: Box<dyn Fn(Vec<ItemKey>)>,
+    activate: Option<Activate>,
+}
+
+impl Model {
+    fn new<S: Selection>(selection: S, activate: Option<ActivateKey<S::Key>>) -> Self {
+        let selection = Rc::new(selection);
+        let reading = selection.clone();
+
+        Self {
+            multiple: S::MULTIPLE,
+            get: Box::new(move || {
+                reading
+                    .keys()
+                    .into_iter()
+                    .map(IntoItemKey::into_item_key)
+                    .collect()
+            }),
+            set: Box::new(move |keys| {
+                selection.set_keys(keys.iter().filter_map(S::Key::from_item_key).collect());
+            }),
+            activate: activate.map(|activate| {
+                Box::new(move |key: &ItemKey| {
+                    if let Some(key) = S::Key::from_item_key(key) {
+                        activate(&key);
+                    }
+                }) as Activate
+            }),
+        }
+    }
+}
+
+/// Whether the modifier that shortcuts are made with is held.
+fn has_primary(modifiers: &Modifiers) -> bool {
+    let primary = primary_modifier();
+
+    (primary.control || primary.super_key)
+        && (!primary.control || modifiers.control)
+        && (!primary.super_key || modifiers.super_key)
+}
+
+/// The selection of the rows of one stack, shared by the stack and each of its rows.
+pub(crate) struct RowSelection {
+    model: Model,
+    enabled: Rc<dyn Fn() -> bool>,
+    /// The keys of the list, in order, as of its last change: all of them, built or not.
+    keys: RefCell<Vec<ItemKey>>,
+    /// The row that keys act on.
+    cursor: State<Option<ItemKey>>,
+    /// Where a range of rows from the keyboard or the pointer starts.
+    anchor: RefCell<Option<ItemKey>>,
+    /// Whether the row of the cursor shows that it has the keys.
+    focused: State<bool>,
+    /// The stack itself has keyboard focus, and not something in a row.
+    holds_focus: Cell<bool>,
+    claimed: Cell<bool>,
+    axis: Cell<Axis>,
+    rows: RefCell<HashMap<ItemKey, ElementId>>,
+    tree: RefCell<Option<WeakTreeRef>>,
+    focus: Option<FocusManager>,
+}
+
+impl RowSelection {
+    fn new(model: Model, environment: &EnvironmentValues) -> Self {
+        let disabled = environment.clone();
+
+        Self {
+            model,
+            enabled: Rc::new(move || !disabled.get::<DisabledKey>()),
+            keys: RefCell::default(),
+            cursor: State::new(None),
+            anchor: RefCell::default(),
+            focused: State::new(false),
+            holds_focus: Cell::new(false),
+            claimed: Cell::new(false),
+            axis: Cell::new(Axis::Vertical),
+            rows: RefCell::default(),
+            tree: RefCell::default(),
+            focus: untrack(|| environment.get::<FocusKey>()),
+        }
+    }
+
+    /// Takes the selection for the list of `items`, if no list took it: the rows are then made
+    /// from the items with the selection, and the list is of this axis. The items that give no row
+    /// are the same where it was taken before.
+    pub(crate) fn claim(self: &Rc<Self>, items: &Items, axis: Option<Axis>) -> Items {
+        if self.claimed.replace(true) {
+            return items.clone();
+        }
+
+        self.axis.set(axis.unwrap_or(Axis::Vertical));
+
+        let (selection, items) = (self.clone(), items.clone());
+
+        Rc::new(move |environment: &EnvironmentValues| {
+            let list = items(environment);
+
+            // Written without tracking: this runs where the items are followed, and what the
+            // selection changes is not to make the list again.
+            *selection.keys.borrow_mut() = list.iter().map(|item| item.key.clone()).collect();
+
+            list.into_iter()
+                .map(|item| selectable(&selection, item))
+                .collect()
+        })
+    }
+
+    fn usable(&self) -> bool {
+        (self.enabled)()
+    }
+
+    fn contains(&self, key: &ItemKey) -> bool {
+        (self.model.get)().contains(key)
+    }
+
+    fn select(&self, keys: Vec<ItemKey>) {
+        (self.model.set)(keys);
+    }
+
+    /// The keys from `from` to `to`, in the order of the list; just `to` if either is not there.
+    fn range(&self, from: &ItemKey, to: &ItemKey) -> Vec<ItemKey> {
+        let keys = self.keys.borrow();
+        let positions = (
+            keys.iter().position(|key| key == from),
+            keys.iter().position(|key| key == to),
+        );
+
+        match positions {
+            (Some(from), Some(to)) => keys[from.min(to)..=from.max(to)].to_vec(),
+            _ => vec![to.clone()],
+        }
+    }
+
+    /// What a press on the row of `key` does.
+    fn click(&self, key: &ItemKey, modifiers: &Modifiers) {
+        let current = (self.model.get)();
+
+        if self.model.multiple && modifiers.shift {
+            let from = self.anchor.borrow().clone().unwrap_or_else(|| key.clone());
+
+            self.select(self.range(&from, key));
+        } else if has_primary(modifiers) {
+            if current.contains(key) {
+                self.select(current.into_iter().filter(|other| other != key).collect());
+            } else if self.model.multiple {
+                self.select(current.into_iter().chain([key.clone()]).collect());
+            } else {
+                self.select(vec![key.clone()]);
+            }
+
+            *self.anchor.borrow_mut() = Some(key.clone());
+        } else {
+            self.select(vec![key.clone()]);
+
+            *self.anchor.borrow_mut() = Some(key.clone());
+        }
+
+        self.cursor.set(Some(key.clone()));
+    }
+
+    /// Where the cursor is in the list, or on the first row that is selected.
+    fn current_index(&self) -> Option<usize> {
+        let keys = self.keys.borrow();
+        let cursor = self.cursor.peek();
+
+        if let Some(index) = cursor
+            .as_ref()
+            .and_then(|cursor| keys.iter().position(|key| key == cursor))
+        {
+            return Some(index);
+        }
+
+        let selected = untrack(|| (self.model.get)());
+
+        keys.iter().position(|key| selected.contains(key))
+    }
+
+    /// Moves the cursor to `key`, selecting it, or the range to it when `extend`.
+    fn move_to(&self, key: &ItemKey, extend: bool) {
+        if extend && self.model.multiple {
+            let from = self
+                .anchor
+                .borrow()
+                .clone()
+                .or_else(|| self.cursor.peek())
+                .unwrap_or_else(|| key.clone());
+
+            self.select(self.range(&from, key));
+        } else {
+            self.select(vec![key.clone()]);
+
+            *self.anchor.borrow_mut() = Some(key.clone());
+        }
+
+        self.cursor.set(Some(key.clone()));
+        self.focused.set(true);
+        self.reveal(key);
+    }
+
+    /// Scrolls the row into sight, if it is made.
+    fn reveal(&self, key: &ItemKey) {
+        let row = self.rows.borrow().get(key).copied();
+        let tree = self.tree.borrow().as_ref().and_then(WeakTreeRef::upgrade);
+
+        if let (Some(row), Some(tree)) = (row, tree) {
+            tree.reveal(row);
+        }
+    }
+
+    /// A key that moves along the list: the arrows of the axis, Home and End. Returns whether it
+    /// was one.
+    fn step(&self, key: Key, extend: bool) -> bool {
+        let (back, forward) = match self.axis.get() {
+            Axis::Vertical => (Key::Up, Key::Down),
+            Axis::Horizontal => (Key::Left, Key::Right),
+        };
+
+        if !matches!(key, Key::Home | Key::End) && key != back && key != forward {
+            return false;
+        }
+
+        let keys = self.keys.borrow().clone();
+
+        // With nothing in the list the key is still the list's.
+        let Some(last) = keys.len().checked_sub(1) else {
+            return true;
+        };
+        let index = self.current_index();
+        let target = match key {
+            Key::Home => 0,
+            Key::End => last,
+            key if key == forward => index.map_or(0, |index| (index + 1).min(last)),
+            _ => index.map_or(last, |index| index.saturating_sub(1)),
+        };
+
+        self.move_to(&keys[target], extend);
+
+        true
+    }
+
+    /// Every row is selected, where any number can be.
+    fn select_all(&self) {
+        if self.model.multiple {
+            self.select(self.keys.borrow().clone());
+        }
+    }
+
+    fn activate(&self, key: &ItemKey) {
+        if let Some(activate) = &self.model.activate {
+            activate(key);
+        }
+    }
+}
+
+/// An item as a row: its view is the row, made by the style, and takes the presses.
+fn selectable(selection: &Rc<RowSelection>, item: ForEachItem) -> ForEachItem {
+    let (key, build) = (item.key.clone(), item.view.clone());
+    let selection = selection.clone();
+
+    ForEachItem {
+        view: Rc::new(move || {
+            View::new(RowNode {
+                selection: selection.clone(),
+                key: key.clone(),
+                content: build(),
+            })
+        }),
+        ..item
+    }
+}
+
+/// What a style of rows draws a row from: its content, and its state. The state reads are tracked,
+/// so use them in reactive arguments; the body of a style is made once.
+#[derive(Clone)]
+pub struct RowConfiguration {
+    content: View,
+    axis: Axis,
+    selected: Rc<Computed<bool>>,
+    hovered: State<bool>,
+    focused: Rc<Computed<bool>>,
+    enabled: Rc<dyn Fn() -> bool>,
+}
+
+impl RowConfiguration {
+    /// What the item of the list is.
+    pub fn content(&self) -> View {
+        self.content.clone()
+    }
+
+    /// The axis of the stack: rows usually span across it.
+    pub fn axis(&self) -> Axis {
+        self.axis
+    }
+
+    pub fn is_selected(&self) -> bool {
+        self.selected.get()
+    }
+
+    pub fn is_hovered(&self) -> bool {
+        self.hovered.get()
+    }
+
+    /// The row that keys act on, while the stack has keyboard focus.
+    pub fn is_focused(&self) -> bool {
+        self.focused.get()
+    }
+
+    /// False inside `.disabled(true)`.
+    pub fn is_enabled(&self) -> bool {
+        (self.enabled)()
+    }
+}
+
+/// How rows look. The stack handles the pointer, keys and focus itself; the style only draws.
+pub trait RowStyle: 'static {
+    /// The appearance of a row, made once for it, where the environment of the row is current.
+    fn make_body(&self, row: RowConfiguration) -> View;
+}
+
+/// A style of rows as the environment holds it.
+#[derive(Clone)]
+pub struct AnyRowStyle(Rc<dyn RowStyle>);
+
+impl AnyRowStyle {
+    pub fn new(style: impl RowStyle) -> Self {
+        Self(Rc::new(style))
+    }
+}
+
+/// The style of the selectable rows below, which is read when a row is made.
+pub struct RowStyleKey;
+
+impl EnvironmentKey for RowStyleKey {
+    type Value = AnyRowStyle;
+
+    const NAME: &'static str = "elg.row_style";
+
+    fn default_value(_: &EnvironmentValues) -> AnyRowStyle {
+        AnyRowStyle::new(HighlightRowStyle::default())
+    }
+}
+
+/// Whether the row that a view is in is selected.
+pub struct RowSelectedKey;
+
+impl EnvironmentKey for RowSelectedKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.row_selected";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
+
+/// The style of the rows inside a view.
+pub trait RowStyleExt: IntoView + Sized {
+    fn row_style(self, style: impl RowStyle) -> View {
+        self.environment::<RowStyleKey>(AnyRowStyle::new(style))
+    }
+}
+
+impl<V: IntoView> RowStyleExt for V {}
+
+/// Just the content, for rows that show their state themselves, by `RowSelectedKey`.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlainRowStyle;
+
+impl RowStyle for PlainRowStyle {
+    fn make_body(&self, row: RowConfiguration) -> View {
+        row.content()
+    }
+}
+
+/// The content, padded, on a rounded highlight: the tint while selected, with the text in the
+/// colour on it, faint while hovered, and outlined in the tint while it has the keys. The default.
+#[derive(Clone)]
+pub struct HighlightRowStyle {
+    /// The highlight of a selected row; the tint where none.
+    pub selected: Option<Prop<Color>>,
+    /// The text and icons of a selected row.
+    pub on_selected: Prop<Color>,
+    /// The highlight of a hovered row, shown at half strength.
+    pub hovered: Prop<Color>,
+    pub corner_radius: f32,
+    /// Around the content, inside the highlight.
+    pub padding: EdgeInsets,
+}
+
+impl Default for HighlightRowStyle {
+    fn default() -> Self {
+        Self {
+            selected: None,
+            on_selected: ThemeColor::OnAccent.into_prop(),
+            hovered: ThemeColor::Outline.into_prop(),
+            corner_radius: 6.0,
+            padding: EdgeInsets::symmetric(8.0, 4.0),
+        }
+    }
+}
+
+impl HighlightRowStyle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn selected(mut self, color: impl IntoProp<Color>) -> Self {
+        self.selected = Some(color.into_prop());
+
+        self
+    }
+
+    pub fn on_selected(mut self, color: impl IntoProp<Color>) -> Self {
+        self.on_selected = color.into_prop();
+
+        self
+    }
+
+    pub fn hovered(mut self, color: impl IntoProp<Color>) -> Self {
+        self.hovered = color.into_prop();
+
+        self
+    }
+
+    pub fn corner_radius(mut self, radius: f32) -> Self {
+        self.corner_radius = radius;
+
+        self
+    }
+
+    pub fn padding(mut self, padding: EdgeInsets) -> Self {
+        self.padding = padding;
+
+        self
+    }
+}
+
+impl RowStyle for HighlightRowStyle {
+    fn make_body(&self, row: RowConfiguration) -> View {
+        let (own_selected, on_selected, hovered) = (
+            self.selected.clone(),
+            self.on_selected.clone(),
+            self.hovered.clone(),
+        );
+        let (axis, radius) = (row.axis(), self.corner_radius);
+        let state = row.clone();
+        let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
+            ShapeStyle::Color(if state.is_selected() {
+                let base = own_selected
+                    .as_ref()
+                    .map_or_else(|| environment.get::<TintKey>(), |own| own.get(environment));
+
+                if state.is_enabled() {
+                    base
+                } else {
+                    base.with_opacity(0.5)
+                }
+            } else if state.is_hovered() && state.is_enabled() {
+                hovered.get(environment).with_opacity(0.5)
+            } else {
+                Color::CLEAR
+            })
+        });
+        let state = row.clone();
+        let text = Prop::from_environment(move |environment: &EnvironmentValues| {
+            if state.is_selected() {
+                on_selected.get(environment)
+            } else {
+                environment.get::<ForegroundKey>()
+            }
+        });
+        let state = row.clone();
+        let ring = Prop::from_environment(move |environment: &EnvironmentValues| {
+            if state.is_focused() && !state.is_selected() {
+                environment.get::<TintKey>()
+            } else {
+                Color::CLEAR
+            }
+        });
+        let across = match axis {
+            Axis::Vertical => FlexibleFrameOptions {
+                max_width: Some(f32::INFINITY),
+                alignment: Alignment::LEADING,
+                ..FlexibleFrameOptions::default()
+            },
+            Axis::Horizontal => FlexibleFrameOptions {
+                max_height: Some(f32::INFINITY),
+                alignment: Alignment::TOP_LEADING,
+                ..FlexibleFrameOptions::default()
+            },
+        };
+
+        row.content()
+            .foreground_style(text)
+            .padding_insets(self.padding)
+            .frame_flexible(across)
+            .background_in(fill, Shape::rounded_rectangle(radius))
+            .border_in(ring, 2.0, Shape::rounded_rectangle(radius))
+    }
+}
+
+/// A row that is made from the item of a list that is selectable.
+struct RowNode {
+    selection: Rc<RowSelection>,
+    key: ItemKey,
+    content: View,
+}
+
+impl ViewNode for RowNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let selection = self.selection.clone();
+        let key = self.key.clone();
+        let hovered = State::new(false);
+
+        // Computed, so that a row looks at its own state only when it changes.
+        let selected = Rc::new(Computed::new({
+            let (selection, key) = (selection.clone(), key.clone());
+
+            move || selection.contains(&key)
+        }));
+        let focused = Rc::new(Computed::new({
+            let (selection, key) = (selection.clone(), key.clone());
+
+            move || selection.focused.get() && selection.cursor.get().as_ref() == Some(&key)
+        }));
+        let enabled: Rc<dyn Fn() -> bool> = {
+            let (selection, environment) = (selection.clone(), context.environment().clone());
+
+            Rc::new(move || selection.usable() && !environment.get::<DisabledKey>())
+        };
+        let style = untrack(|| context.environment().get::<RowStyleKey>());
+
+        // What is in a row is seen as in a control: its text does not select.
+        let mut inside = context.environment().clone();
+        let reading = selected.clone();
+
+        inside.set::<InControlKey>(true);
+        inside.set::<RowSelectedKey>(Prop::from_fn(move || reading.get()));
+
+        let body = {
+            let _scope = crate::environment::EnvironmentScope::enter(&inside);
+
+            style.0.make_body(RowConfiguration {
+                content: self.content.clone(),
+                axis: selection.axis.get(),
+                selected: selected.clone(),
+                hovered: hovered.clone(),
+                focused,
+                enabled: enabled.clone(),
+            })
+        };
+        let (made, registered) = (selection.clone(), selection.clone());
+        let (handler_key, row_key) = (key.clone(), key.clone());
+        let row = handled_then(
+            body,
+            move |_| {
+                handler_ref(RowHandler {
+                    selection: made.clone(),
+                    key: handler_key.clone(),
+                    hovered: hovered.clone(),
+                    enabled: enabled.clone(),
+                })
+            },
+            move |_, id| {
+                registered.rows.borrow_mut().insert(row_key.clone(), id);
+
+                // A row that is made again for a key is in the map before the old one ends.
+                let (selection, key) = (registered.clone(), row_key.clone());
+
+                on_scope_end(move || {
+                    let mut rows = selection.rows.borrow_mut();
+
+                    if rows.get(&key) == Some(&id) {
+                        rows.remove(&key);
+                    }
+                });
+            },
+        );
+
+        let (clicked, shown) = (selection.clone(), selection.clone());
+        let click_key = key.clone();
+        let spec = AccessibilitySpec {
+            role: Some(AccessRole::ListBoxOption),
+            combine: true,
+            selected: Some(Rc::new(move || untrack(|| shown.contains(&key)))),
+            action: Some(Rc::new(move || {
+                clicked.click(&click_key, &Modifiers::default())
+            })),
+            ..AccessibilitySpec::default()
+        };
+
+        with_accessibility(row, spec)
+            .lower(&context.with_environment(inside).with_spacer_axis(None))
+    }
+}
+
+/// What a row does with the pointer: a press selects it.
+struct RowHandler {
+    selection: Rc<RowSelection>,
+    key: ItemKey,
+    hovered: State<bool>,
+    enabled: Rc<dyn Fn() -> bool>,
+}
+
+impl EventHandler for RowHandler {
+    fn pointer(&mut self, event: &PointerEvent, _frame: Rect) -> EventResult {
+        if event.button != PointerButton::Left || event.kind != PointerKind::Down {
+            return EventResult::NONE;
+        }
+
+        if !(self.enabled)() {
+            return EventResult::NONE;
+        }
+
+        self.selection.click(&self.key, &event.modifiers);
+
+        if event.click_count == 2 && event.modifiers == Modifiers::default() {
+            self.selection.activate(&self.key);
+        }
+
+        EventResult {
+            consumed: true,
+            redraw: true,
+            cancellable: true,
+        }
+    }
+
+    fn hover(&mut self, inside: bool) -> EventResult {
+        self.hovered.set(inside);
+
+        EventResult::NONE
+    }
+
+    /// The highlight follows the pointer at once.
+    fn hover_delay(&self) -> Option<HoverDelay> {
+        Some(HoverDelay::default())
+    }
+
+    /// A press anywhere on the row, between what it holds too, is the row's.
+    fn covers_frame(&self) -> bool {
+        true
+    }
+}
+
+/// What the stack does with the keyboard: it is one stop of Tab, and its keys move among the rows.
+struct ListHandler {
+    selection: Rc<RowSelection>,
+}
+
+impl EventHandler for ListHandler {
+    fn key(&mut self, event: &KeyEvent) -> EventResult {
+        let selection = &self.selection;
+
+        // The keys of what is in a row are its own.
+        if event.kind != KeyKind::Down || !selection.usable() || !selection.holds_focus.get() {
+            return EventResult::NONE;
+        }
+
+        let modifiers = &event.modifiers;
+        let plain = !has_primary(modifiers) && !modifiers.alt;
+
+        if plain && selection.step(event.key, modifiers.shift) {
+            return EventResult {
+                consumed: true,
+                redraw: true,
+                cancellable: false,
+            };
+        }
+
+        let select_all = has_primary(modifiers)
+            && !modifiers.shift
+            && !modifiers.alt
+            && event.key == Key::Letter('A');
+
+        if select_all && selection.model.multiple {
+            selection.select_all();
+
+            return EventResult {
+                consumed: true,
+                redraw: true,
+                cancellable: false,
+            };
+        }
+
+        if event.key == Key::Enter && *modifiers == Modifiers::default() {
+            let cursor = selection.cursor.peek();
+
+            if let Some(cursor) = cursor
+                && !event.repeat
+            {
+                selection.activate(&cursor);
+            }
+
+            return EventResult::consumed();
+        }
+
+        EventResult::NONE
+    }
+
+    fn focusable(&self) -> bool {
+        self.selection.usable()
+    }
+
+    /// Like a focus ring: the row shows that it has the keys for the keyboard, and not for clicks.
+    fn focus(&mut self, focused: bool) -> EventResult {
+        let selection = &self.selection;
+        let visible = selection
+            .focus
+            .as_ref()
+            .is_some_and(FocusManager::ring_visible);
+
+        selection.holds_focus.set(focused);
+        selection.focused.set(focused && visible);
+
+        EventResult::NONE
+    }
+}
+
+/// A stack with rows that can be selected.
+struct SelectionNode {
+    content: View,
+    make: Rc<dyn Fn(&EnvironmentValues) -> Model>,
+}
+
+impl ViewNode for SelectionNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let selection = Rc::new(RowSelection::new(
+            (self.make)(context.environment()),
+            context.environment(),
+        ));
+        let multiple = selection.model.multiple;
+
+        *selection.tree.borrow_mut() = Some(context.tree().downgrade());
+
+        let scoped = View::new(RowsScope {
+            content: self.content.clone(),
+            selection: selection.clone(),
+        });
+        let handling = selection.clone();
+        let list = handled_no_ring(scoped, move |_| {
+            handler_ref(ListHandler {
+                selection: handling.clone(),
+            })
+        });
+        let enabled = selection.clone();
+        let spec = AccessibilitySpec {
+            role: Some(AccessRole::ListBox),
+            describe: Some(Rc::new(move |info| {
+                info.multiselectable = multiple;
+                info.disabled = !enabled.usable();
+                info.can_focus = !info.disabled;
+            })),
+            ..AccessibilitySpec::default()
+        };
+        let id = with_accessibility(list, spec).lower(context);
+
+        if !selection.claimed.get() {
+            log_warning("selection(): there is no stack over a ForEach inside to take the rows");
+        }
+
+        id
+    }
+}
+
+/// Makes what is inside as the selection waits for the stack that takes it.
+struct RowsScope {
+    content: View,
+    selection: Rc<RowSelection>,
+}
+
+impl ViewNode for RowsScope {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        self.content
+            .lower(&context.with_rows(Some(self.selection.clone())))
+    }
+}
+
+/// Makes the rows of a stack over a `ForEach` selectable.
+pub trait SelectionExt: IntoView + Sized {
+    /// Puts the selection in `selection`, by the keys of the `ForEach`: with an `Option<K>` one row
+    /// can be selected, with a `BTreeSet<K>` any number, by Ctrl or Cmd with a click, by Shift with
+    /// a click, and by Ctrl or Cmd with A. Put it on the stack that holds the `ForEach`, which is
+    /// one stop of Tab; its other children are not rows. The rows are drawn by `row_style`.
+    fn selection<S: Selection>(self, selection: S) -> View {
+        make_selection(self.into_view(), selection, None)
+    }
+
+    /// The same, and `on_activate` is called with the key of the row that Enter or a double click
+    /// activates.
+    fn selection_with<S: Selection>(
+        self,
+        selection: S,
+        on_activate: impl Fn(&S::Key) + 'static,
+    ) -> View {
+        make_selection(self.into_view(), selection, Some(Rc::new(on_activate)))
+    }
+}
+
+impl<V: IntoView> SelectionExt for V {}
+
+fn make_selection<S: Selection>(
+    content: View,
+    selection: S,
+    activate: Option<ActivateKey<S::Key>>,
+) -> View {
+    View::new(SelectionNode {
+        content,
+        make: Rc::new(move |_| Model::new(selection.clone(), activate.clone())),
+    })
+}

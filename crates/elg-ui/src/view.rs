@@ -3,6 +3,7 @@
 use crate::container::container;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::prop::Prop;
+use crate::row_selection::RowSelection;
 use crate::stacks::VStackLayout;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef};
 use elg_core::{AppCode, run_app_code, throw_usage};
@@ -17,6 +18,8 @@ pub struct LowerContext {
     tree: TreeRef,
     environment: EnvironmentValues,
     spacer_axis: Option<Axis>,
+    /// The selection of rows that the stack over a `ForEach` here is to take.
+    rows: Option<Rc<RowSelection>>,
 }
 
 impl LowerContext {
@@ -25,6 +28,20 @@ impl LowerContext {
             tree,
             environment,
             spacer_axis: None,
+            rows: None,
+        }
+    }
+
+    /// The selection of rows that is waiting for the stack over a `ForEach` that is to have it.
+    pub(crate) fn rows(&self) -> Option<&Rc<RowSelection>> {
+        self.rows.as_ref()
+    }
+
+    /// The same context, with `rows` waiting to be taken, or with none.
+    pub(crate) fn with_rows(&self, rows: Option<Rc<RowSelection>>) -> Self {
+        Self {
+            rows,
+            ..self.clone()
         }
     }
 
@@ -99,6 +116,11 @@ pub trait ViewNode {
     fn is_text(&self) -> bool {
         false
     }
+
+    /// Whether the view is a `ForEach`, which a stack with selectable rows gives its selection to.
+    fn is_for_each(&self) -> bool {
+        false
+    }
 }
 
 /// An immutable description of what to show. Cheap to copy and to mount any number of times.
@@ -134,6 +156,11 @@ impl View {
     /// Whether the view is a `Text` itself, and not a view around one.
     pub fn is_text(&self) -> bool {
         self.node.as_ref().is_some_and(|node| node.is_text())
+    }
+
+    /// Whether the view is a `ForEach` itself, and not a view around one.
+    pub fn is_for_each(&self) -> bool {
+        self.node.as_ref().is_some_and(|node| node.is_for_each())
     }
 
     /// Mounts the view into the tree of `context`, in the environment of `context`.

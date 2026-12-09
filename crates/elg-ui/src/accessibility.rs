@@ -106,6 +106,7 @@ pub(crate) struct ResolvedSpec {
     action_disabled: bool,
     toggled: Option<Rc<dyn Fn() -> Option<ToggleState>>>,
     selected: Option<Rc<dyn Fn() -> bool>>,
+    describe: Option<Describe>,
 }
 
 impl AccessibilitySpec {
@@ -133,6 +134,7 @@ impl AccessibilitySpec {
             action_disabled: untrack(|| environment.get::<DisabledKey>()),
             toggled: self.toggled.clone(),
             selected: self.selected.clone(),
+            describe: self.describe.clone(),
         }
     }
 }
@@ -157,6 +159,7 @@ struct Pending {
     action_disabled: bool,
     toggled: Option<Rc<dyn Fn() -> Option<ToggleState>>>,
     selected: Option<Rc<dyn Fn() -> bool>>,
+    describe: Option<Describe>,
 }
 
 impl Pending {
@@ -169,6 +172,7 @@ impl Pending {
             || self.action.is_some()
             || self.toggled.is_some()
             || self.selected.is_some()
+            || self.describe.is_some()
     }
 
     fn absorb(&mut self, spec: &ResolvedSpec) {
@@ -199,6 +203,10 @@ impl Pending {
 
         if self.selected.is_none() {
             self.selected = spec.selected.clone();
+        }
+
+        if self.describe.is_none() {
+            self.describe = spec.describe.clone();
         }
     }
 
@@ -231,6 +239,10 @@ impl Pending {
 
         if let Some(selected) = &self.selected {
             info.selected = untrack(|| selected());
+        }
+
+        if let Some(describe) = &self.describe {
+            describe(info);
         }
     }
 }
