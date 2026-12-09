@@ -2,7 +2,7 @@
 
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, Tree};
-use elg_animation::{Animated, ImplicitAnimation, layout_animation};
+use elg_animation::{Animated, Animation, ImplicitAnimation, layout_animation};
 use elg_geometry::{
     Alignment, Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
@@ -392,8 +392,8 @@ impl<'a> Layout<'a> {
             return;
         }
 
-        let from = state.shown.current();
-        let animated = state.placed && !snap && finite(target) && finite(from);
+        let (placed, before, from) = (state.placed, state.frame, state.shown.current());
+        let animated = placed && !snap && finite(target) && finite(from);
         let animation = layout_animation()
             .or_else(|| self.tree.implicit_animation(id))
             .filter(|_| animated)
@@ -401,6 +401,56 @@ impl<'a> Layout<'a> {
 
         if let Some(state) = self.tree.get_mut(id).map(|content| &mut content.layout) {
             state.shown.set(target, animation.as_deref());
+        }
+
+        // What is leaving inside it goes along when it only moves, and is not laid out to do so.
+        let moved_by = (target.x - before.x, target.y - before.y);
+        let only_moved = target.width == before.width && target.height == before.height;
+
+        if placed && only_moved && finite(target) && finite(before) {
+            for leaving in self.leaving_inside(id) {
+                self.move_along(leaving, moved_by, animation.as_deref());
+            }
+        }
+    }
+
+    /// The elements on their way out of the lists that are directly inside the element.
+    fn leaving_inside(&self, id: ElementId) -> Vec<ElementId> {
+        let mut found = Vec::new();
+        let mut pending = self.children(id);
+
+        while let Some(child) = pending.pop() {
+            let Some(kind) = self
+                .tree
+                .get(child)
+                .and_then(|content| content.kind.as_ref())
+                .filter(|kind| kind.flattened_by_layouts())
+            else {
+                continue;
+            };
+
+            found.extend(kind.exiting_children());
+            pending.extend(self.children(child));
+        }
+
+        found
+    }
+
+    /// Moves the element and what is inside it by `by`, as far as it was placed.
+    fn move_along(&mut self, id: ElementId, by: (f32, f32), animation: Option<&Animation>) {
+        if let Some(content) = self.tree.get_mut(id) {
+            let state = &mut content.layout;
+
+            if state.placed {
+                let moved = state.frame.translated(by.0, by.1);
+
+                state.frame = moved;
+                state.shown.set(moved, animation);
+            }
+        }
+
+        for child in self.children(id) {
+            self.move_along(child, by, animation);
         }
     }
 }

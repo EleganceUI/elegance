@@ -346,3 +346,42 @@ fn a_function_of_values_can_be_watched() {
 
     set_frame_time(0.0);
 }
+
+#[test]
+fn what_is_leaving_goes_along_with_the_view_around_it_that_moves() {
+    set_frame_time(100.0);
+
+    let items = State::new(vec![1, 2, 3]);
+    let shown = State::new(false);
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(elg_ui::If::new(shown.clone(), square().frame(20.0, 20.0)))
+            .child(VStack::new().spacing(0.0).child(ForEach::new(
+                items.clone(),
+                |item| *item,
+                |_| square().frame(20.0, 20.0),
+            ))),
+    );
+
+    frame(&mut window);
+
+    let second = element_at(&window, 25.0);
+
+    with_animation(&Animation::linear(1.0), || {
+        shown.set(true);
+        // The list is as tall as it was: it only moves.
+        items.set(vec![1, 3, 4]);
+    });
+    frame(&mut window);
+
+    // The list moves down by 20, and the row that goes is still where it was, from 20.
+    assert_eq!(drawn(&window, second).y, 20.0);
+
+    set_frame_time(100.5);
+
+    // Half way down with the rest of the list.
+    assert!((drawn(&window, second).y - 30.0).abs() < 0.01);
+
+    set_frame_time(0.0);
+}
