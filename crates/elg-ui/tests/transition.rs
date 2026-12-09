@@ -7,7 +7,7 @@ use elg_animation::{Animation, Transition, set_frame_time, with_animation};
 use elg_display::Command;
 use elg_geometry::Size;
 use elg_reactive::State;
-use elg_ui::{If, TransitionExt, VStack, ViewExt};
+use elg_ui::{ForEach, If, TransitionExt, VStack, ViewExt};
 
 fn layout(window: &mut Window) {
     window.frame();
@@ -165,6 +165,90 @@ fn the_transition_of_a_view_says_how_it_comes_in() {
         (rect.x - 50.0 - window.tree.frame(window.root).unwrap().x).abs() < 3.0,
         "{rect:?}"
     );
+
+    set_frame_time(0.0);
+}
+
+fn list(items: &State<Vec<i32>>) -> Window {
+    Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        items.clone(),
+        |item| *item,
+        |_| square().frame(20.0, 20.0),
+    )))
+}
+
+#[test]
+fn an_item_that_goes_in_an_animated_change_fades_out_and_takes_no_room() {
+    set_frame_time(100.0);
+
+    let items = State::new(vec![1, 2, 3]);
+    let mut window = list(&items);
+
+    layout(&mut window);
+    assert_eq!(size(&window).height, 60.0);
+
+    with_animation(&Animation::linear(1.0), || items.set(vec![1, 3]));
+    layout(&mut window);
+
+    assert_eq!(size(&window).height, 40.0);
+
+    set_frame_time(100.5);
+
+    let fading = opacities(&window)
+        .into_iter()
+        .filter(|opacity| *opacity < 1.0)
+        .count();
+
+    assert_eq!(fading, 1);
+
+    let during = window.tree.len();
+
+    set_frame_time(102.0);
+    window.tree.paint(window.root, 1.0);
+    layout(&mut window);
+
+    assert!(window.tree.len() < during, "what left is removed");
+    assert!(opacities(&window).iter().all(|opacity| *opacity == 1.0));
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn an_item_that_goes_with_no_animation_is_gone_at_once() {
+    let items = State::new(vec![1, 2, 3]);
+    let mut window = list(&items);
+
+    layout(&mut window);
+
+    let before = window.tree.len();
+
+    items.set(vec![1, 3]);
+    layout(&mut window);
+
+    assert!(window.tree.len() < before);
+    assert_eq!(size(&window).height, 40.0);
+}
+
+#[test]
+fn an_item_that_comes_into_an_empty_list_in_an_animated_change_fades_in() {
+    set_frame_time(100.0);
+
+    let items = State::new(Vec::new());
+    let mut window = list(&items);
+
+    layout(&mut window);
+
+    with_animation(&Animation::linear(1.0), || items.set(vec![1]));
+    layout(&mut window);
+    set_frame_time(100.5);
+
+    let fading: Vec<f32> = opacities(&window)
+        .into_iter()
+        .filter(|opacity| *opacity < 1.0)
+        .collect();
+
+    assert_eq!(fading.len(), 1, "{fading:?}");
+    assert!((fading[0] - 0.5).abs() < 0.05, "{fading:?}");
 
     set_frame_time(0.0);
 }

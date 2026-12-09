@@ -7,11 +7,12 @@ use crate::paint::DisplayList;
 use crate::prop::IntoProp;
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::{Transition, current_animation};
 use elg_core::log_warning;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{Scope, Signal, State, effect, on_scope_end, untrack};
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -205,19 +206,35 @@ struct Child {
     occurrence: usize,
 }
 
+/// What a list remembers between changes of its items.
+#[derive(Default)]
+struct ListState {
+    /// Whether it has had items before; the first ones are never animated.
+    started: Cell<bool>,
+    /// Whether duplicate keys were reported.
+    reported: Cell<bool>,
+}
+
 struct Fragment {
     items: Items,
 }
 
 impl ViewNode for Fragment {
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let holder = context.tree().insert(FragmentElement);
+        let exiting: Rc<RefCell<Vec<ElementId>>> = Rc::default();
+        let holder = context.tree().insert(FragmentElement {
+            exiting: exiting.clone(),
+        });
         let children: Rc<RefCell<Vec<Child>>> = Rc::default();
-        let reported = Rc::new(RefCell::new(false));
+
+        register_exits(context.tree(), holder, &exiting);
+
+        let list_state = ListState::default();
         let (tree, context) = (context.tree().clone(), context.clone());
         let items = self.items.clone();
         let environment = context.environment().clone();
         let ending = children.clone();
+        let exiting = exiting.clone();
 
         // Reading the items subscribes this effect; making the views of the items does not.
         effect({
@@ -226,7 +243,17 @@ impl ViewNode for Fragment {
             move || {
                 let list = items(&environment);
 
-                untrack(|| set_items(&tree, &context, holder, &children, &reported, list));
+                untrack(|| {
+                    set_items(
+                        &tree,
+                        &context,
+                        holder,
+                        &children,
+                        &exiting,
+                        &list_state,
+                        list,
+                    )
+                });
             }
         });
 
@@ -250,9 +277,14 @@ fn set_items(
     context: &LowerContext,
     holder: ElementId,
     shown: &Rc<RefCell<Vec<Child>>>,
-    reported: &Rc<RefCell<bool>>,
+    exiting: &Rc<RefCell<Vec<ElementId>>>,
+    state: &ListState,
     items: Vec<ForEachItem>,
 ) {
+    // The change is animated if what made it was, and the first items are not.
+    let animation = current_animation().filter(|_| state.started.get());
+
+    state.started.set(true);
     let mut old: Vec<Option<Child>> = shown.borrow_mut().drain(..).map(Some).collect();
     let mut seen: HashSet<ItemKey> = HashSet::new();
     let mut next: Vec<Child> = Vec::with_capacity(items.len());
@@ -260,7 +292,7 @@ fn set_items(
     for item in &items {
         let first = seen.insert(item.key.clone());
 
-        if !first && !std::mem::replace(&mut *reported.borrow_mut(), true) {
+        if !first && !state.reported.replace(true) {
             log_warning(
                 "ForEach has duplicate keys; items with a repeated key are rebuilt on every change",
             );
@@ -279,14 +311,24 @@ fn set_items(
 
         match kept.and_then(|index| old[index].take()) {
             Some(child) => next.push(child),
-            None => next.push(mount(context, item, if first { 0 } else { 1 })),
+            None => {
+                let child = mount(context, item, if first { 0 } else { 1 });
+
+                tree.transition_in(child.element, animation.as_deref());
+                next.push(child);
+            }
         }
     }
 
-    // What is not kept ends: its effects first, then its elements.
+    // What is not kept ends: its effects first, then its elements, which stay while they leave.
     for child in old.into_iter().flatten() {
         drop(child.scope);
-        tree.remove(child.element);
+
+        if tree.transition_out(child.element, animation.as_deref()) {
+            exiting.borrow_mut().push(child.element);
+        } else {
+            tree.remove(child.element);
+        }
     }
 
     let order: Vec<ElementId> = next.iter().map(|child| child.element).collect();
@@ -312,7 +354,10 @@ fn same(child: &Child, item: &ForEachItem) -> bool {
 
 fn mount(context: &LowerContext, item: &ForEachItem, occurrence: usize) -> Child {
     let scope = Scope::new();
-    let element = scope.run(|| untrack(|| (item.view)().lower(context)));
+    let lowered = scope.run(|| untrack(|| (item.view)().lower(context)));
+    let element = context
+        .tree()
+        .with_transition(lowered, Transition::opacity());
 
     Child {
         key: item.key.clone(),
@@ -323,9 +368,52 @@ fn mount(context: &LowerContext, item: &ForEachItem, occurrence: usize) -> Child
     }
 }
 
+/// What finished leaving is removed after a layout, outside it.
+fn register_exits(tree: &TreeRef, holder: ElementId, exiting: &Rc<RefCell<Vec<ElementId>>>) {
+    let (leaving, finishing) = (exiting.clone(), tree.downgrade());
+
+    tree.register_sync(
+        holder,
+        Rc::new(move || {
+            let Some(tree) = finishing.upgrade() else {
+                return;
+            };
+            let gone: Vec<ElementId> = leaving
+                .borrow()
+                .iter()
+                .copied()
+                .filter(|id| tree.exit_is_over(*id))
+                .collect();
+
+            leaving.borrow_mut().retain(|id| !gone.contains(id));
+
+            for id in gone {
+                tree.remove(id);
+            }
+
+            tree.invalidate_layout(holder);
+        }),
+    );
+}
+
 /// The element of a list: its children are those that a layout around it lays out, and on its own it
 /// stacks them in a column.
-struct FragmentElement;
+struct FragmentElement {
+    exiting: Rc<RefCell<Vec<ElementId>>>,
+}
+
+impl FragmentElement {
+    /// The children that are shown now: those that are not on their way out.
+    fn shown(&self, layout: &Layout<'_>, id: ElementId) -> Vec<ElementId> {
+        let leaving = self.exiting.borrow();
+
+        layout
+            .layout_children(id)
+            .into_iter()
+            .filter(|child| !leaving.contains(child))
+            .collect()
+    }
+}
 
 impl ElementKind for FragmentElement {
     fn name(&self) -> &'static str {
@@ -336,10 +424,14 @@ impl ElementKind for FragmentElement {
         true
     }
 
+    fn exiting_children(&self) -> Vec<ElementId> {
+        self.exiting.borrow().clone()
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         let mut size = Size::default();
 
-        for child in layout.layout_children(id) {
+        for child in self.shown(layout, id) {
             let fitted = layout.size_that_fits(child, proposal);
 
             size = Size::new(size.width.max(fitted.width), size.height + fitted.height);
@@ -357,7 +449,7 @@ impl ElementKind for FragmentElement {
     ) {
         let mut y = bounds.y;
 
-        for child in layout.layout_children(id) {
+        for child in self.shown(layout, id) {
             let size = layout.size_that_fits(child, proposal);
 
             layout.place(child, Point::new(bounds.x, y), proposal);
@@ -367,8 +459,24 @@ impl ElementKind for FragmentElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let leaving = self.exiting.borrow().clone();
+
+        // What is leaving is drawn where it was, behind what is there.
+        for old in &leaving {
+            layout.paint(*old, list);
+        }
+
         for child in layout.paint_order(id) {
-            layout.paint(child, list);
+            if !leaving.contains(&child) {
+                layout.paint(child, list);
+            }
+        }
+
+        // What is over is removed by the layout that follows.
+        if leaving.iter().any(|old| layout.exit_finished(*old)) {
+            layout.request_sync(id);
+
+            list.animating = true;
         }
     }
 
@@ -379,10 +487,13 @@ impl ElementKind for FragmentElement {
         point: Point,
         path: &mut Vec<ElementId>,
     ) -> bool {
+        let leaving = self.exiting.borrow().clone();
+
         layout
             .paint_order(id)
             .into_iter()
             .rev()
+            .filter(|child| !leaving.contains(child))
             .any(|child| layout.hit_test(child, point, path))
     }
 }
