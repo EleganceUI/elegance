@@ -1,0 +1,564 @@
+//! The number input: the box and arrows of the C++ golden dump, what typing, the keys, the arrows and
+//! scrubbing do to the number, and how it is formatted and parsed.
+
+mod common;
+
+use common::Window;
+use elg_display::{Clip, Command, PathCommand, RectCommand};
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{Key, Modifiers};
+use elg_reactive::State;
+use elg_ui::{
+    EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, NumberInput, NumberInputExt,
+    PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey, ViewExt,
+    default_format, default_parse,
+};
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn window(input: NumberInput) -> Window {
+    Window::sized(input.into_view().frame(120.0, 32.0), 200.0, 60.0)
+}
+
+fn commands(window: &mut Window) -> Vec<Command> {
+    window.frame();
+    window.relayout();
+
+    window.tree.paint(window.root, 1.0).commands
+}
+
+fn clip(commands: &[Command]) -> Clip {
+    commands
+        .iter()
+        .find_map(|command| match command {
+            Command::Clip(clip) => Some(clip.clone()),
+            _ => None,
+        })
+        .expect("the text is in a clip")
+}
+
+/// The glyphs the field shows, by their numbers in the font.
+fn shown(window: &mut Window) -> Vec<u32> {
+    clip(&commands(window))
+        .children
+        .iter()
+        .filter_map(|command| match command {
+            Command::Glyphs(run) => Some(run.glyphs.iter().map(|g| g.glyph).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+/// The glyphs that `text` is drawn with, as a `Text` of the same size draws it.
+fn glyphs_of(text: &str) -> Vec<u32> {
+    let window = Window::fill(Text::new(text.to_owned()));
+
+    window.relayout();
+    window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Glyphs(run) => Some(run.glyphs.iter().map(|g| g.glyph).collect::<Vec<_>>()),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn rects(commands: &[Command]) -> Vec<RectCommand> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Rect(rect) => Some(rect.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn fill(rect: &RectCommand) -> Color {
+    match rect.fill {
+        ShapeStyle::Color(color) => color,
+        _ => panic!("not a colour: {rect:?}"),
+    }
+}
+
+fn paths(commands: &[Command]) -> Vec<PathCommand> {
+    commands
+        .iter()
+        .filter_map(|command| match command {
+            Command::Path(path) => Some(path.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn focus_field(window: &mut Window) {
+    window.press(Key::Tab);
+    window.frame();
+}
+
+fn blur(window: &mut Window) {
+    window.events.focus().focus(None, false, false);
+    window.frame();
+}
+
+/// Selects everything and types over it, as a person does.
+fn type_(window: &mut Window, text: &str) {
+    let mut select = KeyEvent::new(KeyKind::Down, Key::Letter('A'));
+
+    select.modifiers = elg_platform::primary_modifier();
+    window.events.key(select);
+    window
+        .events
+        .text_input(&TextInputEvent::Commit(text.to_owned()));
+    window.frame();
+}
+
+fn key(window: &mut Window, key: Key, modifiers: Modifiers) {
+    let mut event = KeyEvent::new(KeyKind::Down, key);
+
+    event.modifiers = modifiers;
+    window.events.key(event);
+    window.frame();
+}
+
+fn shift() -> Modifiers {
+    Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    }
+}
+
+#[test]
+fn the_default_format_has_no_trailing_zeros_and_never_a_minus_zero() {
+    assert_eq!(default_format(1.5, None), "1.5");
+    assert_eq!(default_format(42.0, None), "42");
+    assert_eq!(default_format(0.1 + 0.2, None), "0.3");
+    assert_eq!(default_format(1.0 / 3.0, None), "0.333333");
+    assert_eq!(default_format(-0.0, None), "0");
+    assert_eq!(default_format(-0.0000001, None), "0");
+    assert_eq!(default_format(1.0, Some(2)), "1.00");
+    assert_eq!(default_format(-0.001, Some(2)), "0.00");
+    assert_eq!(default_format(-0.0, Some(1)), "0.0");
+    assert_eq!(default_format(2.5, Some(0)), "2");
+    assert_eq!(default_format(-12.345, Some(1)), "-12.3");
+}
+
+#[test]
+fn the_default_parse_takes_a_whole_number_with_spaces_around_it_and_nothing_else() {
+    assert_eq!(default_parse(" 42 "), Some(42.0));
+    assert_eq!(default_parse("\t-1.5"), Some(-1.5));
+    assert_eq!(default_parse("1."), Some(1.0));
+    assert_eq!(default_parse(".5"), Some(0.5));
+    assert_eq!(default_parse("1e3"), Some(1000.0));
+    assert_eq!(default_parse("+3"), Some(3.0));
+
+    for text in ["", "  ", "lots", "1 2", "12px", "nan", "inf", "-infinity"] {
+        assert_eq!(default_parse(text), None, "{text:?}");
+    }
+}
+
+#[test]
+fn the_box_and_the_arrows_are_the_ones_of_the_golden_dump() {
+    let value = State::new(42.0_f64);
+    let mut window = window(NumberInput::new(value.clone()).min(0.0).max(100.0));
+    let drawn = commands(&mut window);
+    let boxes = rects(&drawn);
+
+    // The box: 120 wide, and the line and the padding of 5 above and below it.
+    assert!(near(boxes[0].rect.width, 120.0) && near(boxes[0].rect.height, 30.43));
+    assert!(near(boxes[0].rect.y, 0.785));
+    assert!(near(boxes[0].radii.top_left, 6.0));
+    assert!(near(
+        fill(&boxes[0]).r,
+        EnvironmentValues::new().color(ThemeColor::SurfaceRaised).r
+    ));
+
+    // The field: 8 from the left and 5 from the top, 85 wide.
+    let inside = clip(&drawn);
+
+    assert!(near(inside.rect.x, 6.5) && near(inside.rect.y, 5.785));
+    assert!(near(inside.rect.width, 88.0) && near(inside.rect.height, 20.43));
+    assert_eq!(shown(&mut window), glyphs_of("42"));
+
+    // Two arrows of 15 by 9, stacked at the end, 8 from it.
+    let arrows: Vec<_> = boxes
+        .iter()
+        .filter(|rect| near(rect.rect.width, 15.0))
+        .collect();
+
+    assert_eq!(arrows.len(), 2);
+    assert!(near(arrows[0].rect.x, 97.0) && near(arrows[0].rect.y, 7.0));
+    assert!(near(arrows[1].rect.x, 97.0) && near(arrows[1].rect.y, 16.0));
+    assert!(near(arrows[0].rect.height, 9.0) && near(arrows[0].radii.top_left, 3.0));
+    assert_eq!(paths(&drawn).len(), 2, "a chevron on each");
+
+    // The outline is last.
+    let outline = boxes.last().unwrap();
+
+    assert!(near(outline.border_width, 1.0));
+    assert_eq!(
+        outline.border.r,
+        EnvironmentValues::new().color(ThemeColor::Outline).r
+    );
+}
+
+#[test]
+fn the_plain_style_is_the_field_and_the_arrows_with_no_box() {
+    let mut window = Window::sized(
+        NumberInput::new(State::new(1.5_f64))
+            .step(0.5)
+            .decimals(1)
+            .into_view()
+            .number_input_style(PlainNumberInputStyle)
+            .frame(120.0, 32.0),
+        200.0,
+        60.0,
+    );
+    let drawn = commands(&mut window);
+
+    assert!(
+        rects(&drawn)
+            .iter()
+            .all(|rect| !near(rect.radii.top_left, 6.0))
+    );
+    assert_eq!(shown(&mut window), glyphs_of("1.5"));
+
+    let arrows: Vec<_> = rects(&drawn)
+        .into_iter()
+        .filter(|rect| near(rect.rect.width, 15.0))
+        .collect();
+
+    assert_eq!(arrows.len(), 2);
+}
+
+#[test]
+fn the_buttons_can_be_left_out() {
+    let mut window = window(NumberInput::new(State::new(3.0_f64)).shows_buttons(false));
+    let drawn = commands(&mut window);
+
+    assert!(
+        rects(&drawn)
+            .iter()
+            .all(|rect| !near(rect.rect.width, 15.0))
+    );
+    assert!(paths(&drawn).is_empty());
+}
+
+#[test]
+fn a_number_input_follows_its_value_while_it_is_not_edited() {
+    let value = State::new(1.0_f64);
+    let mut window = window(NumberInput::new(value.clone()).decimals(2));
+
+    assert_eq!(shown(&mut window), glyphs_of("1.00"));
+
+    value.set(2.5);
+    window.frame();
+    assert_eq!(shown(&mut window), glyphs_of("2.50"));
+
+    focus_field(&mut window);
+    type_(&mut window, "9");
+    value.set(3.0);
+    window.frame();
+
+    // The edit is not overwritten.
+    assert_eq!(shown(&mut window), glyphs_of("9"));
+
+    blur(&mut window);
+    assert_eq!(value.get(), 9.0);
+    assert_eq!(shown(&mut window), glyphs_of("9.00"));
+}
+
+#[test]
+fn typing_applies_on_enter_and_on_blur_and_text_that_is_not_a_number_goes_back() {
+    let amount = State::new(1.5_f64);
+    let mut window = window(NumberInput::new(amount.clone()).max(100.0));
+
+    focus_field(&mut window);
+    type_(&mut window, "42");
+    assert_eq!(amount.get(), 1.5, "not yet");
+
+    key(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(amount.get(), 42.0);
+
+    type_(&mut window, "250");
+    blur(&mut window);
+    assert_eq!(amount.get(), 100.0);
+    assert_eq!(shown(&mut window), glyphs_of("100"));
+
+    focus_field(&mut window);
+    type_(&mut window, "lots");
+    blur(&mut window);
+    assert_eq!(amount.get(), 100.0);
+    assert_eq!(shown(&mut window), glyphs_of("100"));
+}
+
+#[test]
+fn a_live_number_input_applies_valid_numbers_in_range_as_they_are_typed() {
+    let amount = State::new(0.0_f64);
+    let mut window = window(
+        NumberInput::new(amount.clone())
+            .min(0.0)
+            .max(10.0)
+            .live(true),
+    );
+
+    focus_field(&mut window);
+    type_(&mut window, "7");
+    assert_eq!(amount.get(), 7.0);
+
+    // Out of range waits for the commit, which holds it in range.
+    type_(&mut window, "70");
+    assert_eq!(amount.get(), 7.0);
+
+    blur(&mut window);
+    assert_eq!(amount.get(), 10.0);
+}
+
+#[test]
+fn up_and_down_step_from_what_is_typed_and_shift_makes_ten_steps() {
+    let size = State::new(12.0_f32);
+    let mut window = window(NumberInput::float(size.clone()).step(0.5));
+
+    focus_field(&mut window);
+    key(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(size.get(), 12.5);
+
+    key(&mut window, Key::Down, shift());
+    assert_eq!(size.get(), 7.5);
+
+    type_(&mut window, "3");
+    key(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(size.get(), 3.5);
+    assert_eq!(shown(&mut window), glyphs_of("3.5"));
+
+    // Text that is not a number steps from the number.
+    type_(&mut window, "x");
+    key(&mut window, Key::Down, Modifiers::default());
+    assert_eq!(size.get(), 3.0);
+}
+
+#[test]
+fn a_whole_number_input_steps_and_clamps_to_its_range_and_holds_whole_numbers() {
+    let guests = State::new(7_i32);
+    let mut window = window(NumberInput::integer(guests.clone()).min(1.0).max(8.0));
+
+    focus_field(&mut window);
+    key(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(guests.get(), 8);
+    key(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(guests.get(), 8);
+
+    key(&mut window, Key::Down, shift());
+    assert_eq!(guests.get(), 1);
+    assert_eq!(shown(&mut window), glyphs_of("1"));
+
+    // A fraction is rounded, and shows no decimals whatever is said.
+    type_(&mut window, "4.6");
+    key(&mut window, Key::Enter, Modifiers::default());
+    assert_eq!(guests.get(), 5);
+    assert_eq!(shown(&mut window), glyphs_of("5"));
+}
+
+#[test]
+fn the_arrows_step_the_number_and_one_that_cannot_is_disabled() {
+    let value = State::new(7.0_f64);
+    let mut window = window(NumberInput::new(value.clone()).min(0.0).max(8.0));
+
+    // The arrows are at x 104, at y 11 and 20.
+    window.click(104.0, 11.0);
+    assert_eq!(value.get(), 8.0);
+
+    window.click(104.0, 11.0);
+    assert_eq!(value.get(), 8.0);
+
+    window.click(104.0, 20.0);
+    window.click(104.0, 20.0);
+    assert_eq!(value.get(), 6.0);
+
+    let low = State::new(0.0_f64);
+    let mut at_floor = window_of(&low);
+
+    at_floor.click(104.0, 20.0);
+    assert_eq!(low.get(), 0.0);
+}
+
+fn window_of(value: &State<f64>) -> Window {
+    window(NumberInput::new(value.clone()).min(0.0).max(8.0))
+}
+
+#[test]
+fn a_hovered_arrow_is_lit_at_half_and_a_pressed_one_in_full() {
+    let mut window = window(NumberInput::new(State::new(5.0_f64)));
+    let arrow = |window: &mut Window| {
+        rects(&commands(window))
+            .into_iter()
+            .find(|rect| near(rect.rect.width, 15.0) && near(rect.rect.y, 7.0))
+            .expect("an arrow")
+    };
+
+    assert_eq!(fill(&arrow(&mut window)), Color::CLEAR);
+
+    window.move_to(104.0, 11.0);
+    window.frame();
+    assert!(near(fill(&arrow(&mut window)).a, 0.5));
+
+    window.down(104.0, 11.0);
+    window.frame();
+    assert!(near(fill(&arrow(&mut window)).a, 1.0));
+
+    window.up(104.0, 11.0);
+}
+
+#[test]
+fn dragging_sideways_on_the_field_scrubs_the_number_and_a_click_edits_it() {
+    let value = State::new(10.0_f64);
+    let mut window = window(NumberInput::new(value.clone()).step(2.0));
+
+    window.move_to(40.0, 16.0);
+    assert_eq!(
+        window.events.pointer_style(),
+        PointerStyle::ResizeHorizontal
+    );
+
+    window.down(40.0, 16.0);
+    // Less than 3 points is not a scrub.
+    window.move_to(42.0, 16.0);
+    assert_eq!(value.get(), 10.0);
+
+    // Beyond it, a step for each 4 points from the press.
+    window.move_to(48.0, 16.0);
+    assert_eq!(value.get(), 14.0);
+    window.move_to(32.0, 16.0);
+    assert_eq!(value.get(), 6.0);
+    window.up(32.0, 16.0);
+
+    assert_eq!(window.focus.focused(), None, "scrubbing does not edit");
+
+    // A click edits: the field has focus, and scrubbing is not there while it does.
+    window.click(40.0, 16.0);
+    window.frame();
+    assert!(window.focus.focused().is_some());
+    assert_ne!(
+        window.events.pointer_style(),
+        PointerStyle::ResizeHorizontal
+    );
+
+    let before = value.get();
+
+    window.down(40.0, 16.0);
+    window.move_to(80.0, 16.0);
+    window.up(80.0, 16.0);
+    assert_eq!(value.get(), before, "now the press is the field's");
+}
+
+#[test]
+fn scrubbing_can_be_turned_off_and_the_number_stays_in_range() {
+    let value = State::new(3.0_f64);
+    let mut window = window(
+        NumberInput::new(value.clone())
+            .min(0.0)
+            .max(5.0)
+            .scrubs(false),
+    );
+
+    window.move_to(40.0, 16.0);
+    assert_ne!(
+        window.events.pointer_style(),
+        PointerStyle::ResizeHorizontal
+    );
+
+    let scrubbing = State::new(3.0_f64);
+    let mut window = window_of(&scrubbing);
+
+    window.move_to(40.0, 16.0);
+    window.down(40.0, 16.0);
+    window.move_to(140.0, 16.0);
+    assert_eq!(scrubbing.get(), 8.0);
+    window.move_to(-100.0, 16.0);
+    assert_eq!(scrubbing.get(), 0.0);
+    window.up(-100.0, 16.0);
+}
+
+#[test]
+fn a_format_and_a_parse_of_the_app_are_used_for_units() {
+    let size = State::new(12.0_f64);
+    let mut window = window(NumberInput::new(size.clone()).format(
+        |value| format!("{value:.0} px"),
+        |text| text.trim().trim_end_matches("px").trim().parse().ok(),
+    ));
+
+    assert_eq!(shown(&mut window), glyphs_of("12 px"));
+
+    focus_field(&mut window);
+    type_(&mut window, "30 px");
+    blur(&mut window);
+
+    assert_eq!(size.get(), 30.0);
+    assert_eq!(shown(&mut window), glyphs_of("30 px"));
+}
+
+#[test]
+fn the_outline_is_the_tint_while_the_field_has_focus_and_the_whole_is_faint_while_disabled() {
+    let mut window = window(NumberInput::new(State::new(5.0_f64)));
+
+    focus_field(&mut window);
+
+    let outline = rects(&commands(&mut window)).pop().expect("an outline");
+
+    assert_eq!(
+        outline.border.g,
+        EnvironmentValues::new().get::<TintKey>().g
+    );
+
+    let mut off = Window::sized(
+        NumberInput::new(State::new(5.0_f64))
+            .into_view()
+            .frame(120.0, 32.0)
+            .disabled(true),
+        200.0,
+        60.0,
+    );
+    let drawn = commands(&mut off);
+
+    // The whole of it is faded: in a layer at half.
+    assert!(
+        drawn.iter().any(|command| matches!(
+            command,
+            Command::Layer(layer) if near(layer.opacity, 0.5)
+        )) || rects(&drawn).iter().any(|rect| near(fill(rect).a, 0.5))
+    );
+}
+
+#[test]
+fn leaving_a_field_that_was_not_typed_in_leaves_the_number_as_it_is() {
+    // The text shows 2 for 2.5, and it is not what is written when nothing was typed.
+    let value = State::new(2.5_f64);
+    let mut window = window(NumberInput::new(value.clone()).decimals(0));
+
+    focus_field(&mut window);
+    blur(&mut window);
+
+    assert_eq!(value.get(), 2.5);
+}
+
+#[test]
+fn a_live_input_does_not_apply_a_number_below_the_range_either() {
+    let value = State::new(5.0_f64);
+    let mut window = window(
+        NumberInput::new(value.clone())
+            .min(0.0)
+            .max(10.0)
+            .live(true),
+    );
+
+    focus_field(&mut window);
+    type_(&mut window, "-3");
+
+    assert_eq!(value.get(), 5.0);
+}

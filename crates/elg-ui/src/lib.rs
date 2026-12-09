@@ -24,6 +24,7 @@ mod grid;
 mod handlers;
 mod layout;
 mod modifiers;
+mod number_input;
 mod paint;
 mod picker;
 mod progress;
@@ -40,6 +41,7 @@ mod toggle;
 mod tokens;
 mod tree;
 mod view;
+mod when;
 #[allow(dead_code)]
 mod wipe;
 
@@ -78,6 +80,11 @@ pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
 pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
 };
+pub use number_input::{
+    AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
+    NumberInputExt, NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format,
+    default_parse,
+};
 pub use paint::DisplayList;
 pub use picker::{
     AnyPickerStyle, Picker, PickerConfiguration, PickerExt, PickerStyle, PickerStyleKey,
@@ -114,3 +121,4 @@ pub use tokens::{
 };
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
+pub use when::when;

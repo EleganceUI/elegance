@@ -1,0 +1,953 @@
+//! The number input: a number that is typed, stepped with arrows or the keys, or scrubbed by
+//! dragging. A style draws the box around the field and the arrows.
+
+use crate::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::control::{IntoBinding, length_here};
+use crate::decoration::DecorationExt;
+use crate::effects::EffectsExt;
+use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::environment_ext::EnvironmentExt;
+use crate::event_element::DisabledKey;
+use crate::events::{
+    EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle,
+};
+use crate::handlers::EventExt;
+use crate::layout::Layout;
+use crate::modifiers::ViewExt;
+use crate::paint::DisplayList;
+use crate::prop::{IntoProp, Prop};
+use crate::shapes::Shape;
+use crate::stacks::{HStack, VStack};
+use crate::target::{EventBinding, HandlerRef};
+use crate::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
+use crate::theme::{ThemeColor, TintKey};
+use crate::tree::{ElementId, ElementKind};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::when::when;
+use elg_geometry::{
+    EdgeInsets, FillRule, LineCap, LineJoin, Path, Point, ProposedSize, Rect, Size, StrokeStyle,
+};
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::{Key, PointerButton};
+use elg_reactive::{Binding, State, effect, untrack};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// What a [`NumberInputStyle`] draws a number input from: the field with the number, the two steps,
+/// and the state.
+#[derive(Clone)]
+pub struct NumberInputConfiguration {
+    field: View,
+    increment: Rc<dyn Fn()>,
+    decrement: Rc<dyn Fn()>,
+    can_increment: Rc<dyn Fn() -> bool>,
+    can_decrement: Rc<dyn Fn() -> bool>,
+    shows_buttons: Rc<dyn Fn() -> bool>,
+    focused: State<bool>,
+    hovered: State<bool>,
+    enabled: Rc<dyn Fn() -> bool>,
+}
+
+impl NumberInputConfiguration {
+    /// The text of the number, which a style places.
+    pub fn field(&self) -> View {
+        self.field.clone()
+    }
+
+    /// Steps the number up by one step.
+    pub fn increment(&self) {
+        (self.increment)();
+    }
+
+    /// Steps it down.
+    pub fn decrement(&self) {
+        (self.decrement)();
+    }
+
+    /// Whether it is below the largest number. A tracked read.
+    pub fn can_increment(&self) -> bool {
+        (self.can_increment)()
+    }
+
+    pub fn can_decrement(&self) -> bool {
+        (self.can_decrement)()
+    }
+
+    /// Whether the app wants the buttons of the steps shown.
+    pub fn shows_buttons(&self) -> bool {
+        (self.shows_buttons)()
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.focused.get()
+    }
+
+    pub fn is_hovered(&self) -> bool {
+        self.hovered.get()
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        (self.enabled)()
+    }
+}
+
+/// How a number input looks.
+pub trait NumberInputStyle: 'static {
+    fn make_body(&self, input: NumberInputConfiguration) -> View;
+}
+
+/// A style of number inputs as the environment holds it.
+#[derive(Clone)]
+pub struct AnyNumberInputStyle(Rc<dyn NumberInputStyle>);
+
+impl AnyNumberInputStyle {
+    pub fn new(style: impl NumberInputStyle) -> Self {
+        Self(Rc::new(style))
+    }
+}
+
+/// The style of the number inputs below, which is read when one is made.
+pub struct NumberInputStyleKey;
+
+impl EnvironmentKey for NumberInputStyleKey {
+    type Value = AnyNumberInputStyle;
+
+    const NAME: &'static str = "elg.number_input_style";
+
+    fn default_value(_: &EnvironmentValues) -> AnyNumberInputStyle {
+        AnyNumberInputStyle::new(BoxNumberInputStyle::new())
+    }
+}
+
+/// The style of the number inputs inside a view.
+pub trait NumberInputExt: IntoView + Sized {
+    fn number_input_style(self, style: impl NumberInputStyle) -> View {
+        self.environment::<NumberInputStyleKey>(AnyNumberInputStyle::new(style))
+    }
+}
+
+impl<V: IntoView> NumberInputExt for V {}
+
+/// The most digits that a number without a number of decimals shows after the point.
+const MOST_DECIMALS: usize = 6;
+/// How far the pointer goes before a press scrubs.
+const SCRUB_SLOP: f32 = 3.0;
+/// How far a scrub goes for a step.
+const POINTS_PER_STEP: f32 = 4.0;
+
+/// The text for `value` with `decimals` digits after the point, or as many as it needs, up to 6, for
+/// none. Zero is never shown with a minus.
+pub fn default_format(value: f64, decimals: Option<usize>) -> String {
+    if let Some(decimals) = decimals {
+        let text = format!("{value:.decimals$}");
+
+        return if text.chars().all(|c| matches!(c, '-' | '0' | '.')) {
+            format!("{:.decimals$}", 0.0)
+        } else {
+            text
+        };
+    }
+
+    let mut text = format!("{value:.MOST_DECIMALS$}");
+
+    if text.contains('.') {
+        text.truncate(text.trim_end_matches('0').len());
+
+        if text.ends_with('.') {
+            text.pop();
+        }
+    }
+
+    if text == "-0" { "0".to_owned() } else { text }
+}
+
+/// The number that `text` is, ignoring spaces and tabs around it; none for what is not a finite
+/// number.
+pub fn default_parse(text: &str) -> Option<f64> {
+    text.trim_matches([' ', '\t'])
+        .parse::<f64>()
+        .ok()
+        .filter(|value| value.is_finite())
+}
+
+type Format = Rc<dyn Fn(f64) -> String>;
+type Parse = Rc<dyn Fn(&str) -> Option<f64>>;
+
+/// A number that is typed, stepped with the arrows or Up and Down (Shift for ten steps), or scrubbed by
+/// dragging sideways on it while it is not being edited. Text that is not a number goes back to the
+/// number when the field is left, and the number stays within its range. Typing applies on Enter and
+/// when the field is left, unless it is live. Its look is the style's, a box with arrows stacked at
+/// its end.
+pub struct NumberInput {
+    value: Binding<f64>,
+    integer: bool,
+    min: Prop<f64>,
+    max: Prop<f64>,
+    step: Prop<f64>,
+    decimals: Prop<i32>,
+    format: Option<Format>,
+    parse: Option<Parse>,
+    live: Prop<bool>,
+    shows_buttons: Prop<bool>,
+    scrubs: Prop<bool>,
+}
+
+impl NumberInput {
+    /// A number input of a number of floating point.
+    pub fn new(value: impl IntoBinding<f64>) -> Self {
+        Self::with(value.into_binding(), false)
+    }
+
+    /// One of a number of `f32`.
+    pub fn float(value: impl IntoBinding<f32>) -> Self {
+        let value = value.into_binding();
+        let binding = Binding::new(
+            {
+                let value = value.clone();
+
+                move || f64::from(value.get())
+            },
+            move |number| value.set(number as f32),
+        );
+
+        Self::with(binding, false)
+    }
+
+    /// One of a whole number: it is set to whole numbers only, and shows no decimals.
+    pub fn integer(value: impl IntoBinding<i32>) -> Self {
+        let value = value.into_binding();
+        let binding = Binding::new(
+            {
+                let value = value.clone();
+
+                move || f64::from(value.get())
+            },
+            move |number| {
+                value.set(
+                    number
+                        .round()
+                        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
+                )
+            },
+        );
+
+        Self::with(binding, true)
+    }
+
+    fn with(value: Binding<f64>, integer: bool) -> Self {
+        Self {
+            value,
+            integer,
+            min: Prop::Value(f64::NEG_INFINITY),
+            max: Prop::Value(f64::INFINITY),
+            step: Prop::Value(1.0),
+            decimals: Prop::Value(-1),
+            format: None,
+            parse: None,
+            live: Prop::Value(false),
+            shows_buttons: Prop::Value(true),
+            scrubs: Prop::Value(true),
+        }
+    }
+
+    /// The smallest number; there is none by default.
+    pub fn min(mut self, min: impl IntoProp<f64>) -> Self {
+        self.min = min.into_prop();
+
+        self
+    }
+
+    /// The largest number; there is none by default.
+    pub fn max(mut self, max: impl IntoProp<f64>) -> Self {
+        self.max = max.into_prop();
+
+        self
+    }
+
+    /// What the arrows, Up and Down (Shift for ten), and each few points scrubbed change it by; 1 by
+    /// default.
+    pub fn step(mut self, step: impl IntoProp<f64>) -> Self {
+        self.step = step.into_prop();
+
+        self
+    }
+
+    /// The digits after the point; -1, the default, for as many as the number needs, up to 6.
+    pub fn decimals(mut self, decimals: impl IntoProp<i32>) -> Self {
+        self.decimals = decimals.into_prop();
+
+        self
+    }
+
+    /// The text of a number, and the number of a text (none for what is not one), for units for
+    /// example.
+    pub fn format(
+        mut self,
+        format: impl Fn(f64) -> String + 'static,
+        parse: impl Fn(&str) -> Option<f64> + 'static,
+    ) -> Self {
+        self.format = Some(Rc::new(format));
+        self.parse = Some(Rc::new(parse));
+
+        self
+    }
+
+    /// Applies each valid number in range as it is typed, and not when the field is left.
+    pub fn live(mut self, live: impl IntoProp<bool>) -> Self {
+        self.live = live.into_prop();
+
+        self
+    }
+
+    /// Whether the style shows the buttons of the steps; they are by default.
+    pub fn shows_buttons(mut self, shows: impl IntoProp<bool>) -> Self {
+        self.shows_buttons = shows.into_prop();
+
+        self
+    }
+
+    /// Whether dragging sideways on the field, while it is not being edited, changes the number; it
+    /// does by default. A press that does not drag edits it.
+    pub fn scrubs(mut self, scrubs: impl IntoProp<bool>) -> Self {
+        self.scrubs = scrubs.into_prop();
+
+        self
+    }
+}
+
+impl IntoView for NumberInput {
+    fn into_view(self) -> View {
+        View::new(self)
+    }
+}
+
+impl ViewNode for NumberInput {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let environment = context.environment().clone();
+        let logic = Rc::new(Logic::new(self, environment.clone()));
+        let (focused, hovered) = (State::new(false), State::new(false));
+
+        logic.follow_value(focused.clone());
+
+        let field = TextField::new("", logic.text_binding())
+            .on_submit({
+                let logic = logic.clone();
+
+                move || logic.commit()
+            })
+            .on_key({
+                let logic = logic.clone();
+
+                move |event| logic.step_key(event)
+            })
+            .into_view()
+            .text_field_style(PlainTextFieldStyle)
+            .focused(focused.binding());
+
+        let field = {
+            let scrub = ScrubArea::view(logic.clone(), focused.clone());
+
+            crate::decoration::DecorationExt::overlay(field, scrub)
+        };
+
+        let enabled: Rc<dyn Fn() -> bool> = {
+            let environment = environment.clone();
+
+            Rc::new(move || !environment.get::<DisabledKey>())
+        };
+        let configuration = NumberInputConfiguration {
+            field,
+            increment: Rc::new({
+                let logic = logic.clone();
+
+                move || logic.step_by(1.0)
+            }),
+            decrement: Rc::new({
+                let logic = logic.clone();
+
+                move || logic.step_by(-1.0)
+            }),
+            can_increment: Rc::new({
+                let logic = logic.clone();
+
+                move || logic.value.get() < logic.max()
+            }),
+            can_decrement: Rc::new({
+                let logic = logic.clone();
+
+                move || logic.value.get() > logic.min()
+            }),
+            shows_buttons: Rc::new({
+                let logic = logic.clone();
+
+                move || logic.shows_buttons.get(&logic.environment)
+            }),
+            focused,
+            hovered: hovered.clone(),
+            enabled,
+        };
+        let style = untrack(|| environment.get::<NumberInputStyleKey>());
+        let body = style
+            .0
+            .make_body(configuration)
+            .on_pointer_enter({
+                let hovered = hovered.clone();
+
+                move || hovered.set(true)
+            })
+            .on_pointer_leave(move || hovered.set(false));
+
+        body.lower(context)
+    }
+}
+
+/// What a number input does, apart from how it looks.
+struct Logic {
+    value: Binding<f64>,
+    integer: bool,
+    min: Prop<f64>,
+    max: Prop<f64>,
+    step: Prop<f64>,
+    decimals: Prop<i32>,
+    format: Option<Format>,
+    parse: Option<Parse>,
+    live: Prop<bool>,
+    shows_buttons: Prop<bool>,
+    scrubs: Prop<bool>,
+    environment: EnvironmentValues,
+    /// The text being edited; while the field is not, it follows the number.
+    text: State<String>,
+    /// Typed since the number was last shown.
+    dirty: Cell<bool>,
+}
+
+impl Logic {
+    fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
+        Self {
+            value: input.value.clone(),
+            integer: input.integer,
+            min: input.min.clone(),
+            max: input.max.clone(),
+            step: input.step.clone(),
+            decimals: input.decimals.clone(),
+            format: input.format.clone(),
+            parse: input.parse.clone(),
+            live: input.live.clone(),
+            shows_buttons: input.shows_buttons.clone(),
+            scrubs: input.scrubs.clone(),
+            environment,
+            text: State::new(String::new()),
+            dirty: Cell::new(false),
+        }
+    }
+
+    fn min(&self) -> f64 {
+        let min = self.min.get(&self.environment);
+
+        if min.is_nan() { f64::NEG_INFINITY } else { min }
+    }
+
+    fn max(&self) -> f64 {
+        let max = self.max.get(&self.environment);
+
+        if max.is_nan() {
+            f64::INFINITY
+        } else {
+            max.max(self.min())
+        }
+    }
+
+    fn step(&self) -> f64 {
+        self.step.get(&self.environment)
+    }
+
+    /// The number held in range, and whole for a whole number.
+    fn clamped(&self, value: f64) -> f64 {
+        let value = value.clamp(self.min(), self.max());
+
+        if self.integer { value.round() } else { value }
+    }
+
+    fn format(&self, value: f64) -> String {
+        if let Some(format) = &self.format {
+            return format(value);
+        }
+
+        let decimals = if self.integer {
+            Some(0)
+        } else {
+            usize::try_from(self.decimals.get(&self.environment)).ok()
+        };
+
+        default_format(value, decimals)
+    }
+
+    fn parse(&self, text: &str) -> Option<f64> {
+        match &self.parse {
+            Some(parse) => parse(text),
+            None => default_parse(text),
+        }
+    }
+
+    /// The text follows the number while the field is not focused, and the typing is applied when it
+    /// is left.
+    fn follow_value(self: &Rc<Self>, focused: State<bool>) {
+        let logic = self.clone();
+        let focus = focused.clone();
+
+        effect(move || {
+            let shown = logic.format(logic.value.get());
+
+            if !untrack(|| focus.get()) {
+                logic.text.set(shown);
+            }
+        });
+
+        let logic = self.clone();
+
+        effect(move || {
+            if !focused.get() {
+                logic.commit();
+            }
+        });
+    }
+
+    /// Typing applies: a number is written, in range; text that is not a number is dropped. The text
+    /// shows the number either way.
+    fn commit(&self) {
+        untrack(|| {
+            if self.dirty.replace(false)
+                && let Some(typed) = self.parse(&self.text.get())
+            {
+                self.value.set(self.clamped(typed));
+            }
+
+            self.text.set(self.format(self.value.get()));
+        });
+    }
+
+    fn set(&self, value: f64) {
+        untrack(|| {
+            self.value.set(self.clamped(value));
+            self.dirty.set(false);
+            self.text.set(self.format(self.value.get()));
+        });
+    }
+
+    /// Steps from what is typed, if it is a number, and else from the number.
+    fn step_by(&self, steps: f64) {
+        untrack(|| {
+            let mut base = self.value.get();
+
+            if self.dirty.get()
+                && let Some(typed) = self.parse(&self.text.get())
+            {
+                base = typed;
+            }
+
+            self.set(base + steps * self.step());
+        });
+    }
+
+    /// Up and Down step, and Shift makes it ten steps; the field does not see them.
+    fn step_key(&self, event: &KeyEvent) -> bool {
+        if event.kind != KeyKind::Down || !matches!(event.key, Key::Up | Key::Down) {
+            return false;
+        }
+
+        let steps = if event.modifiers.shift { 10.0 } else { 1.0 };
+
+        self.step_by(if event.key == Key::Up { steps } else { -steps });
+
+        true
+    }
+
+    /// The text as a binding: typing holds it and, if live, applies a valid number in range at once.
+    fn text_binding(self: &Rc<Self>) -> Binding<String> {
+        let (read, write) = (self.clone(), self.clone());
+
+        Binding::new(
+            move || read.text.get(),
+            move |typed| {
+                write.dirty.set(true);
+
+                let live = untrack(|| write.live.get(&write.environment));
+
+                if live
+                    && let Some(number) = write.parse(&typed)
+                    && number >= untrack(|| write.min())
+                    && number <= untrack(|| write.max())
+                {
+                    write.value.set(if write.integer {
+                        number.round()
+                    } else {
+                        number
+                    });
+                }
+
+                write.text.set(typed);
+            },
+        )
+    }
+}
+
+/// A transparent area over the field, while it is not being edited: a press that moves sideways
+/// scrubs the number, and one that does not edits it.
+struct ScrubArea {
+    logic: Rc<Logic>,
+    focused: State<bool>,
+}
+
+impl ScrubArea {
+    fn view(logic: Rc<Logic>, focused: State<bool>) -> View {
+        let shown = {
+            let (logic, focused) = (logic.clone(), focused.clone());
+
+            Prop::from_fn(move || logic.scrubs.get(&logic.environment) && !focused.get())
+        };
+
+        when(shown, View::new(Self { logic, focused }))
+    }
+}
+
+impl ViewNode for ScrubArea {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let handler: HandlerRef = Rc::new(RefCell::new(ScrubHandler {
+            logic: self.logic.clone(),
+            focused: self.focused.clone(),
+            pressed: false,
+            scrubbing: false,
+            start_x: 0.0,
+            start_value: 0.0,
+        }));
+
+        context.tree().insert(ScrubElement {
+            binding: EventBinding {
+                handler,
+                enabled: true,
+                filtered: true,
+                environment: context.environment().clone(),
+            },
+        })
+    }
+}
+
+/// The element of the scrub area: it takes the room it is offered, draws nothing and is hit all over.
+struct ScrubElement {
+    binding: EventBinding,
+}
+
+impl ElementKind for ScrubElement {
+    fn name(&self) -> &'static str {
+        "Scrub"
+    }
+
+    fn event_binding(&self) -> Option<EventBinding> {
+        Some(self.binding.clone())
+    }
+
+    fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
+        Size::new(
+            proposal.width.filter(|w| w.is_finite()).unwrap_or(0.0),
+            proposal.height.filter(|h| h.is_finite()).unwrap_or(0.0),
+        )
+    }
+
+    fn paint(&mut self, _: &mut Layout<'_>, _: ElementId, _: &mut DisplayList) {}
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        _: &mut Vec<ElementId>,
+    ) -> bool {
+        crate::events::contains(layout.frame_of(id), point)
+    }
+}
+
+struct ScrubHandler {
+    logic: Rc<Logic>,
+    focused: State<bool>,
+    pressed: bool,
+    scrubbing: bool,
+    start_x: f32,
+    start_value: f64,
+}
+
+impl EventHandler for ScrubHandler {
+    fn pointer(&mut self, event: &PointerEvent, _: Rect) -> EventResult {
+        if event.button != PointerButton::Left && event.kind != PointerKind::Cancel {
+            return EventResult::NONE;
+        }
+
+        match event.kind {
+            PointerKind::Down => {
+                self.pressed = true;
+                self.scrubbing = false;
+                self.start_x = event.location.x;
+
+                EventResult::consumed()
+            }
+            PointerKind::Move => {
+                if !self.pressed {
+                    return EventResult::NONE;
+                }
+
+                let dx = event.location.x - self.start_x;
+
+                if !self.scrubbing && dx.abs() < SCRUB_SLOP {
+                    return EventResult::consumed();
+                }
+
+                if !std::mem::replace(&mut self.scrubbing, true) {
+                    self.start_value = untrack(|| self.logic.value.get());
+                }
+
+                let steps = f64::from((dx / POINTS_PER_STEP).round());
+
+                self.logic
+                    .set(self.start_value + steps * untrack(|| self.logic.step()));
+
+                EventResult {
+                    consumed: true,
+                    redraw: true,
+                    cancellable: false,
+                }
+            }
+            PointerKind::Up => {
+                if std::mem::take(&mut self.pressed) && !self.scrubbing {
+                    // A click edits: the field takes focus.
+                    self.focused.set(true);
+                }
+
+                self.scrubbing = false;
+
+                EventResult {
+                    consumed: true,
+                    redraw: true,
+                    cancellable: false,
+                }
+            }
+            PointerKind::Cancel => {
+                self.pressed = false;
+                self.scrubbing = false;
+
+                EventResult::NONE
+            }
+            PointerKind::Hover => EventResult::NONE,
+        }
+    }
+
+    fn pointer_style(&self, _: Point) -> PointerStyle {
+        PointerStyle::ResizeHorizontal
+    }
+}
+
+/// An arrow of a number input, which is lit while the pointer is over it and more while it is pressed.
+struct ArrowButtonStyle;
+
+impl ButtonStyle for ArrowButtonStyle {
+    fn make_body(&self, button: ButtonConfiguration) -> View {
+        let state = button.clone();
+        let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
+            let outline = environment.color(ThemeColor::Outline);
+
+            ShapeStyle::Color(if !state.is_enabled() {
+                Color::CLEAR
+            } else if state.is_pressed() {
+                outline
+            } else if state.is_hovered() {
+                outline.with_opacity(
+                    environment.token_opacity("classic.opacity.hover.number_input.arrow"),
+                )
+            } else {
+                Color::CLEAR
+            })
+        });
+        let padding = EdgeInsets::symmetric(
+            length_here("classic.padding.number_input.arrow_button.x"),
+            length_here("classic.padding.number_input.arrow_button.y"),
+        );
+
+        button.label().padding_insets(padding).background_in(
+            fill,
+            Shape::rounded_rectangle(length_here("classic.radius.number_input.arrow_highlight")),
+        )
+    }
+}
+
+/// A chevron that points up or down in a square of `size` points, in the colour that arrows are:
+/// secondary, and tertiary while the arrow is disabled.
+fn chevron(up: bool, size: f32) -> View {
+    let shape = Shape::custom(
+        move |frame: Rect| {
+            let unit = frame.width / 9.0;
+            let at = |x: f32, y: f32| Point::new(frame.x + x * unit, frame.y + y * unit);
+            let mut path = Path::new();
+
+            if up {
+                path.move_to(at(0.5, 6.35));
+                path.line_to(at(4.5, 1.1));
+                path.line_to(at(8.5, 6.35));
+            } else {
+                path.move_to(at(0.5, 1.67));
+                path.line_to(at(4.5, 6.92));
+                path.line_to(at(8.5, 1.67));
+            }
+
+            path
+        },
+        FillRule::NonZero,
+    );
+
+    shape
+        .stroke_styled(
+            Prop::from_environment(|environment: &EnvironmentValues| {
+                environment.color(if environment.get::<DisabledKey>() {
+                    ThemeColor::Tertiary
+                } else {
+                    ThemeColor::Secondary
+                })
+            }),
+            StrokeStyle {
+                width: 1.5,
+                cap: LineCap::Round,
+                join: LineJoin::Round,
+                ..StrokeStyle::default()
+            },
+        )
+        .into_view()
+        .frame(size, size)
+}
+
+/// The field, then the two arrows stacked at its end, when they are shown.
+fn number_row(input: &NumberInputConfiguration, arrow_size: f32) -> View {
+    let arrow = |up: bool, can: Rc<dyn Fn() -> bool>, step: Rc<dyn Fn()>| {
+        Button::new(chevron(up, arrow_size), move || step())
+            .into_view()
+            .button_style(ArrowButtonStyle)
+            .disabled(Prop::from_fn(move || !can()))
+    };
+    let arrows = VStack::new()
+        .spacing(length_here("classic.spacing.number_input.arrows"))
+        .child(arrow(
+            true,
+            input.can_increment.clone(),
+            input.increment.clone(),
+        ))
+        .child(arrow(
+            false,
+            input.can_decrement.clone(),
+            input.decrement.clone(),
+        ));
+    let shows = input.shows_buttons.clone();
+
+    HStack::new()
+        .spacing(length_here("classic.spacing.number_input.field_arrows"))
+        .child(input.field())
+        .child(when(Prop::from_fn(move || shows()), arrows))
+        .into_view()
+}
+
+/// A box of the raised surface with the field and the arrows in it, and an outline that is the tint
+/// while the field is being edited; faint while disabled. The sizes are the tokens
+/// `classic.*.number_input*`.
+#[derive(Clone, Default)]
+pub struct BoxNumberInputStyle {
+    background: Option<Prop<Color>>,
+    border: Option<Prop<Color>>,
+    focused_border: Option<Prop<Color>>,
+}
+
+impl BoxNumberInputStyle {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The colour of the box, instead of the raised surface.
+    pub fn background(mut self, color: impl IntoProp<Color>) -> Self {
+        self.background = Some(color.into_prop());
+
+        self
+    }
+
+    /// The colour of the outline, instead of the outline of the theme.
+    pub fn border(mut self, color: impl IntoProp<Color>) -> Self {
+        self.border = Some(color.into_prop());
+
+        self
+    }
+
+    /// The colour of the outline while the field has focus, instead of the tint.
+    pub fn focused_border(mut self, color: impl IntoProp<Color>) -> Self {
+        self.focused_border = Some(color.into_prop());
+
+        self
+    }
+}
+
+impl NumberInputStyle for BoxNumberInputStyle {
+    fn make_body(&self, input: NumberInputConfiguration) -> View {
+        let radius = length_here("classic.radius.number_input");
+        let padding = EdgeInsets::symmetric(
+            length_here("classic.padding.number_input.x"),
+            length_here("classic.padding.number_input.y"),
+        );
+        let (background, border, focused_border) = (
+            self.background.clone(),
+            self.border.clone(),
+            self.focused_border.clone(),
+        );
+
+        let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
+            ShapeStyle::Color(match &background {
+                Some(color) => color.get(environment),
+                None => environment.color(ThemeColor::SurfaceRaised),
+            })
+        });
+
+        let state = input.clone();
+        let outline = Prop::from_environment(move |environment: &EnvironmentValues| {
+            if !state.is_focused() {
+                return match &border {
+                    Some(color) => color.get(environment),
+                    None => environment.color(ThemeColor::Outline),
+                };
+            }
+
+            match &focused_border {
+                Some(color) => color.get(environment),
+                None => environment.get::<TintKey>(),
+            }
+        });
+
+        let state = input.clone();
+        let faint = Prop::from_environment(move |environment: &EnvironmentValues| {
+            if state.is_enabled() {
+                1.0
+            } else {
+                environment.token_opacity("classic.opacity.disabled.number_input")
+            }
+        });
+
+        number_row(&input, length_here("classic.size.number_input.arrow_icon"))
+            .padding_insets(padding)
+            .background_in(fill, Shape::rounded_rectangle(radius))
+            .overlay(
+                Shape::rounded_rectangle(radius)
+                    .stroke_border(outline, length_here("classic.border.number_input")),
+            )
+            .opacity(faint)
+    }
+}
+
+/// The field and the arrows, with no box.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PlainNumberInputStyle;
+
+impl NumberInputStyle for PlainNumberInputStyle {
+    fn make_body(&self, input: NumberInputConfiguration) -> View {
+        number_row(&input, length_here("classic.size.number_input.arrow_icon"))
+    }
+}
