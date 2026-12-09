@@ -47,6 +47,10 @@ pub(crate) struct LayoutState {
     pub frame: Rect,
     /// Where it is drawn now: on its way to `frame` when the layout that moved it was animated.
     pub shown: Animated<Rect>,
+    /// Whether its layout glides when animated: `None` as what it is inside does.
+    pub animates: Option<bool>,
+    /// The next place it moves to is not glided to.
+    pub snap_next: bool,
 }
 
 impl Default for LayoutState {
@@ -58,6 +62,8 @@ impl Default for LayoutState {
             last_proposal: None,
             frame: Rect::default(),
             shown: Animated::new(Rect::default()),
+            animates: None,
+            snap_next: false,
         }
     }
 }
@@ -342,13 +348,11 @@ impl<'a> Layout<'a> {
             return;
         }
 
-        // A change of place is animated by the layout animation, unless it is the first one.
-        if !state.placed || state.frame != target {
-            let animated = state.placed && finite(target) && finite(state.shown.current());
-            let animation = layout_animation().filter(|_| animated);
+        self.move_to(id, target);
 
-            state.shown.set(target, animation.as_deref());
-        }
+        let Some(state) = self.tree.get_mut(id).map(|content| &mut content.layout) else {
+            return;
+        };
 
         state.placed = true;
         state.frame = target;
@@ -368,6 +372,28 @@ impl<'a> Layout<'a> {
             }
 
             resume_unwind(payload);
+        }
+    }
+
+    /// Has the element drawn where `target` is: at once, or on the way there when the layout is
+    /// animated, the element was placed before, and it is not one that does not glide.
+    fn move_to(&mut self, id: ElementId, target: Rect) {
+        let Some(state) = self.tree.get_mut(id).map(|content| &mut content.layout) else {
+            return;
+        };
+        let snap = std::mem::take(&mut state.snap_next);
+
+        if state.placed && state.frame == target {
+            return;
+        }
+
+        let from = state.shown.current();
+        let animation = layout_animation()
+            .filter(|_| state.placed && !snap && finite(target) && finite(from))
+            .filter(|_| self.tree.animates_layout(id));
+
+        if let Some(state) = self.tree.get_mut(id).map(|content| &mut content.layout) {
+            state.shown.set(target, animation.as_deref());
         }
     }
 }

@@ -497,7 +497,8 @@ impl ViewNode for Text {
                 data.content = content;
                 data.clear_selection();
 
-                Change::Layout
+                // Characters cannot morph, so where they go is not glided to.
+                Change::LayoutSnapping
             },
         );
 

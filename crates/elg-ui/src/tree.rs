@@ -168,6 +168,9 @@ pub enum Change {
     /// Its size, or where its children go, may be different: sizes kept for it and what is
     /// above it are dropped, and the next layout visits them.
     Layout,
+    /// The same, and the place it moves to is not glided to: for content that cannot morph, as
+    /// text whose characters changed.
+    LayoutSnapping,
 }
 
 pub(crate) struct Content {
@@ -203,6 +206,26 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// Whether the layout of the element glides when it is animated: as the nearest element that
+    /// says so, among it and what it is inside, and by default it does.
+    pub(crate) fn animates_layout(&self, id: ElementId) -> bool {
+        let mut at = Some(id);
+
+        while let Some(current) = at {
+            let Some(content) = self.get(current) else {
+                break;
+            };
+
+            if let Some(animates) = content.layout.animates {
+                return animates;
+            }
+
+            at = content.parent;
+        }
+
+        true
+    }
+
     fn insert(&mut self, kind: Box<dyn ElementKind>) -> ElementId {
         let content = Content {
             kind: Some(kind),
@@ -627,6 +650,14 @@ impl TreeRef {
                 tree.invalidate_layout(id);
                 tree.changed = true;
             }
+            Change::LayoutSnapping => {
+                if let Some(content) = tree.get_mut(id) {
+                    content.layout.snap_next = true;
+                }
+
+                tree.invalidate_layout(id);
+                tree.changed = true;
+            }
         }
 
         Some(())
@@ -763,6 +794,14 @@ impl TreeRef {
         let layout = &tree.get(id)?.layout;
 
         layout.placed.then(|| layout.shown.current())
+    }
+
+    /// Whether the layouts of the element and of what is inside it glide when they are animated;
+    /// `None` leaves it to what is around it.
+    pub(crate) fn set_animates_layout(&self, id: ElementId, animates: Option<bool>) {
+        if let Some(content) = self.borrow_mut().get_mut(id) {
+            content.layout.animates = animates;
+        }
     }
 
     /// Where the element was last placed to be; `None` for one that is gone or was never placed.

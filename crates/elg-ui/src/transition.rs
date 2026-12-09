@@ -230,3 +230,34 @@ pub trait TransitionExt: IntoView + Sized {
 }
 
 impl<V: IntoView> TransitionExt for V {}
+
+struct LayoutAnimationNode {
+    content: View,
+    animates: bool,
+}
+
+impl ViewNode for LayoutAnimationNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let content = self.content.lower(context);
+
+        context
+            .tree()
+            .set_animates_layout(content, Some(self.animates));
+
+        content
+    }
+}
+
+/// Whether the layout of a view glides when it is animated.
+pub trait LayoutAnimationExt: IntoView + Sized {
+    /// With `false`, this view and what is inside it are placed at once when the layout around
+    /// them is animated; what they do by themselves, as transitions and offsets, still animates.
+    fn animates_layout(self, animates: bool) -> View {
+        View::new(LayoutAnimationNode {
+            content: self.into_view(),
+            animates,
+        })
+    }
+}
+
+impl<V: IntoView> LayoutAnimationExt for V {}

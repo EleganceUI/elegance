@@ -8,7 +8,7 @@ use elg_animation::{
 };
 use elg_geometry::Rect;
 use elg_reactive::State;
-use elg_ui::{ElementId, ForEach, VStack, ViewExt};
+use elg_ui::{ElementId, ForEach, LayoutAnimationExt, VStack, ViewExt};
 
 fn list(items: &State<Vec<i32>>) -> Window {
     Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
@@ -152,6 +152,65 @@ fn a_frame_is_asked_for_while_something_moves_and_not_after() {
     window.tree.paint(window.root, 1.0);
     frame(&mut window);
     assert!(!window.tree.paint(window.root, 1.0).animating);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn what_is_inside_a_view_that_does_not_animate_its_layout_is_placed_at_once() {
+    set_frame_time(100.0);
+
+    let items = State::new(vec![1, 2, 3]);
+    let mut window = Window::fill(
+        VStack::new().spacing(0.0).child(
+            ForEach::new(items.clone(), |item| *item, |_| square().frame(20.0, 20.0))
+                .animates_layout(false),
+        ),
+    );
+
+    frame(&mut window);
+
+    let second = element_at(&window, 25.0);
+
+    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3]));
+    frame(&mut window);
+
+    assert_eq!(drawn(&window, second).y, 0.0);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn text_whose_content_changes_is_placed_at_once_and_what_is_beside_it_glides() {
+    set_frame_time(100.0);
+
+    let content = State::new("ab".to_owned());
+    let mut window = Window::fill(
+        elg_ui::HStack::new()
+            .spacing(0.0)
+            .child(elg_ui::Text::new(content.clone()))
+            .child(square().frame(20.0, 20.0)),
+    );
+
+    frame(&mut window);
+
+    let text = window.tree.children(window.root)[0];
+    let beside = window.tree.children(window.root)[1];
+    let (text_before, beside_before) = (drawn(&window, text), drawn(&window, beside));
+
+    with_animation(&Animation::linear(1.0), || {
+        content.set("a much longer line".to_owned())
+    });
+    frame(&mut window);
+
+    // The text is at its place, which is wider; what is beside it has not moved yet.
+    assert_ne!(drawn(&window, text).width, text_before.width);
+    assert_eq!(
+        drawn(&window, text).x,
+        window.tree.target_frame(text).unwrap().x
+    );
+    assert_eq!(drawn(&window, beside), beside_before);
+    assert_ne!(window.tree.target_frame(beside).unwrap(), beside_before);
 
     set_frame_time(0.0);
 }
