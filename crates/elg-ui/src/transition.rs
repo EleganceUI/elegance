@@ -4,8 +4,10 @@ use crate::layout::Layout;
 use crate::paint::{DisplayList, append_faded, scaled, translate};
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_animation::{Animated, Animation, Transition};
+use elg_animation::{Animated, Animation, ImplicitAnimation, Transition};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_reactive::{Binding, State, effect};
+use std::rc::Rc;
 
 /// The element of a view that has a transition. It lays out as what is inside it, and draws it as the
 /// transition says while it comes in or goes out.
@@ -261,3 +263,91 @@ pub trait LayoutAnimationExt: IntoView + Sized {
 }
 
 impl<V: IntoView> LayoutAnimationExt for V {}
+
+/// What an `animation` modifier watches: a state, a binding or a function of values. It is read
+/// where the modifier is made, and a change of what it gives, from one read to the next, is what
+/// makes the animation fire.
+pub trait AnimationValue: 'static {
+    /// Reads the value, tracked, and says whether it is not what it was at the read before.
+    fn into_watcher(self) -> Box<dyn FnMut() -> bool>;
+}
+
+/// Remembers what `read` gave, and says whether it gives another.
+fn watching<T: PartialEq + 'static>(read: impl Fn() -> T + 'static) -> Box<dyn FnMut() -> bool> {
+    let mut last: Option<T> = None;
+
+    Box::new(move || {
+        let value = read();
+        let changed = last.as_ref().is_some_and(|before| *before != value);
+
+        last = Some(value);
+
+        changed
+    })
+}
+
+impl<T: Clone + PartialEq + 'static> AnimationValue for State<T> {
+    fn into_watcher(self) -> Box<dyn FnMut() -> bool> {
+        watching(move || self.get())
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> AnimationValue for Binding<T> {
+    fn into_watcher(self) -> Box<dyn FnMut() -> bool> {
+        watching(move || self.get())
+    }
+}
+
+/// A value that a function gives.
+#[derive(Clone)]
+pub struct Watch<F>(pub F);
+
+impl<T: PartialEq + 'static, F: Fn() -> T + 'static> AnimationValue for Watch<F> {
+    fn into_watcher(self) -> Box<dyn FnMut() -> bool> {
+        watching(self.0)
+    }
+}
+
+struct ImplicitAnimationNode {
+    content: View,
+    animation: Animation,
+    make: Rc<dyn Fn() -> Box<dyn FnMut() -> bool>>,
+}
+
+impl ViewNode for ImplicitAnimationNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let implicit = Rc::new(ImplicitAnimation::new(self.animation.clone()));
+        let fired = implicit.clone();
+        let mut watcher = (self.make)();
+
+        // Read once now, so that the first change is a change from something.
+        effect(move || {
+            if watcher() {
+                fired.fire();
+            }
+        });
+
+        let content = self.content.lower(context);
+
+        context.tree().set_implicit_animation(content, implicit);
+
+        content
+    }
+}
+
+/// Animation of what a change of a value moves.
+pub trait ImplicitAnimationExt: IntoView + Sized {
+    /// When `watching` (a `State`, a `Binding`, or `Watch(|| value)`) changes, what is placed
+    /// somewhere else by that update inside this view moves there with `animation`, with no
+    /// `with_animation` around the change. A layout that is animated by `with_animation` keeps its
+    /// own animation.
+    fn animation(self, animation: Animation, watching: impl AnimationValue + Clone) -> View {
+        View::new(ImplicitAnimationNode {
+            content: self.into_view(),
+            animation,
+            make: Rc::new(move || watching.clone().into_watcher()),
+        })
+    }
+}
+
+impl<V: IntoView> ImplicitAnimationExt for V {}

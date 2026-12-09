@@ -206,6 +206,29 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// The animation of the nearest `animation` modifier around the element that fired in this
+    /// update, if there is one.
+    pub(crate) fn implicit_animation(&self, id: ElementId) -> Option<Rc<elg_animation::Animation>> {
+        let mut at = Some(id);
+
+        while let Some(current) = at {
+            let content = self.get(current)?;
+
+            if let Some(implicit) = content
+                .layout
+                .implicit
+                .iter()
+                .find(|implicit| implicit.fired())
+            {
+                return Some(Rc::new(implicit.animation.clone()));
+            }
+
+            at = content.parent;
+        }
+
+        None
+    }
+
     /// Whether the layout of the element glides when it is animated: as the nearest element that
     /// says so, among it and what it is inside, and by default it does.
     pub(crate) fn animates_layout(&self, id: ElementId) -> bool {
@@ -841,6 +864,18 @@ impl TreeRef {
             && content.layout.animates.is_none()
         {
             content.layout.animates = animates;
+        }
+    }
+
+    /// Makes the layout of the element and of what is inside it animate with `implicit` in the
+    /// updates where it fires.
+    pub(crate) fn set_implicit_animation(
+        &self,
+        id: ElementId,
+        implicit: Rc<elg_animation::ImplicitAnimation>,
+    ) {
+        if let Some(content) = self.borrow_mut().get_mut(id) {
+            content.layout.implicit.push(implicit);
         }
     }
 

@@ -8,7 +8,7 @@ use elg_animation::{
 };
 use elg_geometry::Rect;
 use elg_reactive::State;
-use elg_ui::{ElementId, ForEach, LayoutAnimationExt, VStack, ViewExt};
+use elg_ui::{ElementId, ForEach, ImplicitAnimationExt, LayoutAnimationExt, VStack, ViewExt};
 
 fn list(items: &State<Vec<i32>>) -> Window {
     Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
@@ -22,9 +22,13 @@ fn list(items: &State<Vec<i32>>) -> Window {
 fn frame(window: &mut Window) {
     window.frame();
 
-    let _scope = LayoutAnimationScope::new(take_flush_animation());
+    let scope = LayoutAnimationScope::new(take_flush_animation());
 
     window.relayout();
+    drop(scope);
+
+    // The frame's layout is the end of the update that its changes were in.
+    elg_reactive::end_update();
 }
 
 fn drawn(window: &Window, id: ElementId) -> Rect {
@@ -237,6 +241,108 @@ fn the_modifier_nearest_what_is_laid_out_says_whether_it_glides() {
 
     // The inner one glides: it is the one that is next to the list.
     assert!(drawn(&window, second).y > 15.0);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_change_of_a_watched_value_moves_what_it_moves_with_the_animation_of_the_modifier() {
+    set_frame_time(100.0);
+
+    let items = State::new(vec![1, 2, 3]);
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(ForEach::new(
+                items.clone(),
+                |item| *item,
+                |_| square().frame(20.0, 20.0),
+            ))
+            .animation(Animation::linear(1.0), items.clone()),
+    );
+
+    frame(&mut window);
+
+    let second = element_at(&window, 25.0);
+
+    // No with_animation around the change: the modifier is what animates it.
+    items.set(vec![2, 3]);
+    frame(&mut window);
+
+    assert_eq!(window.tree.target_frame(second).unwrap().y, 0.0);
+    assert_eq!(drawn(&window, second).y, 20.0);
+
+    set_frame_time(100.5);
+    assert!((drawn(&window, second).y - 10.0).abs() < 0.01);
+
+    // A later change that the modifier does not watch snaps.
+    set_frame_time(102.0);
+    window.tree.paint(window.root, 1.0);
+    frame(&mut window);
+    assert_eq!(drawn(&window, second).y, 0.0);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn modifiers_around_one_view_each_animate_what_they_watch() {
+    set_frame_time(100.0);
+
+    let items = State::new(vec![1, 2, 3]);
+    let other = State::new(0);
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(ForEach::new(
+                items.clone(),
+                |item| *item,
+                |_| square().frame(20.0, 20.0),
+            ))
+            .animation(Animation::linear(1.0), items.clone())
+            .animation(Animation::linear(1.0), other.clone()),
+    );
+
+    frame(&mut window);
+
+    let second = element_at(&window, 25.0);
+
+    // The value of the inner modifier changes, and the outer one watches another.
+    items.set(vec![2, 3]);
+    frame(&mut window);
+
+    assert_eq!(drawn(&window, second).y, 20.0);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_function_of_values_can_be_watched() {
+    set_frame_time(100.0);
+
+    let items = State::new(vec![1, 2, 3]);
+    let counted = items.clone();
+    let mut window = Window::fill(
+        VStack::new()
+            .spacing(0.0)
+            .child(ForEach::new(
+                items.clone(),
+                |item| *item,
+                |_| square().frame(20.0, 20.0),
+            ))
+            .animation(
+                Animation::linear(1.0),
+                elg_ui::Watch(move || counted.get().len()),
+            ),
+    );
+
+    frame(&mut window);
+
+    let second = element_at(&window, 25.0);
+
+    items.set(vec![2, 3]);
+    frame(&mut window);
+
+    assert_eq!(drawn(&window, second).y, 20.0);
 
     set_frame_time(0.0);
 }

@@ -2,11 +2,12 @@
 
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, Tree};
-use elg_animation::{Animated, layout_animation};
+use elg_animation::{Animated, ImplicitAnimation, layout_animation};
 use elg_geometry::{
     Alignment, Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::rc::Rc;
 
 /// The space between the children of a stack, and between grid tracks, when none is given.
 pub const DEFAULT_STACK_SPACING: f32 = 8.0;
@@ -51,6 +52,9 @@ pub(crate) struct LayoutState {
     pub animates: Option<bool>,
     /// The next place it moves to is not glided to.
     pub snap_next: bool,
+    /// The `animation` modifiers around it, the nearest first: what it animates its changes of
+    /// place with, in the update where the value one watches changed.
+    pub implicit: Vec<Rc<ImplicitAnimation>>,
 }
 
 impl Default for LayoutState {
@@ -64,6 +68,7 @@ impl Default for LayoutState {
             shown: Animated::new(Rect::default()),
             animates: None,
             snap_next: false,
+            implicit: Vec::new(),
         }
     }
 }
@@ -388,8 +393,10 @@ impl<'a> Layout<'a> {
         }
 
         let from = state.shown.current();
+        let animated = state.placed && !snap && finite(target) && finite(from);
         let animation = layout_animation()
-            .filter(|_| state.placed && !snap && finite(target) && finite(from))
+            .or_else(|| self.tree.implicit_animation(id))
+            .filter(|_| animated)
             .filter(|_| self.tree.animates_layout(id));
 
         if let Some(state) = self.tree.get_mut(id).map(|content| &mut content.layout) {

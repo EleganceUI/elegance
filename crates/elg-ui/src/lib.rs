@@ -210,7 +210,9 @@ pub use tooltip::{
     AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipExt,
     TooltipOptions, TooltipStyle, TooltipStyleKey,
 };
-pub use transition::{LayoutAnimationExt, TransitionExt};
+pub use transition::{
+    AnimationValue, ImplicitAnimationExt, LayoutAnimationExt, TransitionExt, Watch,
+};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
 pub use when::when;
