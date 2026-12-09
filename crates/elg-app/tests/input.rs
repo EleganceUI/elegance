@@ -411,3 +411,54 @@ fn button_events_carry_what_they_were_given() {
 
     assert_eq!(*heard.borrow(), vec![press]);
 }
+
+#[test]
+fn text_a_window_puts_on_the_clipboard_reaches_the_platform_once_and_a_failure_is_not_fatal() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let sender = h.control.sender();
+
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |number, _| {
+            if number == 1 {
+                control.send(input(1, key(Key::Tab)));
+            } else if number == 2 {
+                control.clipboard_fails.set(true);
+                control.send(input(1, key(Key::Tab)));
+            } else {
+                handle.quit();
+            }
+
+            false
+        })
+        .with_input(move |window, event| {
+            if matches!(event, InputEvent::Key { .. }) {
+                window.set_clipboard_text("first");
+                window.set_clipboard_text("copied");
+                sender(Event::Wake);
+            }
+
+            true
+        }),
+    );
+
+    let send = h.control.sender();
+    let watchdog = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.run().expect("the run ends well");
+
+    drop(watchdog);
+
+    // Of two asked for in one turn the last is given, and a platform that cannot does not end the run.
+    assert_eq!(*h.control.clipboard.borrow(), ["copied"]);
+}

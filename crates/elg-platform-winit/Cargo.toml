@@ -9,6 +9,7 @@ rust-version.workspace = true
 elg-core.workspace = true
 elg-platform.workspace = true
 raw-window-handle.workspace = true
+arboard.workspace = true
 winit = "0.30"
 
 [dev-dependencies]

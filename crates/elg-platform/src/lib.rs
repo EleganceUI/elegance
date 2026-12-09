@@ -159,6 +159,11 @@ pub trait Platform {
     /// What wakes [`wait_event`](Self::wait_event) from another thread.
     fn waker(&self) -> Waker;
 
+    /// Puts `text` on the system clipboard, as plain text. A platform with no clipboard fails.
+    fn set_clipboard_text(&mut self, _text: &str) -> Result<(), Error> {
+        Err(Error::platform("the platform has no clipboard"))
+    }
+
     /// Whether a window must be shown before its first frame is drawn, as on window systems that
     /// give a window no surface to draw in before it is.
     fn shows_before_first_frame(&self) -> bool;

@@ -158,6 +158,8 @@ pub(crate) struct WindowState {
     pub open: Cell<bool>,
     pub fullscreen: WindowFullscreen,
     pub text_input: TextInputRequests,
+    /// The text last asked to be put on the clipboard, until the platform is given it.
+    pub clipboard: RefCell<Option<String>>,
 }
 
 /// A window an app can act on. It is cheap to copy, belongs to the UI thread, and does nothing once
@@ -270,6 +272,16 @@ impl WindowHandle {
         let area = (area.x, area.y, area.width, area.height);
 
         self.ask_text_input(TextInputRequest::Area { area, cursor });
+    }
+
+    /// Puts `text` on the system clipboard. Does nothing for a window that has closed; if the
+    /// platform cannot, a warning is logged.
+    pub fn set_clipboard_text(&self, text: &str) {
+        if let Some(state) = &self.state
+            && state.open.get()
+        {
+            *state.clipboard.borrow_mut() = Some(text.to_owned());
+        }
     }
 
     fn ask_text_input(&self, request: TextInputRequest) {

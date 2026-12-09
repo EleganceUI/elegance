@@ -42,6 +42,10 @@ elg-platform-winit = { path = "crates/elg-platform-winit" }
 elg-ui = { path = "crates/elg-ui" }
 elg-app = { path = "crates/elg-app" }
 
+# The system clipboard, as text only: no images, and the Wayland data-control protocol for sessions
+# that have no X server.
+arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
+
 # The window handle types wgpu uses; one version for the whole workspace.
 raw-window-handle = "0.6"
 

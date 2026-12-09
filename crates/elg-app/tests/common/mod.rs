@@ -142,6 +142,10 @@ pub struct Control {
     pub waits: Cell<u64>,
     /// How many windows can be made before making one fails.
     pub window_limit: Cell<Option<usize>>,
+    /// What was put on the clipboard, in order.
+    pub clipboard: RefCell<Vec<String>>,
+    /// Makes putting something on the clipboard fail.
+    pub clipboard_fails: Cell<bool>,
 }
 
 struct FakeWindowShared {
@@ -330,6 +334,16 @@ impl Platform for FakePlatform {
             events.0.lock().unwrap().push_back(Event::Wake);
             events.1.notify_all();
         })
+    }
+
+    fn set_clipboard_text(&mut self, text: &str) -> Result<(), Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        self.control.clipboard.borrow_mut().push(text.to_owned());
+
+        Ok(())
     }
 
     fn shows_before_first_frame(&self) -> bool {

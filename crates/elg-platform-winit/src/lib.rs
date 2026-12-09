@@ -355,6 +355,8 @@ pub struct WinitPlatform {
     event_loop: EventLoop<Wake>,
     proxy: EventLoopProxy<Wake>,
     next_id: u32,
+    /// Made when something is first put on it: it may fail where there is no display.
+    clipboard: Option<arboard::Clipboard>,
     _made: Made,
 }
 
@@ -380,6 +382,7 @@ impl WinitPlatform {
             event_loop,
             proxy,
             next_id: 1,
+            clipboard: None,
             _made: made,
         })
     }
@@ -493,6 +496,23 @@ impl Platform for WinitPlatform {
         std::sync::Arc::new(move || {
             let _ = proxy.send_event(Wake);
         })
+    }
+
+    fn set_clipboard_text(&mut self, text: &str) -> Result<(), Error> {
+        let clipboard = match &mut self.clipboard {
+            Some(clipboard) => clipboard,
+            None => {
+                let made = arboard::Clipboard::new().map_err(|error| {
+                    Error::platform(format!("could not open the clipboard: {error}"))
+                })?;
+
+                self.clipboard.insert(made)
+            }
+        };
+
+        clipboard
+            .set_text(text)
+            .map_err(|error| Error::platform(format!("could not set the clipboard: {error}")))
     }
 
     fn shows_before_first_frame(&self) -> bool {
