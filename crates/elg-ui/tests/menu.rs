@@ -499,3 +499,28 @@ fn the_panel_of_the_default_style_has_the_rows_the_goldens_have() {
         window.tree.frame(panel)
     );
 }
+
+#[test]
+fn a_key_that_is_nothing_to_a_menu_is_not_heard_by_the_app_while_a_menu_is_open() {
+    let mut window = Window::sized(
+        window_layer(MenuButton::new("File", || {
+            Menu::new().child(MenuItem::new("A", || {})).into_view()
+        })),
+        400.0,
+        300.0,
+    );
+    let letter = || KeyEvent::new(KeyKind::Down, Key::Letter('O'));
+
+    layout(&mut window);
+
+    // Nothing is open: nobody has the key, and it is the app's to take as a shortcut.
+    window.events.key(letter());
+    assert!(!window.events.consumed());
+
+    window.click(20.0, 15.0);
+    layout(&mut window);
+    assert_eq!(rows(&window).len(), 1);
+
+    window.events.key(letter());
+    assert!(window.events.consumed());
+}

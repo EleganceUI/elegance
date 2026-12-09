@@ -385,3 +385,27 @@ fn a_node_is_where_it_is_drawn_when_a_scroll_view_moved_what_is_in_it() {
         at(&window)
     );
 }
+
+#[test]
+fn a_menu_button_is_a_popup_button_that_can_be_clicked() {
+    let window = Window::sized(
+        elg_ui::window_layer(elg_ui::MenuButton::new("File", || {
+            elg_ui::Menu::new()
+                .child(elg_ui::MenuItem::new("A", || {}))
+                .into_view()
+        })),
+        100.0,
+        100.0,
+    );
+    let tree = tree_of(&window);
+    let buttons = nodes_with(&tree, AccessRole::PopupButton);
+
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0].info.label, "File");
+    assert!(ask(
+        &window,
+        &tree,
+        buttons[0],
+        AccessibilityActionKind::Click
+    ));
+}

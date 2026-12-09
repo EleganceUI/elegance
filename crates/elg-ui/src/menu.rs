@@ -2,6 +2,7 @@
 //! in the layer of the window above the views. Up and Down move through the items, Enter chooses,
 //! Escape closes, Left leaves a submenu and Right enters one.
 
+use crate::accessibility::AccessibilityExt;
 use crate::branch::If;
 use crate::button::{ButtonConfiguration, ButtonStyleKey};
 use crate::control::{ControlOptions, lower_control_with};
@@ -32,7 +33,7 @@ use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, Rect, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, PointerButton};
+use elg_platform::{AccessRole, Key, PointerButton};
 use elg_reactive::{State, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -590,7 +591,8 @@ impl IntoView for MenuButton {
                 ControlOptions::default(),
                 move |state| style.make_body(ButtonConfiguration::new(label, state)),
             )
-        })));
+        })))
+        .accessibility_role(AccessRole::PopupButton);
         let menu = self.menu;
 
         floating_view(

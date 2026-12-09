@@ -572,7 +572,12 @@ impl EventHandler for LayerHandler {
         }
 
         if event.key != Key::Escape {
-            return EventResult::NONE;
+            // No key is a shortcut of the app while a menu is open: it belongs to the menu.
+            return EventResult {
+                consumed: self.layer.top_menu().is_some(),
+                redraw: false,
+                cancellable: false,
+            };
         }
 
         let Some(index) = self.layer.top(true) else {
