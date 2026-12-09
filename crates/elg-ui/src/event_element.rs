@@ -3,6 +3,8 @@
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::{EventHandler, HoverDelay, contains};
+use crate::focus::FocusManager;
+use crate::focus_ring::Ring;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::Prop;
@@ -10,6 +12,7 @@ use crate::target::{EventBinding, HandlerRef};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_reactive::untrack;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -44,6 +47,8 @@ impl EnvironmentKey for HoverDelayKey {
 /// content, which is its one child.
 pub(crate) struct EventElement {
     binding: EventBinding,
+    /// The window's focus, and how the ring is drawn when this element has it.
+    focus: Option<(FocusManager, Ring)>,
 }
 
 impl EventElement {
@@ -95,6 +100,10 @@ impl ElementKind for EventElement {
         if let Some(content) = Self::content(layout, id) {
             layout.paint(content, list);
         }
+
+        if let Some((focus, ring)) = &self.focus {
+            ring.paint(focus, id, layout.frame_of(id), list);
+        }
     }
 
     fn hit(
@@ -130,15 +139,35 @@ struct Handled {
 impl ViewNode for Handled {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let handler = (self.make)(context);
+        let focus = untrack(|| Ring::focus_of(context.environment()));
         let drags_window = handler.borrow().drags_window();
 
         let id = context.tree().insert(EventElement {
             binding: EventBinding {
                 handler,
                 enabled: true,
+                filtered: true,
                 environment: context.environment().clone(),
             },
+            focus: focus
+                .clone()
+                .map(|focus| (focus, untrack(|| Ring::of(context.environment())))),
         });
+
+        if focus.is_some() {
+            context.bind(
+                id,
+                Ring::prop(),
+                |element: &mut EventElement, ring| match &mut element.focus {
+                    Some((_, current)) if *current != ring => {
+                        *current = ring;
+
+                        Change::Paint
+                    }
+                    _ => Change::None,
+                },
+            );
+        }
 
         // A window drag area moves the window even when it is disabled.
         if !drags_window {

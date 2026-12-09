@@ -422,3 +422,44 @@ fn a_handler_that_moves_focus_as_it_loses_it_is_not_told_it_gained_what_it_no_lo
         "b was not told it gained focus it lost at once"
     );
 }
+
+#[test]
+fn a_view_that_takes_focus_has_the_ring_drawn_around_it_when_focus_came_by_tab_and_not_by_a_press()
+{
+    use elg_display::Command;
+    use elg_geometry::{Point, ProposedSize, Rect};
+    use elg_platform::Key;
+    use elg_ui::KeyKind;
+
+    let mut window = Window::fill(common::small_square().focusable(true));
+    let commands = |window: &Window| {
+        window
+            .tree
+            .size_that_fits(window.root, ProposedSize::unspecified());
+        window
+            .tree
+            .place(window.root, Point::default(), ProposedSize::unspecified());
+        window.tree.paint(window.root, 1.0).commands
+    };
+
+    window.click(10.0, 10.0);
+
+    assert!(window.focus.focused().is_some());
+    assert!(!window.focus.ring_visible());
+    assert_eq!(commands(&window).len(), 1, "no ring for a press");
+
+    window.focus.focus(None, false, false);
+    window.key(KeyKind::Down, Key::Tab);
+
+    let commands = commands(&window);
+
+    assert_eq!(commands.len(), 2);
+
+    let Command::Rect(ring) = &commands[1] else {
+        panic!("the ring comes last: {commands:?}");
+    };
+
+    assert_eq!(ring.rect, Rect::new(-5.0, -5.0, 30.0, 30.0));
+    assert_eq!(ring.border_width, 2.0);
+    assert_eq!(ring.radii.top_left, 11.0);
+}

@@ -499,3 +499,29 @@ fn text_is_drawn_in_the_foreground_colour_where_its_glyphs_are() {
     assert!(reds > 200, "only {reds} pixels are the colour of the text");
     assert_colour(&pixels, 1, 1, background(), "outside the text");
 }
+
+#[test]
+fn a_button_is_drawn_as_a_rounded_fill_with_its_label_on_it() {
+    let Some(context) = context() else {
+        return;
+    };
+    let fonts = test_fonts();
+    let mut environment = EnvironmentValues::new();
+
+    environment.set::<elg_ui::FontsKey>(Some(fonts.clone()));
+
+    let view = elg_ui::IntoView::into_view(elg_ui::Button::new("Save", || {}));
+    let pixels = render_with(&context, &view, environment, Some(fonts));
+
+    // 62.77 by 34.43, in the middle of 64 by 48: the fill is the accent in the padding, and the
+    // label is white on it.
+    assert_colour(&pixels, 4, 24, [10, 132, 255], "the padding");
+    assert_colour(&pixels, 32, 5, background(), "above the button");
+
+    let whites = (8..56_usize)
+        .flat_map(|x| (14..34_usize).map(move |y| (x, y)))
+        .filter(|(x, y)| pixels.at(*x, *y)[0] > 230)
+        .count();
+
+    assert!(whites > 40, "only {whites} pixels of the label are light");
+}

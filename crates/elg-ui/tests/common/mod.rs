@@ -55,6 +55,7 @@ impl Window {
         let mut environment = EnvironmentValues::new();
 
         environment.set::<FocusKey>(Some(focus.clone()));
+        environment.set::<elg_ui::FontsKey>(Some(test_fonts()));
 
         let mount = Mount::new(&tree, &view.into_view(), environment);
         let root = mount.root();

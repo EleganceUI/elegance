@@ -22,6 +22,10 @@ pub(crate) type HandlerRef = Rc<RefCell<dyn EventHandler>>;
 pub struct EventBinding {
     pub(crate) handler: HandlerRef,
     pub(crate) enabled: bool,
+    /// A disabled element's handler hears only hover, cancel, scrolling and the loss of focus; the
+    /// handler of a control that is its own element is given everything, and says what a disabled
+    /// control does with it.
+    pub(crate) filtered: bool,
     /// Where the element is: its hover delay is read there unless its handler has its own.
     pub(crate) environment: EnvironmentValues,
 }
@@ -94,7 +98,7 @@ impl EventTarget {
     }
 
     fn while_enabled<R: Default>(&self, f: impl FnOnce(&mut dyn EventHandler) -> R) -> R {
-        if self.binding.enabled {
+        if self.binding.enabled || !self.binding.filtered {
             self.with(f)
         } else {
             R::default()
@@ -104,7 +108,7 @@ impl EventTarget {
     pub fn pointer(&self, event: &PointerEvent, frame: Rect) -> EventResult {
         let passes = matches!(event.kind, PointerKind::Hover | PointerKind::Cancel);
 
-        if self.binding.enabled || passes {
+        if self.binding.enabled || !self.binding.filtered || passes {
             self.with(|handler| handler.pointer(event, frame))
         } else {
             EventResult::NONE

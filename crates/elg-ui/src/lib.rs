@@ -1,6 +1,7 @@
 //! The view layer: views, the elements they are mounted as, layout, and the dispatch of input to
 //! them.
 
+mod button;
 mod container;
 mod decoration;
 mod dispatcher;
@@ -10,6 +11,7 @@ mod environment_ext;
 mod event_element;
 mod events;
 mod focus;
+mod focus_ring;
 mod font;
 mod frame;
 mod gestures;
@@ -28,6 +30,10 @@ mod tokens;
 mod tree;
 mod view;
 
+pub use button::{
+    AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
+    ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
+};
 pub use container::{ContainerLayout, container};
 pub use decoration::DecorationExt;
 pub use dispatcher::EventDispatcher;

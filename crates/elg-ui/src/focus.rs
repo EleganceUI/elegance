@@ -70,6 +70,14 @@ impl FocusManager {
         self.state.borrow().visible
     }
 
+    /// Whether the ring shows around the element `id`: it has focus, and the focus is not that of a
+    /// press. It reads no tree, so a paint pass may ask it.
+    pub(crate) fn ring_on(&self, id: ElementId) -> bool {
+        let state = self.state.borrow();
+
+        state.focused == Some(id) && state.visible
+    }
+
     /// Whether focus last came by Tab, and not by a press or from the app.
     pub fn navigated(&self) -> bool {
         self.state.borrow().navigated
