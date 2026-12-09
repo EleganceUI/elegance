@@ -14,7 +14,7 @@ use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_paint::Color;
-use elg_reactive::untrack;
+use elg_reactive::{Computed, untrack};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -173,6 +173,35 @@ impl Token {
     }
 }
 
+/// What is wrong with a value that is not in the range of its kind.
+fn out_of_range(value: &TokenValue) -> Option<&'static str> {
+    let opacity_in_range = |opacity: f32| (0.0..=1.0).contains(&opacity);
+    let number = |number: f32| number.is_finite();
+
+    match value {
+        TokenValue::Opacity(opacity) if !opacity_in_range(*opacity) => {
+            Some("has an opacity that is not from 0 to 1")
+        }
+        TokenValue::Length(length) if !number(*length) => Some("has a length that is not a number"),
+        TokenValue::FontSize(size) if !number(*size) => {
+            Some("has a font size that is not a number")
+        }
+        TokenValue::FontWeight(weight) if !(100..=900).contains(weight) => {
+            Some("has a font weight that is not from 100 to 900")
+        }
+        TokenValue::Fill(layers) if layers.iter().any(|(_, o)| !opacity_in_range(*o)) => {
+            Some("has a layer with an opacity that is not from 0 to 1")
+        }
+        TokenValue::Shadow(shadow)
+            if !opacity_in_range(shadow.opacity)
+                || ![shadow.x, shadow.y, shadow.blur].into_iter().all(number) =>
+        {
+            Some("has a shadow with a value that is not a number or an opacity not from 0 to 1")
+        }
+        _ => None,
+    }
+}
+
 /// Whether `name` is made of lowercase letters, digits and `_`, in parts separated by `.`.
 fn is_token_name(name: &str) -> bool {
     !name.is_empty()
@@ -205,6 +234,12 @@ impl TokenSet {
             throw_usage(format!(
                 "`{name}` is not a token name: lowercase letters, digits and `_`, in parts separated by `.`"
             ));
+        }
+
+        for value in [&light, &dark] {
+            if let Some(problem) = out_of_range(value) {
+                throw_usage(format!("the token `{name}` {problem}"));
+            }
         }
 
         if light.kind() != dark.kind() {
@@ -296,6 +331,13 @@ struct Layer {
 #[derive(Clone)]
 pub struct Tokens {
     layer: Rc<Layer>,
+}
+
+/// Tokens are the same when they are the same layers.
+impl PartialEq for Tokens {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.layer, &other.layer)
+    }
 }
 
 thread_local! {
@@ -475,15 +517,19 @@ struct Replaced {
 impl ViewNode for Replaced {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let mut environment = context.environment().clone();
-        let below = environment.get::<TokensKey>();
         let outside = context.environment().clone();
         let set = self.set.clone();
 
-        // What is wrong with the tokens is said where the view is built, and not at the first
-        // read.
-        untrack(|| below.replaced_by(&set.get(&outside)));
+        // What the tokens are follows what is above and the set, which may follow state. It is
+        // worked out when they change, and not at each read.
+        let tokens =
+            Computed::new(move || outside.get::<TokensKey>().replaced_by(&set.get(&outside)));
 
-        environment.set::<TokensKey>(Prop::from_fn(move || below.replaced_by(&set.get(&outside))));
+        // What is wrong with the tokens is said where the view is built, and not at the first
+        // read. A set that follows state and is wrong later is said where it is read.
+        untrack(|| tokens.get());
+
+        environment.set::<TokensKey>(Prop::from_fn(move || tokens.get()));
 
         self.content.lower(&context.with_environment(environment))
     }

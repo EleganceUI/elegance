@@ -865,3 +865,41 @@ fn what_a_button_reads_of_its_size_and_ring_comes_from_the_tokens_where_it_is() 
     assert_eq!(ring.rect.x, -9.0);
     assert_eq!(ring.radii.top_left, 14.0);
 }
+
+#[test]
+fn a_disabled_bordered_button_does_not_darken_under_the_pointer() {
+    let mut window = window(save(BorderedButtonStyle).disabled(true));
+
+    window.move_to(INSIDE.0, INSIDE.1);
+    flush_effects();
+
+    assert!(colour_is(
+        plain_colour(&rect(&paint(&window)[0]).fill),
+        0.9255,
+        0.9255,
+        0.9373,
+        1.0
+    ));
+}
+
+#[test]
+fn a_press_of_the_pointer_while_space_is_held_is_the_one_that_activates() {
+    let clicks = Rc::new(Cell::new(0));
+    let view = Button::new("Save", {
+        let clicks = clicks.clone();
+
+        move || clicks.set(clicks.get() + 1)
+    })
+    .into_view();
+    let mut window = window(view);
+
+    tab(&mut window);
+    window.key(KeyKind::Down, Key::Space);
+    window.click(INSIDE.0, INSIDE.1);
+
+    assert_eq!(clicks.get(), 1);
+
+    window.key(KeyKind::Up, Key::Space);
+
+    assert_eq!(clicks.get(), 1, "the held key was given up");
+}

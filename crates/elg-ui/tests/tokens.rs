@@ -377,3 +377,67 @@ trait SchemeExt: IntoView + Sized {
 }
 
 impl<V: IntoView> SchemeExt for V {}
+
+#[test]
+fn a_replacement_inside_another_follows_what_the_one_around_it_does() {
+    let outer = State::new(5.0_f32);
+    let read = Rc::new(RefCell::new(Vec::new()));
+    let inner = {
+        let read = read.clone();
+
+        Rectangle
+            .fill(elg_ui::Prop::from_environment(move |environment| {
+                read.borrow_mut().push((
+                    environment.token_length("app.a"),
+                    environment.token_length("app.b"),
+                ));
+
+                ShapeStyle::Color(Color::BLACK)
+            }))
+            .tokens(TokenSet::new().length("app.b", 2.0))
+    };
+    let view = inner.tokens({
+        let outer = outer.clone();
+
+        move || TokenSet::new().length("app.a", outer.get())
+    });
+    let tree = TreeRef::new();
+    let _mounted = Mount::new(&tree, &view, EnvironmentValues::new());
+
+    outer.set(7.0);
+    flush_effects();
+
+    let read = read.borrow();
+
+    assert_eq!(read.first(), Some(&(5.0, 2.0)));
+    assert_eq!(read.last(), Some(&(7.0, 2.0)));
+}
+
+#[test]
+fn values_that_are_not_in_the_range_of_their_kind_are_refused() {
+    for (value, what) in [
+        (TokenValue::Opacity(1.5), "opacity"),
+        (TokenValue::Opacity(-0.1), "opacity"),
+        (TokenValue::Opacity(f32::NAN), "opacity"),
+        (TokenValue::Length(f32::NAN), "length"),
+        (TokenValue::FontSize(f32::INFINITY), "font size"),
+        (TokenValue::FontWeight(50), "font weight"),
+        (TokenValue::FontWeight(950), "font weight"),
+        (TokenValue::Fill(vec![(Color::BLACK, 2.0)]), "opacity"),
+    ] {
+        assert!(
+            usage_error(|| {
+                TokenSet::new().token("app.x", value.clone());
+            })
+            .contains(what),
+            "{value:?}"
+        );
+    }
+
+    // The ends are in range.
+    let _ = TokenSet::new()
+        .opacity("app.a", 0.0)
+        .opacity("app.b", 1.0)
+        .font_weight("app.c", 100)
+        .font_weight("app.d", 900);
+}

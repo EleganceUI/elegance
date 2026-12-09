@@ -204,6 +204,9 @@ impl EventHandler for ButtonHandler {
 
         match event.kind {
             PointerKind::Down => {
+                // A press of the pointer is the press, and not what a held Space began.
+                self.space_down = false;
+
                 if !self.enabled() {
                     return EventResult::consumed();
                 }
@@ -529,7 +532,10 @@ impl ButtonStyle for BorderedButtonStyle {
             let base = environment.color(ThemeColor::SurfaceRaised);
             let outline = environment.color(ThemeColor::Outline);
 
-            ShapeStyle::Color(if state.is_pressed() {
+            ShapeStyle::Color(if !state.is_enabled() {
+                // A disabled button is shown at rest, whatever the pointer does.
+                base
+            } else if state.is_pressed() {
                 base.mix(
                     outline,
                     environment.token_opacity("classic.opacity.pressed.button.bordered"),
