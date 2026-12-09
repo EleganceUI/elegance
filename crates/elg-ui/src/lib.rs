@@ -1,6 +1,7 @@
 //! The view layer: views, the elements they are mounted as, layout, and the dispatch of input to
 //! them.
 
+mod async_image;
 mod branch;
 mod button;
 mod canvas;
@@ -65,6 +66,9 @@ mod when;
 #[allow(dead_code)]
 mod wipe;
 
+pub use async_image::{
+    AsyncImageOptions, AsyncImagePhase, async_image, async_image_with, clear_image_cache,
+};
 pub use branch::If;
 pub use button::{
     AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,

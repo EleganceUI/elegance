@@ -1,0 +1,299 @@
+//! A picture that is fetched from a URL: a view of the phase it is in, loading, shown or failed.
+
+use crate::branch::If;
+use crate::font::FontExt;
+use crate::image::Image;
+use crate::modifiers::{ContentMode, ViewExt};
+use crate::progress::Progress;
+use crate::prop::Prop;
+use crate::raster::{ImageLimits, probe_image};
+use crate::theme::ThemeColor;
+use crate::tooltip::{TooltipExt, TooltipOptions};
+use crate::tree::ElementId;
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_core::log_warning;
+use elg_core::ui_tasks::post_ui_task;
+use elg_net::{FetchOptions, FetchTask, Response, fetch};
+use elg_reactive::State;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// How far an `AsyncImage` has got.
+pub enum AsyncImagePhase {
+    Loading,
+    /// The picture, which is made to be shown: it can be made resizable.
+    Success(Image),
+    /// Why not.
+    Failure(String),
+}
+
+/// How an `AsyncImage` is made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AsyncImageOptions {
+    /// How many pixels of the picture make a point.
+    pub scale: f32,
+    /// With the default content: the picture takes the room it is given, keeping its shape this way.
+    pub content_mode: Option<ContentMode>,
+    pub max_pixels: u64,
+    pub max_side: u32,
+}
+
+impl Default for AsyncImageOptions {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            content_mode: None,
+            max_pixels: ImageLimits::DEFAULT_MAX_PIXELS,
+            max_side: ImageLimits::DEFAULT_MAX_SIDE,
+        }
+    }
+}
+
+/// What was fetched, kept for as long as there is room: 64 MiB, the oldest first out.
+const BUDGET: usize = 64 << 20;
+
+#[derive(Default)]
+struct Downloads {
+    order: VecDeque<String>,
+    pictures: HashMap<String, Arc<[u8]>>,
+    bytes: usize,
+    /// Counts the times the cache was cleared, so that what was on its way then is not kept.
+    generation: u64,
+}
+
+thread_local! {
+    static DOWNLOADS: RefCell<Downloads> = RefCell::new(Downloads::default());
+    static LOADERS: RefCell<HashMap<u64, Weak<Loader>>> = RefCell::new(HashMap::new());
+}
+
+static NEXT_LOADER: AtomicU64 = AtomicU64::new(1);
+
+/// Forgets what was fetched.
+pub fn clear_image_cache() {
+    DOWNLOADS.with(|downloads| {
+        let mut downloads = downloads.borrow_mut();
+        let generation = downloads.generation + 1;
+
+        *downloads = Downloads {
+            generation,
+            ..Downloads::default()
+        };
+    });
+}
+
+fn find_download(url: &str) -> Option<Arc<[u8]>> {
+    DOWNLOADS.with(|downloads| downloads.borrow().pictures.get(url).cloned())
+}
+
+fn store_download(url: &str, data: Arc<[u8]>) {
+    DOWNLOADS.with(|downloads| {
+        let mut downloads = downloads.borrow_mut();
+
+        if downloads.pictures.contains_key(url) {
+            return;
+        }
+
+        downloads.bytes += data.len();
+        downloads.order.push_back(url.to_owned());
+        downloads.pictures.insert(url.to_owned(), data);
+
+        while downloads.bytes > BUDGET && downloads.order.len() > 1 {
+            if let Some(oldest) = downloads.order.pop_front()
+                && let Some(gone) = downloads.pictures.remove(&oldest)
+            {
+                downloads.bytes -= gone.len();
+            }
+        }
+    });
+}
+
+/// 0 while it loads, 1 once it shows, 2 when it failed.
+struct Loader {
+    url: String,
+    limits: ImageLimits,
+    generation: u64,
+    phase: State<i32>,
+    bytes: RefCell<Option<Arc<[u8]>>>,
+    error: RefCell<String>,
+    task: RefCell<Option<FetchTask>>,
+}
+
+impl Drop for Loader {
+    fn drop(&mut self) {
+        if let Some(task) = self.task.borrow().as_ref() {
+            task.cancel();
+        }
+    }
+}
+
+impl Loader {
+    fn start(self: &Rc<Self>) {
+        if let Some(cached) = find_download(&self.url) {
+            // Probed again, with the limits of this view.
+            self.show(cached);
+
+            return;
+        }
+
+        let id = NEXT_LOADER.fetch_add(1, Ordering::Relaxed);
+
+        LOADERS.with(|loaders| loaders.borrow_mut().insert(id, Rc::downgrade(self)));
+
+        let task = fetch(&self.url, FetchOptions::default(), move |result| {
+            post_ui_task(move || {
+                let loader =
+                    LOADERS.with(|loaders| loaders.borrow().get(&id).and_then(Weak::upgrade));
+
+                if let Some(loader) = loader {
+                    loader.finish(result);
+                }
+            });
+        });
+
+        *self.task.borrow_mut() = Some(task);
+    }
+
+    fn finish(self: &Rc<Self>, result: Result<Response, elg_core::Error>) {
+        match result {
+            Err(error) => self.fail(&error.to_string()),
+            Ok(response) => {
+                let data: Arc<[u8]> = Arc::from(response.body);
+
+                if self.show(data.clone())
+                    && self.generation == DOWNLOADS.with(|downloads| downloads.borrow().generation)
+                {
+                    store_download(&self.url, data);
+                }
+            }
+        }
+    }
+
+    /// What was fetched must be a picture: an error page is not.
+    fn show(&self, data: Arc<[u8]>) -> bool {
+        if let Err(error) = probe_image(&data, &self.limits) {
+            self.fail(&error.to_string());
+
+            return false;
+        }
+
+        *self.bytes.borrow_mut() = Some(data);
+        self.phase.set(1);
+
+        true
+    }
+
+    fn fail(&self, why: &str) {
+        log_warning(&format!("AsyncImage: {}: {why}", self.url));
+
+        *self.error.borrow_mut() = why.to_owned();
+        self.phase.set(2);
+    }
+}
+
+struct AsyncImageNode {
+    url: String,
+    content: Rc<dyn Fn(AsyncImagePhase) -> View>,
+    options: AsyncImageOptions,
+}
+
+impl ViewNode for AsyncImageNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let limits = ImageLimits::new(self.options.max_pixels, self.options.max_side);
+        let loader = Rc::new(Loader {
+            url: self.url.clone(),
+            limits,
+            generation: DOWNLOADS.with(|downloads| downloads.borrow().generation),
+            phase: State::new(0),
+            bytes: RefCell::new(None),
+            error: RefCell::new(String::new()),
+            task: RefCell::new(None),
+        });
+
+        loader.start();
+
+        let (content, scale) = (self.content.clone(), self.options.scale);
+        let showing = |kind: i32| {
+            let loader = loader.clone();
+
+            Prop::from_fn(move || loader.phase.get() == kind)
+        };
+        let shown = {
+            let (loader, content) = (loader.clone(), content.clone());
+
+            move || -> View {
+                let bytes = loader.bytes.borrow().clone();
+
+                match bytes {
+                    Some(bytes) => content(AsyncImagePhase::Success(
+                        Image::data(bytes)
+                            .scale(scale)
+                            .max_pixels(limits.max_pixels)
+                            .max_side(limits.max_side),
+                    )),
+                    None => View::empty(),
+                }
+            }
+        };
+        let failed = {
+            let (loader, content) = (loader.clone(), content.clone());
+
+            move || -> View { content(AsyncImagePhase::Failure(loader.error.borrow().clone())) }
+        };
+        let loading = content(AsyncImagePhase::Loading);
+
+        // One of the three views is there for each phase, made when the phase is reached.
+        let view = crate::view::View::component({
+            let (shown, failed, loading) = (Rc::new(shown), Rc::new(failed), loading);
+            let (is_loading, is_shown) = (showing(0), showing(1));
+
+            move || {
+                let (shown, failed) = (shown.clone(), failed.clone());
+
+                If::new(is_loading.clone(), loading.clone())
+                    .otherwise(
+                        If::new(is_shown.clone(), View::component(move || shown()))
+                            .otherwise(View::component(move || failed())),
+                    )
+                    .into_view()
+            }
+        });
+
+        view.lower(context)
+    }
+}
+
+/// A picture fetched from `url`, with `content` making the view for each phase: loading, shown with
+/// the picture, or failed with why. Making the view fetches nothing; mounting it does. What was
+/// fetched is kept, up to 64 MiB, and views of the same URL share it.
+pub fn async_image_with(
+    url: impl Into<String>,
+    options: AsyncImageOptions,
+    content: impl Fn(AsyncImagePhase) -> View + 'static,
+) -> View {
+    View::new(AsyncImageNode {
+        url: url.into(),
+        content: Rc::new(content),
+        options,
+    })
+}
+
+/// A picture fetched from `url`: busy while it loads, the picture when it is there, and a broken
+/// picture with the reason as its tooltip when it is not.
+pub fn async_image(url: impl Into<String>, options: AsyncImageOptions) -> View {
+    let mode = options.content_mode;
+
+    async_image_with(url, options, move |phase| match phase {
+        AsyncImagePhase::Loading => Progress::indeterminate().into_view(),
+        AsyncImagePhase::Failure(error) => Image::system("image-broken")
+            .into_view()
+            .foreground_style(ThemeColor::Tertiary)
+            .tooltip_text(error, TooltipOptions::default()),
+        AsyncImagePhase::Success(image) => match mode {
+            Some(mode) => image.resizable().into_view().aspect_ratio(None, mode),
+            None => image.into_view(),
+        },
+    })
+}
