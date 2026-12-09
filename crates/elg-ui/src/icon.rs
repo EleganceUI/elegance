@@ -13,6 +13,7 @@ use elg_geometry::{LineCap, LineJoin, Path, Point, Rect, StrokeStyle};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Icon {
     Check,
+    ChevronLeft,
     ChevronRight,
     ChevronDown,
     ChevronUp,
@@ -23,6 +24,7 @@ impl Icon {
     fn path(self) -> Path {
         let points: [(f32, f32); 3] = match self {
             Self::Check => [(3.0, 8.5), (6.5, 12.0), (13.0, 4.5)],
+            Self::ChevronLeft => [(10.5, 2.5), (5.0, 8.0), (10.5, 13.5)],
             Self::ChevronRight => [(5.5, 2.5), (11.0, 8.0), (5.5, 13.5)],
             Self::ChevronDown => [(2.5, 5.5), (8.0, 11.0), (13.5, 5.5)],
             Self::ChevronUp => [(2.5, 10.5), (8.0, 5.0), (13.5, 10.5)],

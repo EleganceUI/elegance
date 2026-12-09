@@ -154,6 +154,60 @@ pub(crate) fn translate(commands: &mut [Command], dx: f32, dy: f32) {
     }
 }
 
+/// Adds `commands` to `list` faded to `opacity` as a group: by changing the colour of a single
+/// shape, and in a layer otherwise.
+pub(crate) fn append_faded(list: &mut DisplayList, mut commands: Vec<Command>, opacity: f32) {
+    if opacity >= 1.0 {
+        list.commands.extend(commands);
+
+        return;
+    }
+
+    if opacity <= 0.0 || commands.is_empty() {
+        return;
+    }
+
+    if let [only] = commands.as_mut_slice() {
+        match only {
+            Command::Rect(rect) => {
+                rect.fill = with_opacity(&rect.fill, opacity);
+                rect.border = rect.border.with_opacity(opacity);
+
+                list.commands.append(&mut commands);
+
+                return;
+            }
+            Command::Path(path) => {
+                path.fill = with_opacity(&path.fill, opacity);
+
+                list.commands.append(&mut commands);
+
+                return;
+            }
+            _ => {}
+        }
+    }
+
+    let Some(bounds) = draw_bounds(&commands) else {
+        return;
+    };
+
+    list.commands
+        .push(Command::Layer(Box::new(elg_display::Layer {
+            bounds,
+            opacity,
+            shadow: None,
+            inner_shadow: None,
+            blur: 0.0,
+            blur_opaque: false,
+            color_matrix: None,
+            blend: elg_paint::BlendMode::Normal,
+            transform: None,
+            mask: None,
+            children: commands,
+        })));
+}
+
 /// The smallest rectangle that holds what the commands draw, or none if they draw nothing.
 pub(crate) fn draw_bounds(commands: &[Command]) -> Option<Rect> {
     let mut bounds: Option<Rect> = None;

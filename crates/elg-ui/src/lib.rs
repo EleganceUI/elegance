@@ -33,6 +33,8 @@ mod layout;
 mod lazy;
 mod menu;
 mod modifiers;
+mod navigation;
+mod navigation_style;
 mod number_input;
 mod paint;
 mod picker;
@@ -109,6 +111,12 @@ pub use menu::{
 };
 pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
+};
+pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
+pub use navigation_style::{
+    AnyNavigationStackStyle, BarNavigationStackStyle, BarNavigationStackStyleOptions,
+    NavigationStackConfiguration, NavigationStackStyle, NavigationStackStyleExt,
+    NavigationStackStyleKey, PlainNavigationStackStyle,
 };
 pub use number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
