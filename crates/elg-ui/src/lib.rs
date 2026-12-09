@@ -25,6 +25,7 @@ mod gestures;
 mod grid;
 mod handlers;
 mod layout;
+mod lazy;
 mod modifiers;
 mod number_input;
 mod paint;
@@ -83,6 +84,7 @@ pub use gestures::{
 pub use grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use handlers::EventExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
+pub use lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
 };

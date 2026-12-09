@@ -68,6 +68,18 @@ impl<'a> Layout<'a> {
         Self { tree }
     }
 
+    /// Asks for `id` to be synced when the layout is over: it has children to make or end.
+    pub fn request_sync(&mut self, id: ElementId) {
+        self.tree.pending_syncs.push(id);
+    }
+
+    /// Where the item `key` of a list inside the element is along the list, if one has it.
+    pub fn item_offset(&mut self, id: ElementId, key: &crate::foreach::ItemKey) -> Option<f32> {
+        self.tree
+            .with_taken(id, |_, kind| kind.item_offset(key))
+            .flatten()
+    }
+
     /// The children of an element, in order.
     pub fn children(&self, id: ElementId) -> Vec<ElementId> {
         self.tree

@@ -30,7 +30,8 @@ pub fn build_frame(
     let fitted = tree.size_that_fits(root, proposal);
     let window = Rect::new(0.0, 0.0, size.width, size.height);
 
-    tree.place(
+    // Laid out again while elements that make their children as they are laid out ask to.
+    tree.place_settled(
         root,
         aligned_position(window, fitted, Alignment::CENTER),
         proposal,

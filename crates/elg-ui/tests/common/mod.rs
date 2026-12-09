@@ -90,8 +90,7 @@ impl Window {
             height: Some(height),
         };
 
-        tree.size_that_fits(root, proposal);
-        tree.place(root, Point::default(), proposal);
+        tree.place_settled(root, Point::default(), proposal);
 
         let events = EventDispatcher::new(&tree, root, focus.clone());
 
@@ -108,8 +107,8 @@ impl Window {
 
     /// Lays the window's content out again, as the app does before each frame.
     pub fn relayout(&self) {
-        self.tree.size_that_fits(self.root, self.proposal);
-        self.tree.place(self.root, Point::default(), self.proposal);
+        self.tree
+            .place_settled(self.root, Point::default(), self.proposal);
     }
 
     pub fn path_at(&self, x: f32, y: f32) -> Vec<ElementId> {

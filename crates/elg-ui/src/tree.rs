@@ -91,6 +91,11 @@ pub trait ElementKind: Any {
         None
     }
 
+    /// Where the item `key` of a lazy list is along the list, if the element is one that has it.
+    fn item_offset(&self, _key: &crate::foreach::ItemKey) -> Option<f32> {
+        None
+    }
+
     /// Brings `rect`, a place of something inside the element as it is drawn now and in the space
     /// that the element is laid out in, into sight, by scrolling. Returns whether anything moved.
     fn reveal(&mut self, _rect: elg_geometry::Rect) -> bool {
@@ -155,6 +160,10 @@ pub struct Tree {
     recordings: Vec<Vec<ElementId>>,
     /// Something changed that a frame has to show.
     changed: bool,
+    /// What elements that make their children as they are laid out do about it, outside the layout.
+    syncs: std::collections::HashMap<ElementId, Rc<dyn Fn()>>,
+    /// The elements that asked, in the layout that is going on or was, to be synced.
+    pub(crate) pending_syncs: Vec<ElementId>,
 }
 
 impl Tree {
@@ -408,6 +417,54 @@ impl TreeRef {
         }
 
         tree.invalidate_layout(parent);
+    }
+
+    /// What is done for `id` when it asks to be synced: it makes and ends its children, which a layout
+    /// that has the tree cannot do.
+    pub(crate) fn register_sync(&self, id: ElementId, sync: Rc<dyn Fn()>) {
+        self.borrow_mut().syncs.insert(id, sync);
+    }
+
+    /// Does what the elements that asked in the last layout want done, outside it. Returns whether
+    /// any did, in which case the layout is to be done again.
+    pub fn run_syncs(&self) -> bool {
+        let asked: Vec<ElementId> = std::mem::take(&mut self.borrow_mut().pending_syncs);
+        let mut done = false;
+
+        let mut seen = Vec::new();
+
+        for id in asked {
+            if seen.contains(&id) {
+                continue;
+            }
+
+            seen.push(id);
+
+            let sync = self.borrow().syncs.get(&id).cloned();
+
+            if let Some(sync) = sync
+                && self.contains(id)
+            {
+                sync();
+
+                done = true;
+            }
+        }
+
+        done
+    }
+
+    /// Lays `root` out for `proposal` at `position`, and again while elements that make their children
+    /// as they are laid out ask to, up to a few times.
+    pub fn place_settled(&self, root: ElementId, position: Point, proposal: ProposedSize) {
+        for _ in 0..8 {
+            self.size_that_fits(root, proposal);
+            self.place(root, position, proposal);
+
+            if !self.run_syncs() {
+                break;
+            }
+        }
     }
 
     /// Puts the children of `parent` in `order`, which is some of them. Those it leaves out, which

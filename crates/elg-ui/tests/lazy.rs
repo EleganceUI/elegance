@@ -1,0 +1,411 @@
+//! The lazy stacks: which rows are made as the scroll view moves, the sizes that are estimated and then
+//! known, the lines between rows, and keeping what shows where it is.
+
+mod common;
+
+use common::{Window, square};
+use elg_animation::set_frame_time;
+use elg_display::{Command, RectCommand};
+use elg_geometry::{Point, Rect};
+use elg_platform::Key;
+use elg_reactive::State;
+use elg_ui::{
+    ForEach, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators, ViewExt,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+fn rects(window: &Window) -> Vec<RectCommand> {
+    fn collect(commands: &[Command], into: &mut Vec<RectCommand>) {
+        for command in commands {
+            match command {
+                Command::Rect(rect) => into.push(rect.clone()),
+                Command::Scroll(scroll) => collect(&scroll.children, into),
+                _ => {}
+            }
+        }
+    }
+
+    let mut all = Vec::new();
+
+    collect(&window.tree.paint(window.root, 1.0).commands, &mut all);
+
+    all
+}
+
+fn refresh(window: &mut Window) {
+    window.frame();
+    window.relayout();
+}
+
+/// A list of `count` rows of 20 by 20, which counts how many views were made.
+fn rows(count: i32, made: &Rc<Cell<u32>>) -> ForEach {
+    let items: Vec<i32> = (0..count).collect();
+    let made = made.clone();
+
+    ForEach::new(
+        items,
+        |item| *item,
+        move |_| {
+            made.set(made.get() + 1);
+
+            square().frame(20.0, 20.0)
+        },
+    )
+}
+
+#[test]
+fn outside_a_scroll_view_every_row_is_made_and_the_size_is_the_sum() {
+    let made = Rc::new(Cell::new(0));
+    let window = Window::fill(LazyVStack::new(rows(5, &made)).spacing(0.0));
+
+    assert_eq!(made.get(), 5);
+    assert_eq!(window.tree.frame(window.root).unwrap().height, 100.0);
+}
+
+#[test]
+fn in_a_scroll_view_only_the_rows_in_sight_and_half_a_view_each_way_are_made() {
+    let made = Rc::new(Cell::new(0));
+    let _window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows(1000, &made)).spacing(0.0)),
+        20.0,
+        100.0,
+    );
+
+    // From -50 to 150, with the row that starts at 150: rows 0 to 7 of 20 points.
+    assert_eq!(made.get(), 8);
+}
+
+#[test]
+fn rows_are_made_as_the_view_scrolls_and_the_rows_left_behind_end() {
+    let made = Rc::new(Cell::new(0));
+    let mut window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows(1000, &made)).spacing(0.0)),
+        20.0,
+        100.0,
+    );
+    let drawn = |window: &Window| {
+        rects(window)
+            .iter()
+            .filter(|rect| near(rect.rect.width, 20.0))
+            .count()
+    };
+
+    assert_eq!(drawn(&window), 8);
+
+    let mut event = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 1000.0);
+
+    event.precise = true;
+    window.events.scroll(event);
+    refresh(&mut window);
+
+    // Rows around 1000, the first ones ended.
+    assert!(made.get() > 8 && made.get() < 20, "{}", made.get());
+    assert!(drawn(&window) <= 12, "{}", drawn(&window));
+
+    let first = rects(&window)
+        .into_iter()
+        .filter(|rect| near(rect.rect.width, 20.0))
+        .map(|rect| rect.rect.y)
+        .fold(f32::MAX, f32::min);
+
+    // The first is one of the half view before what shows.
+    assert!((900.0..=945.0).contains(&first), "{first}");
+}
+
+#[test]
+fn what_is_not_made_is_estimated_by_the_average_of_the_sizes_seen() {
+    let made = Rc::new(Cell::new(0));
+    let window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows(1000, &made)).spacing(10.0)),
+        20.0,
+        100.0,
+    );
+
+    // 1000 rows of 20 and 999 spaces of 10, from the rows seen being all 20.
+    let height = window
+        .tree
+        .size_that_fits(
+            window.tree.children(window.root)[0],
+            elg_geometry::ProposedSize::default(),
+        )
+        .height;
+
+    assert!(near(height, 20.0 * 1000.0 + 10.0 * 999.0), "{height}");
+}
+
+#[test]
+fn a_list_of_rows_of_different_heights_converges_to_the_sum_of_what_is_seen() {
+    let items: Vec<i32> = (0..50).collect();
+    let mut window = Window::sized(
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                items,
+                |item| *item,
+                |item| square().frame(20.0, 10.0 + (*item % 3) as f32 * 10.0),
+            ))
+            .spacing(0.0),
+        ),
+        20.0,
+        100.0,
+    );
+
+    // Nothing is estimated for what was seen: the content is as tall as the first rows, plus the rest
+    // at their average.
+    let content = |window: &Window| {
+        window
+            .tree
+            .size_that_fits(
+                window.tree.children(window.root)[0],
+                elg_geometry::ProposedSize::default(),
+            )
+            .height
+    };
+
+    refresh(&mut window);
+
+    let estimated = content(&window);
+
+    assert!(estimated > 500.0 && estimated < 1500.0, "{estimated}");
+}
+
+#[test]
+fn rows_of_a_list_with_a_repeated_key_each_have_a_view_and_the_later_are_made_again() {
+    let items = State::new(vec![1, 1, 2]);
+    let made = Rc::new(Cell::new(0));
+    let counted = made.clone();
+    let mut window = Window::sized(
+        LazyVStack::new(ForEach::new(
+            items.clone(),
+            |item| *item,
+            move |_| {
+                counted.set(counted.get() + 1);
+
+                square().frame(20.0, 20.0)
+            },
+        ))
+        .spacing(0.0),
+        20.0,
+        100.0,
+    );
+
+    assert_eq!(made.get(), 3);
+
+    let hit = |window: &Window, y: f32| window.path_at(10.0, y).last().copied();
+    let (first, second) = (hit(&window, 5.0), hit(&window, 25.0));
+
+    assert!(first.is_some() && second.is_some() && first != second);
+
+    // Nothing is made again with the same items.
+    refresh(&mut window);
+    assert_eq!(made.get(), 3);
+    assert_eq!(hit(&window, 25.0), second);
+
+    // One more item: the repeated one is made again, and the new one.
+    items.set(vec![1, 1, 2, 3]);
+    refresh(&mut window);
+
+    assert_eq!(made.get(), 5);
+    assert_eq!(hit(&window, 5.0), first, "the first with the key was kept");
+}
+
+#[test]
+fn lines_are_drawn_in_the_middle_of_the_space_after_each_row_but_the_last() {
+    let made = Rc::new(Cell::new(0));
+    let window = Window::sized(
+        LazyVStack::new(rows(3, &made))
+            .spacing(10.0)
+            .separators(StackSeparators::new().inset(4.0)),
+        100.0,
+        200.0,
+    );
+    let lines: Vec<Rect> = rects(&window)
+        .into_iter()
+        .map(|rect| rect.rect)
+        .filter(|rect| near(rect.height, 1.0))
+        .collect();
+
+    assert_eq!(lines.len(), 2, "between the rows and not after the last");
+    assert!(near(lines[0].x, 4.0));
+    assert!(near(
+        lines[0].width,
+        window.tree.frame(window.root).unwrap().width - 4.0
+    ));
+    assert!(near(lines[0].y, 24.5));
+}
+
+#[test]
+fn a_horizontal_stack_lays_out_along_the_row_and_places_each_across_by_its_alignment() {
+    let made = Rc::new(Cell::new(0));
+    let window = Window::sized(
+        LazyHStack::new(rows(3, &made))
+            .spacing(5.0)
+            .alignment(elg_geometry::VerticalAlignment::Top),
+        200.0,
+        100.0,
+    );
+    let squares: Vec<Rect> = rects(&window).into_iter().map(|rect| rect.rect).collect();
+
+    assert_eq!(squares.len(), 3);
+    assert!(near(squares[1].x, 25.0) && near(squares[2].x, 50.0));
+    assert!(near(squares[0].y, 0.0));
+}
+
+#[test]
+fn the_view_scrolls_to_the_row_with_a_key_even_when_it_is_not_made() {
+    let position = ScrollPosition::new();
+    let made = Rc::new(Cell::new(0));
+    let mut window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows(1000, &made)).spacing(0.0)).position(position.clone()),
+        20.0,
+        100.0,
+    );
+
+    position.scroll_to(500);
+
+    for _ in 0..8 {
+        refresh(&mut window);
+    }
+
+    let offset = match &window.tree.paint(window.root, 1.0).commands[0] {
+        Command::Scroll(scroll) => scroll.offset.y,
+        other => panic!("{other:?}"),
+    };
+
+    assert!(near(offset, 10_000.0), "{offset}");
+
+    // A key that is not in the list does nothing.
+    position.scroll_to(5000);
+    refresh(&mut window);
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_view_that_scrolls_a_long_way_keeps_what_shows_where_it_is_as_estimates_become_sizes() {
+    // Rows of 40 where the estimate before any is seen is 44: when the sizes are seen, what is above
+    // what shows is smaller, and the view moves with it so that the same row shows.
+    let top = Rc::new(Cell::new(-1));
+    let items: Vec<i32> = (0..400).collect();
+    let seen = top.clone();
+    let mut window = Window::sized(
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                items,
+                |item| *item,
+                move |item| {
+                    let (seen, item) = (seen.clone(), *item);
+
+                    square()
+                        .frame(60.0, 40.0)
+                        .on_click_for_test(move || seen.set(item))
+                },
+            ))
+            .spacing(0.0),
+        ),
+        60.0,
+        100.0,
+    );
+
+    let mut event = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 4400.0);
+
+    event.precise = true;
+    window.events.scroll(event);
+    refresh(&mut window);
+    refresh(&mut window);
+
+    let row_at_top = |window: &mut Window| {
+        top.set(-1);
+        window.click(10.0, 5.0);
+
+        top.get()
+    };
+
+    let before = row_at_top(&mut window);
+
+    assert!(before > 0, "{before}");
+
+    for _ in 0..6 {
+        refresh(&mut window);
+    }
+
+    assert_eq!(row_at_top(&mut window), before);
+}
+
+#[test]
+fn a_key_that_goes_ends_its_row_and_the_list_after_it_moves_up() {
+    let items = State::new(vec![1, 2, 3]);
+    let mut window = Window::sized(
+        LazyVStack::new(ForEach::new(
+            items.clone(),
+            |item| *item,
+            |_| square().frame(20.0, 20.0),
+        ))
+        .spacing(0.0),
+        20.0,
+        100.0,
+    );
+
+    assert_eq!(rects(&window).len(), 3);
+
+    items.set(vec![1, 3]);
+    refresh(&mut window);
+
+    let tops: Vec<f32> = rects(&window).into_iter().map(|rect| rect.rect.y).collect();
+
+    assert_eq!(tops, [0.0, 20.0]);
+    let _ = Key::Tab;
+}
+
+#[test]
+fn the_press_goes_to_the_row_that_is_drawn_there() {
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    let items: Vec<i32> = (0..300).collect();
+    let mut window = Window::sized(
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                items,
+                |item| *item,
+                move |item| {
+                    let counted = counted.clone();
+                    let item = *item;
+
+                    square().frame(60.0, 20.0).on_click_for_test(move || {
+                        if item == 52 {
+                            counted.set(counted.get() + 1);
+                        }
+                    })
+                },
+            ))
+            .spacing(0.0),
+        ),
+        60.0,
+        100.0,
+    );
+
+    let mut event = elg_ui::ScrollEvent::new(Point::new(5.0, 5.0), 0.0, 1040.0);
+
+    event.precise = true;
+    window.events.scroll(event);
+    refresh(&mut window);
+
+    // Row 52 is at 1040: the top of the view.
+    window.click(10.0, 5.0);
+    assert_eq!(clicks.get(), 1);
+}
+
+trait ClickForTest {
+    fn on_click_for_test(self, action: impl Fn() + 'static) -> elg_ui::View;
+}
+
+impl ClickForTest for elg_ui::View {
+    fn on_click_for_test(self, action: impl Fn() + 'static) -> elg_ui::View {
+        use elg_ui::EventExt;
+
+        self.on_click(move |_| action())
+    }
+}

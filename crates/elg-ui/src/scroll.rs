@@ -1,11 +1,12 @@
 //! The scroll view: content that is larger than the room it has, shown through it and moved by the
 //! wheel, the keys, the scroll bars, and what takes focus.
 
-use crate::environment::EnvironmentValues;
+use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
     ScrollEvent, contains,
 };
+use crate::foreach::{IntoItemKey, ItemKey};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
@@ -54,10 +55,97 @@ impl ScrollAxes {
 }
 
 /// What a scroll position was asked to do.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Request {
-    Top { animated: bool },
-    End { animated: bool },
+    Top {
+        animated: bool,
+    },
+    End {
+        animated: bool,
+    },
+    /// The item of a lazy list with this key to the top, aimed at again for a few layouts, as the
+    /// sizes of the items above it become known.
+    Item {
+        key: ItemKey,
+        settle: u32,
+    },
+}
+
+/// What a lazy list asks of the scroll view around it.
+pub(crate) trait ScrollInfo {
+    /// What shows of the content, in the space that the content is laid out in.
+    fn visible_rect(&self) -> Rect;
+
+    /// Has the list `id` laid out again whenever what shows changes.
+    fn watch(&self, id: ElementId);
+
+    /// Moves what shows by `delta` along `axis`, so that a view whose items above it changed size
+    /// stays where it is. Returns whether it did.
+    fn anchor_shift(&self, axis: Axis, delta: f32) -> bool;
+}
+
+/// The scroll view that the views below are in, for the lazy lists among them.
+pub(crate) struct ScrollInfoKey;
+
+impl EnvironmentKey for ScrollInfoKey {
+    type Value = Option<Rc<dyn ScrollInfo>>;
+
+    const NAME: &'static str = "elg.scroll_info";
+
+    fn default_value(_: &EnvironmentValues) -> Self::Value {
+        None
+    }
+}
+
+impl ScrollInfo for RefCell<ScrollState> {
+    /// What shows where the view is heading, so that what it glides over is made too.
+    fn visible_rect(&self) -> Rect {
+        let state = self.borrow();
+
+        Rect::new(
+            state.viewport.x + state.target.x,
+            state.viewport.y + state.target.y,
+            state.viewport.width,
+            state.viewport.height,
+        )
+    }
+
+    fn watch(&self, id: ElementId) {
+        let mut state = self.borrow_mut();
+
+        if !state.lists.contains(&id) {
+            state.lists.push(id);
+        }
+    }
+
+    fn anchor_shift(&self, axis: Axis, delta: f32) -> bool {
+        let mut state = self.borrow_mut();
+        let current = if axis == Axis::Vertical {
+            state.target.y
+        } else {
+            state.target.x
+        };
+
+        // At the start, items put before the first one come into view and do not push it down.
+        if !state.scrolls(axis) || current <= 0.5 {
+            return false;
+        }
+
+        if axis == Axis::Vertical {
+            // Following the end instead.
+            if state.sticks_to_end && state.pinned {
+                return false;
+            }
+
+            state.target.y += delta;
+            state.offset_y.shift(delta);
+        } else {
+            state.target.x += delta;
+            state.offset_x.shift(delta);
+        }
+
+        true
+    }
 }
 
 /// Scrolls a scroll view from code: make one, give it to the scroll view, and call it from event
@@ -82,6 +170,15 @@ impl ScrollPosition {
     /// view; before it is built, in its first.
     pub fn scroll_to_top(&self, animated: bool) {
         self.ask(Request::Top { animated });
+    }
+
+    /// Scrolls the item of a lazy list inside it, which has this key, to the top, without gliding.
+    /// Nothing happens if no list inside has the key.
+    pub fn scroll_to(&self, key: impl IntoItemKey) {
+        self.ask(Request::Item {
+            key: key.into_item_key(),
+            settle: 4,
+        });
     }
 
     /// Scrolls to the end, keeping the horizontal offset.
@@ -196,6 +293,8 @@ struct ScrollState {
     tree: Option<WeakTreeRef>,
     position: Option<ScrollPosition>,
     environment: EnvironmentValues,
+    /// The lazy lists inside, which make their rows by what shows.
+    lists: Vec<ElementId>,
 }
 
 /// The scroll bar of an axis: where it is, and how far the thumb can move.
@@ -356,9 +455,18 @@ impl ScrollState {
         let Some(position) = self.position.clone() else {
             return;
         };
-        let Some(request) = position.target.borrow_mut().request.take() else {
+        let mut target = position.target.borrow_mut();
+
+        // An item is asked of the lists in the arrangement, which has the layout.
+        if matches!(target.request, Some(Request::Item { .. })) {
+            return;
+        }
+
+        let Some(request) = target.request.take() else {
             return;
         };
+
+        drop(target);
 
         let animation = Animation::smooth(0.45);
         let how = |animated: bool| animated.then_some(&animation);
@@ -371,6 +479,8 @@ impl ScrollState {
             Request::End { animated } => {
                 self.scroll_to(Point::new(self.target.x, max.y), how(animated));
             }
+            // Done where the lists inside can be asked.
+            Request::Item { .. } => {}
         }
 
         self.show_indicators();
@@ -448,6 +558,7 @@ impl ViewNode for ScrollView {
             tree: Some(context.tree().downgrade()),
             position: self.position.clone(),
             environment: context.environment().clone(),
+            lists: Vec::new(),
         }));
 
         if let Some(position) = &self.position {
@@ -495,12 +606,32 @@ impl ViewNode for ScrollView {
             },
         );
 
-        let content = self.content.lower(&context.with_spacer_axis(None));
+        // The lists inside that make their items as they scroll into sight ask this view what shows.
+        let mut inside = context.environment().clone();
+        let info: Rc<dyn ScrollInfo> = state;
+
+        inside.set::<ScrollInfoKey>(Some(info));
+
+        let content = self
+            .content
+            .lower(&context.with_environment(inside).with_spacer_axis(None));
 
         context.tree().attach(id, content);
 
         id
     }
+}
+
+/// The list inside `from` that has the item `key`, and where the item is along it.
+fn find_item(layout: &mut Layout<'_>, from: ElementId, key: &ItemKey) -> Option<(ElementId, f32)> {
+    if let Some(offset) = layout.item_offset(from, key) {
+        return Some((from, offset));
+    }
+
+    layout
+        .children(from)
+        .into_iter()
+        .find_map(|child| find_item(layout, child, key))
 }
 
 struct ScrollElement {
@@ -588,6 +719,8 @@ impl ElementKind for ScrollElement {
 
             state.apply_request();
         }
+
+        self.aim_at_item(layout, content, bounds);
 
         // Along the axes that scroll the content starts at the corner; across them it is centred.
         let state = self.state.borrow();
@@ -697,6 +830,52 @@ impl ElementKind for ScrollElement {
 }
 
 impl ScrollElement {
+    /// Scrolls to the item of a lazy list inside that a scroll position was asked for, and asks again
+    /// for a few layouts, as the sizes of the items above it become real and it moves.
+    fn aim_at_item(&self, layout: &mut Layout<'_>, content: ElementId, bounds: Rect) {
+        let asked = {
+            let state = self.state.borrow();
+
+            state
+                .position
+                .as_ref()
+                .and_then(|position| match &position.target.borrow().request {
+                    Some(Request::Item { key, settle }) => Some((key.clone(), *settle)),
+                    _ => None,
+                })
+        };
+
+        let Some((key, settle)) = asked else {
+            return;
+        };
+
+        let found = find_item(layout, content, &key);
+        let mut state = self.state.borrow_mut();
+
+        if let Some((stack, offset)) = found {
+            let y = layout.frame_of(stack).y - bounds.y + offset;
+
+            let x = state.target.x;
+
+            state.scroll_to(Point::new(x, y), None);
+            state.show_indicators();
+            state.fade_indicators();
+        }
+
+        if let Some(position) = &state.position {
+            let mut target = position.target.borrow_mut();
+
+            if found.is_none() || settle <= 1 {
+                target.request = None;
+            } else {
+                target.request = Some(Request::Item {
+                    key,
+                    settle: settle - 1,
+                });
+            }
+        }
+    }
+
     /// The content has its ideal size along the axes that scroll, and the size offered across them.
     fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
         let state = self.state.borrow();
@@ -731,6 +910,13 @@ impl ScrollHandler {
 
         if let (Some(tree), Some(id)) = (tree, id) {
             tree.invalidate_paint(id);
+
+            // What shows changed, and the lists inside make their rows by it.
+            let lists = self.state.borrow().lists.clone();
+
+            for list in lists {
+                tree.invalidate_layout(list);
+            }
         }
     }
 
