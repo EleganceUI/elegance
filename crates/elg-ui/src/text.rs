@@ -1,18 +1,26 @@
 //! The text view: a string in a font and a colour, laid out in the room it is given.
 
 use crate::environment::EnvironmentValues;
+use crate::event_element::{DisabledKey, InControlKey, PointerStyleGivenKey};
+use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, PointerStyle, contains};
+use crate::focus::FocusKey;
 use crate::font::{Font, FontKey, Fonts, FontsKey, Weight};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
+use crate::selection::{Selectable, SelectionSlot, selection_color};
+use crate::target::EventBinding;
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_display::{Command, GlyphRun};
-use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::Color;
+use elg_display::{Command, GlyphRun, RectCommand};
+use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
+use elg_paint::{Color, ShapeStyle};
+use elg_platform::PointerButton;
 use elg_reactive::untrack;
-use elg_text::{FieldKind, FontId, LayoutOptions, TextLayout};
+use elg_text::{FieldKind, FontId, LayoutOptions, TextLayout, paragraph_around, word_around};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 pub use elg_text::TextAlignment;
 
@@ -26,6 +34,7 @@ pub struct Text {
     foreground: Option<Prop<Color>>,
     line_limit: usize,
     alignment: TextAlignment,
+    selectable: Option<Prop<bool>>,
 }
 
 impl Text {
@@ -37,6 +46,7 @@ impl Text {
             foreground: None,
             line_limit: 0,
             alignment: TextAlignment::Leading,
+            selectable: None,
         }
     }
 
@@ -78,6 +88,21 @@ impl Text {
 
         self
     }
+
+    /// Lets the person using the app select the text, while `selectable` is true.
+    ///
+    /// Pressing on the text and dragging selects what the pointer goes over, even outside the text;
+    /// Shift with a press moves the end of the selection of the text that has one; a double press
+    /// selects a word, and a triple press the paragraph. The selection is shown behind the text and
+    /// is copied with the primary modifier (Command on macOS, Control elsewhere) and C; with A
+    /// instead it takes in all of the text. It is given up by a press anywhere else in the window,
+    /// and when the text changes, or is no longer selectable. Inside a control, which takes the
+    /// presses on its views, the text is not selectable.
+    pub fn selectable(mut self, selectable: impl IntoProp<bool>) -> Self {
+        self.selectable = Some(selectable.into_prop());
+
+        self
+    }
 }
 
 impl IntoView for Text {
@@ -86,16 +111,31 @@ impl IntoView for Text {
     }
 }
 
-struct TextElement {
+/// What a `Text` knows, shared by its element, which draws it, and its handler, which selects in
+/// it from where the dispatcher calls it, outside the tree.
+struct TextData {
     content: String,
     font: Font,
     color: Color,
     fonts: Option<Fonts>,
     line_limit: usize,
     alignment: TextAlignment,
+    /// Whether presses select in it now.
+    selectable: bool,
+    /// Where the pointer shape is left to the view around the text.
+    style_given: bool,
+    /// The anchor and the end of the selection. None when the text is not the window's selected
+    /// one; equal when it is and nothing is selected.
+    selection: Option<(usize, usize)>,
+    dragging: bool,
+    highlight: Color,
+    /// How wide the text was drawn last, which is what a selection of all of it is laid out in.
+    width: f32,
+    id: Option<ElementId>,
+    slot: Option<SelectionSlot>,
 }
 
-impl TextElement {
+impl TextData {
     /// The text laid out in `width`, and the face that draws it. None when no font is registered
     /// for it.
     fn laid_out(&self, width: Option<f32>) -> Option<(TextLayout, FontId)> {
@@ -111,6 +151,70 @@ impl TextElement {
             .layout(&self.content, &options)
             .map(|layout| (layout, font))
     }
+
+    /// The selected bytes, from the start to the end; none when nothing is selected.
+    fn range(&self) -> Option<(usize, usize)> {
+        let (anchor, end) = self.selection?;
+
+        (anchor != end).then(|| (anchor.min(end), anchor.max(end)))
+    }
+
+    /// The position of the caret nearest `location`, which is in the window, when the text is in
+    /// `frame`.
+    fn position_at(&self, location: Point, frame: Rect) -> Option<usize> {
+        let (layout, _) = self.laid_out(Some(frame.width))?;
+        let local = Point::new(location.x - frame.x, location.y - frame.y);
+
+        Some(layout.offset_at(local, frame.width, self.alignment))
+    }
+
+    /// The selection is given up, and the window is told it has no selected text if it was this.
+    fn clear_selection(&mut self) {
+        self.selection = None;
+        self.dragging = false;
+
+        if let (Some(slot), Some(id)) = (&self.slot, self.id) {
+            slot.forget(id);
+        }
+    }
+}
+
+impl Selectable for RefCell<TextData> {
+    fn selected_text(&self) -> Option<String> {
+        let data = self.borrow();
+        let (start, end) = data.range()?;
+
+        data.content.get(start..end).map(str::to_owned)
+    }
+
+    fn select_all(&self) -> bool {
+        let mut data = self.borrow_mut();
+
+        let Some((layout, _)) = data.laid_out(Some(data.width)) else {
+            return false;
+        };
+
+        let stops = layout.caret_stops();
+        let (Some(first), Some(last)) = (stops.first(), stops.last()) else {
+            return false;
+        };
+
+        data.selection = Some((first.byte, last.byte));
+
+        true
+    }
+
+    fn clear(&self) {
+        let mut data = self.borrow_mut();
+
+        data.selection = None;
+        data.dragging = false;
+    }
+}
+
+struct TextElement {
+    data: Rc<RefCell<TextData>>,
+    binding: EventBinding,
 }
 
 impl ElementKind for TextElement {
@@ -119,33 +223,199 @@ impl ElementKind for TextElement {
     }
 
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
-        self.laid_out(proposal.width)
+        self.data
+            .borrow()
+            .laid_out(proposal.width)
             .map_or_else(Size::default, |(layout, _)| layout.size())
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame: Rect = layout.frame_of(id);
+        let mut data = self.data.borrow_mut();
 
-        let (Some(fonts), Some((text, font))) = (&self.fonts, self.laid_out(Some(frame.width)))
+        data.width = frame.width;
+
+        let (Some(fonts), Some((text, font))) = (&data.fonts, data.laid_out(Some(frame.width)))
         else {
             return;
         };
+
+        if data.selectable
+            && let Some((start, end)) = data.range()
+        {
+            let rects = text.selection_rects(
+                start,
+                end,
+                &data.content,
+                frame.width,
+                data.alignment,
+                data.font.size(),
+            );
+
+            for rect in rects {
+                list.commands.push(Command::Rect(RectCommand {
+                    rect: Rect::new(frame.x + rect.x, frame.y + rect.y, rect.width, rect.height),
+                    radii: CornerRadii::all(0.0),
+                    fill: ShapeStyle::Color(data.highlight),
+                    border: Color::new(0.0, 0.0, 0.0, 0.0),
+                    border_width: 0.0,
+                }));
+            }
+        }
 
         let run = GlyphRun::from_layout(
             fonts.library(),
             &text,
             font,
             FieldKind::Multi,
-            self.font.size(),
-            self.color,
+            data.font.size(),
+            data.color,
             Point::new(frame.x, frame.y),
             frame.width,
-            self.alignment,
+            data.alignment,
             list.scale,
         );
 
         if !run.glyphs.is_empty() {
             list.commands.push(Command::Glyphs(run));
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        _path: &mut Vec<ElementId>,
+    ) -> bool {
+        // Hit anywhere in its frame, as a view around it with a click is.
+        contains(layout.frame_of(id), point)
+    }
+
+    fn event_binding(&self) -> Option<EventBinding> {
+        self.data.borrow().selectable.then(|| self.binding.clone())
+    }
+}
+
+/// The handler of the presses that select in a text.
+struct TextSelector {
+    data: Rc<RefCell<TextData>>,
+}
+
+impl TextSelector {
+    fn press(&self, event: &PointerEvent, frame: Rect) -> EventResult {
+        let (id, slot) = {
+            let data = self.data.borrow();
+
+            (data.id, data.slot.clone())
+        };
+
+        let Some(id) = id else {
+            return EventResult::NONE;
+        };
+
+        {
+            let mut data = self.data.borrow_mut();
+
+            let Some(at) = data.position_at(event.location, frame) else {
+                return EventResult::NONE;
+            };
+
+            data.width = frame.width;
+            data.dragging = false;
+
+            if event.click_count >= 3 {
+                data.select_around(at, paragraph_around, frame.width);
+            } else if event.click_count == 2 {
+                data.select_around(at, word_around, frame.width);
+            } else {
+                let selected_here = slot.as_ref().and_then(SelectionSlot::selected) == Some(id);
+                let extends = event.modifiers.shift && selected_here && data.selection.is_some();
+                let anchor = match data.selection {
+                    Some((anchor, _)) if extends => anchor,
+                    _ => at,
+                };
+
+                data.selection = Some((anchor, at));
+                data.dragging = true;
+            }
+        }
+
+        if let Some(slot) = slot {
+            slot.begin(id, self.data.clone());
+        }
+
+        // Taken for good: only gestures of high priority can take the press from it.
+        EventResult {
+            consumed: true,
+            redraw: true,
+            cancellable: false,
+        }
+    }
+
+    fn follow(&self, event: &PointerEvent, frame: Rect) -> EventResult {
+        let mut data = self.data.borrow_mut();
+
+        if !data.dragging || !data.selectable {
+            return EventResult::NONE;
+        }
+
+        let Some(at) = data.position_at(event.location, frame) else {
+            return EventResult::NONE;
+        };
+
+        let changed = data.selection.is_some_and(|(_, end)| end != at);
+
+        if let Some((anchor, _)) = data.selection {
+            data.selection = Some((anchor, at));
+        }
+
+        EventResult {
+            consumed: true,
+            redraw: changed,
+            cancellable: false,
+        }
+    }
+}
+
+impl TextData {
+    /// Selects what `around` finds around the position `at`, as whole characters of the layout.
+    fn select_around(&mut self, at: usize, around: fn(&str, usize) -> (usize, usize), width: f32) {
+        let (begin, end) = around(&self.content, at);
+
+        let Some((layout, _)) = self.laid_out(Some(width)) else {
+            return;
+        };
+
+        self.selection = Some((layout.snapped(begin, false), layout.snapped(end, true)));
+    }
+}
+
+impl EventHandler for TextSelector {
+    fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        match event.kind {
+            PointerKind::Down if event.button == PointerButton::Left => self.press(event, frame),
+            PointerKind::Move => self.follow(event, frame),
+            PointerKind::Up | PointerKind::Cancel => {
+                let mut data = self.data.borrow_mut();
+
+                if std::mem::take(&mut data.dragging) && event.kind == PointerKind::Up {
+                    return EventResult::consumed();
+                }
+
+                EventResult::NONE
+            }
+            _ => EventResult::NONE,
+        }
+    }
+
+    fn pointer_style(&self, _: Point) -> PointerStyle {
+        let data = self.data.borrow();
+
+        if data.selectable && !data.style_given {
+            PointerStyle::Text
+        } else {
+            PointerStyle::Automatic
         }
     }
 }
@@ -162,21 +432,59 @@ fn relayout<T: PartialEq>(slot: &mut T, value: T) -> Change {
 }
 
 impl ViewNode for Text {
+    fn is_text(&self) -> bool {
+        true
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let fonts = untrack(|| context.environment().get::<FontsKey>());
-        let id = context.tree().insert(TextElement {
+        let slot = untrack(|| context.environment().get::<FocusKey>())
+            .map(|focus| focus.selection().clone());
+        let data = Rc::new(RefCell::new(TextData {
             content: String::new(),
             font: Font::default(),
             color: Color::BLACK,
             fonts,
             line_limit: self.line_limit,
             alignment: self.alignment,
+            selectable: false,
+            style_given: false,
+            selection: None,
+            dragging: false,
+            highlight: Color::BLACK,
+            width: 0.0,
+            id: None,
+            slot,
+        }));
+        let handler: crate::target::HandlerRef =
+            Rc::new(RefCell::new(TextSelector { data: data.clone() }));
+        let id = context.tree().insert(TextElement {
+            data: data.clone(),
+            binding: EventBinding {
+                handler,
+                enabled: true,
+                filtered: true,
+                environment: context.environment().clone(),
+            },
         });
+
+        data.borrow_mut().id = Some(id);
 
         context.bind(
             id,
             self.content.clone(),
-            |text: &mut TextElement, content| relayout(&mut text.content, content),
+            |text: &mut TextElement, content| {
+                let mut data = text.data.borrow_mut();
+
+                if data.content == content {
+                    return Change::None;
+                }
+
+                data.content = content;
+                data.clear_selection();
+
+                Change::Layout
+            },
         );
 
         let (own_font, weight) = (self.font.clone(), self.weight.clone());
@@ -194,7 +502,7 @@ impl ViewNode for Text {
         });
 
         context.bind(id, font, |text: &mut TextElement, font| {
-            relayout(&mut text.font, font)
+            relayout(&mut text.data.borrow_mut().font, font)
         });
 
         let own_color = self.foreground.clone();
@@ -205,15 +513,78 @@ impl ViewNode for Text {
             });
 
         context.bind(id, color, |text: &mut TextElement, color| {
-            if text.color == color {
+            let mut data = text.data.borrow_mut();
+
+            if data.color == color {
                 Change::None
             } else {
-                text.color = color;
+                data.color = color;
 
                 Change::Paint
             }
         });
 
+        self.bind_selection(context, id);
+
         id
+    }
+}
+
+impl Text {
+    /// Ties what makes the text selectable, and how a selection looks, to the environment.
+    fn bind_selection(&self, context: &LowerContext, id: ElementId) {
+        let Some(own) = self.selectable.clone() else {
+            return;
+        };
+
+        let selectable = Prop::from_environment(move |environment: &EnvironmentValues| {
+            own.get(environment)
+                && !environment.get::<DisabledKey>()
+                && !environment.get::<InControlKey>()
+        });
+
+        context.bind(id, selectable, |text: &mut TextElement, selectable| {
+            let mut data = text.data.borrow_mut();
+
+            if data.selectable == selectable {
+                return Change::None;
+            }
+
+            data.selectable = selectable;
+
+            if !selectable {
+                data.clear_selection();
+            }
+
+            Change::Paint
+        });
+
+        context.bind(
+            id,
+            Prop::from_environment(selection_color),
+            |text: &mut TextElement, color| {
+                let mut data = text.data.borrow_mut();
+
+                if data.highlight == color {
+                    Change::None
+                } else {
+                    data.highlight = color;
+
+                    Change::Paint
+                }
+            },
+        );
+
+        context.bind(
+            id,
+            Prop::from_environment(|environment: &EnvironmentValues| {
+                environment.get::<PointerStyleGivenKey>()
+            }),
+            |text: &mut TextElement, given| {
+                text.data.borrow_mut().style_given = given;
+
+                Change::None
+            },
+        );
     }
 }

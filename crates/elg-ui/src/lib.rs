@@ -21,6 +21,7 @@ mod layout;
 mod modifiers;
 mod paint;
 mod prop;
+mod selection;
 mod shapes;
 mod stacks;
 mod target;
@@ -61,6 +62,7 @@ pub use modifiers::{
 };
 pub use paint::DisplayList;
 pub use prop::{IntoProp, Prop};
+pub use selection::SelectionSlot;
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use target::{EventBinding, EventTarget};

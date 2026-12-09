@@ -12,6 +12,21 @@ pub struct Modifiers {
     pub super_key: bool,
 }
 
+/// The modifier that the shortcuts of the system are made with: Command on macOS, Control elsewhere.
+pub fn primary_modifier() -> Modifiers {
+    if cfg!(target_os = "macos") {
+        Modifiers {
+            super_key: true,
+            ..Modifiers::default()
+        }
+    } else {
+        Modifiers {
+            control: true,
+            ..Modifiers::default()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PointerButton {
     Left,

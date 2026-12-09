@@ -1,7 +1,11 @@
 //! The handlers that views are given with modifiers, and the modifiers.
 
+use crate::environment::EnvironmentValues;
 use crate::environment_ext::EnvironmentExt;
-use crate::event_element::{DisabledKey, HoverDelayKey, handled, handled_then, handler_ref};
+use crate::event_element::{
+    DisabledKey, HoverDelayKey, InControlKey, PointerStyleGivenKey, handled, handled_marking,
+    handled_then, handler_ref,
+};
 use crate::events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
     HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent, PointerKind, PointerStyle,
@@ -19,6 +23,14 @@ use elg_geometry::{Point, Rect};
 use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::{Binding, effect, untrack};
 use std::rc::Rc;
+
+fn mark_in_control(environment: &mut EnvironmentValues) {
+    environment.set::<InControlKey>(true);
+}
+
+fn mark_pointer_style_given(environment: &mut EnvironmentValues) {
+    environment.set::<PointerStyleGivenKey>(true);
+}
 
 /// Where `location` is from the top left corner of `frame`.
 fn relative(location: Point, frame: Rect) -> Point {
@@ -358,13 +370,17 @@ pub trait EventExt: IntoView + Sized {
     fn on_click_with(self, options: ClickOptions, action: impl Fn(&ClickEvent) + 'static) -> View {
         let action: Rc<dyn Fn(&ClickEvent)> = Rc::new(action);
 
-        handled(self, move |_| {
-            handler_ref(ClickHandler {
-                action: action.clone(),
-                options,
-                pressed: false,
-            })
-        })
+        handled_marking(
+            self,
+            move |_| {
+                handler_ref(ClickHandler {
+                    action: action.clone(),
+                    options,
+                    pressed: false,
+                })
+            },
+            mark_in_control,
+        )
     }
 
     /// Runs `action` on the second click, and lets the first one go on to the views outside.
@@ -382,13 +398,17 @@ pub trait EventExt: IntoView + Sized {
     fn on_activate(self, action: impl Fn() + 'static) -> View {
         let action: Rc<dyn Fn()> = Rc::new(action);
 
-        handled(self, move |context: &LowerContext| {
-            handler_ref(ActivateHandler {
-                action: action.clone(),
-                environment: context.environment().clone(),
-                pressed: false,
-            })
-        })
+        handled_marking(
+            self,
+            move |context: &LowerContext| {
+                handler_ref(ActivateHandler {
+                    action: action.clone(),
+                    environment: context.environment().clone(),
+                    pressed: false,
+                })
+            },
+            mark_in_control,
+        )
     }
 
     /// Tells `action` whether the pointer is over the view, after the hover delay.
@@ -451,13 +471,21 @@ pub trait EventExt: IntoView + Sized {
     /// The shape of the pointer over the view.
     fn pointer_style(self, style: impl IntoProp<PointerStyle>) -> View {
         let style = style.into_prop();
-
-        handled(self, move |context: &LowerContext| {
+        let content = self.into_view();
+        let given = content.is_text();
+        let make = move |context: &LowerContext| {
             handler_ref(PointerStyleHandler {
                 style: style.clone(),
                 environment: context.environment().clone(),
             })
-        })
+        };
+
+        // A `Text` that is given a shape keeps it, where a selectable one would have its own.
+        if given {
+            handled_marking(content, make, mark_pointer_style_given)
+        } else {
+            handled(content, make)
+        }
     }
 
     /// Recognizes `gesture` on the view: it watches the presses on it and takes one over when it

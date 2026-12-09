@@ -3,6 +3,7 @@
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::{EventHandler, FocusRole};
+use crate::selection::SelectionSlot;
 use crate::target::EventTarget;
 use crate::tree::{ElementId, TreeRef, WeakTreeRef};
 use std::cell::RefCell;
@@ -42,6 +43,7 @@ struct FocusState {
 #[derive(Clone)]
 pub struct FocusManager {
     state: Rc<RefCell<FocusState>>,
+    selection: SelectionSlot,
     tree: WeakTreeRef,
 }
 
@@ -49,8 +51,14 @@ impl FocusManager {
     pub fn new(tree: &TreeRef) -> Self {
         Self {
             state: Rc::default(),
+            selection: SelectionSlot::new(tree),
             tree: tree.downgrade(),
         }
+    }
+
+    /// The selected text of the window.
+    pub fn selection(&self) -> &SelectionSlot {
+        &self.selection
     }
 
     fn tree(&self) -> Option<TreeRef> {
@@ -259,6 +267,8 @@ impl FocusManager {
         let Some(tree) = self.tree() else {
             return;
         };
+
+        self.selection.release_gone();
 
         let gone_focus = {
             let mut state = self.state.borrow_mut();

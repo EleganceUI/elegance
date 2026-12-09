@@ -6,7 +6,7 @@
 
 mod input;
 
-pub use input::{GesturePhase, InputEvent, Key, Modifiers, PointerButton};
+pub use input::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier};
 
 use elg_core::Error;
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};

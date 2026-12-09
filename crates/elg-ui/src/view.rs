@@ -93,6 +93,12 @@ pub trait ViewNode {
     /// Makes the elements of the view in the tree, with nothing above them, and returns the top
     /// one. Runs inside the scope of the mount, which owns the effects it makes.
     fn lower(&self, context: &LowerContext) -> ElementId;
+
+    /// Whether the view is a `Text`: what gives a shape to the pointer over a `Text` is told apart
+    /// from what gives it to other views.
+    fn is_text(&self) -> bool {
+        false
+    }
 }
 
 /// An immutable description of what to show. Cheap to copy and to mount any number of times.
@@ -118,6 +124,11 @@ impl View {
         Self::new(Deferred {
             body: Rc::new(body),
         })
+    }
+
+    /// Whether the view is a `Text` itself, and not a view around one.
+    pub fn is_text(&self) -> bool {
+        self.node.as_ref().is_some_and(|node| node.is_text())
     }
 
     /// Mounts the view into the tree of `context`, in the environment of `context`.

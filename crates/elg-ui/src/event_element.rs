@@ -43,6 +43,34 @@ impl EnvironmentKey for HoverDelayKey {
     }
 }
 
+/// Whether the views below are inside a control that takes the presses on them, as a view with
+/// `on_click` is. A selectable `Text` inside one does not select.
+pub(crate) struct InControlKey;
+
+impl EnvironmentKey for InControlKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.in_control";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
+
+/// Whether a `Text` below was given a shape of the pointer by the view around it, which a
+/// selectable `Text` then leaves to it.
+pub(crate) struct PointerStyleGivenKey;
+
+impl EnvironmentKey for PointerStyleGivenKey {
+    type Value = bool;
+
+    const NAME: &'static str = "elg.pointer_style_given";
+
+    fn default_value(_: &EnvironmentValues) -> bool {
+        false
+    }
+}
+
 /// A view's element that hears events. Layout, painting and hit testing pass through to the
 /// content, which is its one child.
 pub(crate) struct EventElement {
@@ -128,12 +156,17 @@ impl ElementKind for EventElement {
 
 type AfterLower = Rc<dyn Fn(&LowerContext, ElementId)>;
 
+/// What a handler tells what is inside its view: it sets a value of the environment there.
+pub(crate) type MarkContent = fn(&mut EnvironmentValues);
+
 /// A view with a handler of events around it.
 struct Handled {
     content: View,
     make: Rc<dyn Fn(&LowerContext) -> HandlerRef>,
     /// Done once the element is made, for what needs to know it.
     after: Option<AfterLower>,
+    /// Set in the environment of the content.
+    mark: Option<MarkContent>,
 }
 
 impl ViewNode for Handled {
@@ -182,7 +215,16 @@ impl ViewNode for Handled {
             );
         }
 
-        let content = self.content.lower(context);
+        let content = match self.mark {
+            Some(mark) => {
+                let mut environment = context.environment().clone();
+
+                mark(&mut environment);
+
+                self.content.lower(&context.with_environment(environment))
+            }
+            None => self.content.lower(context),
+        };
 
         context.tree().attach(id, content);
 
@@ -209,6 +251,7 @@ pub(crate) fn handled(
         content: content.into_view(),
         make: Rc::new(make),
         after: None,
+        mark: None,
     })
 }
 
@@ -222,5 +265,20 @@ pub(crate) fn handled_then(
         content: content.into_view(),
         make: Rc::new(make),
         after: Some(Rc::new(after)),
+        mark: None,
+    })
+}
+
+/// The same, and `mark` is set in the environment of `content`.
+pub(crate) fn handled_marking(
+    content: impl IntoView,
+    make: impl Fn(&LowerContext) -> HandlerRef + 'static,
+    mark: MarkContent,
+) -> View {
+    View::new(Handled {
+        content: content.into_view(),
+        make: Rc::new(make),
+        after: None,
+        mark: Some(mark),
     })
 }
