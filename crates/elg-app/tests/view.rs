@@ -388,3 +388,39 @@ fn views_can_tell_whether_the_window_is_drawn_with_fewer_effects() {
         Color::hex(0x0000FF)
     );
 }
+
+#[test]
+fn the_largest_image_the_device_takes_is_what_views_decode_to() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let seen: Rc<Cell<Option<u32>>> = Rc::default();
+    let noted = seen.clone();
+    let before = elg_ui::max_texture_side();
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0)),
+            scenes: Rc::default(),
+            on_build: Box::new(move |_, request| {
+                noted.set(request.max_texture_side);
+                handle.quit();
+            }),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let side = seen.get().expect("the device is known by the first frame");
+
+    assert!(side >= 2048);
+    assert_eq!(elg_ui::max_texture_side(), side);
+
+    elg_ui::set_max_texture_side(before);
+}

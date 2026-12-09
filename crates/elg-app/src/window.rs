@@ -100,6 +100,8 @@ pub struct FrameRequest {
     pub fonts: Option<Fonts>,
     /// Whether the window is drawn with fewer effects, as on a CPU adapter.
     pub fewer_effects: bool,
+    /// The largest side of an image that the device takes, once there is a device.
+    pub max_texture_side: Option<u32>,
 }
 
 /// What content gives for a frame.

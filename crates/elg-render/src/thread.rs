@@ -12,7 +12,7 @@ use elg_gpu::{
 };
 use elg_text::FontLibrary;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -92,8 +92,8 @@ struct Worker {
     turns: Arc<AtomicU64>,
     /// How many errors the device has reported, for whoever looks from another thread.
     device_errors: Arc<AtomicUsize>,
-    /// Which effects the device draws, for whoever looks from another thread.
-    effects: Arc<AtomicU8>,
+    /// What the device is, for whoever looks from another thread.
+    effects: Arc<DeviceFacts>,
     failure: Option<Error>,
     context: GpuContext,
 }
@@ -104,7 +104,7 @@ impl Worker {
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         turns: Arc<AtomicU64>,
         device_errors: Arc<AtomicUsize>,
-        effects: Arc<AtomicU8>,
+        effects: Arc<DeviceFacts>,
     ) -> Self {
         // A device lost while nothing is happening is replaced at once.
         let waking = mailbox.clone();
@@ -452,7 +452,7 @@ pub struct RenderThread {
     failure: Arc<Mutex<Option<Error>>>,
     turns: Arc<AtomicU64>,
     device_errors: Arc<AtomicUsize>,
-    effects: Arc<AtomicU8>,
+    effects: Arc<DeviceFacts>,
 }
 
 impl RenderThread {
@@ -476,7 +476,7 @@ impl RenderThread {
         let failure = Arc::new(Mutex::new(None));
         let turns = Arc::new(AtomicU64::new(0));
         let device_errors = Arc::new(AtomicUsize::new(0));
-        let effects = Arc::new(AtomicU8::new(EFFECTS_UNKNOWN));
+        let effects = Arc::new(DeviceFacts::default());
         let (ready, started) = std::sync::mpsc::channel::<Result<(), Error>>();
 
         let spawned = {
@@ -616,11 +616,16 @@ impl RenderThread {
     /// never fatal. Tests expect none.
     /// Which effects the device draws now: none known until the device exists.
     pub fn effects(&self) -> Option<Effects> {
-        match self.effects.load(Ordering::Relaxed) {
+        match self.effects.effects.load(Ordering::Relaxed) {
             EFFECTS_FULL => Some(Effects::Full),
             EFFECTS_FEWER => Some(Effects::Fewer),
             _ => None,
         }
+    }
+
+    /// The largest side of an image that the device takes, once there is a device.
+    pub fn max_texture_side(&self) -> Option<u32> {
+        Some(self.effects.max_texture_side.load(Ordering::Relaxed)).filter(|side| *side > 0)
     }
 
     pub fn device_errors(&self) -> usize {
@@ -684,17 +689,28 @@ pub struct Prepared {
     pub first: Option<(WindowId, Box<dyn Presenter>)>,
 }
 
-const EFFECTS_UNKNOWN: u8 = 0;
 const EFFECTS_FULL: u8 = 1;
 const EFFECTS_FEWER: u8 = 2;
 
-/// Says which effects the device of `context` draws.
-fn publish_effects(published: &AtomicU8, context: &GpuContext) {
-    published.store(
+/// What the device is, as the UI thread looks at it: written by the render thread.
+#[derive(Default)]
+struct DeviceFacts {
+    effects: AtomicU8,
+    /// The largest image the device takes on a side; 0 until it is known.
+    max_texture_side: AtomicU32,
+}
+
+/// Says which effects the device of `context` draws, and how big an image it takes.
+fn publish_effects(published: &DeviceFacts, context: &GpuContext) {
+    published.effects.store(
         match context.effects() {
             Effects::Full => EFFECTS_FULL,
             Effects::Fewer => EFFECTS_FEWER,
         },
+        Ordering::Relaxed,
+    );
+    published.max_texture_side.store(
+        context.device.limits().max_texture_dimension_2d,
         Ordering::Relaxed,
     );
 }
@@ -706,7 +722,7 @@ fn run_thread(
     ready: &std::sync::mpsc::Sender<Result<(), Error>>,
     turns: &Arc<AtomicU64>,
     device_errors: &Arc<AtomicUsize>,
-    effects: &Arc<AtomicU8>,
+    effects: &Arc<DeviceFacts>,
 ) -> Option<Error> {
     let prepared = match make_context() {
         Ok(prepared) => prepared,

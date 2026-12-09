@@ -387,6 +387,10 @@ impl Run<'_> {
                 .as_ref()
                 .and_then(RenderThread::effects)
                 .is_some_and(|effects| effects == elg_gpu::Effects::Fewer),
+            max_texture_side: self
+                .thread
+                .as_ref()
+                .and_then(RenderThread::max_texture_side),
         })
     }
 

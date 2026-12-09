@@ -201,6 +201,11 @@ impl WindowContent for ViewContent {
             flush_effects();
         }
 
+        // Images are not decoded larger than the device takes.
+        if let Some(side) = request.max_texture_side {
+            elg_ui::set_max_texture_side(side);
+        }
+
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
         let root = self.mount(request.fonts.clone());
         let background = self.environment.color(ThemeColor::Background);
