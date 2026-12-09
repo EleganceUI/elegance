@@ -22,6 +22,7 @@ mod handlers;
 mod layout;
 mod modifiers;
 mod paint;
+mod picker;
 mod progress;
 mod prop;
 mod selection;
@@ -71,6 +72,10 @@ pub use modifiers::{
     ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
 };
 pub use paint::DisplayList;
+pub use picker::{
+    AnyPickerStyle, Picker, PickerConfiguration, PickerExt, PickerStyle, PickerStyleKey,
+    SegmentedPickerStyle,
+};
 pub use progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
     ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
