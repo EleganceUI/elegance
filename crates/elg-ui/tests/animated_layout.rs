@@ -214,3 +214,29 @@ fn text_whose_content_changes_is_placed_at_once_and_what_is_beside_it_glides() {
 
     set_frame_time(0.0);
 }
+
+#[test]
+fn the_modifier_nearest_what_is_laid_out_says_whether_it_glides() {
+    set_frame_time(100.0);
+
+    let items = State::new(vec![1, 2, 3]);
+    let mut window = Window::fill(
+        VStack::new().spacing(0.0).child(
+            ForEach::new(items.clone(), |item| *item, |_| square().frame(20.0, 20.0))
+                .animates_layout(true)
+                .animates_layout(false),
+        ),
+    );
+
+    frame(&mut window);
+
+    let second = element_at(&window, 25.0);
+
+    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3]));
+    frame(&mut window);
+
+    // The inner one glides: it is the one that is next to the list.
+    assert!(drawn(&window, second).y > 15.0);
+
+    set_frame_time(0.0);
+}

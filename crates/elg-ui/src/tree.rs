@@ -799,7 +799,10 @@ impl TreeRef {
     /// Whether the layouts of the element and of what is inside it glide when they are animated;
     /// `None` leaves it to what is around it.
     pub(crate) fn set_animates_layout(&self, id: ElementId, animates: Option<bool>) {
-        if let Some(content) = self.borrow_mut().get_mut(id) {
+        // The view nearest the element has the say.
+        if let Some(content) = self.borrow_mut().get_mut(id)
+            && content.layout.animates.is_none()
+        {
             content.layout.animates = animates;
         }
     }

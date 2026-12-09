@@ -388,7 +388,7 @@ fn a_node_is_where_it_is_drawn_when_a_scroll_view_moved_what_is_in_it() {
 
 #[test]
 fn a_menu_button_is_a_popup_button_that_can_be_clicked() {
-    let window = Window::sized(
+    let mut window = Window::sized(
         elg_ui::window_layer(elg_ui::MenuButton::new("File", || {
             elg_ui::Menu::new()
                 .child(elg_ui::MenuItem::new("A", || {}))
@@ -402,10 +402,22 @@ fn a_menu_button_is_a_popup_button_that_can_be_clicked() {
 
     assert_eq!(buttons.len(), 1);
     assert_eq!(buttons[0].info.label, "File");
+    assert!(
+        nodes_with(&tree, AccessRole::Button).is_empty(),
+        "one node, not a button inside a popup button"
+    );
     assert!(ask(
         &window,
         &tree,
         buttons[0],
         AccessibilityActionKind::Click
     ));
+
+    window.frame();
+    window.relayout();
+
+    assert!(
+        tree_of(&window).nodes.len() > tree.nodes.len(),
+        "the click opened the menu, which is in the tree now"
+    );
 }
