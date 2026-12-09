@@ -3,6 +3,7 @@
 
 mod button;
 mod container;
+mod control;
 mod decoration;
 mod dispatcher;
 mod effects;

@@ -1,0 +1,306 @@
+//! What buttons, toggles and check boxes have in common: they run an action when they are clicked or
+//! activated with Space or Enter, show whether they are pressed, hovered and focused, and take the
+//! presses on what is inside them.
+
+use crate::environment::EnvironmentValues;
+use crate::event_element::{DisabledKey, InControlKey};
+use crate::events::{
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
+};
+use crate::focus_ring::Ring;
+use crate::layout::Layout;
+use crate::paint::DisplayList;
+use crate::prop::Prop;
+use crate::target::{EventBinding, HandlerRef};
+use crate::tree::{Change, ElementId, ElementKind};
+use crate::view::{LowerContext, View};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_platform::{Key, PointerButton};
+use elg_reactive::{State, untrack};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+/// What a style of a control looks at: whether it is pressed, hovered, focused and enabled. The
+/// reads are tracked, so use them in reactive arguments; the body of a style is made once.
+#[derive(Clone)]
+pub(crate) struct ControlState {
+    pub pressed: State<bool>,
+    pub hovered: State<bool>,
+    pub focused: State<bool>,
+    pub enabled: Rc<dyn Fn() -> bool>,
+}
+
+impl ControlState {
+    fn new(environment: &EnvironmentValues) -> Self {
+        let environment = environment.clone();
+
+        Self {
+            pressed: State::new(false),
+            hovered: State::new(false),
+            focused: State::new(false),
+            enabled: Rc::new(move || !environment.get::<DisabledKey>()),
+        }
+    }
+}
+
+/// The behaviour of a control that runs an action when it is clicked or activated with the keyboard:
+/// the state its style looks at, and what presses and keys do. A disabled control still takes a
+/// press, so that it blocks what is behind it.
+pub(crate) struct ControlHandler {
+    action: Rc<dyn Fn()>,
+    environment: EnvironmentValues,
+    pressed: State<bool>,
+    hovered: State<bool>,
+    focused: State<bool>,
+    /// The pointer went down on it and has not come up.
+    down: bool,
+    /// Space went down while it had focus: the action runs when it comes up.
+    space_down: bool,
+}
+
+impl ControlHandler {
+    fn enabled(&self) -> bool {
+        untrack(|| !self.environment.get::<DisabledKey>())
+    }
+}
+
+impl EventHandler for ControlHandler {
+    fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        if event.kind == PointerKind::Cancel {
+            self.down = false;
+            self.pressed.set(false);
+
+            return EventResult::NONE;
+        }
+
+        if event.button != PointerButton::Left {
+            return EventResult::NONE;
+        }
+
+        match event.kind {
+            PointerKind::Down => {
+                // A press of the pointer is the press, and not what a held Space began.
+                self.space_down = false;
+
+                if !self.enabled() {
+                    return EventResult::consumed();
+                }
+
+                self.down = true;
+                self.pressed.set(true);
+
+                EventResult {
+                    consumed: true,
+                    cancellable: true,
+                    ..EventResult::NONE
+                }
+            }
+            PointerKind::Move => {
+                // It looks pressed only while the pointer is over it, like native buttons.
+                if self.down {
+                    self.pressed.set(contains(frame, event.location));
+                }
+
+                EventResult::consumed()
+            }
+            PointerKind::Up => {
+                let fire = self.down && contains(frame, event.location) && self.enabled();
+
+                self.down = false;
+                self.pressed.set(false);
+
+                if fire {
+                    (self.action)();
+                }
+
+                EventResult::consumed()
+            }
+            PointerKind::Cancel | PointerKind::Hover => EventResult::NONE,
+        }
+    }
+
+    fn hover(&mut self, inside: bool) -> EventResult {
+        self.hovered.set(inside);
+
+        EventResult::NONE
+    }
+
+    /// Like native buttons: Enter activates on press, and Space looks pressed while held and
+    /// activates on release.
+    fn key(&mut self, event: &KeyEvent) -> EventResult {
+        if !matches!(event.key, Key::Space | Key::Enter) || !self.enabled() {
+            return EventResult::NONE;
+        }
+
+        let down = event.kind == KeyKind::Down;
+
+        if event.key == Key::Enter {
+            if down && !event.repeat {
+                (self.action)();
+            }
+
+            return EventResult::consumed();
+        }
+
+        if down {
+            if !event.repeat {
+                self.space_down = true;
+                self.pressed.set(true);
+            }
+        } else if std::mem::take(&mut self.space_down) {
+            self.pressed.set(false);
+            (self.action)();
+        }
+
+        EventResult::consumed()
+    }
+
+    fn focusable(&self) -> bool {
+        self.enabled()
+    }
+
+    fn focus(&mut self, focused: bool) -> EventResult {
+        if !focused && std::mem::take(&mut self.space_down) {
+            self.pressed.set(false);
+        }
+
+        self.focused.set(focused);
+
+        EventResult::NONE
+    }
+
+    /// The highlight follows the pointer at once.
+    fn hover_delay(&self) -> Option<HoverDelay> {
+        Some(HoverDelay::default())
+    }
+}
+
+/// The element of a control: layout and painting are those of its body, and it is hit over all of
+/// its frame, so what is inside never sees the press.
+pub(crate) struct ControlElement {
+    name: &'static str,
+    binding: EventBinding,
+    focus: Option<(crate::focus::FocusManager, Ring)>,
+}
+
+impl ControlElement {
+    fn body(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+}
+
+impl ElementKind for ControlElement {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn event_binding(&self) -> Option<EventBinding> {
+        Some(self.binding.clone())
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        Self::body(layout, id).map_or(Size::default(), |body| {
+            layout.size_that_fits(body, proposal)
+        })
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        if let Some(body) = Self::body(layout, id) {
+            layout.place(body, Point::new(bounds.x, bounds.y), proposal);
+        }
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        if let Some(body) = Self::body(layout, id) {
+            layout.paint(body, list);
+        }
+
+        if let Some((focus, ring)) = &self.focus {
+            ring.paint(focus, id, layout.frame_of(id), list);
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        _: &mut Vec<ElementId>,
+    ) -> bool {
+        contains(layout.frame_of(id), point)
+    }
+}
+
+/// Makes the element of a control, which runs `action` when it is clicked or activated. `body` makes
+/// what it looks like from its state, where the environment of the control is current, and is
+/// lowered inside it, with the selectable text in it left alone.
+pub(crate) fn lower_control(
+    context: &LowerContext,
+    name: &'static str,
+    action: Rc<dyn Fn()>,
+    body: impl FnOnce(ControlState) -> View,
+) -> ElementId {
+    let environment = context.environment().clone();
+    let state = ControlState::new(&environment);
+    let body = body(state.clone());
+
+    let handler: HandlerRef = Rc::new(RefCell::new(ControlHandler {
+        action,
+        environment: environment.clone(),
+        pressed: state.pressed,
+        hovered: state.hovered,
+        focused: state.focused,
+        down: false,
+        space_down: false,
+    }));
+    let focus = untrack(|| Ring::focus_of(&environment));
+    let id = context.tree().insert(ControlElement {
+        name,
+        binding: EventBinding {
+            handler,
+            enabled: true,
+            filtered: false,
+            environment: environment.clone(),
+        },
+        focus: focus.map(|focus| (focus, untrack(|| Ring::of(&environment)))),
+    });
+
+    context.bind(
+        id,
+        Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+        |element: &mut ControlElement, enabled| {
+            element.binding.enabled = enabled;
+
+            Change::None
+        },
+    );
+
+    context.bind(
+        id,
+        Ring::prop(),
+        |element: &mut ControlElement, ring| match &mut element.focus {
+            Some((_, current)) if *current != ring => {
+                *current = ring;
+
+                Change::Paint
+            }
+            _ => Change::None,
+        },
+    );
+
+    let mut inside = environment;
+
+    inside.set::<InControlKey>(true);
+
+    let body = body.lower(&context.with_environment(inside).with_spacer_axis(None));
+
+    context.tree().attach(id, body);
+
+    id
+}
