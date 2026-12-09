@@ -8,7 +8,7 @@ use elg_reactive::{State, flush_effects};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
     EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, Mount,
-    TextInputState, ThemeColor, TreeRef, View, build_frame,
+    TextInputState, ThemeColor, TreeRef, View, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -91,7 +91,9 @@ impl ViewContent {
             environment.set::<FontsKey>(Some(fonts));
         }
 
-        let mount = Mount::new(&self.tree, &self.view, environment);
+        // What floats, such as a popover, is shown in a layer above the view.
+        let view = window_layer(self.view.clone());
+        let mount = Mount::new(&self.tree, &view, environment);
 
         let root = mount.root();
 

@@ -1,0 +1,510 @@
+//! Content that floats near a view, in the layer of the window.
+
+mod common;
+
+use common::{Window, square};
+use elg_platform::Key;
+use elg_reactive::{Binding, State};
+use elg_ui::PopoverExt;
+use elg_ui::{
+    EffectsExt, EventExt, FloatingBoundary, FloatingDismiss, FloatingExt, FloatingOptions,
+    IntoView, ShapeExt, View, ViewExt, ZStack, window_layer,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+/// A window of 400 by 300 with `view` at the top left, in a layer.
+fn layered(view: View) -> Window {
+    Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(elg_geometry::Alignment::TOP_LEADING)
+                .child(elg_ui::Rectangle.fill(elg_paint::Color::new(1.0, 1.0, 1.0, 1.0)))
+                .child(view),
+        ),
+        400.0,
+        300.0,
+    )
+}
+
+fn layout(window: &mut Window) {
+    window.frame();
+    window.relayout();
+    window.changed();
+}
+
+fn press_escape(window: &mut Window) {
+    window
+        .events
+        .key(elg_ui::KeyEvent::new(elg_ui::KeyKind::Down, Key::Escape));
+}
+
+struct Scene {
+    shown: State<bool>,
+    anchor_clicks: Rc<Cell<u32>>,
+    content_clicks: Rc<Cell<u32>>,
+}
+
+impl Scene {
+    fn new() -> Self {
+        Self {
+            shown: State::new(false),
+            anchor_clicks: Rc::default(),
+            content_clicks: Rc::default(),
+        }
+    }
+
+    /// A 50 by 20 view drawn at (100, 100), with content of 80 by 40 that floats near it.
+    fn view(&self, options: FloatingOptions, binding: Binding<bool>) -> View {
+        let (anchor, content) = (self.anchor_clicks.clone(), self.content_clicks.clone());
+
+        square()
+            .frame(50.0, 20.0)
+            .on_click(move |_| anchor.set(anchor.get() + 1))
+            .floating(
+                binding,
+                move || {
+                    let content = content.clone();
+
+                    square()
+                        .frame(80.0, 40.0)
+                        .on_click(move |_| content.set(content.get() + 1))
+                },
+                FloatingOptions {
+                    boundary: FloatingBoundary::Window,
+                    ..options
+                },
+            )
+            .offset(100.0, 100.0)
+    }
+
+    fn window(&self, options: FloatingOptions) -> Window {
+        layered(self.view(options, self.shown.binding()))
+    }
+}
+
+#[test]
+fn content_opens_with_its_binding_and_takes_the_clicks_on_it() {
+    let scene = Scene::new();
+    let mut window = scene.window(FloatingOptions::default());
+
+    // Not shown: nothing is where it would be.
+    window.click(110.0, 130.0);
+    assert_eq!(scene.content_clicks.get(), 0);
+
+    scene.shown.set(true);
+    layout(&mut window);
+
+    // Near the anchor at (100, 100), 20 high, below it.
+    window.click(110.0, 130.0);
+    assert_eq!(scene.content_clicks.get(), 1);
+    assert!(scene.shown.get());
+
+    scene.shown.set(false);
+    layout(&mut window);
+    window.click(110.0, 130.0);
+
+    assert_eq!(scene.content_clicks.get(), 1);
+}
+
+#[test]
+fn a_press_outside_closes_it_and_goes_no_further() {
+    let scene = Scene::new();
+
+    scene.shown.set(true);
+
+    let mut window = scene.window(FloatingOptions::default());
+
+    layout(&mut window);
+
+    // On the anchor.
+    window.click(110.0, 105.0);
+    layout(&mut window);
+
+    assert!(!scene.shown.get());
+    assert_eq!(scene.anchor_clicks.get(), 0);
+
+    window.click(110.0, 105.0);
+
+    assert_eq!(scene.anchor_clicks.get(), 1);
+}
+
+#[test]
+fn what_closes_it_can_be_chosen() {
+    let scene = Scene::new();
+
+    scene.shown.set(true);
+
+    let mut window = scene.window(FloatingOptions {
+        dismiss: FloatingDismiss {
+            outside_click: false,
+            escape: true,
+        },
+        ..FloatingOptions::default()
+    });
+
+    layout(&mut window);
+    window.click(110.0, 105.0);
+    layout(&mut window);
+
+    assert_eq!(scene.anchor_clicks.get(), 1, "the window stays usable");
+    assert!(scene.shown.get());
+
+    press_escape(&mut window);
+    layout(&mut window);
+
+    assert!(!scene.shown.get());
+}
+
+#[test]
+fn a_press_on_the_content_that_nothing_in_it_takes_keeps_it_open() {
+    let shown = State::new(true);
+    let mut window = layered(
+        square()
+            .frame(50.0, 20.0)
+            .floating(
+                shown.binding(),
+                || square().frame(80.0, 40.0).into_view(),
+                FloatingOptions {
+                    boundary: FloatingBoundary::Window,
+                    ..FloatingOptions::default()
+                },
+            )
+            .offset(100.0, 100.0),
+    );
+
+    layout(&mut window);
+    window.click(110.0, 130.0);
+    layout(&mut window);
+
+    assert!(shown.get());
+
+    window.click(300.0, 250.0);
+    layout(&mut window);
+
+    assert!(!shown.get());
+}
+
+#[test]
+fn escape_closes_it_and_the_pointer_over_it_then_reaches_what_is_under() {
+    let scene = Scene::new();
+
+    scene.shown.set(true);
+
+    let mut window = scene.window(FloatingOptions::default());
+
+    layout(&mut window);
+    window.move_to(110.0, 130.0);
+    press_escape(&mut window);
+    layout(&mut window);
+
+    assert!(!scene.shown.get());
+
+    window.click(110.0, 130.0);
+
+    assert_eq!(scene.content_clicks.get(), 0);
+}
+
+#[test]
+fn closed_by_the_user_it_stays_closed_while_the_binding_keeps_saying_it_is_open() {
+    let scene = Scene::new();
+    let stubborn = Binding::new(|| true, |_| {});
+    let mut window = layered(scene.view(FloatingOptions::default(), stubborn));
+
+    layout(&mut window);
+    window.click(110.0, 130.0);
+
+    assert_eq!(scene.content_clicks.get(), 1);
+
+    press_escape(&mut window);
+    layout(&mut window);
+    window.click(110.0, 130.0);
+
+    assert_eq!(scene.content_clicks.get(), 1);
+}
+
+#[test]
+fn what_the_content_reads_as_it_is_made_does_not_make_the_binding_run_again() {
+    let reads = Rc::new(Cell::new(0));
+    let label = State::new(0);
+    let counted = reads.clone();
+    let shown = Binding::new(
+        move || {
+            counted.set(counted.get() + 1);
+
+            true
+        },
+        |_| {},
+    );
+    let content_label = label.clone();
+    let mut window = layered(
+        square()
+            .frame(50.0, 20.0)
+            .floating(
+                shown,
+                move || {
+                    let label = content_label.clone();
+
+                    elg_ui::Text::new(elg_ui::Prop::from_fn(move || label.get().to_string()))
+                        .into_view()
+                },
+                FloatingOptions {
+                    boundary: FloatingBoundary::Window,
+                    ..FloatingOptions::default()
+                },
+            )
+            .offset(100.0, 100.0),
+    );
+
+    layout(&mut window);
+
+    let before = reads.get();
+
+    label.set(1);
+    layout(&mut window);
+
+    assert_eq!(reads.get(), before);
+}
+
+#[test]
+fn the_view_ending_takes_what_it_shows_with_it() {
+    let scene = Scene::new();
+    let on = State::new(true);
+
+    scene.shown.set(true);
+
+    let content = scene.view(FloatingOptions::default(), scene.shown.binding());
+    let mut window = layered(elg_ui::If::new(on.clone(), content).into_view());
+
+    layout(&mut window);
+    window.click(110.0, 130.0);
+
+    assert_eq!(scene.content_clicks.get(), 1);
+
+    on.set(false);
+    layout(&mut window);
+    window.click(110.0, 130.0);
+
+    assert_eq!(scene.content_clicks.get(), 1);
+    assert_eq!(window.tree.children(window.root).len(), 1);
+    assert!(!scene.shown.get(), "the binding no longer says it is open");
+}
+
+#[test]
+fn what_is_shown_follows_its_anchor_when_it_moves() {
+    let scene = Scene::new();
+    let pad = State::new(0.0_f32);
+
+    scene.shown.set(true);
+
+    let moved = pad.clone();
+    let mut window = layered(
+        scene
+            .view(FloatingOptions::default(), scene.shown.binding())
+            .padding_edges(
+                elg_geometry::Edges::TOP,
+                elg_ui::Prop::from_fn(move || moved.get()),
+            ),
+    );
+
+    layout(&mut window);
+    window.click(110.0, 130.0);
+    assert_eq!(scene.content_clicks.get(), 1);
+
+    pad.set(50.0);
+    layout(&mut window);
+
+    // 50 further down.
+    window.click(110.0, 130.0);
+    assert_eq!(scene.content_clicks.get(), 1);
+
+    window.click(110.0, 180.0);
+    assert_eq!(scene.content_clicks.get(), 2);
+}
+
+/// The panel of a popover open near a button in the middle of a window of 240 by 160.
+fn popover_window(padded: bool) -> Window {
+    let shown = State::new(true);
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::Button::new("Anchor", || {})
+                .popover(
+                    shown.binding(),
+                    || elg_ui::Text::new("Popover content").into_view(),
+                    elg_ui::PopoverOptions {
+                        boundary: FloatingBoundary::Window,
+                        padded: elg_ui::IntoProp::into_prop(padded),
+                        ..Default::default()
+                    },
+                )
+                .frame(240.0, 160.0),
+        ),
+        240.0,
+        160.0,
+    );
+
+    layout(&mut window);
+
+    window
+}
+
+fn near(a: f32, b: f32) -> bool {
+    (a - b).abs() < 0.01
+}
+
+/// The commands of the panel: its layer, and what is in it.
+fn panel(window: &Window) -> elg_display::Layer {
+    window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .into_iter()
+        .find_map(|command| match command {
+            elg_display::Command::Layer(layer) => Some(*layer),
+            _ => None,
+        })
+        .expect("a layer for the panel")
+}
+
+#[test]
+fn a_popover_is_a_panel_below_its_view_and_centred_on_it() {
+    let window = popover_window(true);
+    let layer = panel(&window);
+
+    assert!(near(layer.bounds.x, 49.785), "{:?}", layer.bounds);
+    assert!(near(layer.bounds.y, 101.215));
+    assert!(near(layer.bounds.width, 140.43));
+    assert!(near(layer.bounds.height, 44.43));
+
+    let shadow = layer.shadow.expect("a shadow");
+
+    assert!(near(shadow.radius, 12.0) && near(shadow.y, 3.0) && near(shadow.color.a, 0.28));
+
+    // The surface, then what is clipped to its shape, and the outline over it.
+    let names: Vec<&str> = layer
+        .children
+        .iter()
+        .map(|command| match command {
+            elg_display::Command::Rect(rect) if rect.border_width > 0.0 => "outline",
+            elg_display::Command::Rect(_) => "surface",
+            elg_display::Command::Clip(_) => "clip",
+            _ => "other",
+        })
+        .collect();
+
+    assert_eq!(names, ["surface", "clip", "outline"]);
+
+    let elg_display::Command::Rect(surface) = &layer.children[0] else {
+        panic!()
+    };
+
+    assert!(near(surface.radii.top_left, 10.0));
+
+    let elg_display::Command::Rect(outline) = &layer.children[2] else {
+        panic!()
+    };
+
+    assert_eq!(surface.rect, outline.rect);
+}
+
+#[test]
+fn a_popover_without_padding_is_as_big_as_its_content() {
+    let window = popover_window(false);
+    let layer = panel(&window);
+    let elg_display::Command::Rect(surface) = &layer.children[0] else {
+        panic!()
+    };
+
+    assert!(near(surface.rect.x, 61.785), "{:?}", surface.rect);
+    assert!(near(surface.rect.y, 101.215));
+    assert!(near(surface.rect.width, 116.43));
+    assert!(near(surface.rect.height, 20.43));
+}
+
+#[test]
+fn the_style_of_the_environment_makes_the_panel_each_time_a_popover_opens() {
+    struct Counting(Rc<Cell<u32>>, Rc<Cell<Option<bool>>>);
+
+    impl elg_ui::PopoverStyle for Counting {
+        fn make_body(&self, popover: elg_ui::PopoverConfiguration) -> View {
+            self.0.set(self.0.get() + 1);
+            self.1.set(Some(popover.is_padded()));
+
+            popover.content()
+        }
+    }
+
+    let (built, padded) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(None)));
+    let shown = State::new(true);
+    let mut window = layered(
+        square()
+            .frame(50.0, 20.0)
+            .popover(
+                shown.binding(),
+                || square().frame(80.0, 40.0).into_view(),
+                elg_ui::PopoverOptions {
+                    boundary: FloatingBoundary::Window,
+                    padded: elg_ui::IntoProp::into_prop(false),
+                    ..Default::default()
+                },
+            )
+            .popover_style(Counting(built.clone(), padded.clone())),
+    );
+
+    layout(&mut window);
+
+    assert_eq!(built.get(), 1);
+    assert_eq!(padded.get(), Some(false));
+
+    shown.set(false);
+    layout(&mut window);
+    shown.set(true);
+    layout(&mut window);
+
+    assert_eq!(built.get(), 2);
+}
+
+#[test]
+fn what_is_shown_follows_its_anchor_when_the_view_it_is_in_scrolls() {
+    let scene = Scene::new();
+
+    scene.shown.set(true);
+
+    let mut window = layered(
+        elg_ui::ScrollView::new(
+            elg_ui::VStack::new()
+                .spacing(0.0)
+                .child(square().frame(100.0, 100.0))
+                .child(scene.view(
+                    FloatingOptions {
+                        // Open, and the window still takes the scroll.
+                        dismiss: FloatingDismiss {
+                            outside_click: false,
+                            escape: true,
+                        },
+                        ..FloatingOptions::default()
+                    },
+                    scene.shown.binding(),
+                ))
+                .child(square().frame(100.0, 600.0)),
+        )
+        .axes(elg_ui::ScrollAxes::Vertical)
+        .into_view(),
+    );
+
+    layout(&mut window);
+
+    // The anchor is at (275, 200): the stack put it at (175, 100) and the offset moved it.
+    window.click(285.0, 240.0);
+    assert_eq!(scene.content_clicks.get(), 1, "shown below the anchor");
+
+    let mut event = elg_ui::ScrollEvent::new(elg_geometry::Point::new(300.0, 200.0), 0.0, 50.0);
+
+    event.precise = true;
+    window.events.scroll(event);
+    layout(&mut window);
+
+    // 50 up.
+    window.click(285.0, 190.0);
+    assert_eq!(scene.content_clicks.get(), 2, "it moved with the anchor");
+}

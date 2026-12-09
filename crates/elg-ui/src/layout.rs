@@ -122,6 +122,34 @@ impl<'a> Layout<'a> {
             .unwrap_or_default()
     }
 
+    /// Whether the element is still in the tree.
+    pub fn contains(&self, id: ElementId) -> bool {
+        self.tree.get(id).is_some()
+    }
+
+    /// How far what is drawn inside the element is from where it was laid out: the offsets of the
+    /// elements above it, as [`TreeRef::drawn_shift`] gives them.
+    pub fn drawn_shift(&self, id: ElementId) -> Point {
+        let mut shift = Point::default();
+        let mut above = self.tree.get(id).and_then(|content| content.parent);
+
+        while let Some(parent) = above {
+            let Some(content) = self.tree.get(parent) else {
+                break;
+            };
+
+            if let Some(kind) = &content.kind {
+                let offset = kind.content_offset();
+
+                shift = Point::new(shift.x + offset.x, shift.y + offset.y);
+            }
+
+            above = content.parent;
+        }
+
+        shift
+    }
+
     /// Whether `point` hits the element or something inside it; `path` gains what it hits.
     pub fn hit_test(&mut self, id: ElementId, point: Point, path: &mut Vec<ElementId>) -> bool {
         path.push(id);

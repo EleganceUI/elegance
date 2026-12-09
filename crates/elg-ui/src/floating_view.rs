@@ -1,0 +1,367 @@
+//! A view that opens content near itself, in the layer of the window, while a binding says so.
+
+use crate::control::IntoBinding;
+use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::floating::FloatingOptions;
+use crate::floating_layer::{FloatingLayer, FloatingLayerKey, NewPanel};
+use crate::layout::Layout;
+use crate::paint::DisplayList;
+use crate::tree::{ElementId, ElementKind};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_reactive::{Binding, Scope, State, effect, on_scope_end, untrack};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// What the view knows of its content being open.
+#[derive(Default)]
+struct Presence {
+    /// The content is shown.
+    open: bool,
+    /// The binding says it is, and the user has not closed it since.
+    wanted: bool,
+    /// The user closed it while the binding still says it is open: it stays closed until the
+    /// binding goes false.
+    dismissed: bool,
+    /// Counts the times it opened and closed, so that a close that was meant for an earlier opening
+    /// is not taken for this one.
+    generation: u32,
+}
+
+/// What the element and the effect of a floating view share.
+struct Shared {
+    presence: RefCell<Presence>,
+    context: LowerContext,
+    /// Makes the content, where the environment of the view is current.
+    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    options: FloatingOptions,
+    is_presented: Binding<bool>,
+    /// Counts the closings by the user, so that the effect that follows the binding runs after one
+    /// even if the binding ignored what was written to it.
+    dismissals: State<i32>,
+    element: Cell<Option<ElementId>>,
+    /// Laid out once, which is when the view has a place to be near.
+    arranged: Cell<bool>,
+    token: Cell<Option<u64>>,
+    layer: RefCell<Option<FloatingLayer>>,
+}
+
+impl Shared {
+    /// The binding changed. Closing is what the binding says; opening waits for the view to have a
+    /// place.
+    fn set_presented(self: &Rc<Self>, presented: bool) {
+        let presented = {
+            let mut presence = self.presence.borrow_mut();
+
+            if !presented {
+                // The binding caught up with the user.
+                presence.dismissed = false;
+            }
+
+            let presented = presented && !presence.dismissed;
+
+            presence.wanted = presented;
+
+            presented
+        };
+
+        if !presented {
+            self.close();
+        } else if self.arranged.get() {
+            self.open();
+        }
+    }
+
+    /// Shows the content in the layer. Does nothing where there is none, as in a view that is not
+    /// in a window.
+    fn open(self: &Rc<Self>) {
+        {
+            let mut presence = self.presence.borrow_mut();
+
+            if presence.open {
+                return;
+            }
+
+            presence.open = true;
+            presence.generation += 1;
+        }
+
+        let layer = untrack(|| self.context.environment().get::<FloatingLayerKey>());
+        let (Some(layer), Some(anchor)) = (layer, self.element.get()) else {
+            return;
+        };
+
+        let scope = Scope::new();
+        let environment = self.context.environment().clone();
+        let element = scope.run(|| {
+            untrack(|| {
+                // The content is made, and mounted, in the environment of the view that opens it.
+                let _environment = EnvironmentScope::enter(&environment);
+
+                (self.content)(&environment).lower(&self.context)
+            })
+        });
+
+        let token = layer.add(NewPanel {
+            anchor,
+            placement: self.options.placement,
+            dismiss: self.options.dismiss,
+            dismissed: Some(self.closed_by_user()),
+            interactive: true,
+            element,
+            scope,
+        });
+
+        self.token.set(Some(token));
+        *self.layer.borrow_mut() = Some(layer);
+    }
+
+    fn close(&self) {
+        {
+            let mut presence = self.presence.borrow_mut();
+
+            if !std::mem::take(&mut presence.open) {
+                return;
+            }
+
+            presence.generation += 1;
+        }
+
+        let layer = self.layer.borrow_mut().take();
+
+        if let (Some(layer), Some(token)) = (layer, self.token.take()) {
+            layer.remove(token);
+        }
+    }
+
+    /// The view that opens the content is unmounted: the content closes, and the binding, which
+    /// would open it again, is set false if it still says it is open.
+    fn end(&self) {
+        let was_open = self.presence.borrow().open;
+
+        self.close();
+
+        if was_open {
+            untrack(|| {
+                if self.is_presented.get() {
+                    self.is_presented.set(false);
+                }
+            });
+        }
+    }
+
+    /// What the layer calls when the user closes the content with a press outside or Escape. The
+    /// content goes when the binding, set false here, is followed, after the event.
+    fn closed_by_user(self: &Rc<Self>) -> Rc<dyn Fn()> {
+        let shared = Rc::downgrade(self);
+        let generation = self.presence.borrow().generation;
+
+        Rc::new(move || {
+            let Some(shared) = shared.upgrade() else {
+                return;
+            };
+
+            {
+                let mut presence = shared.presence.borrow_mut();
+
+                if presence.generation != generation || !presence.wanted {
+                    return;
+                }
+
+                presence.wanted = false;
+                presence.dismissed = true;
+            }
+
+            shared.is_presented.set(false);
+            shared.dismissals.set(shared.dismissals.peek() + 1);
+        })
+    }
+
+    /// Opens what was waiting for the view to be laid out.
+    fn open_if_wanted(self: &Rc<Self>) {
+        let wanted = {
+            let presence = self.presence.borrow();
+
+            presence.wanted && !presence.open
+        };
+
+        if wanted {
+            self.open();
+        }
+    }
+}
+
+/// The view that the content is near, which it is drawn as.
+struct FloatingAnchor {
+    shared: Rc<Shared>,
+}
+
+impl FloatingAnchor {
+    fn content(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+}
+
+impl ElementKind for FloatingAnchor {
+    fn name(&self) -> &'static str {
+        "Floating"
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        Self::content(layout, id).map_or(Size::default(), |content| {
+            layout.size_that_fits(content, proposal)
+        })
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        if let Some(content) = Self::content(layout, id) {
+            layout.place(content, Point::new(bounds.x, bounds.y), proposal);
+        }
+
+        self.shared.arranged.set(true);
+
+        // Shown from the start: it has a place to be near now, and is opened once the layout is over.
+        let waiting = {
+            let presence = self.shared.presence.borrow();
+
+            presence.wanted && !presence.open
+        };
+
+        if waiting {
+            layout.request_sync(id);
+        }
+    }
+
+    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        Self::content(layout, id).map_or(0.0, |content| layout.layout_priority(content))
+    }
+
+    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        Self::content(layout, id).map_or(0.0, |content| layout.z_index(content))
+    }
+
+    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
+        Self::content(layout, id).is_some_and(|content| layout.is_spacer(content))
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        if let Some(content) = Self::content(layout, id) {
+            layout.paint(content, list);
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        Self::content(layout, id).is_some_and(|content| layout.hit_test(content, point, path))
+    }
+}
+
+struct FloatingNode {
+    anchor: View,
+    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    is_presented: Binding<bool>,
+    options: FloatingOptions,
+}
+
+impl ViewNode for FloatingNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let dismissals = State::new(0);
+        let shared = Rc::new(Shared {
+            presence: RefCell::default(),
+            context: context.clone(),
+            content: self.content.clone(),
+            options: self.options,
+            is_presented: self.is_presented.clone(),
+            dismissals: dismissals.clone(),
+            element: Cell::new(None),
+            arranged: Cell::new(false),
+            token: Cell::new(None),
+            layer: RefCell::new(None),
+        });
+        let id = context.tree().insert(FloatingAnchor {
+            shared: shared.clone(),
+        });
+
+        shared.element.set(Some(id));
+
+        let anchor = self.anchor.lower(context);
+
+        context.tree().attach(id, anchor);
+
+        // Opened by a layout after the view has a place, from a point where the tree can change.
+        let waiting = Rc::downgrade(&shared);
+
+        context.tree().register_sync(
+            id,
+            Rc::new(move || {
+                if let Some(shared) = waiting.upgrade() {
+                    shared.open_if_wanted();
+                }
+            }),
+        );
+
+        let following = shared.clone();
+        let is_presented = self.is_presented.clone();
+
+        effect(move || {
+            dismissals.get();
+
+            let presented = is_presented.get();
+
+            untrack(|| following.set_presented(presented));
+        });
+
+        // Ends with the scope above, before the elements go: what it shows goes first.
+        on_scope_end(move || shared.end());
+
+        id
+    }
+}
+
+/// Makes the content of floating views from what is below the view.
+pub(crate) fn floating_view(
+    anchor: View,
+    is_presented: Binding<bool>,
+    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
+    options: FloatingOptions,
+) -> View {
+    View::new(FloatingNode {
+        anchor,
+        content,
+        is_presented,
+        options,
+    })
+}
+
+/// Content that floats near a view.
+pub trait FloatingExt: IntoView + Sized {
+    /// Shows what `content` makes near this view, above the views of the window, while
+    /// `is_presented` is true. A press outside it, or Escape, sets `is_presented` to false. The
+    /// content is made each time it opens, where this view is.
+    fn floating(
+        self,
+        is_presented: impl IntoBinding<bool>,
+        content: impl Fn() -> View + 'static,
+        options: FloatingOptions,
+    ) -> View {
+        floating_view(
+            self.into_view(),
+            is_presented.into_binding(),
+            Rc::new(move |_| content()),
+            options,
+        )
+    }
+}
+
+impl<V: IntoView> FloatingExt for V {}

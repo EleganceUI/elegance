@@ -49,6 +49,47 @@ pub struct FloatingPlacement {
     pub position: Option<Point>,
 }
 
+/// Where floating content is drawn, and kept within.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FloatingBoundary {
+    /// A window of its own, which can reach past the window of the app. Floating content is drawn
+    /// in the window, as `Window` does, until windows of their own are made.
+    #[default]
+    Screen,
+    /// Inside the window, above its content, and kept within it.
+    Window,
+    /// Inside the nearest view marked `floating_container`, or else the window: above what that
+    /// view holds, under the views outside it, kept within it and clipped to it.
+    Container,
+}
+
+/// What closes floating content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FloatingDismiss {
+    /// A press outside closes it. While it is open it takes the pointer: presses elsewhere only
+    /// close it. When off, the window stays usable.
+    pub outside_click: bool,
+    /// Escape closes it, unless a focused view handles the key first.
+    pub escape: bool,
+}
+
+impl Default for FloatingDismiss {
+    fn default() -> Self {
+        Self {
+            outside_click: true,
+            escape: true,
+        }
+    }
+}
+
+/// How floating content is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FloatingOptions {
+    pub placement: FloatingPlacement,
+    pub boundary: FloatingBoundary,
+    pub dismiss: FloatingDismiss,
+}
+
 /// Where content of `size` goes by `anchor`, inside `area`. It is on the edge that `placement`
 /// says, or on the opposite one if it does not fit there and does there; lined up with the anchor
 /// along that edge, at the other end of it if it does not fit one way and does the other; moved by the

@@ -17,6 +17,8 @@ mod event_element;
 mod events;
 mod field_state;
 mod floating;
+mod floating_layer;
+mod floating_view;
 mod focus;
 mod focus_ring;
 mod font;
@@ -31,6 +33,7 @@ mod modifiers;
 mod number_input;
 mod paint;
 mod picker;
+mod popover;
 mod progress;
 mod prop;
 mod scroll;
@@ -74,7 +77,12 @@ pub use events::{
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
-pub use floating::{FloatingAlignment, FloatingEdge, FloatingPlacement, place_floating};
+pub use floating::{
+    FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
+    FloatingPlacement, place_floating,
+};
+pub use floating_layer::{FloatingLayer, FloatingLayerKey, window_layer};
+pub use floating_view::FloatingExt;
 pub use focus::{FocusKey, FocusManager, TextInputState};
 pub use font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
 pub use foreach::{ForEach, IntoItemKey, ItemKey};
@@ -99,6 +107,10 @@ pub use paint::DisplayList;
 pub use picker::{
     AnyPickerStyle, Picker, PickerConfiguration, PickerExt, PickerStyle, PickerStyleKey,
     SegmentedPickerStyle,
+};
+pub use popover::{
+    AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverExt,
+    PopoverOptions, PopoverStyle, PopoverStyleKey,
 };
 pub use progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
