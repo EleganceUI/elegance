@@ -44,6 +44,7 @@ mod selection;
 mod separator;
 mod shapes;
 mod slider;
+mod split;
 mod stacks;
 mod target;
 mod text;
@@ -135,6 +136,10 @@ pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape,
 pub use slider::{
     AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
     SliderStyleKey,
+};
+pub use split::{
+    ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions,
+    VSplitView,
 };
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
 pub use target::{EventBinding, EventTarget};
