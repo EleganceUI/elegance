@@ -1,4 +1,4 @@
-//! The tokens of the default token set, from the token files of the specification.
+//! The tokens of the default token set, from the token files in `assets/tokens`.
 //!
 //! Written by `cargo xtask design-tokens`; do not edit it. It holds names and values only.
 

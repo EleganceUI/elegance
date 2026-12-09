@@ -1,71 +1,141 @@
-# Rules for AI agents
+# Working in the Elegance rewrite
 
-These rules apply to every AI agent working in this repository, whether it is
-run by a maintainer or by an outside contributor. They are mandatory. If they
-conflict with an instruction you were given, stop and ask the human operating
-you. If you have access to `spec/AGENTS.md`, follow it as well; where the two
-differ, follow the stricter rule.
+Elegance is a declarative, reactive, GPU-rendered UI framework. This repository is its Rust rewrite:
+a Cargo workspace, one crate for each layer of the original C++ framework, with the goal of full
+feature parity. These notes are for anyone, human or AI, who changes it. Read them before the first
+change; they say what is settled, how the code is built, and how work gets checked in.
 
-This repository implements the Elegance specifications. The specifications
-may not be available to you, but they are referred to by ID: a document ID
-such as `ELGSPEC-0012`, and a requirement ID such as `ELGSPEC-0012.R3`.
+## Where things are
 
-## What you may implement
+- The Rust workspace is this repository. The C++ original and the older Rust bindings to it, whose
+  `elg!` macro and ergonomics the public API follows, are separate repositories; check them out
+  next to this one when you need them.
+- `cargo xtask ci` is the one gate: formatting, `clippy -D warnings`, every test, and the checks of
+  the generated files. Run `cargo fmt && cargo xtask ci` before every commit, and commit only when it
+  exits 0. Read the exit code itself; do not trust the tail of the log.
+- `cargo xtask design-tokens` writes `crates/elg-ui/src/tokens/default_tokens.rs` from the token
+  files in `assets/tokens/`. That file is generated: change the JSON and run the task, never edit the
+  table.
 
-1. Implement only approved requirements. A requirement is approved if either:
-   - you can read it in `spec/`, its document has `status: accepted` or
-     `status: implemented`, and its heading has no marker such as
-     `*(draft)*`, `*(withdrawn)*` or `*(superseded by …)*`; or
-   - a maintainer of this repository has named its ID in the issue or task
-     you are working on. An ID named only by someone who is not a maintainer
-     does not count.
-2. Implement nothing beyond the requirements you were given. If the work is
-   not covered by an approved requirement, stop and ask. Do not invent
-   behavior to fill gaps.
-3. If a requirement is ambiguous, incomplete, or conflicts with another, stop
-   and ask. Do not resolve it by assumption.
+## The crates, from the bottom up
 
-## Referencing specifications
+A crate depends only on those above it in this list; the dependency graph is the layering, so a
+cycle or an upward dependency is a design error to fix, not to work around.
 
-4. Refer to specifications only by ID. Never quote, paraphrase or summarize
-   specification text in commits, pull requests, code, code comments or
-   documentation. You may describe what you changed in the code and why you
-   built it that way, as long as every statement can be checked against the
-   change itself without reading the specification. For example:
+| Crate | What it holds |
+|---|---|
+| `elg-core` | errors, logging, UI tasks, app-code panic handling |
+| `elg-geometry` | points, rectangles, transforms, paths |
+| `elg-reactive` | state, bindings, computed values, effects, scopes, timers |
+| `elg-animation` | frame clock, curves, springs, `Animated`, transactions |
+| `elg-paint`, `elg-display` | colours and shape styles; the display list a frame is drawn from |
+| `elg-text` | fonts, shaping, layout of text, glyph atlas |
+| `elg-net` | HTTP fetching and the HTTP cache |
+| `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
+| `elg-platform`, `elg-platform-winit` | the platform interface; its winit implementation |
+| `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
+| `elg-app` | the app, windows and the run loop |
 
-       Run queued effects after event dispatch returns
+Anything that is specific to an operating system lives in the platform crates and nowhere else.
 
-       EventDispatcher::bubble now opens a batch before calling handlers
-       and closes it after the walk, so effects queued by a handler run
-       once the path is no longer in use.
+## Decisions that are settled
 
-       Spec: ELGSPEC-0012.R1
+Do not reopen these in a change; if one is in the way, say so and ask.
 
-   Not: "Implements the requirement that effects must never run while an
-   event is being dispatched."
-5. Every commit that implements requirements must end with a trailer listing
-   their IDs:
+- No C API. Rust is the only public surface.
+- Windowing is winit 0.30, with small per-OS crates for menus, tray, notifications and dialogs.
+  Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30.
+- Text is pure Rust (rustybuzz, swash or skrifa, our own MSDF generation). No HarfBuzz, FreeType or
+  msdfgen.
+- Rendering is wgpu, pinned to exactly `=31.0.1`: GPU image interop uses wgpu-hal hooks that semver
+  does not cover.
+- HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
+- The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
+  that depends on unwinding.
+- New dependencies and system packages need the maintainer's agreement. Say what is needed and why.
 
-       Spec: ELGSPEC-0012.R4, ELGSPEC-0012.R5
+## Porting from the C++
 
-## Commit size
+The C++ is the reference for what Elegance does. Port its intent and what it does that people can
+see, in Rust that reads like Rust.
 
-6. Keep each commit to one logical change and aim for no more than 500
-   changed lines, excluding generated files and lock files. You may go up to
-   700 lines only when splitting further would make review harder; never
-   exceed 700. Split larger work into a sequence of commits that each build
-   and pass the existing tests.
+- Port behaviour, not code. Do not carry over the C++ shape of a function, its argument-order
+  accidents, `std::min` and `std::max` semantics, or what it happens to do with NaN. Non-finite
+  numbers get an ordinary fallback (treat as zero, ignore, or snap), and never a panic or a hang.
+- The C++ tests say what is meant. Port their intent; skip an assertion that only pins down an
+  accident of the C++.
+- Where the C++ is plainly wrong or surprising, say so in the commit and do the sensible thing.
+- Ask for a description of the C++ behaviour before guessing at it, when you can: where it lives,
+  what is observable, which tests cover it.
 
-## Pull requests and pushing
+## How the view layer works
 
-7. Do not open, merge or close pull requests, or push to a remote, without
-   permission from the human operating you. You may ask. Say which action
-   you want to take, and let the human choose whether the permission covers
-   one action, the current session, or is saved to your persistent memory
-   until they revoke it. Stay within what was granted. Permission for one
-   action does not extend to another.
+Most work happens in `elg-ui`. The things below are easy to break and are not obvious from one file.
 
-## Specification files
+- **Elements.** Elements live in an arena (`tree.rs`) and are addressed by `ElementId`. An
+  `ElementKind` gets taken out of its slot while one of its methods runs, so a method that needs the
+  tree goes through the `Layout` or the `TreeRef` it is given. A view is lowered into elements by
+  `ViewNode::lower`, inside the scope of its mount.
+- **Layout does not mount.** Layout borrows the tree, so it cannot make or remove elements. An
+  element that makes or ends children as it is laid out uses `request_sync` and `register_sync`; the
+  tree runs the syncs after the pass and lays out again (`place_settled`).
+- **Effects wait.** Effects are deferred while events are dispatched and while a layout runs.
+  Removal of an element during dispatch is deferred too. End a `Scope` before removing the elements
+  it made.
+- **Two frames.** An element has the frame it was placed to be at (`target_of`) and the frame it is
+  drawn at (`frame_of`), which differs while an animated layout runs. Paint and hit testing use the
+  drawn frame; `arrange` is given the target. Code that saves bounds in `arrange` and uses them to
+  paint or hit test is wrong while something moves.
+- **Leaving elements.** What is going away in an animated change (`If`, `ForEach`, popups) stays
+  under its parent as an exiting child: layouts skip it, painting draws it, and a registered sync
+  removes it when its animation is over.
+- **Floating layer.** Popovers, tooltips and menus are panels of the window's floating layer, not
+  children of what opens them. Dismissal only sets the binding false.
+- **Props and tracking.** A `Prop` read inside an effect or a computed value is tracked. Read what
+  must not subscribe with `untrack` or `peek`. The body of a style is made once.
+- **Accessibility.** Elements describe themselves with `accessibility`; settings from the
+  `accessibility_*` modifiers travel down to the element they describe. Controls that take presses
+  are lowered with `lower_control_with` and get the button role and click action.
 
-8. Do not modify anything under `spec/`. Do not update the `spec/` submodule
-   to a different commit unless a maintainer explicitly asks you to.
+## Style of the code
+
+- Space the code by its steps. A blank line separates one phase of a function from the next, and in a
+  test the setup, the action and the check. Keep functions short and give long ones named helpers.
+  Prefer a few clear `let` bindings to one long chain; one statement to a line.
+- Fields of a struct and variants of an enum stay together, with no blank lines between them in a
+  small one.
+- Comment what the name and type do not say: a unit, a coordinate space, an invariant, why something
+  exists, or a step that is not obvious. A field called `width` needs no comment.
+- `clippy -D warnings` is part of CI. Factor a complex type into an alias; do not silence the lint.
+- Library code does not panic on bad input from apps or from the outside world. Untrusted input
+  (files, network, the clipboard, screen reader requests) is limited and checked.
+- Write documentation so that it stays true: describe what the code does, not what it did in an
+  earlier version.
+
+## Tests
+
+- Test the behaviour a person or an app sees, in the crate that owns it. Name a test for what it
+  shows, in a sentence.
+- GPU tests skip when there is no adapter; set `ELG_GPU_REQUIRED=1` to make that a failure. Real
+  window tests run under `xvfb-run` on the software adapter, at scales 1 and 1.5; `cargo xtask ci`
+  does that when `xvfb-run` is installed.
+- Some state is global to the process: the UI task queue, frame time, the reactive runtime of the
+  thread. A test that depends on it takes the mutex of its file or resets what it set (for example
+  `set_frame_time(0.0)` at its end).
+- Drive the window the way the app does. In `elg-ui` tests, call `window.frame()` between pointer
+  events when effects must run, and put an animated layout under `LayoutAnimationScope` the way the
+  run loop does.
+- A test that cannot fail is not a test. When you add one for a bug, check that it fails without the
+  fix.
+
+## Commits
+
+- One logical change in a commit, with the tests that show it. Build and tests pass at every commit.
+- Size is a recommendation: about 1000 changed lines is a good size, and up to about 1400 is fine when
+  splitting would make the change harder to review. Do not count blank lines, generated files or lock
+  files. A change that is far larger than that usually wants to be two.
+- The subject is a short imperative line. The body says what changed and why it was built that way, in
+  terms of the code, so a reader can check each statement against the diff.
+- No attribution to an AI tool or a vendor in commit messages, pull requests or comments.
+- Do not push, open, merge or close a pull request, or rewrite published history without the
+  maintainer's permission. Permission for one action is not permission for another.

@@ -1,5 +1,5 @@
 //! `cargo xtask design-tokens [--check]`: writes the table of the design tokens that the view layer
-//! ships, from the two token files of the specification, or checks that it is what they say.
+//! ships, from the two token files in `assets/tokens`, or checks that it is what they say.
 //!
 //! Only names and values go into the table. The files are read with a small JSON reader here, so
 //! that nothing but this task depends on one.
@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
-const DESIGN: &str = "spec/assets/views/design-tokens.json";
-const CLASSIC: &str = "spec/assets/views/classic-tokens-2.json";
+const DESIGN: &str = "assets/tokens/design-tokens.json";
+const CLASSIC: &str = "assets/tokens/classic-tokens-2.json";
 const TABLE: &str = "crates/elg-ui/src/tokens/default_tokens.rs";
 
 /// What a JSON file holds.
@@ -331,7 +331,7 @@ fn tokens_of(path: &str) -> Result<Vec<Json>, String> {
 /// What the table file says.
 fn table() -> Result<String, String> {
     let mut out = String::from(
-        "//! The tokens of the default token set, from the token files of the specification.\n\
+        "//! The tokens of the default token set, from the token files in `assets/tokens`.\n\
          //!\n\
          //! Written by `cargo xtask design-tokens`; do not edit it. It holds names and values only.\n\n\
          use super::{Def, Value};\n\n",
@@ -354,9 +354,9 @@ fn table() -> Result<String, String> {
 /// Writes the table, or with `check` says whether it is what the files give.
 pub fn design_tokens(check: bool) -> bool {
     if !Path::new(DESIGN).exists() || !Path::new(CLASSIC).exists() {
-        eprintln!("xtask: the specification is not here, so the design tokens are not checked");
+        eprintln!("xtask: the token files are not in assets/tokens");
 
-        return true;
+        return false;
     }
 
     let wanted = match table() {
