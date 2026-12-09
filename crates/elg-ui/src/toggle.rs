@@ -149,7 +149,8 @@ impl ViewNode for ToggleNode {
         let (label, is_on) = (self.label.clone(), self.is_on.clone());
         let flip = is_on.clone();
 
-        lower_control(
+        let on = is_on.clone();
+        let button = lower_control(
             context,
             "Toggle",
             Rc::new(move || flip.set(!flip.get())),
@@ -159,6 +160,22 @@ impl ViewNode for ToggleNode {
                     is_on,
                     state,
                 })
+            },
+        );
+
+        crate::accessibility::wrap_element(
+            context,
+            button,
+            crate::accessibility::AccessibilitySpec {
+                role: Some(crate::accessibility::AccessRole::Toggle),
+                toggled: Some(Rc::new(move || {
+                    Some(if on.get() {
+                        crate::accessibility::ToggleState::On
+                    } else {
+                        crate::accessibility::ToggleState::Off
+                    })
+                })),
+                ..Default::default()
             },
         )
     }

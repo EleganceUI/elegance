@@ -399,7 +399,58 @@ impl ViewNode for NumberInput {
             })
             .on_pointer_leave(move || hovered.set(false));
 
-        body.lower(context)
+        let element = body.lower(context);
+        let spec = logic.accessibility();
+
+        crate::accessibility::wrap_element(context, element, spec)
+    }
+}
+
+impl Logic {
+    /// What a screen reader is told of the number input, and what it can ask of it.
+    fn accessibility(self: &Rc<Self>) -> crate::accessibility::AccessibilitySpec {
+        use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
+
+        let (described, acting) = (self.clone(), self.clone());
+
+        AccessibilitySpec {
+            describe: Some(Rc::new(move |info| {
+                untrack(|| {
+                    let logic = &described;
+
+                    info.role = AccessRole::Stepper;
+                    info.numeric = Some(logic.value.get());
+                    info.minimum = Some(logic.min()).filter(|min| min.is_finite());
+                    info.maximum = Some(logic.max()).filter(|max| max.is_finite());
+                    info.step = Some(logic.step());
+                    info.disabled = logic.environment.get::<DisabledKey>();
+                    info.can_adjust = !info.disabled;
+                    info.can_set_value = !info.disabled;
+                });
+            })),
+            perform: Some(Rc::new(move |action| {
+                if untrack(|| acting.environment.get::<DisabledKey>()) {
+                    return None;
+                }
+
+                let logic = acting.clone();
+                let number = action.number;
+
+                match action.kind {
+                    AccessibilityActionKind::Increment => {
+                        Some(Box::new(move || logic.step_by(1.0)) as Box<dyn FnOnce()>)
+                    }
+                    AccessibilityActionKind::Decrement => {
+                        Some(Box::new(move || logic.step_by(-1.0)) as Box<dyn FnOnce()>)
+                    }
+                    AccessibilityActionKind::SetNumeric => {
+                        Some(Box::new(move || logic.set(number)) as Box<dyn FnOnce()>)
+                    }
+                    _ => None,
+                }
+            })),
+            ..AccessibilitySpec::default()
+        }
     }
 }
 

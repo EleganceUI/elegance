@@ -1,0 +1,335 @@
+//! What a screen reader is told of a window, and what it can ask.
+
+mod common;
+
+use common::Window;
+use elg_geometry::Size;
+use elg_reactive::State;
+use elg_ui::{
+    AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind,
+    AccessibilityExt, Button, Checkbox, EventExt, IntoView, NumberInput, Progress, ScrollView,
+    Separator, Slider, Text, TextField, Toggle, ToggleState, VStack, ViewExt,
+    build_accessibility_tree, perform_access_request,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+fn tree_of(window: &Window) -> AccessTree {
+    build_accessibility_tree(
+        &window.tree,
+        window.root,
+        "Test",
+        Size::new(100.0, 100.0),
+        window.focus.focused(),
+    )
+}
+
+fn nodes_with(tree: &AccessTree, role: AccessRole) -> Vec<&AccessNode> {
+    tree.nodes
+        .iter()
+        .filter(|node| node.info.role == role)
+        .collect()
+}
+
+fn ask(
+    window: &Window,
+    tree: &AccessTree,
+    node: &AccessNode,
+    kind: AccessibilityActionKind,
+) -> bool {
+    perform_access_request(
+        &window.tree,
+        window.root,
+        &window.focus,
+        tree,
+        node.id,
+        &AccessibilityAction::new(kind),
+    )
+}
+
+#[test]
+fn the_window_is_the_root_and_text_is_a_label_with_what_it_says() {
+    let window = Window::fill(VStack::new().child(Text::new("Hello")).child(Text::new("")));
+    let tree = tree_of(&window);
+
+    assert_eq!(tree.nodes[0].id, AccessTree::ROOT);
+    assert_eq!(tree.nodes[0].info.role, AccessRole::Window);
+    assert_eq!(tree.nodes[0].info.label, "Test");
+
+    // The text that says nothing is left out, and the stack is transparent.
+    let labels = nodes_with(&tree, AccessRole::Label);
+
+    assert_eq!(labels.len(), 1);
+    assert_eq!(labels[0].info.label, "Hello");
+    assert_eq!(tree.nodes[0].children, [labels[0].id]);
+    assert_eq!(tree.focus, AccessTree::ROOT);
+}
+
+#[test]
+fn a_button_is_named_by_the_text_inside_and_a_click_does_what_it_does() {
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    let window = Window::fill(Button::new("Save", move || counted.set(counted.get() + 1)));
+    let tree = tree_of(&window);
+    let buttons = nodes_with(&tree, AccessRole::Button);
+
+    assert_eq!(buttons.len(), 1);
+    assert_eq!(buttons[0].info.label, "Save");
+    assert!(buttons[0].info.can_click && buttons[0].info.can_focus);
+    // Its text is its name and is not a node of its own.
+    assert!(nodes_with(&tree, AccessRole::Label).is_empty());
+
+    assert!(ask(
+        &window,
+        &tree,
+        buttons[0],
+        AccessibilityActionKind::Click
+    ));
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn a_label_that_is_given_wins_and_hidden_views_and_icons_are_left_out() {
+    let window = Window::fill(
+        VStack::new()
+            .child(
+                Button::new(elg_ui::Image::system("phosphor.trash"), || {})
+                    .into_view()
+                    .accessibility_label("Delete draft"),
+            )
+            .child(
+                Text::new("Decoration")
+                    .into_view()
+                    .accessibility_hidden(true),
+            )
+            .child(elg_ui::Image::system("phosphor.heart")),
+    );
+    let tree = tree_of(&window);
+    let buttons = nodes_with(&tree, AccessRole::Button);
+
+    assert_eq!(buttons[0].info.label, "Delete draft");
+    assert!(
+        nodes_with(&tree, AccessRole::Label).is_empty(),
+        "icons and hidden text"
+    );
+}
+
+#[test]
+fn toggles_and_check_boxes_say_their_state_and_a_click_flips_it() {
+    let on = State::new(false);
+    let checked = State::new(true);
+    let mut window = Window::fill(
+        VStack::new()
+            .child(Toggle::new("Wi-Fi", on.binding()))
+            .child(Checkbox::new("Agree", checked.binding())),
+    );
+    let tree = tree_of(&window);
+    let toggles = nodes_with(&tree, AccessRole::Toggle);
+    let boxes = nodes_with(&tree, AccessRole::Checkbox);
+
+    assert_eq!(toggles[0].info.toggled, Some(ToggleState::Off));
+    assert_eq!(toggles[0].info.label, "Wi-Fi");
+    assert_eq!(boxes[0].info.toggled, Some(ToggleState::On));
+
+    assert!(ask(
+        &window,
+        &tree,
+        toggles[0],
+        AccessibilityActionKind::Click
+    ));
+    window.frame();
+
+    assert!(on.get());
+    assert_eq!(
+        nodes_with(&tree_of(&window), AccessRole::Toggle)[0]
+            .info
+            .toggled,
+        Some(ToggleState::On)
+    );
+}
+
+#[test]
+fn a_view_with_an_action_of_its_own_is_clicked_by_it_unless_it_is_disabled() {
+    let done = Rc::new(Cell::new(0));
+    let counted = done.clone();
+    let off = State::new(false);
+    let window = Window::fill(
+        common::square()
+            .frame(20.0, 20.0)
+            .accessibility_action(move || counted.set(counted.get() + 1))
+            .accessibility_label("Record")
+            .disabled(off.clone()),
+    );
+    let tree = tree_of(&window);
+    let record = nodes_with(&tree, AccessRole::Group);
+
+    assert_eq!(record.len(), 1);
+    assert_eq!(record[0].info.label, "Record");
+    assert!(record[0].info.can_click);
+    assert!(ask(
+        &window,
+        &tree,
+        record[0],
+        AccessibilityActionKind::Click
+    ));
+    assert_eq!(done.get(), 1);
+
+    off.set(true);
+
+    let mut window = window;
+
+    window.frame();
+
+    let tree = tree_of(&window);
+    let record = nodes_with(&tree, AccessRole::Group);
+
+    assert!(!ask(
+        &window,
+        &tree,
+        record[0],
+        AccessibilityActionKind::Click
+    ));
+    assert_eq!(done.get(), 1);
+}
+
+#[test]
+fn sliders_steppers_and_progress_have_numbers_and_take_adjustments() {
+    let level = State::new(5.0_f32);
+    let count = State::new(2);
+    let window = Window::fill(
+        VStack::new()
+            .child(Slider::new(level.binding()).min(0.0).max(10.0).step(0.5))
+            .child(NumberInput::integer(count.binding()).min(1.0).max(8.0))
+            .child(Progress::new(0.25))
+            .child(Progress::indeterminate()),
+    );
+    let tree = tree_of(&window);
+    let slider = nodes_with(&tree, AccessRole::Slider)[0];
+
+    assert_eq!(slider.info.numeric, Some(5.0));
+    assert_eq!(
+        (slider.info.minimum, slider.info.maximum),
+        (Some(0.0), Some(10.0))
+    );
+    assert!(slider.info.can_adjust);
+
+    assert!(ask(
+        &window,
+        &tree,
+        slider,
+        AccessibilityActionKind::Decrement
+    ));
+    assert_eq!(level.get(), 4.5);
+
+    let stepper = nodes_with(&tree, AccessRole::Stepper)[0];
+
+    assert_eq!(stepper.info.numeric, Some(2.0));
+    assert_eq!(
+        (stepper.info.minimum, stepper.info.maximum),
+        (Some(1.0), Some(8.0))
+    );
+    assert!(ask(
+        &window,
+        &tree,
+        stepper,
+        AccessibilityActionKind::Increment
+    ));
+    assert_eq!(count.get(), 3);
+
+    let mut set = AccessibilityAction::new(AccessibilityActionKind::SetNumeric);
+
+    set.number = 40.0;
+
+    assert!(perform_access_request(
+        &window.tree,
+        window.root,
+        &window.focus,
+        &tree,
+        stepper.id,
+        &set
+    ));
+    assert_eq!(count.get(), 8);
+
+    let bars = nodes_with(&tree, AccessRole::Progress);
+
+    assert_eq!(bars[0].info.numeric, Some(0.25));
+    assert_eq!(bars[1].info.numeric, None);
+}
+
+#[test]
+fn a_text_field_has_its_text_unless_it_is_a_secret_and_takes_a_new_one() {
+    let text = State::new("abc".to_owned());
+    let window = Window::fill(TextField::new("Name", text.binding()));
+    let tree = tree_of(&window);
+    let field = nodes_with(&tree, AccessRole::TextField)[0];
+
+    assert_eq!(field.info.value, "abc");
+    assert_eq!(field.info.placeholder, "Name");
+
+    let mut set = AccessibilityAction::new(AccessibilityActionKind::SetValue);
+
+    set.text = "new".to_owned();
+
+    assert!(perform_access_request(
+        &window.tree,
+        window.root,
+        &window.focus,
+        &tree,
+        field.id,
+        &set
+    ));
+    assert_eq!(text.get(), "new");
+}
+
+#[test]
+fn a_separator_a_scroll_view_and_the_focus_have_nodes_and_focus_is_taken_by_what_can() {
+    let window = Window::fill(
+        ScrollView::new(
+            VStack::new()
+                .child(Separator::horizontal())
+                .child(Button::new("Go", || {})),
+        )
+        .into_view(),
+    );
+    let tree = tree_of(&window);
+
+    assert_eq!(nodes_with(&tree, AccessRole::ScrollView).len(), 1);
+    assert_eq!(nodes_with(&tree, AccessRole::Separator).len(), 1);
+
+    let button = nodes_with(&tree, AccessRole::Button)[0];
+
+    assert!(ask(&window, &tree, button, AccessibilityActionKind::Focus));
+    assert_eq!(tree_of(&window).focus, button.id);
+
+    // A separator takes no focus.
+    let line = nodes_with(&tree, AccessRole::Separator)[0];
+
+    assert!(!ask(&window, &tree, line, AccessibilityActionKind::Focus));
+}
+
+#[test]
+fn a_covered_page_of_a_navigation_stack_is_left_out() {
+    let path = State::new(Vec::<i32>::new());
+    let mut window = Window::fill(
+        elg_ui::NavigationStack::new(path.clone(), Text::new("Root"), |_: &i32| {
+            Text::new("Page").into_view()
+        })
+        .options(elg_ui::NavigationStackOptions {
+            transition: elg_ui::PageTransition::None,
+            animation: None,
+            ..elg_ui::NavigationStackOptions::default()
+        })
+        .into_view(),
+    );
+
+    path.set(vec![1]);
+    window.frame();
+    window.relayout();
+
+    let labels: Vec<String> = nodes_with(&tree_of(&window), AccessRole::Label)
+        .iter()
+        .map(|node| node.info.label.clone())
+        .collect();
+
+    assert_eq!(labels, ["Page"]);
+}

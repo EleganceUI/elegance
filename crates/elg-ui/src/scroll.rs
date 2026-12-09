@@ -653,6 +653,10 @@ impl ScrollElement {
 }
 
 impl ElementKind for ScrollElement {
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        info.role = crate::accessibility::AccessRole::ScrollView;
+    }
+
     fn name(&self) -> &'static str {
         "ScrollView"
     }

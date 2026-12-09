@@ -276,6 +276,53 @@ struct SliderNode {
 }
 
 impl SliderNode {
+    /// What a screen reader is told of the slider, and what it can ask of it.
+    fn accessibility(
+        &self,
+        environment: &EnvironmentValues,
+        shared: Rc<Shared>,
+    ) -> crate::accessibility::AccessibilitySpec {
+        use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
+
+        let (value, at) = (self.value.clone(), environment.clone());
+        let (shared_for_describe, value_for_describe, at_for_describe) =
+            (shared.clone(), value.clone(), at.clone());
+
+        AccessibilitySpec {
+            describe: Some(Rc::new(move |info| {
+                let range = shared_for_describe.range.get();
+
+                info.role = AccessRole::Slider;
+                info.numeric = Some(f64::from(untrack(|| value_for_describe.get())));
+                info.minimum = Some(f64::from(range.min));
+                info.maximum = Some(f64::from(range.max));
+                info.step = Some(f64::from(range.increment()));
+                info.disabled = untrack(|| at_for_describe.get::<DisabledKey>());
+                info.can_adjust = !info.disabled;
+                info.can_set_value = !info.disabled;
+                info.can_focus = !info.disabled;
+            })),
+            perform: Some(Rc::new(move |action| {
+                if untrack(|| at.get::<DisabledKey>()) {
+                    return None;
+                }
+
+                let range = shared.range.get();
+                let now = untrack(|| value.get());
+                let target = match action.kind {
+                    AccessibilityActionKind::Increment => now + range.increment(),
+                    AccessibilityActionKind::Decrement => now - range.increment(),
+                    AccessibilityActionKind::SetNumeric => action.number as f32,
+                    _ => return None,
+                };
+                let value = value.clone();
+
+                Some(Box::new(move || value.set(range.settle(target))) as Box<dyn FnOnce()>)
+            })),
+            ..AccessibilitySpec::default()
+        }
+    }
+
     /// The range the app gives now, as a prop.
     fn range(&self) -> Prop<Range> {
         let (min, max, step) = (self.min.clone(), self.max.clone(), self.step.clone());
@@ -328,6 +375,7 @@ impl ViewNode for SliderNode {
         ];
 
         let shared = Rc::new(Shared::default());
+        let shared_for_access = shared.clone();
         let handler: HandlerRef = Rc::new(RefCell::new(SliderHandler {
             value: self.value.clone(),
             on_editing_changed: self.on_editing_changed.clone(),
@@ -348,6 +396,7 @@ impl ViewNode for SliderNode {
             },
             focus: focus.map(|focus| (focus, untrack(|| Ring::of(&environment)))),
             shared,
+            access: None,
             fraction: 0.0,
             default_width: 0.0,
         });
@@ -361,6 +410,14 @@ impl ViewNode for SliderNode {
 
             context.tree().attach(id, part);
         }
+
+        let spec = self.accessibility(&environment, shared_for_access);
+
+        context.tree().update_kind::<SliderElement>(id, |element| {
+            element.access = Some(spec);
+
+            Change::None
+        });
 
         id
     }
@@ -458,6 +515,8 @@ struct SliderElement {
     binding: EventBinding,
     focus: Option<(crate::focus::FocusManager, Ring)>,
     shared: Rc<Shared>,
+    /// What a screen reader is told of it.
+    access: Option<crate::accessibility::AccessibilitySpec>,
     /// Where the value is, from 0 to 1.
     fraction: f32,
     default_width: f32,
@@ -475,6 +534,26 @@ impl SliderElement {
 impl ElementKind for SliderElement {
     fn name(&self) -> &'static str {
         "Slider"
+    }
+
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        if let Some(describe) = self
+            .access
+            .as_ref()
+            .and_then(|access| access.describe.as_ref())
+        {
+            describe(info);
+        }
+    }
+
+    fn accessibility_action(
+        &mut self,
+        action: &crate::accessibility::AccessibilityAction,
+    ) -> Option<Box<dyn FnOnce()>> {
+        self.access
+            .as_ref()
+            .and_then(|access| access.perform.as_ref())
+            .and_then(|perform| perform(action))
     }
 
     fn event_binding(&self) -> Option<EventBinding> {

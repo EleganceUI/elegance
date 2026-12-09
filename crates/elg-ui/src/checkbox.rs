@@ -178,7 +178,9 @@ impl ViewNode for CheckboxNode {
             }
         });
 
-        lower_control(context, "Checkbox", action, move |state| {
+        let (checked_now, mixed_for_access, at_access) =
+            (is_checked.clone(), mixed.clone(), environment.clone());
+        let button = lower_control(context, "Checkbox", action, move |state| {
             style.0.make_body(CheckboxConfiguration {
                 label,
                 is_checked,
@@ -186,7 +188,27 @@ impl ViewNode for CheckboxNode {
                 environment,
                 state,
             })
-        })
+        });
+
+        crate::accessibility::wrap_element(
+            context,
+            button,
+            crate::accessibility::AccessibilitySpec {
+                role: Some(crate::accessibility::AccessRole::Checkbox),
+                toggled: Some(Rc::new(move || {
+                    use crate::accessibility::ToggleState;
+
+                    Some(if mixed_for_access.get(&at_access) {
+                        ToggleState::Mixed
+                    } else if checked_now.get() {
+                        ToggleState::On
+                    } else {
+                        ToggleState::Off
+                    })
+                })),
+                ..Default::default()
+            },
+        )
     }
 }
 

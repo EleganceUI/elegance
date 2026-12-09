@@ -380,9 +380,7 @@ impl Editor {
         true
     }
 
-    /// The text is replaced as an assistive technology sets it; the app is told. Nothing here
-    /// does that yet.
-    #[allow(dead_code)]
+    /// The text is replaced as an assistive technology sets it.
     pub fn replace_all(&mut self, value: &str) {
         let cleaned = self.cleaned(value);
 

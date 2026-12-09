@@ -209,6 +209,7 @@ impl EventHandler for ControlHandler {
 /// its frame, so what is inside never sees the press.
 pub(crate) struct ControlElement {
     name: &'static str,
+    action: Rc<dyn Fn()>,
     binding: EventBinding,
     focus: Option<(crate::focus::FocusManager, Ring)>,
 }
@@ -226,6 +227,29 @@ impl ElementKind for ControlElement {
 
     fn event_binding(&self) -> Option<EventBinding> {
         Some(self.binding.clone())
+    }
+
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        info.role = crate::accessibility::AccessRole::Button;
+        info.combine = true;
+        info.disabled = !self.binding.enabled;
+        info.can_click = !info.disabled;
+        info.can_focus = !info.disabled;
+    }
+
+    fn accessibility_action(
+        &mut self,
+        action: &crate::accessibility::AccessibilityAction,
+    ) -> Option<Box<dyn FnOnce()>> {
+        if action.kind != crate::accessibility::AccessibilityActionKind::Click
+            || !self.binding.enabled
+        {
+            return None;
+        }
+
+        let action = self.action.clone();
+
+        Some(Box::new(move || action()))
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -293,6 +317,7 @@ pub(crate) fn lower_control_with(
 
     let slot = Rc::new(Cell::new(None));
     let no_ring = options.no_ring;
+    let access_action = action.clone();
     let handler: HandlerRef = Rc::new(RefCell::new(ControlHandler {
         action,
         environment: environment.clone(),
@@ -307,6 +332,7 @@ pub(crate) fn lower_control_with(
     let focus = untrack(|| Ring::focus_of(&environment)).filter(|_| !no_ring);
     let id = context.tree().insert(ControlElement {
         name,
+        action: access_action,
         binding: EventBinding {
             handler,
             enabled: true,

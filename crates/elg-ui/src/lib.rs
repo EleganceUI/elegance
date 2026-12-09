@@ -1,6 +1,7 @@
 //! The view layer: views, the elements they are mounted as, layout, and the dispatch of input to
 //! them.
 
+mod accessibility;
 mod async_image;
 mod branch;
 mod button;
@@ -67,6 +68,11 @@ mod when;
 #[allow(dead_code)]
 mod wipe;
 
+pub use accessibility::{
+    AccessNode, AccessRole, AccessTarget, AccessTree, AccessibilityAction, AccessibilityActionKind,
+    AccessibilityExt, AccessibilityInfo, AccessibilitySpec, ToggleState, access_id,
+    build_accessibility_tree, element_of_access_id, perform_access_request,
+};
 pub use async_image::{
     AsyncImageOptions, AsyncImagePhase, ImageCacheOptions, async_image, async_image_with,
     clear_image_cache, set_image_cache,

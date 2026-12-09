@@ -331,6 +331,17 @@ impl ElementKind for IndicatorElement {
         Size::new(width, self.metrics.thickness)
     }
 
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        info.role = crate::accessibility::AccessRole::Progress;
+
+        // Busy: no number.
+        if let Some(fraction) = self.fraction {
+            info.numeric = Some(f64::from(fraction.clamp(0.0, 1.0)));
+            info.minimum = Some(0.0);
+            info.maximum = Some(1.0);
+        }
+    }
+
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame = layout.frame_of(id);
 

@@ -196,6 +196,10 @@ impl ElementKind for RasterElement {
         "Image"
     }
 
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        info.role = crate::accessibility::AccessRole::Image;
+    }
+
     /// Its own size, where a picture that was not read is none; a resizable one takes what is
     /// proposed.
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {

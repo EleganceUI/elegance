@@ -173,6 +173,7 @@ impl EventHandler for PageHandler {
 /// What a page holds: layout and painting are those of its content.
 struct PageElement {
     binding: EventBinding,
+    covered: Rc<Cell<bool>>,
 }
 
 impl PageElement {
@@ -184,6 +185,11 @@ impl PageElement {
 impl ElementKind for PageElement {
     fn name(&self) -> &'static str {
         "Page"
+    }
+
+    /// A covered page is not there for a screen reader.
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        info.hidden = self.covered.get();
     }
 
     fn event_binding(&self) -> Option<EventBinding> {
@@ -650,6 +656,7 @@ impl StackContext {
         });
         let covered = Rc::new(Cell::new(false));
         let element = self.tree.insert(PageElement {
+            covered: covered.clone(),
             binding: EventBinding {
                 handler: handler_ref(PageHandler {
                     covered: covered.clone(),
@@ -857,6 +864,7 @@ impl ViewNode for StackNode {
         let root_content = root_scope.run(|| self.root.lower(context));
         let root_covered = Rc::new(Cell::new(false));
         let root_element = tree.insert(PageElement {
+            covered: root_covered.clone(),
             binding: EventBinding {
                 handler: handler_ref(PageHandler {
                     covered: root_covered.clone(),

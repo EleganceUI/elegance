@@ -91,6 +91,25 @@ pub trait ElementKind: Any {
         None
     }
 
+    /// What the element is to a screen reader: its role, its name, its value and what it can do. The
+    /// default is nothing, which makes it transparent: what is inside is seen in its place. Runs
+    /// inside a borrow of the tree, so it must only read what the element keeps, without tracking.
+    fn accessibility(&self, _info: &mut crate::accessibility::AccessibilityInfo) {}
+
+    /// What a screen reader asked of the element, if it does it: the work to do, which runs
+    /// outside the borrow of the tree, as app code does.
+    fn accessibility_action(
+        &mut self,
+        _action: &crate::accessibility::AccessibilityAction,
+    ) -> Option<Box<dyn FnOnce()>> {
+        None
+    }
+
+    /// What the `accessibility_*` modifiers set, for an element that holds them.
+    fn accessibility_spec(&self) -> Option<&crate::accessibility::AccessibilitySpec> {
+        None
+    }
+
     /// Where the item `key` of a lazy list is along the list, if the element is one that has it.
     fn item_offset(&self, _key: &crate::foreach::ItemKey) -> Option<(elg_geometry::Axis, f32)> {
         None
@@ -231,6 +250,21 @@ impl Tree {
         }
     }
 
+    pub(crate) fn access_of(&self, id: ElementId) -> Option<crate::accessibility::Access> {
+        let content = self.get(id)?;
+        let kind = content.kind.as_ref()?;
+        let mut info = crate::accessibility::AccessibilityInfo::default();
+
+        kind.accessibility(&mut info);
+
+        Some(crate::accessibility::Access {
+            info,
+            spec: kind.accessibility_spec().map(|spec| spec.resolve()),
+            children: content.children.clone(),
+            frame: content.layout.frame,
+        })
+    }
+
     /// Takes `id` and everything below it out of the tree, children before their parents.
     fn take_subtree(&mut self, id: ElementId) -> Vec<Box<dyn ElementKind>> {
         let parent = self.get(id).and_then(|content| content.parent);
@@ -359,6 +393,33 @@ impl TreeRef {
     /// Adds an element that has no parent yet.
     pub fn insert(&self, kind: impl ElementKind) -> ElementId {
         self.borrow_mut().insert(Box::new(kind))
+    }
+
+    /// What a screen reader is to know of the element, if it is there.
+    pub(crate) fn access_of(&self, id: ElementId) -> Option<crate::accessibility::Access> {
+        self.borrow().access_of(id)
+    }
+
+    /// Does what a screen reader asked of the element; false when it is gone or cannot.
+    pub fn accessibility_action(
+        &self,
+        id: ElementId,
+        action: &crate::accessibility::AccessibilityAction,
+    ) -> bool {
+        let work = self
+            .borrow_mut()
+            .with_taken(id, |_, kind| kind.accessibility_action(action))
+            .flatten();
+
+        // What it does may be app code, so it runs where the tree is not borrowed.
+        match work {
+            Some(work) => {
+                work();
+
+                true
+            }
+            None => false,
+        }
     }
 
     /// Whether the element is still in the tree.

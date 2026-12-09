@@ -326,6 +326,10 @@ struct DividerElement {
 }
 
 impl ElementKind for DividerElement {
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        info.hidden = true;
+    }
+
     fn name(&self) -> &'static str {
         "SplitDivider"
     }

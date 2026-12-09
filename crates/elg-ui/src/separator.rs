@@ -114,6 +114,13 @@ impl ViewNode for Separator {
                 }),
         };
 
-        body.lower(context)
+        crate::accessibility::wrap_element(
+            context,
+            body.lower(context),
+            crate::accessibility::AccessibilitySpec {
+                role: Some(crate::accessibility::AccessRole::Separator),
+                ..Default::default()
+            },
+        )
     }
 }

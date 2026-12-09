@@ -222,6 +222,20 @@ impl ElementKind for TextElement {
         "Text"
     }
 
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        let data = self.data.borrow();
+
+        // Icons are for the eye, and what is empty has nothing to read.
+        if data.content.is_empty() || data.font.family().starts_with("elg.icons.") {
+            info.hidden = true;
+
+            return;
+        }
+
+        info.role = crate::accessibility::AccessRole::Label;
+        info.label = data.content.clone();
+    }
+
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
         self.data
             .borrow()
