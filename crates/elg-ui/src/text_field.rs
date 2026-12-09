@@ -255,6 +255,7 @@ impl ViewNode for TextField {
         let style = untrack(|| environment.get::<TextFieldStyleKey>());
         let body = style.0.make_body(configuration);
 
+        let access_state = state.clone();
         let handler: HandlerRef = Rc::new(RefCell::new(FieldHandler {
             state,
             environment: environment.clone(),
@@ -264,6 +265,7 @@ impl ViewNode for TextField {
             hovered,
         }));
         let id = context.tree().insert(FieldElement {
+            state: access_state,
             binding: EventBinding {
                 handler,
                 enabled: true,
@@ -293,6 +295,8 @@ impl ViewNode for TextField {
 /// The element of a field: it is hit in all of its frame, and lays out and paints what the style made.
 struct FieldElement {
     binding: EventBinding,
+    /// What a screen reader is told of the field, and what it sets in it.
+    state: Shared,
 }
 
 impl FieldElement {
@@ -304,6 +308,74 @@ impl FieldElement {
 impl ElementKind for FieldElement {
     fn name(&self) -> &'static str {
         "TextField"
+    }
+
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        use crate::accessibility::AccessRole;
+
+        let state = self.state.borrow();
+
+        info.role = if state.editor.is_secure() {
+            AccessRole::PasswordField
+        } else if state.editor.is_area() {
+            AccessRole::TextArea
+        } else {
+            AccessRole::TextField
+        };
+        // A secret is not told.
+        info.value = if state.editor.is_secure() {
+            String::new()
+        } else {
+            state.editor.text().to_owned()
+        };
+        info.placeholder = state.placeholder.clone();
+        info.label = state.placeholder.clone();
+        info.disabled = !state.enabled;
+        info.can_focus = state.enabled;
+        info.can_set_value = state.enabled;
+    }
+
+    fn accessibility_action(
+        &mut self,
+        action: &crate::accessibility::AccessibilityAction,
+    ) -> Option<Box<dyn FnOnce()>> {
+        use crate::accessibility::AccessibilityActionKind;
+
+        if action.kind != AccessibilityActionKind::SetValue || !self.state.borrow().enabled {
+            return None;
+        }
+
+        let (state, text) = (self.state.clone(), action.text.clone());
+
+        Some(Box::new(move || {
+            let (changed, binding, tree, id) = {
+                let mut state = state.borrow_mut();
+
+                state.editor.replace_all(&text);
+                state.restart_blink();
+                state.refresh_geometry();
+
+                let changed = state
+                    .editor
+                    .take_dirty()
+                    .then(|| state.editor.text().to_owned());
+
+                (
+                    changed,
+                    state.binding.clone(),
+                    state.tree(),
+                    state.editor_id,
+                )
+            };
+
+            if let Some(text) = changed {
+                binding.set(text);
+            }
+
+            if let (Some(tree), Some(id)) = (tree, id) {
+                tree.invalidate_layout(id);
+            }
+        }))
     }
 
     fn event_binding(&self) -> Option<EventBinding> {
@@ -522,74 +594,6 @@ struct EditorElement {
 impl ElementKind for EditorElement {
     fn name(&self) -> &'static str {
         "TextEditor"
-    }
-
-    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
-        use crate::accessibility::AccessRole;
-
-        let state = self.state.borrow();
-
-        info.role = if state.editor.is_secure() {
-            AccessRole::PasswordField
-        } else if state.editor.is_area() {
-            AccessRole::TextArea
-        } else {
-            AccessRole::TextField
-        };
-        // A secret is not told.
-        info.value = if state.editor.is_secure() {
-            String::new()
-        } else {
-            state.editor.text().to_owned()
-        };
-        info.placeholder = state.placeholder.clone();
-        info.label = state.placeholder.clone();
-        info.disabled = !state.enabled;
-        info.can_focus = state.enabled;
-        info.can_set_value = state.enabled;
-    }
-
-    fn accessibility_action(
-        &mut self,
-        action: &crate::accessibility::AccessibilityAction,
-    ) -> Option<Box<dyn FnOnce()>> {
-        use crate::accessibility::AccessibilityActionKind;
-
-        if action.kind != AccessibilityActionKind::SetValue || !self.state.borrow().enabled {
-            return None;
-        }
-
-        let (state, text) = (self.state.clone(), action.text.clone());
-
-        Some(Box::new(move || {
-            let (changed, binding, tree, id) = {
-                let mut state = state.borrow_mut();
-
-                state.editor.replace_all(&text);
-                state.restart_blink();
-                state.refresh_geometry();
-
-                let changed = state
-                    .editor
-                    .take_dirty()
-                    .then(|| state.editor.text().to_owned());
-
-                (
-                    changed,
-                    state.binding.clone(),
-                    state.tree(),
-                    state.editor_id,
-                )
-            };
-
-            if let Some(text) = changed {
-                binding.set(text);
-            }
-
-            if let (Some(tree), Some(id)) = (tree, id) {
-                tree.invalidate_layout(id);
-            }
-        }))
     }
 
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {

@@ -143,6 +143,9 @@ fn run() -> Result<(), String> {
         return Err("a second platform was made".into());
     }
 
+    // Making a window makes the adapter for screen readers of it, which connects to the bus of
+    // them on a thread of its own: with none running that does not hold up the window.
+    let making = Instant::now();
     let window = platform
         .create_window(&WindowDesc {
             title: "Elegance smoke".into(),
@@ -150,6 +153,15 @@ fn run() -> Result<(), String> {
             ..WindowDesc::default()
         })
         .map_err(|e| e.to_string())?;
+
+    println!(
+        "window_smoke: the window was made in {:?}",
+        making.elapsed()
+    );
+
+    if making.elapsed() > Duration::from_secs(2) {
+        return Err("making the window took long".into());
+    }
 
     // The window is made hidden.
     if platform.window(window).ok_or("no window")?.visible() {
@@ -376,7 +388,18 @@ fn run() -> Result<(), String> {
     platform.wait_event(Some(WAIT));
     platform.window(window).ok_or("no window")?.request_close();
 
+    let destroying = Instant::now();
+
     platform.destroy_window(window);
+
+    println!(
+        "window_smoke: the window went in {:?}",
+        destroying.elapsed()
+    );
+
+    if destroying.elapsed() > Duration::from_millis(500) {
+        return Err("destroying the window took long".into());
+    }
 
     // Nothing is told of a window that is gone.
     for event in pump(&mut platform, Duration::from_millis(200)) {

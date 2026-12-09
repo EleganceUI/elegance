@@ -333,3 +333,55 @@ fn a_covered_page_of_a_navigation_stack_is_left_out() {
 
     assert_eq!(labels, ["Page"]);
 }
+
+#[test]
+fn a_focused_text_field_is_the_focus_of_the_tree_and_a_screen_reader_can_focus_it() {
+    let text = State::new(String::new());
+    let window = Window::fill(
+        VStack::new()
+            .child(Button::new("Other", || {}))
+            .child(TextField::new("Name", text.binding())),
+    );
+    let tree = tree_of(&window);
+    let field = nodes_with(&tree, AccessRole::TextField)[0];
+
+    assert!(field.info.can_focus);
+    assert!(ask(&window, &tree, field, AccessibilityActionKind::Focus));
+
+    // The window has focus where the field has it, and the node of the field is the one.
+    assert_ne!(window.focus.focused(), None);
+    assert_eq!(tree_of(&window).focus, field.id);
+}
+
+#[test]
+fn a_node_is_where_it_is_drawn_when_a_scroll_view_moved_what_is_in_it() {
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .child(common::square().frame(100.0, 80.0))
+                .child(Button::new("Go", || {}))
+                .child(common::square().frame(100.0, 400.0)),
+        )
+        .into_view(),
+        100.0,
+        100.0,
+    );
+    let at = |window: &Window| {
+        let tree = tree_of(window);
+
+        nodes_with(&tree, AccessRole::Button)[0].bounds.y
+    };
+    let before = at(&window);
+    let mut event = elg_ui::ScrollEvent::new(elg_geometry::Point::new(50.0, 50.0), 0.0, 50.0);
+
+    event.precise = true;
+    window.events.scroll(event);
+    window.frame();
+    window.relayout();
+
+    assert!(
+        (at(&window) - (before - 50.0)).abs() < 0.01,
+        "{before} {}",
+        at(&window)
+    );
+}

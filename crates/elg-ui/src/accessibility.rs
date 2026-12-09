@@ -310,7 +310,12 @@ impl Builder<'_> {
         let mut node = AccessNode {
             id: access_id(element),
             info: AccessibilityInfo::default(),
-            bounds: access.frame,
+            // Where it is drawn: what scrolls or is offset is not where it was laid out.
+            bounds: {
+                let shift = self.tree.drawn_shift(element);
+
+                access.frame.translated(shift.x, shift.y)
+            },
             children: Vec::new(),
         };
 
