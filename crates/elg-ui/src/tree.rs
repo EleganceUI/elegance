@@ -410,6 +410,34 @@ impl TreeRef {
         tree.invalidate_layout(parent);
     }
 
+    /// Puts the children of `parent` in `order`, which is some of them. Those it leaves out, which
+    /// are waiting to be removed, stay after them.
+    pub(crate) fn set_child_order(&self, parent: ElementId, order: &[ElementId]) {
+        let mut tree = self.borrow_mut();
+
+        let Some(content) = tree.get_mut(parent) else {
+            return;
+        };
+
+        let mut children: Vec<ElementId> = order
+            .iter()
+            .copied()
+            .filter(|id| content.children.contains(id))
+            .collect();
+
+        children.extend(
+            content
+                .children
+                .iter()
+                .copied()
+                .filter(|id| !order.contains(id)),
+        );
+
+        content.children = children;
+
+        tree.invalidate_layout(parent);
+    }
+
     /// Starts noting the elements made, until [`end_recording`](Self::end_recording).
     pub(crate) fn begin_recording(&self) {
         self.borrow_mut().recordings.push(Vec::new());

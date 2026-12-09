@@ -19,6 +19,7 @@ mod field_state;
 mod focus;
 mod focus_ring;
 mod font;
+mod foreach;
 mod frame;
 mod gestures;
 mod grid;
@@ -73,6 +74,7 @@ pub use events::{
 };
 pub use focus::{FocusKey, FocusManager, TextInputState};
 pub use font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
+pub use foreach::{ForEach, IntoItemKey, ItemKey};
 pub use frame::{Frame, build_frame};
 pub use gestures::{
     DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
