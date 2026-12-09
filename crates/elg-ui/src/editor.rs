@@ -194,6 +194,8 @@ pub(crate) struct Editor {
     composition: String,
     composition_cursor: usize,
     secure: bool,
+    /// It was a secure field at some time, so what it held may have been a secret.
+    was_secure: bool,
     area: bool,
     max_lines: usize,
     geometry: Geometry,
@@ -208,7 +210,7 @@ pub(crate) struct Editor {
 
 impl Drop for Editor {
     fn drop(&mut self) {
-        if self.secure {
+        if self.secure || self.was_secure {
             wipe_in_place(&mut self.text);
             wipe_in_place(&mut self.composition);
             self.discard_history();
@@ -226,6 +228,7 @@ impl Editor {
             composition: String::new(),
             composition_cursor: 0,
             secure: false,
+            was_secure: false,
             area,
             max_lines: 1,
             geometry: Geometry::plain(""),
@@ -399,6 +402,7 @@ impl Editor {
 
         if secure {
             self.discard_history();
+            self.was_secure = true;
         }
 
         self.secure = secure;
