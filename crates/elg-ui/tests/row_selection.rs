@@ -7,9 +7,9 @@ use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, Button,
-    EffectsExt, EventExt, ForEach, HStack, IntoView, KeyKind, PlainRowStyle, PointerKind,
-    RowConfiguration, RowSelectedKey, RowStyle, RowStyleExt, SelectionExt, VStack, View, ViewExt,
-    build_accessibility_tree, perform_access_request,
+    EffectsExt, EventExt, ForEach, HStack, IntoView, KeyKind, LazyVStack, PlainRowStyle,
+    PointerKind, RowConfiguration, RowSelectedKey, RowStyle, RowStyleExt, ScrollView, SelectionExt,
+    VStack, View, ViewExt, build_accessibility_tree, perform_access_request,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -531,4 +531,47 @@ fn the_default_style_fills_the_selected_row_with_the_tint_and_builds_when_disabl
             .row_style(elg_ui::HighlightRowStyle::new().corner_radius(0.0))
             .disabled(true),
     );
+}
+
+#[test]
+fn the_rows_of_a_lazy_stack_are_selected_by_key_built_or_not() {
+    elg_animation::set_frame_time(100.0);
+
+    let chosen = State::new(None::<i32>);
+    let items: Vec<i32> = (0..1000).collect();
+    let mut window = Window::fill(ScrollView::new(
+        LazyVStack::new(ForEach::new(
+            State::new(items),
+            |item| *item,
+            |_| square().frame(100.0, 20.0),
+        ))
+        .spacing(0.0)
+        .selection(chosen.clone())
+        .row_style(PlainRowStyle),
+    ));
+
+    flush(&mut window);
+    window.click(50.0, 50.0);
+    flush(&mut window);
+    assert_eq!(chosen.get(), Some(2));
+
+    // End is a row that is far out of what is made, and the stack scrolls to it.
+    press(&mut window, Key::End, Modifiers::default());
+
+    for step in 0..40 {
+        elg_animation::set_frame_time(100.0 + f64::from(step) * 0.05);
+        flush(&mut window);
+    }
+
+    assert_eq!(chosen.get(), Some(999));
+
+    // The last row is at the bottom of the view.
+    window.click(50.0, 90.0);
+    flush(&mut window);
+    assert_eq!(chosen.get(), Some(999));
+
+    press(&mut window, Key::Up, Modifiers::default());
+    assert_eq!(chosen.get(), Some(998));
+
+    elg_animation::set_frame_time(0.0);
 }

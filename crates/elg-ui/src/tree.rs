@@ -520,6 +520,37 @@ impl TreeRef {
         tree.invalidate_layout(parent);
     }
 
+    /// Asks, outside a layout, for `id` to be synced after the next one.
+    pub(crate) fn request_sync(&self, id: ElementId) {
+        self.borrow_mut().pending_syncs.push(id);
+    }
+
+    /// The first list inside `root`, `root` included, that has the item `key`: it, which way it
+    /// goes, and how far along that is the item, as far as it is known.
+    pub(crate) fn item_offset(
+        &self,
+        root: ElementId,
+        key: &crate::foreach::ItemKey,
+    ) -> Option<(ElementId, elg_geometry::Axis, f32)> {
+        let mut pending = vec![root];
+
+        while let Some(id) = pending.pop() {
+            let found = self
+                .borrow()
+                .get(id)
+                .and_then(|content| content.kind.as_ref())
+                .and_then(|kind| kind.item_offset(key));
+
+            if let Some((axis, offset)) = found {
+                return Some((id, axis, offset));
+            }
+
+            pending.extend(self.children(id));
+        }
+
+        None
+    }
+
     /// What is done for `id` when it asks to be synced: it makes and ends its children, which a layout
     /// that has the tree cannot do.
     pub(crate) fn register_sync(&self, id: ElementId, sync: Rc<dyn Fn()>) {
@@ -674,9 +705,15 @@ impl TreeRef {
     /// Scrolls the views that scroll what is around the element `id` far enough that it is in
     /// sight, where it is drawn now, and returns whether any scrolled.
     pub fn reveal(&self, id: ElementId) -> bool {
-        let Some(frame) = self.frame(id) else {
-            return false;
-        };
+        match self.frame(id) {
+            Some(frame) => self.reveal_rect(id, frame),
+            None => false,
+        }
+    }
+
+    /// The same for `frame`, a rectangle in the space that the element is laid out in, which need
+    /// not be where the element is: a place in it that is not made yet.
+    pub fn reveal_rect(&self, id: ElementId, frame: elg_geometry::Rect) -> bool {
         let shift = self.drawn_shift(id);
         let drawn = frame.translated(shift.x, shift.y);
         let mut scrolled = false;

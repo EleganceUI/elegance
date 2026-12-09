@@ -430,6 +430,12 @@ impl Lazy {
 
 impl ViewNode for LazyStack {
     fn lower(&self, context: &LowerContext) -> ElementId {
+        // The first list to take the selection of rows has them; what is inside its rows does not.
+        let items = match context.rows() {
+            Some(rows) => rows.claim(&self.items, Some(self.axis)),
+            None => self.items.clone(),
+        };
+        let context = &context.with_rows(None);
         let spacing = self.spacing.unwrap_or(crate::layout::DEFAULT_STACK_SPACING);
         // Read where the stack is made, where the tokens are.
         let separators = self.separators.as_ref().map(|separators| {
@@ -498,7 +504,7 @@ impl ViewNode for LazyStack {
         }
 
         // Reading the items subscribes this effect; making the views of the rows does not.
-        let (items, environment) = (self.items.clone(), context.environment().clone());
+        let (items, environment) = (items, context.environment().clone());
         let target = lazy.clone();
 
         effect(move || {

@@ -106,6 +106,9 @@ macro_rules! selections {
 
 selections!(State, Binding);
 
+/// How many layouts are tried to bring a row into sight that was not made.
+const REVEAL_TRIES: u8 = 8;
+
 /// What is done with the key of a row that is activated.
 type Activate = Box<dyn Fn(&ItemKey)>;
 
@@ -175,6 +178,10 @@ pub(crate) struct RowSelection {
     axis: Cell<Axis>,
     rows: RefCell<HashMap<ItemKey, ElementId>>,
     tree: RefCell<Option<WeakTreeRef>>,
+    /// The element of the stack, which finishes revealing a row that was not made.
+    list: Cell<Option<ElementId>>,
+    /// The row to bring into sight once it is made, and how many more tries it has.
+    pending: RefCell<Option<(ItemKey, u8)>>,
     focus: Option<FocusManager>,
 }
 
@@ -194,6 +201,8 @@ impl RowSelection {
             axis: Cell::new(Axis::Vertical),
             rows: RefCell::default(),
             tree: RefCell::default(),
+            list: Cell::new(None),
+            pending: RefCell::default(),
             focus: untrack(|| environment.get::<FocusKey>()),
         }
     }
@@ -315,13 +324,67 @@ impl RowSelection {
         self.reveal(key);
     }
 
-    /// Scrolls the row into sight, if it is made.
+    fn tree(&self) -> Option<crate::tree::TreeRef> {
+        self.tree.borrow().as_ref().and_then(WeakTreeRef::upgrade)
+    }
+
+    /// Scrolls the row into sight. A row that is not made, in a lazy list, is brought near by
+    /// where it is thought to be, and the rest is done when it is made.
     fn reveal(&self, key: &ItemKey) {
         let row = self.rows.borrow().get(key).copied();
-        let tree = self.tree.borrow().as_ref().and_then(WeakTreeRef::upgrade);
 
-        if let (Some(row), Some(tree)) = (row, tree) {
-            tree.reveal(row);
+        match (row, self.tree()) {
+            (Some(row), Some(tree)) => {
+                self.pending.borrow_mut().take();
+                tree.reveal(row);
+            }
+            (None, Some(tree)) => {
+                *self.pending.borrow_mut() = Some((key.clone(), REVEAL_TRIES));
+
+                self.reveal_near(&tree, key);
+            }
+            _ => {}
+        }
+    }
+
+    /// Scrolls to where the item of the list is thought to be, and has the list made again.
+    fn reveal_near(&self, tree: &crate::tree::TreeRef, key: &ItemKey) {
+        let Some(list) = self.list.get() else {
+            return;
+        };
+        let Some((lazy, axis, offset)) = tree.item_offset(list, key) else {
+            return;
+        };
+        let Some(frame) = tree.frame(lazy) else {
+            return;
+        };
+        let place = match axis {
+            Axis::Vertical => Rect::new(frame.x, frame.y + offset, frame.width, 1.0),
+            Axis::Horizontal => Rect::new(frame.x + offset, frame.y, 1.0, frame.height),
+        };
+
+        tree.reveal_rect(lazy, place);
+        tree.request_sync(list);
+    }
+
+    /// After a layout: the row that was to be brought into sight, made now or not yet.
+    fn finish_reveal(&self) {
+        let Some((key, tries)) = self.pending.borrow().clone() else {
+            return;
+        };
+
+        if self.rows.borrow().contains_key(&key) {
+            self.reveal(&key);
+
+            return;
+        }
+
+        *self.pending.borrow_mut() = tries.checked_sub(1).map(|left| (key.clone(), left));
+
+        if tries > 0
+            && let Some(tree) = self.tree()
+        {
+            self.reveal_near(&tree, &key);
         }
     }
 
@@ -682,6 +745,17 @@ impl ViewNode for RowNode {
             move |_, id| {
                 registered.rows.borrow_mut().insert(row_key.clone(), id);
 
+                // A row that was to be brought into sight is in the tree: its place is known after
+                // the next layout.
+                if let (Some((pending, _)), Some(list), Some(tree)) = (
+                    registered.pending.borrow().as_ref(),
+                    registered.list.get(),
+                    registered.tree(),
+                ) && *pending == row_key
+                {
+                    tree.request_sync(list);
+                }
+
                 // A row that is made again for a key is in the map before the old one ends.
                 let (selection, key) = (registered.clone(), row_key.clone());
 
@@ -871,6 +945,12 @@ impl ViewNode for SelectionNode {
             ..AccessibilitySpec::default()
         };
         let id = with_accessibility(list, spec).lower(context);
+        let finishing = selection.clone();
+
+        selection.list.set(Some(id));
+        context
+            .tree()
+            .register_sync(id, Rc::new(move || finishing.finish_reveal()));
 
         if !selection.claimed.get() {
             log_warning("selection(): there is no stack over a ForEach inside to take the rows");
