@@ -658,3 +658,95 @@ fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
     );
     assert!(x + width <= 800.0 && y + height <= 600.0);
 }
+
+#[test]
+fn right_opens_a_submenu_as_a_popup_of_the_menu_and_left_closes_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let window = elg_platform::WindowId(1);
+    let ran = Rc::new(std::cell::Cell::new(0));
+    let counted = ran.clone();
+    let view = elg_ui::MenuButton::new("File", move || {
+        let counted = counted.clone();
+
+        elg_ui::Menu::new()
+            .child(elg_ui::Submenu::new("More", move || {
+                let counted = counted.clone();
+
+                elg_ui::Menu::new()
+                    .child(elg_ui::MenuItem::new("Deep", move || {
+                        counted.set(counted.get() + 1)
+                    }))
+                    .into_view()
+            }))
+            .into_view()
+    })
+    .into_view();
+    let seen: Rc<RefCell<Vec<(usize, usize)>>> = Rc::default();
+    let noted = seen.clone();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Submenu").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                let note = |log: &Control| {
+                    noted.borrow_mut().push((
+                        log.popup_windows.borrow().len(),
+                        log.destroyed.borrow().len(),
+                    ));
+                };
+
+                match turn {
+                    6 => {
+                        log.send(pointer(window, true, (200.0, 150.0)));
+                        log.send(pointer(window, false, (200.0, 150.0)));
+                    }
+                    // The first row is the submenu: Right opens it.
+                    10 => {
+                        log.send(key(window, elg_app::Key::Down));
+                        log.send(key(window, elg_app::Key::Right));
+                    }
+                    16 => {
+                        note(&log);
+                        log.send(key(window, elg_app::Key::Left));
+                    }
+                    22 => {
+                        note(&log);
+                        handle.quit();
+                    }
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    // Two windows were made, the submenu of the first; Left took the submenu away and not the menu.
+    assert_eq!(*seen.borrow(), [(2, 0), (2, 1)]);
+
+    let windows = h.control.popup_windows.borrow();
+
+    assert_eq!(windows[1].1.parent, windows[0].0, "a popup of the menu");
+}
