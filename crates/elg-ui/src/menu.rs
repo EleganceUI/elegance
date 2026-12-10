@@ -5,6 +5,7 @@
 use crate::accessibility::AccessibilityExt;
 use crate::branch::If;
 use crate::button::{ButtonConfiguration, ButtonStyleKey};
+use crate::callback;
 use crate::control::{ControlOptions, lower_control_with};
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
@@ -348,10 +349,10 @@ pub struct MenuItem {
 }
 
 impl MenuItem {
-    pub fn new(title: impl IntoProp<String>, action: impl Fn() + 'static) -> Self {
+    pub fn new(title: impl IntoProp<String>, action: impl FnMut() + 'static) -> Self {
         Self {
             title: title.into_prop(),
-            action: Rc::new(action),
+            action: callback::action(action),
             shortcut: String::new().into_prop(),
             destructive: false.into_prop(),
             checked: None,

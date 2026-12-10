@@ -17,7 +17,7 @@ impl<S: IntoProp<String>> ElgNew<(S,)> for Text {
     }
 }
 
-impl<L: IntoLabel, F: Fn() + 'static> ElgNew<(L, F)> for Button {
+impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for Button {
     type Out = Button;
 
     fn elg_new((label, action): (L, F)) -> Button {

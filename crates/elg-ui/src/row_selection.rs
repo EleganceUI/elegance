@@ -2,6 +2,7 @@
 //! their keys in the list, drawn by a style.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
+use crate::callback;
 use crate::decoration::DecorationExt;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
@@ -1012,10 +1013,10 @@ impl<K> Default for SelectionOptions<K> {
     }
 }
 
-impl<K> SelectionOptions<K> {
+impl<K: 'static> SelectionOptions<K> {
     /// Called with the key of the row that Enter or a double click activates.
-    pub fn on_activate(mut self, on_activate: impl Fn(&K) + 'static) -> Self {
-        self.on_activate = Some(Rc::new(on_activate));
+    pub fn on_activate(mut self, on_activate: impl FnMut(&K) + 'static) -> Self {
+        self.on_activate = Some(callback::action_with(on_activate));
 
         self
     }

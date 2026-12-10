@@ -2,13 +2,14 @@
 
 use elegance::prelude::*;
 
-fn counter(count: State<i32>) -> View {
-    let step = count;
-
+fn counter(mut count: State<i32>) -> View {
     elg! {
         VStack(spacing: 16) {
             Text("{count}")
-            Button("+", move || step.set(step.get() + 1))
+            HStack {
+                Button("−", move || count -= 1)
+                Button("+", move || count += 1)
+            }
         }
     }
     .into_view()
@@ -72,4 +73,63 @@ fn a_view_made_with_the_dsl_is_laid_out_as_the_views_it_names() {
 
     // The wider of the two, and the two heights with the spacing between.
     assert_eq!((frame.width, frame.height), (50.0, 40.0));
+}
+
+#[test]
+fn count_plus_equals_one_in_a_closure_changes_the_state_when_the_view_is_clicked() {
+    use elg_geometry::{Point, ProposedSize};
+    use elg_platform::{Modifiers, PointerButton};
+    use elg_ui::{
+        EnvironmentValues, EventDispatcher, FocusKey, FocusManager, Mount, PointerKind, TreeRef,
+    };
+
+    let count = State::new(0);
+    let mut up = count;
+    let mut down = count;
+    let view = elg! {
+        VStack(spacing: 0) {
+            Rectangle().fill(.accent).frame(50, 20).on_click(move |_| up += 2)
+            Rectangle().fill(.danger).frame(50, 20).on_click(move |_| down -= 1)
+        }
+    };
+    let tree = TreeRef::new();
+    let focus = FocusManager::new(&tree);
+    let mut environment = EnvironmentValues::new();
+
+    environment.set::<FocusKey>(Some(focus.clone()));
+
+    let mount = Mount::new(&tree, &view.into_view(), environment);
+    let proposal = ProposedSize {
+        width: Some(100.0),
+        height: Some(100.0),
+    };
+
+    tree.place_settled(mount.root(), Point::default(), proposal);
+
+    let mut events = EventDispatcher::new(&tree, mount.root(), focus);
+    let mut click = |y: f32| {
+        let at = Point::new(10.0, y);
+
+        events.pointer_moved(at);
+        events.pointer_button(
+            PointerKind::Down,
+            at,
+            PointerButton::Left,
+            1,
+            Modifiers::default(),
+        );
+        events.pointer_button(
+            PointerKind::Up,
+            at,
+            PointerButton::Left,
+            1,
+            Modifiers::default(),
+        );
+    };
+
+    click(10.0);
+    click(10.0);
+    click(30.0);
+
+    assert_eq!(count.peek(), 3);
 }

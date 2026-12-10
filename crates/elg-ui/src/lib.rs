@@ -5,6 +5,7 @@ mod accessibility;
 mod async_image;
 mod branch;
 mod button;
+mod callback;
 mod canvas;
 mod checkbox;
 mod clipboard;

@@ -1,5 +1,6 @@
 //! The handlers that views are given with modifiers, and the modifiers.
 
+use crate::callback;
 use crate::environment::EnvironmentValues;
 use crate::environment_ext::EnvironmentExt;
 use crate::event_element::{
@@ -314,66 +315,66 @@ impl EventHandler for ActivateHandler {
 pub trait EventExt: IntoView + Sized {
     /// Pointer events, with locations from the top left corner of the view. Return whether the
     /// event is consumed: a consumed press captures the pointer.
-    fn on_pointer(self, action: impl Fn(&PointerEvent) -> bool + 'static) -> View {
+    fn on_pointer(self, action: impl FnMut(&PointerEvent) -> bool + 'static) -> View {
         pointer_in(self, EventPhase::Bubble, action)
     }
 
     /// The same, heard before the handlers of the views inside this one.
-    fn on_pointer_capture(self, action: impl Fn(&PointerEvent) -> bool + 'static) -> View {
+    fn on_pointer_capture(self, action: impl FnMut(&PointerEvent) -> bool + 'static) -> View {
         pointer_in(self, EventPhase::Capture, action)
     }
 
     /// Wheel and touch pad scrolling, with locations from the top left corner of the view.
-    fn on_scroll(self, action: impl Fn(&ScrollEvent) -> bool + 'static) -> View {
+    fn on_scroll(self, action: impl FnMut(&ScrollEvent) -> bool + 'static) -> View {
         scroll_in(self, EventPhase::Bubble, action)
     }
 
-    fn on_scroll_capture(self, action: impl Fn(&ScrollEvent) -> bool + 'static) -> View {
+    fn on_scroll_capture(self, action: impl FnMut(&ScrollEvent) -> bool + 'static) -> View {
         scroll_in(self, EventPhase::Capture, action)
     }
 
     /// Key presses and releases, while the view or something inside it has focus.
-    fn on_key(self, action: impl Fn(&KeyEvent) -> bool + 'static) -> View {
+    fn on_key(self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> View {
         key_in(self, EventPhase::Bubble, action)
     }
 
-    fn on_key_capture(self, action: impl Fn(&KeyEvent) -> bool + 'static) -> View {
+    fn on_key_capture(self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> View {
         key_in(self, EventPhase::Capture, action)
     }
 
     /// Runs `action` each time `key` goes down, which it takes.
-    fn on_key_press(self, key: Key, action: impl Fn() + 'static) -> View {
+    fn on_key_press(self, key: Key, action: impl FnMut() + 'static) -> View {
         self.on_key(key_press(key, action))
     }
 
-    fn on_key_press_capture(self, key: Key, action: impl Fn() + 'static) -> View {
+    fn on_key_press_capture(self, key: Key, action: impl FnMut() + 'static) -> View {
         self.on_key_capture(key_press(key, action))
     }
 
     /// Text typed while the view has focus. The view takes keyboard focus, and the platform's text
     /// input is on while it has it.
-    fn on_text_input(self, action: impl Fn(&TextInputEvent) -> bool + 'static) -> View {
+    fn on_text_input(self, action: impl FnMut(&TextInputEvent) -> bool + 'static) -> View {
         text_input_in(self, EventPhase::Bubble, action)
     }
 
     /// The same, heard before the views inside this one, which this one does not make focusable.
-    fn on_text_input_capture(self, action: impl Fn(&TextInputEvent) -> bool + 'static) -> View {
+    fn on_text_input_capture(self, action: impl FnMut(&TextInputEvent) -> bool + 'static) -> View {
         text_input_in(self, EventPhase::Capture, action)
     }
 
     /// Runs `action` when the left button is pressed and released inside the view.
-    fn on_click(self, action: impl Fn(&ClickEvent) + 'static) -> View {
+    fn on_click(self, action: impl FnMut(&ClickEvent) + 'static) -> View {
         self.on_click_with(action, |options| options)
     }
 
     /// Runs `action` for the clicks that `options` say.
     fn on_click_with(
         self,
-        action: impl Fn(&ClickEvent) + 'static,
+        action: impl FnMut(&ClickEvent) + 'static,
         options: impl FnOnce(ClickOptions) -> ClickOptions,
     ) -> View {
         let options = options(ClickOptions::default());
-        let action: Rc<dyn Fn(&ClickEvent)> = Rc::new(action);
+        let action = callback::action_with(action);
 
         handled_marking(
             self,
@@ -389,13 +390,13 @@ pub trait EventExt: IntoView + Sized {
     }
 
     /// Runs `action` on the second click, and lets the first one go on to the views outside.
-    fn on_double_click(self, action: impl Fn(&ClickEvent) + 'static) -> View {
+    fn on_double_click(self, action: impl FnMut(&ClickEvent) + 'static) -> View {
         self.on_click_with(action, |options| options.count(2))
     }
 
     /// Runs `action` on a click, or on Space or Enter with focus, while the view is enabled.
-    fn on_activate(self, action: impl Fn() + 'static) -> View {
-        let action: Rc<dyn Fn()> = Rc::new(action);
+    fn on_activate(self, action: impl FnMut() + 'static) -> View {
+        let action = callback::action(action);
 
         handled_marking(
             self,
@@ -411,12 +412,12 @@ pub trait EventExt: IntoView + Sized {
     }
 
     /// Tells `action` whether the pointer is over the view, after the hover delay.
-    fn on_hover_change(self, action: impl Fn(bool) + 'static) -> View {
+    fn on_hover_change(self, action: impl FnMut(bool) + 'static) -> View {
         hovering(self, None, action)
     }
 
     /// Runs `action` as the pointer enters the view, without the hover delay.
-    fn on_pointer_enter(self, action: impl Fn() + 'static) -> View {
+    fn on_pointer_enter(self, mut action: impl FnMut() + 'static) -> View {
         hovering(self, Some(HoverDelay::default()), move |inside| {
             if inside {
                 action();
@@ -425,7 +426,7 @@ pub trait EventExt: IntoView + Sized {
     }
 
     /// Runs `action` as the pointer leaves the view, without the hover delay.
-    fn on_pointer_leave(self, action: impl Fn() + 'static) -> View {
+    fn on_pointer_leave(self, mut action: impl FnMut() + 'static) -> View {
         hovering(self, Some(HoverDelay::default()), move |inside| {
             if !inside {
                 action();
@@ -505,27 +506,27 @@ pub trait EventExt: IntoView + Sized {
     }
 
     /// Runs `action` as the pointer drags over the view, from the first 4 points.
-    fn on_drag(self, action: impl Fn(&DragEvent) + 'static) -> View {
+    fn on_drag(self, action: impl FnMut(&DragEvent) + 'static) -> View {
         self.recognize(DragGesture::new().on_changed(action))
     }
 
     /// Runs `action` when a press on the view has been held for half a second.
-    fn on_long_press(self, action: impl Fn() + 'static) -> View {
+    fn on_long_press(self, action: impl FnMut() + 'static) -> View {
         self.recognize(LongPressGesture::new(action))
     }
 
     /// Runs `action` as a pinch over the view goes on.
-    fn on_magnify(self, action: impl Fn(&MagnifyEvent) + 'static) -> View {
+    fn on_magnify(self, action: impl FnMut(&MagnifyEvent) + 'static) -> View {
         self.recognize(MagnifyGesture::new().on_changed(action))
     }
 
     /// Runs `action` as a twist over the view goes on.
-    fn on_rotate(self, action: impl Fn(&RotateEvent) + 'static) -> View {
+    fn on_rotate(self, action: impl FnMut(&RotateEvent) + 'static) -> View {
         self.recognize(RotateGesture::new().on_changed(action))
     }
 
     /// Runs `action` with where the pointer is when two fingers tap twice.
-    fn on_two_finger_double_tap(self, action: impl Fn(Point) + 'static) -> View {
+    fn on_two_finger_double_tap(self, action: impl FnMut(Point) + 'static) -> View {
         self.recognize(TwoFingerDoubleTapGesture::new(action))
     }
 
@@ -539,9 +540,9 @@ pub trait EventExt: IntoView + Sized {
 fn pointer_in(
     view: impl IntoView,
     phase: EventPhase,
-    action: impl Fn(&PointerEvent) -> bool + 'static,
+    action: impl FnMut(&PointerEvent) -> bool + 'static,
 ) -> View {
-    let action: Rc<dyn Fn(&PointerEvent) -> bool> = Rc::new(action);
+    let action = callback::filter(action);
 
     handled(view, move |_| {
         handler_ref(PointerHandler {
@@ -554,9 +555,9 @@ fn pointer_in(
 fn scroll_in(
     view: impl IntoView,
     phase: EventPhase,
-    action: impl Fn(&ScrollEvent) -> bool + 'static,
+    action: impl FnMut(&ScrollEvent) -> bool + 'static,
 ) -> View {
-    let action: Rc<dyn Fn(&ScrollEvent) -> bool> = Rc::new(action);
+    let action = callback::filter(action);
 
     handled(view, move |_| {
         handler_ref(ScrollHandler {
@@ -569,9 +570,9 @@ fn scroll_in(
 fn key_in(
     view: impl IntoView,
     phase: EventPhase,
-    action: impl Fn(&KeyEvent) -> bool + 'static,
+    action: impl FnMut(&KeyEvent) -> bool + 'static,
 ) -> View {
-    let action: Rc<dyn Fn(&KeyEvent) -> bool> = Rc::new(action);
+    let action = callback::filter(action);
 
     handled(view, move |_| {
         handler_ref(KeyHandler {
@@ -584,9 +585,9 @@ fn key_in(
 fn text_input_in(
     view: impl IntoView,
     phase: EventPhase,
-    action: impl Fn(&TextInputEvent) -> bool + 'static,
+    action: impl FnMut(&TextInputEvent) -> bool + 'static,
 ) -> View {
-    let action: Rc<dyn Fn(&TextInputEvent) -> bool> = Rc::new(action);
+    let action = callback::filter(action);
 
     handled(view, move |_| {
         handler_ref(TextInputHandler {
@@ -599,9 +600,9 @@ fn text_input_in(
 fn hovering(
     view: impl IntoView,
     delay: Option<HoverDelay>,
-    action: impl Fn(bool) + 'static,
+    action: impl FnMut(bool) + 'static,
 ) -> View {
-    let action: Rc<dyn Fn(bool)> = Rc::new(action);
+    let action = callback::action_of(action);
 
     handled(view, move |_| {
         handler_ref(HoverHandler {
@@ -645,7 +646,10 @@ fn follow_focus(context: &LowerContext, id: ElementId, is_focused: Binding<bool>
 }
 
 /// What `on_key_press` runs for a key.
-fn key_press(key: Key, action: impl Fn() + 'static) -> impl Fn(&KeyEvent) -> bool + 'static {
+fn key_press(
+    key: Key,
+    mut action: impl FnMut() + 'static,
+) -> impl FnMut(&KeyEvent) -> bool + 'static {
     move |event| {
         if event.kind != KeyKind::Down || event.key != key {
             return false;

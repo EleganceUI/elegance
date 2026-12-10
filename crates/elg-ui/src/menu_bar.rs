@@ -3,6 +3,7 @@
 
 use crate::branch::If;
 use crate::button::{ButtonExt, PlainButtonStyle};
+use crate::callback;
 use crate::decoration::DecorationExt;
 use crate::font::Font;
 use crate::foreach::ForEach;
@@ -125,8 +126,8 @@ impl MenuBarItem {
         }
     }
 
-    pub fn action(mut self, action: impl Fn() + 'static) -> Self {
-        self.action = Some(Rc::new(action));
+    pub fn action(mut self, action: impl FnMut() + 'static) -> Self {
+        self.action = Some(callback::action(action));
 
         self
     }
@@ -137,8 +138,8 @@ impl MenuBarItem {
         self
     }
 
-    pub fn toggled(mut self, toggled: impl Fn(bool) + 'static) -> Self {
-        self.toggled = Some(Rc::new(toggled));
+    pub fn toggled(mut self, toggled: impl FnMut(bool) + 'static) -> Self {
+        self.toggled = Some(callback::action_of(toggled));
 
         self
     }

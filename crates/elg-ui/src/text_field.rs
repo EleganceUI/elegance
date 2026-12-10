@@ -1,6 +1,7 @@
 //! The text field and the text area: a line of text, or several, that the person using the app edits.
 //! A style draws the box around the text; the text and the editing are the field's own.
 
+use crate::callback;
 use crate::clipboard::ClipboardKey;
 use crate::control::IntoBinding;
 use crate::decoration::DecorationExt;
@@ -142,8 +143,8 @@ impl TextField {
     }
 
     /// Runs `action` on Enter.
-    pub fn on_submit(mut self, action: impl Fn() + 'static) -> Self {
-        self.on_submit = Some(Rc::new(action));
+    pub fn on_submit(mut self, action: impl FnMut() + 'static) -> Self {
+        self.on_submit = Some(callback::action(action));
 
         self
     }
@@ -165,8 +166,8 @@ impl TextField {
 
     /// Sees the keys before the field does; one that it takes the field does not see, as for the
     /// arrows of a list of what the text completes to.
-    pub fn on_key(mut self, action: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
-        self.on_key = Some(Rc::new(action));
+    pub fn on_key(mut self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> Self {
+        self.on_key = Some(callback::filter(action));
 
         self
     }
@@ -188,13 +189,13 @@ impl TextArea {
         Self { field }
     }
 
-    pub fn on_submit(mut self, action: impl Fn() + 'static) -> Self {
+    pub fn on_submit(mut self, action: impl FnMut() + 'static) -> Self {
         self.field = self.field.on_submit(action);
 
         self
     }
 
-    pub fn on_key(mut self, action: impl Fn(&KeyEvent) -> bool + 'static) -> Self {
+    pub fn on_key(mut self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> Self {
         self.field = self.field.on_key(action);
 
         self

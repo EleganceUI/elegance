@@ -1,5 +1,6 @@
 //! Gestures that views recognize: dragging, holding, and what the trackpad does with two fingers.
 
+use crate::callback;
 use crate::event_element::handler_ref;
 use crate::events::{
     EventHandler, EventResult, GestureOptions, GestureRecognizer, MagnifyEvent, PointerEvent,
@@ -109,29 +110,29 @@ impl DragGesture {
     }
 
     /// Runs when the drag begins.
-    pub fn on_began(mut self, action: impl Fn(&DragEvent) + 'static) -> Self {
-        self.began = Some(Rc::new(action));
+    pub fn on_began(mut self, action: impl FnMut(&DragEvent) + 'static) -> Self {
+        self.began = Some(callback::action_with(action));
 
         self
     }
 
     /// Runs when the drag begins and each time the pointer moves during it.
-    pub fn on_changed(mut self, action: impl Fn(&DragEvent) + 'static) -> Self {
-        self.changed = Some(Rc::new(action));
+    pub fn on_changed(mut self, action: impl FnMut(&DragEvent) + 'static) -> Self {
+        self.changed = Some(callback::action_with(action));
 
         self
     }
 
-    pub fn on_ended(mut self, action: impl Fn(&DragEvent) + 'static) -> Self {
-        self.ended = Some(Rc::new(action));
+    pub fn on_ended(mut self, action: impl FnMut(&DragEvent) + 'static) -> Self {
+        self.ended = Some(callback::action_with(action));
 
         self
     }
 
     /// Runs when the drag is given up: a view that went, was disabled, or lost the press to
     /// something else.
-    pub fn on_cancelled(mut self, action: impl Fn() + 'static) -> Self {
-        self.cancelled = Some(Rc::new(action));
+    pub fn on_cancelled(mut self, action: impl FnMut() + 'static) -> Self {
+        self.cancelled = Some(callback::action(action));
 
         self
     }
@@ -164,13 +165,13 @@ pub struct LongPressGesture {
 
 impl LongPressGesture {
     /// Runs `action` when the press has been held for half a second.
-    pub fn new(action: impl Fn() + 'static) -> Self {
+    pub fn new(action: impl FnMut() + 'static) -> Self {
         Self::with_options(action, LongPressOptions::default())
     }
 
-    pub fn with_options(action: impl Fn() + 'static, options: LongPressOptions) -> Self {
+    pub fn with_options(action: impl FnMut() + 'static, options: LongPressOptions) -> Self {
         Self {
-            action: Rc::new(action),
+            action: callback::action(action),
             options,
         }
     }
@@ -219,31 +220,31 @@ impl<E> Default for PhasedGesture<E> {
     }
 }
 
-impl<E> PhasedGesture<E> {
+impl<E: 'static> PhasedGesture<E> {
     pub fn new() -> Self {
         Self::default()
     }
 
-    pub fn on_began(mut self, action: impl Fn(&E) + 'static) -> Self {
-        self.began = Some(Rc::new(action));
+    pub fn on_began(mut self, action: impl FnMut(&E) + 'static) -> Self {
+        self.began = Some(callback::action_with(action));
 
         self
     }
 
-    pub fn on_changed(mut self, action: impl Fn(&E) + 'static) -> Self {
-        self.changed = Some(Rc::new(action));
+    pub fn on_changed(mut self, action: impl FnMut(&E) + 'static) -> Self {
+        self.changed = Some(callback::action_with(action));
 
         self
     }
 
-    pub fn on_ended(mut self, action: impl Fn(&E) + 'static) -> Self {
-        self.ended = Some(Rc::new(action));
+    pub fn on_ended(mut self, action: impl FnMut(&E) + 'static) -> Self {
+        self.ended = Some(callback::action_with(action));
 
         self
     }
 
-    pub fn on_cancelled(mut self, action: impl Fn() + 'static) -> Self {
-        self.cancelled = Some(Rc::new(action));
+    pub fn on_cancelled(mut self, action: impl FnMut() + 'static) -> Self {
+        self.cancelled = Some(callback::action(action));
 
         self
     }
@@ -313,9 +314,9 @@ pub struct TwoFingerDoubleTapGesture {
 }
 
 impl TwoFingerDoubleTapGesture {
-    pub fn new(action: impl Fn(Point) + 'static) -> Self {
+    pub fn new(action: impl FnMut(Point) + 'static) -> Self {
         Self {
-            action: Rc::new(action),
+            action: callback::action_of(action),
         }
     }
 }

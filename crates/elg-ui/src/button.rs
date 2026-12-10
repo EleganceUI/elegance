@@ -1,5 +1,6 @@
 //! The push button: a control that owns the press, hover and focus, and a style that draws it.
 
+use crate::callback;
 use crate::control::{ControlState, lower_control};
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
@@ -144,10 +145,10 @@ pub struct Button {
 }
 
 impl Button {
-    pub fn new(label: impl IntoLabel, action: impl Fn() + 'static) -> Self {
+    pub fn new(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
             label: label.into_label(),
-            action: Rc::new(action),
+            action: callback::action(action),
         }
     }
 }

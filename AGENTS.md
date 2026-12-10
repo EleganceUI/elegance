@@ -103,6 +103,11 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   the opener's window behind.
 - **Props and tracking.** A `Prop` read inside an effect or a computed value is tracked. Read what
   must not subscribe with `untrack` or `peek`. The body of a style is made once.
+- **Reactive state.** `State`, `Computed`, `Binding` and `Signal` are `Copy` handles into an arena and live
+  as long as the `Scope` that was current when they were made; do not `.clone()` them. A stale handle errors
+  when read and ignores writes. State that views share but none owns (a cached image, a window's own flags)
+  is made with `without_scope` and ended with `dispose` in a `Drop`. App actions are `FnMut` and go through
+  `callback.rs`, which skips a call made while the action runs.
 - **Accessibility.** Elements describe themselves with `accessibility`; settings from the
   `accessibility_*` modifiers travel down to the element they describe. Controls that take presses
   are lowered with `lower_control_with` and get the button role and click action.

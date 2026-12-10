@@ -144,6 +144,21 @@ impl<T: PartialEq + 'static> State<T> {
     }
 }
 
+/// `count += 1` changes the state, as `count.update(|count| *count += 1)` does. A closure that
+/// does it needs `count` to be `mut`, and it is `Copy`, so the closures each have their own.
+impl<T: std::ops::AddAssign<U> + 'static, U> std::ops::AddAssign<U> for State<T> {
+    fn add_assign(&mut self, amount: U) {
+        self.update(|value| *value += amount);
+    }
+}
+
+/// `count -= 1`; see the `+=` of a state.
+impl<T: std::ops::SubAssign<U> + 'static, U> std::ops::SubAssign<U> for State<T> {
+    fn sub_assign(&mut self, amount: U) {
+        self.update(|value| *value -= amount);
+    }
+}
+
 /// A state formats as the value it holds, which reads it as `with` does: where it is made, a text
 /// that shows a state follows it.
 impl<T: std::fmt::Display + 'static> std::fmt::Display for State<T> {

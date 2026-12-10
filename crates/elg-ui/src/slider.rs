@@ -1,6 +1,7 @@
 //! The slider: a value in a range picked by dragging a thumb along a track, or with the keys. A
 //! style draws its three parts, which the slider places itself.
 
+use crate::callback;
 use crate::control::{IntoBinding, length_here, shadow_here};
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
@@ -249,8 +250,8 @@ impl Slider {
 
     /// Called with true when a drag starts and with false when it ends, for example to do what is
     /// costly only once.
-    pub fn on_editing_changed(mut self, action: impl Fn(bool) + 'static) -> Self {
-        self.on_editing_changed = Some(Rc::new(action));
+    pub fn on_editing_changed(mut self, action: impl FnMut(bool) + 'static) -> Self {
+        self.on_editing_changed = Some(callback::action_of(action));
 
         self
     }

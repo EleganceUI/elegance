@@ -943,3 +943,26 @@ fn in_the_default_theme_the_accent_and_the_text_are_those_of_the_design() {
 
     tab(&mut window);
 }
+
+#[test]
+fn a_button_runs_an_action_that_changes_what_it_captured_each_time_it_is_pressed() {
+    let mut count = State::new(0);
+    let mut seen = Vec::new();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let kept = log.clone();
+    let mut window = Window::fill(
+        Button::new("+", move || {
+            seen.push(1);
+            count += seen.len() as i32;
+            kept.borrow_mut().push(count.peek());
+        })
+        .into_view(),
+    );
+
+    window.click(5.0, 5.0);
+    window.click(5.0, 5.0);
+    window.click(5.0, 5.0);
+
+    // The action keeps its own list, and the state is shared with the caller's copy.
+    assert_eq!(*log.borrow(), [1, 3, 6]);
+}

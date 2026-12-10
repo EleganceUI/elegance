@@ -1,6 +1,7 @@
 //! What a screen reader is told: a tree of nodes with a role, a name, a value and what can be done
 //! to them, built from the elements of a window, and the modifiers that say what a view is.
 
+use crate::callback;
 use crate::environment::EnvironmentValues;
 use crate::event_element::DisabledKey;
 use crate::prop::{IntoProp, Prop};
@@ -691,11 +692,11 @@ pub trait AccessibilityExt: IntoView + Sized {
     }
 
     /// What a click on the view does, for a view that is a control of its own making.
-    fn accessibility_action(self, action: impl Fn() + 'static) -> View {
+    fn accessibility_action(self, action: impl FnMut() + 'static) -> View {
         with_accessibility(
             self.into_view(),
             AccessibilitySpec {
-                action: Some(Rc::new(action)),
+                action: Some(callback::action(action)),
                 ..AccessibilitySpec::default()
             },
         )

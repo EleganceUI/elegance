@@ -5,13 +5,12 @@
 //!
 //! #[component]
 //! fn Counter() -> impl IntoView {
-//!     let count = State::new(0);
-//!     let step = count.clone();
+//!     let mut count = State::new(0);
 //!
 //!     elg! {
 //!         VStack(spacing: 16) {
 //!             Text("{count}").font(.large_title)
-//!             Button("+", move || step.set(step.get() + 1))
+//!             Button("+", move || count += 1)
 //!         }
 //!     }
 //! }

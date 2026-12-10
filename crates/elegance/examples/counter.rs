@@ -4,13 +4,15 @@ use elegance::prelude::*;
 
 #[component]
 fn Counter() -> impl IntoView {
-    let count = State::new(0);
-    let step = count;
+    let mut count = State::new(0);
 
     elg! {
         VStack(spacing: 16) {
             Text("{count}").font(.large_title)
-            Button("+", move || step.set(step.get() + 1))
+            HStack(spacing: 8) {
+                Button("−", move || count -= 1)
+                Button("+", move || count += 1)
+            }
         }
         .padding(24)
     }
