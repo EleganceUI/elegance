@@ -379,6 +379,8 @@ fn run() -> Result<(), String> {
     fullscreen_told(&mut platform, second, true)?;
     platform.destroy_window(second);
 
+    popup_checks(&mut platform, window)?;
+
     // Events of the window that nobody has taken yet when it is destroyed: one resize is taken,
     // and what came with it, and a request to close, are left.
     platform
@@ -405,6 +407,7 @@ fn run() -> Result<(), String> {
     for event in pump(&mut platform, Duration::from_millis(200)) {
         let about = match event {
             Event::Exposed(w)
+            | Event::Moved(w)
             | Event::CloseRequested(w)
             | Event::Resized { window: w, .. }
             | Event::ScaleChanged { window: w, .. }
@@ -431,6 +434,70 @@ fn run() -> Result<(), String> {
         "window_smoke: scale {scale}, resized to {} by {}",
         size.0, size.1
     );
+
+    Ok(())
+}
+
+/// A popup is placed relative to its parent's content, in the parent's points, and sized in its
+/// own pixels. Where popups are not supported there is nothing to check.
+fn popup_checks(
+    platform: &mut WinitPlatform,
+    parent: elg_platform::WindowId,
+) -> Result<(), String> {
+    if !platform.supports_popups() {
+        println!("window_smoke: this window system has no popups; none are checked");
+
+        return Ok(());
+    }
+
+    let popup = platform
+        .create_window(&WindowDesc {
+            title: String::new(),
+            size: (40.0, 30.0),
+            popup: Some(elg_platform::PopupSpec {
+                parent,
+                tooltip: false,
+            }),
+            ..WindowDesc::default()
+        })
+        .map_err(|e| e.to_string())?;
+
+    platform.set_popup_frame(popup, (12.0, 8.0, 40.0, 30.0));
+
+    // The window system answers when the loop turns.
+    for _ in 0..20 {
+        pump(platform, Duration::from_millis(25));
+    }
+
+    let scale = platform.window(parent).ok_or("no parent")?.scale();
+    let (px, py) = platform
+        .inner_position_of(parent)
+        .ok_or("no parent position")?;
+    let (x, y) = platform
+        .outer_position_of(popup)
+        .ok_or("no popup position")?;
+    let want = (
+        px + (12.0 * scale).round() as i32,
+        py + (8.0 * scale).round() as i32,
+    );
+
+    println!(
+        "window_smoke: the popup is at {:?}, expected {:?}",
+        (x, y),
+        want
+    );
+
+    if (x, y) != want {
+        return Err(format!("the popup is at {:?}, not {:?}", (x, y), want));
+    }
+
+    let area = platform.usable_area(parent).ok_or("no usable area")?;
+
+    if area.2 <= 0.0 || area.3 <= 0.0 {
+        return Err(format!("the usable area is empty: {area:?}"));
+    }
+
+    platform.destroy_window(popup);
 
     Ok(())
 }

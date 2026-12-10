@@ -79,6 +79,7 @@ impl WindowDesc {
             min_size: self.min_size.map(|size| (size.width, size.height)),
             resizable: self.resizable,
             fullscreen: self.fullscreen,
+            popup: None,
         }
     }
 }

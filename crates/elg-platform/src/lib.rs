@@ -26,6 +26,16 @@ use std::time::Duration;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId(pub u32);
 
+/// What makes a window a popup of another: it has no title bar or border, is above its parent, and
+/// is not given the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PopupSpec {
+    /// The window that it is a popup of, and that it is placed relative to.
+    pub parent: WindowId,
+    /// A tooltip, which the window system may treat differently from a menu.
+    pub tooltip: bool,
+}
+
 /// How a window is asked for. Sizes are in points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowDesc {
@@ -38,6 +48,9 @@ pub struct WindowDesc {
     /// Whether to ask once, as the window is made, for it to be fullscreen. Whether it is is told by
     /// [`Event::FullscreenChanged`].
     pub fullscreen: bool,
+    /// Set for a popup, which is borderless, transparent and above its parent, and is placed with
+    /// [`Platform::set_popup_frame`]. Only where [`Platform::supports_popups`] says so.
+    pub popup: Option<PopupSpec>,
 }
 
 impl Default for WindowDesc {
@@ -48,6 +61,7 @@ impl Default for WindowDesc {
             min_size: None,
             resizable: true,
             fullscreen: false,
+            popup: None,
         }
     }
 }
@@ -70,6 +84,8 @@ pub enum Event {
     ScaleChanged { window: WindowId, scale: f32 },
     /// The user, or the system, asks for the window to close. Nothing has closed yet.
     CloseRequested(WindowId),
+    /// The window was moved on the screen.
+    Moved(WindowId),
     /// The window has the keyboard focus, or no longer has it.
     FocusChanged { window: WindowId, focused: bool },
     /// The window can be seen, or is hidden or minimized.
@@ -205,6 +221,24 @@ pub trait Platform {
     /// that no screen reader wants is ignored, and none is made before
     /// [`Event::AccessibilityRequested`].
     fn update_accessibility(&mut self, _window: WindowId, _tree: &AccessSnapshot) {}
+
+    /// Whether windows can be made as popups of others: windows without a border that are placed
+    /// anywhere on the screen, relative to their parent, and are not given the keyboard. Where
+    /// they cannot, content that would be in one is drawn in the window it belongs to.
+    fn supports_popups(&self) -> bool {
+        false
+    }
+
+    /// Puts a popup where `frame` says, which is `(x, y, width, height)` in the logical points of
+    /// its parent, relative to the part of the parent that has content. The window system may do
+    /// otherwise; nothing says how it went.
+    fn set_popup_frame(&self, _popup: WindowId, _frame: (f32, f32, f32, f32)) {}
+
+    /// The part of the display that `window` is on that popups can use, in the logical points of
+    /// the window relative to its content, as `(x, y, width, height)`. None where it is not known.
+    fn usable_area(&self, _window: WindowId) -> Option<(f32, f32, f32, f32)> {
+        None
+    }
 
     /// Whether a window must be shown before its first frame is drawn, as on window systems that
     /// give a window no surface to draw in before it is.

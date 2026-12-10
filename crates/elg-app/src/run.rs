@@ -486,7 +486,8 @@ impl Run<'_> {
             Event::Exposed(window)
             | Event::Resized { window, .. }
             | Event::ScaleChanged { window, .. } => self.mark_dirty(window),
-            Event::FocusChanged { .. } => {}
+            // Where a window is on the screen matters to what is placed relative to it, later.
+            Event::FocusChanged { .. } | Event::Moved(_) => {}
             Event::VisibilityChanged { window, visible } => {
                 self.mailbox.post_command(RenderCommand::SetVisible {
                     window: render_id(window),

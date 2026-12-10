@@ -8,7 +8,7 @@
 
 use elg_core::Error;
 use elg_platform::{
-    Clipboard, Event, Handles, InputEvent, Platform, Waker, Window, WindowDesc, WindowId,
+    Clipboard, Event, Handles, InputEvent, Platform, PopupSpec, Waker, Window, WindowDesc, WindowId,
 };
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
 use std::cell::{Cell, RefCell, RefMut};
@@ -21,7 +21,7 @@ mod input;
 
 use input::{Translator, key_events, key_of};
 use winit::application::ApplicationHandler;
-use winit::dpi::{LogicalPosition, LogicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
@@ -62,6 +62,8 @@ struct WinitWindow {
     text_input: Cell<bool>,
     /// What gives the tree of the window to the screen readers of the system.
     access: RefCell<accesskit_winit::Adapter>,
+    /// The window that this is a popup of, if it is one.
+    popup_parent: Option<WindowId>,
 }
 
 impl Window for WinitWindow {
@@ -254,6 +256,10 @@ impl State {
                     .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
             }
 
+            if let Some(popup) = desc.popup {
+                attributes = popup_attributes(attributes, popup, event_loop);
+            }
+
             let result = match event_loop.create_window(attributes) {
                 Ok(window) => {
                     // Before the window is shown; it is not, and nothing is asked of a screen reader
@@ -274,6 +280,7 @@ impl State {
                             fullscreen_told: Cell::new(false),
                             text_input: Cell::new(false),
                             access: RefCell::new(access.expect("the platform has a proxy")),
+                            popup_parent: desc.popup.map(|popup| popup.parent),
                         },
                     );
 
@@ -371,6 +378,7 @@ impl ApplicationHandler<Wake> for State {
                 window,
                 scale: scale_factor as f32,
             }),
+            WindowEvent::Moved(_) => Some(Event::Moved(window)),
             WindowEvent::CloseRequested => Some(Event::CloseRequested(window)),
             WindowEvent::Focused(focused) => Some(Event::FocusChanged { window, focused }),
             WindowEvent::Occluded(occluded) => {
@@ -405,6 +413,7 @@ fn event_window(event: &Event) -> Option<WindowId> {
     match event {
         Event::Quit | Event::Wake => None,
         Event::Exposed(window)
+        | Event::Moved(window)
         | Event::CloseRequested(window)
         | Event::Resized { window, .. }
         | Event::ScaleChanged { window, .. }
@@ -531,6 +540,37 @@ impl WinitPlatform {
     }
 }
 
+impl WinitPlatform {
+    /// Where the window is on the screen in pixels, as `(x, y)` of its outer corner, if the window
+    /// system says. For tests of what is placed.
+    #[doc(hidden)]
+    pub fn outer_position_of(&self, window: WindowId) -> Option<(i32, i32)> {
+        let at = self
+            .state
+            .windows
+            .get(&window)?
+            .window
+            .outer_position()
+            .ok()?;
+
+        Some((at.x, at.y))
+    }
+
+    /// The same for the corner of the part of the window that has content.
+    #[doc(hidden)]
+    pub fn inner_position_of(&self, window: WindowId) -> Option<(i32, i32)> {
+        let at = self
+            .state
+            .windows
+            .get(&window)?
+            .window
+            .inner_position()
+            .ok()?;
+
+        Some((at.x, at.y))
+    }
+}
+
 impl Platform for WinitPlatform {
     fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error> {
         let id = WindowId(self.next_id);
@@ -639,6 +679,65 @@ impl Platform for WinitPlatform {
         Some(clipboard)
     }
 
+    fn supports_popups(&self) -> bool {
+        // Only where a window can be put anywhere on the screen: on X11, as is tested. Wayland
+        // places popups by the compositor's rules, which winit has no way to ask for.
+        matches!(
+            self.event_loop.display_handle().map(|h| h.as_raw()),
+            Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_))
+        )
+    }
+
+    fn set_popup_frame(&self, popup: WindowId, frame: (f32, f32, f32, f32)) {
+        let windows = &self.state.windows;
+        let Some(popup_window) = windows.get(&popup) else {
+            return;
+        };
+        let Some(parent) = popup_window
+            .popup_parent
+            .and_then(|parent| windows.get(&parent))
+        else {
+            return;
+        };
+        let Ok(origin) = parent.window.inner_position() else {
+            return;
+        };
+        let (x, y, width, height) = frame;
+        let scale = parent.window.scale_factor();
+        let own = popup_window.window.scale_factor();
+
+        // Positions are the parent's; the size is rounded up, since a window a fraction narrower
+        // than its content cuts it off.
+        let position = PhysicalPosition::new(
+            origin.x + (f64::from(x) * scale).round() as i32,
+            origin.y + (f64::from(y) * scale).round() as i32,
+        );
+        let size = PhysicalSize::new(
+            (f64::from(width) * own - 0.01).ceil().max(1.0) as u32,
+            (f64::from(height) * own - 0.01).ceil().max(1.0) as u32,
+        );
+
+        let _ = popup_window.window.request_inner_size(size);
+
+        popup_window.window.set_outer_position(position);
+    }
+
+    fn usable_area(&self, window: WindowId) -> Option<(f32, f32, f32, f32)> {
+        let known = self.state.windows.get(&window)?;
+        let origin = known.window.inner_position().ok()?;
+        let monitor = known.window.current_monitor()?;
+        let scale = known.window.scale_factor();
+        let (at, size) = (monitor.position(), monitor.size());
+
+        // The whole monitor: winit does not say where panels and docks are.
+        Some((
+            ((f64::from(at.x) - f64::from(origin.x)) / scale) as f32,
+            ((f64::from(at.y) - f64::from(origin.y)) / scale) as f32,
+            (f64::from(size.width) / scale) as f32,
+            (f64::from(size.height) / scale) as f32,
+        ))
+    }
+
     fn shows_before_first_frame(&self) -> bool {
         // A window on Wayland has no surface to draw in until it is shown.
         matches!(
@@ -646,4 +745,49 @@ impl Platform for WinitPlatform {
             Ok(RawDisplayHandle::Wayland(_))
         )
     }
+}
+
+/// What makes a window a popup: no border, see-through, above its parent, and not made the active
+/// window. On X11 it is also a window that the window manager leaves alone, which is placed exactly
+/// where it is put, and says what sort of popup it is.
+fn popup_attributes(
+    attributes: winit::window::WindowAttributes,
+    popup: PopupSpec,
+    event_loop: &ActiveEventLoop,
+) -> winit::window::WindowAttributes {
+    let attributes = attributes
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_resizable(false)
+        .with_active(false)
+        .with_window_level(winit::window::WindowLevel::AlwaysOnTop);
+
+    #[cfg(all(
+        unix,
+        not(any(
+            target_os = "macos",
+            target_os = "ios",
+            target_os = "android",
+            target_os = "redox"
+        ))
+    ))]
+    {
+        use winit::platform::x11::{ActiveEventLoopExtX11, WindowAttributesExtX11, WindowType};
+
+        if event_loop.is_x11() {
+            let kind = if popup.tooltip {
+                WindowType::Tooltip
+            } else {
+                WindowType::PopupMenu
+            };
+
+            return attributes
+                .with_override_redirect(true)
+                .with_x11_window_type(vec![kind]);
+        }
+    }
+
+    let _ = (popup, event_loop);
+
+    attributes
 }
