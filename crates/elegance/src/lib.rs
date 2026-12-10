@@ -40,6 +40,9 @@ pub mod dsl;
 mod elements;
 pub mod prelude;
 
+// What the prelude has is also at the root, as `elegance::Size`.
+pub use prelude::*;
+
 // `preview` is not here until there is a host to register previews with.
 pub use elegance_macros::{DotValues, component, dots, elg, elg_builder};
 pub use elg_ui::{IntoProp, IntoView, Prop, View};

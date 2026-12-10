@@ -121,3 +121,39 @@ fn the_same_modifier_twice_in_a_chain_can_take_shorthands_both_times() {
 
     let _ = view.into_view();
 }
+
+#[test]
+fn the_prelude_and_the_crate_root_name_the_types_of_the_layers() {
+    // What a view is written with, from one import.
+    let size = Size::new(10.0, 20.0);
+    let rect = Rect::new(0.0, 0.0, size.width, size.height);
+    let at = Point::new(1.0, 2.0);
+    let proposal = ProposedSize::default();
+    let colour = Color::WHITE;
+    let theme = ThemeColor::Accent;
+    let alignment = Alignment::TOP_LEADING;
+    let phase = GesturePhase::Began;
+    let state = State::new(0);
+    let computed = Computed::new(move || state.get() + 1);
+
+    assert_eq!(
+        (rect.width, at.x, proposal.width, computed.get()),
+        (10.0, 1.0, None, 1)
+    );
+    assert_eq!(elegance::Size::new(1.0, 1.0), Size::new(1.0, 1.0));
+
+    let _ = (colour, theme, alignment, phase);
+}
+
+#[test]
+fn shorthand_names_are_the_values_they_stand_for() {
+    use elegance::dot::{Dot, chars::*};
+
+    let letter: Key = Dot::<(a,)>::NEW.into();
+    let enter: Key = Dot::<(e, n, t, e, r)>::NEW.into();
+    let multiply: BlendMode = Dot::<(m, u, l, t, i, p, l, y)>::NEW.into();
+
+    assert_eq!(letter, Key::Letter('A'));
+    assert_eq!(enter, Key::Enter);
+    assert_eq!(multiply, BlendMode::Multiply);
+}
