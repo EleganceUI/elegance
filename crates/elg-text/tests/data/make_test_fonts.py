@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Makes the small fonts that the fallback tests draw with: squares for a few characters, and a font
+with COLR/CPAL colour layers. They are made by this script and have no licence of their own to keep.
+
+    python3 make_test_fonts.py            # writes Primary.ttf, Fallback.ttf and Colour.ttf here
+"""
+
+import os
+import struct
+
+UPEM = 1000
+
+
+def table(tag, data):
+    return tag, data + b"\0" * (-len(data) % 4)
+
+
+def square(size):
+    """A simple glyph: a square of `size` units from x = 100, on the baseline."""
+    points = [(100, 0), (100 + size, 0), (100 + size, size), (100, size)]
+    out = struct.pack(">hhhhh", 1, 100, 0, 100 + size, size)
+    out += struct.pack(">H", 3) + struct.pack(">H", 0)
+    out += bytes([1] * 4)
+    previous = (0, 0)
+    xs, ys = b"", b""
+    for x, y in points:
+        xs += struct.pack(">h", x - previous[0])
+        ys += struct.pack(">h", y - previous[1])
+        previous = (x, y)
+    out += xs + ys
+    return out + b"\0" * (-len(out) % 4)
+
+
+def build(glyph_names, cmap, colour=None, notdef_size=500):
+    """`glyph_names` after .notdef; `cmap` maps code points to indices in that list (1-based);
+    `colour` maps a glyph index to its layers [(glyph index, (r, g, b, a))]."""
+    count = len(glyph_names) + 1
+    outlines = [square(notdef_size)]
+    advances = [600]
+    for name in glyph_names:
+        if name == "empty":
+            outlines.append(b"")
+            advances.append(0)
+        else:
+            outlines.append(square(300 if name != "wide" else 400))
+            advances.append(600)
+
+    glyf, loca = b"", b""
+    for outline in outlines:
+        loca += struct.pack(">I", len(glyf))
+        glyf += outline
+    loca += struct.pack(">I", len(glyf))
+
+    head = struct.pack(">IIIIHHqqhhhhHHhhh", 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 0, UPEM,
+                       0, 0, 0, 0, 800, 800, 0, 8, 2, 1, 0)
+    hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, 800, -200, 0, 800, 0, 0, 800, 1, 0, 0,
+                       0, 0, 0, 0, 0, count)
+    maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, count, 4, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    hmtx = b"".join(struct.pack(">Hh", a, 0) for a in advances)
+
+    groups = sorted(cmap.items())
+    cmap_data = struct.pack(">HH", 0, 1) + struct.pack(">HHI", 3, 10, 12)
+    sub = struct.pack(">HHIII", 12, 0, 16 + 12 * len(groups), 0, len(groups))
+    for code, glyph in groups:
+        sub += struct.pack(">III", code, code, glyph)
+    cmap_data += sub
+
+    tables = [
+        table(b"cmap", cmap_data),
+        table(b"glyf", glyf),
+        table(b"head", head),
+        table(b"hhea", hhea),
+        table(b"hmtx", hmtx),
+        table(b"loca", loca),
+        table(b"maxp", maxp),
+    ]
+
+    if colour:
+        palette, layers, bases = [], b"", b""
+        layer_count = 0
+        for base, base_layers in sorted(colour.items()):
+            bases += struct.pack(">HHH", base, layer_count, len(base_layers))
+            for glyph, rgba in base_layers:
+                if rgba not in palette:
+                    palette.append(rgba)
+                layers += struct.pack(">HH", glyph, palette.index(rgba))
+                layer_count += 1
+        header = struct.pack(">HHIIH", 0, len(colour), 14, 14 + len(bases), layer_count)
+        tables.append(table(b"COLR", header + bases + layers))
+        records = b"".join(struct.pack(">BBBB", b, g, r, a) for r, g, b, a in palette)
+        cpal = struct.pack(">HHHHIH", 0, len(palette), 1, len(palette), 14 + 2, 0)
+        tables.append(table(b"CPAL", cpal + records))
+
+    tables.sort()
+    directory = struct.pack(">IHHHH", 0x00010000, len(tables), 0, 0, 0)
+    offset = 12 + 16 * len(tables)
+    body = b""
+    for tag, data in tables:
+        directory += tag + struct.pack(">III", 0, offset + len(body), len(data))
+        body += data
+    return directory + body
+
+
+def main():
+    here = os.path.dirname(os.path.abspath(__file__))
+    fonts = {
+        # Latin letters and a plain heart.
+        "Primary.ttf": build(["a", "b", "space", "heart"],
+                             {0x61: 1, 0x62: 2, 0x20: 3, 0x2764: 4}),
+        # What the primary has not: c, d, a CJK character and a plain face.
+        "Fallback.ttf": build(["c", "d", "cjk", "face"],
+                              {0x63: 1, 0x64: 2, 0x4E2D: 3, 0x1F600: 4}),
+        # Colour: the face in two layers, the heart in one, and a selector with no glyph.
+        "Colour.ttf": build(
+            ["layer1", "layer2", "face", "heart", "empty"],
+            {0x1F600: 3, 0x2764: 4, 0xFE0F: 5},
+            colour={3: [(1, (255, 200, 0, 255)), (2, (0, 0, 0, 255))],
+                    4: [(1, (255, 0, 0, 255))]},
+        ),
+    }
+    for name, data in fonts.items():
+        with open(os.path.join(here, name), "wb") as out:
+            out.write(data)
+
+
+if __name__ == "__main__":
+    main()

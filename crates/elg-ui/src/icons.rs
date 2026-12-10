@@ -327,8 +327,11 @@ pub fn register_icon_fonts(library: &mut FontLibrary) {
                 italic: false,
             };
 
-            // A face that is not a font is left out; the registration checked nothing of it.
-            let _ = library.register(data.clone(), 0, description);
+            // A face that is not a font is left out; the registration checked nothing of it. The
+            // glyphs of an icon font are icons, so text in it does not fall back to other fonts.
+            if let Ok(id) = library.register(data.clone(), 0, description) {
+                library.mark_icon_font(id);
+            }
         }
     }
 }

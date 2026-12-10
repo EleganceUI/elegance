@@ -5,6 +5,8 @@ use crate::{FontId, FontLibrary};
 /// One shaped glyph. Distances are in points for the size the text was shaped at.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ShapedGlyph {
+    /// The font the glyph is in: the one the text was shaped in, or a fallback.
+    pub font: FontId,
     /// The glyph index in the font.
     pub glyph: u32,
     /// Byte offset in the text of the cluster this glyph belongs to.
@@ -40,17 +42,20 @@ impl FontLibrary {
     /// shapes to glyph 0, the font's own "missing" glyph.
     pub fn shape(&self, font: FontId, text: &str, size: f32) -> Option<ShapedRun> {
         let entry = self.fonts.get(font.0 as usize)?;
-        let face = rustybuzz::Face::from_slice(&entry.data, entry.index)?;
+        let loaded = entry.loaded()?;
+        let face = rustybuzz::Face::from_slice(&loaded.data, entry.index)?;
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
         let shaped = rustybuzz::shape(&face, &[], buffer);
-        let scale = if size.is_finite() { size.max(0.0) } else { 0.0 } / entry.metrics.units_per_em;
+        let scale =
+            if size.is_finite() { size.max(0.0) } else { 0.0 } / loaded.metrics.units_per_em;
         let glyphs = shaped
             .glyph_infos()
             .iter()
             .zip(shaped.glyph_positions())
             .map(|(info, position)| ShapedGlyph {
+                font,
                 glyph: info.glyph_id,
                 cluster: info.cluster as usize,
                 advance: position.x_advance as f32 * scale,
@@ -68,10 +73,11 @@ impl FontLibrary {
     /// outline, such as a space, or an unknown font.
     pub fn ink_bounds(&self, font: FontId, glyph: u32, size: f32) -> Option<(f32, f32, f32, f32)> {
         let entry = self.fonts.get(font.0 as usize)?;
-        let face = ttf_parser::Face::parse(&entry.data, entry.index).ok()?;
+        let loaded = entry.loaded()?;
+        let face = ttf_parser::Face::parse(&loaded.data, entry.index).ok()?;
         let bbox = face.glyph_bounding_box(ttf_parser::GlyphId(u16::try_from(glyph).ok()?))?;
 
-        let scale = size / entry.metrics.units_per_em;
+        let scale = size / loaded.metrics.units_per_em;
 
         let left = f32::from(bbox.x_min) * scale;
         let top = -f32::from(bbox.y_max) * scale;

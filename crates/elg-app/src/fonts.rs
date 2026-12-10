@@ -2,7 +2,7 @@
 //! has it in.
 
 use elg_core::log_warning;
-use elg_platform::{system_font_candidates, warn_no_system_font};
+use elg_platform::{fallback_font_candidates, system_font_candidates, warn_no_system_font};
 use elg_text::{FontDescription, FontLibrary, Weight};
 use elg_ui::Fonts;
 use std::collections::HashMap;
@@ -14,6 +14,10 @@ const SYSTEM_FAMILY: &str = "System";
 
 /// The weights that get a face of their own; the nearest of them draws the weights between.
 const WEIGHTS: [u16; 4] = [300, 400, 600, 700];
+
+/// The family the fonts that draw what the system font has no glyph for are registered as. Text is
+/// never set in it by name: they are in the chain of fallbacks.
+const FALLBACK_FAMILY: &str = "Fallback";
 
 /// The system font at each weight, and the fonts of the icon sets. None where the system has no
 /// font that can be read.
@@ -28,7 +32,26 @@ pub(crate) fn system_fonts() -> Option<Fonts> {
         return None;
     }
 
+    register_fallbacks(&mut library, fallback_font_candidates());
+
     Some(Fonts::with_icons(library, SYSTEM_FAMILY))
+}
+
+/// Adds the fonts that exist among `candidates`, in order, as the fallbacks of the library. Their
+/// files are not read until some text has a glyph that no font before them has, since a file for
+/// the characters of several scripts is large.
+fn register_fallbacks(library: &mut FontLibrary, candidates: Vec<PathBuf>) {
+    for path in candidates.into_iter().filter(|path| path.is_file()) {
+        let description = FontDescription {
+            family: FALLBACK_FAMILY.to_owned(),
+            weight: Weight::REGULAR,
+            italic: false,
+        };
+
+        let font = library.register_file(path, 0, description);
+
+        library.add_fallback(font);
+    }
 }
 
 /// Registers a face for each weight: the first of its candidates that is a font that can be read.
@@ -162,5 +185,59 @@ mod tests {
         });
 
         assert!(drawn, "{commands:?}");
+    }
+
+    #[test]
+    fn text_with_a_character_the_system_font_lacks_is_drawn_in_a_run_of_a_fallback_font() {
+        use elg_display::Command;
+        use elg_geometry::{Point, ProposedSize};
+        use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
+
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../elg-text/tests/data");
+        let mut library = FontLibrary::new();
+        let description = FontDescription {
+            family: SYSTEM_FAMILY.to_owned(),
+            weight: Weight::REGULAR,
+            italic: false,
+        };
+        let bytes = std::fs::read(data.join("Primary.ttf")).expect("the test font");
+
+        library.register(bytes, 0, description).unwrap();
+        register_fallbacks(
+            &mut library,
+            vec![data.join("Missing.ttf"), data.join("Fallback.ttf")],
+        );
+
+        // The one that is not there is passed over; the other is registered.
+        assert_eq!(library.len(), 2);
+
+        let mut environment = EnvironmentValues::new();
+
+        environment.set::<FontsKey>(Some(Fonts::new(Arc::new(library), SYSTEM_FAMILY)));
+
+        let tree = TreeRef::new();
+        let mount = Mount::new(&tree, &Text::new("acb").into_view(), environment);
+        let proposal = ProposedSize {
+            width: Some(200.0),
+            height: Some(100.0),
+        };
+
+        tree.place_settled(mount.root(), Point::default(), proposal);
+
+        let runs: Vec<_> = tree
+            .paint(mount.root(), 1.0)
+            .commands
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Glyphs(run) => Some(run),
+                _ => None,
+            })
+            .collect();
+
+        // a and b from the system font in one run, c from the fallback in another.
+        let sizes: Vec<usize> = runs.iter().map(|run| run.glyphs.len()).collect();
+
+        assert_eq!(sizes, [2, 1]);
+        assert_ne!(runs[0].font, runs[1].font);
     }
 }

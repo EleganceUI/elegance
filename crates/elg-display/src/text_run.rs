@@ -4,19 +4,20 @@ use crate::GlyphRun;
 use crate::PlacedGlyph;
 use elg_geometry::{Point, Rect};
 use elg_paint::Color;
-use elg_text::{FieldKind, FontId, FontLibrary, TextAlignment, TextLayout};
+use elg_text::{FieldKind, FontLibrary, TextAlignment, TextLayout};
 
 impl GlyphRun {
     /// Places the glyphs of `layout` in a frame whose top-left corner is `origin` and which is
-    /// `frame_width` wide, one baseline per line snapped to device pixels at `scale`.
+    /// `frame_width` wide, one baseline per line snapped to device pixels at `scale`. There is a run
+    /// for each font the glyphs are from, in the order the fonts first appear.
     ///
-    /// The run's bounds are the union of the outline boxes of its glyphs, so they hold all the ink
-    /// however far a glyph overhangs its advance. Glyphs without an outline (spaces) are left out.
+    /// The bounds of a run are the union of the outline boxes of its glyphs, so they hold all the
+    /// ink however far a glyph overhangs its advance. Glyphs without an outline (spaces) are left
+    /// out, and so there is no run for text of only those.
     #[allow(clippy::too_many_arguments)]
     pub fn from_layout(
         fonts: &FontLibrary,
         layout: &TextLayout,
-        font: FontId,
         kind: FieldKind,
         size: f32,
         color: Color,
@@ -24,11 +25,9 @@ impl GlyphRun {
         frame_width: f32,
         alignment: TextAlignment,
         scale: f32,
-    ) -> Self {
+    ) -> Vec<Self> {
         let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
-
-        let mut glyphs = Vec::new();
-        let mut bounds: Option<Rect> = None;
+        let mut runs: Vec<Self> = Vec::new();
 
         for (index, line) in layout.lines().iter().enumerate() {
             let left = origin.x + layout.line_offset(index, frame_width, alignment);
@@ -36,41 +35,48 @@ impl GlyphRun {
 
             for glyph in line.glyphs.iter().chain(&line.ellipsis) {
                 let Some((ink_x, ink_y, ink_width, ink_height)) =
-                    fonts.ink_bounds(font, glyph.glyph, size)
+                    fonts.ink_bounds(glyph.font, glyph.glyph, size)
                 else {
                     continue;
                 };
 
                 let x = left + glyph.x + glyph.x_offset;
                 let y = baseline - glyph.y_offset;
+                let ink = Rect::new(x + ink_x, y + ink_y, ink_width, ink_height);
+                let at = match runs.iter().position(|run| run.font == glyph.font) {
+                    Some(at) => at,
+                    None => {
+                        runs.push(Self {
+                            font: glyph.font,
+                            kind,
+                            size,
+                            color,
+                            glyphs: Vec::new(),
+                            bounds: ink,
+                        });
 
-                glyphs.push(PlacedGlyph {
+                        runs.len() - 1
+                    }
+                };
+                let run = &mut runs[at];
+
+                run.glyphs.push(PlacedGlyph {
                     glyph: glyph.glyph,
                     x,
                     y,
                 });
-
-                let ink = Rect::new(x + ink_x, y + ink_y, ink_width, ink_height);
-
-                bounds = Some(bounds.map_or(ink, |all| all.union(ink)));
+                run.bounds = run.bounds.union(ink);
             }
         }
 
-        Self {
-            font,
-            kind,
-            size,
-            color,
-            glyphs,
-            bounds: bounds.unwrap_or_default(),
-        }
+        runs
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elg_text::{FontDescription, LayoutOptions, Weight};
+    use elg_text::{FontDescription, FontId, LayoutOptions, Weight};
 
     const FONT: &[u8] = include_bytes!("../../elg-text/tests/data/NotoSans-Regular-golden.ttf");
 
@@ -88,16 +94,16 @@ mod tests {
         (library, id)
     }
 
+    /// The one run of `text` in the font, empty when there is nothing to draw.
     fn run(text: &str, size: f32, origin: Point) -> (GlyphRun, TextLayout) {
         let (library, font) = setup();
         let layout = library
             .layout(text, &LayoutOptions::new(font, size))
             .unwrap();
 
-        let run = GlyphRun::from_layout(
+        let mut runs = GlyphRun::from_layout(
             &library,
             &layout,
-            font,
             FieldKind::Multi,
             size,
             Color::WHITE,
@@ -106,6 +112,17 @@ mod tests {
             TextAlignment::Leading,
             1.0,
         );
+
+        assert!(runs.len() <= 1, "one font, one run");
+
+        let run = runs.pop().unwrap_or(GlyphRun {
+            font,
+            kind: FieldKind::Multi,
+            size,
+            color: Color::WHITE,
+            glyphs: Vec::new(),
+            bounds: Rect::default(),
+        });
 
         (run, layout)
     }
@@ -159,7 +176,6 @@ mod tests {
         let run = GlyphRun::from_layout(
             &library,
             &layout,
-            font,
             FieldKind::Multi,
             20.0,
             Color::WHITE,
@@ -167,7 +183,8 @@ mod tests {
             100.0,
             TextAlignment::Trailing,
             1.0,
-        );
+        )
+        .remove(0);
 
         let right_edge = run.glyphs.iter().map(|g| g.x).fold(0.0, f32::max);
 

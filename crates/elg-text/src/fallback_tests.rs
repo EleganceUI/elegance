@@ -1,0 +1,235 @@
+//! Glyph fallback, on small fonts of squares: one with a, b, a space and a heart, one with c, d,
+//! a CJK character and a face, and one that draws the face and the heart in colour layers.
+
+use crate::*;
+
+const PRIMARY: &[u8] = include_bytes!("../tests/data/Primary.ttf");
+const FALLBACK: &[u8] = include_bytes!("../tests/data/Fallback.ttf");
+const COLOUR: &[u8] = include_bytes!("../tests/data/Colour.ttf");
+
+const SIZE: f32 = 10.0;
+
+fn description(family: &str) -> FontDescription {
+    FontDescription {
+        family: family.to_owned(),
+        weight: Weight::REGULAR,
+        italic: false,
+    }
+}
+
+struct Fonts {
+    library: FontLibrary,
+    primary: FontId,
+    fallback: FontId,
+    colour: FontId,
+}
+
+/// The three fonts, with the second tried after the first for what the text does not have, and the
+/// colour font tried for emoji.
+fn fonts() -> Fonts {
+    let mut library = FontLibrary::new();
+    let primary = library
+        .register(PRIMARY, 0, description("Primary"))
+        .unwrap();
+    let fallback = library
+        .register(FALLBACK, 0, description("Fallback"))
+        .unwrap();
+    let colour = library.register(COLOUR, 0, description("Colour")).unwrap();
+
+    library.add_fallback(fallback);
+    library.add_emoji_font(colour);
+
+    Fonts {
+        library,
+        primary,
+        fallback,
+        colour,
+    }
+}
+
+fn fonts_of(run: &ShapedRun) -> Vec<FontId> {
+    run.glyphs.iter().map(|g| g.font).collect()
+}
+
+#[test]
+fn a_character_the_font_lacks_is_drawn_from_the_first_font_of_the_chain_that_has_it() {
+    let f = fonts();
+
+    let run = f
+        .library
+        .shape_with_fallback(f.primary, "acb\u{4E2D}", SIZE)
+        .unwrap();
+
+    assert_eq!(
+        fonts_of(&run),
+        [f.primary, f.fallback, f.primary, f.fallback]
+    );
+    assert!(run.glyphs.iter().all(|g| g.glyph != 0));
+
+    // Each glyph still names the text it stands for.
+    let clusters: Vec<usize> = run.glyphs.iter().map(|g| g.cluster).collect();
+
+    assert_eq!(clusters, [0, 1, 2, 3]);
+}
+
+#[test]
+fn text_the_font_has_is_shaped_as_it_was_and_a_character_no_font_has_stays_the_missing_glyph() {
+    let f = fonts();
+
+    let plain = f.library.shape(f.primary, "ab", SIZE).unwrap();
+    let same = f
+        .library
+        .shape_with_fallback(f.primary, "ab", SIZE)
+        .unwrap();
+
+    assert_eq!(plain, same);
+
+    let run = f
+        .library
+        .shape_with_fallback(f.primary, "a\u{0416}b", SIZE)
+        .unwrap();
+
+    assert_eq!(fonts_of(&run), [f.primary, f.primary, f.primary]);
+    assert_eq!(run.glyphs[1].glyph, 0, "drawn as the font's missing glyph");
+}
+
+#[test]
+fn clusters_are_the_byte_offsets_of_the_whole_text_after_a_fallback() {
+    let f = fonts();
+    let text = "a\u{4E2D}\u{4E2D}b";
+
+    let run = f
+        .library
+        .shape_with_fallback(f.primary, text, SIZE)
+        .unwrap();
+    let clusters: Vec<usize> = run.glyphs.iter().map(|g| g.cluster).collect();
+
+    assert_eq!(clusters, [0, 1, 4, 7]);
+}
+
+#[test]
+fn an_emoji_is_drawn_in_colour_from_an_emoji_font_before_the_chain_has_it_plain() {
+    let f = fonts();
+
+    // The chain's face has this character too, plain; the colour font is asked first.
+    let run = f
+        .library
+        .shape_with_fallback(f.primary, "a\u{1F600}", SIZE)
+        .unwrap();
+
+    assert_eq!(fonts_of(&run), [f.primary, f.colour]);
+}
+
+#[test]
+fn a_character_that_asks_for_emoji_with_a_selector_leaves_the_font_that_has_it_plain() {
+    let f = fonts();
+    let heart = "\u{2764}";
+
+    // The text font has the heart, so as text it stays there.
+    let text = f
+        .library
+        .shape_with_fallback(f.primary, heart, SIZE)
+        .unwrap();
+
+    assert_eq!(fonts_of(&text), [f.primary]);
+
+    // With the emoji selector it is drawn in colour, and the selector, which has no glyph of its
+    // own to draw, goes with it.
+    let emoji = f
+        .library
+        .shape_with_fallback(f.primary, "\u{2764}\u{FE0F}", SIZE)
+        .unwrap();
+
+    assert_eq!(fonts_of(&emoji), [f.colour]);
+
+    // With the text selector it stays in the text font, which has no glyph for the selector.
+    let forced = f
+        .library
+        .shape_with_fallback(f.primary, "\u{2764}\u{FE0E}", SIZE)
+        .unwrap();
+
+    assert_eq!(forced.glyphs[0].font, f.primary);
+}
+
+#[test]
+fn a_font_that_only_has_bitmaps_for_a_character_is_not_taken_for_one_that_draws_it() {
+    let f = fonts();
+
+    // Primary has glyph shapes for its characters; a character with no outline in a font does not
+    // count as drawn there, which keeps bitmap-only emoji fonts from drawing nothing.
+    assert!(f.library.draws(f.primary, 'a'));
+    assert!(!f.library.draws(f.primary, 'c'));
+    assert!(f.library.draws(f.primary, ' '));
+    assert!(f.library.has_color_glyphs(f.colour));
+    assert!(!f.library.has_color_glyphs(f.primary));
+}
+
+#[test]
+fn an_icon_font_does_not_fall_back() {
+    let mut f = fonts();
+
+    f.library.mark_icon_font(f.primary);
+
+    let run = f
+        .library
+        .shape_with_fallback(f.primary, "ac", SIZE)
+        .unwrap();
+
+    assert_eq!(fonts_of(&run), [f.primary, f.primary]);
+    assert_eq!(run.glyphs[1].glyph, 0);
+}
+
+#[test]
+fn laid_out_text_keeps_the_font_of_each_glyph_and_the_caret_stops_at_clusters() {
+    let f = fonts();
+    let text = "ac b";
+    let layout = f
+        .library
+        .layout(text, &LayoutOptions::new(f.primary, SIZE))
+        .unwrap();
+    let line = &layout.lines()[0];
+    let fonts: Vec<FontId> = line.glyphs.iter().map(|g| g.font).collect();
+
+    assert_eq!(fonts, [f.primary, f.fallback, f.primary, f.primary]);
+
+    let bytes: Vec<usize> = layout.caret_stops().iter().map(|s| s.byte).collect();
+
+    assert!(bytes.windows(2).all(|pair| pair[0] <= pair[1]));
+    assert_eq!(bytes.last(), Some(&text.len()));
+}
+
+#[test]
+fn a_font_registered_by_its_file_is_read_when_it_is_first_needed() {
+    let dir = std::env::temp_dir().join(format!("elg-text-lazy-{}", std::process::id()));
+
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let path = dir.join("Fallback.ttf");
+
+    std::fs::write(&path, FALLBACK).unwrap();
+
+    let mut library = FontLibrary::new();
+    let primary = library
+        .register(PRIMARY, 0, description("Primary"))
+        .unwrap();
+    let lazy = library.register_file(&path, 0, description("Lazy"));
+    let missing = library.register_file(dir.join("Missing.ttf"), 0, description("Missing"));
+
+    library.add_fallback(missing);
+    library.add_fallback(lazy);
+
+    // Registering read nothing: removing the file before the first use makes it unreadable.
+    let early = library.shape_with_fallback(primary, "ab", SIZE).unwrap();
+
+    assert_eq!(fonts_of(&early), [primary, primary]);
+
+    let run = library.shape_with_fallback(primary, "ac", SIZE).unwrap();
+
+    assert_eq!(fonts_of(&run), [primary, lazy]);
+    assert!(
+        library.metrics(missing).is_none(),
+        "a file that is not there has no font"
+    );
+
+    std::fs::remove_dir_all(&dir).ok();
+}

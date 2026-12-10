@@ -18,7 +18,7 @@ use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::PointerButton;
 use elg_reactive::untrack;
-use elg_text::{FieldKind, FontId, LayoutOptions, TextLayout, paragraph_around, word_around};
+use elg_text::{FieldKind, LayoutOptions, TextLayout, paragraph_around, word_around};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -136,9 +136,8 @@ struct TextData {
 }
 
 impl TextData {
-    /// The text laid out in `width`, and the face that draws it. None when no font is registered
-    /// for it.
-    fn laid_out(&self, width: Option<f32>) -> Option<(TextLayout, FontId)> {
+    /// The text laid out in `width`. None when no font is registered for it.
+    fn laid_out(&self, width: Option<f32>) -> Option<TextLayout> {
         let fonts = self.fonts.as_ref()?;
         let font = fonts.resolve(&self.font)?;
         let mut options = LayoutOptions::new(font, self.font.size());
@@ -146,10 +145,7 @@ impl TextData {
         options.max_width = width.filter(|width| width.is_finite());
         options.line_limit = (self.line_limit > 0).then_some(self.line_limit);
 
-        fonts
-            .library()
-            .layout(&self.content, &options)
-            .map(|layout| (layout, font))
+        fonts.library().layout(&self.content, &options)
     }
 
     /// The selected bytes, from the start to the end; none when nothing is selected.
@@ -162,7 +158,7 @@ impl TextData {
     /// The position of the caret nearest `location`, which is in the window, when the text is in
     /// `frame`.
     fn position_at(&self, location: Point, frame: Rect) -> Option<usize> {
-        let (layout, _) = self.laid_out(Some(frame.width))?;
+        let layout = self.laid_out(Some(frame.width))?;
         let local = Point::new(location.x - frame.x, location.y - frame.y);
 
         Some(layout.offset_at(local, frame.width, self.alignment))
@@ -190,7 +186,7 @@ impl Selectable for RefCell<TextData> {
     fn select_all(&self) -> bool {
         let mut data = self.borrow_mut();
 
-        let Some((layout, _)) = data.laid_out(Some(data.width)) else {
+        let Some(layout) = data.laid_out(Some(data.width)) else {
             return false;
         };
 
@@ -240,7 +236,7 @@ impl ElementKind for TextElement {
         self.data
             .borrow()
             .laid_out(proposal.width)
-            .map_or_else(Size::default, |(layout, _)| layout.size())
+            .map_or_else(Size::default, |layout| layout.size())
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
@@ -249,8 +245,7 @@ impl ElementKind for TextElement {
 
         data.width = frame.width;
 
-        let (Some(fonts), Some((text, font))) = (&data.fonts, data.laid_out(Some(frame.width)))
-        else {
+        let (Some(fonts), Some(text)) = (&data.fonts, data.laid_out(Some(frame.width))) else {
             return;
         };
 
@@ -277,10 +272,9 @@ impl ElementKind for TextElement {
             }
         }
 
-        let run = GlyphRun::from_layout(
+        let runs = GlyphRun::from_layout(
             fonts.library(),
             &text,
-            font,
             FieldKind::Multi,
             data.font.size(),
             data.color,
@@ -290,9 +284,7 @@ impl ElementKind for TextElement {
             list.scale,
         );
 
-        if !run.glyphs.is_empty() {
-            list.commands.push(Command::Glyphs(run));
-        }
+        list.commands.extend(runs.into_iter().map(Command::Glyphs));
     }
 
     fn hit(
@@ -397,7 +389,7 @@ impl TextData {
     fn select_around(&mut self, at: usize, around: fn(&str, usize) -> (usize, usize), width: f32) {
         let (begin, end) = around(&self.content, at);
 
-        let Some((layout, _)) = self.laid_out(Some(width)) else {
+        let Some(layout) = self.laid_out(Some(width)) else {
             return;
         };
 

@@ -158,11 +158,12 @@ impl FontLibrary {
     /// space), an unknown font or an unreadable glyph.
     pub fn glyph_field(&self, font: FontId, glyph: u32, kind: FieldKind) -> Option<GlyphField> {
         let entry = self.fonts.get(font.0 as usize)?;
-        let face = ttf_parser::Face::parse(&entry.data, entry.index).ok()?;
+        let loaded = entry.loaded()?;
+        let face = ttf_parser::Face::parse(&loaded.data, entry.index).ok()?;
         let id = ttf_parser::GlyphId(u16::try_from(glyph).ok()?);
 
         let bbox = face.glyph_bounding_box(id)?;
-        let place = Placement::new(bbox, f64::from(entry.metrics.units_per_em))?;
+        let place = Placement::new(bbox, f64::from(loaded.metrics.units_per_em))?;
 
         let mut shape = fdsm_ttf_parser::load_shape_from_face(&face, id)?;
         shape.transform(&place.transform());

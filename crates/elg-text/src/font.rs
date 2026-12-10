@@ -1,7 +1,8 @@
 //! Fonts: registering them, finding one by family and weight, and their metrics.
 
 use elg_core::Error;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
 
 /// Identifies a registered font.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -59,17 +60,65 @@ impl Metrics {
     }
 }
 
+/// What reading a font's data gives: the data and the vertical metrics it names.
+pub(crate) struct Loaded {
+    pub(crate) data: Arc<[u8]>,
+    pub(crate) metrics: Metrics,
+}
+
 pub(crate) struct FontEntry {
     pub(crate) description: FontDescription,
-    pub(crate) data: Arc<[u8]>,
     pub(crate) index: u32,
-    pub(crate) metrics: Metrics,
+    /// Where the data is read from, for a font that was registered by its file.
+    path: Option<PathBuf>,
+    /// The data, read when it is first needed; `None` after a file that cannot be read or is not
+    /// a font.
+    loaded: OnceLock<Option<Loaded>>,
+}
+
+impl FontEntry {
+    /// The data and metrics, reading the file the first time. `None` when it could not be read.
+    pub(crate) fn loaded(&self) -> Option<&Loaded> {
+        self.loaded
+            .get_or_init(|| {
+                let path = self.path.as_ref()?;
+                let data: Arc<[u8]> = match std::fs::read(path) {
+                    Ok(bytes) => bytes.into(),
+                    Err(error) => {
+                        elg_core::log_warning(&format!(
+                            "font \"{}\" cannot be read: {error}",
+                            path.display()
+                        ));
+
+                        return None;
+                    }
+                };
+
+                load(data, self.index).ok()
+            })
+            .as_ref()
+    }
+}
+
+/// Parses `data` as a font and reads its metrics.
+fn load(data: Arc<[u8]>, index: u32) -> Result<Loaded, ttf_parser::FaceParsingError> {
+    let face = ttf_parser::Face::parse(&data, index)?;
+    let units = f32::from(face.units_per_em()).max(1.0);
+    let metrics = Metrics {
+        ascent: f32::from(face.ascender()) / units,
+        descent: -f32::from(face.descender()) / units,
+        line_gap: f32::from(face.line_gap()) / units,
+        units_per_em: units,
+    };
+
+    Ok(Loaded { data, metrics })
 }
 
 /// The fonts an app registered, in registration order.
 #[derive(Default)]
 pub struct FontLibrary {
     pub(crate) fonts: Vec<FontEntry>,
+    pub(crate) fallbacks: crate::fallback::Fallbacks,
 }
 
 impl FontLibrary {
@@ -87,27 +136,43 @@ impl FontLibrary {
         description: FontDescription,
     ) -> Result<FontId, Error> {
         let data: Arc<[u8]> = data.into();
-        let face = ttf_parser::Face::parse(&data, index).map_err(|e| {
+        let loaded = load(data, index).map_err(|e| {
             Error::resource(format!(
                 "the font data for \"{}\" cannot be read: {e}",
                 description.family
             ))
         })?;
-        let units = f32::from(face.units_per_em()).max(1.0);
-        let metrics = Metrics {
-            ascent: f32::from(face.ascender()) / units,
-            descent: -f32::from(face.descender()) / units,
-            line_gap: f32::from(face.line_gap()) / units,
-            units_per_em: units,
-        };
         let id = FontId(self.fonts.len() as u64);
+
         self.fonts.push(FontEntry {
             description,
-            data,
             index,
-            metrics,
+            path: None,
+            loaded: OnceLock::from(Some(loaded)),
         });
+
         Ok(id)
+    }
+
+    /// Registers the face `index` of the font file at `path`, without reading it: it is read the
+    /// first time something needs the font, which is when text has a glyph that nothing before it
+    /// in the fallbacks has. A file that cannot be read then is a font that has no glyphs.
+    pub fn register_file(
+        &mut self,
+        path: impl Into<PathBuf>,
+        index: u32,
+        description: FontDescription,
+    ) -> FontId {
+        let id = FontId(self.fonts.len() as u64);
+
+        self.fonts.push(FontEntry {
+            description,
+            index,
+            path: Some(path.into()),
+            loaded: OnceLock::new(),
+        });
+
+        id
     }
 
     /// The face registered as `id`.
@@ -115,14 +180,50 @@ impl FontLibrary {
         self.fonts.get(id.0 as usize).map(|f| &f.description)
     }
 
+    /// Whether `font` has colour glyphs: layers of colours to draw some of its glyphs with.
+    pub fn has_color_glyphs(&self, font: FontId) -> bool {
+        self.with_face(font, |face| {
+            let tables = face.tables();
+
+            tables.colr.is_some()
+        })
+        .unwrap_or(false)
+    }
+
+    /// Whether `font` has something to draw for `c`: a glyph with an outline or colour layers, or
+    /// one for a space that draws nothing. A font with only bitmaps for it does not.
+    pub fn draws(&self, font: FontId, c: char) -> bool {
+        self.with_face(font, |face| {
+            let Some(glyph) = face.glyph_index(c) else {
+                return false;
+            };
+
+            c.is_whitespace()
+                || face.glyph_bounding_box(glyph).is_some()
+                || face.is_color_glyph(glyph)
+        })
+        .unwrap_or(false)
+    }
+
+    /// Runs `f` on the parsed face of `font`; `None` for an unknown font or one that cannot be read.
+    fn with_face<R>(&self, font: FontId, f: impl FnOnce(&ttf_parser::Face<'_>) -> R) -> Option<R> {
+        let entry = self.fonts.get(font.0 as usize)?;
+        let loaded = entry.loaded()?;
+        let face = ttf_parser::Face::parse(&loaded.data, entry.index).ok()?;
+
+        Some(f(&face))
+    }
+
     /// The vertical metrics of `id`.
     pub fn metrics(&self, id: FontId) -> Option<Metrics> {
-        self.fonts.get(id.0 as usize).map(|f| f.metrics)
+        self.fonts.get(id.0 as usize)?.loaded().map(|l| l.metrics)
     }
 
     /// The raw font data of `id`.
     pub fn data(&self, id: FontId) -> Option<(&Arc<[u8]>, u32)> {
-        self.fonts.get(id.0 as usize).map(|f| (&f.data, f.index))
+        let entry = self.fonts.get(id.0 as usize)?;
+
+        Some((&entry.loaded()?.data, entry.index))
     }
 
     /// The registered face of `family` that fits `weight` and `italic` best: the same slant when one
@@ -157,7 +258,7 @@ impl FontLibrary {
         let entry = self.fonts.get(id.0 as usize)?;
 
         Some(
-            crate::stable_hash(&entry.data)
+            crate::stable_hash(&entry.loaded()?.data)
                 ^ u64::from(entry.index).wrapping_mul(0x9e37_79b9_7f4a_7c15),
         )
     }

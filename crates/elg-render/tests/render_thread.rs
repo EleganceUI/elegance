@@ -474,7 +474,6 @@ fn word_scene(fonts: &elg_text::FontLibrary, font: elg_text::FontId) -> Arc<Scen
     let run = elg_display::GlyphRun::from_layout(
         fonts,
         &layout,
-        font,
         elg_text::FieldKind::Multi,
         24.0,
         Color::WHITE,
@@ -482,7 +481,8 @@ fn word_scene(fonts: &elg_text::FontLibrary, font: elg_text::FontId) -> Arc<Scen
         layout.width(),
         elg_text::TextAlignment::Leading,
         1.0,
-    );
+    )
+    .remove(0);
 
     Arc::new(Scene {
         size: Size::new(120.0, 40.0),

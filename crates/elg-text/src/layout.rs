@@ -60,6 +60,8 @@ impl LayoutOptions {
 /// A glyph placed on a line.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LaidGlyph {
+    /// The font the glyph is in: the text's own, or a fallback.
+    pub font: FontId,
     /// The glyph index in the font.
     pub glyph: u32,
     /// Byte offset in the text of the cluster it belongs to.
@@ -139,6 +141,7 @@ impl Paragraph {
             let glyph = &self.glyphs[index];
 
             placed.push(LaidGlyph {
+                font: glyph.font,
                 glyph: glyph.glyph,
                 cluster: self.start + glyph.cluster,
                 x,
@@ -239,7 +242,7 @@ impl FontLibrary {
             let after_piece = start + piece.len();
             let body = piece.strip_suffix('\r').unwrap_or(piece);
 
-            let shaped = self.shape(font, body, size)?;
+            let shaped = self.shape_with_fallback(font, body, size)?;
             let breaks = break_glyphs(body, &shaped.glyphs);
             let lines = wrap(&breaks, max_width);
 
@@ -403,6 +406,7 @@ fn place_ellipsis(ellipsis: &[ShapedGlyph], start_x: f32, end_byte: usize) -> Ve
 
     for glyph in ellipsis {
         placed.push(LaidGlyph {
+            font: glyph.font,
             glyph: glyph.glyph,
             cluster: end_byte,
             x,

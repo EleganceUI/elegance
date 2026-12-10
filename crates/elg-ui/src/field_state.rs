@@ -13,7 +13,7 @@ use elg_display::{Clip, Command, GlyphRun, RectCommand};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::Binding;
-use elg_text::{FieldKind, FontId, LayoutOptions, TextAlignment, TextLayout};
+use elg_text::{FieldKind, LayoutOptions, TextAlignment, TextLayout};
 use std::rc::Rc;
 
 /// How long the caret is shown, and then hidden, while it blinks, in seconds.
@@ -23,7 +23,6 @@ const BLINK_HALF_PERIOD: f64 = 0.53;
 struct Shaped {
     shown: String,
     layout: TextLayout,
-    font: FontId,
     /// What it was made from.
     key: (String, Font, Option<u32>),
 }
@@ -236,12 +235,7 @@ impl FieldState {
 
         let layout = fonts.library().layout(&shown, &options)?;
 
-        Some(Shaped {
-            shown,
-            layout,
-            font,
-            key,
-        })
+        Some(Shaped { shown, layout, key })
     }
 
     fn shape_placeholder(&mut self) {
@@ -652,10 +646,9 @@ impl FieldState {
             return;
         };
 
-        let run = GlyphRun::from_layout(
+        let runs = GlyphRun::from_layout(
             fonts.library(),
             &shaped.layout,
-            shaped.font,
             FieldKind::Multi,
             self.size(),
             color,
@@ -665,9 +658,7 @@ impl FieldState {
             scale,
         );
 
-        if !run.glyphs.is_empty() {
-            children.push(Command::Glyphs(run));
-        }
+        children.extend(runs.into_iter().map(Command::Glyphs));
     }
 
     /// Where the tree can be told that the field changed.

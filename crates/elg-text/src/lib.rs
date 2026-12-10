@@ -2,6 +2,8 @@
 
 mod atlas;
 mod boundaries;
+mod emoji;
+mod fallback;
 mod field;
 mod font;
 mod glyph_cache;
@@ -20,6 +22,8 @@ pub use shape::{ShapedGlyph, ShapedRun};
 pub use worker::{GlyphWorker, Waker};
 pub use wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
 
+#[cfg(test)]
+mod fallback_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]

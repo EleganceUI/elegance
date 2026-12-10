@@ -32,7 +32,6 @@ pub fn fallback_font_candidates() -> Vec<PathBuf> {
 
             [
                 "seguisym.ttf",
-                "seguiemj.ttf",
                 "msyh.ttc",
                 "YuGothR.ttc",
                 "malgun.ttf",
