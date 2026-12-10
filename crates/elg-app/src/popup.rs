@@ -88,6 +88,8 @@ pub(crate) struct PopupLive {
     pub anchor: Rect,
     pub placement: FloatingPlacement,
     pub dismiss: FloatingDismiss,
+    /// A tooltip, which goes when the app loses the focus whatever its dismissal says.
+    pub tooltip: bool,
     /// What the user closing it does to the views that asked.
     pub on_close: Rc<dyn Fn()>,
     /// Where it was last put, `(x, y, width, height)` in the logical points of the parent.

@@ -366,3 +366,38 @@ fn the_press_that_closes_a_popup_does_not_click_what_is_under_it_and_losing_focu
     // popup that was opened again is closed by the focus going.
     assert_eq!(*seen.borrow(), [(0, false, 1), (0, false, 2)]);
 }
+
+#[test]
+fn a_press_in_the_room_around_a_popups_panel_is_outside_it_and_one_in_the_panel_is_not() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let press_in_popup = |at: (f32, f32)| {
+        move |control: &Control| {
+            control.send(Event::Input {
+                // The popup is the second window.
+                window: elg_platform::WindowId(2),
+                event: InputEvent::PointerButton {
+                    pressed: true,
+                    position: at,
+                    button: elg_app::PointerButton::Left,
+                    clicks: 1,
+                    modifiers: elg_app::Modifiers::default(),
+                },
+            });
+        }
+    };
+
+    // The panel is 80 by 40 in a window of 108 by 68: 54, 34 is in it, and 5, 5 is not.
+    let (shown, destroyed) = dismissed_by(press_in_popup((54.0, 34.0)));
+
+    assert!(shown, "a press in the panel leaves it open");
+    assert_eq!(destroyed, 0);
+
+    let (shown, destroyed) = dismissed_by(press_in_popup((5.0, 5.0)));
+
+    assert!(!shown, "a press around the panel closes it");
+    assert_eq!(destroyed, 1);
+}

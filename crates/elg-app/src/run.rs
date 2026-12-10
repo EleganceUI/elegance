@@ -622,7 +622,7 @@ impl Run<'_> {
             .iter()
             .filter(|w| !w.closed)
             .filter_map(|w| w.popup.as_ref())
-            .filter(|popup| popup.dismiss.outside_click)
+            .filter(|popup| popup.dismiss.outside_click || popup.tooltip)
             .map(|popup| popup.on_close.clone())
             .collect();
 
@@ -938,6 +938,7 @@ impl Run<'_> {
             anchor: request.anchor,
             placement: request.placement,
             dismiss: request.dismiss,
+            tooltip: request.tooltip,
             on_close: request.on_close.clone(),
             frame: (0.0, 0.0, 1.0, 1.0),
             stale: true,
@@ -1080,7 +1081,22 @@ impl Run<'_> {
             };
 
             let wanted = if pressed {
-                live.id != window && popup.dismiss.outside_click
+                // In the room around the panel of a popup, which is its window and not the panel,
+                // a press is outside, as it looks to the user.
+                let outside = live.id != window
+                    || match event {
+                        InputEvent::PointerButton { position, .. } => {
+                            let (_, _, width, height) = popup.frame;
+
+                            position.0 < POPUP_MARGIN
+                                || position.1 < POPUP_MARGIN
+                                || position.0 > width - POPUP_MARGIN
+                                || position.1 > height - POPUP_MARGIN
+                        }
+                        _ => false,
+                    };
+
+                outside && popup.dismiss.outside_click
             } else {
                 popup.parent == window && popup.dismiss.escape
             };
