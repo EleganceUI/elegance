@@ -1,0 +1,98 @@
+//! The controls, shapes and menus of the DSL are made from their positional arguments.
+
+use elegance::prelude::*;
+use elg_geometry::{Point, ProposedSize};
+use elg_ui::{EnvironmentValues, Mount, TreeRef};
+
+fn size_of(view: View) -> (f32, f32) {
+    let tree = TreeRef::new();
+    let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+    let proposal = ProposedSize {
+        width: Some(200.0),
+        height: Some(300.0),
+    };
+
+    tree.place_settled(mount.root(), Point::default(), proposal);
+
+    let frame = tree.frame(mount.root()).expect("it is placed");
+
+    (frame.width, frame.height)
+}
+
+#[test]
+fn shapes_are_made_by_name_and_sized_by_their_frames() {
+    let view = elg! {
+        VStack(spacing: 0) {
+            Circle().fill(.accent).frame(30, 30)
+            Capsule().fill(.accent).frame(40, 10)
+            RoundedRectangle(8).fill(.accent).frame(50, 20)
+            Separator()
+        }
+    };
+
+    // The separator is as wide as it is offered, and the heights are the frames' and its point.
+    assert_eq!(size_of(view.into_view()), (200.0, 61.0));
+}
+
+#[test]
+fn a_separator_takes_its_axis_and_a_scroll_view_takes_its_block() {
+    let across = elg! {
+        HStack(spacing: 0) {
+            Separator(.vertical)
+            Rectangle().frame(20, 10)
+        }
+    };
+    let scrolling = elg! {
+        ScrollView {
+            Rectangle().frame(20, 500)
+        }
+        .frame(width: 20, height: 100)
+    };
+
+    // The line is a point wide and as tall as it is offered.
+    assert_eq!(size_of(across.into_view()), (21.0, 300.0));
+    assert_eq!(size_of(scrolling.into_view()), (20.0, 100.0));
+}
+
+#[test]
+fn controls_take_a_label_and_a_binding_or_just_the_binding() {
+    let on = State::new(false);
+    let volume = State::new(0.5_f32);
+    let name = State::new(String::new());
+    let choice = State::new(1);
+    let view = elg! {
+        VStack {
+            Toggle("Wi-Fi", on)
+            Toggle(on)
+            Checkbox("Agree", on)
+            Slider(volume)
+            Progress()
+            Progress(0.25)
+            TextField("Name", name)
+            TextArea("Notes", name)
+            Picker(choice, vec![(1, "One"), (2, "Two")])
+            Label("Star", Image::system("star"))
+            Image("star")
+        }
+    };
+
+    let (width, height) = size_of(view.into_view());
+
+    assert!(width > 0.0 && height > 0.0, "{width} x {height}");
+}
+
+#[test]
+fn menus_are_made_of_items_and_a_button_that_opens_them() {
+    let view = elg! {
+        MenuButton("File", || {
+            elg! {
+                Menu {
+                    MenuItem("New", || {})
+                    Submenu("Recent", || elg! { Menu { MenuItem("One", || {}) } })
+                }
+            }
+        })
+    };
+
+    let _ = view.into_view();
+}

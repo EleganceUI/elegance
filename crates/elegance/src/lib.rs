@@ -34,6 +34,7 @@
 extern crate self as elegance;
 
 pub mod app;
+mod controls;
 pub mod dot;
 pub mod dsl;
 mod elements;

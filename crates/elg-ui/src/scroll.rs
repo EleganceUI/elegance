@@ -233,6 +233,13 @@ impl ScrollView {
         }
     }
 
+    /// What it scrolls, instead of what it was made with.
+    pub fn content(mut self, content: impl IntoView) -> Self {
+        self.content = content.into_view();
+
+        self
+    }
+
     pub fn axes(mut self, axes: ScrollAxes) -> Self {
         self.axes = axes;
 
