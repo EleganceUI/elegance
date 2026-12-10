@@ -10,7 +10,7 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Transition, current_animation};
 use elg_core::log_warning;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_reactive::{Scope, Signal, State, effect, on_scope_end, untrack};
+use elg_reactive::{Scope, Signal, State, effect, on_scope_end, untrack, without_scope};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -141,12 +141,12 @@ impl ForEach {
     {
         let items = items.into_prop();
         let (key, content) = (Rc::new(key), Rc::new(content));
-        let states: Rc<RefCell<HashMap<ItemKey, State<T>>>> = Rc::default();
+        let states: Rc<ItemStates<T>> = Rc::default();
 
         Self {
             items: Rc::new(move |environment: &EnvironmentValues| {
                 let list = items.get(environment);
-                let mut states = states.borrow_mut();
+                let mut states = states.0.borrow_mut();
                 let mut kept = HashSet::new();
                 let mut made = Vec::new();
 
@@ -161,7 +161,7 @@ impl ForEach {
                             *state
                         }
                         None => {
-                            let state = State::new(item.clone());
+                            let state = without_scope(|| State::new(item.clone()));
 
                             states.insert(key.clone(), state);
 
@@ -202,6 +202,25 @@ impl ForEach {
 impl IntoView for ForEach {
     fn into_view(self) -> View {
         View::new(Fragment { items: self.items })
+    }
+}
+
+/// The states that follow the items of a `ForEach::signals`, by key. They belong to the list and
+/// not to a mount, since the list may be mounted again, so they are made with no scope and end with
+/// the list or when their key leaves it.
+struct ItemStates<T: 'static>(RefCell<HashMap<ItemKey, State<T>>>);
+
+impl<T: 'static> Default for ItemStates<T> {
+    fn default() -> Self {
+        Self(RefCell::default())
+    }
+}
+
+impl<T: 'static> Drop for ItemStates<T> {
+    fn drop(&mut self) {
+        for state in self.0.borrow().values() {
+            state.dispose();
+        }
     }
 }
 

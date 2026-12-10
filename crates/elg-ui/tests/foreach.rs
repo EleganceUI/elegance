@@ -296,3 +296,38 @@ fn a_list_of_its_own_is_a_column() {
 
     assert_eq!(tops(&window), [0.0, 15.0]);
 }
+
+#[test]
+fn a_list_that_follows_signals_works_again_after_the_branch_it_is_in_goes_and_comes_back() {
+    let on = State::new(true);
+    let items = State::new(vec![1, 2]);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let kept = seen.clone();
+    let list = ForEach::signals(
+        items,
+        |item: &i32| *item,
+        move |item| {
+            kept.borrow_mut().push(item);
+
+            square().frame(10.0, 10.0)
+        },
+    );
+    let mut window = Window::fill(elg_ui::If::new(on, VStack::new().spacing(0.0).child(list)));
+
+    on.set(false);
+    refresh(&mut window);
+    on.set(true);
+    refresh(&mut window);
+    items.set(vec![1, 5]);
+    refresh(&mut window);
+
+    let last = seen.borrow().len();
+
+    // The views made after it came back follow their items.
+    assert_eq!(
+        last, 5,
+        "two, two again after it came back, and the new one"
+    );
+    assert_eq!(seen.borrow()[last - 1].get(), 5);
+    assert_eq!(seen.borrow()[last - 3].get(), 1);
+}
