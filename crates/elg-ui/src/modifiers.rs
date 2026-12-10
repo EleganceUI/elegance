@@ -330,11 +330,20 @@ impl ViewNode for Padded {
 
 /// What a frame of fixed dimensions is made of: set dimensions are the frame's and what the content
 /// is offered, unset ones follow the content. The content is aligned in it.
+///
+/// A range on an axis, from a minimum, an ideal or a maximum length, makes it a flexible frame
+/// (see [`FlexibleFrameOptions`]) in which a set width or height is both bounds of that axis.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FrameOptions {
     pub width: Option<f32>,
     pub height: Option<f32>,
     pub alignment: Alignment,
+    pub min_width: Option<f32>,
+    pub ideal_width: Option<f32>,
+    pub max_width: Option<f32>,
+    pub min_height: Option<f32>,
+    pub ideal_height: Option<f32>,
+    pub max_height: Option<f32>,
 }
 
 impl FrameOptions {
@@ -354,6 +363,74 @@ impl FrameOptions {
         self.alignment = alignment.into();
 
         self
+    }
+
+    /// At least this wide.
+    pub fn min_width(mut self, width: impl Number) -> Self {
+        self.min_width = Some(width.to_f32());
+
+        self
+    }
+
+    /// The width taken where nothing is offered.
+    pub fn ideal_width(mut self, width: impl Number) -> Self {
+        self.ideal_width = Some(width.to_f32());
+
+        self
+    }
+
+    /// At most this wide; `.infinity` fills what is offered.
+    pub fn max_width(mut self, width: impl Number) -> Self {
+        self.max_width = Some(width.to_f32());
+
+        self
+    }
+
+    pub fn min_height(mut self, height: impl Number) -> Self {
+        self.min_height = Some(height.to_f32());
+
+        self
+    }
+
+    pub fn ideal_height(mut self, height: impl Number) -> Self {
+        self.ideal_height = Some(height.to_f32());
+
+        self
+    }
+
+    pub fn max_height(mut self, height: impl Number) -> Self {
+        self.max_height = Some(height.to_f32());
+
+        self
+    }
+
+    /// Whether any length is a range.
+    fn is_flexible(&self) -> bool {
+        [
+            self.min_width,
+            self.ideal_width,
+            self.max_width,
+            self.min_height,
+            self.ideal_height,
+            self.max_height,
+        ]
+        .iter()
+        .any(Option::is_some)
+    }
+
+    /// The same as a flexible frame, in which a set width or height is the only length of its axis.
+    fn flexible(&self) -> FlexibleFrameOptions {
+        let (width, height) = (self.width, self.height);
+
+        FlexibleFrameOptions {
+            min_width: width.or(self.min_width),
+            ideal_width: width.or(self.ideal_width),
+            max_width: width.or(self.max_width),
+            min_height: height.or(self.min_height),
+            ideal_height: height.or(self.ideal_height),
+            max_height: height.or(self.max_height),
+            alignment: self.alignment,
+        }
     }
 }
 
@@ -573,6 +650,96 @@ impl LayoutModifier for FixedSizeModifier {
     }
 }
 
+/// How the padding of a view is made of its sides, for `.padding(top: 8, horizontal: 12)`.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PaddingOptions {
+    pub insets: EdgeInsets,
+}
+
+impl PaddingOptions {
+    pub fn top(mut self, length: impl Number) -> Self {
+        self.insets.top = length.to_f32();
+
+        self
+    }
+
+    pub fn leading(mut self, length: impl Number) -> Self {
+        self.insets.leading = length.to_f32();
+
+        self
+    }
+
+    pub fn bottom(mut self, length: impl Number) -> Self {
+        self.insets.bottom = length.to_f32();
+
+        self
+    }
+
+    pub fn trailing(mut self, length: impl Number) -> Self {
+        self.insets.trailing = length.to_f32();
+
+        self
+    }
+
+    /// Leading and trailing.
+    pub fn horizontal(mut self, length: impl Number) -> Self {
+        let length = length.to_f32();
+
+        self.insets.leading = length;
+        self.insets.trailing = length;
+
+        self
+    }
+
+    /// Top and bottom.
+    pub fn vertical(mut self, length: impl Number) -> Self {
+        let length = length.to_f32();
+
+        self.insets.top = length;
+        self.insets.bottom = length;
+
+        self
+    }
+
+    /// Every side.
+    pub fn all(mut self, length: impl Number) -> Self {
+        self.insets = EdgeInsets::all(length.to_f32());
+
+        self
+    }
+}
+
+/// An aspect ratio and what fills the space with it: with no ratio, that of the view's ideal size.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AspectRatioOptions {
+    pub ratio: Option<f32>,
+    pub mode: ContentMode,
+}
+
+impl Default for AspectRatioOptions {
+    fn default() -> Self {
+        Self {
+            ratio: None,
+            mode: ContentMode::Fit,
+        }
+    }
+}
+
+impl AspectRatioOptions {
+    /// Width divided by height.
+    pub fn ratio(mut self, ratio: impl Number) -> Self {
+        self.ratio = Some(ratio.to_f32());
+
+        self
+    }
+
+    pub fn mode(mut self, mode: impl Into<ContentMode>) -> Self {
+        self.mode = mode.into();
+
+        self
+    }
+}
+
 /// Whether content at an aspect ratio fits inside what it is offered or covers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContentMode {
@@ -737,6 +904,11 @@ pub trait ViewExt: IntoView + Sized {
         self.padding_insets(insets)
     }
 
+    /// Space on the sides that `options` sets.
+    fn padding_with(self, options: impl FnOnce(PaddingOptions) -> PaddingOptions) -> View {
+        self.padding_insets(options(PaddingOptions::default()).insets)
+    }
+
     /// Space of the given size on each edge.
     fn padding_insets(self, insets: impl IntoProp<EdgeInsets>) -> View {
         View::new(Padded {
@@ -753,12 +925,17 @@ pub trait ViewExt: IntoView + Sized {
             width: Some(width),
             height: Some(height),
             alignment: Alignment::CENTER,
+            ..FrameOptions::default()
         })
     }
 
     /// A frame with `options`.
     fn frame_with(self, options: impl FnOnce(FrameOptions) -> FrameOptions) -> View {
         let options = options(FrameOptions::default());
+
+        if options.is_flexible() {
+            return self.frame_flexible(options.flexible());
+        }
 
         self.layout_modifier(FrameModifier { options })
     }
@@ -800,6 +977,16 @@ pub trait ViewExt: IntoView + Sized {
         }
 
         self.layout_modifier(AspectRatioModifier { ratio, mode })
+    }
+
+    /// An aspect ratio as `options` say: `.aspect_ratio(ratio: 1.5, mode: .fill)`.
+    fn aspect_ratio_with(
+        self,
+        options: impl FnOnce(AspectRatioOptions) -> AspectRatioOptions,
+    ) -> View {
+        let options = options(AspectRatioOptions::default());
+
+        self.aspect_ratio(options.ratio, options.mode)
     }
 }
 

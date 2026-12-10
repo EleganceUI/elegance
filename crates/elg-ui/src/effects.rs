@@ -713,6 +713,46 @@ fn effected(content: impl IntoView, effects: Effects) -> View {
     })
 }
 
+/// A shadow that is made by naming what is not the default.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ShadowOptions {
+    pub shadow: Shadow,
+}
+
+impl ShadowOptions {
+    pub fn color(mut self, color: impl Into<Color>) -> Self {
+        self.shadow.color = color.into();
+
+        self
+    }
+
+    /// The blur radius, in points.
+    pub fn radius(mut self, radius: impl Number) -> Self {
+        self.shadow.radius = radius.to_f32();
+
+        self
+    }
+
+    pub fn x(mut self, x: impl Number) -> Self {
+        self.shadow.x = x.to_f32();
+
+        self
+    }
+
+    pub fn y(mut self, y: impl Number) -> Self {
+        self.shadow.y = y.to_f32();
+
+        self
+    }
+
+    /// How far it grows beyond the shape, in points.
+    pub fn spread(mut self, spread: impl Number) -> Self {
+        self.shadow.spread = spread.to_f32();
+
+        self
+    }
+}
+
 /// The modifiers that change how a view is hit and moved.
 pub trait EffectsExt: IntoView + Sized {
     /// Draws and takes hits only inside `shape`, which fills the view's bounds.
@@ -780,6 +820,16 @@ pub trait EffectsExt: IntoView + Sized {
                 ..Effects::default()
             },
         )
+    }
+
+    /// A shadow as `options` say, from the default one: `.shadow(radius: 4, y: 2)`.
+    fn shadow_with(self, options: impl FnOnce(ShadowOptions) -> ShadowOptions) -> View {
+        self.shadow(options(ShadowOptions::default()).shadow)
+    }
+
+    /// An inner shadow as `options` say, from the default one.
+    fn inner_shadow_with(self, options: impl FnOnce(ShadowOptions) -> ShadowOptions) -> View {
+        self.inner_shadow(options(ShadowOptions::default()).shadow)
     }
 
     /// A shadow of the shape of what the view draws.

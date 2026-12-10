@@ -283,6 +283,7 @@ fn fixed_dimensions_and_ranges_compose() {
             width: Some(50.0),
             height: Some(50.0),
             alignment: Alignment::CENTER,
+            ..FrameOptions::default()
         })
         .frame_flexible(FlexibleFrameOptions {
             max_width: Some(INFINITY),

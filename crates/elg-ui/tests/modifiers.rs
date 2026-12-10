@@ -83,6 +83,7 @@ fn a_frame_gives_its_dimensions_whatever_it_is_offered_and_the_content_the_rest(
         width: Some(50.0),
         height: None,
         alignment: Alignment::CENTER,
+        ..FrameOptions::default()
     });
 
     assert_eq!(
@@ -107,6 +108,7 @@ fn a_frame_aligns_its_content() {
             width: Some(100.0),
             height: Some(80.0),
             alignment,
+            ..FrameOptions::default()
         });
         let mounted = mount(&tree, &view);
         let root = mounted.root();
@@ -221,4 +223,26 @@ fn a_modifier_that_panics_has_no_size_and_is_reported_once_until_something_insid
     assert_eq!(calls.get(), 2);
 
     elg_core::end_app_errors();
+}
+
+#[test]
+fn a_frame_with_a_range_on_one_axis_and_a_length_on_the_other_is_a_flexible_frame() {
+    let tree = TreeRef::new();
+    let view = Rectangle.frame_with(|options| options.max_width(f32::INFINITY).height(30.0));
+    let mounted = mount(&tree, &view);
+    let root = mounted.root();
+
+    tree.place_settled(
+        root,
+        Point::default(),
+        ProposedSize {
+            width: Some(120.0),
+            height: Some(200.0),
+        },
+    );
+
+    // It takes the width it is offered, and the height it was given.
+    let frame = tree.frame(root).unwrap();
+
+    assert_eq!((frame.width, frame.height), (120.0, 30.0));
 }

@@ -94,9 +94,11 @@ pub use checkbox::{
 pub use clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
 pub use container::{ContainerLayout, container};
 pub use control::IntoBinding;
-pub use decoration::{BackdropExt, BackdropOptions, DecorationExt};
+pub use decoration::{BackdropExt, BackdropOptions, DecorationExt, DecorationOptions};
 pub use dispatcher::EventDispatcher;
-pub use effects::{AnchorOptions, BlurOptions, ColorFilter, EffectsExt, FewerEffectsKey};
+pub use effects::{
+    AnchorOptions, BlurOptions, ColorFilter, EffectsExt, FewerEffectsKey, ShadowOptions,
+};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use environment_ext::EnvironmentExt;
 pub use event_element::{DisabledKey, HoverDelayKey};
@@ -144,7 +146,8 @@ pub use menu_bar::{
 };
 pub use menu_picker::MenuPickerStyle;
 pub use modifiers::{
-    ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild, LayoutModifier, ViewExt,
+    AspectRatioOptions, ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild,
+    LayoutModifier, PaddingOptions, ViewExt,
 };
 pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
 pub use navigation_style::{

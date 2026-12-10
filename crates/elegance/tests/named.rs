@@ -70,3 +70,45 @@ fn tooltips_popovers_and_floating_content_take_their_options_by_name() {
 
     let _ = view.into_view();
 }
+
+#[test]
+fn a_frame_takes_ranges_by_name_and_fills_what_it_is_offered() {
+    let view = elg! {
+        Rectangle().fill(.accent).frame(max_width: .infinity, height: 20)
+    };
+
+    let frame = laid_out(view.into_view());
+
+    assert_eq!((frame.width, frame.height), (200.0, 20.0));
+}
+
+#[test]
+fn padding_shadows_aspect_ratios_and_decorations_take_their_parts_by_name() {
+    let padded = elg! {
+        Rectangle().frame(20, 10).padding(top: 8, horizontal: 12)
+    };
+    let ratio = elg! {
+        Rectangle().aspect_ratio(ratio: 2, mode: .fit)
+    };
+    let decorated = elg! {
+        Rectangle()
+            .frame(40, 40)
+            .shadow(radius: 4, y: 2, spread: 1)
+            .background_view(elg! { Rectangle().fill(.accent) }, alignment: .top)
+            .overlay(elg! { Rectangle().fill(.danger) }, alignment: .bottom)
+    };
+
+    // Top 8, no bottom; 12 on both sides.
+    let frame = laid_out(padded.into_view());
+
+    assert_eq!((frame.width, frame.height), (44.0, 18.0));
+
+    // Offered 200 by 200, the widest that fits at two to one.
+    let frame = laid_out(ratio.into_view());
+
+    assert_eq!((frame.width, frame.height), (200.0, 100.0));
+
+    let frame = laid_out(decorated.into_view());
+
+    assert_eq!((frame.width, frame.height), (40.0, 40.0));
+}

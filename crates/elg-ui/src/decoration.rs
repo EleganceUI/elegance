@@ -203,6 +203,20 @@ fn decorated(
     })
 }
 
+/// Where a view that is added to another is, in the space of it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct DecorationOptions {
+    pub alignment: Alignment,
+}
+
+impl DecorationOptions {
+    pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
+        self.alignment = alignment.into();
+
+        self
+    }
+}
+
 /// The modifiers that add a second view.
 pub trait DecorationExt: IntoView + Sized {
     /// A view behind this one, sized to it and centred.
@@ -213,6 +227,39 @@ pub trait DecorationExt: IntoView + Sized {
     /// A view behind this one, sized to it and aligned.
     fn background_aligned(self, view: impl IntoView, alignment: Alignment) -> View {
         decorated(self, view, Placement::Behind, alignment)
+    }
+
+    /// A view behind this one, placed as `options` say: `.background_view(view, alignment: .top)`.
+    fn background_view_with(
+        self,
+        view: impl IntoView,
+        options: impl FnOnce(DecorationOptions) -> DecorationOptions,
+    ) -> View {
+        let options = options(DecorationOptions::default());
+
+        self.background_aligned(view, options.alignment)
+    }
+
+    /// A view in front of this one, placed as `options` say.
+    fn overlay_with(
+        self,
+        view: impl IntoView,
+        options: impl FnOnce(DecorationOptions) -> DecorationOptions,
+    ) -> View {
+        let options = options(DecorationOptions::default());
+
+        self.overlay_aligned(view, options.alignment)
+    }
+
+    /// A mask placed as `options` say.
+    fn mask_with(
+        self,
+        mask: impl IntoView,
+        options: impl FnOnce(DecorationOptions) -> DecorationOptions,
+    ) -> View {
+        let options = options(DecorationOptions::default());
+
+        self.mask_aligned(mask, options.alignment)
     }
 
     /// A fill behind this view.
