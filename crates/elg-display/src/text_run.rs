@@ -1,14 +1,15 @@
 //! Building a glyph run from a text layout.
 
-use crate::{Command, GlyphRun, PathCommand, PlacedGlyph};
+use crate::{Command, GlyphRun, Image, ImageCommand, PathCommand, PlacedGlyph};
 use elg_geometry::{FillRule, Point, Rect};
 use elg_paint::{
     Color, GradientStop, LinearGradient, RadialGradient, ShapeStyle, Stops, UnitPoint,
 };
 use elg_text::{
-    ColourColour, ColourFill, ColourPaint, ColourStop, FieldKind, FontId, FontLibrary,
+    BitmapGlyph, ColourColour, ColourFill, ColourPaint, ColourStop, FieldKind, FontId, FontLibrary,
     TextAlignment, TextLayout,
 };
+use std::sync::Arc;
 
 impl GlyphRun {
     /// Places the glyphs of `layout` in a frame whose top-left corner is `origin` and which is
@@ -55,6 +56,12 @@ impl GlyphRun {
                     continue;
                 }
 
+                if let Some(picture) = fonts.bitmap_glyph(glyph.font, glyph.glyph) {
+                    colour.push(picture_command(&picture, size, color, at));
+
+                    continue;
+                }
+
                 add(
                     &mut plain,
                     fonts,
@@ -72,6 +79,49 @@ impl GlyphRun {
 
         commands
     }
+}
+
+/// A picture of a glyph and the image made of it.
+type PictureImage = (Arc<BitmapGlyph>, Arc<Image>);
+
+thread_local! {
+    /// The images made of the pictures of glyphs, by the picture: the renderer keeps what it made of
+    /// an image for as long as the image is the same one, so a glyph is made into one only once.
+    /// The picture is kept with it so that its place is not taken by another.
+    static PICTURES: std::cell::RefCell<std::collections::HashMap<usize, PictureImage>> =
+        std::cell::RefCell::default();
+}
+
+/// What draws a glyph that a font has as a picture, with its pen at `at`, at `size` points to the
+/// em. The picture is as opaque as the text.
+fn picture_command(picture: &Arc<BitmapGlyph>, size: f32, text: Color, at: Point) -> Command {
+    let image = PICTURES.with(|pictures| {
+        let key = Arc::as_ptr(picture) as usize;
+
+        pictures
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let image = Image::new(picture.width, picture.height, picture.rgba.clone());
+
+                (picture.clone(), image)
+            })
+            .1
+            .clone()
+    });
+    let rect = Rect::new(
+        at.x + picture.left * size,
+        at.y - (picture.bottom + picture.em_height) * size,
+        picture.em_width * size,
+        picture.em_height * size,
+    );
+
+    Command::Image(ImageCommand {
+        rect,
+        uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+        image,
+        opacity: text.a,
+    })
 }
 
 /// The colour of the font as a colour: the text's where it is the text's, and as opaque as both.

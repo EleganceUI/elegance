@@ -403,7 +403,7 @@ impl FontLibrary {
     pub fn colour_glyph(&self, font: FontId, glyph: u32) -> Option<Arc<ColourGlyph>> {
         let entry = self.fonts.get(font.0 as usize)?;
 
-        if !entry.loaded()?.has_colour {
+        if !entry.loaded()?.has_colr {
             return None;
         }
 

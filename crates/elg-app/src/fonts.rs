@@ -315,4 +315,64 @@ mod tests {
 
         assert_eq!(hashes.len(), WEIGHTS.len());
     }
+
+    #[test]
+    fn the_noto_color_emoji_of_the_system_draws_an_emoji_as_a_picture_of_the_size_of_the_text() {
+        use elg_display::Command;
+        use elg_geometry::{Point, ProposedSize};
+        use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
+
+        let Some(path) = emoji_font_candidates()
+            .into_iter()
+            .find(|path| path.is_file())
+        else {
+            return;
+        };
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../elg-text/tests/data");
+        let mut library = FontLibrary::new();
+        let description = FontDescription {
+            family: SYSTEM_FAMILY.to_owned(),
+            weight: Weight::REGULAR,
+            italic: false,
+        };
+
+        library
+            .register(
+                std::fs::read(data.join("Primary.ttf")).unwrap(),
+                0,
+                description,
+            )
+            .unwrap();
+        register_fallbacks(&mut library, vec![path], true);
+
+        let mut environment = EnvironmentValues::new();
+
+        environment.set::<FontsKey>(Some(Fonts::new(Arc::new(library), SYSTEM_FAMILY)));
+
+        let tree = TreeRef::new();
+        let text = Text::new("a\u{1F600}").font(elg_ui::Font::system(40.0, 400_u16));
+        let mount = Mount::new(&tree, &text.into_view(), environment);
+        let proposal = ProposedSize {
+            width: Some(300.0),
+            height: Some(100.0),
+        };
+
+        tree.place_settled(mount.root(), Point::default(), proposal);
+
+        let commands = tree.paint(mount.root(), 1.0).commands;
+        let pictures: Vec<_> = commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Image(image) => Some(image),
+                _ => None,
+            })
+            .collect();
+
+        // The letter is a glyph of the first font, and the emoji a picture about as high as the
+        // text is, drawn at the opacity of the text.
+        assert_eq!(pictures.len(), 1, "{commands:?}");
+        assert!(pictures[0].rect.height > 30.0 && pictures[0].rect.height < 60.0);
+        assert!((pictures[0].rect.width - pictures[0].rect.height).abs() < 10.0);
+        assert_eq!(pictures[0].opacity, 1.0);
+    }
 }

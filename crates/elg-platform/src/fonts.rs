@@ -64,10 +64,10 @@ pub fn fallback_font_candidates() -> Vec<PathBuf> {
     }
 }
 
-/// The files with colour emoji, in the order they are tried before the fallbacks. Only fonts that
-/// draw colour with layers of flat colours are used. macOS has none: Apple Color Emoji is bitmaps.
-/// A file that has the emoji as bitmaps (Noto Color Emoji in its bitmap form) is read and passed
-/// over when an emoji is first drawn.
+/// The files with colour emoji, in the order they are tried before the fallbacks: fonts that draw
+/// colour with layers of flat colours or paints (COLR), and those that have the emoji as pictures
+/// (Noto Color Emoji as CBDT). macOS has none listed: Apple Color Emoji is a file of some 180 MB,
+/// which is all read when an emoji is first drawn.
 pub fn emoji_font_candidates() -> Vec<PathBuf> {
     match Os::current() {
         Os::Windows => vec![windows_fonts_dir().join("seguiemj.ttf")],

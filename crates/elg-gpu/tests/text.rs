@@ -536,3 +536,54 @@ fn colour_glyphs_with_gradients_and_a_moved_fill_are_drawn_as_paths_with_their_p
     assert!(left[0] > 180 && left[2] < 90, "{left:?}");
     assert!(right[2] > 180 && right[0] < 90, "{right:?}");
 }
+
+#[test]
+fn an_emoji_of_the_noto_color_emoji_of_the_system_is_drawn_in_colour() {
+    let Some(context) = context() else { return };
+    let path = std::path::Path::new("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf");
+
+    if !path.is_file() {
+        return;
+    }
+
+    let mut library = elg_text::FontLibrary::new();
+    let font = library.register_file(
+        path,
+        0,
+        elg_text::FontDescription {
+            family: "Emoji".into(),
+            weight: elg_text::Weight::REGULAR,
+            italic: false,
+        },
+    );
+    let fonts = std::sync::Arc::new(library);
+    let layout = fonts
+        .layout("\u{1F600}", &elg_text::LayoutOptions::new(font, 80.0))
+        .unwrap();
+    let commands = elg_display::GlyphRun::from_layout(
+        &fonts,
+        &layout,
+        FieldKind::Multi,
+        80.0,
+        Color::WHITE,
+        elg_geometry::Point::new(10.0, 10.0),
+        layout.width(),
+        elg_text::TextAlignment::Leading,
+        1.0,
+    );
+
+    assert_eq!(commands.len(), 1, "{commands:?}");
+
+    let frame = draw_text(&context, &fonts, 120, 120, commands);
+    let yellow = (0..120)
+        .flat_map(|y| (0..120).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let [r, g, b, _] = frame.at(x, y);
+
+            r > 200 && g > 140 && b < 110
+        })
+        .count();
+
+    // The face is a yellow disc of about two thirds of the em across: well over 1,000 pixels.
+    assert!(yellow > 1000, "{yellow} yellow pixels");
+}

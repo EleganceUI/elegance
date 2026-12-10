@@ -65,7 +65,9 @@ pub(crate) struct Loaded {
     pub(crate) data: Arc<[u8]>,
     pub(crate) metrics: Metrics,
     /// Whether it has colour layers for some glyphs.
-    pub(crate) has_colour: bool,
+    pub(crate) has_colr: bool,
+    /// Whether it has pictures of some glyphs (sbix, or CBDT with CBLC).
+    pub(crate) has_bitmaps: bool,
 }
 
 pub(crate) struct FontEntry {
@@ -155,12 +157,19 @@ fn load(data: Arc<[u8]>, index: u32) -> Result<Loaded, ttf_parser::FaceParsingEr
         units_per_em: units,
     };
 
-    let has_colour = face.tables().colr.is_some();
+    let has_colr = face.tables().colr.is_some();
+    let table = |tag: &[u8; 4]| {
+        face.raw_face()
+            .table(ttf_parser::Tag::from_bytes(tag))
+            .is_some()
+    };
+    let has_bitmaps = table(b"sbix") || (table(b"CBDT") && table(b"CBLC"));
 
     Ok(Loaded {
         data,
         metrics,
-        has_colour,
+        has_colr,
+        has_bitmaps,
     })
 }
 
@@ -175,6 +184,8 @@ pub struct FontLibrary {
     pub(crate) fallbacks: crate::fallback::Fallbacks,
     /// How colour glyphs are drawn, once read: by font and glyph.
     pub(crate) colour: ColourCache,
+    /// The same for glyphs drawn as pictures.
+    pub(crate) bitmaps: crate::bitmap::BitmapCache,
 }
 
 impl FontLibrary {
@@ -241,7 +252,7 @@ impl FontLibrary {
         self.fonts
             .get(font.0 as usize)
             .and_then(FontEntry::loaded)
-            .is_some_and(|loaded| loaded.has_colour)
+            .is_some_and(|loaded| loaded.has_colr || loaded.has_bitmaps)
     }
 
     /// Whether `font` has something to draw for `c`: a glyph with an outline or colour layers, or
@@ -255,6 +266,7 @@ impl FontLibrary {
             c.is_whitespace()
                 || face.glyph_bounding_box(glyph).is_some()
                 || self.colour_glyph(font, u32::from(glyph.0)).is_some()
+                || self.bitmap_glyph(font, u32::from(glyph.0)).is_some()
         })
         .unwrap_or(false)
     }
