@@ -24,7 +24,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 
 | Crate | What it holds |
 |---|---|
-| `elg-core` | errors, logging, UI tasks, app-code panic handling |
+| `elg-core` | errors, logging, UI tasks, app-code panic handling, which OS this is (`Os`) |
 | `elg-geometry` | points, rectangles, transforms, paths |
 | `elg-reactive` | state, bindings, computed values, effects, scopes, timers |
 | `elg-animation` | frame clock, curves, springs, `Animated`, transactions |
@@ -37,7 +37,9 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
 
-Anything that is specific to an operating system lives in the platform crates and nowhere else.
+Anything that is specific to an operating system lives in the platform crates, except `elg_core::Os`,
+which says which system this is for the crates below the platform ones (menu words and shortcuts,
+where files are kept). Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]` anywhere else.
 
 ## Decisions that are settled
 

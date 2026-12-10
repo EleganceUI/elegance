@@ -117,7 +117,7 @@ impl ViewContent {
     }
 
     /// What the items that were chosen ask of the app and of this window.
-    fn serve_menu_requests(&mut self) -> bool {
+    fn serve_menu_requests(&mut self, window: &WindowHandle) -> bool {
         let Some((bar, app)) = &self.menu_bar else {
             return false;
         };
@@ -139,8 +139,8 @@ impl ViewContent {
                         });
                     }
                 }
-                // Not something the window can be asked to do yet.
-                MenuRequest::Minimize | MenuRequest::Zoom => {}
+                MenuRequest::Minimize => window.minimize(),
+                MenuRequest::Zoom => window.toggle_maximize(),
             }
         }
 
@@ -257,7 +257,7 @@ impl WindowContent for ViewContent {
             window.set_clipboard_text(&text);
         }
 
-        redraw |= self.serve_menu_requests();
+        redraw |= self.serve_menu_requests(window);
 
         redraw
     }

@@ -382,3 +382,25 @@ fn a_request_made_in_the_turn_that_ends_the_run_still_reaches_the_platform() {
         vec![true]
     );
 }
+
+#[test]
+fn what_the_title_bar_does_is_asked_of_the_platform_in_the_order_it_was_asked() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let log = run_steps(
+        desc(),
+        vec![Box::new(|window, _| {
+            window.minimize();
+            window.toggle_maximize();
+            window.toggle_maximize();
+        })],
+    );
+
+    assert_eq!(
+        *log.chrome_requests.borrow(),
+        ["minimize", "toggle maximize", "toggle maximize"]
+    );
+}

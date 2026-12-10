@@ -52,6 +52,8 @@ pub struct WindowLog {
     pub images_when_shown: Cell<Option<u64>>,
     /// The requests to be fullscreen or not, as the app made them.
     pub fullscreen_requests: RefCell<Vec<bool>>,
+    /// What the title bar was asked to do: minimize or toggle maximize.
+    pub chrome_requests: RefCell<Vec<&'static str>>,
     /// Whether the window was made asking to be fullscreen.
     pub made_fullscreen: Cell<bool>,
     /// What the app asked about text input, as text.
@@ -103,6 +105,17 @@ impl Window for FakeWindow {
 
     fn request_fullscreen(&self, fullscreen: bool) {
         self.log.fullscreen_requests.borrow_mut().push(fullscreen);
+    }
+
+    fn request_minimize(&self) {
+        self.log.chrome_requests.borrow_mut().push("minimize");
+    }
+
+    fn request_toggle_maximize(&self) {
+        self.log
+            .chrome_requests
+            .borrow_mut()
+            .push("toggle maximize");
     }
 
     fn start_text_input(&self, secure: bool) {

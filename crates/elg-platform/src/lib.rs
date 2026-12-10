@@ -134,6 +134,14 @@ pub trait Window {
     /// the position the window has after leaving fullscreen are the window system's.
     fn request_fullscreen(&self, fullscreen: bool);
 
+    /// Asks for the window to be minimized, as its title bar button does. A window system that has
+    /// no such thing leaves it as it is.
+    fn request_minimize(&self) {}
+
+    /// Asks for the window to be maximized, or to be as it was if it is: what the zoom button of a
+    /// title bar does.
+    fn request_toggle_maximize(&self) {}
+
     /// Starts text input in the window, so that [`InputEvent::TextCommit`] and
     /// [`InputEvent::TextComposition`] come for what the user types. `secure`: what is typed is not
     /// to be learned by the system, as for a password.

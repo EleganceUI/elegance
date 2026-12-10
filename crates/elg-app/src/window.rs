@@ -185,9 +185,18 @@ pub(crate) struct WindowState {
     /// Whether the window is open.
     pub open: Cell<bool>,
     pub fullscreen: WindowFullscreen,
+    /// What the window was asked to do that its title bar does, until the platform is given it.
+    pub chrome: RefCell<Vec<ChromeRequest>>,
     pub text_input: TextInputRequests,
     /// The system clipboard, where there is one.
     pub clipboard: Option<Rc<dyn elg_platform::Clipboard>>,
+}
+
+/// What the title bar of a window does, which an app can ask of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChromeRequest {
+    Minimize,
+    ToggleMaximize,
 }
 
 /// A window an app can act on. It is cheap to copy, belongs to the UI thread, and does nothing once
@@ -266,19 +275,36 @@ impl WindowHandle {
     /// not fail when the platform refuses: [`is_fullscreen`](Self::is_fullscreen) says how it went.
     /// It is passed to the platform whatever that says, so a refused request can be made again.
     pub fn enter_fullscreen(&self) {
-        self.ask_fullscreen(|state| state.fullscreen.request(true));
+        self.ask_open(|state| state.fullscreen.request(true));
     }
 
     /// Asks for the window to leave fullscreen. The size and the position it has then are the
     /// platform's to give.
     pub fn leave_fullscreen(&self) {
-        self.ask_fullscreen(|state| state.fullscreen.request(false));
+        self.ask_open(|state| state.fullscreen.request(false));
     }
 
     /// Asks for the opposite of the request that is still waiting for an answer, or if there is none
     /// of what [`is_fullscreen`](Self::is_fullscreen) says.
     pub fn toggle_fullscreen(&self) {
-        self.ask_fullscreen(|state| state.fullscreen.toggle());
+        self.ask_open(|state| state.fullscreen.toggle());
+    }
+
+    /// Asks for the window to be minimized, as the button of its title bar does. Where the window
+    /// system has no such thing nothing happens.
+    pub fn minimize(&self) {
+        self.ask_open(|state| state.chrome.borrow_mut().push(ChromeRequest::Minimize));
+    }
+
+    /// Asks for the window to be maximized, or to be as it was if it is: what the zoom button of a
+    /// title bar does.
+    pub fn toggle_maximize(&self) {
+        self.ask_open(|state| {
+            state
+                .chrome
+                .borrow_mut()
+                .push(ChromeRequest::ToggleMaximize)
+        });
     }
 
     /// Starts text input in the window: the text the user types, and what the input method is
@@ -341,7 +367,7 @@ impl WindowHandle {
         }
     }
 
-    fn ask_fullscreen(&self, ask: impl FnOnce(&WindowState)) {
+    fn ask_open(&self, ask: impl FnOnce(&WindowState)) {
         if let Some(state) = &self.state
             && state.open.get()
         {

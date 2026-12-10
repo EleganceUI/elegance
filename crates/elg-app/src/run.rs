@@ -7,7 +7,7 @@
 use crate::app::PendingWindow;
 use crate::fullscreen::WindowFullscreen;
 use crate::text_input::{TextInputRequest, TextInputRequests};
-use crate::window::WindowState;
+use crate::window::{ChromeRequest, WindowState};
 use crate::{App, AppError, Backend, Built, FrameRequest, WindowContent, WindowHandle};
 use elg_animation::{LayoutAnimationScope, set_frame_time, take_flush_animation};
 use elg_core::ui_tasks::{begin_ui_tasks, end_ui_tasks, run_ui_tasks, set_ui_task_waker};
@@ -225,6 +225,7 @@ impl Run<'_> {
                 close_requested: Default::default(),
                 open: Default::default(),
                 fullscreen: WindowFullscreen::new(),
+                chrome: RefCell::default(),
                 text_input: TextInputRequests::default(),
                 clipboard: self.platform().clipboard(),
             });
@@ -804,6 +805,7 @@ impl Run<'_> {
                     || w.state.frame_requested.get()
                     || w.state.close_requested.get()
                     || w.state.fullscreen.has_requests()
+                    || !w.state.chrome.borrow().is_empty()
                     || !w.state.text_input.is_empty()
                     || (w.access_stale && seconds_now() >= w.access_next))
         });
@@ -940,6 +942,32 @@ impl Run<'_> {
 
             for fullscreen in requests {
                 window.request_fullscreen(fullscreen);
+            }
+        }
+
+        self.give_chrome_requests();
+    }
+
+    /// Gives the platform what windows were asked that their title bars do.
+    fn give_chrome_requests(&mut self) {
+        let requests: Vec<(WindowId, Vec<ChromeRequest>)> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .map(|w| (w.id, std::mem::take(&mut *w.state.chrome.borrow_mut())))
+            .filter(|(_, requests)| !requests.is_empty())
+            .collect();
+
+        for (id, requests) in requests {
+            let Some(window) = self.platform().window(id) else {
+                continue;
+            };
+
+            for request in requests {
+                match request {
+                    ChromeRequest::Minimize => window.request_minimize(),
+                    ChromeRequest::ToggleMaximize => window.request_toggle_maximize(),
+                }
             }
         }
     }

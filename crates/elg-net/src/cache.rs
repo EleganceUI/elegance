@@ -764,14 +764,16 @@ impl HttpCache {
     pub fn default_directory(app: &str) -> Option<PathBuf> {
         let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
 
-        if cfg!(windows) {
+        let os = elg_core::Os::current();
+
+        if os == elg_core::Os::Windows {
             Some(
                 PathBuf::from(var("LOCALAPPDATA")?)
                     .join("Elegance")
                     .join(app)
                     .join("Images"),
             )
-        } else if cfg!(target_os = "macos") {
+        } else if os == elg_core::Os::MacOs {
             Some(
                 PathBuf::from(var("HOME")?)
                     .join("Library/Caches/Elegance")

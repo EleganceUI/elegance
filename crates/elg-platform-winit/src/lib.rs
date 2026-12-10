@@ -112,6 +112,14 @@ impl Window for WinitWindow {
         self.window.set_fullscreen(mode);
     }
 
+    fn request_minimize(&self) {
+        self.window.set_minimized(true);
+    }
+
+    fn request_toggle_maximize(&self) {
+        self.window.set_maximized(!self.window.is_maximized());
+    }
+
     fn start_text_input(&self, secure: bool) {
         self.text_input.set(true);
         self.window.set_ime_allowed(true);

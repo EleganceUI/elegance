@@ -15,6 +15,7 @@ use crate::stacks::{HStack, Spacer, VStack};
 use crate::text::Text;
 use crate::theme::ThemeColor;
 use crate::view::{IntoView, View};
+use elg_core::Os;
 use elg_geometry::EdgeInsets;
 use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_reactive::State;
@@ -234,7 +235,7 @@ fn standard_title(role: MenuRole, macos: bool) -> &'static str {
         MenuRole::Quit => {
             if macos {
                 ""
-            } else if cfg!(windows) {
+            } else if Os::current() == Os::Windows {
                 "Exit"
             } else {
                 "Quit"
@@ -268,18 +269,20 @@ pub fn standard_shortcut(role: MenuRole) -> Option<KeyboardShortcut> {
     let letter = |c: char| Key::Letter(c);
 
     match role {
-        MenuRole::Quit if cfg!(windows) => None,
+        MenuRole::Quit if Os::current() == Os::Windows => None,
         MenuRole::Quit => Some(KeyboardShortcut::primary(letter('Q'))),
         MenuRole::Hide => Some(KeyboardShortcut::primary(letter('H'))),
         MenuRole::HideOthers => Some(KeyboardShortcut::with(letter('H'), |m| m.alt = true)),
         MenuRole::Undo => Some(KeyboardShortcut::primary(letter('Z'))),
-        MenuRole::Redo if cfg!(windows) => Some(KeyboardShortcut::primary(letter('Y'))),
+        MenuRole::Redo if Os::current() == Os::Windows => {
+            Some(KeyboardShortcut::primary(letter('Y')))
+        }
         MenuRole::Redo => Some(KeyboardShortcut::with(letter('Z'), |m| m.shift = true)),
         MenuRole::Cut => Some(KeyboardShortcut::primary(letter('X'))),
         MenuRole::Copy => Some(KeyboardShortcut::primary(letter('C'))),
         MenuRole::Paste => Some(KeyboardShortcut::primary(letter('V'))),
         MenuRole::SelectAll => Some(KeyboardShortcut::primary(letter('A'))),
-        MenuRole::Minimize if cfg!(target_os = "macos") => {
+        MenuRole::Minimize if (Os::current() == Os::MacOs) => {
             Some(KeyboardShortcut::primary(letter('M')))
         }
         MenuRole::ToggleFullscreen => {
@@ -346,7 +349,11 @@ pub fn shortcut_text(shortcut: &KeyboardShortcut) -> String {
     }
 
     if held.super_key {
-        text.push_str(if cfg!(windows) { "Win+" } else { "Super+" });
+        text.push_str(if Os::current() == Os::Windows {
+            "Win+"
+        } else {
+            "Super+"
+        });
     }
 
     text.push_str(&key_name(shortcut.key));
@@ -579,11 +586,11 @@ impl MenuBar {
             state: Rc::new(BarState {
                 menus: RefCell::new(Vec::new()),
                 checks: RefCell::new(HashMap::new()),
-                shown: State::new(resolve_menus(&source, cfg!(target_os = "macos"))),
+                shown: State::new(resolve_menus(&source, Os::current() == Os::MacOs)),
                 source: RefCell::new(source),
                 shown_checks: State::new(HashMap::new()),
                 requests: RefCell::new(Vec::new()),
-                macos: cfg!(target_os = "macos"),
+                macos: Os::current() == Os::MacOs,
             }),
         }
     }
