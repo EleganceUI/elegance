@@ -36,6 +36,7 @@ fn window_smoke() -> bool {
         ("elg-platform-winit", "window_smoke"),
         ("elg-platform-winit", "input_smoke"),
         ("elg-app", "run_smoke"),
+        ("elg-app", "popup_smoke"),
         ("elg-app", "run_thread"),
     ];
 

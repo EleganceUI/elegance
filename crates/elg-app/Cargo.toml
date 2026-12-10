@@ -33,3 +33,7 @@ harness = false
 [[test]]
 name = "run_thread"
 harness = false
+
+[[test]]
+name = "popup_smoke"
+harness = false
