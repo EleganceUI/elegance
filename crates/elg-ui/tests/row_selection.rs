@@ -616,3 +616,123 @@ fn a_row_that_is_far_out_in_a_lazy_stack_of_rows_that_differ_in_height_is_brough
 
     elg_animation::set_frame_time(0.0);
 }
+
+fn golden_rows(chosen: Option<i32>) -> Window {
+    let selected = State::new(chosen);
+
+    Window::sized(
+        LazyVStack::new(ForEach::new(
+            State::new(vec![1, 2, 3]),
+            |item| *item,
+            |item| {
+                elg_ui::Text::new(format!("Row {item}")).frame_flexible(
+                    elg_ui::FlexibleFrameOptions {
+                        max_width: Some(f32::INFINITY),
+                        ..Default::default()
+                    },
+                )
+            },
+        ))
+        .spacing(0.0)
+        .selection(selected)
+        .frame(180.0, 100.0),
+        200.0,
+        120.0,
+    )
+}
+
+/// The rectangles that rows draw, in order: the background and then the ring of each row.
+fn row_rects(window: &Window) -> Vec<elg_display::RectCommand> {
+    window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .into_iter()
+        .filter_map(|command| match command {
+            elg_display::Command::Rect(rect) => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_default_style_lays_rows_out_as_the_reference_does_and_fills_the_selected_one() {
+    let window = golden_rows(Some(2));
+    let rects = row_rects(&window);
+    let backgrounds: Vec<_> = rects
+        .iter()
+        .filter(|rect| rect.border_width == 0.0)
+        .collect();
+    let tint = elg_ui::EnvironmentValues::new().get::<elg_ui::TintKey>();
+
+    // Three rows of the height of 15 point text with 4 points above and below, in the middle of 100.
+    assert_eq!(backgrounds.len(), 3);
+
+    for (rect, y) in backgrounds.iter().zip([7.355, 35.785, 64.215]) {
+        assert!((rect.rect.y - y).abs() < 0.01, "{:?}", rect.rect);
+        assert!((rect.rect.height - 28.43).abs() < 0.01, "{:?}", rect.rect);
+        assert_eq!(rect.rect.width, 180.0);
+    }
+
+    // Only the second is filled, with the tint.
+    assert_eq!(backgrounds[1].fill, elg_paint::ShapeStyle::Color(tint));
+    assert_eq!(
+        backgrounds[0].fill,
+        elg_paint::ShapeStyle::Color(elg_paint::Color::CLEAR)
+    );
+
+    // Its text is in the colour that is on the tint; the others are in the foreground.
+    let glyph_colors: Vec<elg_paint::Color> = window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .into_iter()
+        .filter_map(|command| match command {
+            elg_display::Command::Glyphs(run) => Some(run.color),
+            _ => None,
+        })
+        .collect();
+
+    assert_eq!(glyph_colors.len(), 3);
+    assert_eq!(glyph_colors[1], elg_paint::Color::WHITE);
+    assert_ne!(glyph_colors[0], elg_paint::Color::WHITE);
+}
+
+#[test]
+fn a_hovered_row_is_filled_with_the_outline_at_half_strength_and_a_selected_one_has_no_ring() {
+    let mut window = golden_rows(None);
+    let outline = elg_ui::EnvironmentValues::new()
+        .color(elg_ui::ThemeColor::Outline)
+        .with_opacity(0.5);
+
+    window.move_to(90.0, 50.0);
+    flush(&mut window);
+
+    let fills: Vec<_> = row_rects(&window)
+        .into_iter()
+        .filter(|rect| rect.border_width == 0.0)
+        .map(|rect| rect.fill)
+        .collect();
+
+    assert_eq!(fills[1], elg_paint::ShapeStyle::Color(outline));
+    assert_eq!(
+        fills[0],
+        elg_paint::ShapeStyle::Color(elg_paint::Color::CLEAR)
+    );
+
+    // Tab gives the stack the keys and Down moves to the first row, which is selected and so shows
+    // no ring: the rings are as clear as when nothing has focus.
+    let mut window = golden_rows(None);
+
+    press(&mut window, Key::Tab, Modifiers::default());
+    press(&mut window, Key::Down, Modifiers::default());
+
+    let rings: Vec<_> = row_rects(&window)
+        .into_iter()
+        .filter(|rect| rect.border_width == 2.0)
+        .map(|rect| rect.border)
+        .collect();
+
+    assert_eq!(rings.len(), 3);
+    assert!(rings.iter().all(|ring| *ring == elg_paint::Color::CLEAR));
+}
