@@ -166,7 +166,7 @@ fn the_default_parse_takes_a_whole_number_with_spaces_around_it_and_nothing_else
 #[test]
 fn the_box_and_the_arrows_are_the_ones_of_the_golden_dump() {
     let value = State::new(42.0_f64);
-    let mut window = window(NumberInput::new(value.clone()).min(0.0).max(100.0));
+    let mut window = window(NumberInput::new(value).min(0.0).max(100.0));
     let drawn = commands(&mut window);
     let boxes = rects(&drawn);
 
@@ -253,7 +253,7 @@ fn the_buttons_can_be_left_out() {
 #[test]
 fn a_number_input_follows_its_value_while_it_is_not_edited() {
     let value = State::new(1.0_f64);
-    let mut window = window(NumberInput::new(value.clone()).decimals(2));
+    let mut window = window(NumberInput::new(value).decimals(2));
 
     assert_eq!(shown(&mut window), glyphs_of("1.00"));
 
@@ -277,7 +277,7 @@ fn a_number_input_follows_its_value_while_it_is_not_edited() {
 #[test]
 fn typing_applies_on_enter_and_on_blur_and_text_that_is_not_a_number_goes_back() {
     let amount = State::new(1.5_f64);
-    let mut window = window(NumberInput::new(amount.clone()).max(100.0));
+    let mut window = window(NumberInput::new(amount).max(100.0));
 
     focus_field(&mut window);
     type_(&mut window, "42");
@@ -301,12 +301,7 @@ fn typing_applies_on_enter_and_on_blur_and_text_that_is_not_a_number_goes_back()
 #[test]
 fn a_live_number_input_applies_valid_numbers_in_range_as_they_are_typed() {
     let amount = State::new(0.0_f64);
-    let mut window = window(
-        NumberInput::new(amount.clone())
-            .min(0.0)
-            .max(10.0)
-            .live(true),
-    );
+    let mut window = window(NumberInput::new(amount).min(0.0).max(10.0).live(true));
 
     focus_field(&mut window);
     type_(&mut window, "7");
@@ -323,7 +318,7 @@ fn a_live_number_input_applies_valid_numbers_in_range_as_they_are_typed() {
 #[test]
 fn up_and_down_step_from_what_is_typed_and_shift_makes_ten_steps() {
     let size = State::new(12.0_f32);
-    let mut window = window(NumberInput::float(size.clone()).step(0.5));
+    let mut window = window(NumberInput::float(size).step(0.5));
 
     focus_field(&mut window);
     key(&mut window, Key::Up, Modifiers::default());
@@ -346,7 +341,7 @@ fn up_and_down_step_from_what_is_typed_and_shift_makes_ten_steps() {
 #[test]
 fn a_whole_number_input_steps_and_clamps_to_its_range_and_holds_whole_numbers() {
     let guests = State::new(7_i32);
-    let mut window = window(NumberInput::integer(guests.clone()).min(1.0).max(8.0));
+    let mut window = window(NumberInput::integer(guests).min(1.0).max(8.0));
 
     focus_field(&mut window);
     key(&mut window, Key::Up, Modifiers::default());
@@ -368,7 +363,7 @@ fn a_whole_number_input_steps_and_clamps_to_its_range_and_holds_whole_numbers() 
 #[test]
 fn the_arrows_step_the_number_and_one_that_cannot_is_disabled() {
     let value = State::new(7.0_f64);
-    let mut window = window(NumberInput::new(value.clone()).min(0.0).max(8.0));
+    let mut window = window(NumberInput::new(value).min(0.0).max(8.0));
 
     // The arrows are at x 104, at y 11 and 20.
     window.click(104.0, 11.0);
@@ -389,7 +384,7 @@ fn the_arrows_step_the_number_and_one_that_cannot_is_disabled() {
 }
 
 fn window_of(value: &State<f64>) -> Window {
-    window(NumberInput::new(value.clone()).min(0.0).max(8.0))
+    window(NumberInput::new(*value).min(0.0).max(8.0))
 }
 
 #[test]
@@ -418,7 +413,7 @@ fn a_hovered_arrow_is_lit_at_half_and_a_pressed_one_in_full() {
 #[test]
 fn dragging_sideways_on_the_field_scrubs_the_number_and_a_click_edits_it() {
     let value = State::new(10.0_f64);
-    let mut window = window(NumberInput::new(value.clone()).step(2.0));
+    let mut window = window(NumberInput::new(value).step(2.0));
 
     window.move_to(40.0, 16.0);
     assert_eq!(
@@ -460,12 +455,7 @@ fn dragging_sideways_on_the_field_scrubs_the_number_and_a_click_edits_it() {
 #[test]
 fn scrubbing_can_be_turned_off_and_the_number_stays_in_range() {
     let value = State::new(3.0_f64);
-    let mut window = window(
-        NumberInput::new(value.clone())
-            .min(0.0)
-            .max(5.0)
-            .scrubs(false),
-    );
+    let mut window = window(NumberInput::new(value).min(0.0).max(5.0).scrubs(false));
 
     window.move_to(40.0, 16.0);
     assert_ne!(
@@ -488,7 +478,7 @@ fn scrubbing_can_be_turned_off_and_the_number_stays_in_range() {
 #[test]
 fn a_format_and_a_parse_of_the_app_are_used_for_units() {
     let size = State::new(12.0_f64);
-    let mut window = window(NumberInput::new(size.clone()).format(
+    let mut window = window(NumberInput::new(size).format(
         |value| format!("{value:.0} px"),
         |text| text.trim().trim_end_matches("px").trim().parse().ok(),
     ));
@@ -539,7 +529,7 @@ fn the_outline_is_the_tint_while_the_field_has_focus_and_the_whole_is_faint_whil
 fn leaving_a_field_that_was_not_typed_in_leaves_the_number_as_it_is() {
     // The text shows 2 for 2.5, and it is not what is written when nothing was typed.
     let value = State::new(2.5_f64);
-    let mut window = window(NumberInput::new(value.clone()).decimals(0));
+    let mut window = window(NumberInput::new(value).decimals(0));
 
     focus_field(&mut window);
     blur(&mut window);
@@ -550,12 +540,7 @@ fn leaving_a_field_that_was_not_typed_in_leaves_the_number_as_it_is() {
 #[test]
 fn a_live_input_does_not_apply_a_number_below_the_range_either() {
     let value = State::new(5.0_f64);
-    let mut window = window(
-        NumberInput::new(value.clone())
-            .min(0.0)
-            .max(10.0)
-            .live(true),
-    );
+    let mut window = window(NumberInput::new(value).min(0.0).max(10.0).live(true));
 
     focus_field(&mut window);
     type_(&mut window, "-3");
@@ -567,7 +552,7 @@ fn a_live_input_does_not_apply_a_number_below_the_range_either() {
 fn a_disabled_number_input_is_not_scrubbed_and_a_click_does_not_edit_it() {
     let value = State::new(10.0_f64);
     let mut window = Window::sized(
-        NumberInput::new(value.clone())
+        NumberInput::new(value)
             .into_view()
             .frame(120.0, 32.0)
             .disabled(true),
@@ -588,7 +573,7 @@ fn a_disabled_number_input_is_not_scrubbed_and_a_click_does_not_edit_it() {
 #[test]
 fn a_whole_number_stays_inside_a_range_that_has_a_fraction_at_its_end() {
     let value = State::new(1_i32);
-    let mut window = window(NumberInput::integer(value.clone()).min(0.5).max(2.6));
+    let mut window = window(NumberInput::integer(value).min(0.5).max(2.6));
 
     focus_field(&mut window);
     type_(&mut window, "9");
@@ -604,7 +589,7 @@ fn a_whole_number_stays_inside_a_range_that_has_a_fraction_at_its_end() {
 fn a_step_that_is_not_a_number_or_not_finite_is_a_step_of_one() {
     for step in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         let value = State::new(5.0_f64);
-        let mut window = window(NumberInput::new(value.clone()).step(step));
+        let mut window = window(NumberInput::new(value).step(step));
 
         focus_field(&mut window);
         key(&mut window, Key::Up, Modifiers::default());

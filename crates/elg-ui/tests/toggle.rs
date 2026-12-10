@@ -84,7 +84,7 @@ fn label_width() -> f32 {
 #[test]
 fn a_switch_is_a_track_of_40_by_24_with_a_knob_of_20_that_slides() {
     let on = State::new(false);
-    let window = Window::fill(Toggle::unlabeled(on.clone()));
+    let window = Window::fill(Toggle::unlabeled(on));
     let (track, knob) = switch(&window);
 
     assert_eq!(
@@ -160,7 +160,7 @@ fn a_switch_that_fills_the_width_has_the_label_at_one_edge_and_the_switch_at_the
 #[test]
 fn a_click_flips_what_it_is_bound_to_and_so_do_space_and_enter() {
     let on = State::new(false);
-    let mut window = Window::fill(Toggle::new("Wi-Fi", on.clone()));
+    let mut window = Window::fill(Toggle::new("Wi-Fi", on));
 
     // On the label, too.
     window.click(5.0, 12.0);
@@ -196,7 +196,7 @@ fn a_click_flips_what_it_is_bound_to_and_so_do_space_and_enter() {
 #[test]
 fn a_pressed_switch_is_darker_and_one_the_pointer_is_over_is_lighter() {
     let on = State::new(true);
-    let mut window = Window::fill(Toggle::unlabeled(on.clone()));
+    let mut window = Window::fill(Toggle::unlabeled(on));
 
     window.move_to(20.0, 12.0);
     window.frame();
@@ -221,7 +221,7 @@ fn a_pressed_switch_is_darker_and_one_the_pointer_is_over_is_lighter() {
 #[test]
 fn a_disabled_toggle_does_not_flip_and_shows_faint() {
     let on = State::new(true);
-    let mut window = Window::fill(Toggle::unlabeled(on.clone()).into_view().disabled(true));
+    let mut window = Window::fill(Toggle::unlabeled(on).into_view().disabled(true));
     let (track, _) = switch(&window);
 
     assert!(near(color_of(&track).a, 0.4), "{track:?}");
@@ -267,7 +267,7 @@ fn a_style_of_the_environment_draws_the_toggle_and_is_made_once() {
     let made = Rc::new(Cell::new(0));
     let on = State::new(false);
     let window = Window::fill(
-        Toggle::new("Wi-Fi", on.clone())
+        Toggle::new("Wi-Fi", on)
             .into_view()
             .toggle_style(Dots(made.clone())),
     );
@@ -282,7 +282,7 @@ fn a_style_of_the_environment_draws_the_toggle_and_is_made_once() {
 #[test]
 fn a_selectable_text_in_the_label_of_a_toggle_does_not_select() {
     let on = State::new(false);
-    let mut window = Window::fill(Toggle::new(Text::new("Wi-Fi").selectable(true), on.clone()));
+    let mut window = Window::fill(Toggle::new(Text::new("Wi-Fi").selectable(true), on));
 
     window.click(5.0, 12.0);
 

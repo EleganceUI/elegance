@@ -4,7 +4,7 @@
 use elg_core::ui_tasks::post_ui_task;
 use elg_core::{Error, log_warning};
 use elg_display::Image as Pixels;
-use elg_reactive::State;
+use elg_reactive::{State, without_scope};
 use image::metadata::Orientation;
 use image::{ImageDecoder, ImageReader};
 use std::cell::RefCell;
@@ -199,6 +199,14 @@ pub(crate) struct ImageAsset {
     pub pixels: State<Option<Arc<Pixels>>>,
 }
 
+/// The pixels belong to no view: the views that show the asset come and go, and the first to make
+/// it must not take them with it when it ends.
+impl Drop for ImageAsset {
+    fn drop(&mut self) {
+        self.pixels.dispose();
+    }
+}
+
 thread_local! {
     /// The assets that are alive, by what they are made from.
     static ASSETS: RefCell<HashMap<String, Weak<ImageAsset>>> = RefCell::new(HashMap::new());
@@ -314,7 +322,7 @@ pub(crate) fn load_asset(source: &Source, limits: ImageLimits) -> Rc<ImageAsset>
                 height: 0,
             },
             failed: true,
-            pixels: State::new(None),
+            pixels: without_scope(|| State::new(None)),
         })
     };
     let bytes: Arc<[u8]> = match source {
@@ -340,7 +348,7 @@ pub(crate) fn load_asset(source: &Source, limits: ImageLimits) -> Rc<ImageAsset>
     let asset = Rc::new(ImageAsset {
         info,
         failed: false,
-        pixels: State::new(None),
+        pixels: without_scope(|| State::new(None)),
     });
 
     ASSETS.with(|assets| assets.borrow_mut().insert(key, Rc::downgrade(&asset)));

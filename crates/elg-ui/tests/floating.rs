@@ -236,14 +236,14 @@ fn what_the_content_reads_as_it_is_made_does_not_make_the_binding_run_again() {
         },
         |_| {},
     );
-    let content_label = label.clone();
+    let content_label = label;
     let mut window = layered(
         square()
             .frame(50.0, 20.0)
             .floating(
                 shown,
                 move || {
-                    let label = content_label.clone();
+                    let label = content_label;
 
                     elg_ui::Text::new(elg_ui::Prop::from_fn(move || label.get().to_string()))
                         .into_view()
@@ -274,7 +274,7 @@ fn the_view_ending_takes_what_it_shows_with_it() {
     scene.shown.set(true);
 
     let content = scene.view(FloatingOptions::default(), scene.shown.binding());
-    let mut window = layered(elg_ui::If::new(on.clone(), content).into_view());
+    let mut window = layered(elg_ui::If::new(on, content).into_view());
 
     layout(&mut window);
     window.click(110.0, 130.0);
@@ -297,7 +297,7 @@ fn what_is_shown_follows_its_anchor_when_it_moves() {
 
     scene.shown.set(true);
 
-    let moved = pad.clone();
+    let moved = pad;
     let mut window = layered(
         scene
             .view(FloatingOptions::default(), scene.shown.binding())

@@ -35,7 +35,7 @@ fn stack(
 ) -> View {
     let mounts = mounts.clone();
 
-    NavigationStack::new(path.clone(), Text::new("Home"), move |route: &i32| {
+    NavigationStack::new(*path, Text::new("Home"), move |route: &i32| {
         mounts.borrow_mut().push(*route);
 
         Text::new(format!("Page {route}")).into_view()
@@ -73,7 +73,7 @@ fn the_style_gets_the_titles_and_goes_back() {
     let path = State::new(Vec::<i32>::new());
     let seen = Rc::new(RefCell::new(None));
     let mut window = Window::sized(
-        NavigationStack::new(path.clone(), Text::new("Home"), |_: &i32| {
+        NavigationStack::new(path, Text::new("Home"), |_: &i32| {
             Text::new("Page").into_view()
         })
         .options(NavigationStackOptions {
@@ -227,10 +227,10 @@ fn what_the_page_made_ends_with_it() {
     let path = State::new(Vec::<i32>::new());
     let state = State::new(0);
     let runs = Rc::new(Cell::new(0));
-    let (read, counted) = (state.clone(), runs.clone());
+    let (read, counted) = (state, runs.clone());
     let mut window = Window::sized(
-        NavigationStack::new(path.clone(), Text::new("Home"), move |_: &i32| {
-            let (read, counted) = (read.clone(), counted.clone());
+        NavigationStack::new(path, Text::new("Home"), move |_: &i32| {
+            let (read, counted) = (read, counted.clone());
 
             Text::new(elg_ui::Prop::from_fn(move || {
                 counted.set(counted.get() + 1);
@@ -261,7 +261,7 @@ fn what_the_page_made_ends_with_it() {
 fn a_covered_page_takes_no_focus() {
     let path = State::new(Vec::<i32>::new());
     let mut window = Window::sized(
-        NavigationStack::new(path.clone(), Button::new("Root", || {}), |_: &i32| {
+        NavigationStack::new(path, Button::new("Root", || {}), |_: &i32| {
             Button::new("Page", || {}).into_view()
         })
         .options(immediately())
@@ -288,7 +288,7 @@ fn a_covered_page_takes_no_focus() {
 fn the_window_has_no_focus_when_the_page_that_had_it_is_covered() {
     let path = State::new(Vec::<i32>::new());
     let mut window = Window::sized(
-        NavigationStack::new(path.clone(), Button::new("Root", || {}), |_: &i32| {
+        NavigationStack::new(path, Button::new("Root", || {}), |_: &i32| {
             Button::new("Page", || {}).into_view()
         })
         .options(immediately())
@@ -310,7 +310,7 @@ fn alt_left_goes_back_unless_back_gestures_are_off() {
     for gestures in [true, false] {
         let path = State::new(vec![1]);
         let mut window = Window::sized(
-            NavigationStack::new(path.clone(), Text::new("Home"), |_: &i32| {
+            NavigationStack::new(path, Text::new("Home"), |_: &i32| {
                 Text::new("P").into_view()
             })
             .options(NavigationStackOptions {
@@ -342,7 +342,7 @@ fn alt_left_goes_back_unless_back_gestures_are_off() {
 fn the_bar_shows_the_title_and_a_back_button_with_the_title_of_the_page_before() {
     let path = State::new(Vec::<i32>::new());
     let mut window = Window::sized(
-        NavigationStack::new(path.clone(), Text::new("Home"), |route: &i32| {
+        NavigationStack::new(path, Text::new("Home"), |route: &i32| {
             Text::new(format!("Page {route}")).into_view()
         })
         .options(NavigationStackOptions {

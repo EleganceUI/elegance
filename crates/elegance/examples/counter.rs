@@ -5,7 +5,7 @@ use elegance::prelude::*;
 #[component]
 fn Counter() -> impl IntoView {
     let count = State::new(0);
-    let step = count.clone();
+    let step = count;
 
     elg! {
         VStack(spacing: 16) {

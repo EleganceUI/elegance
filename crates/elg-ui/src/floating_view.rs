@@ -430,8 +430,8 @@ impl ViewNode for FloatingNode {
             content: self.content.clone(),
             options: self.options.clone(),
             kind: self.kind.clone(),
-            is_presented: self.is_presented.clone(),
-            dismissals: dismissals.clone(),
+            is_presented: self.is_presented,
+            dismissals,
             element: Cell::new(None),
             arranged: Cell::new(false),
             token: Cell::new(None),
@@ -477,7 +477,7 @@ impl ViewNode for FloatingNode {
         );
 
         let following = shared.clone();
-        let is_presented = self.is_presented.clone();
+        let is_presented = self.is_presented;
 
         effect(move || {
             dismissals.get();

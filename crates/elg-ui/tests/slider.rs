@@ -109,10 +109,7 @@ fn a_slider_places_the_parts_of_its_style_by_the_value() {
     // The C++ test of a style, with the same numbers.
     let value = State::new(5.0_f32);
     let window = Window::sized(
-        Slider::new(value.clone())
-            .max(10.0)
-            .into_view()
-            .slider_style(Block),
+        Slider::new(value).max(10.0).into_view().slider_style(Block),
         220.0,
         30.0,
     );
@@ -233,7 +230,7 @@ fn a_range_that_is_not_a_range_is_made_one() {
 fn a_new_range_moves_the_knob_and_does_not_write_the_value() {
     let value = State::new(5.0_f32);
     let max = State::new(10.0_f32);
-    let window = Window::fill(Slider::new(value.clone()).max(max.clone()));
+    let window = Window::fill(Slider::new(value).max(max));
 
     assert!(near(parts(&window)[2].x, 40.0));
 
@@ -248,7 +245,7 @@ fn a_new_range_moves_the_knob_and_does_not_write_the_value() {
 #[test]
 fn a_press_writes_the_value_at_the_pointer_and_a_drag_follows_it_beyond_the_frame() {
     let value = State::new(0.0_f32);
-    let mut window = Window::fill(Slider::new(value.clone()));
+    let mut window = Window::fill(Slider::new(value));
 
     // The thumb's centre travels from 10 to 90.
     window.move_to(50.0, 10.0);
@@ -275,7 +272,7 @@ fn a_press_writes_the_value_at_the_pointer_and_a_drag_follows_it_beyond_the_fram
 #[test]
 fn a_press_in_the_ends_of_the_frame_beyond_the_track_is_the_end() {
     let value = State::new(0.5_f32);
-    let mut window = Window::fill(Slider::new(value.clone()));
+    let mut window = Window::fill(Slider::new(value));
 
     window.click(2.0, 10.0);
     assert_eq!(value.get(), 0.0);
@@ -287,7 +284,7 @@ fn a_press_in_the_ends_of_the_frame_beyond_the_track_is_the_end() {
 #[test]
 fn what_is_written_is_on_a_step_counted_from_the_minimum() {
     let value = State::new(0.0_f32);
-    let mut window = Window::fill(Slider::new(value.clone()).min(1.0).max(11.0).step(4.0));
+    let mut window = Window::fill(Slider::new(value).min(1.0).max(11.0).step(4.0));
 
     // The fraction 0.3 is 4 on the way: 1 + 3 is nearer 1 + 4 than 1.
     window.click(10.0 + 0.3 * 80.0, 10.0);
@@ -302,7 +299,7 @@ fn what_is_written_is_on_a_step_counted_from_the_minimum() {
 fn a_step_that_is_not_a_number_or_is_negative_is_no_step() {
     for step in [f32::NAN, -2.0, f32::INFINITY] {
         let value = State::new(0.0_f32);
-        let mut window = Window::fill(Slider::new(value.clone()).step(step));
+        let mut window = Window::fill(Slider::new(value).step(step));
 
         window.click(10.0 + 0.3 * 80.0, 10.0);
 
@@ -316,8 +313,7 @@ fn editing_is_told_when_a_drag_starts_and_when_it_ends() {
     let log = told.clone();
     let value = State::new(0.0_f32);
     let mut window = Window::fill(
-        Slider::new(value.clone())
-            .on_editing_changed(move |editing| log.borrow_mut().push(editing)),
+        Slider::new(value).on_editing_changed(move |editing| log.borrow_mut().push(editing)),
     );
 
     window.move_to(50.0, 10.0);
@@ -341,14 +337,10 @@ fn a_slider_that_becomes_disabled_during_a_drag_ends_it_and_follows_no_more() {
     let off = State::new(false);
     let value = State::new(0.0_f32);
     let mut window = Window::fill(
-        Slider::new(value.clone())
+        Slider::new(value)
             .on_editing_changed(move |editing| log.borrow_mut().push(editing))
             .into_view()
-            .disabled({
-                let off = off.clone();
-
-                move || off.get()
-            }),
+            .disabled(move || off.get()),
     );
 
     window.move_to(50.0, 10.0);
@@ -367,7 +359,7 @@ fn a_slider_that_becomes_disabled_during_a_drag_ends_it_and_follows_no_more() {
 #[test]
 fn a_disabled_slider_takes_the_press_and_writes_nothing() {
     let value = State::new(0.25_f32);
-    let mut window = Window::fill(Slider::new(value.clone()).into_view().disabled(true));
+    let mut window = Window::fill(Slider::new(value).into_view().disabled(true));
 
     window.move_to(80.0, 10.0);
     window.down(80.0, 10.0);
@@ -387,7 +379,7 @@ fn a_disabled_slider_takes_the_press_and_writes_nothing() {
 #[test]
 fn the_keys_move_by_a_step_a_page_or_to_an_end() {
     let value = State::new(0.5_f32);
-    let mut window = Window::fill(Slider::new(value.clone()).min(0.0).max(100.0));
+    let mut window = Window::fill(Slider::new(value).min(0.0).max(100.0));
 
     focused(&mut window);
 
@@ -423,7 +415,7 @@ fn the_keys_move_by_a_step_a_page_or_to_an_end() {
 #[test]
 fn with_a_step_the_arrows_move_by_it_and_a_page_is_the_larger_of_it_and_a_tenth() {
     let value = State::new(10.0_f32);
-    let mut window = Window::fill(Slider::new(value.clone()).min(0.0).max(100.0).step(2.0));
+    let mut window = Window::fill(Slider::new(value).min(0.0).max(100.0).step(2.0));
 
     focused(&mut window);
 
@@ -435,7 +427,7 @@ fn with_a_step_the_arrows_move_by_it_and_a_page_is_the_larger_of_it_and_a_tenth(
 
     // A step above a tenth of the range is the page too.
     let value = State::new(0.0_f32);
-    let mut window = Window::fill(Slider::new(value.clone()).min(0.0).max(10.0).step(4.0));
+    let mut window = Window::fill(Slider::new(value).min(0.0).max(10.0).step(4.0));
 
     focused(&mut window);
     key(&mut window, Key::PageUp);
@@ -445,7 +437,7 @@ fn with_a_step_the_arrows_move_by_it_and_a_page_is_the_larger_of_it_and_a_tenth(
 #[test]
 fn keys_that_are_not_for_the_slider_go_on_and_a_release_is_not_a_key() {
     let value = State::new(0.5_f32);
-    let mut window = Window::fill(Slider::new(value.clone()));
+    let mut window = Window::fill(Slider::new(value));
 
     focused(&mut window);
 
@@ -464,7 +456,7 @@ fn keys_that_are_not_for_the_slider_go_on_and_a_release_is_not_a_key() {
 #[test]
 fn a_value_that_is_not_a_number_is_the_minimum_to_a_key() {
     let value = State::new(f32::NAN);
-    let mut window = Window::fill(Slider::new(value.clone()));
+    let mut window = Window::fill(Slider::new(value));
 
     focused(&mut window);
     key(&mut window, Key::Right);
@@ -478,7 +470,7 @@ fn the_press_is_not_for_gestures_around_to_take() {
     let counted = drags.clone();
     let value = State::new(0.0_f32);
     let mut window = Window::fill(
-        Slider::new(value.clone())
+        Slider::new(value)
             .into_view()
             .recognize(DragGesture::new().on_changed(move |_| counted.set(counted.get() + 1))),
     );
@@ -607,7 +599,7 @@ fn the_style_sees_the_fraction_and_the_state() {
     let seen = Rc::new(RefCell::new(Vec::new()));
     let value = State::new(0.25_f32);
     let _window = Window::sized(
-        Slider::new(value.clone())
+        Slider::new(value)
             .into_view()
             .slider_style(Watching(seen.clone())),
         100.0,
@@ -682,7 +674,7 @@ fn the_golden_scene_of_the_knob_slider_in_the_middle() {
 #[test]
 fn a_maximum_that_is_infinite_is_made_the_minimum_plus_1_and_no_infinite_value_is_written() {
     let value = State::new(0.0_f32);
-    let mut window = Window::fill(Slider::new(value.clone()).max(f32::INFINITY));
+    let mut window = Window::fill(Slider::new(value).max(f32::INFINITY));
 
     window.click(50.0, 10.0);
 
@@ -698,7 +690,7 @@ fn a_range_that_has_no_length_in_floats_or_too_long_for_them_still_places_the_kn
         (-f32::MAX, f32::MAX, 0.0),
     ] {
         let state = State::new(value);
-        let mut window = Window::fill(Slider::new(state.clone()).min(min).max(max));
+        let mut window = Window::fill(Slider::new(state).min(min).max(max));
         let [track, fill, thumb] = parts(&window);
 
         for part in [track, fill, thumb] {

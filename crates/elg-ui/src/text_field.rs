@@ -226,7 +226,7 @@ impl ViewNode for TextField {
         let environment = context.environment().clone();
         let clipboard = untrack(|| environment.get::<ClipboardKey>());
         let focus = untrack(|| environment.get::<FocusKey>());
-        let mut state = FieldState::new(self.area, self.text.clone(), clipboard);
+        let mut state = FieldState::new(self.area, self.text, clipboard);
 
         state.focus = focus.clone();
         state.tree = Some(context.tree().downgrade());
@@ -243,13 +243,13 @@ impl ViewNode for TextField {
             field: View::new(Editor {
                 state: state.clone(),
                 placeholder: self.placeholder.clone(),
-                text: self.text.clone(),
+                text: self.text,
                 secure: self.secure.clone(),
                 line_limit: self.line_limit.clone(),
                 area: self.area,
             }),
-            focused: focused.clone(),
-            hovered: hovered.clone(),
+            focused,
+            hovered,
             enabled,
         };
         let style = untrack(|| environment.get::<TextFieldStyleKey>());
@@ -360,12 +360,7 @@ impl ElementKind for FieldElement {
                     .take_dirty()
                     .then(|| state.editor.text().to_owned());
 
-                (
-                    changed,
-                    state.binding.clone(),
-                    state.tree(),
-                    state.editor_id,
-                )
+                (changed, state.binding, state.tree(), state.editor_id)
             };
 
             if let Some(text) = changed {
@@ -500,7 +495,7 @@ impl ViewNode for Editor {
         }
 
         // The text follows the binding, and a secret wipes the copy that it was given.
-        let binding = self.text.clone();
+        let binding = self.text;
 
         context.bind(
             id,
@@ -640,7 +635,7 @@ impl FieldHandler {
                 .take_dirty()
                 .then(|| state.editor.text().to_owned());
 
-            (text, state.binding.clone(), state.tree(), state.editor_id)
+            (text, state.binding, state.tree(), state.editor_id)
         };
 
         if let Some(text) = text {

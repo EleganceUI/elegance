@@ -185,7 +185,7 @@ impl ViewNode for Failing {
         context.tree().insert(Nosy {
             tree: context.tree().clone(),
         });
-        let (state, reads) = (self.state.clone(), self.reads.clone());
+        let (state, reads) = (self.state, self.reads.clone());
 
         effect(move || {
             state.get();
@@ -204,7 +204,7 @@ fn a_mount_that_fails_ends_what_it_made_and_removes_its_elements() {
     let view = Group::of(vec![
         fixed(1.0, 1.0),
         View::new(Failing {
-            state: state.clone(),
+            state,
             reads: reads.clone(),
         }),
     ]);

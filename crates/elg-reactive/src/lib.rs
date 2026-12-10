@@ -3,6 +3,7 @@
 //! The runtime belongs to one thread. Handles are not `Send`, so using reactive state from the
 //! wrong thread is a compile error rather than a runtime one.
 
+mod arena;
 mod computed;
 mod runtime;
 mod scope;
@@ -13,9 +14,10 @@ use runtime::{try_with_runtime, with_runtime};
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
+pub use arena::live_handles;
 pub use computed::{Binding, Computed, Signal};
 pub use runtime::Transaction;
-pub use scope::{Scope, ScopeGuard, has_scope, on_scope_end};
+pub use scope::{Scope, ScopeGuard, has_scope, on_scope_end, without_scope};
 pub use state::State;
 pub use timers::{
     Timer, after, cancel_all_timers, clear_lifecycle_actions, every, has_lifecycle_actions,

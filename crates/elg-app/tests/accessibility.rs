@@ -68,7 +68,7 @@ fn a_screen_reader_is_given_the_tree_when_it_asks_and_what_it_asks_of_a_button_i
     h.app.set_fonts(test_fonts());
 
     let clicks = State::new(0);
-    let count = clicks.clone();
+    let count = clicks;
     let view = VStack::new()
         .child(Text::new("Title"))
         .child(Button::new("Go", move || count.set(count.get() + 1)))

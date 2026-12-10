@@ -552,10 +552,7 @@ fn a_change_of_what_is_drawn_says_a_frame_is_needed_and_nothing_else_does() {
     let tree = TreeRef::new();
     let color = State::new(red());
     let offset = State::new(0.0_f32);
-    let view = Rectangle
-        .fill(color.clone())
-        .frame(10.0, 10.0)
-        .offset(offset.clone(), 0.0);
+    let view = Rectangle.fill(color).frame(10.0, 10.0).offset(offset, 0.0);
     let mounted = Mount::new(&tree, &view, EnvironmentValues::new());
 
     // Making elements is a change.
@@ -592,7 +589,7 @@ fn a_change_of_what_is_drawn_says_a_frame_is_needed_and_nothing_else_does() {
     // Nor is one that reads state and says the same thing again, which the bind has to notice.
     let reads = State::new(0);
     let read = |reads: &State<i32>| {
-        let reads = reads.clone();
+        let reads = *reads;
 
         move || {
             reads.get();

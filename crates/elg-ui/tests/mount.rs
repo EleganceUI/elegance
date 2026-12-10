@@ -63,7 +63,7 @@ impl Component for Counted {
     fn body(&self) -> impl IntoView {
         self.runs.set(self.runs.get() + 1);
 
-        label(self.state.clone())
+        label(self.state)
     }
 }
 
@@ -75,7 +75,7 @@ fn a_body_runs_once_for_each_mount_and_not_when_the_state_it_reads_changes() {
 
     let view = Counted {
         runs: runs.clone(),
-        state: state.clone(),
+        state,
     }
     .into_view();
 
@@ -215,15 +215,7 @@ fn a_static_prop_is_applied_once_and_a_reactive_one_follows_its_state() {
     let state = State::new(10);
     let mounted = mount(
         &tree,
-        &Group::of(vec![
-            label(4),
-            label(state.clone()),
-            label({
-                let state = state.clone();
-
-                move || state.get() * 2
-            }),
-        ]),
+        &Group::of(vec![label(4), label(state), label(move || state.get() * 2)]),
     );
 
     let ids = tree.children(mounted.root());
@@ -251,7 +243,7 @@ fn what_a_gone_elements_property_read_does_nothing_to_the_element_that_took_its_
     let tree = TreeRef::new();
     let state = State::new(5);
 
-    let first = mount(&tree, &label(state.clone()));
+    let first = mount(&tree, &label(state));
     let old = first.root();
 
     drop(first);
@@ -298,7 +290,7 @@ fn mounting_inside_an_effect_does_not_make_the_effect_depend_on_what_bodies_read
 
     // The body reads the state itself, which is what an effect that mounts it could depend on.
     let view = {
-        let (runs, state) = (runs.clone(), state.clone());
+        let (runs, state) = (runs.clone(), state);
 
         View::component(move || {
             runs.set(runs.get() + 1);

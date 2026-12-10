@@ -480,9 +480,9 @@ fn what_follows_state_is_painted_as_it_is_and_only_a_different_value_asks_for_a_
     let radius = State::new(0.0_f32);
     let amount = State::new(0.0_f32);
     let view = triangle()
-        .rotation_effect(degrees.clone())
-        .blur(radius.clone())
-        .brightness(amount.clone());
+        .rotation_effect(degrees)
+        .blur(radius)
+        .brightness(amount);
     let mounted = Mount::new(&tree, &view, EnvironmentValues::new());
     let paint_now = || {
         tree.size_that_fits(mounted.root(), ProposedSize::unspecified());

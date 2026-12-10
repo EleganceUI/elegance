@@ -104,7 +104,7 @@ fn a_click_selects_a_row_and_the_style_sees_which() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(Recording(made.clone())),
     );
     let selected = |made: &Rc<RefCell<Vec<RowConfiguration>>>| -> Vec<bool> {
@@ -164,7 +164,7 @@ fn controls_in_a_row_keep_their_clicks_and_other_children_are_not_rows() {
                         .child(elg_ui::Spacer::new())
                 },
             ))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
 
@@ -192,7 +192,7 @@ fn many_rows_are_selected_by_the_primary_key_a_range_and_select_all() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
     let set = |items: &[i32]| items.iter().copied().collect::<BTreeSet<i32>>();
@@ -231,7 +231,7 @@ fn the_keyboard_moves_the_selection_and_enter_activates() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
-            .selection_with(chosen.clone(), move |options| {
+            .selection_with(chosen, move |options| {
                 options.on_activate(move |key: &i32| heard.borrow_mut().push(*key))
             })
             .row_style(Recording(made.clone())),
@@ -288,7 +288,7 @@ fn shift_with_the_arrows_extends_and_a_horizontal_stack_uses_left_and_right() {
                 |item| *item,
                 |_| square().frame(20.0, 20.0),
             ))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
     let set = |items: &[i32]| items.iter().copied().collect::<BTreeSet<i32>>();
@@ -323,7 +323,7 @@ fn keys_of_a_control_in_a_row_are_its_own() {
                 |item| *item,
                 |_| Button::new("Go", || {}),
             ))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
 
@@ -342,7 +342,7 @@ fn a_disabled_stack_takes_no_clicks_and_no_keys() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20]))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle)
             .disabled(true),
     );
@@ -378,7 +378,7 @@ fn screen_readers_see_a_list_box_of_options_and_can_select_one() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
     let tree = tree_of(&window);
@@ -432,7 +432,7 @@ fn what_is_in_a_row_can_read_whether_it_is_selected() {
                         }))
                 },
             ))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
 
@@ -456,7 +456,7 @@ fn a_selectable_text_in_a_row_does_not_select_and_the_press_selects_the_row() {
                 |item| *item,
                 |_| elg_ui::Text::new("Row").selectable(true),
             ))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
 
@@ -486,7 +486,7 @@ fn keys_that_the_list_does_not_take_are_not_consumed() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20]))
-            .selection(chosen.clone())
+            .selection(chosen)
             .row_style(PlainRowStyle),
     );
 
@@ -506,7 +506,7 @@ fn the_default_style_fills_the_selected_row_with_the_tint_and_builds_when_disabl
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30]))
-            .selection(chosen.clone()),
+            .selection(chosen),
     );
     let tint = elg_ui::EnvironmentValues::new().get::<elg_ui::TintKey>();
     let filled = window
@@ -546,7 +546,7 @@ fn the_rows_of_a_lazy_stack_are_selected_by_key_built_or_not() {
             |_| square().frame(100.0, 20.0),
         ))
         .spacing(0.0)
-        .selection(chosen.clone())
+        .selection(chosen)
         .row_style(PlainRowStyle),
     ));
 
@@ -590,7 +590,7 @@ fn a_row_that_is_far_out_in_a_lazy_stack_of_rows_that_differ_in_height_is_brough
             |item| square().frame(100.0, if *item < 500 { 20.0 } else { 60.0 }),
         ))
         .spacing(0.0)
-        .selection(chosen.clone())
+        .selection(chosen)
         .row_style(PlainRowStyle),
     ));
 

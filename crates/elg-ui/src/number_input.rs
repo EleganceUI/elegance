@@ -204,11 +204,7 @@ impl NumberInput {
     pub fn float(value: impl IntoBinding<f32>) -> Self {
         let value = value.into_binding();
         let binding = Binding::new(
-            {
-                let value = value.clone();
-
-                move || f64::from(value.get())
-            },
+            move || f64::from(value.get()),
             move |number| value.set(number as f32),
         );
 
@@ -219,11 +215,7 @@ impl NumberInput {
     pub fn integer(value: impl IntoBinding<i32>) -> Self {
         let value = value.into_binding();
         let binding = Binding::new(
-            {
-                let value = value.clone();
-
-                move || f64::from(value.get())
-            },
+            move || f64::from(value.get()),
             move |number| {
                 value.set(
                     number
@@ -329,7 +321,7 @@ impl ViewNode for NumberInput {
         let logic = Rc::new(Logic::new(self, environment.clone()));
         let (focused, hovered) = (State::new(false), State::new(false));
 
-        logic.follow_value(focused.clone());
+        logic.follow_value(focused);
 
         let field = TextField::new("", logic.text_binding())
             .on_submit({
@@ -347,7 +339,7 @@ impl ViewNode for NumberInput {
             .focused(focused.binding());
 
         let field = {
-            let scrub = ScrubArea::view(logic.clone(), focused.clone());
+            let scrub = ScrubArea::view(logic.clone(), focused);
 
             crate::decoration::DecorationExt::overlay(field, scrub)
         };
@@ -385,18 +377,14 @@ impl ViewNode for NumberInput {
                 move || logic.shows_buttons.get(&logic.environment)
             }),
             focused,
-            hovered: hovered.clone(),
+            hovered,
             enabled,
         };
         let style = untrack(|| environment.get::<NumberInputStyleKey>());
         let body = style
             .0
             .make_body(configuration)
-            .on_pointer_enter({
-                let hovered = hovered.clone();
-
-                move || hovered.set(true)
-            })
+            .on_pointer_enter(move || hovered.set(true))
             .on_pointer_leave(move || hovered.set(false));
 
         let element = body.lower(context);
@@ -477,7 +465,7 @@ struct Logic {
 impl Logic {
     fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
         Self {
-            value: input.value.clone(),
+            value: input.value,
             integer: input.integer,
             min: input.min.clone(),
             max: input.max.clone(),
@@ -561,7 +549,7 @@ impl Logic {
     /// is left.
     fn follow_value(self: &Rc<Self>, focused: State<bool>) {
         let logic = self.clone();
-        let focus = focused.clone();
+        let focus = focused;
 
         effect(move || {
             let shown = logic.format(logic.value.get());
@@ -669,7 +657,7 @@ struct ScrubArea {
 impl ScrubArea {
     fn view(logic: Rc<Logic>, focused: State<bool>) -> View {
         let shown = {
-            let (logic, focused) = (logic.clone(), focused.clone());
+            let (logic, focused) = (logic.clone(), focused);
 
             Prop::from_fn(move || logic.scrubs.get(&logic.environment) && !focused.get())
         };
@@ -682,7 +670,7 @@ impl ViewNode for ScrubArea {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let handler: HandlerRef = Rc::new(RefCell::new(ScrubHandler {
             logic: self.logic.clone(),
-            focused: self.focused.clone(),
+            focused: self.focused,
             pressed: false,
             scrubbing: false,
             start_x: 0.0,

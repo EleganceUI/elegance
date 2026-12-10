@@ -5,7 +5,7 @@ use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
 use elg_core::seconds_now;
 use elg_geometry::Size;
 use elg_platform::InputEvent;
-use elg_reactive::{State, flush_effects};
+use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
     EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, KeyEvent, KeyKind,
@@ -55,6 +55,13 @@ impl ClipboardBackend for WindowClipboard {
     }
 }
 
+/// The state the views read belongs to no scope, so it ends with the content.
+impl Drop for ViewContent {
+    fn drop(&mut self) {
+        self.fewer_effects.dispose();
+    }
+}
+
 impl ViewContent {
     /// Content that shows `view` in the environment of a window.
     pub fn new(view: View) -> Self {
@@ -71,7 +78,7 @@ impl ViewContent {
             text_input: None,
             wake_at: None,
             clipboard: ClipboardHandle::new(),
-            fewer_effects: State::new(false),
+            fewer_effects: without_scope(|| State::new(false)),
             menu_bar: None,
             access: None,
             transparent: false,
@@ -114,7 +121,7 @@ impl ViewContent {
 
         environment.set::<FocusKey>(Some(focus.clone()));
         environment.set::<ClipboardKey>(self.clipboard.clone());
-        environment.set::<FewerEffectsKey>(self.fewer_effects.clone());
+        environment.set::<FewerEffectsKey>(self.fewer_effects);
         environment.set::<PopupHostKey>(window.popup_host());
 
         // The app's fonts, unless the content was made with others.

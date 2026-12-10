@@ -992,11 +992,11 @@ struct StyledStack {
 impl ViewNode for StyledStack {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| Environment::<NavigationStackStyleKey>::new().get());
-        let titles = self.titles.clone();
-        let count = self.titles.clone();
+        let titles = self.titles;
+        let count = self.titles;
         let body = style.0.make_body(NavigationStackConfiguration {
             pages: self.pages.clone(),
-            titles: titles.clone(),
+            titles,
             can_go_back: Signal::new(move || count.get().len() > 1),
             back: self.pop.clone(),
         });
@@ -1045,8 +1045,6 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
         let path = self.path;
         let destination = self.destination;
         let pages = {
-            let path = path.clone();
-
             // Reading the path is what the stack follows.
             Rc::new(move || {
                 path.get()
@@ -1066,7 +1064,7 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
         };
         let titles = {
             let (path, root_title, title) = (
-                path.clone(),
+                path,
                 self.options.root_title.clone(),
                 self.options.title.clone(),
             );
@@ -1083,8 +1081,6 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
             })
         };
         let pop: Rc<dyn Fn()> = {
-            let path = path.clone();
-
             Rc::new(move || {
                 let mut routes = untrack(|| path.get());
 
@@ -1107,7 +1103,7 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
         });
         let stack = View::new(StyledStack {
             pages: pages_view,
-            titles: titles.clone(),
+            titles,
             pop: pop.clone(),
         });
 

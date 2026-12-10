@@ -730,7 +730,7 @@ impl ViewNode for RowNode {
                 content: self.content.clone(),
                 axis: selection.axis.get(),
                 selected: selected.clone(),
-                hovered: hovered.clone(),
+                hovered,
                 focused,
                 enabled: enabled.clone(),
             })
@@ -743,7 +743,7 @@ impl ViewNode for RowNode {
                 handler_ref(RowHandler {
                     selection: made.clone(),
                     key: handler_key.clone(),
-                    hovered: hovered.clone(),
+                    hovered,
                     enabled: enabled.clone(),
                 })
             },

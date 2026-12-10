@@ -1,5 +1,6 @@
 //! Scopes own effects, timers and cleanup actions.
 
+use crate::arena::{self, Handle};
 use crate::runtime::{NodeId, try_with_runtime, with_runtime};
 use elg_core::log_error;
 use std::cell::RefCell;
@@ -8,6 +9,8 @@ use std::rc::Rc;
 
 pub(crate) struct ScopeInner {
     pub(crate) nodes: RefCell<Vec<NodeId>>,
+    /// What made with this scope current, in the arena, which ends with it.
+    handles: RefCell<Vec<Handle>>,
     timer_stops: RefCell<Vec<Box<dyn FnOnce()>>>,
     cleanups: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
@@ -31,6 +34,7 @@ impl Scope {
         Self {
             inner: Rc::new(ScopeInner {
                 nodes: RefCell::new(Vec::new()),
+                handles: RefCell::new(Vec::new()),
                 timer_stops: RefCell::new(Vec::new()),
                 cleanups: RefCell::new(Vec::new()),
             }),
@@ -86,6 +90,11 @@ impl Drop for Scope {
                 log_error("a cleanup action panicked while its scope ended");
             }
         }
+        // What the scope made ends last, so that a cleanup can still read it.
+        let handles = std::mem::take(&mut *self.inner.handles.borrow_mut());
+        for handle in handles.into_iter().rev() {
+            arena::free(handle);
+        }
     }
 }
 
@@ -113,4 +122,21 @@ pub fn on_scope_end(cleanup: impl FnOnce() + 'static) -> bool {
 /// Whether a scope is current.
 pub fn has_scope() -> bool {
     current_scope().is_some()
+}
+
+/// Runs `f` with no scope current: what it makes with [`State::new`](crate::State::new) and the
+/// like belongs to no view, and lasts until it is disposed of or the thread ends. For what is
+/// shared by views that come and go, such as an image that is kept for as long as one shows it.
+pub fn without_scope<R>(f: impl FnOnce() -> R) -> R {
+    let previous = with_runtime(|rt| rt.scope.replace(None));
+    let _restore = ScopeGuard { previous };
+
+    f()
+}
+
+/// Gives the current scope, if there is one, the handle, which ends with the scope.
+pub(crate) fn own_handle(handle: Handle) {
+    if let Some(scope) = current_scope() {
+        scope.handles.borrow_mut().push(handle);
+    }
 }

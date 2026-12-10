@@ -152,7 +152,7 @@ fn a_label_goes_after_the_box_with_8_points_between() {
 #[test]
 fn a_click_checks_and_unchecks_and_so_do_space_and_enter() {
     let checked = State::new(false);
-    let mut window = Window::fill(Checkbox::new("Agree", checked.clone()));
+    let mut window = Window::fill(Checkbox::new("Agree", checked));
 
     window.click(5.0, 9.0);
     assert!(checked.get());
@@ -175,7 +175,7 @@ fn a_click_checks_and_unchecks_and_so_do_space_and_enter() {
 fn checking_a_box_that_is_mixed_checks_it_whether_it_was_or_not() {
     for before in [false, true] {
         let checked = State::new(before);
-        let mut window = Window::fill(Checkbox::unlabeled(checked.clone()).mixed(true));
+        let mut window = Window::fill(Checkbox::unlabeled(checked).mixed(true));
 
         window.click(9.0, 9.0);
 
@@ -186,7 +186,7 @@ fn checking_a_box_that_is_mixed_checks_it_whether_it_was_or_not() {
 #[test]
 fn what_makes_a_box_mixed_can_change_and_the_box_follows() {
     let mixed = State::new(false);
-    let window = Window::fill(Checkbox::unlabeled(State::new(true)).mixed(mixed.clone()));
+    let window = Window::fill(Checkbox::unlabeled(State::new(true)).mixed(mixed));
 
     assert_eq!(paths(&window).len(), 1);
 
@@ -213,11 +213,7 @@ fn a_pressed_box_is_darker_and_a_disabled_one_faint() {
     window.up(9.0, 9.0);
 
     let checked = State::new(true);
-    let mut window = Window::fill(
-        Checkbox::unlabeled(checked.clone())
-            .into_view()
-            .disabled(true),
-    );
+    let mut window = Window::fill(Checkbox::unlabeled(checked).into_view().disabled(true));
     let drawn = rects(&window);
 
     assert!(near(fill(&drawn[0]).a, 0.4), "{:?}", drawn[0]);
@@ -266,10 +262,7 @@ fn style_options_win_over_the_tokens() {
 #[test]
 fn a_selectable_text_in_the_label_of_a_check_box_does_not_select() {
     let checked = State::new(false);
-    let mut window = Window::fill(Checkbox::new(
-        Text::new("Agree").selectable(true),
-        checked.clone(),
-    ));
+    let mut window = Window::fill(Checkbox::new(Text::new("Agree").selectable(true), checked));
 
     window.click(40.0, 9.0);
 

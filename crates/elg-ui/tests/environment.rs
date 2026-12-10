@@ -154,7 +154,7 @@ fn an_environment_value_set_from_state_is_reactive() {
     let enabled = State::new(false);
     let mut environment = EnvironmentValues::new();
 
-    environment.set::<CompactKey>(enabled.clone());
+    environment.set::<CompactKey>(enabled);
 
     let seen = Rc::new(RefCell::new(Vec::new()));
     let log = seen.clone();

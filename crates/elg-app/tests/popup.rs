@@ -72,7 +72,7 @@ fn content_for_the_screen_gets_a_window_by_its_view_and_loses_it_when_it_closes(
     h.app.set_fonts(test_fonts());
 
     let shown = State::new(false);
-    let toggle = shown.clone();
+    let toggle = shown;
     let handle: AppHandle = h.app.handle();
     let log = h.control.clone();
     let send = h.control.sender();
@@ -138,6 +138,68 @@ fn content_for_the_screen_gets_a_window_by_its_view_and_loses_it_when_it_closes(
 }
 
 #[test]
+fn opening_and_closing_a_popup_over_and_over_keeps_no_reactive_state_behind() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let shown = State::new(false);
+    let toggle = shown;
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let counts: Rc<RefCell<Vec<usize>>> = Rc::default();
+    let noted = counts.clone();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(20));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Popups").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view(&shown)),
+            turns: 0,
+            act: Box::new(move |turn| {
+                // Open on turn 2 of each round of eight and close on turn 6.
+                match turn % 8 {
+                    2 => toggle.set(true),
+                    6 => toggle.set(false),
+                    0 if turn % 40 == 0 => noted.borrow_mut().push(elg_reactive::live_handles()),
+                    _ => {}
+                }
+
+                if turn == 8 * 31 {
+                    handle.quit();
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let counts = counts.borrow();
+
+    // Thirty-one popups were opened and closed; what is held is the same at every check.
+    assert!(counts.len() >= 5, "{counts:?}");
+    assert!(
+        counts.windows(2).all(|pair| pair[0] == pair[1]),
+        "{counts:?}"
+    );
+    assert_eq!(h.control.popup_windows.borrow().len(), 31);
+}
+
+#[test]
 fn where_the_platform_has_no_popups_content_for_the_screen_is_drawn_in_the_window() {
     if !have_gpu() {
         return;
@@ -185,13 +247,13 @@ fn dismissed_by(dismiss: impl Fn(&Control) + 'static) -> (bool, usize) {
     h.app.set_fonts(test_fonts());
 
     let shown = State::new(false);
-    let toggle = shown.clone();
+    let toggle = shown;
     let handle: AppHandle = h.app.handle();
     let log = h.control.clone();
     let send = h.control.sender();
     let left: Rc<RefCell<(bool, usize)>> = Rc::default();
     let noted = left.clone();
-    let reading = shown.clone();
+    let reading = shown;
 
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
@@ -303,13 +365,13 @@ fn the_press_that_closes_a_popup_does_not_click_what_is_under_it_and_losing_focu
         )
         .child(view(&shown))
         .into_view();
-    let toggle = shown.clone();
+    let toggle = shown;
     let handle: AppHandle = h.app.handle();
     let log = h.control.clone();
     let send = h.control.sender();
     let seen: Rc<RefCell<Vec<(u32, bool, usize)>>> = Rc::default();
     let noted = seen.clone();
-    let reading = shown.clone();
+    let reading = shown;
     let counting = clicks.clone();
 
     std::thread::spawn(move || {
@@ -783,13 +845,13 @@ fn typing_in_a_popover_goes_to_its_field_though_the_window_near_it_has_the_keybo
 
     let text = State::new(String::new());
     let shown = State::new(false);
-    let (field, toggle) = (text.clone(), shown.clone());
+    let (field, toggle) = (text, shown);
     let view = Rectangle
         .fill(Color::hex(0xFF3B30))
         .frame(50.0, 20.0)
         .floating(
             shown.binding(),
-            move || elg_ui::TextField::new("Name", field.clone()).frame(100.0, 24.0),
+            move || elg_ui::TextField::new("Name", field).frame(100.0, 24.0),
             FloatingOptions::default(),
         )
         .into_view();

@@ -220,7 +220,7 @@ fn the_alignment_of_the_lines_puts_a_short_line_at_the_start_the_middle_or_the_e
 fn what_follows_state_is_laid_out_again_and_asks_for_a_frame_only_when_it_changes() {
     let word = State::new("Save".to_owned());
     let tree = TreeRef::new();
-    let view = Text::new(word.clone()).into_view();
+    let view = Text::new(word).into_view();
     let mount = Mount::new(&tree, &view, environment_with_fonts());
     let size = |tree: &TreeRef| {
         tree.size_that_fits(
@@ -272,11 +272,7 @@ fn a_colour_that_follows_state_asks_for_a_frame_when_it_changes() {
     let color = State::new(Color::new(1.0, 0.0, 0.0, 1.0));
     let tree = TreeRef::new();
     let view = Text::new("Save")
-        .foreground_style(elg_ui::Prop::from_fn({
-            let color = color.clone();
-
-            move || color.get()
-        }))
+        .foreground_style(elg_ui::Prop::from_fn(move || color.get()))
         .into_view();
     let _mount = Mount::new(&tree, &view, environment_with_fonts());
 

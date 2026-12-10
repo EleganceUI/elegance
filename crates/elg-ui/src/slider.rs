@@ -285,9 +285,9 @@ impl SliderNode {
     ) -> crate::accessibility::AccessibilitySpec {
         use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
 
-        let (value, at) = (self.value.clone(), environment.clone());
+        let (value, at) = (self.value, environment.clone());
         let (shared_for_describe, value_for_describe, at_for_describe) =
-            (shared.clone(), value.clone(), at.clone());
+            (shared.clone(), value, at.clone());
 
         AccessibilitySpec {
             describe: Some(Rc::new(move |info| {
@@ -316,7 +316,7 @@ impl SliderNode {
                     AccessibilityActionKind::SetNumeric => action.number as f32,
                     _ => return None,
                 };
-                let value = value.clone();
+                let value = value;
 
                 Some(Box::new(move || value.set(range.settle(target))) as Box<dyn FnOnce()>)
             })),
@@ -345,8 +345,7 @@ impl ViewNode for SliderNode {
         let (pressed, hovered, focused) = (State::new(false), State::new(false), State::new(false));
 
         let fraction: Rc<dyn Fn() -> f32> = {
-            let (value, range, environment) =
-                (self.value.clone(), range.clone(), environment.clone());
+            let (value, range, environment) = (self.value, range.clone(), environment.clone());
 
             Rc::new(move || range.get(&environment).fraction(value.get()))
         };
@@ -357,9 +356,9 @@ impl ViewNode for SliderNode {
         };
         let configuration = SliderConfiguration {
             fraction: fraction.clone(),
-            pressed: pressed.clone(),
-            hovered: hovered.clone(),
-            focused: focused.clone(),
+            pressed,
+            hovered,
+            focused,
             enabled,
         };
 
@@ -378,7 +377,7 @@ impl ViewNode for SliderNode {
         let shared = Rc::new(Shared::default());
         let shared_for_access = shared.clone();
         let handler: HandlerRef = Rc::new(RefCell::new(SliderHandler {
-            value: self.value.clone(),
+            value: self.value,
             on_editing_changed: self.on_editing_changed.clone(),
             environment: environment.clone(),
             shared: shared.clone(),

@@ -29,7 +29,7 @@ fn a_view_takes_room_draws_and_is_hit_only_while_it_is_shown() {
             .spacing(0.0)
             .child(square().frame(20.0, 20.0))
             .child(when(
-                shown.clone(),
+                shown,
                 square()
                     .frame(30.0, 20.0)
                     .on_click(move |_| counted.set(counted.get() + 1)),

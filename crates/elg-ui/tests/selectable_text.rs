@@ -189,7 +189,7 @@ fn a_text_that_is_not_selectable_is_not_there_for_events() {
 #[test]
 fn a_text_that_stops_being_selectable_loses_its_selection() {
     let selectable_now = State::new(true);
-    let mut window = Window::fill(Text::new(SAMPLE).selectable(selectable_now.clone()));
+    let mut window = Window::fill(Text::new(SAMPLE).selectable(selectable_now));
 
     drag(&mut window, (1.0, 5.0), (30.0, 5.0));
     assert!(copied(&window).is_some());
@@ -212,7 +212,7 @@ fn a_text_that_stops_being_selectable_loses_its_selection() {
 #[test]
 fn a_text_that_is_disabled_loses_its_selection_and_does_not_select() {
     let disabled = State::new(false);
-    let mut window = Window::fill(selectable(SAMPLE).disabled(disabled.clone()));
+    let mut window = Window::fill(selectable(SAMPLE).disabled(disabled));
 
     drag(&mut window, (1.0, 5.0), (30.0, 5.0));
     assert!(copied(&window).is_some());
@@ -230,7 +230,7 @@ fn a_text_that_is_disabled_loses_its_selection_and_does_not_select() {
 #[test]
 fn a_text_whose_content_changes_loses_its_selection() {
     let content = State::new(SAMPLE.to_owned());
-    let mut window = Window::fill(Text::new(content.clone()).selectable(true));
+    let mut window = Window::fill(Text::new(content).selectable(true));
 
     drag(&mut window, (1.0, 5.0), (30.0, 5.0));
     assert!(copied(&window).is_some());

@@ -33,7 +33,7 @@ fn refresh(window: &mut Window) {
 fn a_view_is_made_for_each_item_and_laid_out_in_the_stack_around_as_its_children() {
     let items = State::new(vec![1, 2, 3]);
     let window = Window::fill(VStack::new().spacing(10.0).child(ForEach::new(
-        items.clone(),
+        items,
         |item| *item,
         |_| square().frame(20.0, 20.0),
     )));
@@ -50,7 +50,7 @@ fn an_empty_list_takes_no_room_between_the_views_around_it() {
             .spacing(10.0)
             .child(square().frame(20.0, 20.0))
             .child(ForEach::new(
-                items.clone(),
+                items,
                 |item| *item,
                 |_| square().frame(20.0, 20.0),
             ))
@@ -70,7 +70,7 @@ fn views_are_kept_for_the_items_that_stay_and_made_for_new_ones_and_follow_the_o
     let made = Rc::new(RefCell::new(Vec::new()));
     let log = made.clone();
     let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
-        items.clone(),
+        items,
         |item| *item,
         move |item| {
             log.borrow_mut().push(*item);
@@ -107,7 +107,7 @@ fn an_item_whose_value_changed_is_made_again_and_one_that_did_not_is_not() {
     let made = Rc::new(Cell::new(0));
     let counted = made.clone();
     let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
-        items.clone(),
+        items,
         |item: &(i32, &'static str)| item.0,
         move |item| {
             counted.set(counted.get() + 1);
@@ -130,12 +130,12 @@ fn the_effects_of_a_view_end_with_its_item_and_its_state_is_new_when_the_key_com
     let shown = State::new(0);
     let reads = Rc::new(Cell::new(0));
     let counted = reads.clone();
-    let value = shown.clone();
+    let value = shown;
     let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
-        items.clone(),
+        items,
         |item| *item,
         move |item| {
-            let (counted, value) = (counted.clone(), value.clone());
+            let (counted, value) = (counted.clone(), value);
             let item = *item;
 
             Text::new(elg_ui::Prop::from_fn(move || {
@@ -171,7 +171,7 @@ fn an_item_with_a_repeated_key_has_a_view_of_its_own_and_the_later_ones_are_made
     let made = Rc::new(Cell::new(0));
     let counted = made.clone();
     let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
-        items.clone(),
+        items,
         |item| *item,
         move |_| {
             counted.set(counted.get() + 1);
@@ -210,7 +210,7 @@ fn a_list_with_views_that_follow_signals_keeps_each_key_s_view_which_follows_its
     let signals = Rc::new(RefCell::new(Vec::new()));
     let (counted, kept) = (mounts.clone(), signals.clone());
     let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::signals(
-        items.clone(),
+        items,
         |item: &Item| item.id,
         move |item| {
             counted.set(counted.get() + 1);
@@ -245,13 +245,35 @@ fn a_list_with_views_that_follow_signals_keeps_each_key_s_view_which_follows_its
 }
 
 #[test]
+fn keys_that_come_and_go_over_and_over_leave_no_state_behind() {
+    let items = State::new(vec![0]);
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::signals(
+        items,
+        |item: &i32| *item,
+        |_| square().frame(10.0, 10.0),
+    )));
+
+    items.set(vec![1]);
+    refresh(&mut window);
+
+    let before = elg_reactive::live_handles();
+
+    for key in 2..100 {
+        items.set(vec![key]);
+        refresh(&mut window);
+    }
+
+    assert_eq!(elg_reactive::live_handles(), before);
+}
+
+#[test]
 fn what_follows_the_list_in_a_stack_is_laid_out_after_what_it_has_now() {
     let items = State::new(vec![1]);
     let mut window = Window::fill(
         VStack::new()
             .spacing(0.0)
             .child(ForEach::new(
-                items.clone(),
+                items,
                 |item| *item,
                 |_| square().frame(20.0, 10.0),
             ))

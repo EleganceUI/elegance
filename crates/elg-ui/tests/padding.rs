@@ -28,7 +28,7 @@ fn size_of(view: &View, proposal: ProposedSize) -> Size {
 fn padding_follows_the_state_it_is_bound_to() {
     let tree = TreeRef::new();
     let inset = State::new(10.0_f32);
-    let view = Rectangle.frame(20.0, 20.0).padding(inset.clone());
+    let view = Rectangle.frame(20.0, 20.0).padding(inset);
     let mounted = mount(&tree, &view);
     let root = mounted.root();
 
@@ -46,9 +46,7 @@ fn padding_follows_the_state_it_is_bound_to() {
     );
 
     let top = State::new(0.0_f32);
-    let edges = Rectangle
-        .frame(20.0, 20.0)
-        .padding_edges(Edges::TOP, top.clone());
+    let edges = Rectangle.frame(20.0, 20.0).padding_edges(Edges::TOP, top);
     let edges = mount(&tree, &edges);
 
     assert_eq!(
@@ -82,8 +80,6 @@ fn padding_by_edge_insets_adds_each_edge_and_a_closure_is_a_reactive_length() {
 
     let on = State::new(true);
     let reactive = {
-        let on = on.clone();
-
         Rectangle
             .frame(20.0, 20.0)
             .padding(move || if on.get() { 4.0_f32 } else { 8.0 })
@@ -162,8 +158,6 @@ fn padding_set_to_what_it_was_asks_for_no_layout() {
 
     // A length that is read from state, and is the same whatever the state.
     let view = {
-        let other = other.clone();
-
         Rectangle.padding(move || {
             other.get();
 

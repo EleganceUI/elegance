@@ -199,10 +199,7 @@ impl ViewNode for TooltipNode {
         let delay = self.options.delay;
 
         handled(anchor, move |_| {
-            crate::event_element::handler_ref(TooltipHandler {
-                shown: shown.clone(),
-                delay,
-            })
+            crate::event_element::handler_ref(TooltipHandler { shown, delay })
         })
         .lower(context)
     }

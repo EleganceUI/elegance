@@ -453,7 +453,7 @@ pub trait EventExt: IntoView + Sized {
         handled_then(
             self,
             |_| handler_ref(FocusScopeHandler),
-            move |context, id| follow_focus(context, id, is_focused.clone()),
+            move |context, id| follow_focus(context, id, is_focused),
         )
     }
 
@@ -618,11 +618,7 @@ fn follow_focus(context: &LowerContext, id: ElementId, is_focused: Binding<bool>
     };
     let tree = context.tree().downgrade();
 
-    focus.watch(id, {
-        let is_focused = is_focused.clone();
-
-        move |within| is_focused.set(within)
-    });
+    focus.watch(id, move |within| is_focused.set(within));
 
     // The focus manager has the new focus before it says so, so the write that a change of focus
     // makes finds nothing to do here.

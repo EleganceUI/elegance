@@ -180,7 +180,7 @@ fn rows_of_a_list_with_a_repeated_key_each_have_a_view_and_the_later_are_made_ag
     let counted = made.clone();
     let mut window = Window::sized(
         LazyVStack::new(ForEach::new(
-            items.clone(),
+            items,
             |item| *item,
             move |_| {
                 counted.set(counted.get() + 1);
@@ -423,7 +423,7 @@ fn a_key_that_goes_ends_its_row_and_the_list_after_it_moves_up() {
     let items = State::new(vec![1, 2, 3]);
     let mut window = Window::sized(
         LazyVStack::new(ForEach::new(
-            items.clone(),
+            items,
             |item| *item,
             |_| square().frame(20.0, 20.0),
         ))

@@ -162,12 +162,8 @@ impl ViewNode for CheckboxNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let style = untrack(|| environment.get::<CheckboxStyleKey>());
-        let (label, is_checked, mixed) = (
-            self.label.clone(),
-            self.is_checked.clone(),
-            self.mixed.clone(),
-        );
-        let (flip, mixed_now) = (is_checked.clone(), mixed.clone());
+        let (label, is_checked, mixed) = (self.label.clone(), self.is_checked, self.mixed.clone());
+        let (flip, mixed_now) = (is_checked, mixed.clone());
         let at_press = environment.clone();
 
         let action = Rc::new(move || {
@@ -180,7 +176,7 @@ impl ViewNode for CheckboxNode {
         });
 
         let (checked_now, mixed_for_access, at_access) =
-            (is_checked.clone(), mixed.clone(), environment.clone());
+            (is_checked, mixed.clone(), environment.clone());
         let button = lower_control(context, "Checkbox", action, move |state| {
             style.0.make_body(CheckboxConfiguration {
                 label,

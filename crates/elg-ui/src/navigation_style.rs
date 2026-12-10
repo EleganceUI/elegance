@@ -135,12 +135,8 @@ impl Default for BarNavigationStackStyle {
 impl NavigationStackStyle for BarNavigationStackStyle {
     fn make_body(&self, stack: NavigationStackConfiguration) -> View {
         let options = self.options.clone();
-        let titles = stack.titles.clone();
-        let current = {
-            let titles = titles.clone();
-
-            Prop::from_fn(move || titles.get().last().cloned().unwrap_or_default())
-        };
+        let titles = stack.titles;
+        let current = { Prop::from_fn(move || titles.get().last().cloned().unwrap_or_default()) };
         let previous = Prop::from_fn(move || {
             let all = titles.get();
             let title = if all.len() > 1 {
@@ -171,7 +167,7 @@ impl NavigationStackStyle for BarNavigationStackStyle {
         .button_style(PlainButtonStyle)
         .foreground_style(back_color)
         .tooltip_text("Back (Alt+Left)", TooltipOptions::default());
-        let can_go_back = stack.can_go_back.clone();
+        let can_go_back = stack.can_go_back;
         let bar = ZStack::new()
             .child(
                 Text::new(current)

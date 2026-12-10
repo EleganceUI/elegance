@@ -26,7 +26,7 @@ fn field_in(view: impl IntoView) -> Window {
 }
 
 fn field(text: &State<String>) -> Window {
-    field_in(TextField::new("Name", text.clone()).frame(160.0, 32.0))
+    field_in(TextField::new("Name", *text).frame(160.0, 32.0))
 }
 
 fn text(content: &str) -> State<String> {
@@ -495,7 +495,7 @@ fn enter_submits_and_a_filter_that_takes_a_key_keeps_it_from_the_field() {
     let seen = Rc::new(Cell::new(0));
     let (counted, looked) = (submits.clone(), seen.clone());
     let mut window = field_in(
-        TextField::new("", content.clone())
+        TextField::new("", content)
             .on_submit(move || counted.set(counted.get() + 1))
             .on_key(move |event| {
                 looked.set(looked.get() + 1);
@@ -552,7 +552,7 @@ fn an_input_method_composes_underlined_and_the_text_changes_when_it_commits() {
 fn a_secure_field_shows_bullets_gives_nothing_away_and_asks_the_platform_for_a_secret_input() {
     let content = text("");
     let mut window = field_in(
-        TextField::new("Password", content.clone())
+        TextField::new("Password", content)
             .secure(true)
             .into_view()
             .frame(160.0, 32.0),
@@ -590,12 +590,8 @@ fn a_field_that_is_revealed_is_not_secure_and_a_secure_one_with_lines_is_a_usage
     let hidden = State::new(true);
     let content = text("abc");
     let mut window = field_in(
-        TextField::new("", content.clone())
-            .secure({
-                let hidden = hidden.clone();
-
-                move || hidden.get()
-            })
+        TextField::new("", content)
+            .secure(move || hidden.get())
             .into_view()
             .frame(160.0, 32.0),
     );
@@ -620,7 +616,7 @@ fn a_field_that_is_revealed_is_not_secure_and_a_secure_one_with_lines_is_a_usage
 #[test]
 fn a_field_with_a_line_limit_grows_a_line_at_a_time_and_a_shift_enter_starts_one() {
     let content = text("");
-    let mut window = field_in(TextField::new("", content.clone()).line_limit(3usize));
+    let mut window = field_in(TextField::new("", content).line_limit(3usize));
 
     click_in(&mut window, 5.0, 5.0);
 
@@ -651,7 +647,7 @@ fn a_field_with_a_line_limit_grows_a_line_at_a_time_and_a_shift_enter_starts_one
 fn a_text_area_takes_the_height_it_is_offered_and_edits_in_lines() {
     let content = text("First line\nSecond line");
     let mut window = Window::sized(
-        TextArea::new("Notes", content.clone())
+        TextArea::new("Notes", content)
             .into_view()
             .frame(160.0, 80.0),
         200.0,
@@ -703,7 +699,7 @@ fn a_style_of_the_environment_places_the_text_and_the_plain_style_has_no_box() {
 fn a_disabled_field_hears_no_keys_and_its_text_is_tertiary() {
     let content = text("abc");
     let mut window = field_in(
-        TextField::new("", content.clone())
+        TextField::new("", content)
             .into_view()
             .frame(160.0, 32.0)
             .disabled(true),
@@ -736,7 +732,7 @@ fn a_selectable_text_beside_a_field_is_untouched_and_the_field_is_not_an_in_cont
 #[test]
 fn a_field_with_no_width_offered_is_as_wide_as_its_text_and_grows_as_it_is_typed() {
     let content = text("");
-    let mut window = Window::fill(TextField::new("", content.clone()));
+    let mut window = Window::fill(TextField::new("", content));
     let width = |window: &Window| {
         window
             .tree

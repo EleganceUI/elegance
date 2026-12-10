@@ -584,11 +584,11 @@ fn a_disabled_button_takes_the_press_that_would_have_gone_behind_it_and_does_not
 #[test]
 fn a_pressed_button_that_becomes_disabled_lets_go_of_the_pointer_and_of_focus() {
     let off = State::new(false);
-    let mut window = window(Button::new("Save", || {}).into_view().disabled({
-        let off = off.clone();
-
-        move || off.get()
-    }));
+    let mut window = window(
+        Button::new("Save", || {})
+            .into_view()
+            .disabled(move || off.get()),
+    );
 
     tab(&mut window);
 
@@ -757,7 +757,7 @@ fn the_style_is_the_one_of_the_environment_where_the_button_is_and_the_nearest_w
 fn a_title_that_follows_state_is_a_label_that_follows_it() {
     let title = State::new("Save".to_owned());
     let window = window(
-        Button::new(title.clone(), || {})
+        Button::new(title, || {})
             .into_view()
             .button_style(PlainButtonStyle),
     );

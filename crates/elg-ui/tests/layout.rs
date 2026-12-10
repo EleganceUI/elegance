@@ -275,7 +275,7 @@ fn a_property_that_asks_for_layout_drops_the_kept_sizes_above_it() {
     let width = State::new(10.0_f32);
 
     let child = View::new(SizedView {
-        width: width.clone().into_prop(),
+        width: width.into_prop(),
         counts: child_counts.clone(),
         children: Vec::new(),
     });

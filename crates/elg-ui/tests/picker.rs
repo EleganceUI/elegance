@@ -21,7 +21,7 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 fn day_week_month(selection: &State<i32>) -> Picker<i32> {
-    Picker::new(selection.clone(), [(0, "Day"), (1, "Week"), (2, "Month")])
+    Picker::new(*selection, [(0, "Day"), (1, "Week"), (2, "Month")])
 }
 
 fn window(selection: &State<i32>) -> Window {
@@ -120,7 +120,7 @@ fn a_value_that_matches_no_option_raises_none_and_the_first_of_equal_options_win
 
     let twice = State::new(1);
     let window = Window::sized(
-        Picker::new(twice.clone(), [(1, "A"), (1, "B"), (2, "C")]),
+        Picker::new(twice, [(1, "A"), (1, "B"), (2, "C")]),
         200.0,
         60.0,
     );
@@ -229,7 +229,7 @@ fn labels_that_differ_in_length_get_equal_segments_and_none_wraps() {
     let selection = State::new("End");
     let window = Window::sized(
         Picker::new(
-            selection.clone(),
+            selection,
             [("End", "End"), ("Center", "Center"), ("Fill", "Fill")],
         ),
         300.0,
@@ -340,7 +340,7 @@ fn the_segmented_style_can_be_set_by_name() {
 fn of_options_with_equal_values_only_the_first_segment_is_raised() {
     let selection = State::new(1);
     let window = Window::sized(
-        Picker::new(selection.clone(), [(1, "A"), (1, "B"), (2, "C")]),
+        Picker::new(selection, [(1, "A"), (1, "B"), (2, "C")]),
         200.0,
         60.0,
     );
@@ -355,7 +355,7 @@ fn of_options_with_equal_values_only_the_first_segment_is_raised() {
 fn a_picker_with_no_options_is_an_empty_track() {
     let selection = State::new(1);
     let window = Window::sized(
-        Picker::new(selection.clone(), Vec::<(i32, &str)>::new()),
+        Picker::new(selection, Vec::<(i32, &str)>::new()),
         200.0,
         60.0,
     );
@@ -370,7 +370,7 @@ fn a_menu_picker_shows_the_chosen_option_on_a_button_and_chooses_from_a_menu() {
     let choice = State::new(2);
     let mut window = Window::sized(
         elg_ui::window_layer(
-            Picker::new(choice.clone(), [(1, "One"), (2, "Two"), (3, "Three")])
+            Picker::new(choice, [(1, "One"), (2, "Two"), (3, "Three")])
                 .into_view()
                 .picker_style(elg_ui::MenuPickerStyle),
         ),

@@ -1,10 +1,12 @@
 //! Computed values, bindings and signals.
 
 use crate::State;
+use crate::arena::{self, Handle};
 use crate::runtime::{Kind, NodeId, Outcome, try_with_runtime, with_runtime};
 use elg_core::AppException;
 use std::any::Any;
 use std::cell::RefCell;
+use std::marker::PhantomData;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
@@ -32,17 +34,21 @@ impl<T> Drop for ComputedInner<T> {
 /// it (see [`Computed::new`]). If the function panics, the panic reaches the reader, and later
 /// reads rethrow it without running the function again until a dependency changes. A borrow from
 /// [`with`](Computed::with) is valid until the value next recomputes.
+///
+/// Like a state it is `Copy`, lives as long as the scope that was current when it was made, and
+/// is not `Send`.
 pub struct Computed<T: 'static> {
-    inner: Rc<ComputedInner<T>>,
+    handle: Handle,
+    _marker: PhantomData<*const T>,
 }
 
 impl<T: 'static> Clone for Computed<T> {
     fn clone(&self) -> Self {
-        Self {
-            inner: self.inner.clone(),
-        }
+        *self
     }
 }
+
+impl<T: 'static> Copy for Computed<T> {}
 
 impl<T: 'static> Computed<T> {
     fn build(function: impl Fn() -> T + 'static, same: fn(&T, &T) -> bool) -> Self {
@@ -70,9 +76,16 @@ impl<T: 'static> Computed<T> {
             }
         });
         let id = with_runtime(|rt| rt.new_node(Kind::Computed, Some(run), None, false));
+
         Self {
-            inner: Rc::new(ComputedInner { id, cell }),
+            handle: arena::alloc(Rc::new(ComputedInner { id, cell })),
+            _marker: PhantomData,
         }
+    }
+
+    #[track_caller]
+    fn inner(&self) -> Rc<ComputedInner<T>> {
+        arena::get(self.handle)
     }
 
     /// A computed value that counts as changed whenever it recomputes, even to an equal value.
@@ -81,26 +94,32 @@ impl<T: 'static> Computed<T> {
         Self::build(function, |_, _| false)
     }
 
-    fn read<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        if let Some(payload) = self.inner.cell.error.borrow().as_ref() {
+    fn read<R>(inner: &ComputedInner<T>, f: impl FnOnce(&T) -> R) -> R {
+        if let Some(payload) = inner.cell.error.borrow().as_ref() {
             resume_unwind(AppException::duplicate_payload(payload.as_ref()));
         }
         // Holding an `Rc` rather than a borrow lets `f` write what this value depends on and read
         // it again: the recompute swaps the `Rc` and this one stays valid.
-        let value = self.inner.cell.value.borrow().clone();
+        let value = inner.cell.value.borrow().clone();
         f(&value.expect("a computed value that did not panic holds a value"))
     }
 
     /// Reads the value through `f`, depending on it. Rethrows what the function panicked with.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        with_runtime(|rt| rt.track(self.inner.id));
-        self.read(f)
+        let inner = self.inner();
+
+        with_runtime(|rt| rt.track(inner.id));
+
+        Self::read(&inner, f)
     }
 
     /// Reads the value through `f` without depending on it.
     pub fn peek_with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        with_runtime(|rt| rt.refresh(self.inner.id));
-        self.read(f)
+        let inner = self.inner();
+
+        with_runtime(|rt| rt.refresh(inner.id));
+
+        Self::read(&inner, f)
     }
 }
 
@@ -124,38 +143,55 @@ impl<T: Clone + 'static> Computed<T> {
     }
 }
 
-/// A read-write view of a value: a getter and a setter.
+struct BindingInner<T> {
+    getter: Box<dyn Fn() -> T>,
+    setter: Box<dyn Fn(T)>,
+}
+
+/// A read-write view of a value: a getter and a setter. It is `Copy`, with the lifetime of the
+/// scope that was current when it was made.
 pub struct Binding<T: 'static> {
-    getter: Rc<dyn Fn() -> T>,
-    setter: Rc<dyn Fn(T)>,
+    handle: Handle,
+    _marker: PhantomData<*const T>,
 }
 
 impl<T: 'static> Clone for Binding<T> {
     fn clone(&self) -> Self {
-        Self {
-            getter: self.getter.clone(),
-            setter: self.setter.clone(),
-        }
+        *self
     }
 }
+
+impl<T: 'static> Copy for Binding<T> {}
 
 impl<T: 'static> Binding<T> {
     /// A binding made of a getter and a setter.
     pub fn new(getter: impl Fn() -> T + 'static, setter: impl Fn(T) + 'static) -> Self {
+        let inner = BindingInner {
+            getter: Box::new(getter),
+            setter: Box::new(setter),
+        };
+
         Self {
-            getter: Rc::new(getter),
-            setter: Rc::new(setter),
+            handle: arena::alloc(Rc::new(inner)),
+            _marker: PhantomData,
         }
+    }
+
+    #[track_caller]
+    fn inner(&self) -> Rc<BindingInner<T>> {
+        arena::get(self.handle)
     }
 
     /// Reads through the getter.
     pub fn get(&self) -> T {
-        (self.getter)()
+        (self.inner().getter)()
     }
 
-    /// Writes through the setter.
+    /// Writes through the setter. Does nothing once the scope that made the binding has ended.
     pub fn set(&self, value: T) {
-        (self.setter)(value);
+        if let Some(inner) = arena::try_get::<BindingInner<T>>(self.handle) {
+            (inner.setter)(value);
+        }
     }
 
     /// Reads, changes and writes back. The three steps are not atomic.
@@ -174,35 +210,48 @@ impl<T: Clone + 'static> Binding<T> {
 impl<T: Clone + PartialEq + 'static> State<T> {
     /// A binding that reads this state (depending on it) and writes it with [`State::set`].
     pub fn binding(&self) -> Binding<T> {
-        let (read, write) = (self.clone(), self.clone());
+        let (read, write) = (*self, *self);
         Binding::new(move || read.get(), move |value| write.set(value))
     }
 }
 
-/// A read-only view of a value, made from a state, binding, computed value or closure.
+struct SignalInner<T> {
+    getter: Box<dyn Fn() -> T>,
+}
+
+/// A read-only view of a value, made from a state, binding, computed value or closure. It is
+/// `Copy`, with the lifetime of the scope that was current when it was made.
 pub struct Signal<T: 'static> {
-    getter: Rc<dyn Fn() -> T>,
+    handle: Handle,
+    _marker: PhantomData<*const T>,
 }
 
 impl<T: 'static> Clone for Signal<T> {
     fn clone(&self) -> Self {
-        Self {
-            getter: self.getter.clone(),
-        }
+        *self
     }
 }
+
+impl<T: 'static> Copy for Signal<T> {}
 
 impl<T: 'static> Signal<T> {
     /// A signal that calls `getter` on every read.
     pub fn new(getter: impl Fn() -> T + 'static) -> Self {
+        let inner = SignalInner {
+            getter: Box::new(getter),
+        };
+
         Self {
-            getter: Rc::new(getter),
+            handle: arena::alloc(Rc::new(inner)),
+            _marker: PhantomData,
         }
     }
 
     /// Reads the value.
     pub fn get(&self) -> T {
-        (self.getter)()
+        let inner: Rc<SignalInner<T>> = arena::get(self.handle);
+
+        (inner.getter)()
     }
 }
 
@@ -239,12 +288,12 @@ impl<T: std::fmt::Display + 'static> std::fmt::Display for Computed<T> {
 
 impl<T: std::fmt::Display + 'static> std::fmt::Display for Binding<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        (self.getter)().fmt(f)
+        self.get().fmt(f)
     }
 }
 
 impl<T: std::fmt::Display + 'static> std::fmt::Display for Signal<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        (self.getter)().fmt(f)
+        self.get().fmt(f)
     }
 }

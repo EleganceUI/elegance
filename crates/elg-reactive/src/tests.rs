@@ -31,7 +31,7 @@ fn owner() -> Owner {
 #[test]
 fn state_is_shared_between_clones() {
     let a = State::new(1);
-    let b = a.clone();
+    let b = a;
     b.set(5);
     assert_eq!(a.get(), 5);
     a.update(|v| *v += 1);
@@ -42,7 +42,7 @@ fn state_is_shared_between_clones() {
 fn an_effect_runs_at_once_and_again_after_a_flush_when_its_state_changed() {
     let _owner = owner();
     let (count, runs) = (State::new(0), log());
-    let (c, r) = (count.clone(), runs.clone());
+    let (c, r) = (count, runs.clone());
     effect(move || push(&r, format!("count {}", c.get())));
     assert_eq!(*runs.borrow(), ["count 0"]);
     count.set(1);
@@ -61,7 +61,7 @@ fn an_effect_runs_at_once_and_again_after_a_flush_when_its_state_changed() {
 fn an_effect_is_scheduled_at_most_once_until_it_runs() {
     let _owner = owner();
     let (count, runs) = (State::new(0), log());
-    let (c, r) = (count.clone(), runs.clone());
+    let (c, r) = (count, runs.clone());
     effect(move || push(&r, format!("{}", c.get())));
     count.set(1);
     count.set(2);
@@ -74,7 +74,7 @@ fn an_effect_is_scheduled_at_most_once_until_it_runs() {
 fn a_batch_groups_writes_into_one_effect_run() {
     let _owner = owner();
     let (a, b, runs) = (State::new(0), State::new(0), log());
-    let (a2, b2, r) = (a.clone(), b.clone(), runs.clone());
+    let (a2, b2, r) = (a, b, runs.clone());
     effect(move || push(&r, format!("{}+{}", a2.get(), b2.get())));
     batch(|| {
         a.set(1);
@@ -88,7 +88,7 @@ fn a_batch_groups_writes_into_one_effect_run() {
 fn untrack_reads_without_subscribing_and_effects_inside_it_still_track() {
     let _owner = owner();
     let (tracked, hidden, runs) = (State::new(0), State::new(0), log());
-    let (t, h, r) = (tracked.clone(), hidden.clone(), runs.clone());
+    let (t, h, r) = (tracked, hidden, runs.clone());
     effect(move || {
         let seen = untrack(|| h.get());
         push(&r, format!("{} {seen}", t.get()));
@@ -101,7 +101,7 @@ fn untrack_reads_without_subscribing_and_effects_inside_it_still_track() {
     assert_eq!(*runs.borrow(), ["0 0", "1 1"]);
 
     let (inner, inner_runs) = (State::new(0), log());
-    let (i, r) = (inner.clone(), inner_runs.clone());
+    let (i, r) = (inner, inner_runs.clone());
     untrack(|| effect(move || push(&r, format!("{}", i.get()))));
     inner.set(1);
     flush_effects();
@@ -113,7 +113,7 @@ fn disposing_a_scope_ends_its_effects() {
     let guard_scope = Scope::new();
     let (count, runs) = (State::new(0), log());
     {
-        let (c, r) = (count.clone(), runs.clone());
+        let (c, r) = (count, runs.clone());
         let _guard = guard_scope.enter();
         effect(move || push(&r, format!("{}", c.get())));
     }
@@ -157,9 +157,9 @@ fn effects_need_an_owner() {
 fn effects_that_keep_retriggering_each_other_are_reported() {
     let _owner = owner();
     let (x, y) = (State::new(0), State::new(0));
-    let (x1, y1) = (x.clone(), y.clone());
+    let (x1, y1) = (x, y);
     effect(move || y1.set(x1.get() + 1));
-    let (x2, y2) = (x.clone(), y.clone());
+    let (x2, y2) = (x, y);
     effect(move || x2.set(y2.get() + 1));
     let result = catch_unwind(flush_effects);
     let payload = result.unwrap_err();
@@ -175,7 +175,7 @@ fn effects_that_keep_retriggering_each_other_are_reported() {
 fn a_batch_inside_an_effect_leaves_what_it_schedules_until_the_effect_is_done() {
     let _owner = owner();
     let (trigger, written, seen) = (State::new(0), State::new(0), log());
-    let (t, w, r) = (trigger.clone(), written.clone(), seen.clone());
+    let (t, w, r) = (trigger, written, seen.clone());
     effect(move || {
         if t.get() > 0 {
             let value = t.get();
@@ -183,7 +183,7 @@ fn a_batch_inside_an_effect_leaves_what_it_schedules_until_the_effect_is_done() 
             push(&r, "writer done");
         }
     });
-    let (w, r) = (written.clone(), seen.clone());
+    let (w, r) = (written, seen.clone());
     effect(move || push(&r, format!("reader {}", w.get())));
     seen.borrow_mut().clear();
     trigger.set(1);
@@ -195,7 +195,7 @@ fn a_batch_inside_an_effect_leaves_what_it_schedules_until_the_effect_is_done() 
 fn a_flush_asked_for_inside_a_flush_leaves_the_effects_to_the_one_running() {
     let _owner = owner();
     let (first, second, seen) = (State::new(0), State::new(0), log());
-    let (f, s2, r) = (first.clone(), second.clone(), seen.clone());
+    let (f, s2, r) = (first, second, seen.clone());
     effect(move || {
         if f.get() > 0 {
             s2.set(f.get());
@@ -203,7 +203,7 @@ fn a_flush_asked_for_inside_a_flush_leaves_the_effects_to_the_one_running() {
             push(&r, "first done");
         }
     });
-    let (s2, r) = (second.clone(), seen.clone());
+    let (s2, r) = (second, seen.clone());
     effect(move || push(&r, format!("second {}", s2.get())));
     seen.borrow_mut().clear();
     first.set(1);
@@ -215,7 +215,7 @@ fn a_flush_asked_for_inside_a_flush_leaves_the_effects_to_the_one_running() {
 fn no_flush_runs_while_effects_are_deferred() {
     let _owner = owner();
     let (state, runs) = (State::new(0), log());
-    let (s, r) = (state.clone(), runs.clone());
+    let (s, r) = (state, runs.clone());
     effect(move || push(&r, format!("{}", s.get())));
     {
         let _defer = DeferEffects::new();
@@ -232,13 +232,13 @@ fn no_flush_runs_while_effects_are_deferred() {
 fn an_effect_that_throws_leaves_the_effects_after_it_scheduled() {
     let _owner = owner();
     let (state, runs) = (State::new(0), log());
-    let s = state.clone();
+    let s = state;
     effect(move || {
         if s.get() == 1 {
             panic!("effect failed");
         }
     });
-    let (s, r) = (state.clone(), runs.clone());
+    let (s, r) = (state, runs.clone());
     effect(move || push(&r, format!("{}", s.get())));
     state.set(1);
     assert!(catch_unwind(AssertUnwindSafe(flush_effects)).is_err());
@@ -251,7 +251,7 @@ fn an_effect_that_throws_leaves_the_effects_after_it_scheduled() {
 fn an_effect_disposed_while_it_runs_does_not_subscribe_to_what_it_reads_afterwards() {
     let (stop, later) = (State::new(false), State::new(0));
     let scope = Rc::new(RefCell::new(Some(Scope::new())));
-    let (s, l, sc) = (stop.clone(), later.clone(), scope.clone());
+    let (s, l, sc) = (stop, later, scope.clone());
     let guard = scope.borrow().as_ref().unwrap().enter();
     effect(move || {
         if s.get() {
@@ -276,11 +276,11 @@ fn an_effects_later_runs_create_effects_in_the_scope_that_owns_it() {
     let inner_runs = Rc::new(RefCell::new(0));
     let scope = Scope::new();
     {
-        let (o, c, runs) = (on.clone(), count.clone(), inner_runs.clone());
+        let (o, c, runs) = (on, count, inner_runs.clone());
         let _guard = scope.enter();
         effect(move || {
             if o.get() {
-                let (c, runs) = (c.clone(), runs.clone());
+                let (c, runs) = (c, runs.clone());
                 effect(move || {
                     c.get();
                     *runs.borrow_mut() += 1;
@@ -315,7 +315,7 @@ fn priority_effects_run_first_in_the_order_they_were_scheduled() {
         ("normal b", false),
         ("priority b", true),
     ] {
-        let (s, r) = (state.clone(), seen.clone());
+        let (s, r) = (state, seen.clone());
         start_effect(
             move || {
                 s.get();
@@ -337,7 +337,7 @@ fn priority_effects_run_first_in_the_order_they_were_scheduled() {
 fn the_waker_hears_about_the_first_scheduled_effect_only() {
     let _owner = owner();
     let (state, wakes) = (State::new(0), Rc::new(RefCell::new(0)));
-    let s = state.clone();
+    let s = state;
     effect(move || {
         s.get();
     });
@@ -359,7 +359,7 @@ fn effects_run_with_the_transaction_that_was_active_when_they_were_scheduled() {
         State::new(0),
         Rc::new(RefCell::new(Vec::<Option<i32>>::new())),
     );
-    let (s, r) = (state.clone(), seen.clone());
+    let (s, r) = (state, seen.clone());
     effect(move || {
         s.get();
         r.borrow_mut()
@@ -398,7 +398,7 @@ fn nested_transactions_restore_the_outer_one() {
 #[test]
 fn computed_values_are_lazy_and_memoized() {
     let (state, runs) = (State::new(2), Rc::new(RefCell::new(0)));
-    let (s, r) = (state.clone(), runs.clone());
+    let (s, r) = (state, runs.clone());
     let double = Computed::new(move || {
         *r.borrow_mut() += 1;
         s.get() * 2
@@ -416,11 +416,11 @@ fn computed_values_are_lazy_and_memoized() {
 fn updates_are_glitch_free_across_a_diamond() {
     let _owner = owner();
     let (source, seen) = (State::new(1), log());
-    let s = source.clone();
+    let s = source;
     let doubled = Computed::new(move || s.get() * 2);
-    let s = source.clone();
+    let s = source;
     let tripled = Computed::new(move || s.get() * 3);
-    let (d, t, r) = (doubled.clone(), tripled.clone(), seen.clone());
+    let (d, t, r) = (doubled, tripled, seen.clone());
     effect(move || push(&r, format!("{} {}", d.get(), t.get())));
     source.set(2);
     flush_effects();
@@ -431,9 +431,9 @@ fn updates_are_glitch_free_across_a_diamond() {
 fn a_computed_that_does_not_change_stops_propagation() {
     let _owner = owner();
     let (source, runs) = (State::new(1), log());
-    let s = source.clone();
+    let s = source;
     let parity = Computed::new(move || s.get() % 2);
-    let (p, r) = (parity.clone(), runs.clone());
+    let (p, r) = (parity, runs.clone());
     effect(move || push(&r, format!("parity {}", p.get())));
     source.set(3);
     flush_effects();
@@ -458,9 +458,9 @@ fn bindings_read_and_write_their_state_and_constants_ignore_writes() {
 #[test]
 fn a_signal_reads_a_state_a_binding_a_computed_or_a_closure() {
     let state = State::new(3);
-    let from_state: Signal<i32> = state.clone().into();
+    let from_state: Signal<i32> = state.into();
     let from_binding: Signal<i32> = state.binding().into();
-    let s = state.clone();
+    let s = state;
     let from_computed: Signal<i32> = Computed::new(move || s.get() + 1).into();
     let from_closure = Signal::new(|| 100);
     state.set(7);
@@ -478,7 +478,7 @@ fn a_signal_reads_a_state_a_binding_a_computed_or_a_closure() {
 #[test]
 fn a_computed_that_throws_rethrows_until_what_it_read_changes() {
     let (state, runs) = (State::new(0), Rc::new(RefCell::new(0)));
-    let (s, r) = (state.clone(), runs.clone());
+    let (s, r) = (state, runs.clone());
     let fragile = Computed::new(move || {
         *r.borrow_mut() += 1;
         match s.get() {
@@ -513,13 +513,13 @@ fn a_computed_that_throws_rethrows_until_what_it_read_changes() {
 fn reading_a_computed_that_throws_still_depends_on_it() {
     let _owner = owner();
     let input = State::new(-1);
-    let i = input.clone();
+    let i = input;
     let doubled = Computed::new(move || {
         assert!(i.get() >= 0, "negative");
         i.get() * 2
     });
     let seen = Rc::new(RefCell::new(Vec::<i32>::new()));
-    let (d, r) = (doubled.clone(), seen.clone());
+    let (d, r) = (doubled, seen.clone());
     effect(move || match catch_unwind(AssertUnwindSafe(|| d.get())) {
         Ok(value) => r.borrow_mut().push(value),
         Err(_) => r.borrow_mut().push(-1),
@@ -533,13 +533,13 @@ fn reading_a_computed_that_throws_still_depends_on_it() {
 fn an_effect_whose_computed_value_throws_when_checked_runs_again_once_it_recovers() {
     let _owner = owner();
     let input = State::new(1);
-    let i = input.clone();
+    let i = input;
     let doubled = Computed::new(move || {
         assert!(i.get() >= 0, "negative");
         i.get() * 2
     });
     let seen = Rc::new(RefCell::new(Vec::<i32>::new()));
-    let (d, r) = (doubled.clone(), seen.clone());
+    let (d, r) = (doubled, seen.clone());
     effect(move || r.borrow_mut().push(d.get()));
     input.set(-1);
     assert!(catch_unwind(AssertUnwindSafe(flush_effects)).is_err());
@@ -551,12 +551,12 @@ fn an_effect_whose_computed_value_throws_when_checked_runs_again_once_it_recover
 #[test]
 fn a_computed_that_starts_throwing_marks_what_depends_on_it() {
     let source = State::new(0);
-    let s = source.clone();
+    let s = source;
     let fragile = Computed::new(move || {
         assert!(s.get() != 1, "one");
         s.get()
     });
-    let f = fragile.clone();
+    let f = fragile;
     let times_ten = Computed::new(move || f.get() * 10);
     assert_eq!(times_ten.get(), 0);
     source.set(1);
@@ -569,12 +569,12 @@ fn a_computed_that_starts_throwing_marks_what_depends_on_it() {
 fn effects_dropped_by_the_run_limit_can_be_scheduled_again() {
     let _owner = owner();
     let (a, b, runs) = (State::new(0), State::new(0), Rc::new(RefCell::new(0)));
-    let (a1, b1, r) = (a.clone(), b.clone(), runs.clone());
+    let (a1, b1, r) = (a, b, runs.clone());
     effect(move || {
         *r.borrow_mut() += 1;
         b1.set(a1.get() + 1);
     });
-    let (a2, b2) = (a.clone(), b.clone());
+    let (a2, b2) = (a, b);
     effect(move || a2.set(b2.get() + 1));
     assert!(catch_unwind(flush_effects).is_err());
     let before = *runs.borrow();
@@ -583,13 +583,12 @@ fn effects_dropped_by_the_run_limit_can_be_scheduled_again() {
     assert!(has_scheduled_effects());
     let _ = catch_unwind(flush_effects);
     assert!(*runs.borrow() > before);
-    drop(b);
 }
 
 #[test]
 fn a_computed_can_be_read_again_from_inside_its_own_with() {
     let source = State::new(1);
-    let s = source.clone();
+    let s = source;
     let double = Computed::new(move || s.get() * 2);
     let seen = double.with(|first| {
         source.set(5);
@@ -644,7 +643,7 @@ fn a_panic_in_what_a_tracker_tracks_goes_on_and_the_tracker_works_after() {
     let told = Rc::new(std::cell::Cell::new(0));
     let sink = told.clone();
     let tracker = tracker(move || sink.set(sink.get() + 1));
-    let read = state.clone();
+    let read = state;
     let caught = catch_unwind(AssertUnwindSafe(|| {
         tracker.track(|| {
             read.get();
@@ -659,4 +658,126 @@ fn a_panic_in_what_a_tracker_tracks_goes_on_and_the_tracker_works_after() {
     flush_effects();
     assert_eq!(told.get(), 1);
     assert_eq!(tracker.track(|| state.get()), 1);
+}
+
+#[test]
+fn a_state_is_copy_so_closures_can_each_take_it() {
+    let count = State::new(0);
+    let add = move |by: i32| count.update(|value| *value += by);
+    let read = move || count.get();
+
+    add(2);
+    add(3);
+
+    assert_eq!(read(), 5);
+    assert_eq!(count.peek(), 5);
+}
+
+#[test]
+fn a_state_ends_with_the_scope_that_made_it_and_reading_it_then_is_a_usage_error() {
+    let scope = Scope::new();
+    let made = scope.run(|| State::new(7));
+
+    assert_eq!(made.peek(), 7);
+
+    drop(scope);
+
+    let error = catch_unwind(AssertUnwindSafe(|| made.peek())).unwrap_err();
+
+    assert!(error.downcast_ref::<Error>().is_some());
+}
+
+#[test]
+fn writing_to_a_state_that_has_ended_does_nothing() {
+    let scope = Scope::new();
+    let made = scope.run(|| State::new(7));
+    let binding = scope.run(|| made.binding());
+
+    drop(scope);
+
+    made.set(8);
+    made.update(|value| *value += 1);
+    made.set_unconditional(9);
+    binding.set(10);
+}
+
+#[test]
+fn a_handle_that_was_reused_for_another_state_is_still_stale_for_the_old_one() {
+    let scope = Scope::new();
+    let old = scope.run(|| State::new(1));
+
+    drop(scope);
+
+    let new = State::new(2);
+
+    assert_eq!(new.peek(), 2);
+    assert!(catch_unwind(AssertUnwindSafe(|| old.peek())).is_err());
+}
+
+#[test]
+fn a_computed_value_ends_with_its_scope_and_so_do_the_bindings_that_read_it() {
+    let source = State::new(2);
+    let scope = Scope::new();
+    let (double, binding) = scope.run(|| {
+        let double = Computed::new(move || source.get() * 2);
+
+        (double, Binding::new(move || double.get(), |_| {}))
+    });
+
+    assert_eq!(binding.get(), 4);
+
+    drop(scope);
+
+    assert!(catch_unwind(AssertUnwindSafe(|| double.get())).is_err());
+    assert!(catch_unwind(AssertUnwindSafe(|| binding.get())).is_err());
+    assert_eq!(source.get(), 2, "what it read is not its to end");
+}
+
+#[test]
+fn a_cleanup_of_a_scope_can_still_read_what_the_scope_made() {
+    let scope = Scope::new();
+    let seen = Rc::new(RefCell::new(0));
+    let sink = seen.clone();
+
+    scope.run(|| {
+        let made = State::new(41);
+
+        on_scope_end(move || *sink.borrow_mut() = made.peek() + 1);
+    });
+    drop(scope);
+
+    assert_eq!(*seen.borrow(), 42);
+}
+
+#[test]
+fn a_state_made_without_a_scope_outlives_the_one_around_it_until_it_is_disposed_of() {
+    let scope = Scope::new();
+    let (shared, owned) = scope.run(|| (without_scope(|| State::new(1)), State::new(2)));
+
+    drop(scope);
+
+    assert_eq!(shared.peek(), 1);
+    assert!(catch_unwind(AssertUnwindSafe(|| owned.peek())).is_err());
+
+    shared.dispose();
+
+    assert!(catch_unwind(AssertUnwindSafe(|| shared.peek())).is_err());
+}
+
+#[test]
+fn making_and_ending_scopes_over_and_over_keeps_nothing() {
+    let before = live_handles();
+
+    for round in 0..100 {
+        let scope = Scope::new();
+
+        scope.run(|| {
+            let state = State::new(round);
+            let double = Computed::new(move || state.get() * 2);
+            let _binding = state.binding();
+            let _signal = Signal::from(double);
+        });
+    }
+
+    assert_eq!(live_handles(), before);
 }

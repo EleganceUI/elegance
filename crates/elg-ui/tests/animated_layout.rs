@@ -12,7 +12,7 @@ use elg_ui::{ElementId, ForEach, ImplicitAnimationExt, LayoutAnimationExt, VStac
 
 fn list(items: &State<Vec<i32>>) -> Window {
     Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
-        items.clone(),
+        *items,
         |item| *item,
         |_| square().frame(20.0, 20.0),
     )))
@@ -165,12 +165,9 @@ fn what_is_inside_a_view_that_does_not_animate_its_layout_is_placed_at_once() {
     set_frame_time(100.0);
 
     let items = State::new(vec![1, 2, 3]);
-    let mut window = Window::fill(
-        VStack::new().spacing(0.0).child(
-            ForEach::new(items.clone(), |item| *item, |_| square().frame(20.0, 20.0))
-                .animates_layout(false),
-        ),
-    );
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(
+        ForEach::new(items, |item| *item, |_| square().frame(20.0, 20.0)).animates_layout(false),
+    ));
 
     frame(&mut window);
 
@@ -192,7 +189,7 @@ fn text_whose_content_changes_is_placed_at_once_and_what_is_beside_it_glides() {
     let mut window = Window::fill(
         elg_ui::HStack::new()
             .spacing(0.0)
-            .child(elg_ui::Text::new(content.clone()))
+            .child(elg_ui::Text::new(content))
             .child(square().frame(20.0, 20.0)),
     );
 
@@ -226,7 +223,7 @@ fn the_modifier_nearest_what_is_laid_out_says_whether_it_glides() {
     let items = State::new(vec![1, 2, 3]);
     let mut window = Window::fill(
         VStack::new().spacing(0.0).child(
-            ForEach::new(items.clone(), |item| *item, |_| square().frame(20.0, 20.0))
+            ForEach::new(items, |item| *item, |_| square().frame(20.0, 20.0))
                 .animates_layout(true)
                 .animates_layout(false),
         ),
@@ -254,11 +251,11 @@ fn a_change_of_a_watched_value_moves_what_it_moves_with_the_animation_of_the_mod
         VStack::new()
             .spacing(0.0)
             .child(ForEach::new(
-                items.clone(),
+                items,
                 |item| *item,
                 |_| square().frame(20.0, 20.0),
             ))
-            .animation(Animation::linear(1.0), items.clone()),
+            .animation(Animation::linear(1.0), items),
     );
 
     frame(&mut window);
@@ -294,12 +291,12 @@ fn modifiers_around_one_view_each_animate_what_they_watch() {
         VStack::new()
             .spacing(0.0)
             .child(ForEach::new(
-                items.clone(),
+                items,
                 |item| *item,
                 |_| square().frame(20.0, 20.0),
             ))
-            .animation(Animation::linear(1.0), items.clone())
-            .animation(Animation::linear(1.0), other.clone()),
+            .animation(Animation::linear(1.0), items)
+            .animation(Animation::linear(1.0), other),
     );
 
     frame(&mut window);
@@ -320,12 +317,12 @@ fn a_function_of_values_can_be_watched() {
     set_frame_time(100.0);
 
     let items = State::new(vec![1, 2, 3]);
-    let counted = items.clone();
+    let counted = items;
     let mut window = Window::fill(
         VStack::new()
             .spacing(0.0)
             .child(ForEach::new(
-                items.clone(),
+                items,
                 |item| *item,
                 |_| square().frame(20.0, 20.0),
             ))
@@ -356,9 +353,9 @@ fn what_is_leaving_goes_along_with_the_view_around_it_that_moves() {
     let mut window = Window::fill(
         VStack::new()
             .spacing(0.0)
-            .child(elg_ui::If::new(shown.clone(), square().frame(20.0, 20.0)))
+            .child(elg_ui::If::new(shown, square().frame(20.0, 20.0)))
             .child(VStack::new().spacing(0.0).child(ForEach::new(
-                items.clone(),
+                items,
                 |item| *item,
                 |_| square().frame(20.0, 20.0),
             ))),

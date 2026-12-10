@@ -3,7 +3,7 @@
 use elegance::prelude::*;
 
 fn counter(count: State<i32>) -> View {
-    let step = count.clone();
+    let step = count;
 
     elg! {
         VStack(spacing: 16) {

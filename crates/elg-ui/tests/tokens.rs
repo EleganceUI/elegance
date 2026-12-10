@@ -314,7 +314,7 @@ fn a_token_that_follows_state_is_read_again_when_it_changes_and_with_the_colour_
     let read = Rc::new(RefCell::new(Vec::new()));
     let scheme = State::new(ColorScheme::Light);
     let view = {
-        let (read, gap, scheme) = (read.clone(), gap.clone(), scheme.clone());
+        let (read, gap, scheme) = (read.clone(), gap, scheme);
 
         Rectangle
             .fill(elg_ui::Prop::from_environment(move |environment| {
@@ -325,11 +325,7 @@ fn a_token_that_follows_state_is_read_again_when_it_changes_and_with_the_colour_
 
                 ShapeStyle::Color(Color::BLACK)
             }))
-            .tokens({
-                let gap = gap.clone();
-
-                move || TokenSet::new().length("app.gap", gap.get())
-            })
+            .tokens(move || TokenSet::new().length("app.gap", gap.get()))
             .environment_scheme(scheme)
     };
     let tree = TreeRef::new();
@@ -396,11 +392,7 @@ fn a_replacement_inside_another_follows_what_the_one_around_it_does() {
             }))
             .tokens(TokenSet::new().length("app.b", 2.0))
     };
-    let view = inner.tokens({
-        let outer = outer.clone();
-
-        move || TokenSet::new().length("app.a", outer.get())
-    });
+    let view = inner.tokens(move || TokenSet::new().length("app.a", outer.get()));
     let tree = TreeRef::new();
     let _mounted = Mount::new(&tree, &view, EnvironmentValues::new());
 

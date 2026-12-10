@@ -158,12 +158,12 @@ impl ForEach {
                         Some(state) => {
                             state.set(item.clone());
 
-                            state.clone()
+                            *state
                         }
                         None => {
                             let state = State::new(item.clone());
 
-                            states.insert(key.clone(), state.clone());
+                            states.insert(key.clone(), state);
 
                             state
                         }
@@ -177,11 +177,21 @@ impl ForEach {
                         key,
                         value: None,
                         equals: always,
-                        view: Rc::new(move || content(Signal::from(state.clone())).into_view()),
+                        view: Rc::new(move || content(Signal::from(state)).into_view()),
                     });
                 }
 
-                states.retain(|key, _| kept.contains(key));
+                // A state that is not kept ends now: with no scope of its own to end it, it would
+                // stay for as long as the list does.
+                states.retain(|key, state| {
+                    let keep = kept.contains(key);
+
+                    if !keep {
+                        state.dispose();
+                    }
+
+                    keep
+                });
 
                 made
             }),

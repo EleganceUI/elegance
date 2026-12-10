@@ -63,7 +63,7 @@ fn window(
     offset: &State<f32>,
     boundary: FloatingBoundary,
 ) -> Window {
-    let moving = offset.clone();
+    let moving = *offset;
     let view = square()
         .frame(50.0, 20.0)
         .floating(

@@ -692,15 +692,11 @@ impl MenuBar {
 
     /// The bar for the top of a window, and `content` under it.
     pub fn wrap(&self, content: View) -> View {
-        let shown = self.state.shown.clone();
+        let shown = self.state.shown;
         let choose = self.clone();
         let checks = self.state.clone();
         let bar = menu_bar_view(
-            Prop::from_fn({
-                let shown = shown.clone();
-
-                move || shown.get()
-            }),
+            Prop::from_fn(move || shown.get()),
             Rc::new(move |source: &MenuSource, id| choose.choose(source, id)),
             Rc::new(move |id| {
                 if let Some(mark) = checks.shown_checks.get().get(&id) {

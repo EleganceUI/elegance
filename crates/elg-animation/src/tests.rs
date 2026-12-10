@@ -14,7 +14,7 @@ fn effects_scheduled_inside_with_animation_run_with_it() {
     let scope = Scope::new();
     let _guard = scope.enter();
     let (state, seen) = (State::new(0), Rc::new(RefCell::new(Vec::new())));
-    let (s, r) = (state.clone(), seen.clone());
+    let (s, r) = (state, seen.clone());
     effect(move || {
         s.get();
         r.borrow_mut()
@@ -35,7 +35,7 @@ fn after_a_nested_with_animation_returns_the_outer_animation_applies_again() {
     let (a, b, c) = (State::new(0), State::new(0), State::new(0));
     let seen = Rc::new(RefCell::new(Vec::<(char, f64)>::new()));
     for (name, state) in [('a', &a), ('b', &b), ('c', &c)] {
-        let (s, r) = (state.clone(), seen.clone());
+        let (s, r) = (*state, seen.clone());
         effect(move || {
             s.get();
             if let Some(animation) = current_animation() {
@@ -75,7 +75,7 @@ fn a_panic_in_with_animation_still_restores_the_outer_animation() {
     let scope = Scope::new();
     let _guard = scope.enter();
     let (state, tagged) = (State::new(0), Rc::new(RefCell::new(false)));
-    let (s, t) = (state.clone(), tagged.clone());
+    let (s, t) = (state, tagged.clone());
     effect(move || {
         s.get();
         *t.borrow_mut() = current_animation().is_some();

@@ -103,7 +103,7 @@ fn a_scheme_set_from_state_is_reactive() {
     let scheme = State::new(ColorScheme::Light);
     let mut environment = classic();
 
-    environment.set::<ColorSchemeKey>(scheme.clone());
+    environment.set::<ColorSchemeKey>(scheme);
 
     let seen = Rc::new(RefCell::new(Vec::new()));
     let log = seen.clone();

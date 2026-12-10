@@ -147,10 +147,10 @@ struct ToggleNode {
 impl ViewNode for ToggleNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<ToggleStyleKey>());
-        let (label, is_on) = (self.label.clone(), self.is_on.clone());
-        let flip = is_on.clone();
+        let (label, is_on) = (self.label.clone(), self.is_on);
+        let flip = is_on;
 
-        let on = is_on.clone();
+        let on = is_on;
         let button = lower_control(
             context,
             "Toggle",

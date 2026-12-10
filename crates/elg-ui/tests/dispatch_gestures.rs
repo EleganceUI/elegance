@@ -533,11 +533,7 @@ fn disabling_a_view_cancels_its_drag_and_a_disabled_view_does_not_start_one() {
     let mut window = Window::new(
         square()
             .recognize(recording_drag(options(4.0), &log, &last))
-            .disabled({
-                let off = off.clone();
-
-                move || off.get()
-            }),
+            .disabled(move || off.get()),
     );
 
     window.move_to(50.0, 50.0);
@@ -610,11 +606,7 @@ fn a_companion_that_was_recognizing_is_cancelled_when_its_view_is_disabled() {
                     simultaneous: true,
                 }
             })
-            .disabled({
-                let off = off.clone();
-
-                move || off.get()
-            }),
+            .disabled(move || off.get()),
     );
 
     window.move_to(50.0, 50.0);
@@ -671,11 +663,7 @@ fn a_gesture_that_was_only_watching_when_its_view_was_disabled_starts_over_when_
     let mut window = Window::new(
         square()
             .recognize(recording_drag(options(4.0), &log, &last))
-            .disabled({
-                let off = off.clone();
-
-                move || off.get()
-            }),
+            .disabled(move || off.get()),
     );
 
     window.move_to(50.0, 50.0);
@@ -761,11 +749,11 @@ fn the_gestures_that_lose_a_press_start_over_at_once() {
 fn a_gesture_watching_a_press_of_a_view_that_is_disabled_or_goes_starts_over() {
     let off = State::new(false);
     let held = Rc::new(RefCell::new(Vec::new()));
-    let mut window = Window::new(square().recognize(pressing_long_press(&held)).disabled({
-        let off = off.clone();
-
-        move || off.get()
-    }));
+    let mut window = Window::new(
+        square()
+            .recognize(pressing_long_press(&held))
+            .disabled(move || off.get()),
+    );
 
     window.move_to(50.0, 50.0);
     window.down(50.0, 50.0);

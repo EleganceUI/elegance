@@ -597,11 +597,7 @@ fn a_disabled_view_takes_no_keys_or_focus_and_focus_leaves_it() {
 
                 move || keys.set(keys.get() + 1)
             })
-            .disabled({
-                let off = off.clone();
-
-                move || off.get()
-            }),
+            .disabled(move || off.get()),
     );
 
     window.press(Key::Tab);
@@ -859,11 +855,7 @@ fn a_pinch_that_is_latched_to_a_view_that_goes_or_is_disabled_is_cancelled() {
                 log: handler_log.clone(),
                 takes: true,
             })
-            .disabled({
-                let off = off.clone();
-
-                move || off.get()
-            }),
+            .disabled(move || off.get()),
     );
 
     window

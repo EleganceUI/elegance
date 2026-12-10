@@ -158,7 +158,7 @@ fn a_view_with_an_action_of_its_own_is_clicked_by_it_unless_it_is_disabled() {
             .frame(20.0, 20.0)
             .accessibility_action(move || counted.set(counted.get() + 1))
             .accessibility_label("Record")
-            .disabled(off.clone()),
+            .disabled(off),
     );
     let tree = tree_of(&window);
     let record = nodes_with(&tree, AccessRole::Group);
@@ -311,7 +311,7 @@ fn a_separator_a_scroll_view_and_the_focus_have_nodes_and_focus_is_taken_by_what
 fn a_covered_page_of_a_navigation_stack_is_left_out() {
     let path = State::new(Vec::<i32>::new());
     let mut window = Window::fill(
-        elg_ui::NavigationStack::new(path.clone(), Text::new("Root"), |_: &i32| {
+        elg_ui::NavigationStack::new(path, Text::new("Root"), |_: &i32| {
             Text::new("Page").into_view()
         })
         .options(elg_ui::NavigationStackOptions {

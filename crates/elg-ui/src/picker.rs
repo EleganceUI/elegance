@@ -119,7 +119,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for Picker<T> {
         let options = Rc::new(self.options);
 
         let selected: Rc<dyn Fn() -> Option<usize>> = {
-            let (selection, options) = (self.selection.clone(), options.clone());
+            let (selection, options) = (self.selection, options.clone());
 
             Rc::new(move || {
                 let current = selection.get();

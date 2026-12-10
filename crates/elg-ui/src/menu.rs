@@ -319,7 +319,7 @@ fn menu_row(
                 on_hover: Some(on_hover),
             },
             move |state| {
-                let (hovered, focused) = (state.hovered.clone(), state.focused.clone());
+                let (hovered, focused) = (state.hovered, state.focused);
                 let row_environment = environment.clone();
                 let configuration = MenuItemConfiguration {
                     title,
@@ -480,7 +480,7 @@ impl IntoView for Submenu {
 
         View::new(Lowered(Box::new(move |context| {
             let open = State::new(false);
-            let opener = open.clone();
+            let opener = open;
             let row = menu_row(
                 Text::new(title.clone()).into_view(),
                 View::empty(),
@@ -513,14 +513,9 @@ impl IntoView for Submenu {
                     ..FloatingKind::default()
                 },
             );
-            let resting = open.clone();
+            let resting = open;
 
-            handled(anchor, move |_| {
-                handler_ref(DelayedHover {
-                    open: resting.clone(),
-                })
-            })
-            .lower(context)
+            handled(anchor, move |_| handler_ref(DelayedHover { open: resting })).lower(context)
         })))
     }
 }
@@ -580,7 +575,7 @@ impl MenuButton {
 impl IntoView for MenuButton {
     fn into_view(self) -> View {
         let open = State::new(false);
-        let opener = open.clone();
+        let opener = open;
         let label = If::new(
             self.options.shows_indicator,
             HStack::new()
@@ -592,7 +587,7 @@ impl IntoView for MenuButton {
         .into_view();
         let button = View::new(Lowered(Box::new(move |context| {
             let style = untrack(|| context.environment().get::<ButtonStyleKey>());
-            let (label, opener) = (label.clone(), opener.clone());
+            let (label, opener) = (label.clone(), opener);
 
             lower_control_with(
                 context,
@@ -739,14 +734,14 @@ pub trait ContextMenuExt: IntoView + Sized {
                 },
             );
             let (handler_place, environment) = (place.clone(), context.environment().clone());
-            let (handler_open, handler_at) = (open.clone(), at.clone());
+            let (handler_open, handler_at) = (open, at.clone());
             let tree = context.tree().downgrade();
 
             handled_then(
                 anchor,
                 move |_| {
                     handler_ref(ContextMenuHandler {
-                        open: handler_open.clone(),
+                        open: handler_open,
                         at: handler_at.clone(),
                         environment: environment.clone(),
                         place: handler_place.clone(),

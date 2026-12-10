@@ -43,7 +43,7 @@ fn a_selection_takes_what_to_do_on_activation_by_name() {
                 Text("row")
             }
         }
-        .selection(chosen.clone(), on_activate: move |_key: &i32| {})
+        .selection(chosen, on_activate: move |_key: &i32| {})
     };
 
     let _ = view.into_view();

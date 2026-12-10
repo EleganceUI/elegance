@@ -131,13 +131,12 @@ fn what_a_handler_writes_takes_effect_after_the_event() {
     let scope = elg_reactive::Scope::new();
 
     scope.run(|| {
-        let (clicks, seen) = (clicks.clone(), seen.clone());
+        let (clicks, seen) = (clicks, seen.clone());
 
         effect(move || seen.borrow_mut().push(clicks.get()));
     });
 
     let mut window = Window::new(square().on_click({
-        let clicks = clicks.clone();
         let (seen, seen_in_handler) = (seen.clone(), seen_in_handler.clone());
 
         move |_| {
@@ -625,11 +624,7 @@ fn a_disabled_views_clicks_pass_to_the_views_around_it_and_hover_goes_on() {
                 move |inside| hovers.borrow_mut().push(inside)
             })
             .hover_delay(HoverDelay::default())
-            .disabled({
-                let off = off.clone();
-
-                move || off.get()
-            })
+            .disabled(move || off.get())
             .on_click({
                 let outer = outer.clone();
 
@@ -668,11 +663,7 @@ fn a_pressed_view_that_becomes_disabled_lets_go_of_the_pointer() {
             .child(
                 square()
                     .on_activate(|| {})
-                    .disabled({
-                        let off = off.clone();
-
-                        move || off.get()
-                    })
+                    .disabled(move || off.get())
                     .frame(25.0, 50.0),
             )
             .child(
@@ -785,11 +776,7 @@ fn a_handler_inside_an_offset_is_given_the_pointer_where_it_was_laid_out() {
 #[test]
 fn a_view_that_becomes_disabled_loses_focus_and_a_press_does_not_give_it_back() {
     let off = State::new(false);
-    let mut window = Window::new(square().focusable(true).disabled({
-        let off = off.clone();
-
-        move || off.get()
-    }));
+    let mut window = Window::new(square().focusable(true).disabled(move || off.get()));
 
     window.click(50.0, 50.0);
 
@@ -862,7 +849,7 @@ fn a_view_that_a_handler_disables_lets_go_of_the_pointer_before_the_next_event()
             .child(
                 square()
                     .on_pointer({
-                        let (off, log) = (off.clone(), log.clone());
+                        let (off, log) = (off, log.clone());
 
                         move |event| {
                             push(&log, &format!("{:?}", event.kind));
@@ -874,11 +861,7 @@ fn a_view_that_a_handler_disables_lets_go_of_the_pointer_before_the_next_event()
                             event.kind == PointerKind::Down
                         }
                     })
-                    .disabled({
-                        let off = off.clone();
-
-                        move || off.get()
-                    })
+                    .disabled(move || off.get())
                     .frame(25.0, 50.0),
             )
             .child(

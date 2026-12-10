@@ -337,7 +337,7 @@ fn a_hidden_sidebar_gives_its_width_to_the_others() {
             side("Sidebar"),
             side("Detail"),
             NavigationSplitViewOptions {
-                sidebar_visible: Some(elg_ui::IntoProp::into_prop(visible.clone())),
+                sidebar_visible: Some(elg_ui::IntoProp::into_prop(visible)),
                 ..NavigationSplitViewOptions::default()
             },
         )
@@ -365,7 +365,7 @@ fn toggled_split(shown: &elg_reactive::State<bool>) -> Window {
             side("Sidebar"),
             side("Detail"),
             NavigationSplitViewOptions {
-                sidebar_visible: Some(elg_ui::IntoProp::into_prop(shown.clone())),
+                sidebar_visible: Some(elg_ui::IntoProp::into_prop(*shown)),
                 ..NavigationSplitViewOptions::default()
             },
         )

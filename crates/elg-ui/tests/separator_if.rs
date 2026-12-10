@@ -87,9 +87,8 @@ fn separators_sit_between_what_a_stack_holds() {
 #[test]
 fn one_of_two_views_is_shown_by_the_condition_and_the_other_is_gone() {
     let on = State::new(true);
-    let mut window = Window::fill(
-        If::new(on.clone(), square().frame(20.0, 20.0)).otherwise(square().frame(50.0, 10.0)),
-    );
+    let mut window =
+        Window::fill(If::new(on, square().frame(20.0, 20.0)).otherwise(square().frame(50.0, 10.0)));
     let size = |window: &Window| window.tree.frame(window.root).unwrap().size();
 
     assert_eq!(size(&window), Size::new(20.0, 20.0));
@@ -116,7 +115,7 @@ fn a_branch_that_is_shown_is_a_direct_child_of_a_stack_and_an_empty_one_takes_no
         VStack::new()
             .spacing(10.0)
             .child(square().frame(20.0, 20.0))
-            .child(If::new(on.clone(), square().frame(20.0, 20.0)))
+            .child(If::new(on, square().frame(20.0, 20.0)))
             .child(square().frame(20.0, 20.0)),
     );
     let height = |window: &Window| window.tree.frame(window.root).unwrap().height;
@@ -153,14 +152,14 @@ fn what_a_branch_made_ends_when_it_goes_and_what_it_holds_is_new_when_it_comes_b
     let runs = Rc::new(Cell::new(0));
     let (counted, ran) = (reads.clone(), runs.clone());
     let inner = State::new("a".to_owned());
-    let shown = inner.clone();
+    let shown = inner;
     let mut window = Window::fill(
         If::new(
-            on.clone(),
+            on,
             elg_ui::View::component(move || {
                 ran.set(ran.get() + 1);
 
-                let shown = shown.clone();
+                let shown = shown;
                 let counted = counted.clone();
 
                 Text::new(elg_ui::Prop::from_fn(move || {
@@ -198,7 +197,7 @@ fn a_view_in_a_branch_that_is_removed_gets_no_more_presses() {
     let clicks = Rc::new(Cell::new(0));
     let counted = clicks.clone();
     let mut window = Window::fill(If::new(
-        on.clone(),
+        on,
         square()
             .frame(30.0, 30.0)
             .on_click(move |_| counted.set(counted.get() + 1)),

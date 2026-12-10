@@ -89,7 +89,7 @@ fn a_window_drag_area_that_is_off_is_not_hit_in_the_gaps() {
 #[test]
 fn a_view_is_disabled_by_the_environment_and_can_be_enabled_again() {
     let off = State::new(false);
-    let flag = off.clone();
+    let flag = off;
     let window = Window::new(square().on_pointer(|_| true).disabled(move || flag.get()));
 
     assert!(only_target(&window, 50.0, 50.0).enabled());
@@ -362,7 +362,7 @@ fn a_hover_delay_of_a_view_outside_is_not_seen_by_a_handler_that_is_outside_it()
 #[test]
 fn a_pointer_style_is_read_when_asked_and_a_disabled_view_has_none() {
     let style = State::new(PointerStyle::Pointer);
-    let shown = style.clone();
+    let shown = style;
     let on = Window::new(square().pointer_style(move || shown.get()));
     let target = only_target(&on, 50.0, 50.0);
 
@@ -413,7 +413,7 @@ fn a_handler_does_not_change_the_layout_of_its_view() {
 #[test]
 fn a_press_event_is_consumed_by_the_handler_only_when_it_says_so() {
     let take = State::new(false);
-    let flag = take.clone();
+    let flag = take;
     let window = Window::new(square().on_pointer(move |_| flag.get()));
     let target = only_target(&window, 50.0, 50.0);
     let event = pointer(PointerKind::Down, 50.0, 50.0);

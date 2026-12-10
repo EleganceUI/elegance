@@ -41,10 +41,7 @@ fn window(on: &State<bool>) -> Window {
     Window::fill(
         VStack::new()
             .spacing(0.0)
-            .child(
-                If::new(on.clone(), square().frame(20.0, 20.0))
-                    .otherwise(square().frame(30.0, 50.0)),
-            )
+            .child(If::new(*on, square().frame(20.0, 20.0)).otherwise(square().frame(30.0, 50.0)))
             .child(square().frame(10.0, 10.0)),
     )
 }
@@ -113,7 +110,7 @@ fn a_view_that_is_leaving_takes_no_presses() {
     let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
     let counted = clicks.clone();
     let mut window = Window::fill(If::new(
-        on.clone(),
+        on,
         elg_ui::EventExt::on_click(square().frame(50.0, 50.0), move |_| {
             counted.set(counted.get() + 1)
         }),
@@ -136,7 +133,7 @@ fn the_transition_of_a_view_says_how_it_comes_in() {
     let on = State::new(false);
     let mut window = Window::fill(
         VStack::new().child(If::new(
-            on.clone(),
+            on,
             square()
                 .frame(40.0, 40.0)
                 .transition(Transition::offset(100.0, 0.0)),
@@ -171,7 +168,7 @@ fn the_transition_of_a_view_says_how_it_comes_in() {
 
 fn list(items: &State<Vec<i32>>) -> Window {
     Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
-        items.clone(),
+        *items,
         |item| *item,
         |_| square().frame(20.0, 20.0),
     )))

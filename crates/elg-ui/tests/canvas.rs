@@ -46,7 +46,7 @@ fn the_function_runs_only_when_the_canvas_is_drawn_with_its_frame_and_the_scale(
 fn it_asks_for_a_frame_when_what_it_read_changes_and_draws_once_in_it() {
     let (count, unread) = (State::new(0), State::new(0));
     let (draws, last) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
-    let (counted, read, seen) = (draws.clone(), count.clone(), last.clone());
+    let (counted, read, seen) = (draws.clone(), count, last.clone());
     let mut window = Window::fill(
         canvas(move |_| {
             counted.set(counted.get() + 1);

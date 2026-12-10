@@ -165,7 +165,7 @@ fn a_click_on_a_view_runs_its_handler_and_what_it_changes_gets_a_frame() {
 
     let _one = one_at_a_time();
     let color = State::new(red());
-    let set = color.clone();
+    let set = color;
     let view = Rectangle
         .fill(color)
         .frame(40.0, 20.0)
@@ -195,8 +195,8 @@ fn a_click_outside_the_view_does_nothing() {
 
     let _one = one_at_a_time();
     let clicked = State::new(false);
-    let set = clicked.clone();
-    let seen = clicked.clone();
+    let set = clicked;
+    let seen = clicked;
     let view = Rectangle
         .fill(red())
         .frame(40.0, 20.0)
@@ -226,7 +226,7 @@ fn hover_that_waits_is_told_when_its_time_comes_though_nothing_else_wakes_the_lo
 
     let _one = one_at_a_time();
     let color = State::new(red());
-    let set = color.clone();
+    let set = color;
     let view = Rectangle
         .fill(color)
         .frame(40.0, 20.0)
@@ -263,7 +263,7 @@ fn tab_moves_focus_to_a_view_and_what_follows_focus_is_shown() {
 
     let _one = one_at_a_time();
     let focused = State::new(false);
-    let shown = focused.clone();
+    let shown = focused;
     let view = Rectangle
         .fill(move || ShapeStyle::Color(if shown.get() { blue() } else { red() }))
         .frame(40.0, 20.0)
@@ -322,7 +322,7 @@ fn what_is_under_the_pointer_is_looked_at_again_when_the_views_move_and_it_stays
     let _one = one_at_a_time();
     let color = State::new(red());
     let padding = State::new(0.0_f32);
-    let (shrink, left) = (padding.clone(), color.clone());
+    let (shrink, left) = (padding, color);
     let view = Rectangle
         .fill(color)
         .frame(20.0, 20.0)
@@ -351,7 +351,7 @@ fn a_view_that_becomes_disabled_while_it_has_focus_loses_it_before_the_next_fram
     let _one = one_at_a_time();
     let focused = State::new(false);
     let off = State::new(false);
-    let (shown, disable) = (focused.clone(), off.clone());
+    let (shown, disable) = (focused, off);
     let view = Rectangle
         .fill(move || ShapeStyle::Color(if shown.get() { blue() } else { red() }))
         .frame(40.0, 20.0)
@@ -387,7 +387,7 @@ fn what_is_under_the_pointer_is_looked_at_again_when_views_are_only_drawn_somewh
     let _one = one_at_a_time();
     let color = State::new(red());
     let offset = State::new(0.0_f32);
-    let (away, left) = (offset.clone(), color.clone());
+    let (away, left) = (offset, color);
     let view = Rectangle
         .fill(color)
         .frame(20.0, 20.0)
@@ -448,7 +448,7 @@ fn a_focused_text_field_starts_the_platforms_text_input_tells_it_where_the_caret
 
     let _one = one_at_a_time();
     let content = State::new("ab".to_owned());
-    let view = TextField::new("", content.clone()).into_view();
+    let view = TextField::new("", content).into_view();
     let (_, h) = run_with(
         view,
         |control| *control.clipboard_now.borrow_mut() = Some("XY".to_owned()),
@@ -478,7 +478,7 @@ fn a_focused_secure_field_starts_a_secure_text_input_and_gives_the_clipboard_not
 
     let _one = one_at_a_time();
     let content = State::new("secret".to_owned());
-    let view = TextField::new("", content.clone()).secure(true).into_view();
+    let view = TextField::new("", content).secure(true).into_view();
     let (_, h) = run(view, |number, send, handle| match number {
         1 => {
             send(tab());

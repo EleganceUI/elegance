@@ -75,7 +75,7 @@ fn what_an_animated_change_moves_is_drawn_on_its_way_in_the_frames_after_it() {
     let handle = h.app.handle();
     let scenes = Rc::new(RefCell::new(Vec::new()));
     let items = State::new(vec![1, 2, 3]);
-    let change = items.clone();
+    let change = items;
     let send = h.control.sender();
 
     // A frame that is not made ends the run from outside, to fail and not to hang.

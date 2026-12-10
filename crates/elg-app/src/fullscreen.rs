@@ -1,6 +1,6 @@
 //! Whether a window is fullscreen, as the platform last said, and what has been asked of it since.
 
-use elg_reactive::State;
+use elg_reactive::{State, without_scope};
 use std::cell::{Cell, RefCell};
 
 /// The fullscreen state of one window. It belongs to the UI thread.
@@ -13,10 +13,17 @@ pub(crate) struct WindowFullscreen {
     outbox: RefCell<Vec<bool>>,
 }
 
+/// The state that views read belongs to no scope, so it ends with the window's state.
+impl Drop for WindowFullscreen {
+    fn drop(&mut self) {
+        self.read.dispose();
+    }
+}
+
 impl WindowFullscreen {
     pub fn new() -> Self {
         Self {
-            read: State::new(false),
+            read: without_scope(|| State::new(false)),
             pending: Cell::new(None),
             outbox: RefCell::default(),
         }

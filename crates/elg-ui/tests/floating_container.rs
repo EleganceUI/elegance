@@ -214,7 +214,7 @@ fn a_container_that_is_removed_takes_what_it_shows_and_the_window_forgets_it() {
         window_layer(
             HStack::new()
                 .spacing(0.0)
-                .child(elg_ui::If::new(present.clone(), left))
+                .child(elg_ui::If::new(present, left))
                 .child(
                     square()
                         .frame(200.0, 300.0)

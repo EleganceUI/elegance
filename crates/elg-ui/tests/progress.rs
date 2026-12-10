@@ -135,7 +135,7 @@ fn the_fill_of_a_bar_is_never_narrower_than_the_bar_is_tall_and_the_fraction_is_
 #[test]
 fn a_bar_follows_a_fraction_that_changes() {
     let fraction = State::new(0.2);
-    let shown = Shown::new(Progress::new(fraction.clone()));
+    let shown = Shown::new(Progress::new(fraction));
 
     fraction.set(0.8);
     flush_effects();
@@ -243,7 +243,7 @@ fn an_empty_ring_has_a_track_and_no_arc() {
 #[test]
 fn the_default_changes_from_a_bar_to_a_ring_when_the_fraction_comes_and_goes() {
     let fraction = State::new(None::<f32>);
-    let shown = Shown::new(Progress::optional(fraction.clone()));
+    let shown = Shown::new(Progress::optional(fraction));
 
     assert_eq!(shown.size(Some(100.0)), Size::new(20.0, 20.0));
 

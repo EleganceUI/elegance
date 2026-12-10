@@ -125,7 +125,7 @@ fn a_change_of_what_the_view_shows_gets_a_frame_without_one_being_asked_for() {
     let control = h.control.clone();
     let color = State::new(Color::hex(0xFF3B30));
     let scenes = Rc::new(RefCell::new(Vec::new()));
-    let set = color.clone();
+    let set = color;
 
     // A frame that is not made ends the run from outside, to fail and not to hang.
     let send = h.control.sender();
@@ -138,7 +138,7 @@ fn a_change_of_what_the_view_shows_gets_a_frame_without_one_being_asked_for() {
     h.app.window(
         desc(),
         Spy {
-            inner: ViewContent::new(Rectangle.fill(color.clone()).frame(40.0, 20.0)),
+            inner: ViewContent::new(Rectangle.fill(color).frame(40.0, 20.0)),
             scenes: scenes.clone(),
             on_build: Box::new(move |number, _| match number {
                 // After the first frame the user does something, and what it does is to change a

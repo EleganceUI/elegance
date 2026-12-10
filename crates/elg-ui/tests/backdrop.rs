@@ -74,10 +74,10 @@ fn a_backdrop_blur_follows_its_state_and_takes_its_radius_from_the_theme() {
             .fill(Color::CLEAR)
             .into_view()
             .backdrop_blur_in(
-                radius.clone(),
+                radius,
                 Capsule,
                 BackdropOptions {
-                    saturation: saturation.clone().into_prop(),
+                    saturation: saturation.into_prop(),
                     ..BackdropOptions::default()
                 },
             ),

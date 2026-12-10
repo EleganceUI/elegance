@@ -278,8 +278,6 @@ fn effects_that_read_what_a_handler_wrote_run_when_it_has_returned() {
     let (effect_log, handler_log) = (log.clone(), log.clone());
 
     {
-        let state = state.clone();
-
         scope.run(|| {
             elg_reactive::effect(move || {
                 effect_log

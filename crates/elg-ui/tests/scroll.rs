@@ -513,7 +513,7 @@ fn a_view_that_sticks_to_the_end_stays_there_as_the_content_grows_and_stays_put_
                 .spacing(0.0)
                 .child(square().frame(20.0, 100.0))
                 .child(square().frame(20.0, 100.0))
-                .child(If::new(more.clone(), square().frame(20.0, 100.0))),
+                .child(If::new(more, square().frame(20.0, 100.0))),
         )
         .sticks_to_end(true),
         20.0,
@@ -547,7 +547,7 @@ fn a_view_that_shrinks_its_content_is_held_in_range() {
             VStack::new()
                 .spacing(0.0)
                 .child(square().frame(20.0, 200.0))
-                .child(If::new(more.clone(), square().frame(20.0, 200.0))),
+                .child(If::new(more, square().frame(20.0, 200.0))),
         ),
         20.0,
         100.0,
