@@ -8,8 +8,8 @@ use elg_geometry::{Point, Rect};
 use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    ClickOptions, EffectsExt, EnvironmentExt, EventExt, EventPhase, EventResult, EventTarget,
-    FocusRole, HoverDelay, HoverDelayKey, IntoView, KeyEvent, KeyKind, PointerEvent, PointerKind,
+    EffectsExt, EnvironmentExt, EventExt, EventPhase, EventResult, EventTarget, FocusRole,
+    HoverDelay, HoverDelayKey, IntoView, KeyEvent, KeyKind, PointerEvent, PointerKind,
     PointerStyle, ScrollEvent, Spacer, TextInputEvent, ViewExt,
 };
 use std::cell::{Cell, RefCell};
@@ -489,15 +489,12 @@ fn a_click_is_not_one_when_released_outside_or_after_a_cancel_or_without_a_press
 fn a_click_handler_takes_only_its_button() {
     let clicks = Rc::new(Cell::new(0));
     let window = Window::new(square().on_click_with(
-        ClickOptions {
-            button: PointerButton::Right,
-            count: 1,
-        },
         {
             let clicks = clicks.clone();
 
             move |_| clicks.set(clicks.get() + 1)
         },
+        |options| options.button(PointerButton::Right),
     ));
     let target = only_target(&window, 50.0, 50.0);
     let mut left = pointer(PointerKind::Down, 50.0, 50.0);

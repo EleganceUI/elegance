@@ -8,9 +8,7 @@ use common::{Clock, Window, square};
 use elg_geometry::Point;
 use elg_platform::{Modifiers, PointerButton};
 use elg_reactive::{State, effect, flush_effects};
-use elg_ui::{
-    ClickOptions, EffectsExt, EventExt, HStack, HoverDelay, PointerKind, PointerStyle, ViewExt,
-};
+use elg_ui::{EffectsExt, EventExt, HStack, HoverDelay, PointerKind, PointerStyle, ViewExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -76,15 +74,12 @@ fn a_click_handler_only_takes_its_button() {
                 move |_| left.set(left.get() + 1)
             })
             .on_click_with(
-                ClickOptions {
-                    button: PointerButton::Right,
-                    count: 1,
-                },
                 {
                     let right = right.clone();
 
                     move |_| right.set(right.get() + 1)
                 },
+                |options| options.button(PointerButton::Right),
             ),
     );
 

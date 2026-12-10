@@ -231,7 +231,7 @@ fn the_keyboard_moves_the_selection_and_enter_activates() {
         VStack::new()
             .spacing(0.0)
             .child(list(&[10, 20, 30, 40]))
-            .selection_with(chosen.clone(), move |key: &i32| {
+            .selection_activating(chosen.clone(), move |key: &i32| {
                 heard.borrow_mut().push(*key)
             })
             .row_style(Recording(made.clone())),

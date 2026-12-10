@@ -79,7 +79,7 @@ fn a_frame_gives_its_dimensions_whatever_it_is_offered_and_the_content_the_rest(
     );
 
     // A dimension it does not set follows the content, which takes the offer there.
-    let width_only = Rectangle.frame_with(FrameOptions {
+    let width_only = Rectangle.frame_with(|_| FrameOptions {
         width: Some(50.0),
         height: None,
         alignment: Alignment::CENTER,
@@ -103,7 +103,7 @@ fn a_frame_aligns_its_content() {
         (Alignment::BOTTOM_TRAILING, Point::new(80.0, 60.0)),
     ] {
         let tree = TreeRef::new();
-        let view = Rectangle.frame(20.0, 20.0).frame_with(FrameOptions {
+        let view = Rectangle.frame(20.0, 20.0).frame_with(|_| FrameOptions {
             width: Some(100.0),
             height: Some(80.0),
             alignment,

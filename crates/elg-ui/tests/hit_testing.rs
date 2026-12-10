@@ -234,7 +234,7 @@ fn a_clip_shape_stops_the_pointer_outside_it_and_a_view_that_ignores_the_pointer
         let view = Rectangle
             .fill(white())
             .frame(100.0, 100.0)
-            .frame_with(FrameOptions {
+            .frame_with(|_| FrameOptions {
                 width: Some(50.0),
                 height: Some(50.0),
                 alignment: Alignment::TOP_LEADING,

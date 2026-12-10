@@ -279,7 +279,7 @@ fn an_aspect_ratio_that_is_not_positive_and_finite_is_refused() {
 fn fixed_dimensions_and_ranges_compose() {
     // A frame of 50 by 50 inside a flexible one that is allowed to grow keeps the content's size.
     let view = Rectangle
-        .frame_with(FrameOptions {
+        .frame_with(|_| FrameOptions {
             width: Some(50.0),
             height: Some(50.0),
             alignment: Alignment::CENTER,

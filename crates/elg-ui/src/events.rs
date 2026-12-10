@@ -191,6 +191,20 @@ pub struct ClickOptions {
     pub count: u32,
 }
 
+impl ClickOptions {
+    pub fn button(mut self, button: PointerButton) -> Self {
+        self.button = button;
+
+        self
+    }
+
+    pub fn count(mut self, count: u32) -> Self {
+        self.count = count;
+
+        self
+    }
+}
+
 impl Default for ClickOptions {
     fn default() -> Self {
         Self {
@@ -276,6 +290,20 @@ pub struct GestureOptions {
     /// Recognizes alongside whatever has the press, without taking it, and is not cancelled when
     /// the others recognize.
     pub simultaneous: bool,
+}
+
+impl GestureOptions {
+    pub fn priority(mut self, priority: GesturePriority) -> Self {
+        self.priority = priority;
+
+        self
+    }
+
+    pub fn simultaneous(mut self, simultaneous: bool) -> Self {
+        self.simultaneous = simultaneous;
+
+        self
+    }
 }
 
 /// A pointer gesture: it watches presses on its view without taking them, until it recognizes one

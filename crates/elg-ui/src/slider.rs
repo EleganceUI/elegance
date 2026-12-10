@@ -913,7 +913,7 @@ impl SliderStyle for KnobSliderStyle {
                 move |environment: &EnvironmentValues| ShapeStyle::Color(color.get(environment)),
             ))
             .into_view()
-            .frame_with(FrameOptions {
+            .frame_with(|_| FrameOptions {
                 height: Some(self.thickness()),
                 ..FrameOptions::default()
             })
@@ -940,7 +940,7 @@ impl SliderStyle for KnobSliderStyle {
                 },
             ))
             .into_view()
-            .frame_with(FrameOptions {
+            .frame_with(|_| FrameOptions {
                 height: Some(self.thickness()),
                 ..FrameOptions::default()
             })

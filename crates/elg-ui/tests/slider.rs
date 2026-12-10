@@ -28,7 +28,7 @@ impl SliderStyle for Block {
     fn make_track(&self, _: SliderConfiguration) -> View {
         Shape::rectangle()
             .into_view()
-            .frame_with(elg_ui::FrameOptions {
+            .frame_with(|_| elg_ui::FrameOptions {
                 height: Some(4.0),
                 ..elg_ui::FrameOptions::default()
             })
@@ -588,7 +588,7 @@ fn the_style_sees_the_fraction_and_the_state() {
 
             Shape::rectangle()
                 .into_view()
-                .frame_with(elg_ui::FrameOptions {
+                .frame_with(|_| elg_ui::FrameOptions {
                     height: Some(4.0),
                     ..elg_ui::FrameOptions::default()
                 })

@@ -366,7 +366,7 @@ fn a_high_priority_gesture_goes_before_the_gestures_inside_it() {
 
                         move |_| outer.set(outer.get() + 1)
                     }),
-                    GestureOptions {
+                    |_| GestureOptions {
                         priority,
                         simultaneous: false,
                     },
@@ -393,7 +393,7 @@ fn a_high_priority_gesture_takes_presses_from_handlers_that_keep_them() {
 
             move |_| dragged.set(dragged.get() + 1)
         }),
-        GestureOptions {
+        |_| GestureOptions {
             priority: GesturePriority::High,
             simultaneous: false,
         },
@@ -418,7 +418,7 @@ fn a_simultaneous_gesture_runs_beside_a_gesture_that_takes_the_press() {
     let (inner, outer): (Log, Log) = (Rc::default(), Rc::default());
     let mut window = Window::new(square().recognize(began_and_ended(&inner)).recognize_with(
         began_and_ended(&outer),
-        GestureOptions {
+        |_| GestureOptions {
             priority: GesturePriority::Normal,
             simultaneous: true,
         },
@@ -436,7 +436,7 @@ fn a_simultaneous_gesture_runs_beside_a_handler_that_keeps_its_press_which_is_no
     let tracked = Rc::new(RefCell::new(Vec::new()));
     let mut window = Window::new(square().on_pointer(tracking(&tracked)).recognize_with(
         began_and_ended(&outer),
-        GestureOptions {
+        |_| GestureOptions {
             priority: GesturePriority::Normal,
             simultaneous: true,
         },
@@ -604,13 +604,12 @@ fn a_companion_that_was_recognizing_is_cancelled_when_its_view_is_disabled() {
     let last = Rc::default();
     let mut window = Window::new(
         square()
-            .recognize_with(
-                recording_drag(options(4.0), &log, &last),
+            .recognize_with(recording_drag(options(4.0), &log, &last), |_| {
                 GestureOptions {
                     priority: GesturePriority::Normal,
                     simultaneous: true,
-                },
-            )
+                }
+            })
             .disabled({
                 let off = off.clone();
 
@@ -797,13 +796,10 @@ fn the_gestures_of_a_press_a_handler_panicked_in_start_over() {
         let held = Rc::new(RefCell::new(Vec::new()));
         let mut window = Window::new(
             square()
-                .recognize_with(
-                    pressing_long_press(&held),
-                    GestureOptions {
-                        priority: GesturePriority::Normal,
-                        simultaneous,
-                    },
-                )
+                .recognize_with(pressing_long_press(&held), |_| GestureOptions {
+                    priority: GesturePriority::Normal,
+                    simultaneous,
+                })
                 .on_pointer(|event| match event.kind {
                     PointerKind::Move => panic!("a move went wrong"),
                     kind => kind == PointerKind::Down,
@@ -946,7 +942,7 @@ fn a_gesture_that_went_along_with_a_press_a_handler_panicked_in_is_cancelled_and
                         ..LongPressOptions::default()
                     },
                 ),
-                GestureOptions {
+                |_| GestureOptions {
                     priority: GesturePriority::Normal,
                     simultaneous: true,
                 },
@@ -994,13 +990,12 @@ fn a_drag_that_went_along_with_a_press_a_handler_panicked_in_hears_it_cancelled(
     let last = Rc::default();
     let mut window = Window::new(
         square()
-            .recognize_with(
-                recording_drag(options(4.0), &log, &last),
+            .recognize_with(recording_drag(options(4.0), &log, &last), |_| {
                 GestureOptions {
                     priority: GesturePriority::Normal,
                     simultaneous: true,
-                },
-            )
+                }
+            })
             .on_pointer(|event| match event.kind {
                 PointerKind::Move if event.window_location.x > 60.0 => panic!("went wrong"),
                 kind => kind == PointerKind::Down,

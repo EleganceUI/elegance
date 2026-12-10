@@ -363,11 +363,16 @@ pub trait EventExt: IntoView + Sized {
 
     /// Runs `action` when the left button is pressed and released inside the view.
     fn on_click(self, action: impl Fn(&ClickEvent) + 'static) -> View {
-        self.on_click_with(ClickOptions::default(), action)
+        self.on_click_with(action, |options| options)
     }
 
     /// Runs `action` for the clicks that `options` say.
-    fn on_click_with(self, options: ClickOptions, action: impl Fn(&ClickEvent) + 'static) -> View {
+    fn on_click_with(
+        self,
+        action: impl Fn(&ClickEvent) + 'static,
+        options: impl FnOnce(ClickOptions) -> ClickOptions,
+    ) -> View {
+        let options = options(ClickOptions::default());
         let action: Rc<dyn Fn(&ClickEvent)> = Rc::new(action);
 
         handled_marking(
@@ -385,13 +390,7 @@ pub trait EventExt: IntoView + Sized {
 
     /// Runs `action` on the second click, and lets the first one go on to the views outside.
     fn on_double_click(self, action: impl Fn(&ClickEvent) + 'static) -> View {
-        self.on_click_with(
-            ClickOptions {
-                count: 2,
-                ..ClickOptions::default()
-            },
-            action,
-        )
+        self.on_click_with(action, |options| options.count(2))
     }
 
     /// Runs `action` on a click, or on Space or Enter with focus, while the view is enabled.
@@ -491,12 +490,17 @@ pub trait EventExt: IntoView + Sized {
     /// Recognizes `gesture` on the view: it watches the presses on it and takes one over when it
     /// recognizes it.
     fn recognize(self, gesture: impl Gesture) -> View {
-        self.recognize_with(gesture, GestureOptions::default())
+        self.recognize_with(gesture, |options| options)
     }
 
     /// The same, saying how the gesture competes with others for a press, which a drag or a long
     /// press may be asked and the others ignore.
-    fn recognize_with(self, gesture: impl Gesture, options: GestureOptions) -> View {
+    fn recognize_with(
+        self,
+        gesture: impl Gesture,
+        options: impl FnOnce(GestureOptions) -> GestureOptions,
+    ) -> View {
+        let options = options(GestureOptions::default());
         handled(self, move |_| gesture.handler(options))
     }
 

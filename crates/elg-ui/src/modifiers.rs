@@ -337,6 +337,26 @@ pub struct FrameOptions {
     pub alignment: Alignment,
 }
 
+impl FrameOptions {
+    pub fn width(mut self, width: impl Number) -> Self {
+        self.width = Some(width.to_f32());
+
+        self
+    }
+
+    pub fn height(mut self, height: impl Number) -> Self {
+        self.height = Some(height.to_f32());
+
+        self
+    }
+
+    pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
+        self.alignment = alignment.into();
+
+        self
+    }
+}
+
 struct FrameModifier {
     options: FrameOptions,
 }
@@ -729,7 +749,7 @@ pub trait ViewExt: IntoView + Sized {
     fn frame(self, width: impl Number, height: impl Number) -> View {
         let width = width.to_f32();
         let height = height.to_f32();
-        self.frame_with(FrameOptions {
+        self.frame_with(|_| FrameOptions {
             width: Some(width),
             height: Some(height),
             alignment: Alignment::CENTER,
@@ -737,7 +757,9 @@ pub trait ViewExt: IntoView + Sized {
     }
 
     /// A frame with `options`.
-    fn frame_with(self, options: FrameOptions) -> View {
+    fn frame_with(self, options: impl FnOnce(FrameOptions) -> FrameOptions) -> View {
+        let options = options(FrameOptions::default());
+
         self.layout_modifier(FrameModifier { options })
     }
 

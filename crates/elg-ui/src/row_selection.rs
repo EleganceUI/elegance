@@ -990,7 +990,7 @@ pub trait SelectionExt: IntoView + Sized {
 
     /// The same, and `on_activate` is called with the key of the row that Enter or a double click
     /// activates.
-    fn selection_with<S: Selection>(
+    fn selection_activating<S: Selection>(
         self,
         selection: S,
         on_activate: impl Fn(&S::Key) + 'static,
