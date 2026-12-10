@@ -343,12 +343,12 @@ pub trait EventExt: IntoView + Sized {
     }
 
     /// Runs `action` each time `key` goes down, which it takes.
-    fn on_key_press(self, key: Key, action: impl FnMut() + 'static) -> View {
-        self.on_key(key_press(key, action))
+    fn on_key_press(self, key: impl Into<Key>, action: impl FnMut() + 'static) -> View {
+        self.on_key(key_press(key.into(), action))
     }
 
-    fn on_key_press_capture(self, key: Key, action: impl FnMut() + 'static) -> View {
-        self.on_key_capture(key_press(key, action))
+    fn on_key_press_capture(self, key: impl Into<Key>, action: impl FnMut() + 'static) -> View {
+        self.on_key_capture(key_press(key.into(), action))
     }
 
     /// Text typed while the view has focus. The view takes keyboard focus, and the platform's text

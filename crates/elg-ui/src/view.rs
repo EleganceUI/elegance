@@ -121,6 +121,11 @@ pub trait ViewNode {
     fn is_for_each(&self) -> bool {
         false
     }
+
+    /// The list, when the view is a `ForEach`.
+    fn as_for_each(&self) -> Option<crate::foreach::ForEach> {
+        None
+    }
 }
 
 /// An immutable description of what to show. Cheap to copy and to mount any number of times.
@@ -161,6 +166,11 @@ impl View {
     /// Whether the view is a `ForEach` itself, and not a view around one.
     pub fn is_for_each(&self) -> bool {
         self.node.as_ref().is_some_and(|node| node.is_for_each())
+    }
+
+    /// The list, when the view is a `ForEach` itself: what a lazy stack is made of.
+    pub fn as_for_each(&self) -> Option<crate::foreach::ForEach> {
+        self.node.as_ref().and_then(|node| node.as_for_each())
     }
 
     /// Mounts the view into the tree of `context`, in the environment of `context`.

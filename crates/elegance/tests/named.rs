@@ -112,3 +112,12 @@ fn padding_shadows_aspect_ratios_and_decorations_take_their_parts_by_name() {
 
     assert_eq!((frame.width, frame.height), (40.0, 40.0));
 }
+
+#[test]
+fn the_same_modifier_twice_in_a_chain_can_take_shorthands_both_times() {
+    let view = elg! {
+        Text("a").foreground_style(.accent).foreground_style(.danger).font(.headline).font(.title)
+    };
+
+    let _ = view.into_view();
+}

@@ -3,13 +3,15 @@
 
 use crate::dsl::{ElgChildren, ElgNew, single};
 use elg_core::throw_usage;
-use elg_geometry::Axis;
+use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
+use elg_reactive::{Binding, State};
 use elg_ui::GraphicsContext;
 use elg_ui::{
     Capsule, Checkbox, Circle, HSplitView, Image, IntoBinding, IntoLabel, IntoProp, IntoView,
-    Label, Menu, MenuButton, MenuItem, NavigationSplitView, NavigationSplitViewOptions,
-    NavigationStack, Number, Picker, Progress, ScrollView, Separator, Shape, Slider, Submenu,
-    TextArea, TextField, Toggle, VSplitView, View, canvas,
+    Label, LazyHStack, LazyVStack, Menu, MenuButton, MenuItem, NavigationSplitView,
+    NavigationSplitViewOptions, NavigationStack, Number, NumberInput, Picker, Progress, ScrollView,
+    Separator, Shape, Slider, StackSeparators, Submenu, TextArea, TextField, Toggle, VSplitView,
+    View, canvas,
 };
 
 impl ElgNew<()> for Capsule {
@@ -325,3 +327,124 @@ impl ElgChildren for NavigationSplitViewBuilder {
         }
     }
 }
+
+/// `EmptyView()` of the DSL: a view that shows nothing.
+pub struct EmptyView;
+
+impl ElgNew<()> for EmptyView {
+    type Out = View;
+
+    fn elg_new((): ()) -> View {
+        View::empty()
+    }
+}
+
+/// What a `NumberInput` of the DSL edits: a state or binding of a whole number or one of floating
+/// point.
+pub trait NumberSource {
+    fn into_number_input(self) -> NumberInput;
+}
+
+macro_rules! number_sources {
+    ($($ty:ty => $make:ident),*) => {$(
+        impl NumberSource for State<$ty> {
+            fn into_number_input(self) -> NumberInput {
+                NumberInput::$make(self)
+            }
+        }
+
+        impl NumberSource for Binding<$ty> {
+            fn into_number_input(self) -> NumberInput {
+                NumberInput::$make(self)
+            }
+        }
+    )*};
+}
+
+number_sources!(f64 => new, f32 => float, i32 => integer);
+
+impl<S: NumberSource> ElgNew<(S,)> for NumberInput {
+    type Out = NumberInput;
+
+    fn elg_new((value,): (S,)) -> NumberInput {
+        value.into_number_input()
+    }
+}
+
+macro_rules! lazy_stacks {
+    ($($stack:ident($builder:ident, $alignment:ty)),*) => {$(
+        /// `LazyVStack`/`LazyHStack` of the DSL: its block is one `ForEach`.
+        #[derive(Default)]
+        pub struct $builder {
+            spacing: Option<f32>,
+            alignment: Option<$alignment>,
+            separators: Option<StackSeparators>,
+        }
+
+        impl $builder {
+            /// The space between the items.
+            pub fn spacing(mut self, spacing: impl Number) -> Self {
+                self.spacing = Some(spacing.to_f32());
+
+                self
+            }
+
+            /// Where an item is in the room across the stack.
+            pub fn alignment(mut self, alignment: impl Into<$alignment>) -> Self {
+                self.alignment = Some(alignment.into());
+
+                self
+            }
+
+            /// Lines between the items.
+            pub fn separators(mut self, separators: StackSeparators) -> Self {
+                self.separators = Some(separators);
+
+                self
+            }
+        }
+
+        impl ElgNew<()> for $stack {
+            type Out = $builder;
+
+            fn elg_new((): ()) -> $builder {
+                $builder::default()
+            }
+        }
+
+        impl ElgChildren for $builder {
+            type Out = $stack;
+
+            /// The one view of the block must be a `ForEach`; anything else is a usage error.
+            fn elg_children(self, mut children: Vec<View>) -> $stack {
+                let list = (children.len() == 1)
+                    .then(|| children.remove(0).as_for_each())
+                    .flatten();
+                let Some(list) = list else {
+                    throw_usage(concat!(stringify!($stack), " takes one ForEach as its block"));
+                };
+
+                let mut stack = $stack::new(list);
+
+                if let Some(spacing) = self.spacing {
+                    stack = stack.spacing(spacing);
+                }
+
+                if let Some(alignment) = self.alignment {
+                    stack = stack.alignment(alignment);
+                }
+
+                if let Some(separators) = self.separators {
+                    stack = stack.separators(separators);
+                }
+
+                stack
+            }
+        }
+    )*};
+}
+
+lazy_stacks!(
+    LazyVStack(LazyVStackBuilder, HorizontalAlignment),
+    LazyHStack(LazyHStackBuilder, VerticalAlignment)
+);

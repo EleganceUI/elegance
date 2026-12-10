@@ -253,6 +253,12 @@ impl ViewNode for Fragment {
         true
     }
 
+    fn as_for_each(&self) -> Option<ForEach> {
+        Some(ForEach {
+            items: self.items.clone(),
+        })
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         // The first list to take the selection of rows has them; what is inside its rows does not.
         let (items, context) = match context.rows() {

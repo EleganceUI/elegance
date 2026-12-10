@@ -719,6 +719,10 @@ fn expand_call(
     // behavior. Evaluate other receiver expressions once, before the arguments.
 
     let receiver_name = format_ident!("__elg_receiver", span = Span::mixed_site());
+    // The receiver is evaluated outside the block that declares what the shorthands need: items
+    // are in scope in the whole of their block, and the receiver may be a call that declares the
+    // same names, which would meet them.
+    let mut evaluated = TokenStream::new();
     let mut bindings = TokenStream::new();
     let receiver = if syn::parse2::<syn::Expr>(receiver.clone())
         .as_ref()
@@ -726,7 +730,7 @@ fn expand_call(
     {
         receiver
     } else {
-        bindings.extend(quote!(#[allow(unused_mut)] let mut #receiver_name = #receiver;));
+        evaluated.extend(quote!(#[allow(unused_mut)] let mut #receiver_name = #receiver;));
         quote!(#receiver_name)
     };
     let mut values = Vec::new();
@@ -787,10 +791,13 @@ fn expand_call(
     // temporary drop scopes and remove expected types from callback parameters.
     let result = format_ident!("__elg_result", span = Span::mixed_site());
     quote!({
-        #bindings
-        let #result = #receiver.#name #generics(#(#values),*);
-        #locals
-        #result
+        #evaluated
+        {
+            #bindings
+            let #result = #receiver.#name #generics(#(#values),*);
+            #locals
+            #result
+        }
     })
 }
 

@@ -670,11 +670,11 @@ pub trait AccessibilityExt: IntoView + Sized {
     }
 
     /// What the view is.
-    fn accessibility_role(self, role: AccessRole) -> View {
+    fn accessibility_role(self, role: impl Into<AccessRole>) -> View {
         with_accessibility(
             self.into_view(),
             AccessibilitySpec {
-                role: Some(role),
+                role: Some(role.into()),
                 ..AccessibilitySpec::default()
             },
         )

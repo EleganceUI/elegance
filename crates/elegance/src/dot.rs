@@ -24,9 +24,15 @@
 
 use elegance_macros::dots;
 use elg_animation::{Animation, Transition};
-use elg_geometry::{Alignment, Axis, Edges, HorizontalAlignment, VerticalAlignment};
-use elg_paint::{Color, ShapeStyle};
-use elg_ui::{ColorScheme, ContentMode, Font, Prop, TextAlignment, ThemeBlur, ThemeColor, Weight};
+use elg_geometry::{
+    Alignment, Axis, Edges, FillRule, HorizontalAlignment, LineCap, LineJoin, VerticalAlignment,
+};
+use elg_paint::{BlendMode, Color, ShapeStyle};
+use elg_platform::{AccessRole, Key};
+use elg_ui::{
+    ColorScheme, ContentMode, Font, PointerStyle, Prop, TextAlignment, ThemeBlur, ThemeColor,
+    Weight,
+};
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
 pub struct Dot<Name>(std::marker::PhantomData<fn() -> Name>);
@@ -287,6 +293,147 @@ dots! {
     opacity { Transition => Transition::opacity() }
     identity { Transition => Transition::identity() }
     slide { Transition => Transition::slide() }
+
+    // Blend modes.
+    normal { BlendMode => BlendMode::Normal }
+    multiply { BlendMode => BlendMode::Multiply }
+    darken { BlendMode => BlendMode::Darken }
+    color_burn { BlendMode => BlendMode::ColorBurn }
+    plus_darker { BlendMode => BlendMode::PlusDarker }
+    screen { BlendMode => BlendMode::Screen }
+    lighten { BlendMode => BlendMode::Lighten }
+    color_dodge { BlendMode => BlendMode::ColorDodge }
+    plus_lighter { BlendMode => BlendMode::PlusLighter }
+    overlay { BlendMode => BlendMode::Overlay }
+    soft_light { BlendMode => BlendMode::SoftLight }
+    hard_light { BlendMode => BlendMode::HardLight }
+    difference { BlendMode => BlendMode::Difference }
+    exclusion { BlendMode => BlendMode::Exclusion }
+    hue { BlendMode => BlendMode::Hue }
+    saturation { BlendMode => BlendMode::Saturation }
+    color { BlendMode => BlendMode::Color }
+    luminosity { BlendMode => BlendMode::Luminosity }
+
+    // Glass colours.
+    glass_ultra_thin { ThemeColor => ThemeColor::GlassUltraThin }
+    glass_thin { ThemeColor => ThemeColor::GlassThin }
+    glass_regular { ThemeColor => ThemeColor::GlassRegular }
+    glass_thick { ThemeColor => ThemeColor::GlassThick }
+    glass_ultra_thick { ThemeColor => ThemeColor::GlassUltraThick }
+
+    // Paths and strokes.
+    non_zero { FillRule => FillRule::NonZero }
+    even_odd { FillRule => FillRule::EvenOdd }
+    butt { LineCap => LineCap::Butt }
+    miter { LineJoin => LineJoin::Miter }
+    bevel { LineJoin => LineJoin::Bevel }
+    round { LineCap => LineCap::Round, LineJoin => LineJoin::Round }
+    square { LineCap => LineCap::Square }
+
+    // Pointer shapes and accessibility roles; the names several of them have are in one place.
+    automatic { PointerStyle => PointerStyle::Automatic }
+    arrow { PointerStyle => PointerStyle::Arrow }
+    pointer { PointerStyle => PointerStyle::Pointer }
+    text { PointerStyle => PointerStyle::Text }
+    crosshair { PointerStyle => PointerStyle::Crosshair }
+    r#move { PointerStyle => PointerStyle::Move }
+    wait { PointerStyle => PointerStyle::Wait }
+    progress { PointerStyle => PointerStyle::Progress, AccessRole => AccessRole::Progress }
+    resize_horizontal { PointerStyle => PointerStyle::ResizeHorizontal }
+    resize_vertical { PointerStyle => PointerStyle::ResizeVertical }
+    resize_nwse { PointerStyle => PointerStyle::ResizeNwse }
+    resize_nesw { PointerStyle => PointerStyle::ResizeNesw }
+    not_allowed { PointerStyle => PointerStyle::NotAllowed }
+    none { AccessRole => AccessRole::None }
+    window { AccessRole => AccessRole::Window }
+    group { AccessRole => AccessRole::Group }
+    label { AccessRole => AccessRole::Label }
+    heading { AccessRole => AccessRole::Heading }
+    button { AccessRole => AccessRole::Button }
+    link { AccessRole => AccessRole::Link }
+    toggle { AccessRole => AccessRole::Toggle }
+    checkbox { AccessRole => AccessRole::Checkbox }
+    slider { AccessRole => AccessRole::Slider }
+    stepper { AccessRole => AccessRole::Stepper }
+    text_field { AccessRole => AccessRole::TextField }
+    text_area { AccessRole => AccessRole::TextArea }
+    password_field { AccessRole => AccessRole::PasswordField }
+    image { AccessRole => AccessRole::Image }
+    video { AccessRole => AccessRole::Video }
+    list { AccessRole => AccessRole::List }
+    list_item { AccessRole => AccessRole::ListItem }
+    list_box { AccessRole => AccessRole::ListBox }
+    list_box_option { AccessRole => AccessRole::ListBoxOption }
+    scroll_view { AccessRole => AccessRole::ScrollView }
+    menu_item { AccessRole => AccessRole::MenuItem }
+    popup_button { AccessRole => AccessRole::PopupButton }
+    separator { AccessRole => AccessRole::Separator }
+    menu { AccessRole => AccessRole::Menu, Key => Key::Menu }
+    tab { AccessRole => AccessRole::Tab, Key => Key::Tab }
+
+    // Keys, for `on_key_press(.enter, ..)`.
+    a { Key => Key::Letter('A') }
+    b { Key => Key::Letter('B') }
+    c { Key => Key::Letter('C') }
+    d { Key => Key::Letter('D') }
+    e { Key => Key::Letter('E') }
+    f { Key => Key::Letter('F') }
+    g { Key => Key::Letter('G') }
+    h { Key => Key::Letter('H') }
+    i { Key => Key::Letter('I') }
+    j { Key => Key::Letter('J') }
+    k { Key => Key::Letter('K') }
+    l { Key => Key::Letter('L') }
+    m { Key => Key::Letter('M') }
+    n { Key => Key::Letter('N') }
+    o { Key => Key::Letter('O') }
+    p { Key => Key::Letter('P') }
+    q { Key => Key::Letter('Q') }
+    r { Key => Key::Letter('R') }
+    s { Key => Key::Letter('S') }
+    t { Key => Key::Letter('T') }
+    u { Key => Key::Letter('U') }
+    v { Key => Key::Letter('V') }
+    w { Key => Key::Letter('W') }
+    x { Key => Key::Letter('X') }
+    y { Key => Key::Letter('Y') }
+    z { Key => Key::Letter('Z') }
+    digit0 { Key => Key::Digit(0) }
+    digit1 { Key => Key::Digit(1) }
+    digit2 { Key => Key::Digit(2) }
+    digit3 { Key => Key::Digit(3) }
+    digit4 { Key => Key::Digit(4) }
+    digit5 { Key => Key::Digit(5) }
+    digit6 { Key => Key::Digit(6) }
+    digit7 { Key => Key::Digit(7) }
+    digit8 { Key => Key::Digit(8) }
+    digit9 { Key => Key::Digit(9) }
+    f1 { Key => Key::Function(1) }
+    f2 { Key => Key::Function(2) }
+    f3 { Key => Key::Function(3) }
+    f4 { Key => Key::Function(4) }
+    f5 { Key => Key::Function(5) }
+    f6 { Key => Key::Function(6) }
+    f7 { Key => Key::Function(7) }
+    f8 { Key => Key::Function(8) }
+    f9 { Key => Key::Function(9) }
+    f10 { Key => Key::Function(10) }
+    f11 { Key => Key::Function(11) }
+    f12 { Key => Key::Function(12) }
+    enter { Key => Key::Enter }
+    escape { Key => Key::Escape }
+    backspace { Key => Key::Backspace }
+    space { Key => Key::Space }
+    delete { Key => Key::Delete }
+    insert { Key => Key::Insert }
+    home { Key => Key::Home }
+    end { Key => Key::End }
+    page_up { Key => Key::PageUp }
+    page_down { Key => Key::PageDown }
+    left { Key => Key::Left }
+    right { Key => Key::Right }
+    up { Key => Key::Up }
+    down { Key => Key::Down }
 
     // Existing blanket and reactive conversions, without new From implementations.
     namespaces {

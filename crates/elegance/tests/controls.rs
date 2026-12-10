@@ -150,3 +150,70 @@ fn a_navigation_stack_shows_the_root_and_makes_pages_of_routes() {
 
     assert!(width > 0.0 && height > 0.0);
 }
+
+#[test]
+fn lazy_stacks_take_a_for_each_as_their_block_and_options_by_name() {
+    let items = State::new(vec![1, 2, 3]);
+    let view = elg! {
+        ScrollView {
+            LazyVStack(spacing: 4, alignment: .leading) {
+                ForEach(items, id: |item| *item) { _item in
+                    Rectangle().frame(20, 10)
+                }
+            }
+        }
+        .frame(width: 100, height: 100)
+    };
+
+    assert_eq!(size_of(view.into_view()), (100.0, 100.0));
+
+    let made = std::panic::catch_unwind(|| {
+        let _ = elg! {
+            LazyHStack {
+                Rectangle().frame(20, 10)
+            }
+        };
+    });
+
+    assert!(
+        made.expect_err("a stack of one view that is not a list")
+            .downcast_ref::<elg_core::Error>()
+            .is_some()
+    );
+}
+
+#[test]
+fn number_inputs_take_a_state_or_binding_of_any_number_and_empty_views_show_nothing() {
+    let float = State::new(1.5_f32);
+    let whole = State::new(3);
+    let wide = State::new(2.5_f64);
+    let view = elg! {
+        VStack(spacing: 0) {
+            NumberInput(float)
+            NumberInput(whole)
+            NumberInput(wide)
+            EmptyView()
+        }
+    };
+
+    let (width, height) = size_of(view.into_view());
+
+    assert!(width > 0.0 && height > 0.0);
+}
+
+#[test]
+fn leading_dot_names_reach_blend_modes_pointer_shapes_keys_and_strokes() {
+    let view = elg! {
+        Rectangle()
+            .frame(30, 30)
+            .blend_mode(.multiply)
+            .pointer_style(.crosshair)
+            .accessibility_role(.button)
+            .on_key_press(.enter, || {})
+            .on_key_press(.a, || {})
+            .on_key_press(.f5, || {})
+            .on_key_press(.digit3, || {})
+    };
+
+    assert_eq!(size_of(view.into_view()), (30.0, 30.0));
+}
