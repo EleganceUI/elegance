@@ -988,14 +988,36 @@ pub trait SelectionExt: IntoView + Sized {
         make_selection(self.into_view(), selection, None)
     }
 
-    /// The same, and `on_activate` is called with the key of the row that Enter or a double click
-    /// activates.
-    fn selection_activating<S: Selection>(
+    /// The same, with the options that `options` makes: `on_activate` is called with the key of the
+    /// row that Enter or a double click activates.
+    fn selection_with<S: Selection>(
         self,
         selection: S,
-        on_activate: impl Fn(&S::Key) + 'static,
+        options: impl FnOnce(SelectionOptions<S::Key>) -> SelectionOptions<S::Key>,
     ) -> View {
-        make_selection(self.into_view(), selection, Some(Rc::new(on_activate)))
+        let options = options(SelectionOptions::default());
+
+        make_selection(self.into_view(), selection, options.on_activate)
+    }
+}
+
+/// What a selection does besides selecting.
+pub struct SelectionOptions<K> {
+    on_activate: Option<ActivateKey<K>>,
+}
+
+impl<K> Default for SelectionOptions<K> {
+    fn default() -> Self {
+        Self { on_activate: None }
+    }
+}
+
+impl<K> SelectionOptions<K> {
+    /// Called with the key of the row that Enter or a double click activates.
+    pub fn on_activate(mut self, on_activate: impl Fn(&K) + 'static) -> Self {
+        self.on_activate = Some(Rc::new(on_activate));
+
+        self
     }
 }
 

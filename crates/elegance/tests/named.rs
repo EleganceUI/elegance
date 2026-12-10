@@ -2,15 +2,50 @@
 //! missing `_with` method or a setter of an option fail here and not in an app.
 
 use elegance::prelude::*;
+use elg_geometry::{Point, ProposedSize};
+use elg_ui::{EnvironmentValues, LongPressGesture, Mount, TreeRef};
+use std::collections::BTreeSet;
+
+fn laid_out(view: View) -> elg_geometry::Rect {
+    let tree = TreeRef::new();
+    let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+    let proposal = ProposedSize {
+        width: Some(200.0),
+        height: Some(200.0),
+    };
+
+    tree.place_settled(mount.root(), Point::default(), proposal);
+
+    tree.frame(mount.root()).expect("it is placed")
+}
 
 #[test]
-fn modifiers_take_their_options_by_name() {
+fn modifiers_take_their_options_by_name_and_the_options_take_effect() {
     let view = elg! {
         Rectangle()
             .fill(.accent)
             .frame(width: 50, height: 20, alignment: .leading)
             .on_click(move |_| {}, count: 2)
+            .recognize(LongPressGesture::new(|| {}), simultaneous: true)
+    };
+
+    let frame = laid_out(view.into_view());
+
+    assert_eq!((frame.width, frame.height), (50.0, 20.0));
+}
+
+#[test]
+fn a_selection_takes_what_to_do_on_activation_by_name() {
+    let chosen = State::new(None::<i32>);
+    let view = elg! {
+        VStack {
+            ForEach(vec![1, 2, 3], id: |item| *item) { _item in
+                Text("row")
+            }
+        }
+        .selection(chosen.clone(), on_activate: move |_key: &i32| {})
     };
 
     let _ = view.into_view();
+    let _: BTreeSet<i32> = BTreeSet::new();
 }

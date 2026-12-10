@@ -297,3 +297,10 @@ dots! {
         Prop<ColorScheme> => [ColorScheme],
     }
 }
+
+/// `.infinity` is a length too, where a number is taken: `.frame(max_width: .infinity)`.
+impl elg_ui::Number for infinity {
+    fn to_f32(self) -> f32 {
+        f32::INFINITY
+    }
+}

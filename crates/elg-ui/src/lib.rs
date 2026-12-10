@@ -176,7 +176,7 @@ pub use raster::{
 };
 pub use row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
-    RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey,
+    RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
 };
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use selection::SelectionSlot;

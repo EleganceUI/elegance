@@ -6,11 +6,12 @@
 //! #[component]
 //! fn Counter() -> impl IntoView {
 //!     let count = State::new(0);
+//!     let step = count.clone();
 //!
 //!     elg! {
 //!         VStack(spacing: 16) {
 //!             Text("{count}").font(.large_title)
-//!             Button("+", move || count.set(count.get() + 1))
+//!             Button("+", move || step.set(step.get() + 1))
 //!         }
 //!     }
 //! }

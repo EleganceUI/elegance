@@ -2,9 +2,12 @@
 //! what its trailing block is.
 
 use crate::dsl::{ElgChildren, ElgNew};
+use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
-    Button, HStack, IntoLabel, IntoProp, IntoView, Rectangle, Spacer, Text, VStack, View, ZStack,
+    Button, ForEach, HStack, IntoItemKey, IntoLabel, IntoProp, IntoView, Prop, Rectangle, Spacer,
+    Text, VStack, View, ZStack,
 };
+use std::rc::Rc;
 
 impl<S: IntoProp<String>> ElgNew<(S,)> for Text {
     type Out = Text;
@@ -64,4 +67,91 @@ stacks!(VStack, HStack, ZStack);
 #[allow(dead_code)]
 fn only(children: Vec<View>) -> View {
     crate::dsl::single(children).into_view()
+}
+
+/// What a `ForEach` of the DSL takes its items from, and the type of them.
+pub trait IntoItems {
+    type Item: Clone + PartialEq + 'static;
+
+    fn into_items(self) -> Prop<Vec<Self::Item>>;
+}
+
+impl<T: Clone + PartialEq + 'static> IntoItems for Vec<T> {
+    type Item = T;
+
+    fn into_items(self) -> Prop<Vec<T>> {
+        Prop::Value(self)
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> IntoItems for State<Vec<T>> {
+    type Item = T;
+
+    fn into_items(self) -> Prop<Vec<T>> {
+        self.into_prop()
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> IntoItems for Computed<Vec<T>> {
+    type Item = T;
+
+    fn into_items(self) -> Prop<Vec<T>> {
+        self.into_prop()
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> IntoItems for Binding<Vec<T>> {
+    type Item = T;
+
+    fn into_items(self) -> Prop<Vec<T>> {
+        self.into_prop()
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> IntoItems for Prop<Vec<T>> {
+    type Item = T;
+
+    fn into_items(self) -> Prop<Vec<T>> {
+        self
+    }
+}
+
+/// `ForEach(items)` of the DSL, before it is told what names an item.
+pub struct ForEachItems<T: 'static> {
+    items: Prop<Vec<T>>,
+}
+
+/// `ForEach(items, id: ...)`, before it is told what is made of an item.
+pub struct ForEachKeyed<T: 'static, K> {
+    items: Prop<Vec<T>>,
+    key: Rc<dyn Fn(&T) -> K>,
+}
+
+impl<I: IntoItems> ElgNew<(I,)> for ForEach {
+    type Out = ForEachItems<I::Item>;
+
+    fn elg_new((items,): (I,)) -> Self::Out {
+        ForEachItems {
+            items: items.into_items(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> ForEachItems<T> {
+    /// What names an item among the others: a number or a text.
+    pub fn id<K: IntoItemKey>(self, key: impl Fn(&T) -> K + 'static) -> ForEachKeyed<T, K> {
+        ForEachKeyed {
+            items: self.items,
+            key: Rc::new(key),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq + 'static, K: IntoItemKey + 'static> ForEachKeyed<T, K> {
+    /// The view of an item, from the block of the DSL: `ForEach(xs, id: ...) { x in ... }`.
+    pub fn elg_content<V: IntoView>(self, content: impl Fn(&T) -> V + 'static) -> ForEach {
+        let key = self.key;
+
+        ForEach::new(self.items, move |item| key(item), content)
+    }
 }

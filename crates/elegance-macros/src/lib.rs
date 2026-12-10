@@ -38,7 +38,8 @@ pub fn dots(input: TokenStream) -> TokenStream {
     dot::expand(input.into()).into()
 }
 
-/// Builds a view from a SwiftUI-style description:
+/// Builds a view from a SwiftUI-style description. The example is the syntax of the bindings that
+/// this was made for; not every view in it is made for the DSL yet (see the `elegance` crate):
 ///
 /// ```ignore
 /// elg! {
