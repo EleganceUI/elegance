@@ -78,7 +78,49 @@ pub(crate) struct FontEntry {
     loaded: OnceLock<Option<Loaded>>,
 }
 
+/// The tag of the weight axis of a variable font.
+const WEIGHT_AXIS: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"wght");
+
 impl FontEntry {
+    /// The face, at the weight this font is registered for when it has a weight axis. Everything
+    /// that reads outlines or advances goes through this, so that what is shaped, measured and
+    /// drawn is the same weight.
+    pub(crate) fn face(&self) -> Option<ttf_parser::Face<'_>> {
+        let mut face = ttf_parser::Face::parse(&self.loaded()?.data, self.index).ok()?;
+
+        if let Some(weight) = self.weight_value(&face) {
+            face.set_variation(WEIGHT_AXIS, weight);
+        }
+
+        Some(face)
+    }
+
+    /// The same for shaping.
+    pub(crate) fn shaping_face(&self) -> Option<rustybuzz::Face<'_>> {
+        let mut face = rustybuzz::Face::from_slice(&self.loaded()?.data, self.index)?;
+
+        if let Some(value) = self.weight_value(&face) {
+            face.set_variations(&[rustybuzz::Variation {
+                tag: WEIGHT_AXIS,
+                value,
+            }]);
+        }
+
+        Some(face)
+    }
+
+    /// The value of the weight axis for this font: its weight, held to the range of the axis. `None`
+    /// for a face with no weight axis, which is drawn as it is.
+    pub(crate) fn weight_value(&self, face: &ttf_parser::Face<'_>) -> Option<f32> {
+        let axis = face
+            .variation_axes()
+            .into_iter()
+            .find(|a| a.tag == WEIGHT_AXIS)?;
+        let wanted = f32::from(self.description.weight.0);
+
+        Some(wanted.clamp(axis.min_value, axis.max_value))
+    }
+
     /// The data and metrics, reading the file the first time. `None` when it could not be read.
     pub(crate) fn loaded(&self) -> Option<&Loaded> {
         self.loaded
@@ -213,9 +255,7 @@ impl FontLibrary {
 
     /// Runs `f` on the parsed face of `font`; `None` for an unknown font or one that cannot be read.
     fn with_face<R>(&self, font: FontId, f: impl FnOnce(&ttf_parser::Face<'_>) -> R) -> Option<R> {
-        let entry = self.fonts.get(font.0 as usize)?;
-        let loaded = entry.loaded()?;
-        let face = ttf_parser::Face::parse(&loaded.data, entry.index).ok()?;
+        let face = self.fonts.get(font.0 as usize)?.face()?;
 
         Some(f(&face))
     }
@@ -262,11 +302,17 @@ impl FontLibrary {
     /// thread.
     pub fn data_hash(&self, id: FontId) -> Option<u64> {
         let entry = self.fonts.get(id.0 as usize)?;
+        let hash = crate::stable_hash(&entry.loaded()?.data)
+            ^ u64::from(entry.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
 
-        Some(
-            crate::stable_hash(&entry.loaded()?.data)
-                ^ u64::from(entry.index).wrapping_mul(0x9e37_79b9_7f4a_7c15),
-        )
+        // A weight of a variable font is drawn differently from another of the same file. A face
+        // with no weight axis keeps the hash it always had.
+        let weight = entry.face().and_then(|face| entry.weight_value(&face));
+
+        Some(match weight {
+            Some(weight) => hash ^ u64::from(weight.to_bits()).wrapping_mul(0xc2b2_ae3d_27d4_eb4f),
+            None => hash,
+        })
     }
 
     /// How many fonts are registered.

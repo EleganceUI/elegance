@@ -159,7 +159,7 @@ impl FontLibrary {
     pub fn glyph_field(&self, font: FontId, glyph: u32, kind: FieldKind) -> Option<GlyphField> {
         let entry = self.fonts.get(font.0 as usize)?;
         let loaded = entry.loaded()?;
-        let face = ttf_parser::Face::parse(&loaded.data, entry.index).ok()?;
+        let face = entry.face()?;
         let id = ttf_parser::GlyphId(u16::try_from(glyph).ok()?);
 
         let bbox = face.glyph_bounding_box(id)?;

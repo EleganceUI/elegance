@@ -43,7 +43,7 @@ impl FontLibrary {
     pub fn shape(&self, font: FontId, text: &str, size: f32) -> Option<ShapedRun> {
         let entry = self.fonts.get(font.0 as usize)?;
         let loaded = entry.loaded()?;
-        let face = rustybuzz::Face::from_slice(&loaded.data, entry.index)?;
+        let face = entry.shaping_face()?;
         let mut buffer = rustybuzz::UnicodeBuffer::new();
         buffer.push_str(text);
         buffer.guess_segment_properties();
@@ -74,7 +74,7 @@ impl FontLibrary {
     pub fn ink_bounds(&self, font: FontId, glyph: u32, size: f32) -> Option<(f32, f32, f32, f32)> {
         let entry = self.fonts.get(font.0 as usize)?;
         let loaded = entry.loaded()?;
-        let face = ttf_parser::Face::parse(&loaded.data, entry.index).ok()?;
+        let face = entry.face()?;
         let bbox = face.glyph_bounding_box(ttf_parser::GlyphId(u16::try_from(glyph).ok()?))?;
 
         let scale = size / loaded.metrics.units_per_em;

@@ -98,7 +98,7 @@ impl FontLibrary {
             return None;
         }
 
-        let face = ttf_parser::Face::parse(&loaded.data, entry.index).ok()?;
+        let face = entry.face()?;
         let id = GlyphId(u16::try_from(glyph).ok()?);
         let mut painter = Layers::default();
 

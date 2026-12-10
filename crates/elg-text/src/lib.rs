@@ -30,3 +30,5 @@ mod fallback_tests;
 mod layout_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod variable_tests;

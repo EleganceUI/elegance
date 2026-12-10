@@ -297,4 +297,22 @@ mod tests {
             [FieldKind::Multi, FieldKind::Single, FieldKind::Single]
         );
     }
+
+    #[test]
+    fn a_variable_system_font_is_a_face_of_its_own_weight_for_each_weight_that_is_registered() {
+        let variable = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../elg-text/tests/data/Variable.ttf");
+        let mut library = FontLibrary::new();
+
+        register_faces(&mut library, |_| vec![variable.clone()]);
+
+        assert_eq!(library.len(), WEIGHTS.len());
+
+        // Each draws its own weight: their glyph caches are told apart.
+        let hashes: std::collections::HashSet<u64> = (0..library.len() as u64)
+            .map(|id| library.data_hash(elg_text::FontId(id)).unwrap())
+            .collect();
+
+        assert_eq!(hashes.len(), WEIGHTS.len());
+    }
 }

@@ -34,7 +34,39 @@ def square(size):
     return out + b"\0" * (-len(out) % 4)
 
 
-def build(glyph_names, cmap, colour=None, notdef_size=500):
+def variable_tables(glyph_count):
+    """fvar and gvar for a weight axis, 100 to 900 with 400 as the default, that grows glyph 1 (the
+    square of 300 units) by 200 units at 900 and shrinks it by 100 at 100."""
+    def fixed(value):
+        return struct.pack(">i", value * 65536)
+
+    axis = b"wght" + fixed(100) + fixed(400) + fixed(900) + struct.pack(">HH", 0, 256)
+    fvar = struct.pack(">HHHHHHHH", 1, 0, 16, 2, 1, 20, 0, 8) + axis
+
+    def deltas(values):
+        # Words, for all eight points: the four corners and the four phantom points.
+        return bytes([0x40 | 7]) + b"".join(struct.pack(">h", v) for v in values + [0] * 4)
+
+    def tuple_data(dx, dy):
+        return b"\x00" + deltas(dx) + deltas(dy)
+
+    grow = tuple_data([0, 200, 200, 0], [0, 0, 200, 200])
+    shrink = tuple_data([0, -100, -100, 0], [0, 0, -100, -100])
+    headers = struct.pack(">HHH", len(grow), 0xA000, 0x4000)
+    headers += struct.pack(">HHH", len(shrink), 0xA000, 0xC000)
+    variation = struct.pack(">HH", 2, 4 + len(headers)) + headers + grow + shrink
+    variation += b"\0" * (len(variation) % 2)
+
+    # Short offsets, in units of two bytes: only glyph 1 has data.
+    offsets = [0, 0] + [len(variation) // 2] * (glyph_count - 1)
+    array = 20 + 2 * (glyph_count + 1)
+    gvar = struct.pack(">HHHHIHHI", 1, 0, 1, 0, array, glyph_count, 0, array)
+    gvar += b"".join(struct.pack(">H", o) for o in offsets) + variation
+
+    return [table(b"fvar", fvar), table(b"gvar", gvar)]
+
+
+def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False):
     """`glyph_names` after .notdef; `cmap` maps code points to indices in that list (1-based);
     `colour` maps a glyph index to its layers [(glyph index, (r, g, b, a))]."""
     count = len(glyph_names) + 1
@@ -77,6 +109,9 @@ def build(glyph_names, cmap, colour=None, notdef_size=500):
         table(b"loca", loca),
         table(b"maxp", maxp),
     ]
+
+    if variable:
+        tables.extend(variable_tables(count))
 
     if colour:
         palette, layers, bases = [], b"", b""
@@ -125,6 +160,8 @@ def main():
             colour={3: [(1, (255, 200, 0, 255)), (2, (0, 0, 0, 255))],
                     4: [(1, (255, 0, 0, 255)), (2, None)]},
         ),
+        # The square of `a` grows with the weight: 300 units at 400, 500 at 900, 200 at 100.
+        "Variable.ttf": build(["a", "b"], {0x61: 1, 0x62: 2}, variable=True),
     }
     for name, data in fonts.items():
         with open(os.path.join(here, name), "wb") as out:
