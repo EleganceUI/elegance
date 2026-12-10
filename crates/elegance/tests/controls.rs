@@ -96,3 +96,57 @@ fn menus_are_made_of_items_and_a_button_that_opens_them() {
 
     let _ = view.into_view();
 }
+
+#[test]
+fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_columns() {
+    let panes = elg! {
+        HSplitView {
+            Rectangle().frame(50, 20)
+            Rectangle().frame(50, 20)
+        }
+    };
+
+    // The panes share what is offered, which a split view takes whole.
+    assert_eq!(size_of(panes.into_view()), (200.0, 300.0));
+
+    let columns = elg! {
+        NavigationSplitView {
+            Rectangle().frame(10, 10)
+            Rectangle().frame(10, 10)
+        }
+    };
+
+    let _ = columns.into_view();
+}
+
+#[test]
+fn a_navigation_split_view_of_one_column_is_a_usage_error() {
+    let made = std::panic::catch_unwind(|| {
+        let one = elg! {
+            NavigationSplitView {
+                Rectangle().frame(10, 10)
+            }
+        };
+
+        let _ = one.into_view();
+    });
+    let error = made.expect_err("one column is not a split view");
+
+    assert!(error.downcast_ref::<elg_core::Error>().is_some());
+}
+
+#[test]
+fn a_navigation_stack_shows_the_root_and_makes_pages_of_routes() {
+    let path = State::new(Vec::<i32>::new());
+    let view = elg! {
+        NavigationStack(path, elg! { Rectangle().frame(30, 30) }, |route: &i32| {
+            let route = *route;
+
+            elg! { Text("page {route}") }.into_view()
+        })
+    };
+
+    let (width, height) = size_of(view.into_view());
+
+    assert!(width > 0.0 && height > 0.0);
+}
