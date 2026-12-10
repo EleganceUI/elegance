@@ -6,6 +6,7 @@ use crate::control::length_here;
 use crate::foreach::{ForEach, ForEachItem, ItemKey, Items};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::theme::ThemeColor;
@@ -47,13 +48,15 @@ impl StackSeparators {
     }
 
     /// Left clear at the leading end of each line.
-    pub fn inset(mut self, inset: f32) -> Self {
+    pub fn inset(mut self, inset: impl Number) -> Self {
+        let inset = inset.to_f32();
         self.inset = Some(inset);
 
         self
     }
 
-    pub fn thickness(mut self, thickness: f32) -> Self {
+    pub fn thickness(mut self, thickness: impl Number) -> Self {
+        let thickness = thickness.to_f32();
         self.thickness = Some(thickness);
 
         self
@@ -104,7 +107,8 @@ macro_rules! lazy_stack {
             }
 
             /// The space between the items; 8 points by default.
-            pub fn spacing(mut self, spacing: f32) -> Self {
+            pub fn spacing(mut self, spacing: impl Number) -> Self {
+                let spacing = spacing.to_f32();
                 self.0.spacing = Some(spacing);
 
                 self

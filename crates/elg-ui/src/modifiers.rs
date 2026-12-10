@@ -3,6 +3,7 @@
 
 use crate::layout::{Layout, aligned_position};
 use crate::paint::DisplayList;
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -725,7 +726,9 @@ pub trait ViewExt: IntoView + Sized {
     }
 
     /// A frame of fixed dimensions, with the content aligned in it.
-    fn frame(self, width: f32, height: f32) -> View {
+    fn frame(self, width: impl Number, height: impl Number) -> View {
+        let width = width.to_f32();
+        let height = height.to_f32();
         self.frame_with(FrameOptions {
             width: Some(width),
             height: Some(height),
@@ -739,7 +742,8 @@ pub trait ViewExt: IntoView + Sized {
     }
 
     /// Stacks give views of higher priority room first.
-    fn layout_priority(self, priority: f32) -> View {
+    fn layout_priority(self, priority: impl Number) -> View {
+        let priority = priority.to_f32();
         self.layout_modifier(LayoutPriorityModifier { priority })
     }
 

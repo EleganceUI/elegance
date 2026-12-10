@@ -194,3 +194,21 @@ impl IntoProp<f32> for i32 {
         Prop::Value(self as f32)
     }
 }
+
+/// A number of any type, as a length in points: what a view takes where a plain `12` or `12.0`
+/// reads naturally, as in `VStack(spacing: 12)`.
+pub trait Number: Copy {
+    fn to_f32(self) -> f32;
+}
+
+macro_rules! numbers {
+    ($($t:ty),*) => {$(
+        impl Number for $t {
+            fn to_f32(self) -> f32 {
+                self as f32
+            }
+        }
+    )*};
+}
+
+numbers!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize, f32, f64);

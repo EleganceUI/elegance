@@ -117,7 +117,12 @@ fn generate(dots: Dots) -> syn::Result<TokenStream> {
     // Namespace-only aliases describe existing blanket/IntoProp conversions, without adding
     // From impls that could overlap them. Sources always refer to the original marker table.
     let mut aliases = Vec::new();
+    let mut prop_namespaces: Vec<(Type, Vec<Type>)> = Vec::new();
     for (ty, sources) in dots.namespaces {
+        if let Some(inner) = prop_inner(&ty) {
+            prop_namespaces.push((inner, sources.clone()));
+        }
+
         let mut fields = Vec::new();
         for source in sources {
             let Some((_, names)) = targets.get(&quote!(#source).to_string()) else {
@@ -168,12 +173,76 @@ fn generate(dots: Dots) -> syn::Result<TokenStream> {
                 }
             }
         });
+    // A name is also a prop of each type it converts to, and of what the props of the namespaces
+    // take: `.accent` is a `ThemeColor`, which is a prop of a colour.
+    let mut prop_impls = Vec::new();
+    let mut made: Vec<(String, String)> = Vec::new();
+    let mut add_prop = |name: &Ident, target: &Type, body: TokenStream| {
+        let key = (name.to_string(), quote!(#target).to_string());
+
+        if made.contains(&key) {
+            return;
+        }
+
+        made.push(key);
+        prop_impls.push(quote! {
+            impl ::elegance::IntoProp<#target> for #name {
+                fn into_prop(self) -> ::elegance::Prop<#target> {
+                    #body
+                }
+            }
+        });
+    };
+
+    for entry in &dots.entries {
+        for (ty, value) in &entry.conversions {
+            add_prop(&entry.name, ty, quote!(::elegance::Prop::Value(#value)));
+        }
+    }
+
+    for (prop, sources) in &prop_namespaces {
+        for source in sources {
+            for entry in &dots.entries {
+                for (ty, value) in &entry.conversions {
+                    if quote!(#ty).to_string() == quote!(#source).to_string() {
+                        add_prop(
+                            &entry.name,
+                            prop,
+                            quote!(::elegance::IntoProp::<#prop>::into_prop(#value)),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     let fields = dots.entries.iter().map(|e| &e.name);
     Ok(quote! {
         #(#markers)*
+        #(#prop_impls)*
         /// All leading-dot markers, for receivers without typed completion helpers.
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
         pub struct Values { #(pub #fields: #fields),* }
         #(#namespaces)*
     })
+}
+
+/// `X` of `Prop<X>`.
+fn prop_inner(ty: &Type) -> Option<Type> {
+    let Type::Path(path) = ty else {
+        return None;
+    };
+    let last = path.path.segments.last()?;
+
+    if last.ident != "Prop" {
+        return None;
+    }
+
+    match &last.arguments {
+        syn::PathArguments::AngleBracketed(arguments) => match arguments.args.first()? {
+            syn::GenericArgument::Type(inner) => Some(inner.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
 }

@@ -230,3 +230,21 @@ impl<T: 'static> From<Binding<T>> for Signal<T> {
         Self::new(move || binding.get())
     }
 }
+
+impl<T: std::fmt::Display + 'static> std::fmt::Display for Computed<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.with(|value| value.fmt(f))
+    }
+}
+
+impl<T: std::fmt::Display + 'static> std::fmt::Display for Binding<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (self.getter)().fmt(f)
+    }
+}
+
+impl<T: std::fmt::Display + 'static> std::fmt::Display for Signal<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (self.getter)().fmt(f)
+    }
+}

@@ -170,7 +170,7 @@ pub use progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
     ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
 };
-pub use prop::{IntoProp, Prop};
+pub use prop::{IntoProp, Number, Prop};
 pub use raster::{
     ImageInfo, ImageLimits, decode_image, max_texture_side, probe_image, set_max_texture_side,
 };

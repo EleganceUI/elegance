@@ -5,6 +5,7 @@ use crate::layout::Layout;
 use crate::paint::{
     DisplayList, contains_scroll, draw_bounds, filtered, is_clear, scaled, translate, with_opacity,
 };
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
 use crate::tree::{Change, ElementId, ElementKind};
@@ -88,7 +89,8 @@ enum FilterKind {
 }
 
 impl FilterKind {
-    fn matrix(self, amount: f32, color: Color) -> ColorMatrix {
+    fn matrix(self, amount: impl Number, color: Color) -> ColorMatrix {
+        let amount = amount.to_f32();
         match self {
             Self::Brightness => ColorMatrix::brightness(amount),
             Self::Contrast => ColorMatrix::contrast(amount),
@@ -730,7 +732,8 @@ pub trait EffectsExt: IntoView + Sized {
     }
 
     /// Clips to a rounded rectangle.
-    fn corner_radius(self, radius: f32) -> View {
+    fn corner_radius(self, radius: impl Number) -> View {
+        let radius = radius.to_f32();
         self.clip_shape(Shape::rounded_rectangle(radius))
     }
 

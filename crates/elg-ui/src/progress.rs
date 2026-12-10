@@ -11,6 +11,7 @@ use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::stroke_command;
 use crate::theme::{ThemeColor, TintKey};
@@ -505,7 +506,8 @@ impl LinearProgressStyle {
     }
 
     /// The height of the bar, in points.
-    pub fn thickness(mut self, thickness: f32) -> Self {
+    pub fn thickness(mut self, thickness: impl Number) -> Self {
+        let thickness = thickness.to_f32();
         self.thickness = Some(thickness);
 
         self
@@ -552,14 +554,16 @@ impl CircularProgressStyle {
     }
 
     /// The diameter of the ring, in points.
-    pub fn size(mut self, size: f32) -> Self {
+    pub fn size(mut self, size: impl Number) -> Self {
+        let size = size.to_f32();
         self.size = Some(size);
 
         self
     }
 
     /// The width of the line of the ring, in points.
-    pub fn line_width(mut self, width: f32) -> Self {
+    pub fn line_width(mut self, width: impl Number) -> Self {
+        let width = width.to_f32();
         self.line_width = Some(width);
 
         self

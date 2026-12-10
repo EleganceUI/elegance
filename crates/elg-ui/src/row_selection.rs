@@ -13,6 +13,7 @@ use crate::focus::{FocusKey, FocusManager};
 use crate::font::FontExt;
 use crate::foreach::{ForEachItem, IntoItemKey, ItemKey, Items};
 use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::theme::{ForegroundKey, ThemeColor, TintKey};
@@ -606,7 +607,8 @@ impl HighlightRowStyle {
         self
     }
 
-    pub fn corner_radius(mut self, radius: f32) -> Self {
+    pub fn corner_radius(mut self, radius: impl Number) -> Self {
+        let radius = radius.to_f32();
         self.corner_radius = radius;
 
         self

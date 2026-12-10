@@ -10,6 +10,7 @@ use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
 use crate::font::FontExt;
 use crate::modifiers::ViewExt;
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer};
@@ -222,28 +223,32 @@ impl SwitchToggleStyle {
         self
     }
 
-    pub fn width(mut self, width: f32) -> Self {
+    pub fn width(mut self, width: impl Number) -> Self {
+        let width = width.to_f32();
         self.width = Some(width);
 
         self
     }
 
     /// The height of the track; the knob is as tall, less its insets.
-    pub fn height(mut self, height: f32) -> Self {
+    pub fn height(mut self, height: impl Number) -> Self {
+        let height = height.to_f32();
         self.height = Some(height);
 
         self
     }
 
     /// The space between the knob and the edge of the track.
-    pub fn knob_inset(mut self, inset: f32) -> Self {
+    pub fn knob_inset(mut self, inset: impl Number) -> Self {
+        let inset = inset.to_f32();
         self.knob_inset = Some(inset);
 
         self
     }
 
     /// The space between the label and the switch.
-    pub fn spacing(mut self, spacing: f32) -> Self {
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        let spacing = spacing.to_f32();
         self.spacing = Some(spacing);
 
         self

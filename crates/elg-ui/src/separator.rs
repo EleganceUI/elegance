@@ -2,6 +2,7 @@
 
 use crate::environment::EnvironmentValues;
 use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::theme::ThemeColor;
@@ -48,14 +49,16 @@ impl Separator {
     }
 
     /// The thickness of the line, in points.
-    pub fn thickness(mut self, thickness: f32) -> Self {
+    pub fn thickness(mut self, thickness: impl Number) -> Self {
+        let thickness = thickness.to_f32();
         self.thickness = Some(thickness);
 
         self
     }
 
     /// Left clear at both ends of the line.
-    pub fn inset(mut self, inset: f32) -> Self {
+    pub fn inset(mut self, inset: impl Number) -> Self {
+        let inset = inset.to_f32();
         self.inset = Some(inset);
 
         self

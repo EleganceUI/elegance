@@ -2,6 +2,7 @@
 
 use crate::layout::Layout;
 use crate::paint::{DisplayList, is_clear};
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -131,7 +132,8 @@ impl Shape {
     }
 
     /// A line of `width` points along the edge, half of it outside.
-    pub fn stroke(self, color: impl IntoProp<Color>, width: f32) -> Self {
+    pub fn stroke(self, color: impl IntoProp<Color>, width: impl Number) -> Self {
+        let width = width.to_f32();
         self.stroke_styled(
             color,
             StrokeStyle {
@@ -155,7 +157,8 @@ impl Shape {
 
     /// A line of `width` points inside the edge. A path has no inside to move it to: its line is
     /// on the edge.
-    pub fn stroke_border(mut self, color: impl IntoProp<Color>, width: f32) -> Self {
+    pub fn stroke_border(mut self, color: impl IntoProp<Color>, width: impl Number) -> Self {
+        let width = width.to_f32();
         self.stroke = Some(ShapeStroke {
             color: color.into_prop(),
             width,
@@ -221,11 +224,13 @@ pub trait ShapeExt: IntoShape + Sized {
         self.into_shape().fill(style)
     }
 
-    fn stroke(self, color: impl IntoProp<Color>, width: f32) -> Shape {
+    fn stroke(self, color: impl IntoProp<Color>, width: impl Number) -> Shape {
+        let width = width.to_f32();
         self.into_shape().stroke(color, width)
     }
 
-    fn stroke_border(self, color: impl IntoProp<Color>, width: f32) -> Shape {
+    fn stroke_border(self, color: impl IntoProp<Color>, width: impl Number) -> Shape {
+        let width = width.to_f32();
         self.into_shape().stroke_border(color, width)
     }
 }

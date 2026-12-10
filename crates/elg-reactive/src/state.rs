@@ -94,3 +94,11 @@ impl<T: PartialEq + 'static> State<T> {
         self.set_unconditional(value);
     }
 }
+
+/// A state formats as the value it holds, which reads it as `with` does: where it is made, a text
+/// that shows a state follows it.
+impl<T: std::fmt::Display + 'static> std::fmt::Display for State<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.with(|value| value.fmt(f))
+    }
+}

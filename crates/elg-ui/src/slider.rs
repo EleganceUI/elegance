@@ -14,6 +14,7 @@ use crate::focus_ring::Ring;
 use crate::layout::Layout;
 use crate::modifiers::{FrameOptions, ViewExt};
 use crate::paint::DisplayList;
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::ZStack;
@@ -834,14 +835,16 @@ impl KnobSliderStyle {
     }
 
     /// The height of the track and the fill.
-    pub fn track_thickness(mut self, thickness: f32) -> Self {
+    pub fn track_thickness(mut self, thickness: impl Number) -> Self {
+        let thickness = thickness.to_f32();
         self.track_thickness = Some(thickness);
 
         self
     }
 
     /// The diameter of the knob.
-    pub fn knob_size(mut self, size: f32) -> Self {
+    pub fn knob_size(mut self, size: impl Number) -> Self {
+        let size = size.to_f32();
         self.knob_size = Some(size);
 
         self

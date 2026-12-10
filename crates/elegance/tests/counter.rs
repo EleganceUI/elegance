@@ -1,0 +1,75 @@
+//! The DSL makes views of the elements of the framework.
+
+use elegance::prelude::*;
+
+fn counter(count: State<i32>) -> View {
+    let step = count.clone();
+
+    elg! {
+        VStack(spacing: 16) {
+            Text("{count}")
+            Button("+", move || step.set(step.get() + 1))
+        }
+    }
+    .into_view()
+}
+
+#[test]
+fn a_view_made_with_the_dsl_is_a_view() {
+    let _ = counter(State::new(0));
+}
+
+#[component]
+fn Row(title: String, #[prop(default)] _bold: bool) -> impl IntoView {
+    elg! {
+        HStack(alignment: .center, spacing: 8) {
+            Text("{title}").font(.headline).foreground_style(.accent)
+            Spacer()
+        }
+    }
+}
+
+#[test]
+fn a_component_with_props_dot_values_and_modifiers_is_a_view() {
+    let shown = State::new(true);
+    let view = elg! {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Todos").font(.large_title)
+            Row(title: "One".to_owned(), _bold: true)
+            if shown.get() {
+                Text("Visible").opacity(0.5)
+            } else {
+                Text("Hidden")
+            }
+        }
+        .padding(24)
+    };
+
+    let _ = view.into_view();
+}
+
+#[test]
+fn a_view_made_with_the_dsl_is_laid_out_as_the_views_it_names() {
+    use elg_geometry::{Point, ProposedSize};
+    use elg_ui::{EnvironmentValues, Mount, TreeRef};
+
+    let view = elg! {
+        VStack(spacing: 10) {
+            Rectangle().fill(.accent).frame(50, 20)
+            Rectangle().fill(.danger).frame(30, 10)
+        }
+    };
+    let tree = TreeRef::new();
+    let mount = Mount::new(&tree, &view.into_view(), EnvironmentValues::new());
+    let proposal = ProposedSize {
+        width: Some(200.0),
+        height: Some(200.0),
+    };
+
+    tree.place_settled(mount.root(), Point::default(), proposal);
+
+    let frame = tree.frame(mount.root()).expect("it is placed");
+
+    // The wider of the two, and the two heights with the spacing between.
+    assert_eq!((frame.width, frame.height), (50.0, 40.0));
+}

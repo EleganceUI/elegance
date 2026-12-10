@@ -885,7 +885,8 @@ pub fn expand(input: TokenStream) -> TokenStream {
     let view = format_ident!("__elg_view", span = Span::mixed_site());
     quote!({
         #[allow(unused_imports)]
-        use ::elegance::__private::{ElgChildren as _, ElgNew as _, ViewExt as _};
+        use ::elegance::__private::traits::*;
+        use ::elegance::__private::{ElgChildren as _, ElgNew as _};
         let #view = #body;
         #(#errors;)*
         #view

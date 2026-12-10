@@ -3,6 +3,7 @@
 
 use crate::layout::{Layout, aligned_position};
 use crate::paint::{DisplayList, draw_bounds};
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::{IntoShape, Shape};
 use crate::tree::{ElementId, ElementKind};
@@ -235,12 +236,19 @@ pub trait DecorationExt: IntoView + Sized {
     }
 
     /// A line of `width` points inside the edge of this view.
-    fn border(self, color: impl IntoProp<Color>, width: f32) -> View {
+    fn border(self, color: impl IntoProp<Color>, width: impl Number) -> View {
+        let width = width.to_f32();
         self.border_in(color, width, Shape::rectangle())
     }
 
     /// A line of `width` points inside the edge of `shape` over this view.
-    fn border_in(self, color: impl IntoProp<Color>, width: f32, shape: impl IntoShape) -> View {
+    fn border_in(
+        self,
+        color: impl IntoProp<Color>,
+        width: impl Number,
+        shape: impl IntoShape,
+    ) -> View {
+        let width = width.to_f32();
         self.overlay(shape.into_shape().stroke_border(color, width))
     }
 

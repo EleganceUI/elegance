@@ -3,6 +3,7 @@
 use crate::container::{ContainerLayout, container};
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
 use crate::modifiers::LayoutChild;
+use crate::prop::Number;
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{
@@ -535,14 +536,16 @@ stack_view!(
 
 impl VStack {
     /// Where narrower children go across the stack.
-    pub fn alignment(mut self, alignment: HorizontalAlignment) -> Self {
+    pub fn alignment(mut self, alignment: impl Into<HorizontalAlignment>) -> Self {
+        let alignment = alignment.into();
         self.layout.alignment = alignment;
 
         self
     }
 
     /// The gap between children, instead of the default.
-    pub fn spacing(mut self, spacing: f32) -> Self {
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        let spacing = spacing.to_f32();
         self.layout.spacing = Some(spacing);
 
         self
@@ -551,14 +554,16 @@ impl VStack {
 
 impl HStack {
     /// Where shorter children go across the stack.
-    pub fn alignment(mut self, alignment: VerticalAlignment) -> Self {
+    pub fn alignment(mut self, alignment: impl Into<VerticalAlignment>) -> Self {
+        let alignment = alignment.into();
         self.layout.alignment = alignment;
 
         self
     }
 
     /// The gap between children, instead of the default.
-    pub fn spacing(mut self, spacing: f32) -> Self {
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        let spacing = spacing.to_f32();
         self.layout.spacing = Some(spacing);
 
         self
@@ -567,7 +572,8 @@ impl HStack {
 
 impl ZStack {
     /// Where each child goes in the stack.
-    pub fn alignment(mut self, alignment: Alignment) -> Self {
+    pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
+        let alignment = alignment.into();
         self.layout.alignment = alignment;
 
         self
@@ -616,7 +622,8 @@ impl Spacer {
     }
 
     /// The shortest it gets.
-    pub fn min_length(mut self, min_length: f32) -> Self {
+    pub fn min_length(mut self, min_length: impl Number) -> Self {
+        let min_length = min_length.to_f32();
         self.min_length = min_length;
 
         self

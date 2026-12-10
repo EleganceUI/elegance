@@ -2,6 +2,7 @@
 //! that they are drawn with.
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::theme::ForegroundKey;
 use crate::view::{IntoView, View};
@@ -96,7 +97,8 @@ impl Font {
         self.weight(Weight::Bold)
     }
 
-    pub fn with_size(mut self, size: f32) -> Self {
+    pub fn with_size(mut self, size: impl Number) -> Self {
+        let size = size.to_f32();
         self.size = size;
 
         self

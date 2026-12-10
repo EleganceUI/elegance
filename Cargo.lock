@@ -778,6 +778,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
+name = "elegance"
+version = "0.1.0"
+dependencies = [
+ "elegance-macros",
+ "elg-animation",
+ "elg-app",
+ "elg-core",
+ "elg-geometry",
+ "elg-paint",
+ "elg-platform",
+ "elg-reactive",
+ "elg-ui",
+]
+
+[[package]]
 name = "elegance-macros"
 version = "0.1.0"
 dependencies = [

@@ -7,6 +7,7 @@ use crate::font::{Font, FontKey};
 use crate::icons::resolve;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::raster::{ImageAsset, ImageLimits, Source, load_asset};
 use crate::stacks::{HStack, ZStack};
@@ -88,7 +89,8 @@ impl Image {
     }
 
     /// How many pixels of a picture make a point; below 1 counts as 1.
-    pub fn scale(mut self, scale: f32) -> Self {
+    pub fn scale(mut self, scale: impl Number) -> Self {
+        let scale = scale.to_f32();
         if let Kind::Raster { scale: own, .. } = &mut self.kind {
             *own = if scale > 0.0 { scale } else { 1.0 };
         }

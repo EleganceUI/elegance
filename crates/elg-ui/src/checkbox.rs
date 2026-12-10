@@ -8,6 +8,7 @@ use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
 use crate::font::FontExt;
 use crate::modifiers::ViewExt;
+use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::HStack;
@@ -233,13 +234,15 @@ impl BoxCheckboxStyle {
     }
 
     /// The width and height of the box.
-    pub fn size(mut self, size: f32) -> Self {
+    pub fn size(mut self, size: impl Number) -> Self {
+        let size = size.to_f32();
         self.size = Some(size);
 
         self
     }
 
-    pub fn corner_radius(mut self, radius: f32) -> Self {
+    pub fn corner_radius(mut self, radius: impl Number) -> Self {
+        let radius = radius.to_f32();
         self.corner_radius = Some(radius);
 
         self
@@ -266,7 +269,8 @@ impl BoxCheckboxStyle {
         self
     }
 
-    pub fn border_width(mut self, width: f32) -> Self {
+    pub fn border_width(mut self, width: impl Number) -> Self {
+        let width = width.to_f32();
         self.border_width = Some(width);
 
         self
@@ -280,7 +284,8 @@ impl BoxCheckboxStyle {
     }
 
     /// The space between the box and the label.
-    pub fn spacing(mut self, spacing: f32) -> Self {
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        let spacing = spacing.to_f32();
         self.spacing = Some(spacing);
 
         self
