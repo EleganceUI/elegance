@@ -476,3 +476,36 @@ fn the_sidebar_slides_in_while_the_detail_gives_up_its_width_when_it_is_shown_in
 
     set_frame_time(0.0);
 }
+
+#[test]
+fn a_sidebar_that_was_dragged_and_is_shown_again_has_its_ideal_width() {
+    let shown = elg_reactive::State::new(true);
+    let mut window = toggled_split(&shown);
+
+    // Dragged from 240 to 300.
+    window.move_to(240.5, 50.0);
+    window.down(240.5, 50.0);
+    window.move_to(300.5, 50.0);
+    window.up(300.5, 50.0);
+    window.frame();
+    window.relayout();
+
+    assert!(
+        near(clips(&window)[0].rect.width, 300.0),
+        "{:?}",
+        clips(&window)[0].rect
+    );
+
+    shown.set(false);
+    window.frame();
+    window.relayout();
+    shown.set(true);
+    window.frame();
+    window.relayout();
+
+    assert!(
+        near(clips(&window)[0].rect.width, 240.0),
+        "{:?}",
+        clips(&window)[0].rect
+    );
+}
