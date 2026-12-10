@@ -155,6 +155,8 @@ struct Run<'a> {
     exit_error: Option<AppException>,
     /// What the render thread ended with, when it ended before the run did.
     render_error: Option<Error>,
+    /// A window lost the keyboard focus since the events of the turn were looked at.
+    focus_lost: bool,
 }
 
 impl Drop for Run<'_> {
@@ -204,6 +206,7 @@ pub(crate) fn run(
         quit: false,
         exit_error: None,
         render_error: None,
+        focus_lost: false,
     };
 
     let started = run.start(pending);
@@ -535,9 +538,8 @@ impl Run<'_> {
         match event {
             Event::Quit => self.quit = true,
             Event::Wake => {}
-            Event::Exposed(window)
-            | Event::Resized { window, .. }
-            | Event::ScaleChanged { window, .. } => {
+            Event::Exposed(window) => self.mark_dirty(window),
+            Event::Resized { window, .. } | Event::ScaleChanged { window, .. } => {
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
             }
@@ -602,21 +604,23 @@ impl Run<'_> {
             .map(|popup| popup.on_close.clone())
     }
 
-    /// A window of the app gained or lost the keyboard focus. Popups never have it. When none of
-    /// the windows of the app does, the popups that a press outside closes go, as the user's
-    /// going elsewhere is a press outside.
+    /// A window of the app gained or lost the keyboard focus, which is looked at once the events of
+    /// the turn have all been heard: one window losing it as another gains it is no loss.
     fn focus_changed(&mut self, window: WindowId, focused: bool) {
-        let Some(live) = self
-            .live
-            .iter_mut()
-            .find(|w| w.id == window && !w.closed && w.popup.is_none())
-        else {
-            return;
-        };
+        if let Some(live) = self.live.iter_mut().find(|w| w.id == window && !w.closed) {
+            live.focused = focused;
 
-        live.focused = focused;
+            if !focused {
+                self.focus_lost = true;
+            }
+        }
+    }
 
-        if focused || self.live.iter().any(|w| w.popup.is_none() && w.focused) {
+    /// When none of the windows of the app has the keyboard focus after one lost it, the popups that
+    /// a press outside closes go, as the user's going elsewhere is a press outside.
+    fn check_focus(&mut self) {
+        if !std::mem::take(&mut self.focus_lost) || self.live.iter().any(|w| !w.closed && w.focused)
+        {
             return;
         }
 
@@ -875,6 +879,8 @@ impl Run<'_> {
     /// Does what views asked of the host of popups: opens the windows, takes them away, and tells
     /// them where what they are near is.
     fn process_popups(&mut self) {
+        self.check_focus();
+
         let parents: Vec<(WindowId, Vec<PopupOp>)> = self
             .live
             .iter()
@@ -1188,6 +1194,10 @@ impl Run<'_> {
     /// What floats near a window is put again by where the window is, as it moved or changed size.
     fn replace_popups_of(&mut self, window: WindowId) {
         // Menus do not follow: they close, as they are the user's passing business.
+        let moved_is_popup = self
+            .live
+            .iter()
+            .any(|w| w.id == window && w.popup.is_some());
         let menus = self.live.iter().any(|w| {
             !w.closed
                 && w.popup
@@ -1195,7 +1205,8 @@ impl Run<'_> {
                     .is_some_and(|popup| popup.menu && popup.parent == window)
         });
 
-        if menus {
+        // A popup that fits itself again moves and changes size without the menus closing.
+        if menus && !moved_is_popup {
             self.close_menus_from(0);
         }
 

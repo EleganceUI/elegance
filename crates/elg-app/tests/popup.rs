@@ -11,6 +11,7 @@ use elg_app::{
 use elg_paint::Color;
 use elg_platform::Event;
 use elg_reactive::State;
+use elg_ui::ContextMenuExt;
 use elg_ui::{
     EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt, ZStack,
 };
@@ -546,4 +547,104 @@ fn escape_closes_a_menu_and_a_press_in_the_window_closes_it_without_reaching_wha
     });
 
     assert_eq!((chosen, made, destroyed), (0, 1, 1));
+}
+
+#[test]
+fn a_menu_stays_open_when_the_parent_is_redrawn_or_focus_goes_from_it_to_the_menu() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let (parent, menu) = (elg_platform::WindowId(1), elg_platform::WindowId(2));
+
+    // What a window system does as the pointer goes into the menu: the window is exposed, and focus
+    // goes from the window to the menu in the same breath.
+    let (chosen, made, destroyed) = with_menu_open(move |control| {
+        control.send(Event::Exposed(parent));
+        control.send(Event::FocusChanged {
+            window: parent,
+            focused: false,
+        });
+        control.send(Event::FocusChanged {
+            window: menu,
+            focused: true,
+        });
+    });
+
+    assert_eq!((chosen, made, destroyed), (0, 1, 0));
+}
+
+#[test]
+fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let window = elg_platform::WindowId(1);
+    let view = Rectangle.fill(Color::hex(0xDDDDDD)).context_menu(|| {
+        elg_ui::Menu::new()
+            .child(elg_ui::MenuItem::new("Copy", || {}))
+            .into_view()
+    });
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Context").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    // A right press and release near the bottom right corner.
+                    6 => {
+                        for pressed in [true, false] {
+                            log.send(Event::Input {
+                                window,
+                                event: InputEvent::PointerButton {
+                                    pressed,
+                                    position: (390.0, 290.0),
+                                    button: elg_app::PointerButton::Right,
+                                    clicks: 1,
+                                    modifiers: elg_app::Modifiers::default(),
+                                },
+                            });
+                        }
+                    }
+                    12 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let frames = h.control.popup_frames.borrow();
+    let (_, (x, y, width, height)) = frames.last().copied().expect("the menu was put");
+
+    // The display is 800 by 600: the menu is not made to fit the window of the app, and it is by the
+    // pointer, on the side that has room.
+    assert!(
+        x + width > 400.0 || y + height > 300.0,
+        "{:?}",
+        (x, y, width, height)
+    );
+    assert!(x + width <= 800.0 && y + height <= 600.0);
 }
