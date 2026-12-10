@@ -8,7 +8,7 @@ use elg_geometry::Rect;
 use elg_reactive::State;
 use elg_ui::{
     EffectsExt, EnvironmentExt, FloatingBoundary, FloatingExt, FloatingOptions, IntoView,
-    PopupHost, PopupHostKey, PopupRequest, ViewExt, window_layer,
+    PopupHost, PopupHostKey, PopupRequest, TooltipExt, ViewExt, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,6 +21,8 @@ struct Recording {
     /// What to call to close a popup as the user does.
     on_close: RefCell<Vec<Rc<dyn Fn()>>>,
     made: Cell<u32>,
+    /// Whether each popup asked for was a tooltip.
+    tooltips: RefCell<Vec<bool>>,
 }
 
 impl PopupHost for Recording {
@@ -29,6 +31,7 @@ impl PopupHost for Recording {
 
         self.made.set(popup as u32);
         self.opened.borrow_mut().push((popup, request.anchor));
+        self.tooltips.borrow_mut().push(request.tooltip);
         self.on_close.borrow_mut().push(request.on_close);
 
         popup
@@ -156,4 +159,31 @@ fn content_with_no_host_or_for_the_window_is_drawn_in_the_window() {
 
     assert!(host.opened.borrow().is_empty());
     assert!(without.tree.paint(without.root, 1.0).commands.len() > 1);
+}
+
+#[test]
+fn a_tooltip_for_the_screen_is_a_popup_that_is_a_tooltip_once_the_pointer_has_rested() {
+    let host = Rc::new(Recording::default());
+    let view = square()
+        .frame(50.0, 20.0)
+        .tooltip(
+            || square().frame(80.0, 40.0).into_view(),
+            elg_ui::TooltipOptions {
+                delay: 0.0,
+                boundary: FloatingBoundary::Screen,
+                ..elg_ui::TooltipOptions::default()
+            },
+        )
+        .environment::<PopupHostKey>(Some(host.clone() as Rc<dyn PopupHost>));
+    let mut window = Window::sized(window_layer(view), 400.0, 300.0);
+    let clock = common::Clock::start();
+
+    layout(&mut window);
+    window.move_to(10.0, 10.0);
+    clock.advance(1.0);
+    layout(&mut window);
+    clock.advance(1.0);
+    layout(&mut window);
+
+    assert_eq!(*host.tooltips.borrow(), [true]);
 }

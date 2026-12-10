@@ -928,7 +928,7 @@ impl Run<'_> {
             resizable: false,
             popup: Some(PopupSpec {
                 parent,
-                tooltip: false,
+                tooltip: request.tooltip,
             }),
             ..elg_platform::WindowDesc::default()
         };

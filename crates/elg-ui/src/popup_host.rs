@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 /// Content that is to float in a window of its own.
 pub struct PopupRequest {
+    /// A tooltip, which only shows something: the window system may treat it differently.
+    pub tooltip: bool,
     pub placement: FloatingPlacement,
     /// What it is near, in the logical points of the window that asks, as it is drawn.
     pub anchor: Rect,

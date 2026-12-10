@@ -179,11 +179,8 @@ impl Shared {
     /// Asks the host of popup windows to show the content, if there is one and the content is for
     /// the screen. Returns whether it was asked.
     fn open_in_window_of_its_own(self: &Rc<Self>) -> bool {
-        // Menus and tooltips are still drawn in the window.
-        if self.options.boundary != FloatingBoundary::Screen
-            || self.kind.menu
-            || self.kind.look_only
-        {
+        // Menus are still drawn in the window.
+        if self.options.boundary != FloatingBoundary::Screen || self.kind.menu {
             return false;
         }
 
@@ -195,6 +192,7 @@ impl Shared {
         };
         let content = self.content.clone();
         let popup = host.open(PopupRequest {
+            tooltip: self.kind.look_only,
             placement: self.options.placement,
             anchor,
             content: Rc::new(move |environment| content(environment)),

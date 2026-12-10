@@ -263,6 +263,12 @@ impl State {
 
             let result = match event_loop.create_window(attributes) {
                 Ok(window) => {
+                    // A tooltip is only looked at: the pointer goes through it to the window below,
+                    // so that it does not leave the view that the tooltip is for.
+                    if desc.popup.is_some_and(|popup| popup.tooltip) {
+                        let _ = window.set_cursor_hittest(false);
+                    }
+
                     // Before the window is shown; it is not, and nothing is asked of a screen reader
                     // until it asks.
                     let access = self
