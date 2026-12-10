@@ -229,6 +229,11 @@ impl ElementKind for BranchElement {
         }
     }
 
+    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+        self.content(layout, id)
+            .map_or_else(Default::default, |content| layout.grid_cell(content))
+    }
+
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
         self.content(layout, id)
             .map_or(0.0, |content| layout.layout_priority(content))

@@ -152,11 +152,11 @@ fn a_character_that_asks_for_emoji_with_a_selector_leaves_the_font_that_has_it_p
 }
 
 #[test]
-fn a_font_that_only_has_bitmaps_for_a_character_is_not_taken_for_one_that_draws_it() {
+fn a_character_with_no_glyph_in_a_font_is_not_taken_for_drawn_there() {
     let f = fonts();
 
-    // Primary has glyph shapes for its characters; a character with no outline in a font does not
-    // count as drawn there, which keeps bitmap-only emoji fonts from drawing nothing.
+    // Primary has glyph shapes for a, b, a space and a heart; the rest has no glyph in it. The
+    // colour font has layers, and so counts as a colour font; the primary has none.
     assert!(f.library.draws(f.primary, 'a'));
     assert!(!f.library.draws(f.primary, 'c'));
     assert!(f.library.draws(f.primary, ' '));

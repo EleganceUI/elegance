@@ -200,8 +200,20 @@ fn the_cells_of_a_for_each_flow_like_the_other_children_and_follow_the_list() {
         ],
     );
 
+    items.set(vec![1, 2, 3, 4]);
     window.frame();
     window.relayout();
+
+    // The list grew by one, and its cell is the second of the second line.
+    assert_rects(
+        &rects(&window),
+        &[
+            (0.0, 0.0, 20.0, 10.0),
+            (20.0, 0.0, 20.0, 10.0),
+            (0.0, 10.0, 20.0, 10.0),
+            (20.0, 10.0, 20.0, 10.0),
+        ],
+    );
 }
 
 #[test]
@@ -343,10 +355,16 @@ fn what_is_offered_beyond_the_columns_goes_to_those_that_can_grow_and_less_makes
         "{wide:?}"
     );
 
-    // Offered 20, less than the 50 they ideally want: both are 20 / 50 as wide.
-    let narrow = size_of(&table(20.0));
+    // Offered 20, less than the 50 they ideally want (40, and 10 for the view that takes what it is
+    // given): both columns are 20 / 50 as wide, which is 16 and 4.
+    let narrow = rects(&table(20.0));
 
-    assert!(narrow.width <= 20.0 + 1e-3, "{narrow:?}");
+    // The box of 40 keeps its size however narrow its column is: where the second column starts and
+    // how wide it is are the columns'.
+    assert!(
+        near(narrow[1].x, 16.0) && near(narrow[1].width, 4.0),
+        "{narrow:?}"
+    );
 }
 
 #[test]
@@ -383,4 +401,19 @@ fn a_for_each_of_rows_makes_a_row_for_each_item() {
 
     assert_eq!(rects(&window).len(), 4);
     assert_eq!(size_of(&window), Size::new(28.0, 28.0));
+}
+
+#[test]
+fn a_cell_inside_a_branch_keeps_what_it_says_to_the_grid() {
+    let on = State::new(true);
+    let table = Grid::new()
+        .alignment(Alignment::TOP_LEADING)
+        .child(row(vec![boxed(10.0, 10.0), boxed(10.0, 10.0)]))
+        .child(GridRow::new().child(elg_ui::If::new(on, boxed(100.0, 10.0).grid_cell_columns(2))));
+    let window = Window::sized(table, 300.0, 300.0);
+    let found = rects(&window);
+
+    // The span comes through the branch: the two columns are 46 wide each and the second cell of the
+    // first row starts after the first and the 8, as in the test of spans.
+    assert!(near(found[1].x, 54.0), "{found:?}");
 }

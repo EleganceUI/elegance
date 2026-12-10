@@ -255,8 +255,8 @@ impl FontLibrary {
             .is_some_and(|loaded| loaded.has_colr || loaded.has_bitmaps)
     }
 
-    /// Whether `font` has something to draw for `c`: a glyph with an outline or colour layers, or
-    /// one for a space that draws nothing. A font with only bitmaps for it does not.
+    /// Whether `font` has something to draw for `c`: a glyph with an outline, colour layers or a
+    /// picture, or one for a space that draws nothing. A glyph with none of them is not drawn there.
     pub fn draws(&self, font: FontId, c: char) -> bool {
         self.with_face(font, |face| {
             let Some(glyph) = face.glyph_index(c) else {
