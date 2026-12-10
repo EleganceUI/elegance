@@ -413,3 +413,68 @@ fn a_page_that_grows_to_its_largest_size_and_fills_up_draws_without_errors() {
         context.errors().first()
     );
 }
+
+#[test]
+fn a_colour_glyph_is_drawn_in_the_colours_of_its_layers() {
+    let Some(context) = context() else { return };
+    let mut library = elg_text::FontLibrary::new();
+    let colour = library
+        .register(
+            &include_bytes!("../../elg-text/tests/data/Colour.ttf")[..],
+            0,
+            elg_text::FontDescription {
+                family: "Colour".into(),
+                weight: elg_text::Weight::REGULAR,
+                italic: false,
+            },
+        )
+        .unwrap();
+    let fonts = std::sync::Arc::new(library);
+
+    // The face is a yellow square with a smaller black one in front, from the pen at x = 10 and on a
+    // baseline 40 below the top; the heart is a red square with the text colour, blue, in front.
+    let layout = fonts
+        .layout(
+            "\u{1F600}\u{2764}",
+            &elg_text::LayoutOptions::new(colour, 100.0),
+        )
+        .unwrap();
+    let runs = elg_display::GlyphRun::from_layout(
+        &fonts,
+        &layout,
+        FieldKind::Multi,
+        100.0,
+        Color::new(0.0, 0.0, 1.0, 1.0),
+        elg_geometry::Point::new(10.0, 0.0),
+        layout.width(),
+        elg_text::TextAlignment::Leading,
+        1.0,
+    );
+
+    assert_eq!(runs.len(), 4);
+
+    let commands = runs.into_iter().map(elg_display::Command::Glyphs).collect();
+    let frame = draw_text(&context, &fonts, 200, 120, commands);
+
+    let baseline = (fonts.metrics(colour).unwrap().ascent * 100.0).round() as usize;
+    let at = |x: f32, y: f32| frame.at(x as usize, baseline - (y as usize));
+
+    // Squares of 300 units start 100 units from the pen: 10 points in, and are 30 points wide; the
+    // ones in front are 15 wide. `face` is a distance from the pen of the face.
+    let face = |x: f32| 10.0 + x;
+    let yellow = at(face(35.0), 25.0);
+    let black = at(face(17.0), 7.0);
+
+    assert!(
+        yellow[0] > 200 && yellow[1] > 120 && yellow[2] < 60,
+        "{yellow:?}"
+    );
+    assert!(black[0] < 60 && black[1] < 60 && black[2] < 60, "{black:?}");
+
+    // The heart is the next glyph, 60 points on: red, and blue where the layer of the text is.
+    let red = at(face(60.0 + 35.0), 25.0);
+    let blue = at(face(60.0 + 17.0), 7.0);
+
+    assert!(red[0] > 200 && red[1] < 60 && red[2] < 60, "{red:?}");
+    assert!(blue[2] > 200 && blue[0] < 60, "{blue:?}");
+}

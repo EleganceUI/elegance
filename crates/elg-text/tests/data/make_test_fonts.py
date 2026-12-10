@@ -10,6 +10,9 @@ import struct
 
 UPEM = 1000
 
+# The side of the square of a glyph, 300 units unless it is here.
+SIZES = {"layer2": 150}
+
 
 def table(tag, data):
     return tag, data + b"\0" * (-len(data) % 4)
@@ -42,7 +45,7 @@ def build(glyph_names, cmap, colour=None, notdef_size=500):
             outlines.append(b"")
             advances.append(0)
         else:
-            outlines.append(square(300 if name != "wide" else 400))
+            outlines.append(square(SIZES.get(name, 300)))
             advances.append(600)
 
     glyf, loca = b"", b""
@@ -81,6 +84,11 @@ def build(glyph_names, cmap, colour=None, notdef_size=500):
         for base, base_layers in sorted(colour.items()):
             bases += struct.pack(">HHH", base, layer_count, len(base_layers))
             for glyph, rgba in base_layers:
+                if rgba is None:
+                    # The colour of the text.
+                    layers += struct.pack(">HH", glyph, 0xFFFF)
+                    layer_count += 1
+                    continue
                 if rgba not in palette:
                     palette.append(rgba)
                 layers += struct.pack(">HH", glyph, palette.index(rgba))
@@ -88,7 +96,7 @@ def build(glyph_names, cmap, colour=None, notdef_size=500):
         header = struct.pack(">HHIIH", 0, len(colour), 14, 14 + len(bases), layer_count)
         tables.append(table(b"COLR", header + bases + layers))
         records = b"".join(struct.pack(">BBBB", b, g, r, a) for r, g, b, a in palette)
-        cpal = struct.pack(">HHHHIH", 0, len(palette), 1, len(palette), 14 + 2, 0)
+        cpal = struct.pack(">HHHHIH", 0, len(palette), 1, len(palette), 14, 0)
         tables.append(table(b"CPAL", cpal + records))
 
     tables.sort()
@@ -110,12 +118,12 @@ def main():
         # What the primary has not: c, d, a CJK character and a plain face.
         "Fallback.ttf": build(["c", "d", "cjk", "face"],
                               {0x63: 1, 0x64: 2, 0x4E2D: 3, 0x1F600: 4}),
-        # Colour: the face in two layers, the heart in one, and a selector with no glyph.
+        # Colour: the face in two layers, the heart in two (one in the colour of the text), and a selector with no glyph.
         "Colour.ttf": build(
             ["layer1", "layer2", "face", "heart", "empty"],
             {0x1F600: 3, 0x2764: 4, 0xFE0F: 5},
             colour={3: [(1, (255, 200, 0, 255)), (2, (0, 0, 0, 255))],
-                    4: [(1, (255, 0, 0, 255))]},
+                    4: [(1, (255, 0, 0, 255)), (2, None)]},
         ),
     }
     for name, data in fonts.items():

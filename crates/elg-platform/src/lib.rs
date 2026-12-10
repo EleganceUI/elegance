@@ -14,7 +14,8 @@ pub use access::{
 };
 
 pub use fonts::{
-    fallback_font_candidates, system_font_candidates, system_font_file, warn_no_system_font,
+    emoji_font_candidates, fallback_font_candidates, system_font_candidates, system_font_file,
+    warn_no_system_font,
 };
 
 pub use input::{

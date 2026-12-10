@@ -64,6 +64,8 @@ impl Metrics {
 pub(crate) struct Loaded {
     pub(crate) data: Arc<[u8]>,
     pub(crate) metrics: Metrics,
+    /// Whether it has colour layers for some glyphs.
+    pub(crate) has_colour: bool,
 }
 
 pub(crate) struct FontEntry {
@@ -111,7 +113,13 @@ fn load(data: Arc<[u8]>, index: u32) -> Result<Loaded, ttf_parser::FaceParsingEr
         units_per_em: units,
     };
 
-    Ok(Loaded { data, metrics })
+    let has_colour = face.tables().colr.is_some();
+
+    Ok(Loaded {
+        data,
+        metrics,
+        has_colour,
+    })
 }
 
 /// The fonts an app registered, in registration order.
@@ -182,12 +190,10 @@ impl FontLibrary {
 
     /// Whether `font` has colour glyphs: layers of colours to draw some of its glyphs with.
     pub fn has_color_glyphs(&self, font: FontId) -> bool {
-        self.with_face(font, |face| {
-            let tables = face.tables();
-
-            tables.colr.is_some()
-        })
-        .unwrap_or(false)
+        self.fonts
+            .get(font.0 as usize)
+            .and_then(FontEntry::loaded)
+            .is_some_and(|loaded| loaded.has_colour)
     }
 
     /// Whether `font` has something to draw for `c`: a glyph with an outline or colour layers, or
@@ -200,7 +206,7 @@ impl FontLibrary {
 
             c.is_whitespace()
                 || face.glyph_bounding_box(glyph).is_some()
-                || face.is_color_glyph(glyph)
+                || self.colour_layers(font, u32::from(glyph.0)).is_some()
         })
         .unwrap_or(false)
     }

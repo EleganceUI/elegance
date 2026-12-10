@@ -2,6 +2,7 @@
 
 mod atlas;
 mod boundaries;
+mod colour;
 mod emoji;
 mod fallback;
 mod field;
@@ -14,6 +15,7 @@ mod wrap;
 
 pub use atlas::{AtlasPacker, GlyphKey, INITIAL_SIDE, MAX_SIDE, Placed, Slot};
 pub use boundaries::{character_boundary, paragraph_around, word_around};
+pub use colour::ColourLayer;
 pub use field::{FIELD_EM_PIXELS, FIELD_PADDING, FIELD_RANGE, FieldKind, GlyphField};
 pub use font::{FontDescription, FontId, FontLibrary, Metrics, Weight};
 pub use glyph_cache::{CacheKey, GlyphCache, stable_hash};

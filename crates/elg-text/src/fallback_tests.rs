@@ -233,3 +233,34 @@ fn a_font_registered_by_its_file_is_read_when_it_is_first_needed() {
 
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_colour_glyph_is_its_layers_with_their_colours_or_the_colour_of_the_text() {
+    let f = fonts();
+    let face = f
+        .library
+        .shape(f.colour, "\u{1F600}\u{2764}", SIZE)
+        .unwrap();
+
+    let first = f
+        .library
+        .colour_layers(f.colour, face.glyphs[0].glyph)
+        .unwrap();
+
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].color, Some([255, 200, 0, 255]));
+    assert_eq!(first[1].color, Some([0, 0, 0, 255]));
+    assert_ne!(first[0].glyph, first[1].glyph);
+
+    let heart = f
+        .library
+        .colour_layers(f.colour, face.glyphs[1].glyph)
+        .unwrap();
+
+    assert_eq!(heart[0].color, Some([255, 0, 0, 255]));
+    assert_eq!(heart[1].color, None, "the colour of the text");
+
+    // A glyph that is not a colour glyph, and a font with no colour, have no layers.
+    assert!(f.library.colour_layers(f.colour, first[0].glyph).is_none());
+    assert!(f.library.colour_layers(f.primary, 1).is_none());
+}

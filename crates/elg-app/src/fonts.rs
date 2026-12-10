@@ -2,7 +2,9 @@
 //! has it in.
 
 use elg_core::log_warning;
-use elg_platform::{fallback_font_candidates, system_font_candidates, warn_no_system_font};
+use elg_platform::{
+    emoji_font_candidates, fallback_font_candidates, system_font_candidates, warn_no_system_font,
+};
 use elg_text::{FontDescription, FontLibrary, Weight};
 use elg_ui::Fonts;
 use std::collections::HashMap;
@@ -32,15 +34,16 @@ pub(crate) fn system_fonts() -> Option<Fonts> {
         return None;
     }
 
-    register_fallbacks(&mut library, fallback_font_candidates());
+    register_fallbacks(&mut library, emoji_font_candidates(), true);
+    register_fallbacks(&mut library, fallback_font_candidates(), false);
 
     Some(Fonts::with_icons(library, SYSTEM_FAMILY))
 }
 
-/// Adds the fonts that exist among `candidates`, in order, as the fallbacks of the library. Their
-/// files are not read until some text has a glyph that no font before them has, since a file for
-/// the characters of several scripts is large.
-fn register_fallbacks(library: &mut FontLibrary, candidates: Vec<PathBuf>) {
+/// Adds the fonts that exist among `candidates`, in order, as the fallbacks of the library, or as
+/// its emoji fonts. Their files are not read until some text has a glyph that no font before them
+/// has, since a file for the characters of several scripts is large.
+fn register_fallbacks(library: &mut FontLibrary, candidates: Vec<PathBuf>, emoji: bool) {
     for path in candidates.into_iter().filter(|path| path.is_file()) {
         let description = FontDescription {
             family: FALLBACK_FAMILY.to_owned(),
@@ -50,7 +53,11 @@ fn register_fallbacks(library: &mut FontLibrary, candidates: Vec<PathBuf>) {
 
         let font = library.register_file(path, 0, description);
 
-        library.add_fallback(font);
+        if emoji {
+            library.add_emoji_font(font);
+        } else {
+            library.add_fallback(font);
+        }
     }
 }
 
@@ -206,6 +213,7 @@ mod tests {
         register_fallbacks(
             &mut library,
             vec![data.join("Missing.ttf"), data.join("Fallback.ttf")],
+            false,
         );
 
         // The one that is not there is passed over; the other is registered.
@@ -239,5 +247,54 @@ mod tests {
 
         assert_eq!(sizes, [2, 1]);
         assert_ne!(runs[0].font, runs[1].font);
+    }
+
+    #[test]
+    fn an_emoji_in_text_is_drawn_in_colour_by_the_layers_of_an_emoji_font() {
+        use elg_display::Command;
+        use elg_geometry::{Point, ProposedSize};
+        use elg_text::FieldKind;
+        use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
+
+        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../elg-text/tests/data");
+        let mut library = FontLibrary::new();
+        let description = FontDescription {
+            family: SYSTEM_FAMILY.to_owned(),
+            weight: Weight::REGULAR,
+            italic: false,
+        };
+        let bytes = std::fs::read(data.join("Primary.ttf")).expect("the test font");
+
+        library.register(bytes, 0, description).unwrap();
+        register_fallbacks(&mut library, vec![data.join("Colour.ttf")], true);
+
+        let mut environment = EnvironmentValues::new();
+
+        environment.set::<FontsKey>(Some(Fonts::new(Arc::new(library), SYSTEM_FAMILY)));
+
+        let tree = TreeRef::new();
+        let mount = Mount::new(&tree, &Text::new("a\u{1F600}").into_view(), environment);
+        let proposal = ProposedSize {
+            width: Some(200.0),
+            height: Some(100.0),
+        };
+
+        tree.place_settled(mount.root(), Point::default(), proposal);
+
+        let kinds: Vec<FieldKind> = tree
+            .paint(mount.root(), 1.0)
+            .commands
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Glyphs(run) => Some(run.kind),
+                _ => None,
+            })
+            .collect();
+
+        // The letter, then the two layers of the face, which are drawn from single channel fields.
+        assert_eq!(
+            kinds,
+            [FieldKind::Multi, FieldKind::Single, FieldKind::Single]
+        );
     }
 }

@@ -64,6 +64,23 @@ pub fn fallback_font_candidates() -> Vec<PathBuf> {
     }
 }
 
+/// The files with colour emoji, in the order they are tried before the fallbacks. Only fonts that
+/// draw colour with layers of flat colours are used. macOS has none: Apple Color Emoji is bitmaps.
+/// A file that has the emoji as bitmaps (Noto Color Emoji in its bitmap form) is read and passed
+/// over when an emoji is first drawn.
+pub fn emoji_font_candidates() -> Vec<PathBuf> {
+    match Os::current() {
+        Os::Windows => vec![windows_fonts_dir().join("seguiemj.ttf")],
+        Os::MacOs => Vec::new(),
+        Os::Other => paths(&[
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf",
+            "/usr/share/fonts/twemoji/twemoji.ttf",
+        ]),
+    }
+}
+
 /// The first of the files that can draw the system font at `weight` that exists.
 pub fn system_font_file(weight: u16, italic: bool) -> Option<PathBuf> {
     system_font_candidates(weight, italic)
