@@ -12,120 +12,11 @@ use ttf_parser::{GlyphId, RasterImageFormat};
 const MAX_SIDE: u32 = 1024;
 
 /// How many bytes of pixels of pictures are kept, unless the library is told otherwise: some
-/// 350 emoji of 70 KB, more than are in sight at once. What is let go, the one used longest ago
-/// first, is read again if it is asked for.
+/// 350 emoji of 70 KB, more than are in sight at once.
 const DEFAULT_PICTURE_BUDGET: usize = 24 * 1024 * 1024;
 
 /// What is known of the pictures of glyphs, by font and glyph: `None` for a glyph that has none.
-pub(crate) struct BitmapCache {
-    known: std::sync::Mutex<Known>,
-}
-
-impl Default for BitmapCache {
-    fn default() -> Self {
-        Self {
-            known: std::sync::Mutex::new(Known {
-                glyphs: std::collections::HashMap::new(),
-                clock: 0,
-                bytes: 0,
-                budget: DEFAULT_PICTURE_BUDGET,
-            }),
-        }
-    }
-}
-
-/// A picture, or none, and when it was used last.
-type Remembered = (Option<Arc<BitmapGlyph>>, u64);
-
-struct Known {
-    glyphs: std::collections::HashMap<(FontId, u32), Remembered>,
-    /// Counts the uses, to tell the one that was used longest ago.
-    clock: u64,
-    /// The bytes of pixels of the pictures kept, and the most that are.
-    bytes: usize,
-    budget: usize,
-}
-
-impl Known {
-    fn size(picture: &Option<Arc<BitmapGlyph>>) -> usize {
-        picture.as_ref().map_or(0, |picture| picture.rgba.len())
-    }
-
-    /// Lets go of the pictures used longest ago until what is kept fits the budget, though always
-    /// keeping `newest`, however large.
-    fn trim(&mut self, newest: (FontId, u32)) {
-        while self.bytes > self.budget {
-            let oldest = self
-                .glyphs
-                .iter()
-                .filter(|(key, _)| **key != newest)
-                .min_by_key(|(_, (_, used))| *used)
-                .map(|(key, _)| *key);
-            let Some(oldest) = oldest else {
-                break;
-            };
-
-            if let Some((picture, _)) = self.glyphs.remove(&oldest) {
-                self.bytes -= Self::size(&picture);
-            }
-        }
-    }
-}
-
-impl BitmapCache {
-    fn get(&self, key: (FontId, u32)) -> Option<Option<Arc<BitmapGlyph>>> {
-        let mut known = self.known.lock().ok()?;
-
-        known.clock += 1;
-
-        let now = known.clock;
-        let (picture, used) = known.glyphs.get_mut(&key)?;
-
-        *used = now;
-
-        Some(picture.clone())
-    }
-
-    fn put(&self, key: (FontId, u32), picture: Option<Arc<BitmapGlyph>>) {
-        let Ok(mut known) = self.known.lock() else {
-            return;
-        };
-
-        known.clock += 1;
-
-        let now = known.clock;
-        let added = Known::size(&picture);
-
-        if let Some((before, _)) = known.glyphs.insert(key, (picture, now)) {
-            known.bytes -= Known::size(&before);
-        }
-
-        known.bytes += added;
-        known.trim(key);
-    }
-
-    fn set_budget(&self, bytes: usize) {
-        if let Ok(mut known) = self.known.lock() {
-            known.budget = bytes;
-            // Nothing is newest: what is over the budget goes, the oldest first, but not the last.
-            let newest = known
-                .glyphs
-                .iter()
-                .max_by_key(|(_, (_, used))| *used)
-                .map(|(key, _)| *key);
-
-            if let Some(newest) = newest {
-                known.trim(newest);
-            }
-        }
-    }
-
-    /// How many glyphs are known.
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
-        self.known.lock().map_or(0, |known| known.glyphs.len())
-    }
-}
+pub(crate) type BitmapCache = crate::cache::ByteLru<BitmapGlyph, DEFAULT_PICTURE_BUDGET>;
 
 /// The picture of a glyph, in straight-alpha sRGB pixels from the top row down, and where it goes
 /// in ems from the pen.
@@ -165,8 +56,9 @@ impl FontLibrary {
         }
 
         let made = self.read_bitmap_glyph(font, glyph).map(Arc::new);
+        let bytes = made.as_ref().map_or(0, |picture| picture.rgba.len());
 
-        self.bitmaps.put((font, glyph), made.clone());
+        self.bitmaps.put((font, glyph), made.clone(), bytes);
 
         made
     }

@@ -173,17 +173,13 @@ fn load(data: Arc<[u8]>, index: u32) -> Result<Loaded, ttf_parser::FaceParsingEr
     })
 }
 
-/// What is known of how colour glyphs are drawn, by font and glyph: `None` for one that is not.
-pub(crate) type ColourCache =
-    std::sync::Mutex<std::collections::HashMap<(FontId, u32), Option<Arc<crate::ColourGlyph>>>>;
-
 /// The fonts an app registered, in registration order.
 #[derive(Default)]
 pub struct FontLibrary {
     pub(crate) fonts: Vec<FontEntry>,
     pub(crate) fallbacks: crate::fallback::Fallbacks,
     /// How colour glyphs are drawn, once read: by font and glyph.
-    pub(crate) colour: ColourCache,
+    pub(crate) colour: crate::colour::ColourCache,
     /// The same for glyphs drawn as pictures.
     pub(crate) bitmaps: crate::bitmap::BitmapCache,
 }

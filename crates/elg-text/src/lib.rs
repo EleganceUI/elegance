@@ -3,6 +3,7 @@
 mod atlas;
 mod bitmap;
 mod boundaries;
+mod cache;
 mod colour;
 mod emoji;
 mod fallback;

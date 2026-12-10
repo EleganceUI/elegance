@@ -162,3 +162,36 @@ fn a_stop_in_the_colour_of_the_text_is_told_from_the_colours_of_the_palette() {
     assert_eq!(stops[1].color.rgb, None);
     assert_eq!(stops[1].color.alpha, 1.0);
 }
+
+#[test]
+fn colour_glyphs_are_kept_by_their_bytes_and_the_one_used_longest_ago_is_let_go_first() {
+    let (library, font) = library();
+    let (a, b, c) = (
+        glyph_of(&library, font, 3),
+        glyph_of(&library, font, 4),
+        glyph_of(&library, font, 2),
+    );
+    // A layer of one colour is the first used and takes the least.
+    let layer = library
+        .colour_glyph(font, glyph_of(&library, font, 0))
+        .unwrap();
+    let first = library.colour_glyph(font, a).unwrap();
+    let second = library.colour_glyph(font, b).unwrap();
+
+    // A gradient glyph takes more than a layer of one colour: its outline and its stops.
+    assert!(first.bytes() > layer.bytes());
+
+    // Room for two gradient glyphs and not the layer too: the layer, used first, goes. Then the
+    // first is used again and a third needs room: the second is the one let go.
+    library.set_colour_glyph_budget(first.bytes() + second.bytes());
+    library.colour_glyph(font, a);
+    library.colour_glyph(font, c);
+
+    // The one that was not used again is the one that was let go: it is read again, as it was.
+    let kept = library.colour_glyph(font, a).unwrap();
+    let again = library.colour_glyph(font, b).unwrap();
+
+    assert!(std::sync::Arc::ptr_eq(&first, &kept));
+    assert!(!std::sync::Arc::ptr_eq(&second, &again));
+    assert_eq!(*second, *again);
+}

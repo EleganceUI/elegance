@@ -86,6 +86,33 @@ pub struct ColourGlyph {
     pub fills: Vec<ColourFill>,
 }
 
+impl ColourGlyph {
+    /// About how many bytes the glyph takes, mostly the points of its outlines.
+    pub(crate) fn bytes(&self) -> usize {
+        let fill = |fill: &ColourFill| match fill {
+            ColourFill::Layer { .. } => std::mem::size_of::<ColourFill>(),
+            ColourFill::Path {
+                polygons, paint, ..
+            } => {
+                let points: usize = polygons.iter().map(|line| line.points.len()).sum();
+                let stops = match paint {
+                    ColourPaint::Solid(_) => 0,
+                    ColourPaint::Linear { stops, .. } | ColourPaint::Radial { stops, .. } => {
+                        stops.len() * std::mem::size_of::<ColourStop>()
+                    }
+                };
+
+                std::mem::size_of::<ColourFill>()
+                    + points * std::mem::size_of::<elg_geometry::Point>()
+                    + polygons.len() * std::mem::size_of::<Polyline>()
+                    + stops
+            }
+        };
+
+        std::mem::size_of::<Self>() + self.fills.iter().map(fill).sum::<usize>()
+    }
+}
+
 /// A transform of the plane as `[a, b, c, d, e, f]`: `x' = a x + c y + e`, `y' = b x + d y + f`.
 type Affine = [f32; 6];
 
@@ -397,7 +424,19 @@ impl<'a> Painter<'a> for Collector<'_> {
     }
 }
 
+/// How many bytes of colour glyphs are kept, unless the library is told otherwise.
+const DEFAULT_COLOUR_BUDGET: usize = 16 * 1024 * 1024;
+
+/// How colour glyphs are drawn, once read: by font and glyph, `None` for one that is not.
+pub(crate) type ColourCache = crate::cache::ByteLru<ColourGlyph, DEFAULT_COLOUR_BUDGET>;
+
 impl FontLibrary {
+    /// Sets how many bytes of colour glyphs (the outlines of their fills) are kept, instead of
+    /// 16 MB. What is let go, the one used longest ago first, is read again when it is asked for.
+    pub fn set_colour_glyph_budget(&self, bytes: usize) {
+        self.colour.set_budget(bytes);
+    }
+
     /// How `glyph` of `font` is drawn in colour, or `None` when it is not a colour glyph or its
     /// colours cannot be read. Read once, and kept.
     pub fn colour_glyph(&self, font: FontId, glyph: u32) -> Option<Arc<ColourGlyph>> {
@@ -407,17 +446,14 @@ impl FontLibrary {
             return None;
         }
 
-        if let Ok(known) = self.colour.lock()
-            && let Some(known) = known.get(&(font, glyph))
-        {
-            return known.clone();
+        if let Some(known) = self.colour.get((font, glyph)) {
+            return known;
         }
 
         let made = self.read_colour_glyph(font, glyph).map(Arc::new);
+        let bytes = made.as_ref().map_or(0, |drawn| drawn.bytes());
 
-        if let Ok(mut known) = self.colour.lock() {
-            known.insert((font, glyph), made.clone());
-        }
+        self.colour.put((font, glyph), made.clone(), bytes);
 
         made
     }
