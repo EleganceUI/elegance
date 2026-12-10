@@ -41,3 +41,7 @@ harness = false
 [[test]]
 name = "menu_smoke"
 harness = false
+
+[[test]]
+name = "tooltip_smoke"
+harness = false

@@ -38,6 +38,7 @@ fn window_smoke() -> bool {
         ("elg-app", "run_smoke"),
         ("elg-app", "popup_smoke"),
         ("elg-app", "menu_smoke"),
+        ("elg-app", "tooltip_smoke"),
         ("elg-app", "run_thread"),
     ];
 

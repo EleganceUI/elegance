@@ -205,7 +205,12 @@ impl Shared {
             level,
             placement: self.options.placement,
             anchor,
-            content: Rc::new(move |environment| content(environment)),
+            // Made where the environment is the one the content is made in, as in the window.
+            content: Rc::new(move |environment| {
+                let _environment = EnvironmentScope::enter(environment);
+
+                content(environment)
+            }),
             environment,
             dismiss: self.options.dismiss,
             motion: self.options.motion.clone().filter(PopupMotion::animates),

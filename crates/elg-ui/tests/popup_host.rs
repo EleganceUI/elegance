@@ -32,6 +32,9 @@ impl PopupHost for Recording {
         self.made.set(popup as u32);
         self.opened.borrow_mut().push((popup, request.anchor));
         self.tooltips.borrow_mut().push(request.tooltip);
+
+        // The content is made as the app makes it, which reads the environment it is made in.
+        let _ = (request.content)(&request.environment);
         self.on_close.borrow_mut().push(request.on_close);
 
         popup
@@ -65,7 +68,11 @@ fn window(
         .frame(50.0, 20.0)
         .floating(
             shown.binding(),
-            || square().frame(80.0, 40.0),
+            || {
+                let _ = elg_ui::Environment::<elg_ui::ColorSchemeKey>::new().get();
+
+                square().frame(80.0, 40.0)
+            },
             FloatingOptions {
                 boundary,
                 ..FloatingOptions::default()
