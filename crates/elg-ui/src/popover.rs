@@ -6,8 +6,8 @@ use crate::effects::EffectsExt;
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
 use crate::floating::{
-    FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingOptions, FloatingPlacement,
-    PopupMotion,
+    FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
+    FloatingPlacement, PopupMotion,
 };
 use crate::floating_view::{FloatingKind, floating_view};
 use crate::modifiers::ViewExt;
@@ -15,6 +15,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::theme::ThemeColor;
 use crate::view::{IntoView, View};
+use elg_geometry::Point;
 use elg_paint::{Color, Shadow};
 use elg_reactive::untrack;
 use std::rc::Rc;
@@ -144,6 +145,64 @@ impl PopoverStyle for PlainPopoverStyle {
     }
 }
 
+impl PopoverOptions {
+    /// The side of the view it is on.
+    pub fn edge(mut self, edge: FloatingEdge) -> Self {
+        self.placement.edge = edge;
+
+        self
+    }
+
+    /// How it lines up with the view along that side.
+    pub fn alignment(mut self, alignment: FloatingAlignment) -> Self {
+        self.placement.alignment = alignment;
+
+        self
+    }
+
+    /// The space between it and the view, in points.
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        self.placement.spacing = spacing;
+
+        self
+    }
+
+    /// How far it is moved after it was placed, in points.
+    pub fn offset(mut self, offset: Point) -> Self {
+        self.placement.offset = offset;
+
+        self
+    }
+
+    /// Where its top leading corner is, in the view's coordinates, instead of at a side.
+    pub fn position(mut self, position: Point) -> Self {
+        self.placement.position = Some(position);
+
+        self
+    }
+
+    /// Where it is drawn and kept within.
+    pub fn boundary(mut self, boundary: FloatingBoundary) -> Self {
+        self.boundary = boundary;
+
+        self
+    }
+
+    /// What it does as it comes and goes.
+    pub fn motion(mut self, motion: PopupMotion) -> Self {
+        self.motion = Some(motion);
+
+        self
+    }
+
+    /// Whether the content has space around it.
+    pub fn padded(mut self, padded: impl IntoProp<bool>) -> Self {
+        self.padded = padded.into_prop();
+
+        self
+    }
+}
+
 /// Popovers near a view, and the style of the popovers inside it.
 pub trait PopoverExt: IntoView + Sized {
     /// Shows what `content` makes in a panel near this view while `is_presented` is true. A press
@@ -180,6 +239,16 @@ pub trait PopoverExt: IntoView + Sized {
                 ..FloatingKind::default()
             },
         )
+    }
+
+    /// The same, with the options that `options` sets on the defaults.
+    fn popover_with(
+        self,
+        is_presented: impl IntoBinding<bool>,
+        content: impl Fn() -> View + 'static,
+        options: impl FnOnce(PopoverOptions) -> PopoverOptions,
+    ) -> View {
+        self.popover(is_presented, content, options(PopoverOptions::default()))
     }
 
     /// The style of the popovers inside this view.

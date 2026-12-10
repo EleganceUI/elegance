@@ -530,6 +530,16 @@ pub trait FloatingExt: IntoView + Sized {
             FloatingKind::default(),
         )
     }
+
+    /// The same, with the options that `options` sets on the defaults.
+    fn floating_with(
+        self,
+        is_presented: impl IntoBinding<bool>,
+        content: impl Fn() -> View + 'static,
+        options: impl FnOnce(FloatingOptions) -> FloatingOptions,
+    ) -> View {
+        self.floating(is_presented, content, options(FloatingOptions::default()))
+    }
 }
 
 impl<V: IntoView> FloatingExt for V {}

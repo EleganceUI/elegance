@@ -125,6 +125,64 @@ pub struct FloatingOptions {
     pub motion: Option<PopupMotion>,
 }
 
+impl FloatingOptions {
+    /// The side of the view it is on.
+    pub fn edge(mut self, edge: FloatingEdge) -> Self {
+        self.placement.edge = edge;
+
+        self
+    }
+
+    /// How it lines up with the view along that side.
+    pub fn alignment(mut self, alignment: FloatingAlignment) -> Self {
+        self.placement.alignment = alignment;
+
+        self
+    }
+
+    /// The space between it and the view, in points.
+    pub fn spacing(mut self, spacing: f32) -> Self {
+        self.placement.spacing = spacing;
+
+        self
+    }
+
+    /// How far it is moved after it was placed, in points.
+    pub fn offset(mut self, offset: Point) -> Self {
+        self.placement.offset = offset;
+
+        self
+    }
+
+    /// Where its top leading corner is, in the view's coordinates, instead of at a side.
+    pub fn position(mut self, position: Point) -> Self {
+        self.placement.position = Some(position);
+
+        self
+    }
+
+    /// Where it is drawn and kept within.
+    pub fn boundary(mut self, boundary: FloatingBoundary) -> Self {
+        self.boundary = boundary;
+
+        self
+    }
+
+    /// What it does as it comes and goes.
+    pub fn motion(mut self, motion: PopupMotion) -> Self {
+        self.motion = Some(motion);
+
+        self
+    }
+
+    /// What dismisses it.
+    pub fn dismiss(mut self, dismiss: FloatingDismiss) -> Self {
+        self.dismiss = dismiss;
+
+        self
+    }
+}
+
 /// Where content of `size` goes by `anchor`, inside `area`. It is on the edge that `placement`
 /// says, or on the opposite one if it does not fit there and does there; lined up with the anchor
 /// along that edge, at the other end of it if it does not fit one way and does the other; moved by the

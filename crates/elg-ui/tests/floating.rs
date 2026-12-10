@@ -629,3 +629,35 @@ fn a_popover_takes_its_motion_from_its_style_unless_its_options_give_one() {
 
     elg_animation::set_frame_time(0.0);
 }
+
+#[test]
+fn options_set_by_name_move_the_content_the_way_the_struct_would() {
+    let shown = State::new(true);
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    let view = square()
+        .frame(50.0, 20.0)
+        .floating_with(
+            shown.binding(),
+            move || {
+                let counted = counted.clone();
+
+                square()
+                    .frame(80.0, 40.0)
+                    .on_click(move |_| counted.set(counted.get() + 1))
+            },
+            |options| options.boundary(FloatingBoundary::Window).spacing(30.0),
+        )
+        .offset(100.0, 100.0);
+    let mut window = layered(view);
+
+    layout(&mut window);
+
+    // With no spacing the content would be under the anchor from y = 120; 30 points away it is
+    // not there at 130 and is there at 160.
+    window.click(110.0, 130.0);
+    assert_eq!(clicks.get(), 0);
+
+    window.click(110.0, 160.0);
+    assert_eq!(clicks.get(), 1);
+}

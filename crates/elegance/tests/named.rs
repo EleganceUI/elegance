@@ -49,3 +49,24 @@ fn a_selection_takes_what_to_do_on_activation_by_name() {
     let _ = view.into_view();
     let _: BTreeSet<i32> = BTreeSet::new();
 }
+
+#[test]
+fn tooltips_popovers_and_floating_content_take_their_options_by_name() {
+    use elg_ui::{FloatingBoundary, FloatingEdge};
+
+    let shown = State::new(false);
+    let view = elg! {
+        VStack {
+            Text("hover").tooltip_text("a hint", delay: 0.2, edge: FloatingEdge::Top, spacing: 8.0)
+            Text("open").popover(shown, move || elg! { Text("in a popover") }.into_view(), padded: false)
+            Text("float").floating(
+                shown,
+                move || elg! { Text("floating") }.into_view(),
+                boundary: FloatingBoundary::Window,
+                offset: Point::new(4.0, 2.0)
+            )
+        }
+    };
+
+    let _ = view.into_view();
+}
