@@ -27,6 +27,8 @@ pub use worker::{GlyphWorker, Waker};
 pub use wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
 
 #[cfg(test)]
+mod bitmap_tests;
+#[cfg(test)]
 mod colour_tests;
 #[cfg(test)]
 mod fallback_tests;

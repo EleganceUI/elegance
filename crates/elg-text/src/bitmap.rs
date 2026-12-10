@@ -11,9 +11,71 @@ use ttf_parser::{GlyphId, RasterImageFormat};
 /// The most pixels along a side that are read of a picture: fonts are not trusted.
 const MAX_SIDE: u32 = 1024;
 
-/// What is known of the picture of one glyph, by font and glyph: `None` for one that has none.
-pub(crate) type BitmapCache =
-    std::sync::Mutex<std::collections::HashMap<(FontId, u32), Option<Arc<BitmapGlyph>>>>;
+/// How many pictures are kept: a picture is some 70 KB, and a font has thousands. The one that was
+/// used least long ago is let go first.
+pub(crate) const PICTURES_KEPT: usize = 256;
+
+/// What is known of the pictures of glyphs, by font and glyph: `None` for a glyph that has none.
+#[derive(Default)]
+pub(crate) struct BitmapCache {
+    known: std::sync::Mutex<Known>,
+}
+
+/// A picture, or none, and when it was used last.
+type Remembered = (Option<Arc<BitmapGlyph>>, u64);
+
+#[derive(Default)]
+struct Known {
+    glyphs: std::collections::HashMap<(FontId, u32), Remembered>,
+    /// Counts the uses, to tell the one that was used longest ago.
+    clock: u64,
+}
+
+impl BitmapCache {
+    fn get(&self, key: (FontId, u32)) -> Option<Option<Arc<BitmapGlyph>>> {
+        let mut known = self.known.lock().ok()?;
+
+        known.clock += 1;
+
+        let now = known.clock;
+        let (picture, used) = known.glyphs.get_mut(&key)?;
+
+        *used = now;
+
+        Some(picture.clone())
+    }
+
+    fn put(&self, key: (FontId, u32), picture: Option<Arc<BitmapGlyph>>) {
+        let Ok(mut known) = self.known.lock() else {
+            return;
+        };
+
+        known.clock += 1;
+
+        let now = known.clock;
+
+        known.glyphs.insert(key, (picture, now));
+
+        while known.glyphs.len() > PICTURES_KEPT {
+            let oldest = known
+                .glyphs
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| *key);
+
+            match oldest {
+                Some(oldest) => known.glyphs.remove(&oldest),
+                None => break,
+            };
+        }
+    }
+
+    /// How many glyphs are known.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.known.lock().map_or(0, |known| known.glyphs.len())
+    }
+}
 
 /// The picture of a glyph, in straight-alpha sRGB pixels from the top row down, and where it goes
 /// in ems from the pen.
@@ -42,17 +104,13 @@ impl FontLibrary {
             return None;
         }
 
-        if let Ok(known) = self.bitmaps.lock()
-            && let Some(known) = known.get(&(font, glyph))
-        {
-            return known.clone();
+        if let Some(known) = self.bitmaps.get((font, glyph)) {
+            return known;
         }
 
         let made = self.read_bitmap_glyph(font, glyph).map(Arc::new);
 
-        if let Ok(mut known) = self.bitmaps.lock() {
-            known.insert((font, glyph), made.clone());
-        }
+        self.bitmaps.put((font, glyph), made.clone());
 
         made
     }

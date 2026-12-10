@@ -7,6 +7,7 @@ with COLR/CPAL colour layers. They are made by this script and have no licence o
 
 import os
 import struct
+import zlib
 
 UPEM = 1000
 
@@ -141,7 +142,33 @@ def colr_v1(bases, layers, palette):
     return [table(b"COLR", colr), table(b"CPAL", cpal)]
 
 
-def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False, colr1=None):
+def png(width, height, pixel):
+    """A PNG of `width` by `height` pixels; `pixel(x, y)` is (r, g, b, a)."""
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    rows = b"".join(b"\0" + b"".join(bytes(pixel(x, y)) for x in range(width)) for y in range(height))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def sbix_table(glyph_count, pictures, ppem):
+    """`pictures` is {glyph: (origin x, origin y, png bytes)}, in one strike of `ppem`."""
+    records, offsets, at = b"", [], 4 + 4 * (glyph_count + 1)
+    for glyph in range(glyph_count):
+        offsets.append(at)
+        if glyph in pictures:
+            x, y, data = pictures[glyph]
+            record = struct.pack(">hh4s", x, y, b"png ") + data
+            records += record
+            at += len(record)
+    offsets.append(at)
+    strike = struct.pack(">HH", ppem, 72) + b"".join(struct.pack(">I", o) for o in offsets) + records
+    return table(b"sbix", struct.pack(">HHII", 1, 1, 1, 12) + strike)
+
+
+def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False, colr1=None, sbix=None):
     """`glyph_names` after .notdef; `cmap` maps code points to indices in that list (1-based);
     `colour` maps a glyph index to its layers [(glyph index, (r, g, b, a))]."""
     count = len(glyph_names) + 1
@@ -151,6 +178,10 @@ def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False, colr1
         if name == "empty":
             outlines.append(b"")
             advances.append(0)
+        elif name.startswith("pic"):
+            # A glyph that is only a picture: no outline, and room to draw it in.
+            outlines.append(b"")
+            advances.append(1000)
         else:
             outlines.append(square(SIZES.get(name, 300)))
             advances.append(600)
@@ -190,6 +221,9 @@ def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False, colr1
 
     if colr1:
         tables.extend(colr_v1(*colr1))
+
+    if sbix:
+        tables.append(sbix_table(count, *sbix))
 
     if colour:
         palette, layers, bases = [], b"", b""
@@ -261,6 +295,19 @@ def main():
                 # yellow, red, blue, black
                 [(255, 200, 0, 255), (255, 0, 0, 255), (0, 0, 255, 255), (0, 0, 0, 255)],
             ),
+        ),
+        # Pictures: glyph 1 is 16 by 8 pixels, red on the left and blue on the right, at 16 pixels to
+        # the em, with its lower left corner 2 pixels right of the pen and 1 above the baseline.
+        "Bitmap.ttf": build(
+            ["pic"],
+            {0x1F600: 1},
+            sbix=({1: (2, 1, png(16, 8, lambda x, y: (255, 0, 0, 255) if x < 8 else (0, 0, 255, 255)))}, 16),
+        ),
+        # Three hundred glyphs of pictures, for what is kept of them.
+        "Bitmaps.ttf": build(
+            [f"pic{i}" for i in range(300)],
+            {0xE000 + i: 1 + i for i in range(300)},
+            sbix=({1 + i: (0, 0, png(4, 4, lambda x, y: (i % 256, 0, 0, 255))) for i in range(300)}, 16),
         ),
         # The square of `a` grows with the weight: 300 units at 400, 500 at 900, 200 at 100.
         "Variable.ttf": build(["a", "b"], {0x61: 1, 0x62: 2}, variable=True),

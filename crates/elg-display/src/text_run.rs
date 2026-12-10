@@ -81,34 +81,65 @@ impl GlyphRun {
     }
 }
 
-/// A picture of a glyph and the image made of it.
-type PictureImage = (Arc<BitmapGlyph>, Arc<Image>);
+/// How many images made of pictures of glyphs are kept; the one used longest ago is let go first.
+const IMAGES_KEPT: usize = 256;
+
+/// The images made of the pictures of glyphs, by the picture: the renderer keeps what it made of an
+/// image for as long as the image is the same one, so a picture is made into one only once. The
+/// picture is kept with it so that its place is not taken by another.
+#[derive(Default)]
+struct Pictures {
+    made: std::collections::HashMap<usize, (Arc<BitmapGlyph>, Arc<Image>, u64)>,
+    clock: u64,
+}
+
+impl Pictures {
+    fn image(&mut self, picture: &Arc<BitmapGlyph>) -> Arc<Image> {
+        self.clock += 1;
+
+        let now = self.clock;
+        let key = Arc::as_ptr(picture) as usize;
+        let entry = self.made.entry(key).or_insert_with(|| {
+            let image = Image::new(picture.width, picture.height, picture.rgba.clone());
+
+            (picture.clone(), image, now)
+        });
+
+        entry.2 = now;
+
+        let image = entry.1.clone();
+
+        while self.made.len() > IMAGES_KEPT {
+            let oldest = self
+                .made
+                .iter()
+                .min_by_key(|(_, (_, _, used))| *used)
+                .map(|(key, _)| *key);
+
+            match oldest {
+                Some(oldest) => self.made.remove(&oldest),
+                None => break,
+            };
+        }
+
+        image
+    }
+}
+
+/// How many images made of pictures are kept now.
+#[cfg(test)]
+fn pictures_kept() -> usize {
+    PICTURES.with(|pictures| pictures.borrow().made.len())
+}
 
 thread_local! {
-    /// The images made of the pictures of glyphs, by the picture: the renderer keeps what it made of
-    /// an image for as long as the image is the same one, so a glyph is made into one only once.
-    /// The picture is kept with it so that its place is not taken by another.
-    static PICTURES: std::cell::RefCell<std::collections::HashMap<usize, PictureImage>> =
-        std::cell::RefCell::default();
+    static PICTURES: std::cell::RefCell<Pictures> = std::cell::RefCell::default();
 }
 
 /// What draws a glyph that a font has as a picture, with its pen at `at`, at `size` points to the
 /// em. The picture is as opaque as the text.
 fn picture_command(picture: &Arc<BitmapGlyph>, size: f32, text: Color, at: Point) -> Command {
-    let image = PICTURES.with(|pictures| {
-        let key = Arc::as_ptr(picture) as usize;
-
-        pictures
-            .borrow_mut()
-            .entry(key)
-            .or_insert_with(|| {
-                let image = Image::new(picture.width, picture.height, picture.rgba.clone());
-
-                (picture.clone(), image)
-            })
-            .1
-            .clone()
-    });
+    let image = PICTURES.with(|pictures| pictures.borrow_mut().image(picture));
     let rect = Rect::new(
         at.x + picture.left * size,
         at.y - (picture.bottom + picture.em_height) * size,
@@ -574,5 +605,90 @@ mod tests {
         assert_eq!((gradient.start.x, gradient.start.y), (0.0, 1.0));
         assert_eq!((gradient.end.x, gradient.end.y), (1.0, 1.0));
         assert_eq!(gradient.stops.0.len(), 2);
+    }
+
+    fn picture_library(bytes: &'static [u8]) -> (FontLibrary, elg_text::FontId) {
+        let mut library = FontLibrary::new();
+        let font = library
+            .register(
+                bytes,
+                0,
+                FontDescription {
+                    family: "Pictures".into(),
+                    weight: Weight::REGULAR,
+                    italic: false,
+                },
+            )
+            .unwrap();
+
+        (library, font)
+    }
+
+    fn commands_for(library: &FontLibrary, font: elg_text::FontId, text: &str) -> Vec<Command> {
+        let layout = library
+            .layout(text, &LayoutOptions::new(font, 20.0))
+            .unwrap();
+
+        GlyphRun::from_layout(
+            library,
+            &layout,
+            FieldKind::Multi,
+            20.0,
+            Color::new(1.0, 1.0, 1.0, 0.5),
+            Point::new(10.0, 5.0),
+            layout.width(),
+            TextAlignment::Leading,
+            1.0,
+        )
+    }
+
+    #[test]
+    fn a_glyph_that_is_a_picture_is_an_image_at_the_size_of_the_text_as_opaque_as_it() {
+        let (library, font) =
+            picture_library(include_bytes!("../../elg-text/tests/data/Bitmap.ttf"));
+        let commands = commands_for(&library, font, "\u{1F600}");
+        let [Command::Image(image)] = &commands[..] else {
+            panic!("{commands:?}");
+        };
+
+        // 1 by a half em of pixels, 16 by 8, at 20 points to the em: 20 by 10. Its lower left
+        // corner is 2 sixteenths of an em right of the pen and one up from the baseline, which is the
+        // ascent (0.8 em) below the top of the frame.
+        let baseline = 5.0 + 0.8 * 20.0;
+
+        assert_eq!((image.rect.width, image.rect.height), (20.0, 10.0));
+        assert!(
+            (image.rect.x - (10.0 + 2.5)).abs() < 1e-3,
+            "{:?}",
+            image.rect
+        );
+        assert!(
+            (image.rect.y - (baseline - 1.25 - 10.0)).abs() < 1e-3,
+            "{:?}",
+            image.rect
+        );
+        assert_eq!(image.opacity, 0.5);
+        assert_eq!((image.image.width, image.image.height), (16, 8));
+
+        // Drawn again, it is the same image, which the renderer already has.
+        let again = commands_for(&library, font, "\u{1F600}");
+        let [Command::Image(next)] = &again[..] else {
+            panic!("{again:?}");
+        };
+
+        assert!(Arc::ptr_eq(&image.image, &next.image));
+    }
+
+    #[test]
+    fn only_so_many_images_of_pictures_are_kept() {
+        let (library, font) =
+            picture_library(include_bytes!("../../elg-text/tests/data/Bitmaps.ttf"));
+        let text: String = (0..300)
+            .map(|i| char::from_u32(0xE000 + i).unwrap())
+            .collect();
+        let commands = commands_for(&library, font, &text);
+
+        assert_eq!(commands.len(), 300);
+        assert!(pictures_kept() <= super::IMAGES_KEPT, "{}", pictures_kept());
     }
 }
