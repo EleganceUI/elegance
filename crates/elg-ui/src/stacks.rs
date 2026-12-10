@@ -301,6 +301,10 @@ pub struct VStackLayout {
 }
 
 impl ContainerLayout for VStackLayout {
+    fn has_rows(&self) -> bool {
+        true
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -343,6 +347,10 @@ pub struct HStackLayout {
 }
 
 impl ContainerLayout for HStackLayout {
+    fn has_rows(&self) -> bool {
+        true
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,

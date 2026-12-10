@@ -50,8 +50,8 @@ fn assert_rects(found: &[Rect], expected: &[(f32, f32, f32, f32)]) {
 
 fn two_flexible() -> Vec<GridItem> {
     vec![
-        GridItem::flexible(10.0, INFINITY),
-        GridItem::flexible(10.0, INFINITY),
+        GridItem::flexible_between(10.0, INFINITY),
+        GridItem::flexible_between(10.0, INFINITY),
     ]
 }
 
@@ -97,8 +97,8 @@ fn a_cell_is_offered_all_of_its_place_so_a_flexible_view_fills_it() {
 #[test]
 fn the_grids_spacing_is_the_gap_between_lines_and_an_items_spacing_the_gap_after_its_track() {
     let items = vec![
-        GridItem::fixed(20.0).with_spacing(4.0),
-        GridItem::fixed(20.0).with_spacing(100.0),
+        GridItem::fixed(20.0).spacing(4.0),
+        GridItem::fixed(20.0).spacing(100.0),
     ];
     let grid = VGrid::new(items)
         .spacing(10.0)
@@ -126,7 +126,7 @@ fn the_grids_spacing_is_the_gap_between_lines_and_an_items_spacing_the_gap_after
 #[test]
 fn which_alignment_a_cell_has_is_its_own_then_its_tracks_then_the_grids() {
     let items = vec![
-        GridItem::fixed(40.0).with_alignment(Alignment::TRAILING),
+        GridItem::fixed(40.0).alignment(Alignment::TRAILING),
         GridItem::fixed(40.0),
     ];
     let grid = VGrid::new(items)
@@ -166,7 +166,7 @@ fn a_grid_of_only_fixed_tracks_is_as_wide_as_they_are_however_much_room_it_has()
 #[test]
 fn an_adaptive_item_makes_as_many_columns_as_fit_and_the_children_flow_into_them() {
     // 500 wide, tracks of at least 150 with 10 between: three of (500 - 20) / 3 = 160.
-    let grid = VGrid::new([GridItem::adaptive(150.0, INFINITY).with_spacing(10.0)])
+    let grid = VGrid::new([GridItem::adaptive_between(150.0, INFINITY).spacing(10.0)])
         .alignment(Alignment::TOP_LEADING)
         .children((0..4).map(|_| boxed(160.0, 10.0)));
     let window = Window::sized(grid, 500.0, 100.0);
@@ -416,4 +416,35 @@ fn a_cell_inside_a_branch_keeps_what_it_says_to_the_grid() {
     // The span comes through the branch: the two columns are 46 wide each and the second cell of the
     // first row starts after the first and the 8, as in the test of spans.
     assert!(near(found[1].x, 54.0), "{found:?}");
+}
+
+#[test]
+fn the_cells_of_a_grid_are_not_rows_and_a_selection_of_it_selects_nothing() {
+    use elg_ui::SelectionExt;
+
+    let chosen = State::new(None::<i32>);
+    let items = State::new(vec![1, 2, 3, 4]);
+    let grid = VGrid::new([GridItem::fixed(20), GridItem::fixed(20)])
+        .spacing(0)
+        .alignment(Alignment::TOP_LEADING)
+        .child(ForEach::new(items, |item| *item, |_| boxed(20.0, 10.0)))
+        .selection(chosen);
+    let mut window = Window::sized(grid, 100.0, 100.0);
+
+    // As in the C++, only stacks have rows: the cells keep their own size, with none of the padding
+    // and the background of a row, and nothing is selected by a click on one.
+    assert_rects(
+        &rects(&window),
+        &[
+            (0.0, 0.0, 20.0, 10.0),
+            (20.0, 0.0, 20.0, 10.0),
+            (0.0, 10.0, 20.0, 10.0),
+            (20.0, 10.0, 20.0, 10.0),
+        ],
+    );
+
+    window.click(30.0, 15.0);
+    window.frame();
+
+    assert_eq!(chosen.peek(), None);
 }

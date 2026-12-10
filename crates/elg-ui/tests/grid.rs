@@ -10,7 +10,7 @@ fn tracks(items: &[GridItem], length: Option<f32>) -> Vec<GridTrack> {
 }
 
 fn flexible() -> GridItem {
-    GridItem::flexible(10.0, INFINITY)
+    GridItem::flexible_between(10.0, INFINITY)
 }
 
 fn near(a: f32, b: f32) -> bool {
@@ -35,25 +35,25 @@ fn fixed_tracks_take_their_size() {
 #[test]
 fn an_adaptive_item_becomes_at_most_ten_thousand_tracks() {
     // Far more than a count can hold, and a gap that cancels the minimum: too many to make.
-    let huge = tracks(&[GridItem::adaptive(1.0, INFINITY)], Some(1e20));
+    let huge = tracks(&[GridItem::adaptive_between(1.0, INFINITY)], Some(1e20));
 
     assert_eq!(huge.len(), 10_000);
     assert!(huge[0].size > 1.0);
 
-    let gapless = GridItem::adaptive(1.0, INFINITY).with_spacing(-1.0);
+    let gapless = GridItem::adaptive_between(1.0, INFINITY).spacing(-1.0);
 
     assert_eq!(tracks(&[gapless], Some(500.0)).len(), 10_000);
 
     // As many as fit.
-    assert!(tracks(&[GridItem::adaptive(1.0, INFINITY)], Some(100.0)).len() < 100);
+    assert!(tracks(&[GridItem::adaptive_between(1.0, INFINITY)], Some(100.0)).len() < 100);
 }
 
 #[test]
 fn flexible_tracks_share_what_fixed_ones_leave() {
     let t = tracks(
         &[
-            GridItem::fixed(100.0).with_spacing(10.0),
-            flexible().with_spacing(10.0),
+            GridItem::fixed(100.0).spacing(10.0),
+            flexible().spacing(10.0),
             flexible(),
         ],
         Some(420.0),
@@ -70,8 +70,8 @@ fn flexible_tracks_share_what_fixed_ones_leave() {
 fn flexible_tracks_respect_their_limits() {
     let t = tracks(
         &[
-            GridItem::flexible(10.0, 50.0).with_spacing(0.0),
-            flexible().with_spacing(0.0),
+            GridItem::flexible_between(10.0, 50.0).spacing(0.0),
+            flexible().spacing(0.0),
         ],
         Some(300.0),
     );
@@ -82,8 +82,8 @@ fn flexible_tracks_respect_their_limits() {
 
     let narrow = tracks(
         &[
-            GridItem::flexible(120.0, INFINITY).with_spacing(0.0),
-            flexible().with_spacing(0.0),
+            GridItem::flexible_between(120.0, INFINITY).spacing(0.0),
+            flexible().spacing(0.0),
         ],
         Some(200.0),
     );
@@ -96,7 +96,7 @@ fn flexible_tracks_respect_their_limits() {
 #[test]
 fn an_adaptive_item_makes_as_many_tracks_as_fit() {
     let t = tracks(
-        &[GridItem::adaptive(150.0, INFINITY).with_spacing(10.0)],
+        &[GridItem::adaptive_between(150.0, INFINITY).spacing(10.0)],
         Some(500.0),
     );
 
@@ -105,14 +105,14 @@ fn an_adaptive_item_makes_as_many_tracks_as_fit() {
     assert_near(t[0].size, (500.0 - 20.0) / 3.0);
     assert_near(grid_tracks_length(&t), 500.0);
 
-    let too_narrow = tracks(&[GridItem::adaptive(150.0, INFINITY)], Some(100.0));
+    let too_narrow = tracks(&[GridItem::adaptive_between(150.0, INFINITY)], Some(100.0));
 
     // Always at least one.
     assert_eq!(too_narrow.len(), 1);
     assert_near(too_narrow[0].size, 100.0);
 
     let capped = tracks(
-        &[GridItem::adaptive(100.0, 120.0).with_spacing(0.0)],
+        &[GridItem::adaptive_between(100.0, 120.0).spacing(0.0)],
         Some(500.0),
     );
 
@@ -125,8 +125,8 @@ fn without_a_length_tracks_take_their_ideal_sizes() {
     let t = tracks(
         &[
             GridItem::fixed(30.0),
-            GridItem::flexible(40.0, INFINITY),
-            GridItem::adaptive(80.0, INFINITY),
+            GridItem::flexible_between(40.0, INFINITY),
+            GridItem::adaptive_between(80.0, INFINITY),
         ],
         None,
     );
@@ -138,7 +138,10 @@ fn without_a_length_tracks_take_their_ideal_sizes() {
 
     // An infinite length is no length.
     let same = tracks(
-        &[GridItem::fixed(30.0), GridItem::flexible(40.0, INFINITY)],
+        &[
+            GridItem::fixed(30.0),
+            GridItem::flexible_between(40.0, INFINITY),
+        ],
         Some(INFINITY),
     );
 
@@ -148,8 +151,8 @@ fn without_a_length_tracks_take_their_ideal_sizes() {
 #[test]
 fn the_grids_spacing_is_the_default_between_tracks() {
     let items = [
-        GridItem::adaptive(100.0, INFINITY),
-        GridItem::fixed(50.0).with_spacing(4.0),
+        GridItem::adaptive_between(100.0, INFINITY),
+        GridItem::fixed(50.0).spacing(4.0),
         GridItem::fixed(50.0),
     ];
     let t = resolve_grid_tracks(&items, Some(400.0), Some(20.0));
@@ -171,8 +174,8 @@ fn no_items_is_one_flexible_track() {
 fn track_alignment_carries_through() {
     let t = tracks(
         &[
-            GridItem::fixed(50.0).with_alignment(Alignment::LEADING),
-            GridItem::adaptive(40.0, INFINITY),
+            GridItem::fixed(50.0).alignment(Alignment::LEADING),
+            GridItem::adaptive_between(40.0, INFINITY),
         ],
         Some(200.0),
     );

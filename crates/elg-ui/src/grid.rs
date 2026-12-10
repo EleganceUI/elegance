@@ -1,6 +1,7 @@
 //! How the tracks of a grid take their sizes.
 
 use crate::layout::DEFAULT_STACK_SPACING;
+use crate::prop::Number;
 use elg_core::clamped_cast;
 use elg_geometry::Alignment;
 
@@ -35,20 +36,33 @@ pub struct GridItem {
 
 impl GridItem {
     /// A track of exactly `size` points.
-    pub const fn fixed(size: f32) -> Self {
+    pub fn fixed(size: impl Number) -> Self {
+        let size = size.to_f32();
+
         Self::of(GridKind::Fixed, size, size)
     }
 
-    /// A track that takes an equal share of the space the fixed tracks leave, within its limits.
-    pub const fn flexible(minimum: f32, maximum: f32) -> Self {
-        Self::of(GridKind::Flexible, minimum, maximum)
+    /// A track that takes an equal share of the space the fixed tracks leave, at least 10 points;
+    /// limit it with [`minimum`](Self::minimum) and [`maximum`](Self::maximum).
+    pub fn flexible() -> Self {
+        Self::of(GridKind::Flexible, 10.0, f32::INFINITY)
+    }
+
+    /// A flexible track within `minimum` and `maximum`.
+    pub fn flexible_between(minimum: impl Number, maximum: impl Number) -> Self {
+        Self::of(GridKind::Flexible, minimum.to_f32(), maximum.to_f32())
     }
 
     /// As many tracks as fit in an equal share of the space, each at least `minimum` points (one
     /// squeezed track if not even one fits), but at most 10,000: past that they are wider. With no
     /// length to share, one track of `minimum`.
-    pub const fn adaptive(minimum: f32, maximum: f32) -> Self {
-        Self::of(GridKind::Adaptive, minimum, maximum)
+    pub fn adaptive(minimum: impl Number) -> Self {
+        Self::of(GridKind::Adaptive, minimum.to_f32(), f32::INFINITY)
+    }
+
+    /// The same, with the tracks at most `maximum` points.
+    pub fn adaptive_between(minimum: impl Number, maximum: impl Number) -> Self {
+        Self::of(GridKind::Adaptive, minimum.to_f32(), maximum.to_f32())
     }
 
     const fn of(kind: GridKind, minimum: f32, maximum: f32) -> Self {
@@ -61,16 +75,30 @@ impl GridItem {
         }
     }
 
+    /// The same item with its smallest size changed.
+    pub fn minimum(mut self, minimum: impl Number) -> Self {
+        self.minimum = minimum.to_f32();
+
+        self
+    }
+
+    /// The same item with its largest size changed.
+    pub fn maximum(mut self, maximum: impl Number) -> Self {
+        self.maximum = maximum.to_f32();
+
+        self
+    }
+
     /// The same item with `spacing` after its track.
-    pub const fn with_spacing(mut self, spacing: f32) -> Self {
-        self.spacing = Some(spacing);
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        self.spacing = Some(spacing.to_f32());
 
         self
     }
 
     /// The same item with the views of its cells at `alignment`.
-    pub const fn with_alignment(mut self, alignment: Alignment) -> Self {
-        self.alignment = Some(alignment);
+    pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
+        self.alignment = Some(alignment.into());
 
         self
     }
@@ -79,7 +107,7 @@ impl GridItem {
 impl Default for GridItem {
     /// A flexible track of at least 10 points.
     fn default() -> Self {
-        Self::flexible(10.0, f32::INFINITY)
+        Self::flexible()
     }
 }
 

@@ -38,6 +38,13 @@ pub trait ContainerLayout: 'static {
     fn spacer_axis(&self) -> Option<Axis> {
         None
     }
+
+    /// Whether the cells of a list among the children are the rows that a selection is of. Only
+    /// stacks have rows: the cells of a grid, or of a layout of your own, are not rows, and are not
+    /// given the look of one.
+    fn has_rows(&self) -> bool {
+        false
+    }
 }
 
 /// Hosts a layout. A layout that panics is reported once, and the view then has no size and its
@@ -152,17 +159,19 @@ impl ViewNode for Container {
 
         let inner = context.with_spacer_axis(axis);
 
-        // Selectable rows are those of the ForEach children; the others are not rows, and nothing
-        // inside them is to take the selection.
-        let for_each = self.children.iter().any(View::is_for_each);
-        let others = if for_each {
-            inner.with_rows(None)
-        } else {
-            inner.clone()
-        };
+        // Selectable rows are those of the ForEach children of a stack; the others are not rows,
+        // and nothing inside them is to take the selection.
+        let mut has_rows = false;
+
+        run_app_code(AppCode::Layout, || has_rows = self.layout.has_rows());
+
+        let for_each = has_rows && self.children.iter().any(View::is_for_each);
+        let others = inner.with_rows(None);
 
         for child in &self.children {
-            let child = child.lower(if for_each && !child.is_for_each() {
+            // A layout with no rows takes none of the selection into its children, and a stack
+            // with a list among them takes it for the list only.
+            let child = child.lower(if !has_rows || (for_each && !child.is_for_each()) {
                 &others
             } else {
                 &inner

@@ -222,7 +222,7 @@ fn leading_dot_names_reach_blend_modes_pointer_shapes_keys_and_strokes() {
 fn grids_and_tables_are_made_of_their_blocks_and_take_their_cells_by_name() {
     let items = State::new(vec![1, 2, 3]);
     let flowing = elg! {
-        VGrid([GridItem::fixed(20.0), GridItem::fixed(20.0)], spacing: 4, alignment: .top_leading) {
+        VGrid([GridItem::fixed(20), GridItem::fixed(20)], spacing: 4, alignment: .top_leading) {
             ForEach(items, id: |item| *item) { _item in
                 Rectangle().frame(20, 10)
             }
@@ -248,4 +248,21 @@ fn grids_and_tables_are_made_of_their_blocks_and_take_their_cells_by_name() {
     // Columns of 30 and 20 with 10 between make it 60 wide, and the view across the whole width
     // does not widen it; rows of 10, 4 and 20 with 2 between make it 38 high.
     assert_eq!(size_of(table.into_view()), (60.0, 38.0));
+}
+
+#[test]
+fn the_sizes_of_grid_tracks_take_whole_numbers_and_are_changed_by_name() {
+    let adaptive = GridItem::adaptive(150).maximum(200).spacing(12);
+    let flexible = GridItem::flexible().minimum(30);
+    let fixed = GridItem::fixed(40).alignment(Alignment::TRAILING);
+
+    assert_eq!(
+        (adaptive.minimum, adaptive.maximum, adaptive.spacing),
+        (150.0, 200.0, Some(12.0))
+    );
+    assert_eq!((flexible.minimum, flexible.maximum), (30.0, f32::INFINITY));
+    assert_eq!(
+        (fixed.minimum, fixed.alignment),
+        (40.0, Some(Alignment::TRAILING))
+    );
 }
