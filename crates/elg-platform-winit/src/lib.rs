@@ -58,6 +58,8 @@ struct WinitWindow {
     occluded: Cell<bool>,
     /// What was last told of whether the window is fullscreen.
     fullscreen_told: Cell<bool>,
+    /// What was last told of whether the window is minimized.
+    minimized_told: Cell<bool>,
     /// Whether the program has started text input in the window.
     text_input: Cell<bool>,
     /// What gives the tree of the window to the screen readers of the system.
@@ -291,6 +293,7 @@ impl State {
                             closes: self.closes.clone(),
                             occluded: Cell::new(false),
                             fullscreen_told: Cell::new(false),
+                            minimized_told: Cell::new(false),
                             text_input: Cell::new(false),
                             access: access.map(RefCell::new),
                             popup_parent: desc.popup.map(|popup| popup.parent),
@@ -306,12 +309,35 @@ impl State {
         }
 
         self.tell_fullscreen_changes();
+        self.tell_minimized_changes();
     }
 
     /// winit has no event for a window becoming fullscreen or leaving it, so each window is asked
     /// whenever the loop turns, and what differs from what was last told is told. Where the window
     /// system confirms the change (Wayland) this is what it did; where winit answers with what was
     /// asked for until the window system acts (X11), it is that.
+    /// A window system that does not say a window was minimized by telling that it cannot be seen
+    /// is asked, as it is for fullscreen, and what changed is told as a change of visibility.
+    fn tell_minimized_changes(&mut self) {
+        let mut changes: Vec<(WindowId, bool)> = Vec::new();
+
+        for (id, window) in &self.windows {
+            let now = window.window.is_minimized().unwrap_or(false);
+
+            if window.minimized_told.replace(now) != now {
+                changes.push((*id, !now && !window.occluded.get()));
+            }
+        }
+
+        changes.sort_by_key(|(id, _)| *id);
+
+        self.events.extend(
+            changes
+                .into_iter()
+                .map(|(window, visible)| Event::VisibilityChanged { window, visible }),
+        );
+    }
+
     fn tell_fullscreen_changes(&mut self) {
         let mut changes: Vec<(WindowId, bool)> = Vec::new();
 

@@ -768,3 +768,84 @@ fn a_popup_goes_when_the_window_it_is_near_is_minimized_or_covered() {
     assert!(!shown, "the binding went false");
     assert_eq!(destroyed, 1);
 }
+
+#[test]
+fn typing_in_a_popover_goes_to_its_field_though_the_window_near_it_has_the_keyboard() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let text = State::new(String::new());
+    let shown = State::new(false);
+    let (field, toggle) = (text.clone(), shown.clone());
+    let view = Rectangle
+        .fill(Color::hex(0xFF3B30))
+        .frame(50.0, 20.0)
+        .floating(
+            shown.binding(),
+            move || elg_ui::TextField::new("Name", field.clone()).frame(100.0, 24.0),
+            FloatingOptions::default(),
+        )
+        .into_view();
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let window = elg_platform::WindowId(1);
+    let popup = elg_platform::WindowId(2);
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Typing").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    2 => toggle.set(true),
+                    // A press in the field, which is in the middle of the popup, takes focus there.
+                    8 => {
+                        log.send(pointer(popup, true, (64.0, 26.0)));
+                        log.send(pointer(popup, false, (64.0, 26.0)));
+                    }
+                    // And what is typed arrives at the window that has the keyboard.
+                    14 => log.send(Event::Input {
+                        window,
+                        event: InputEvent::TextCommit("hi".into()),
+                    }),
+                    20 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    assert_eq!(text.get(), "hi");
+
+    // Text input was started in the window that has the keyboard, and not in the popup.
+    let started = |id| {
+        h.control
+            .log(id)
+            .text_input
+            .borrow()
+            .iter()
+            .any(|entry| entry.starts_with("start"))
+    };
+
+    assert!(started(window));
+    assert!(!started(popup));
+}

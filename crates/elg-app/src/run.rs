@@ -1135,7 +1135,7 @@ impl Run<'_> {
             .filter_map(|(index, w)| {
                 w.popup
                     .as_ref()
-                    .filter(|p| p.menu)
+                    .filter(|p| p.menu || p.dismiss.outside_click)
                     .map(|p| (index, p.level))
             })
             .max_by_key(|(_, level)| *level)
@@ -1160,9 +1160,19 @@ impl Run<'_> {
                 key: elg_platform::Key::Escape,
                 ..
             } => {
-                let level = self.live[top].popup.as_ref().map_or(0, |popup| popup.level);
+                let Some(popup) = self.live[top].popup.as_ref() else {
+                    return false;
+                };
 
-                self.close_menus_from(level);
+                if popup.menu {
+                    let level = popup.level;
+
+                    self.close_menus_from(level);
+                } else if popup.dismiss.escape {
+                    let on_close = popup.on_close.clone();
+
+                    run_app_code(AppCode::EventHandler, || on_close());
+                }
 
                 true
             }
@@ -1173,7 +1183,7 @@ impl Run<'_> {
             } if self.live[top]
                 .popup
                 .as_ref()
-                .is_some_and(|popup| popup.level > 0) =>
+                .is_some_and(|popup| popup.menu && popup.level > 0) =>
             {
                 let level = self.live[top].popup.as_ref().map_or(0, |popup| popup.level);
 
@@ -1649,7 +1659,10 @@ impl Run<'_> {
             .collect();
 
         for (id, requests) in requests {
-            let Some(window) = self.platform().window(id) else {
+            // A popup is never given the keyboard: what is typed in it is typed in the window it is
+            // near, and where the text goes is told in that window's points.
+            let (target, (shift_x, shift_y)) = self.text_input_target(id);
+            let Some(window) = self.platform().window(target) else {
                 continue;
             };
 
@@ -1658,11 +1671,33 @@ impl Run<'_> {
                     TextInputRequest::Start { secure } => window.start_text_input(secure),
                     TextInputRequest::Stop => window.stop_text_input(),
                     TextInputRequest::Area { area, cursor } => {
-                        window.set_text_input_area(area, cursor);
+                        window.set_text_input_area(
+                            (area.0 + shift_x, area.1 + shift_y, area.2, area.3),
+                            cursor,
+                        );
                     }
                 }
             }
         }
+    }
+
+    /// The window that has the keyboard for `window`: it if it is not a popup, and else the window
+    /// that the popup is near, and how far the popup's content is from that window's content.
+    fn text_input_target(&self, window: WindowId) -> (WindowId, (f32, f32)) {
+        let mut at = window;
+        let mut shift = (0.0, 0.0);
+
+        while let Some(popup) = self
+            .live
+            .iter()
+            .find(|w| w.id == at)
+            .and_then(|w| w.popup.as_ref())
+        {
+            shift = (shift.0 + popup.frame.0, shift.1 + popup.frame.1);
+            at = popup.parent;
+        }
+
+        (at, shift)
     }
 
     /// The turn is over: what was asked in it is about the frame that is scheduled, or the last one
