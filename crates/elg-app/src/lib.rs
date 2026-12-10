@@ -3,6 +3,7 @@
 mod app;
 mod backend;
 mod error;
+mod fonts;
 mod fullscreen;
 mod popup;
 mod run;

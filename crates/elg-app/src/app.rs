@@ -124,6 +124,11 @@ impl App {
             ));
         }
 
+        // An app that brought no fonts draws text with the system's.
+        if self.fonts.borrow().is_none() {
+            *self.fonts.borrow_mut() = crate::fonts::system_fonts();
+        }
+
         let platform = on_main_thread(WinitPlatform::new)?;
         let backend = SurfaceBackend {
             options: GpuOptions::from_env(),

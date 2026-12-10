@@ -5,11 +5,16 @@
 //! text input, drag and drop) are not here yet: they arrive with the UI layer that consumes them.
 
 mod access;
+mod fonts;
 mod input;
 
 pub use access::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
     AccessibilityInfo, ToggleState,
+};
+
+pub use fonts::{
+    fallback_font_candidates, system_font_candidates, system_font_file, warn_no_system_font,
 };
 
 pub use input::{
