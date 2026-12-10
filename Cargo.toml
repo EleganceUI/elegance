@@ -15,6 +15,7 @@ members = [
     "crates/elg-platform-winit",
     "crates/elg-ui",
     "crates/elg-app",
+    "crates/elegance-macros",
     "xtask",
 ]
 
@@ -43,6 +44,7 @@ elg-platform = { path = "crates/elg-platform" }
 elg-platform-winit = { path = "crates/elg-platform-winit" }
 elg-ui = { path = "crates/elg-ui" }
 elg-app = { path = "crates/elg-app" }
+elegance-macros = { path = "crates/elegance-macros" }
 
 # The system clipboard, as text only: no images, and the Wayland data-control protocol for sessions
 # that have no X server.
