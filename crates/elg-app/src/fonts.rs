@@ -2,59 +2,25 @@
 //! has it in.
 
 use elg_core::log_warning;
-use elg_platform::{system_font_file, warn_no_system_font};
+use elg_platform::{system_font_candidates, warn_no_system_font};
 use elg_text::{FontDescription, FontLibrary, Weight};
 use elg_ui::Fonts;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The family the faces of the system font are registered as.
 const SYSTEM_FAMILY: &str = "System";
 
 /// The weights that get a face of their own; the nearest of them draws the weights between.
-const WEIGHTS: [u16; 5] = [300, 400, 500, 600, 700];
+const WEIGHTS: [u16; 4] = [300, 400, 600, 700];
 
 /// The system font at each weight, and the fonts of the icon sets. None where the system has no
 /// font that can be read.
 pub(crate) fn system_fonts() -> Option<Fonts> {
     let mut library = FontLibrary::new();
-    let mut read: HashMap<PathBuf, Arc<[u8]>> = HashMap::new();
 
-    for weight in WEIGHTS {
-        let Some(path) = system_font_file(weight, false) else {
-            continue;
-        };
-        let data = match read.get(&path) {
-            Some(data) => data.clone(),
-            None => match std::fs::read(&path) {
-                Ok(bytes) => {
-                    let data: Arc<[u8]> = bytes.into();
-
-                    read.insert(path.clone(), data.clone());
-
-                    data
-                }
-                Err(error) => {
-                    log_warning(&format!(
-                        "the font {} cannot be read: {error}",
-                        path.display()
-                    ));
-
-                    continue;
-                }
-            },
-        };
-        let description = FontDescription {
-            family: SYSTEM_FAMILY.to_owned(),
-            weight: Weight(weight),
-            italic: false,
-        };
-
-        if let Err(error) = library.register(data, 0, description) {
-            log_warning(&error.to_string());
-        }
-    }
+    register_faces(&mut library, |weight| system_font_candidates(weight, false));
 
     if library.is_empty() {
         warn_no_system_font();
@@ -65,9 +31,63 @@ pub(crate) fn system_fonts() -> Option<Fonts> {
     Some(Fonts::with_icons(library, SYSTEM_FAMILY))
 }
 
+/// Registers a face for each weight: the first of its candidates that is a font that can be read.
+/// The bytes of a file that is a face of several weights are shared.
+fn register_faces(library: &mut FontLibrary, candidates: impl Fn(u16) -> Vec<PathBuf>) {
+    let mut read: HashMap<PathBuf, Arc<[u8]>> = HashMap::new();
+
+    for weight in WEIGHTS {
+        for path in candidates(weight) {
+            let Some(data) = read_font(&mut read, &path) else {
+                continue;
+            };
+            let description = FontDescription {
+                family: SYSTEM_FAMILY.to_owned(),
+                weight: Weight(weight),
+                italic: false,
+            };
+
+            match library.register(data, 0, description) {
+                Ok(_) => break,
+                Err(error) => log_warning(&format!("{}: {error}", path.display())),
+            }
+        }
+    }
+}
+
+/// The bytes of the file, read once.
+fn read_font(read: &mut HashMap<PathBuf, Arc<[u8]>>, path: &Path) -> Option<Arc<[u8]>> {
+    if let Some(data) = read.get(path) {
+        return Some(data.clone());
+    }
+
+    if !path.is_file() {
+        return None;
+    }
+
+    match std::fs::read(path) {
+        Ok(bytes) => {
+            let data: Arc<[u8]> = bytes.into();
+
+            read.insert(path.to_owned(), data.clone());
+
+            Some(data)
+        }
+        Err(error) => {
+            log_warning(&format!(
+                "the font {} cannot be read: {error}",
+                path.display()
+            ));
+
+            None
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elg_platform::system_font_file;
     use elg_ui::Font;
 
     #[test]
@@ -83,5 +103,64 @@ mod tests {
         let bold = fonts.resolve(&Font::headline());
 
         assert!(body.is_some() && bold.is_some());
+
+        // Where the system has a bold face of its own, it is another file.
+        if let Some(heavy) = system_font_file(700, false) {
+            assert_ne!(
+                heavy, file,
+                "a bold face was asked for and the regular one came"
+            );
+        }
+    }
+
+    #[test]
+    fn a_candidate_that_is_not_a_font_is_passed_over_for_the_next() {
+        let folder = std::env::temp_dir().join(format!("elg-fonts-{}", std::process::id()));
+        let garbage = folder.join("not-a-font.ttf");
+        let real = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../elg-text/tests/data/NotoSans-Regular-golden.ttf");
+
+        std::fs::create_dir_all(&folder).expect("a temporary folder");
+        std::fs::write(&garbage, b"this is not a font").expect("a temporary file");
+
+        let mut library = FontLibrary::new();
+
+        register_faces(&mut library, |_| vec![garbage.clone(), real.clone()]);
+
+        let _ = std::fs::remove_dir_all(&folder);
+
+        // A face for each weight, from the second candidate.
+        assert_eq!(library.len(), WEIGHTS.len());
+    }
+
+    #[test]
+    fn text_in_the_system_font_is_drawn_with_glyphs() {
+        use elg_display::Command;
+        use elg_geometry::{Point, ProposedSize};
+        use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
+
+        let Some(fonts) = system_fonts() else {
+            return;
+        };
+        let mut environment = EnvironmentValues::new();
+
+        environment.set::<FontsKey>(Some(fonts));
+
+        let tree = TreeRef::new();
+        let mount = Mount::new(&tree, &Text::new("Hello").into_view(), environment);
+        let proposal = ProposedSize {
+            width: Some(200.0),
+            height: Some(100.0),
+        };
+
+        tree.place_settled(mount.root(), Point::default(), proposal);
+
+        let commands = tree.paint(mount.root(), 1.0).commands;
+        let drawn = commands.iter().any(|command| match command {
+            Command::Glyphs(run) => !run.glyphs.is_empty(),
+            _ => false,
+        });
+
+        assert!(drawn, "{commands:?}");
     }
 }

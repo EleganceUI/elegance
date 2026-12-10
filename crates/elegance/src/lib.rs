@@ -39,7 +39,8 @@ pub mod dsl;
 mod elements;
 pub mod prelude;
 
-pub use elegance_macros::{DotValues, component, dots, elg, elg_builder, preview};
+// `preview` is not here until there is a host to register previews with.
+pub use elegance_macros::{DotValues, component, dots, elg, elg_builder};
 pub use elg_ui::{IntoProp, IntoView, Prop, View};
 
 /// Where the macros find `Prop` and `IntoProp`.

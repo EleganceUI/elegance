@@ -1,6 +1,4 @@
 //! A counter, in a window: `cargo run -p elegance --example counter`.
-//!
-//! Text needs fonts, which an app is given until fonts of the system can be found.
 
 use elegance::prelude::*;
 
