@@ -33,6 +33,7 @@
 // The macros name this crate as `::elegance`, which inside it is this.
 extern crate self as elegance;
 
+pub mod app;
 pub mod dot;
 pub mod dsl;
 mod elements;
