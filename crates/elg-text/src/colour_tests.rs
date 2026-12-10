@@ -147,3 +147,18 @@ fn a_colour_glyph_is_read_once_and_kept() {
 
     assert!(std::sync::Arc::ptr_eq(&first, &again));
 }
+
+#[test]
+fn a_stop_in_the_colour_of_the_text_is_told_from_the_colours_of_the_palette() {
+    // The last glyph's gradient runs from yellow to the colour of the text, in full.
+    let [ColourFill::Path { paint, .. }] = &fills(7)[..] else {
+        panic!("not one path: {:?}", fills(7));
+    };
+    let ColourPaint::Linear { stops, .. } = paint else {
+        panic!("not linear: {paint:?}");
+    };
+
+    assert_eq!(stops[0].color.rgb, Some([255, 200, 0]));
+    assert_eq!(stops[1].color.rgb, None);
+    assert_eq!(stops[1].color.alpha, 1.0);
+}

@@ -121,15 +121,50 @@ fn two_weights_of_one_file_have_two_hashes_for_the_glyph_cache_and_one_weight_ha
     assert_eq!(again.data_hash(again_regular), Some(hashes[1]));
 }
 
+/// What the weight axis is set to, normalized to -1 at its low end and 1 at its high end, as 14 bit
+/// fractions, for the face that shapes text and the one that draws it.
+fn axis_settings(library: &FontLibrary, font: FontId) -> (Vec<i16>, Vec<i16>) {
+    let entry = &library.fonts[font.0 as usize];
+    let shaping = entry.shaping_face().unwrap();
+    let drawing = entry.face().unwrap();
+    let values = |face: &ttf_parser::Face<'_>| {
+        face.variation_coordinates()
+            .iter()
+            .map(|c| c.get())
+            .collect()
+    };
+
+    (values(&shaping), values(&drawing))
+}
+
 #[test]
-fn text_shaped_at_a_heavier_weight_is_as_wide_as_the_heavier_advances() {
-    let (library, _, regular, heavy) = library_with_weights();
+fn the_face_that_shapes_and_the_face_that_draws_are_set_to_the_same_weight() {
+    let (library, light, regular, heavy) = library_with_weights();
 
-    // The test font has no advance variation, so the advances do not change: shaping must at least
-    // succeed on a face that has the axis applied.
-    let light = library.shape(regular, "ab", 10.0).unwrap();
-    let bold = library.shape(heavy, "ab", 10.0).unwrap();
+    // 100, 400 and 900 on an axis from 100 to 900 with 400 as its default.
+    for (font, expected) in [(light, -16384), (regular, 0), (heavy, 16384)] {
+        let (shaping, drawing) = axis_settings(&library, font);
 
-    assert_eq!(light.glyphs.len(), 2);
-    assert_eq!(light.width(), bold.width());
+        assert_eq!(shaping, [expected]);
+        assert_eq!(drawing, [expected]);
+    }
+}
+
+#[test]
+fn a_face_with_no_weight_axis_is_not_set_to_anything() {
+    let mut library = FontLibrary::new();
+    let font = library
+        .register(
+            &include_bytes!("../tests/data/NotoSans-Regular-golden.ttf")[..],
+            0,
+            FontDescription {
+                family: "Noto".into(),
+                weight: Weight(700),
+                italic: false,
+            },
+        )
+        .unwrap();
+    let (shaping, drawing) = axis_settings(&library, font);
+
+    assert!(shaping.is_empty() && drawing.is_empty());
 }
