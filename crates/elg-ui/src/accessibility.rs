@@ -535,6 +535,18 @@ impl ElementKind for AccessibilityElement {
         }
     }
 
+    fn grid_cell(
+        &mut self,
+        layout: &mut crate::layout::Layout<'_>,
+        id: ElementId,
+    ) -> crate::grid_view::GridCell {
+        layout
+            .children(id)
+            .first()
+            .copied()
+            .map_or_else(Default::default, |content| layout.grid_cell(content))
+    }
+
     fn layout_priority(&mut self, layout: &mut crate::layout::Layout<'_>, id: ElementId) -> f32 {
         layout
             .children(id)

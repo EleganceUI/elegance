@@ -217,3 +217,35 @@ fn leading_dot_names_reach_blend_modes_pointer_shapes_keys_and_strokes() {
 
     assert_eq!(size_of(view.into_view()), (30.0, 30.0));
 }
+
+#[test]
+fn grids_and_tables_are_made_of_their_blocks_and_take_their_cells_by_name() {
+    let items = State::new(vec![1, 2, 3]);
+    let flowing = elg! {
+        VGrid([GridItem::fixed(20.0), GridItem::fixed(20.0)], spacing: 4, alignment: .top_leading) {
+            ForEach(items, id: |item| *item) { _item in
+                Rectangle().frame(20, 10)
+            }
+        }
+    };
+
+    // Two columns of 20 with 4 between, and two lines of 10 with 4 between.
+    assert_eq!(size_of(flowing.into_view()), (44.0, 24.0));
+
+    let table = elg! {
+        Grid(alignment: .leading, horizontal_spacing: 10, vertical_spacing: 2) {
+            GridRow {
+                Rectangle().frame(30, 10)
+                Rectangle().frame(20, 10).grid_column_alignment(.trailing)
+            }
+            Rectangle().frame(100, 4)
+            GridRow(alignment: .bottom) {
+                Rectangle().frame(10, 20).grid_cell_columns(2)
+            }
+        }
+    };
+
+    // Columns of 30 and 20 with 10 between make it 60 wide, and the view across the whole width
+    // does not widen it; rows of 10, 4 and 20 with 2 between make it 38 high.
+    assert_eq!(size_of(table.into_view()), (60.0, 38.0));
+}

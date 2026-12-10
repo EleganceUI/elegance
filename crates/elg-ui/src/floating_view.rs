@@ -384,6 +384,10 @@ impl ElementKind for FloatingAnchor {
         }
     }
 
+    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+        Self::content(layout, id).map_or_else(Default::default, |content| layout.grid_cell(content))
+    }
+
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
         Self::content(layout, id).map_or(0.0, |content| layout.layout_priority(content))
     }

@@ -31,6 +31,11 @@ impl LayoutChild {
         layout.is_spacer(self.0)
     }
 
+    /// What a grid reads of the view.
+    pub(crate) fn grid_cell(&self, layout: &mut Layout<'_>) -> crate::grid_view::GridCell {
+        layout.grid_cell(self.0)
+    }
+
     /// The size the view takes for `proposal`.
     pub fn size_that_fits(&self, layout: &mut Layout<'_>, proposal: ProposedSize) -> Size {
         layout.size_that_fits(self.0, proposal)
@@ -67,6 +72,11 @@ pub trait LayoutModifier: 'static {
 
     /// A priority of its own for the modified view, which otherwise has its content's.
     fn layout_priority(&self) -> Option<f32> {
+        None
+    }
+
+    /// What a grid reads of the view that it adds to what its content has.
+    fn grid_cell(&self) -> Option<crate::grid_view::GridCell> {
         None
     }
 }
@@ -147,6 +157,18 @@ impl ElementKind for LayoutModifierElement {
 
     fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
         Self::content(layout, id).is_some_and(|content| content.is_spacer(layout))
+    }
+
+    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+        let mut own = None;
+
+        // Its answer is app code: a panic is reported and counts as none.
+        run_app_code(AppCode::Layout, || own = self.modifier.grid_cell());
+
+        let inner = Self::content(layout, id)
+            .map_or_else(Default::default, |content| content.grid_cell(layout));
+
+        own.unwrap_or_default().over(inner)
     }
 
     fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
@@ -238,6 +260,14 @@ impl ElementKind for PaddingElement {
             size.width + self.insets.leading + self.insets.trailing,
             size.height + self.insets.top + self.insets.bottom,
         )
+    }
+
+    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+        layout
+            .children(id)
+            .first()
+            .copied()
+            .map_or_else(Default::default, |content| layout.grid_cell(content))
     }
 
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {

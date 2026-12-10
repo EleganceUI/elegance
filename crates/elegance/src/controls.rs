@@ -7,11 +7,11 @@ use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
 use elg_reactive::{Binding, State};
 use elg_ui::GraphicsContext;
 use elg_ui::{
-    Capsule, Checkbox, Circle, HSplitView, Image, IntoBinding, IntoLabel, IntoProp, IntoView,
-    Label, LazyHStack, LazyVStack, Menu, MenuButton, MenuItem, NavigationSplitView,
-    NavigationSplitViewOptions, NavigationStack, Number, NumberInput, Picker, Progress, ScrollView,
-    Separator, Shape, Slider, StackSeparators, Submenu, TextArea, TextField, Toggle, VSplitView,
-    View, canvas,
+    Capsule, Checkbox, Circle, Grid, GridItem, GridRow, HGrid, HSplitView, Image, IntoBinding,
+    IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack, Menu, MenuButton, MenuItem,
+    NavigationSplitView, NavigationSplitViewOptions, NavigationStack, Number, NumberInput, Picker,
+    Progress, ScrollView, Separator, Shape, Slider, StackSeparators, Submenu, TextArea, TextField,
+    Toggle, VGrid, VSplitView, View, canvas,
 };
 
 impl ElgNew<()> for Capsule {
@@ -448,3 +448,49 @@ lazy_stacks!(
     LazyVStack(LazyVStackBuilder, HorizontalAlignment),
     LazyHStack(LazyHStackBuilder, VerticalAlignment)
 );
+
+macro_rules! line_grids {
+    ($($grid:ident),*) => {$(
+        /// `VGrid`/`HGrid` of the DSL: the sizes of the tracks, and the views of the block flow into them.
+        impl<I: IntoIterator<Item = GridItem>> ElgNew<(I,)> for $grid {
+            type Out = $grid;
+
+            fn elg_new((items,): (I,)) -> $grid {
+                $grid::new(items)
+            }
+        }
+
+        impl ElgChildren for $grid {
+            type Out = $grid;
+
+            fn elg_children(self, children: Vec<View>) -> $grid {
+                self.children(children)
+            }
+        }
+    )*};
+}
+
+line_grids!(VGrid, HGrid);
+
+macro_rules! tables {
+    ($($table:ident),*) => {$(
+        impl ElgNew<()> for $table {
+            type Out = $table;
+
+            fn elg_new((): ()) -> $table {
+                $table::new()
+            }
+        }
+
+        /// The views of the block are the rows of a `Grid` and the cells of a `GridRow`.
+        impl ElgChildren for $table {
+            type Out = $table;
+
+            fn elg_children(self, children: Vec<View>) -> $table {
+                self.children(children)
+            }
+        }
+    )*};
+}
+
+tables!(Grid, GridRow);

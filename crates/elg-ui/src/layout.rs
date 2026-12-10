@@ -306,6 +306,13 @@ impl<'a> Layout<'a> {
         if priority.is_nan() { 0.0 } else { priority }
     }
 
+    /// What a grid reads of the view in `id`'s place; see [`ElementKind::grid_cell`].
+    pub fn grid_cell(&mut self, id: ElementId) -> crate::grid_view::GridCell {
+        self.tree
+            .with_taken(id, |tree, kind| kind.grid_cell(&mut Layout::new(tree), id))
+            .unwrap_or_default()
+    }
+
     /// Whether the element is flexible space.
     pub fn is_spacer(&mut self, id: ElementId) -> bool {
         self.tree

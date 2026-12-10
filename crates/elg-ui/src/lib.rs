@@ -30,6 +30,7 @@ mod foreach;
 mod frame;
 mod gestures;
 mod grid;
+mod grid_view;
 mod handlers;
 mod icon;
 mod icons;
@@ -125,6 +126,7 @@ pub use gestures::{
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
 };
 pub use grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
+pub use grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use handlers::EventExt;
 pub use icon::{Icon, icon};
 pub use icons::{
