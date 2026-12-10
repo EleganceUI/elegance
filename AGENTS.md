@@ -92,8 +92,15 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - **Leaving elements.** What is going away in an animated change (`If`, `ForEach`, popups) stays
   under its parent as an exiting child: layouts skip it, painting draws it, and a registered sync
   removes it when its animation is over.
-- **Floating layer.** Popovers, tooltips and menus are panels of the window's floating layer, not
-  children of what opens them. Dismissal only sets the binding false.
+- **Floating content.** Popovers, tooltips and menus are asked of the host of popups in the
+  environment (`PopupHostKey`) when there is one, and then they are windows of their own
+  (`elg-app`'s `run.rs`: `open_popup`, `fit_popup`, the modal menu stack); where there is none, as
+  on Wayland, they are panels of the window's floating layer. Both paths must keep working. Dismissal
+  only sets the binding false. A popup is never given the keyboard: the app routes keys and text to
+  the deepest popup, and the windows of a popup are made of its panel and 14 points of room around
+  it. A popup that a press outside closes is modal: while one is open the pointer in the app's other
+  windows is not delivered to what is under it, and a press there closes it. Content for a popup is made in `EnvironmentValues::for_popup()`, which leaves what belongs to
+  the opener's window behind.
 - **Props and tracking.** A `Prop` read inside an effect or a computed value is tracked. Read what
   must not subscribe with `untrack` or `peek`. The body of a style is made once.
 - **Accessibility.** Elements describe themselves with `accessibility`; settings from the
