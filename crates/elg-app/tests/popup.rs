@@ -750,3 +750,21 @@ fn right_opens_a_submenu_as_a_popup_of_the_menu_and_left_closes_it() {
 
     assert_eq!(windows[1].1.parent, windows[0].0, "a popup of the menu");
 }
+
+#[test]
+fn a_popup_goes_when_the_window_it_is_near_is_minimized_or_covered() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let (shown, destroyed) = dismissed_by(|control| {
+        control.send(Event::VisibilityChanged {
+            window: elg_platform::WindowId(1),
+            visible: false,
+        });
+    });
+
+    assert!(!shown, "the binding went false");
+    assert_eq!(destroyed, 1);
+}

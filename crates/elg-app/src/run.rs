@@ -554,6 +554,8 @@ impl Run<'_> {
 
                 if visible {
                     self.mark_dirty(window);
+                } else {
+                    self.close_popups_near(window);
                 }
             }
             Event::FullscreenChanged { window, fullscreen } => {
@@ -632,6 +634,31 @@ impl Run<'_> {
             .filter(|w| !w.closed)
             .filter_map(|w| w.popup.as_ref())
             .filter(|popup| popup.dismiss.outside_click || popup.tooltip)
+            .map(|popup| popup.on_close.clone())
+            .collect();
+
+        for on_close in closing {
+            run_app_code(AppCode::EventHandler, || on_close());
+        }
+    }
+
+    /// What floats near a window that cannot be seen is closed, as the user's: it would stay over
+    /// whatever is there.
+    fn close_popups_near(&mut self, window: WindowId) {
+        if self
+            .live
+            .iter()
+            .any(|w| w.id == window && w.popup.is_some())
+        {
+            return;
+        }
+
+        let closing: Vec<Rc<dyn Fn()>> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref())
+            .filter(|popup| popup.parent == window)
             .map(|popup| popup.on_close.clone())
             .collect();
 
