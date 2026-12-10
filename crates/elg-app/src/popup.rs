@@ -13,6 +13,7 @@ pub(crate) enum PopupOp {
     Open { popup: u64, request: PopupRequest },
     Close(u64),
     Move(u64, Rect),
+    CloseMenus(i32),
 }
 
 /// What the views of one window asked for popups, which belongs to the UI thread.
@@ -68,6 +69,16 @@ impl PopupHost for WindowPopups {
         }
     }
 
+    fn close_menus(&self, from_level: i32) {
+        if let Some(state) = self.0.upgrade() {
+            state
+                .popups
+                .ops
+                .borrow_mut()
+                .push(PopupOp::CloseMenus(from_level));
+        }
+    }
+
     fn move_to(&self, popup: u64, anchor: Rect) {
         if let Some(state) = self.0.upgrade() {
             state
@@ -90,6 +101,10 @@ pub(crate) struct PopupLive {
     pub dismiss: FloatingDismiss,
     /// A tooltip, which goes when the app loses the focus whatever its dismissal says.
     pub tooltip: bool,
+    /// A menu, which is modal: it is given the keys, and closes with the others of its kind.
+    pub menu: bool,
+    /// How deep it is among menus.
+    pub level: i32,
     /// What the user closing it does to the views that asked.
     pub on_close: Rc<dyn Fn()>,
     /// Where it was last put, `(x, y, width, height)` in the logical points of the parent.

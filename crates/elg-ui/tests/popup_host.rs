@@ -41,6 +41,8 @@ impl PopupHost for Recording {
         self.closed.borrow_mut().push(popup);
     }
 
+    fn close_menus(&self, _from_level: i32) {}
+
     fn move_to(&self, popup: u64, anchor: Rect) {
         self.moved.borrow_mut().push((popup, anchor));
     }

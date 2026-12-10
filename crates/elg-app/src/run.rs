@@ -133,6 +133,9 @@ struct Live {
     focused: bool,
 }
 
+/// What the views that asked for a popup do when it closes.
+type OnClose = Rc<dyn Fn()>;
+
 fn render_id(id: WindowId) -> RenderId {
     RenderId(id.0)
 }
@@ -242,10 +245,10 @@ impl Run<'_> {
             clipboard: self.platform().clipboard(),
         });
 
-        // Popups of popups are not made: what floats in one is drawn in it.
+        // What floats in a popup is a popup of it, as with a submenu.
         state
             .popups
-            .set_supported(popup.is_none() && self.platform().supports_popups());
+            .set_supported(self.platform().supports_popups());
         state.open.set(true);
 
         self.live.push(Live {
@@ -730,6 +733,10 @@ impl Run<'_> {
             return;
         };
 
+        if self.menus_take(window, &event) {
+            return;
+        }
+
         if self.dismiss_popups(window, &event) {
             // What closed the popup is not for the window it landed in, as with what floats in it.
             if matches!(event, InputEvent::PointerButton { pressed: true, .. }) {
@@ -871,7 +878,7 @@ impl Run<'_> {
         let parents: Vec<(WindowId, Vec<PopupOp>)> = self
             .live
             .iter()
-            .filter(|w| !w.closed && w.popup.is_none())
+            .filter(|w| !w.closed)
             .map(|w| (w.id, w.state.popups.take()))
             .filter(|(_, ops)| !ops.is_empty())
             .collect();
@@ -881,6 +888,7 @@ impl Run<'_> {
                 match op {
                     PopupOp::Open { popup, request } => self.open_popup(parent, popup, request),
                     PopupOp::Close(popup) => self.close_popup(parent, popup),
+                    PopupOp::CloseMenus(level) => self.close_menus_from(level),
                     PopupOp::Move(popup, anchor) => {
                         if let Some(live) = self.popup_of(parent, popup)
                             && let Some(popup) = &mut live.popup
@@ -907,6 +915,11 @@ impl Run<'_> {
 
     /// Makes the window of a popup, puts it by what it is near, draws it and shows it.
     fn open_popup(&mut self, parent: WindowId, popup: u64, request: PopupRequest) {
+        // A menu opens over the menus beside it and below it, which close.
+        if request.menu {
+            self.close_menus_from(request.level);
+        }
+
         let environment = request.environment.clone();
         let mut view = None;
 
@@ -919,9 +932,13 @@ impl Run<'_> {
 
             return;
         };
-        let content = ViewContent::new(view.padding(POPUP_MARGIN))
+        let mut content = ViewContent::new(view.padding(POPUP_MARGIN))
             .with_environment(environment)
             .transparent();
+
+        if request.menu {
+            content = content.menu_navigation();
+        }
         let desc = elg_platform::WindowDesc {
             title: String::new(),
             size: (1.0, 1.0),
@@ -939,6 +956,8 @@ impl Run<'_> {
             placement: request.placement,
             dismiss: request.dismiss,
             tooltip: request.tooltip,
+            menu: request.menu,
+            level: request.level,
             on_close: request.on_close.clone(),
             frame: (0.0, 0.0, 1.0, 1.0),
             stale: true,
@@ -1005,6 +1024,13 @@ impl Run<'_> {
     fn destroy_popup(&mut self, index: usize) {
         let id = self.live[index].id;
 
+        // What floats near it goes first.
+        self.destroy_popups_of(id);
+
+        let Some(index) = self.live.iter().position(|w| w.id == id) else {
+            return;
+        };
+
         if !self.remove_from_render_thread(id) {
             // The render thread may still draw in it: it is hidden, and left to the end of the run.
             self.live[index].closed = true;
@@ -1043,8 +1069,136 @@ impl Run<'_> {
         }
     }
 
+    /// The menus at `from_level` and deeper close, deepest first, as the user closing them does.
+    fn close_menus_from(&mut self, from_level: i32) {
+        let mut menus: Vec<(i32, WindowId, OnClose)> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref().map(|popup| (w.id, popup)))
+            .filter(|(_, popup)| popup.menu && popup.level >= from_level)
+            .map(|(id, popup)| (popup.level, id, popup.on_close.clone()))
+            .collect();
+
+        menus.sort_by_key(|(level, _, _)| std::cmp::Reverse(*level));
+
+        for (_, id, on_close) in menus {
+            run_app_code(AppCode::EventHandler, || on_close());
+
+            if let Some(index) = self.live.iter().position(|w| w.id == id && !w.closed) {
+                self.destroy_popup(index);
+            }
+        }
+    }
+
+    /// The menu that has the keys: the deepest one.
+    fn top_menu(&self) -> Option<usize> {
+        self.live
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !w.closed)
+            .filter_map(|(index, w)| {
+                w.popup
+                    .as_ref()
+                    .filter(|p| p.menu)
+                    .map(|p| (index, p.level))
+            })
+            .max_by_key(|(_, level)| *level)
+            .map(|(index, _)| index)
+    }
+
+    /// What the user types and does while a menu is open belongs to the menus: keys and text go
+    /// to the deepest one, Escape closes it, and Left closes a submenu, and what the pointer does
+    /// in a window that is not a popup is not for what is under it. Returns whether it was taken.
+    fn menus_take(&mut self, window: WindowId, event: &InputEvent) -> bool {
+        let Some(top) = self.top_menu() else {
+            return false;
+        };
+        let in_popup = self
+            .live
+            .iter()
+            .any(|w| w.id == window && w.popup.is_some());
+
+        match event {
+            InputEvent::Key {
+                pressed: true,
+                key: elg_platform::Key::Escape,
+                ..
+            } => {
+                let level = self.live[top].popup.as_ref().map_or(0, |popup| popup.level);
+
+                self.close_menus_from(level);
+
+                true
+            }
+            InputEvent::Key {
+                pressed: true,
+                key: elg_platform::Key::Left,
+                ..
+            } if self.live[top]
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.level > 0) =>
+            {
+                let level = self.live[top].popup.as_ref().map_or(0, |popup| popup.level);
+
+                self.close_menus_from(level);
+
+                true
+            }
+            InputEvent::Key { .. }
+            | InputEvent::TextCommit(_)
+            | InputEvent::TextComposition { .. } => {
+                self.deliver_to(top, event);
+
+                true
+            }
+            InputEvent::PointerMoved { .. }
+            | InputEvent::PointerLeft
+            | InputEvent::Scroll { .. }
+            | InputEvent::Magnify { .. }
+            | InputEvent::Rotate { .. } => !in_popup,
+            InputEvent::PointerButton { .. } => false,
+        }
+    }
+
+    /// Gives an event to the content of a window, as it is given what the user does.
+    fn deliver_to(&mut self, index: usize, event: &InputEvent) {
+        set_frame_time(seconds_now());
+
+        let mut needs_frame = false;
+
+        {
+            let _defer = DeferEffects::new();
+            let live = &mut self.live[index];
+            let handle = live.handle.clone();
+
+            run_app_code(AppCode::EventHandler, || {
+                needs_frame = live.content.input(&handle, event);
+            });
+        }
+
+        flush_effects();
+
+        if needs_frame {
+            self.live[index].dirty = true;
+        }
+    }
+
     /// What floats near a window is put again by where the window is, as it moved or changed size.
     fn replace_popups_of(&mut self, window: WindowId) {
+        // Menus do not follow: they close, as they are the user's passing business.
+        let menus = self.live.iter().any(|w| {
+            !w.closed
+                && w.popup
+                    .as_ref()
+                    .is_some_and(|popup| popup.menu && popup.parent == window)
+        });
+
+        if menus {
+            self.close_menus_from(0);
+        }
+
         for live in &mut self.live {
             if let Some(popup) = &mut live.popup
                 && popup.parent == window
@@ -1081,10 +1235,15 @@ impl Run<'_> {
             };
 
             let wanted = if pressed {
+                let in_popup = self
+                    .live
+                    .iter()
+                    .any(|w| w.id == window && w.popup.is_some());
+
                 // In the room around the panel of a popup, which is its window and not the panel,
                 // a press is outside, as it looks to the user.
-                let outside = live.id != window
-                    || match event {
+                let in_margin = live.id == window
+                    && match event {
                         InputEvent::PointerButton { position, .. } => {
                             let (_, _, width, height) = popup.frame;
 
@@ -1096,7 +1255,11 @@ impl Run<'_> {
                         _ => false,
                     };
 
-                outside && popup.dismiss.outside_click
+                // A press in some other popup is not for what is closed by a press outside, as
+                // with the menus that open from a popup, and a press in the window is.
+                let outside = !in_popup;
+
+                (outside || in_margin) && popup.dismiss.outside_click
             } else {
                 popup.parent == window && popup.dismiss.escape
             };

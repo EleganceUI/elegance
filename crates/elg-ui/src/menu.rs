@@ -18,7 +18,7 @@ use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
     PopupMotion,
 };
-use crate::floating_layer::{FloatingLayerKey, MenuLevelKey};
+use crate::floating_layer::MenuLevelKey;
 use crate::floating_view::{FloatingKind, floating_view};
 use crate::focus::FocusKey;
 use crate::font::{Font, FontExt, Weight};
@@ -288,10 +288,10 @@ fn menu_row(
     View::new(Lowered(Box::new(move |context| {
         let environment = context.environment().clone();
         let level = untrack(|| environment.get::<MenuLevelKey>());
-        let layer = untrack(|| environment.get::<FloatingLayerKey>());
         let focus = untrack(|| environment.get::<FocusKey>());
         let style = untrack(|| environment.get::<MenuStyleKey>());
 
+        let row_environment = environment.clone();
         let on_hover = Rc::new(move |inside: bool, id: ElementId| {
             if !inside {
                 return;
@@ -302,11 +302,8 @@ fn menu_row(
                 focus.focus(Some(id), false, false);
             }
 
-            if closes_deeper
-                && level >= 0
-                && let Some(layer) = &layer
-            {
-                layer.close_menus_from(level + 1);
+            if closes_deeper && level >= 0 {
+                crate::popup_host::close_menus_from(&row_environment, level + 1);
             }
         });
         let (title, leading, trailing) = (title.clone(), leading.clone(), trailing.clone());
@@ -416,12 +413,10 @@ impl IntoView for MenuItem {
 
         // The menus close, then the action runs.
         View::new(Lowered(Box::new(move |context| {
-            let layer = untrack(|| context.environment().get::<FloatingLayerKey>());
+            let environment = context.environment().clone();
             let action = action.clone();
             let chosen: Rc<dyn Fn()> = Rc::new(move || {
-                if let Some(layer) = &layer {
-                    layer.close_menus_from(0);
-                }
+                crate::popup_host::close_menus_from(&environment, 0);
 
                 action();
             });
@@ -508,7 +503,7 @@ impl IntoView for Submenu {
                         offset: Point::new(0.0, -4.0),
                         ..FloatingPlacement::default()
                     },
-                    boundary: FloatingBoundary::Window,
+                    boundary: FloatingBoundary::Screen,
                     dismiss: FloatingDismiss::default(),
                     motion: None,
                 },
@@ -616,7 +611,7 @@ impl IntoView for MenuButton {
             Rc::new(move |_| menu()),
             FloatingOptions {
                 placement: self.options.placement,
-                boundary: FloatingBoundary::Window,
+                boundary: FloatingBoundary::Screen,
                 dismiss: FloatingDismiss::default(),
                 motion: self.options.motion.clone(),
             },
@@ -733,7 +728,7 @@ pub trait ContextMenuExt: IntoView + Sized {
                 open.binding(),
                 Rc::new(move |_| menu()),
                 FloatingOptions {
-                    boundary: FloatingBoundary::Window,
+                    boundary: FloatingBoundary::Screen,
                     ..FloatingOptions::default()
                 },
                 FloatingKind {

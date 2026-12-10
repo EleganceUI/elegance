@@ -179,8 +179,7 @@ impl Shared {
     /// Asks the host of popup windows to show the content, if there is one and the content is for
     /// the screen. Returns whether it was asked.
     fn open_in_window_of_its_own(self: &Rc<Self>) -> bool {
-        // Menus are still drawn in the window.
-        if self.options.boundary != FloatingBoundary::Screen || self.kind.menu {
+        if self.options.boundary != FloatingBoundary::Screen {
             return false;
         }
 
@@ -191,12 +190,23 @@ impl Shared {
             return false;
         };
         let content = self.content.clone();
+        let mut environment = self.context.environment().for_popup();
+
+        // A menu knows how deep it is, from the menu it is opened from if there is one.
+        let level = untrack(|| self.context.environment().get::<MenuLevelKey>()) + 1;
+
+        if self.kind.menu {
+            environment.set::<MenuLevelKey>(level);
+        }
+
         let popup = host.open(PopupRequest {
             tooltip: self.kind.look_only,
+            menu: self.kind.menu,
+            level,
             placement: self.options.placement,
             anchor,
             content: Rc::new(move |environment| content(environment)),
-            environment: self.context.environment().for_popup(),
+            environment,
             dismiss: self.options.dismiss,
             motion: self.options.motion.clone().filter(PopupMotion::animates),
             on_close: self.closed_by_user(),

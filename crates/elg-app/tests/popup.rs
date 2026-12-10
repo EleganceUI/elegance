@@ -401,3 +401,149 @@ fn a_press_in_the_room_around_a_popups_panel_is_outside_it_and_one_in_the_panel_
     assert!(!shown, "a press around the panel closes it");
     assert_eq!(destroyed, 1);
 }
+
+/// A menu button in a window of 400 by 300, whose menu has two items that count what they run.
+fn menu_view(chosen: &Rc<std::cell::Cell<u32>>) -> elg_ui::View {
+    let (first, second) = (chosen.clone(), chosen.clone());
+
+    elg_ui::MenuButton::new("File", move || {
+        let (first, second) = (first.clone(), second.clone());
+
+        elg_ui::Menu::new()
+            .child(elg_ui::MenuItem::new("A", move || {
+                first.set(first.get() + 1)
+            }))
+            .child(elg_ui::MenuItem::new("B", move || {
+                second.set(second.get() + 10)
+            }))
+            .into_view()
+    })
+    .into_view()
+}
+
+fn key(window: elg_platform::WindowId, key: elg_app::Key) -> Event {
+    Event::Input {
+        window,
+        event: InputEvent::Key {
+            pressed: true,
+            key,
+            modifiers: elg_app::Modifiers::default(),
+            repeat: false,
+        },
+    }
+}
+
+fn pointer(window: elg_platform::WindowId, pressed: bool, at: (f32, f32)) -> Event {
+    Event::Input {
+        window,
+        event: InputEvent::PointerButton {
+            pressed,
+            position: at,
+            button: elg_app::PointerButton::Left,
+            clicks: 1,
+            modifiers: elg_app::Modifiers::default(),
+        },
+    }
+}
+
+/// Opens the menu of a button by a click at the sixth turn, runs `act` at the fourteenth, and gives
+/// what had been done by the twentieth: what the items ran, and how many windows of popups were made
+/// and destroyed.
+fn with_menu_open(act: impl Fn(&Control) + 'static) -> (u32, usize, usize) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let chosen = Rc::new(std::cell::Cell::new(0));
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let left: Rc<RefCell<(u32, usize, usize)>> = Rc::default();
+    let noted = left.clone();
+    let counted = chosen.clone();
+    let view = menu_view(&chosen);
+    let window = elg_platform::WindowId(1);
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Menus").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    // The button is in the middle of the window.
+                    6 => {
+                        log.send(pointer(window, true, (200.0, 150.0)));
+                        log.send(pointer(window, false, (200.0, 150.0)));
+                    }
+                    14 => act(&log),
+                    20 => {
+                        *noted.borrow_mut() = (
+                            counted.get(),
+                            log.popup_windows.borrow().len(),
+                            log.destroyed.borrow().len(),
+                        );
+                        handle.quit();
+                    }
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    left.take()
+}
+
+#[test]
+fn a_menu_is_a_popup_that_is_given_the_keys_and_closes_when_an_item_is_chosen() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    // Down moves to the first item, Enter chooses it: it runs, and the menu goes.
+    let (chosen, made, destroyed) = with_menu_open(|control| {
+        control.send(key(elg_platform::WindowId(1), elg_app::Key::Down));
+        control.send(key(elg_platform::WindowId(1), elg_app::Key::Enter));
+    });
+
+    assert_eq!(made, 1, "the menu is a window of its own");
+    assert_eq!(chosen, 1);
+    assert_eq!(destroyed, 1);
+}
+
+#[test]
+fn escape_closes_a_menu_and_a_press_in_the_window_closes_it_without_reaching_what_is_under() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let window = elg_platform::WindowId(1);
+
+    let (chosen, made, destroyed) = with_menu_open(move |control| {
+        control.send(key(window, elg_app::Key::Escape));
+    });
+
+    assert_eq!((chosen, made, destroyed), (0, 1, 1));
+
+    // A press on the button again would open the menu again, if it reached it.
+    let (chosen, made, destroyed) = with_menu_open(move |control| {
+        control.send(pointer(window, true, (200.0, 150.0)));
+        control.send(pointer(window, false, (200.0, 150.0)));
+    });
+
+    assert_eq!((chosen, made, destroyed), (0, 1, 1));
+}

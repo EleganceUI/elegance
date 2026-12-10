@@ -38,6 +38,8 @@ pub struct ViewContent {
     access: Option<elg_ui::AccessTree>,
     /// Whether nothing is drawn behind the view: the window is see-through where the view is not.
     transparent: bool,
+    /// Whether the arrows, Home and End move among what takes focus, as in a menu.
+    menu_navigation: bool,
 }
 
 /// The clipboard of a window, for the views in it.
@@ -73,6 +75,7 @@ impl ViewContent {
             menu_bar: None,
             access: None,
             transparent: false,
+            menu_navigation: false,
         }
     }
 
@@ -80,6 +83,14 @@ impl ViewContent {
     /// see-through, as a popup's is around its panel.
     pub fn transparent(mut self) -> Self {
         self.transparent = true;
+
+        self
+    }
+
+    /// The same content, in which the arrow keys, Home and End move focus among the views that take
+    /// it, as in a menu.
+    pub fn menu_navigation(mut self) -> Self {
+        self.menu_navigation = true;
 
         self
     }
@@ -122,7 +133,11 @@ impl ViewContent {
 
         let root = mount.root();
 
-        self.events = Some(EventDispatcher::new(&self.tree, root, focus));
+        let mut events = EventDispatcher::new(&self.tree, root, focus);
+
+        events.set_menu_navigation(self.menu_navigation);
+
+        self.events = Some(events);
         self.mount = Some(mount);
 
         root
