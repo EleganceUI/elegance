@@ -325,7 +325,13 @@ fn the_press_that_closes_a_popup_does_not_click_what_is_under_it_and_losing_focu
             turns: 0,
             act: Box::new(move |turn| {
                 match turn {
-                    2 => toggle.set(true),
+                    2 => {
+                        toggle.set(true);
+                        log.send(Event::FocusChanged {
+                            window,
+                            focused: true,
+                        });
+                    }
                     6 => {
                         log.send(press(true));
                         log.send(press(false));
@@ -561,6 +567,10 @@ fn a_menu_stays_open_when_the_parent_is_redrawn_or_focus_goes_from_it_to_the_men
     // What a window system does as the pointer goes into the menu: the window is exposed, and focus
     // goes from the window to the menu in the same breath.
     let (chosen, made, destroyed) = with_menu_open(move |control| {
+        control.send(Event::FocusChanged {
+            window: parent,
+            focused: true,
+        });
         control.send(Event::Exposed(parent));
         control.send(Event::FocusChanged {
             window: parent,

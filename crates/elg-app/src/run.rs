@@ -608,11 +608,13 @@ impl Run<'_> {
     /// the turn have all been heard: one window losing it as another gains it is no loss.
     fn focus_changed(&mut self, window: WindowId, focused: bool) {
         if let Some(live) = self.live.iter_mut().find(|w| w.id == window && !w.closed) {
-            live.focused = focused;
-
-            if !focused {
+            // Only a window that had the focus can lose it: some systems say that one that never
+            // had it does not.
+            if live.focused && !focused {
                 self.focus_lost = true;
             }
+
+            live.focused = focused;
         }
     }
 
