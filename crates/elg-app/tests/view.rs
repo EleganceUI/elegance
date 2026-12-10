@@ -424,3 +424,30 @@ fn the_largest_image_the_device_takes_is_what_views_decode_to() {
 
     elg_ui::set_max_texture_side(before);
 }
+
+#[test]
+fn transparent_content_is_drawn_on_no_background() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0))
+                .transparent(),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    assert_eq!(scenes.borrow()[0].background, Color::CLEAR);
+}

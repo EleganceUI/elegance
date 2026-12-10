@@ -54,6 +54,18 @@ pub enum RenderCommand {
 }
 
 impl RenderCommand {
+    /// Adds a window that is see-through, such as a popup, shown in the window the handles name.
+    pub fn add_raw_popup_window(window: WindowId, raw: RawWindow) -> Self {
+        Self::AddWindow {
+            window,
+            make_presenter: Box::new(move |context| {
+                let presenter = SurfacePresenter::new(context, raw, None)?.transparent(true);
+
+                Ok(Box::new(presenter) as Box<dyn Presenter>)
+            }),
+        }
+    }
+
     /// Adds a window shown in the window the handles name.
     pub fn add_raw_window(window: WindowId, raw: RawWindow) -> Self {
         Self::AddWindow {

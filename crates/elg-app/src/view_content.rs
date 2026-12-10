@@ -36,6 +36,8 @@ pub struct ViewContent {
     menu_bar: Option<(MenuBar, AppHandle)>,
     /// The tree a screen reader was last given: what the actions it asks for are done by.
     access: Option<elg_ui::AccessTree>,
+    /// Whether nothing is drawn behind the view: the window is see-through where the view is not.
+    transparent: bool,
 }
 
 /// The clipboard of a window, for the views in it.
@@ -70,7 +72,16 @@ impl ViewContent {
             fewer_effects: State::new(false),
             menu_bar: None,
             access: None,
+            transparent: false,
         }
+    }
+
+    /// The same content, with no background drawn: where the view does not draw, the window is
+    /// see-through, as a popup's is around its panel.
+    pub fn transparent(mut self) -> Self {
+        self.transparent = true;
+
+        self
     }
 
     /// The same content in `environment` instead of the default one.
@@ -209,7 +220,11 @@ impl WindowContent for ViewContent {
 
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
         let root = self.mount(request.fonts.clone(), &request.window);
-        let background = self.environment.color(ThemeColor::Background);
+        let background = if self.transparent {
+            elg_paint::Color::CLEAR
+        } else {
+            self.environment.color(ThemeColor::Background)
+        };
         let size = Size::new(request.size.width, request.size.height);
         let frame = build_frame(&self.tree, root, size, request.scale, background);
 

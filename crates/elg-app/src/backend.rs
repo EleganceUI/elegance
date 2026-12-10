@@ -20,6 +20,16 @@ pub trait Backend {
 
     /// The command that adds a window the render thread shows.
     fn add_window(&mut self, id: WindowId, window: &dyn Window) -> Result<RenderCommand, Error>;
+
+    /// The same for a window that is see-through, as a popup is, where what is drawn blends with
+    /// what is behind it by its alpha, as far as the system can.
+    fn add_popup_window(
+        &mut self,
+        id: WindowId,
+        window: &dyn Window,
+    ) -> Result<RenderCommand, Error> {
+        self.add_window(id, window)
+    }
 }
 
 /// The handles of a window, for the render thread.
@@ -49,6 +59,14 @@ impl Backend for SurfaceBackend {
 
     fn add_window(&mut self, id: WindowId, window: &dyn Window) -> Result<RenderCommand, Error> {
         Ok(RenderCommand::add_raw_window(id, raw_window(window)?))
+    }
+
+    fn add_popup_window(
+        &mut self,
+        id: WindowId,
+        window: &dyn Window,
+    ) -> Result<RenderCommand, Error> {
+        Ok(RenderCommand::add_raw_popup_window(id, raw_window(window)?))
     }
 }
 

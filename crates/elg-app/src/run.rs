@@ -848,7 +848,9 @@ impl Run<'_> {
 
             return;
         };
-        let content = ViewContent::new(view.padding(POPUP_MARGIN)).with_environment(environment);
+        let content = ViewContent::new(view.padding(POPUP_MARGIN))
+            .with_environment(environment)
+            .transparent();
         let desc = elg_platform::WindowDesc {
             title: String::new(),
             size: (1.0, 1.0),
@@ -884,7 +886,7 @@ impl Run<'_> {
                 self.backend
                     .as_mut()
                     .expect("the backend is there")
-                    .add_window(render_id(id), window)
+                    .add_popup_window(render_id(id), window)
                     .ok()
             })
         };

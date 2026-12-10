@@ -81,11 +81,21 @@ fn choose_format(
         .map(|format| (format, format.add_srgb_suffix()))
 }
 
-/// How the surface of a window that is not see-through blends with what is behind it.
-fn choose_alpha(supported: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlphaMode {
+/// How the surface of a window blends with what is behind it: not at all for a window that is not
+/// see-through, and by its alpha, where the system can, for one that is.
+fn choose_alpha(
+    supported: &[wgpu::CompositeAlphaMode],
+    transparent: bool,
+) -> wgpu::CompositeAlphaMode {
     use wgpu::CompositeAlphaMode::*;
 
-    [Opaque, Inherit, PreMultiplied, PostMultiplied]
+    let order = if transparent {
+        [PreMultiplied, PostMultiplied, Opaque, Inherit]
+    } else {
+        [Opaque, Inherit, PreMultiplied, PostMultiplied]
+    };
+
+    order
         .into_iter()
         .find(|mode| supported.contains(mode))
         .unwrap_or(Auto)
@@ -128,6 +138,8 @@ pub struct SurfacePresenter {
     stale: bool,
     surfaces_made: u64,
     blit: Blit,
+    /// Whether the window is see-through.
+    transparent: bool,
 }
 
 impl SurfacePresenter {
@@ -150,7 +162,16 @@ impl SurfacePresenter {
             stale: false,
             surfaces_made: 1,
             blit: Blit::default(),
+            transparent: false,
         })
+    }
+
+    /// Makes the surface blend with what is behind the window by the alpha of what is drawn, as a
+    /// window that is see-through needs, where the system can.
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+
+        self
     }
 
     /// The window's surface, for choosing a device that can present to it.
@@ -201,7 +222,7 @@ impl SurfacePresenter {
             height: size.1,
             present_mode: wgpu::PresentMode::Fifo,
             desired_maximum_frame_latency: 2,
-            alpha_mode: choose_alpha(&capabilities.alpha_modes),
+            alpha_mode: choose_alpha(&capabilities.alpha_modes, self.transparent),
             view_formats,
             // The backend's choice, which for these formats is sRGB.
             color_space: wgpu::SurfaceColorSpace::Auto,
@@ -343,20 +364,37 @@ mod tests {
     }
 
     #[test]
+    fn a_see_through_window_prefers_the_modes_that_blend_by_alpha() {
+        assert_eq!(
+            choose_alpha(
+                &[Alpha::Opaque, Alpha::PostMultiplied, Alpha::PreMultiplied],
+                true
+            ),
+            Alpha::PreMultiplied
+        );
+        assert_eq!(
+            choose_alpha(&[Alpha::Opaque, Alpha::PostMultiplied], true),
+            Alpha::PostMultiplied
+        );
+        // With nothing to blend by it is drawn opaque.
+        assert_eq!(choose_alpha(&[Alpha::Opaque], true), Alpha::Opaque);
+    }
+
+    #[test]
     fn an_opaque_window_prefers_opaque_then_inherit() {
         assert_eq!(
-            choose_alpha(&[Alpha::PreMultiplied, Alpha::Opaque]),
+            choose_alpha(&[Alpha::PreMultiplied, Alpha::Opaque], false),
             Alpha::Opaque
         );
         assert_eq!(
-            choose_alpha(&[Alpha::PostMultiplied, Alpha::Inherit]),
+            choose_alpha(&[Alpha::PostMultiplied, Alpha::Inherit], false),
             Alpha::Inherit
         );
         assert_eq!(
-            choose_alpha(&[Alpha::PostMultiplied]),
+            choose_alpha(&[Alpha::PostMultiplied], false),
             Alpha::PostMultiplied
         );
-        assert_eq!(choose_alpha(&[]), Alpha::Auto);
+        assert_eq!(choose_alpha(&[], false), Alpha::Auto);
     }
 
     #[test]
