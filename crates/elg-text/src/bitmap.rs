@@ -11,24 +11,65 @@ use ttf_parser::{GlyphId, RasterImageFormat};
 /// The most pixels along a side that are read of a picture: fonts are not trusted.
 const MAX_SIDE: u32 = 1024;
 
-/// How many pictures are kept: a picture is some 70 KB, and a font has thousands. The one that was
-/// used least long ago is let go first.
-pub(crate) const PICTURES_KEPT: usize = 256;
+/// How many bytes of pixels of pictures are kept, unless the library is told otherwise: some
+/// 350 emoji of 70 KB, more than are in sight at once. What is let go, the one used longest ago
+/// first, is read again if it is asked for.
+const DEFAULT_PICTURE_BUDGET: usize = 24 * 1024 * 1024;
 
 /// What is known of the pictures of glyphs, by font and glyph: `None` for a glyph that has none.
-#[derive(Default)]
 pub(crate) struct BitmapCache {
     known: std::sync::Mutex<Known>,
+}
+
+impl Default for BitmapCache {
+    fn default() -> Self {
+        Self {
+            known: std::sync::Mutex::new(Known {
+                glyphs: std::collections::HashMap::new(),
+                clock: 0,
+                bytes: 0,
+                budget: DEFAULT_PICTURE_BUDGET,
+            }),
+        }
+    }
 }
 
 /// A picture, or none, and when it was used last.
 type Remembered = (Option<Arc<BitmapGlyph>>, u64);
 
-#[derive(Default)]
 struct Known {
     glyphs: std::collections::HashMap<(FontId, u32), Remembered>,
     /// Counts the uses, to tell the one that was used longest ago.
     clock: u64,
+    /// The bytes of pixels of the pictures kept, and the most that are.
+    bytes: usize,
+    budget: usize,
+}
+
+impl Known {
+    fn size(picture: &Option<Arc<BitmapGlyph>>) -> usize {
+        picture.as_ref().map_or(0, |picture| picture.rgba.len())
+    }
+
+    /// Lets go of the pictures used longest ago until what is kept fits the budget, though always
+    /// keeping `newest`, however large.
+    fn trim(&mut self, newest: (FontId, u32)) {
+        while self.bytes > self.budget {
+            let oldest = self
+                .glyphs
+                .iter()
+                .filter(|(key, _)| **key != newest)
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(key, _)| *key);
+            let Some(oldest) = oldest else {
+                break;
+            };
+
+            if let Some((picture, _)) = self.glyphs.remove(&oldest) {
+                self.bytes -= Self::size(&picture);
+            }
+        }
+    }
 }
 
 impl BitmapCache {
@@ -53,20 +94,29 @@ impl BitmapCache {
         known.clock += 1;
 
         let now = known.clock;
+        let added = Known::size(&picture);
 
-        known.glyphs.insert(key, (picture, now));
+        if let Some((before, _)) = known.glyphs.insert(key, (picture, now)) {
+            known.bytes -= Known::size(&before);
+        }
 
-        while known.glyphs.len() > PICTURES_KEPT {
-            let oldest = known
+        known.bytes += added;
+        known.trim(key);
+    }
+
+    fn set_budget(&self, bytes: usize) {
+        if let Ok(mut known) = self.known.lock() {
+            known.budget = bytes;
+            // Nothing is newest: what is over the budget goes, the oldest first, but not the last.
+            let newest = known
                 .glyphs
                 .iter()
-                .min_by_key(|(_, (_, used))| *used)
+                .max_by_key(|(_, (_, used))| *used)
                 .map(|(key, _)| *key);
 
-            match oldest {
-                Some(oldest) => known.glyphs.remove(&oldest),
-                None => break,
-            };
+            if let Some(newest) = newest {
+                known.trim(newest);
+            }
         }
     }
 
@@ -95,6 +145,12 @@ pub struct BitmapGlyph {
 }
 
 impl FontLibrary {
+    /// Sets how many bytes of pixels of pictures of glyphs are kept, instead of 24 MB. A picture is
+    /// kept at least until another is used, however large it is.
+    pub fn set_picture_budget(&self, bytes: usize) {
+        self.bitmaps.set_budget(bytes);
+    }
+
     /// The picture that draws `glyph` of `font`, or `None` when the font has none for it or it
     /// cannot be read. Read once, and kept.
     pub fn bitmap_glyph(&self, font: FontId, glyph: u32) -> Option<Arc<BitmapGlyph>> {

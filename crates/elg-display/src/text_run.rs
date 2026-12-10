@@ -81,55 +81,56 @@ impl GlyphRun {
     }
 }
 
-/// How many images made of pictures of glyphs are kept; the one used longest ago is let go first.
-const IMAGES_KEPT: usize = 256;
-
 /// The images made of the pictures of glyphs, by the picture: the renderer keeps what it made of an
-/// image for as long as the image is the same one, so a picture is made into one only once. The
-/// picture is kept with it so that its place is not taken by another.
+/// image for as long as the image is the same one, so a picture is made into one only once. An
+/// image lives as long as its picture does, which the font library lets go of by its own budget; an
+/// entry whose picture is gone is dropped when another is made.
 #[derive(Default)]
 struct Pictures {
-    made: std::collections::HashMap<usize, (Arc<BitmapGlyph>, Arc<Image>, u64)>,
-    clock: u64,
+    made: std::collections::HashMap<usize, (std::sync::Weak<BitmapGlyph>, Arc<Image>)>,
 }
+
+/// More entries than this, and those whose picture is gone are dropped when another is made.
+const SWEEP_AT: usize = 128;
 
 impl Pictures {
     fn image(&mut self, picture: &Arc<BitmapGlyph>) -> Arc<Image> {
-        self.clock += 1;
-
-        let now = self.clock;
         let key = Arc::as_ptr(picture) as usize;
-        let entry = self.made.entry(key).or_insert_with(|| {
-            let image = Image::new(picture.width, picture.height, picture.rgba.clone());
 
-            (picture.clone(), image, now)
-        });
-
-        entry.2 = now;
-
-        let image = entry.1.clone();
-
-        while self.made.len() > IMAGES_KEPT {
-            let oldest = self
-                .made
-                .iter()
-                .min_by_key(|(_, (_, _, used))| *used)
-                .map(|(key, _)| *key);
-
-            match oldest {
-                Some(oldest) => self.made.remove(&oldest),
-                None => break,
-            };
+        // The address may be that of a picture that is gone and has another in its place.
+        if let Some((held, image)) = self.made.get(&key)
+            && held
+                .upgrade()
+                .is_some_and(|held| Arc::ptr_eq(&held, picture))
+        {
+            return image.clone();
         }
+
+        if self.made.len() > SWEEP_AT {
+            self.made.retain(|_, (held, _)| held.strong_count() > 0);
+        }
+
+        let image = Image::new(picture.width, picture.height, picture.rgba.clone());
+
+        self.made
+            .insert(key, (Arc::downgrade(picture), image.clone()));
 
         image
     }
 }
 
-/// How many images made of pictures are kept now.
+/// How many images are kept for pictures that are still there.
 #[cfg(test)]
 fn pictures_kept() -> usize {
-    PICTURES.with(|pictures| pictures.borrow().made.len())
+    PICTURES.with(|pictures| {
+        let pictures = pictures.borrow();
+
+        pictures
+            .made
+            .values()
+            .filter(|(held, _)| held.strong_count() > 0)
+            .count()
+    })
 }
 
 thread_local! {
@@ -680,15 +681,47 @@ mod tests {
     }
 
     #[test]
-    fn only_so_many_images_of_pictures_are_kept() {
+    fn every_picture_of_a_screenful_is_the_same_image_when_drawn_again() {
         let (library, font) =
             picture_library(include_bytes!("../../elg-text/tests/data/Bitmaps.ttf"));
         let text: String = (0..300)
             .map(|i| char::from_u32(0xE000 + i).unwrap())
             .collect();
+        let images = |commands: Vec<Command>| -> Vec<Arc<Image>> {
+            commands
+                .into_iter()
+                .filter_map(|command| match command {
+                    Command::Image(image) => Some(image.image),
+                    _ => None,
+                })
+                .collect()
+        };
+        let first = images(commands_for(&library, font, &text));
+        let second = images(commands_for(&library, font, &text));
+
+        // More than the 256 that were once kept: none is made again, and so none is sent to the
+        // renderer again.
+        assert_eq!(first.len(), 300);
+        assert!(first.iter().zip(&second).all(|(a, b)| Arc::ptr_eq(a, b)));
+    }
+
+    #[test]
+    fn the_image_of_a_picture_that_the_library_let_go_is_not_kept_for_ever() {
+        let (library, font) =
+            picture_library(include_bytes!("../../elg-text/tests/data/Bitmaps.ttf"));
+        let text: String = (0..300)
+            .map(|i| char::from_u32(0xE000 + i).unwrap())
+            .collect();
+
+        // Room for 100 of the pictures of 4 by 4 pixels, as the library keeps them.
+        library.set_picture_budget(100 * 64);
+
         let commands = commands_for(&library, font, &text);
 
-        assert_eq!(commands.len(), 300);
-        assert!(pictures_kept() <= super::IMAGES_KEPT, "{}", pictures_kept());
+        // What was drawn is held by the commands, as it is by a frame; what is not is gone with its
+        // picture, which the library has let go.
+        drop(commands);
+
+        assert!(pictures_kept() <= 100, "{}", pictures_kept());
     }
 }
