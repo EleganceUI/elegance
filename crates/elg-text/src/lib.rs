@@ -15,7 +15,7 @@ mod wrap;
 
 pub use atlas::{AtlasPacker, GlyphKey, INITIAL_SIDE, MAX_SIDE, Placed, Slot};
 pub use boundaries::{character_boundary, paragraph_around, word_around};
-pub use colour::ColourLayer;
+pub use colour::{ColourColour, ColourFill, ColourGlyph, ColourPaint, ColourStop};
 pub use field::{FIELD_EM_PIXELS, FIELD_PADDING, FIELD_RANGE, FieldKind, GlyphField};
 pub use font::{FontDescription, FontId, FontLibrary, Metrics, Weight};
 pub use glyph_cache::{CacheKey, GlyphCache, stable_hash};
@@ -24,6 +24,8 @@ pub use shape::{ShapedGlyph, ShapedRun};
 pub use worker::{GlyphWorker, Waker};
 pub use wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
 
+#[cfg(test)]
+mod colour_tests;
 #[cfg(test)]
 mod fallback_tests;
 #[cfg(test)]

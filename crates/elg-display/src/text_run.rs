@@ -1,23 +1,29 @@
 //! Building a glyph run from a text layout.
 
-use crate::GlyphRun;
-use crate::PlacedGlyph;
-use elg_geometry::{Point, Rect};
-use elg_paint::Color;
-use elg_text::{FieldKind, FontId, FontLibrary, TextAlignment, TextLayout};
+use crate::{Command, GlyphRun, PathCommand, PlacedGlyph};
+use elg_geometry::{FillRule, Point, Rect};
+use elg_paint::{
+    Color, GradientStop, LinearGradient, RadialGradient, ShapeStyle, Stops, UnitPoint,
+};
+use elg_text::{
+    ColourColour, ColourFill, ColourPaint, ColourStop, FieldKind, FontId, FontLibrary,
+    TextAlignment, TextLayout,
+};
 
 impl GlyphRun {
     /// Places the glyphs of `layout` in a frame whose top-left corner is `origin` and which is
-    /// `frame_width` wide, one baseline per line snapped to device pixels at `scale`.
+    /// `frame_width` wide, one baseline per line snapped to device pixels at `scale`, and returns
+    /// what draws them.
     ///
-    /// There is a run for each font the plain glyphs are from, in the order the fonts first appear,
-    /// and after them the runs of colour glyphs: each layer of one is a run in the colour of the
-    /// layer, or in `color` where the font says the colour of the text, with the opacity of `color`
-    /// over it. Layers go bottom first, and are drawn from distance fields of one channel.
+    /// There is a [`Command::Glyphs`] for each font the plain glyphs are from, in the order the
+    /// fonts first appear. After them come the commands of colour glyphs, each fill in its place:
+    /// a fill of one colour is a run of glyphs from distance fields of one channel, and any other is
+    /// a [`Command::Path`]. A colour of the font that is the colour of the text is `color`, and the
+    /// opacity of `color` multiplies the opacity of every colour.
     ///
     /// The bounds of a run are the union of the outline boxes of its glyphs, so they hold all the
     /// ink however far a glyph overhangs its advance. Glyphs without an outline (spaces) are left
-    /// out, and so there is no run for text of only those.
+    /// out, and so there is no command for text of only those.
     #[allow(clippy::too_many_arguments)]
     pub fn from_layout(
         fonts: &FontLibrary,
@@ -29,10 +35,10 @@ impl GlyphRun {
         frame_width: f32,
         alignment: TextAlignment,
         scale: f32,
-    ) -> Vec<Self> {
+    ) -> Vec<Command> {
         let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
         let mut plain: Vec<Self> = Vec::new();
-        let mut layered: Vec<Self> = Vec::new();
+        let mut colour: Vec<Command> = Vec::new();
 
         for (index, line) in layout.lines().iter().enumerate() {
             let left = origin.x + layout.line_offset(index, frame_width, alignment);
@@ -41,32 +47,9 @@ impl GlyphRun {
             for glyph in line.glyphs.iter().chain(&line.ellipsis) {
                 let at = Point::new(left + glyph.x + glyph.x_offset, baseline - glyph.y_offset);
 
-                if let Some(layers) = fonts.colour_layers(glyph.font, glyph.glyph) {
-                    for layer in layers {
-                        let layer_color = layer.color.map_or(color, |[r, g, b, a]| {
-                            let channel = |value: u8| f32::from(value) / 255.0;
-
-                            Color::new(channel(r), channel(g), channel(b), channel(a))
-                                .with_alpha(channel(a) * color.a)
-                        });
-
-                        // A layer goes on the run before it when it is the same, and after it
-                        // otherwise: layers of one colour that are not next to each other are not
-                        // the same run, since what is between them is drawn over the first.
-                        let same = |run: &Self| {
-                            run.font == glyph.font
-                                && run.color == layer_color
-                                && run.kind == FieldKind::Single
-                        };
-
-                        add(
-                            &mut layered,
-                            fonts,
-                            (glyph.font, layer.glyph),
-                            (FieldKind::Single, size, layer_color),
-                            at,
-                            |runs| runs.last().is_some_and(same).then(|| runs.len() - 1),
-                        );
+                if let Some(drawn) = fonts.colour_glyph(glyph.font, glyph.glyph) {
+                    for fill in &drawn.fills {
+                        add_fill(&mut colour, fonts, glyph.font, fill, (size, color), at);
                     }
 
                     continue;
@@ -83,9 +66,128 @@ impl GlyphRun {
             }
         }
 
-        plain.extend(layered);
+        let mut commands: Vec<Command> = plain.into_iter().map(Command::Glyphs).collect();
 
-        plain
+        commands.extend(colour);
+
+        commands
+    }
+}
+
+/// The colour of the font as a colour: the text's where it is the text's, and as opaque as both.
+fn resolve(colour: ColourColour, text: Color) -> Color {
+    match colour.rgb {
+        Some([r, g, b]) => {
+            let channel = |value: u8| f32::from(value) / 255.0;
+
+            Color::new(channel(r), channel(g), channel(b), colour.alpha * text.a)
+        }
+        None => text.with_alpha(text.a * colour.alpha),
+    }
+}
+
+/// Adds what draws one fill of a colour glyph whose pen is at `at`.
+fn add_fill(
+    commands: &mut Vec<Command>,
+    fonts: &FontLibrary,
+    font: FontId,
+    fill: &ColourFill,
+    (size, text): (f32, Color),
+    at: Point,
+) {
+    match fill {
+        ColourFill::Layer { glyph, color } => {
+            let layer_color = resolve(*color, text);
+
+            // A layer goes on the run before it when it is the same, and after it otherwise: layers
+            // of one colour that are not next to each other are not the same run, since what is
+            // between them is drawn over the first.
+            let mut runs: Vec<GlyphRun> = match commands.last() {
+                Some(Command::Glyphs(run))
+                    if run.font == font
+                        && run.color == layer_color
+                        && run.kind == FieldKind::Single =>
+                {
+                    match commands.pop() {
+                        Some(Command::Glyphs(run)) => vec![run],
+                        _ => Vec::new(),
+                    }
+                }
+                _ => Vec::new(),
+            };
+
+            add(
+                &mut runs,
+                fonts,
+                (font, *glyph),
+                (FieldKind::Single, size, layer_color),
+                at,
+                |runs| (!runs.is_empty()).then_some(0),
+            );
+            commands.extend(runs.into_iter().map(Command::Glyphs));
+        }
+        ColourFill::Path {
+            polygons,
+            bounds,
+            paint,
+        } => {
+            let Some(style) = style_of(paint, bounds, size, text) else {
+                return;
+            };
+            commands.push(Command::Path(PathCommand {
+                polygons: polygons.clone(),
+                bounds: *bounds,
+                scale: size,
+                offset: at,
+                fill: style,
+                rule: FillRule::NonZero,
+            }));
+        }
+    }
+}
+
+/// What fills a path of a colour glyph, from a paint in ems: the places of a gradient are
+/// fractions of the box of the path, and the radii of rings are points. `None` for a gradient of a
+/// path that has no extent.
+fn style_of(paint: &ColourPaint, bounds: &Rect, size: f32, text: Color) -> Option<ShapeStyle> {
+    let stops = |stops: &[ColourStop]| {
+        Stops(
+            stops
+                .iter()
+                .map(|stop| GradientStop::new(resolve(stop.color, text), stop.offset))
+                .collect(),
+        )
+    };
+    let unit = |(x, y): (f32, f32)| {
+        UnitPoint::new(
+            (x - bounds.x) / bounds.width,
+            (y - bounds.y) / bounds.height,
+        )
+    };
+
+    match paint {
+        ColourPaint::Solid(color) => Some(ShapeStyle::Color(resolve(*color, text))),
+        _ if bounds.width <= 0.0 || bounds.height <= 0.0 => None,
+        ColourPaint::Linear {
+            start,
+            end,
+            stops: colours,
+        } => Some(ShapeStyle::Linear(LinearGradient {
+            stops: stops(colours),
+            start: unit(*start),
+            end: unit(*end),
+        })),
+        ColourPaint::Radial {
+            center,
+            start_radius,
+            end_radius,
+            stops: colours,
+        } => Some(ShapeStyle::Radial(RadialGradient {
+            stops: stops(colours),
+            center: unit(*center),
+            start_radius: start_radius * size,
+            end_radius: end_radius * size,
+        })),
     }
 }
 
@@ -134,6 +236,17 @@ mod tests {
     use super::*;
     use elg_text::{FontDescription, LayoutOptions, Weight};
 
+    /// The runs of glyphs among the commands.
+    fn glyph_runs(commands: Vec<Command>) -> Vec<GlyphRun> {
+        commands
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Glyphs(run) => Some(run),
+                _ => None,
+            })
+            .collect()
+    }
+
     const FONT: &[u8] = include_bytes!("../../elg-text/tests/data/NotoSans-Regular-golden.ttf");
 
     fn setup() -> (FontLibrary, FontId) {
@@ -157,7 +270,7 @@ mod tests {
             .layout(text, &LayoutOptions::new(font, size))
             .unwrap();
 
-        let mut runs = GlyphRun::from_layout(
+        let mut runs = glyph_runs(GlyphRun::from_layout(
             &library,
             &layout,
             FieldKind::Multi,
@@ -167,7 +280,7 @@ mod tests {
             layout.width(),
             TextAlignment::Leading,
             1.0,
-        );
+        ));
 
         assert!(runs.len() <= 1, "one font, one run");
 
@@ -229,7 +342,7 @@ mod tests {
 
         let layout = library.layout("one two three four five", &options).unwrap();
 
-        let run = GlyphRun::from_layout(
+        let run = glyph_runs(GlyphRun::from_layout(
             &library,
             &layout,
             FieldKind::Multi,
@@ -239,7 +352,7 @@ mod tests {
             100.0,
             TextAlignment::Trailing,
             1.0,
-        )
+        ))
         .remove(0);
 
         let right_edge = run.glyphs.iter().map(|g| g.x).fold(0.0, f32::max);
@@ -295,7 +408,7 @@ mod tests {
             .layout(text, &LayoutOptions::new(primary, 20.0))
             .unwrap();
         let text_colour = Color::new(0.2, 0.4, 0.6, 0.5);
-        let runs = GlyphRun::from_layout(
+        let runs = glyph_runs(GlyphRun::from_layout(
             &library,
             &layout,
             FieldKind::Multi,
@@ -305,7 +418,7 @@ mod tests {
             layout.width(),
             TextAlignment::Leading,
             1.0,
-        );
+        ));
 
         // The plain letter first, in the text colour; then the face's two layers and the heart's two.
         assert_eq!(runs.len(), 5);
@@ -328,5 +441,88 @@ mod tests {
         // Layers of one glyph are where the glyph is.
         assert_eq!(runs[1].glyphs[0].x, runs[2].glyphs[0].x);
         assert!(runs[3].glyphs[0].x > runs[1].glyphs[0].x);
+    }
+
+    #[test]
+    fn colour_glyphs_with_gradients_and_transforms_are_paths_in_the_order_they_are_drawn() {
+        let mut library = FontLibrary::new();
+        let font = library
+            .register(
+                &include_bytes!("../../elg-text/tests/data/Colour1.ttf")[..],
+                0,
+                FontDescription {
+                    family: "Colour1".into(),
+                    weight: Weight::REGULAR,
+                    italic: false,
+                },
+            )
+            .unwrap();
+
+        // The alpha, the moved square, the linear gradient and the list of two layers.
+        let text = "\u{1F601}\u{1F603}\u{1F604}\u{1F607}";
+        let layout = library
+            .layout(text, &LayoutOptions::new(font, 100.0))
+            .unwrap();
+        let text_colour = Color::new(0.0, 1.0, 0.0, 0.5);
+        let commands = GlyphRun::from_layout(
+            &library,
+            &layout,
+            FieldKind::Multi,
+            100.0,
+            text_colour,
+            Point::new(10.0, 0.0),
+            layout.width(),
+            TextAlignment::Leading,
+            1.0,
+        );
+
+        let kinds: Vec<&str> = commands
+            .iter()
+            .map(|command| match command {
+                Command::Glyphs(run) if run.kind == FieldKind::Single => "layer",
+                Command::Glyphs(_) => "plain",
+                Command::Path(_) => "path",
+                _ => "other",
+            })
+            .collect();
+
+        // Alpha: a layer. Moved and linear: paths. Then the two layers of the list, each a layer.
+        assert_eq!(kinds, ["layer", "path", "path", "layer", "layer"]);
+
+        // The paint's half opacity under the half opacity of the text.
+        let Command::Glyphs(alpha) = &commands[0] else {
+            panic!("{:?}", commands[0]);
+        };
+
+        assert!((alpha.color.a - 0.25).abs() < 0.01, "{:?}", alpha.color);
+
+        // The moved square is filled with red, at the size of the text, from the pen.
+        let Command::Path(moved) = &commands[1] else {
+            panic!("{:?}", commands[1]);
+        };
+
+        assert_eq!(moved.scale, 100.0);
+        assert_eq!(
+            moved.fill,
+            ShapeStyle::Color(Color::new(1.0, 0.0, 0.0, 0.5))
+        );
+        assert!(
+            (moved.bounds.width - 0.3).abs() < 1e-3,
+            "in the units of the path: {:?}",
+            moved.bounds
+        );
+
+        // The gradient runs along the bottom edge of the box of the square, from its left to its
+        // right: (0, 1) to (1, 1) in fractions of the box.
+        let Command::Path(linear) = &commands[2] else {
+            panic!("{:?}", commands[2]);
+        };
+        let ShapeStyle::Linear(gradient) = &linear.fill else {
+            panic!("{:?}", linear.fill);
+        };
+
+        assert_eq!((gradient.start.x, gradient.start.y), (0.0, 1.0));
+        assert_eq!((gradient.end.x, gradient.end.y), (1.0, 1.0));
+        assert_eq!(gradient.stops.0.len(), 2);
     }
 }

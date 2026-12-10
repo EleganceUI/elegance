@@ -488,7 +488,7 @@ fn word_scene(fonts: &elg_text::FontLibrary, font: elg_text::FontId) -> Arc<Scen
         size: Size::new(120.0, 40.0),
         scale: 1.0,
         background: Color::BLACK,
-        commands: vec![Command::Glyphs(run)],
+        commands: vec![run],
     })
 }
 

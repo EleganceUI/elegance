@@ -439,7 +439,7 @@ fn a_colour_glyph_is_drawn_in_the_colours_of_its_layers() {
             &elg_text::LayoutOptions::new(colour, 100.0),
         )
         .unwrap();
-    let runs = elg_display::GlyphRun::from_layout(
+    let commands = elg_display::GlyphRun::from_layout(
         &fonts,
         &layout,
         FieldKind::Multi,
@@ -451,9 +451,8 @@ fn a_colour_glyph_is_drawn_in_the_colours_of_its_layers() {
         1.0,
     );
 
-    assert_eq!(runs.len(), 4);
+    assert_eq!(commands.len(), 4);
 
-    let commands = runs.into_iter().map(elg_display::Command::Glyphs).collect();
     let frame = draw_text(&context, &fonts, 200, 120, commands);
 
     let baseline = (fonts.metrics(colour).unwrap().ascent * 100.0).round() as usize;
@@ -477,4 +476,63 @@ fn a_colour_glyph_is_drawn_in_the_colours_of_its_layers() {
 
     assert!(red[0] > 200 && red[1] < 60 && red[2] < 60, "{red:?}");
     assert!(blue[2] > 200 && blue[0] < 60, "{blue:?}");
+}
+
+#[test]
+fn colour_glyphs_with_gradients_and_a_moved_fill_are_drawn_as_paths_with_their_paints() {
+    let Some(context) = context() else { return };
+    let mut library = elg_text::FontLibrary::new();
+    let font = library
+        .register(
+            &include_bytes!("../../elg-text/tests/data/Colour1.ttf")[..],
+            0,
+            elg_text::FontDescription {
+                family: "Colour1".into(),
+                weight: elg_text::Weight::REGULAR,
+                italic: false,
+            },
+        )
+        .unwrap();
+    let fonts = std::sync::Arc::new(library);
+
+    // The moved red square, and the square with a gradient from red to blue across it, the second
+    // 60 points on from the first, at 100 points to the em from a pen at x = 10.
+    let layout = fonts
+        .layout(
+            "\u{1F603}\u{1F604}",
+            &elg_text::LayoutOptions::new(font, 100.0),
+        )
+        .unwrap();
+    let commands = elg_display::GlyphRun::from_layout(
+        &fonts,
+        &layout,
+        FieldKind::Multi,
+        100.0,
+        Color::WHITE,
+        elg_geometry::Point::new(10.0, 0.0),
+        layout.width(),
+        elg_text::TextAlignment::Leading,
+        1.0,
+    );
+
+    assert_eq!(commands.len(), 2);
+
+    let frame = draw_text(&context, &fonts, 200, 120, commands);
+    let baseline = (fonts.metrics(font).unwrap().ascent * 100.0).round() as usize;
+    let at = |x: f32, y: f32| frame.at(x as usize, baseline - (y as usize));
+
+    // The moved square is 100 units, 10 points, up and to the right of the plain one: its left edge
+    // is 20 points from the pen and its bottom 10 up. It is red there and clear below its bottom.
+    let red = at(10.0 + 25.0, 20.0);
+    let below = at(10.0 + 25.0, 5.0);
+
+    assert!(red[0] > 200 && red[1] < 60 && red[2] < 60, "{red:?}");
+    assert!(below[0] < 20 && below[2] < 20, "{below:?}");
+
+    // The gradient square is 10 to 40 points from its pen at 60: red at its left, blue at its right.
+    let left = at(10.0 + 60.0 + 12.0, 15.0);
+    let right = at(10.0 + 60.0 + 38.0, 15.0);
+
+    assert!(left[0] > 180 && left[2] < 90, "{left:?}");
+    assert!(right[2] > 180 && right[0] < 90, "{right:?}");
 }

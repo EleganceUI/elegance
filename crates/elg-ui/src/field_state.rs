@@ -646,7 +646,7 @@ impl FieldState {
             return;
         };
 
-        let runs = GlyphRun::from_layout(
+        let drawn = GlyphRun::from_layout(
             fonts.library(),
             &shaped.layout,
             FieldKind::Multi,
@@ -658,7 +658,7 @@ impl FieldState {
             scale,
         );
 
-        children.extend(runs.into_iter().map(Command::Glyphs));
+        children.extend(drawn);
     }
 
     /// Where the tree can be told that the field changed.

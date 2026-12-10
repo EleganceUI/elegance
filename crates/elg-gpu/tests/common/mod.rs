@@ -171,7 +171,7 @@ pub fn text(
         .layout(text, &elg_text::LayoutOptions::new(font, size))
         .expect("the font is registered");
 
-    let run = elg_display::GlyphRun::from_layout(
+    elg_display::GlyphRun::from_layout(
         library,
         &layout,
         elg_text::FieldKind::Multi,
@@ -184,16 +184,14 @@ pub fn text(
     )
     .into_iter()
     .next()
-    .unwrap_or(elg_display::GlyphRun {
+    .unwrap_or(Command::Glyphs(elg_display::GlyphRun {
         font,
         kind: elg_text::FieldKind::Multi,
         size,
         color,
         glyphs: Vec::new(),
         bounds: elg_geometry::Rect::default(),
-    });
-
-    Command::Glyphs(run)
+    }))
 }
 
 /// Draws `commands` with the fonts into a window of `width` by `height` at scale 1, over black.

@@ -241,28 +241,35 @@ fn a_colour_glyph_is_its_layers_with_their_colours_or_the_colour_of_the_text() {
         .library
         .shape(f.colour, "\u{1F600}\u{2764}", SIZE)
         .unwrap();
+    let layer = |fill: &ColourFill| match fill {
+        ColourFill::Layer { glyph, color } => (*glyph, color.rgb, color.alpha),
+        other => panic!("not a layer: {other:?}"),
+    };
 
     let first = f
         .library
-        .colour_layers(f.colour, face.glyphs[0].glyph)
+        .colour_glyph(f.colour, face.glyphs[0].glyph)
         .unwrap();
+    let first: Vec<_> = first.fills.iter().map(layer).collect();
 
     assert_eq!(first.len(), 2);
-    assert_eq!(first[0].color, Some([255, 200, 0, 255]));
-    assert_eq!(first[1].color, Some([0, 0, 0, 255]));
-    assert_ne!(first[0].glyph, first[1].glyph);
+    assert_eq!(first[0].1, Some([255, 200, 0]));
+    assert_eq!(first[1].1, Some([0, 0, 0]));
+    assert_ne!(first[0].0, first[1].0);
+    assert!(first.iter().all(|layer| layer.2 == 1.0));
 
     let heart = f
         .library
-        .colour_layers(f.colour, face.glyphs[1].glyph)
+        .colour_glyph(f.colour, face.glyphs[1].glyph)
         .unwrap();
+    let heart: Vec<_> = heart.fills.iter().map(layer).collect();
 
-    assert_eq!(heart[0].color, Some([255, 0, 0, 255]));
-    assert_eq!(heart[1].color, None, "the colour of the text");
+    assert_eq!(heart[0].1, Some([255, 0, 0]));
+    assert_eq!(heart[1].1, None, "the colour of the text");
 
     // A glyph that is not a colour glyph, and a font with no colour, have no layers.
-    assert!(f.library.colour_layers(f.colour, first[0].glyph).is_none());
-    assert!(f.library.colour_layers(f.primary, 1).is_none());
+    assert!(f.library.colour_glyph(f.colour, first[0].0).is_none());
+    assert!(f.library.colour_glyph(f.primary, 1).is_none());
 }
 
 #[test]

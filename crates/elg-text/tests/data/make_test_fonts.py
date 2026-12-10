@@ -66,7 +66,82 @@ def variable_tables(glyph_count):
     return [table(b"fvar", fvar), table(b"gvar", gvar)]
 
 
-def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False):
+# COLR version 1: paints are tuples, a glyph that is filled with a paint is ("glyph", id, paint). The
+# paints that have no children: ("solid", palette index, alpha), ("linear", stops, (x0, y0, x1, y1,
+# x2, y2)), ("radial", stops, (x0, y0, r0, x1, y1, r1)) and ("sweep", stops); `stops` are
+# (offset, palette index, alpha). Palette index 0xFFFF is the colour of the text. Around them:
+# ("translate", dx, dy, paint) and ("layers", first layer index, count).
+def f2dot14(value):
+    return struct.pack(">h", int(round(value * 16384)))
+
+
+def color_line(stops):
+    out = struct.pack(">BH", 0, len(stops))
+    for offset, index, alpha in stops:
+        out += f2dot14(offset) + struct.pack(">H", index) + f2dot14(alpha)
+    return out
+
+
+def offset24(value):
+    return struct.pack(">I", value)[1:]
+
+
+def paint_table(paint):
+    kind = paint[0]
+    if kind == "solid":
+        return struct.pack(">BH", 2, paint[1]) + f2dot14(paint[2])
+    if kind == "layers":
+        return struct.pack(">BBI", 1, paint[2], paint[1])
+    if kind in ("linear", "radial", "sweep"):
+        line = color_line(paint[1])
+        if kind == "linear":
+            head = struct.pack(">B", 4) + offset24(16) + struct.pack(">6h", *paint[2])
+        elif kind == "radial":
+            x0, y0, r0, x1, y1, r1 = paint[2]
+            head = struct.pack(">B", 6) + offset24(16) + struct.pack(">hhHhhH", x0, y0, r0, x1, y1, r1)
+        else:
+            head = struct.pack(">B", 8) + offset24(12) + struct.pack(">hh", 150, 150) + f2dot14(0) + f2dot14(0.5)
+        return head + line
+    if kind == "glyph":
+        child = paint_table(paint[2])
+        return struct.pack(">B", 10) + offset24(6) + struct.pack(">H", paint[1]) + child
+    if kind == "translate":
+        child = paint_table(paint[3])
+        return struct.pack(">B", 14) + offset24(8) + struct.pack(">hh", paint[1], paint[2]) + child
+    raise ValueError(kind)
+
+
+def colr_v1(bases, layers, palette):
+    """The COLR and CPAL tables: `bases` is {glyph: paint}, `layers` a list of paints."""
+    base_tables, base_offsets, at = [], [], 4 + 6 * len(bases)
+    for glyph, paint in sorted(bases.items()):
+        data = paint_table(paint)
+        base_offsets.append((glyph, at))
+        base_tables.append(data)
+        at += len(data)
+    base_list = struct.pack(">I", len(bases))
+    for glyph, offset in base_offsets:
+        base_list += struct.pack(">HI", glyph, offset)
+    base_list += b"".join(base_tables)
+
+    layer_tables, layer_offsets, at = [], [], 4 + 4 * len(layers)
+    for paint in layers:
+        data = paint_table(paint)
+        layer_offsets.append(at)
+        layer_tables.append(data)
+        at += len(data)
+    layer_list = struct.pack(">I", len(layers)) + b"".join(struct.pack(">I", o) for o in layer_offsets)
+    layer_list += b"".join(layer_tables)
+
+    header_size = 34
+    colr = struct.pack(">HHIIHIIIII", 1, 0, 0, 0, 0, header_size, header_size + len(base_list), 0, 0, 0)
+    colr += base_list + layer_list
+    records = b"".join(struct.pack(">BBBB", b, g, r, a) for r, g, b, a in palette)
+    cpal = struct.pack(">HHHHIH", 0, len(palette), 1, len(palette), 14, 0) + records
+    return [table(b"COLR", colr), table(b"CPAL", cpal)]
+
+
+def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False, colr1=None):
     """`glyph_names` after .notdef; `cmap` maps code points to indices in that list (1-based);
     `colour` maps a glyph index to its layers [(glyph index, (r, g, b, a))]."""
     count = len(glyph_names) + 1
@@ -112,6 +187,9 @@ def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False):
 
     if variable:
         tables.extend(variable_tables(count))
+
+    if colr1:
+        tables.extend(colr_v1(*colr1))
 
     if colour:
         palette, layers, bases = [], b"", b""
@@ -159,6 +237,30 @@ def main():
             {0x1F600: 3, 0x2764: 4, 0xFE0F: 5},
             colour={3: [(1, (255, 200, 0, 255)), (2, (0, 0, 0, 255))],
                     4: [(1, (255, 0, 0, 255)), (2, None)]},
+        ),
+        # COLR version 1, one glyph for each kind of paint; 1 and 2 are squares of 300 and 150 units.
+        "Colour1.ttf": build(
+            ["layer1", "layer2"] + [f"base{i}" for i in range(1, 9)],
+            {0x1F600 + i: 2 + i for i in range(1, 9)},
+            colr1=(
+                {
+                    # An alpha on a colour of the palette; and on the colour of the text.
+                    3: ("glyph", 1, ("solid", 0, 0.5)),
+                    4: ("glyph", 1, ("solid", 0xFFFF, 0.5)),
+                    # Moved: a path.
+                    5: ("translate", 100, 100, ("glyph", 1, ("solid", 1, 1.0))),
+                    # Gradients, and the sweep that is drawn as the mean of its stops.
+                    6: ("glyph", 1, ("linear", [(0.0, 1, 1.0), (1.0, 2, 1.0)], (100, 0, 400, 0, 100, 300))),
+                    7: ("glyph", 1, ("radial", [(0.0, 0, 1.0), (1.0, 3, 1.0)], (200, 150, 0, 250, 150, 200))),
+                    8: ("glyph", 1, ("sweep", [(0.0, 1, 1.0), (1.0, 2, 1.0)])),
+                    # Layers of the list: the yellow square and the small black one in front.
+                    9: ("layers", 0, 2),
+                    10: ("glyph", 1, ("linear", [(0.0, 0, 1.0), (1.0, 0xFFFF, 1.0)], (100, 0, 400, 0, 100, 300))),
+                },
+                [("glyph", 1, ("solid", 0, 1.0)), ("glyph", 2, ("solid", 3, 1.0))],
+                # yellow, red, blue, black
+                [(255, 200, 0, 255), (255, 0, 0, 255), (0, 0, 255, 255), (0, 0, 0, 255)],
+            ),
         ),
         # The square of `a` grows with the weight: 300 units at 400, 500 at 900, 200 at 100.
         "Variable.ttf": build(["a", "b"], {0x61: 1, 0x62: 2}, variable=True),

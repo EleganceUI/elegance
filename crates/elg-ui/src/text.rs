@@ -272,7 +272,7 @@ impl ElementKind for TextElement {
             }
         }
 
-        let runs = GlyphRun::from_layout(
+        let drawn = GlyphRun::from_layout(
             fonts.library(),
             &text,
             FieldKind::Multi,
@@ -284,7 +284,7 @@ impl ElementKind for TextElement {
             list.scale,
         );
 
-        list.commands.extend(runs.into_iter().map(Command::Glyphs));
+        list.commands.extend(drawn);
     }
 
     fn hit(
