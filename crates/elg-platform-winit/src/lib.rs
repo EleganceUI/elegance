@@ -61,7 +61,8 @@ struct WinitWindow {
     /// Whether the program has started text input in the window.
     text_input: Cell<bool>,
     /// What gives the tree of the window to the screen readers of the system.
-    access: RefCell<accesskit_winit::Adapter>,
+    /// None for a popup, which screen readers are not told of.
+    access: Option<RefCell<accesskit_winit::Adapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
 }
@@ -264,9 +265,15 @@ impl State {
                 Ok(window) => {
                     // Before the window is shown; it is not, and nothing is asked of a screen reader
                     // until it asks.
-                    let access = self.proxy.clone().map(|proxy| {
-                        accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy)
-                    });
+                    let access = self
+                        .proxy
+                        .clone()
+                        .filter(|_| desc.popup.is_none())
+                        .map(|proxy| {
+                            accesskit_winit::Adapter::with_event_loop_proxy(
+                                event_loop, &window, proxy,
+                            )
+                        });
 
                     self.by_winit.insert(window.id(), id);
                     self.windows.insert(
@@ -279,7 +286,7 @@ impl State {
                             occluded: Cell::new(false),
                             fullscreen_told: Cell::new(false),
                             text_input: Cell::new(false),
-                            access: RefCell::new(access.expect("the platform has a proxy")),
+                            access: access.map(RefCell::new),
                             popup_parent: desc.popup.map(|popup| popup.parent),
                         },
                     );
@@ -354,11 +361,10 @@ impl ApplicationHandler<Wake> for State {
         };
 
         // The adapter of the window sees every event of it, before the program does.
-        if let Some(known) = self.windows.get(&window) {
-            known
-                .access
-                .borrow_mut()
-                .process_event(&known.window, &event);
+        if let Some(known) = self.windows.get(&window)
+            && let Some(access) = &known.access
+        {
+            access.borrow_mut().process_event(&known.window, &event);
         }
 
         let inputs = self.input_events(window, &event);
@@ -656,10 +662,11 @@ impl Platform for WinitPlatform {
         let scale = known.window.scale_factor() as f32;
 
         // Only if a screen reader asked: the tree is made then.
-        known
-            .access
-            .borrow_mut()
-            .update_if_active(|| access::convert(tree, scale));
+        if let Some(access) = &known.access {
+            access
+                .borrow_mut()
+                .update_if_active(|| access::convert(tree, scale));
+        }
     }
 
     fn waker(&self) -> Waker {

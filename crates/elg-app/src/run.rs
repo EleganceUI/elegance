@@ -127,6 +127,10 @@ struct Live {
     access_given: Option<elg_platform::AccessSnapshot>,
     /// Set for a window made for content that floats, which is not an app window.
     popup: Option<PopupLive>,
+    /// A press closed a popup: it and its release are not for what is in the window.
+    swallowing_press: bool,
+    /// The system gave the window the keyboard focus, and has not taken it.
+    focused: bool,
 }
 
 fn render_id(id: WindowId) -> RenderId {
@@ -259,6 +263,8 @@ impl Run<'_> {
             access_stale: false,
             access_given: None,
             popup,
+            swallowing_press: false,
+            focused: false,
         });
 
         Ok(self.live.len() - 1)
@@ -532,7 +538,7 @@ impl Run<'_> {
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
             }
-            Event::FocusChanged { .. } => {}
+            Event::FocusChanged { window, focused } => self.focus_changed(window, focused),
             // What is placed relative to a window is put again where it is.
             Event::Moved(window) => self.replace_popups_of(window),
             Event::VisibilityChanged { window, visible } => {
@@ -551,9 +557,20 @@ impl Run<'_> {
                 }
             }
             Event::Input { window, event } => self.deliver_input(window, event),
-            Event::CloseRequested(window) => self.close_window(window),
+            Event::CloseRequested(window) => {
+                // What the system asks of a popup is what the user closing it is.
+                match self.popup_close_of(window) {
+                    Some(on_close) => {
+                        run_app_code(AppCode::EventHandler, || on_close());
+                    }
+                    None => self.close_window(window),
+                }
+            }
             Event::AccessibilityRequested(window) => {
-                if let Some(index) = self.live_index(window) {
+                if let Some(index) = self
+                    .live_index(window)
+                    .filter(|i| self.live[*i].popup.is_none())
+                {
                     self.live[index].access_active = true;
                     self.live[index].access_given = None;
                     self.give_accessibility(index);
@@ -570,6 +587,47 @@ impl Run<'_> {
                 target,
                 action,
             } => self.perform_accessibility(window, target, &action),
+        }
+    }
+
+    /// What the views that asked for a window do when it is closed, if it is a popup.
+    fn popup_close_of(&self, window: WindowId) -> Option<Rc<dyn Fn()>> {
+        self.live
+            .iter()
+            .find(|w| w.id == window && !w.closed)
+            .and_then(|w| w.popup.as_ref())
+            .map(|popup| popup.on_close.clone())
+    }
+
+    /// A window of the app gained or lost the keyboard focus. Popups never have it. When none of
+    /// the windows of the app does, the popups that a press outside closes go, as the user's
+    /// going elsewhere is a press outside.
+    fn focus_changed(&mut self, window: WindowId, focused: bool) {
+        let Some(live) = self
+            .live
+            .iter_mut()
+            .find(|w| w.id == window && !w.closed && w.popup.is_none())
+        else {
+            return;
+        };
+
+        live.focused = focused;
+
+        if focused || self.live.iter().any(|w| w.popup.is_none() && w.focused) {
+            return;
+        }
+
+        let closing: Vec<Rc<dyn Fn()>> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref())
+            .filter(|popup| popup.dismiss.outside_click)
+            .map(|popup| popup.on_close.clone())
+            .collect();
+
+        for on_close in closing {
+            run_app_code(AppCode::EventHandler, || on_close());
         }
     }
 
@@ -672,7 +730,20 @@ impl Run<'_> {
             return;
         };
 
-        self.dismiss_popups(window, &event);
+        if self.dismiss_popups(window, &event) {
+            // What closed the popup is not for the window it landed in, as with what floats in it.
+            if matches!(event, InputEvent::PointerButton { pressed: true, .. }) {
+                self.live[index].swallowing_press = true;
+            }
+
+            return;
+        }
+
+        if matches!(event, InputEvent::PointerButton { pressed: false, .. })
+            && std::mem::take(&mut self.live[index].swallowing_press)
+        {
+            return;
+        }
 
         // A wheel that is not fine and has Shift held scrolls across, as it does in a browser.
         if let InputEvent::Scroll {
@@ -986,7 +1057,7 @@ impl Run<'_> {
     /// A press anywhere but in a popup closes the popups that a press outside closes, and Escape
     /// closes the newest one that Escape closes: a popup is never given the keyboard, so what is
     /// typed goes to the window near it.
-    fn dismiss_popups(&mut self, window: WindowId, event: &InputEvent) {
+    fn dismiss_popups(&mut self, window: WindowId, event: &InputEvent) -> bool {
         let pressed = matches!(event, InputEvent::PointerButton { pressed: true, .. });
         let escape = matches!(
             event,
@@ -998,7 +1069,7 @@ impl Run<'_> {
         );
 
         if !pressed && !escape {
-            return;
+            return false;
         }
 
         let mut closing: Vec<Rc<dyn Fn()>> = Vec::new();
@@ -1024,9 +1095,13 @@ impl Run<'_> {
             }
         }
 
+        let closed = !closing.is_empty();
+
         for on_close in closing {
             run_app_code(AppCode::EventHandler, || on_close());
         }
+
+        closed
     }
 
     /// Measures the content of a popup, puts its window by what it is near within the display, and
@@ -1325,7 +1400,7 @@ impl Run<'_> {
         let requests: Vec<(WindowId, Vec<ChromeRequest>)> = self
             .live
             .iter()
-            .filter(|w| !w.closed)
+            .filter(|w| !w.closed && w.popup.is_none())
             .map(|w| (w.id, std::mem::take(&mut *w.state.chrome.borrow_mut())))
             .filter(|(_, requests)| !requests.is_empty())
             .collect();

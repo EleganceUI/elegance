@@ -11,7 +11,9 @@ use elg_app::{
 use elg_paint::Color;
 use elg_platform::Event;
 use elg_reactive::State;
-use elg_ui::{FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt};
+use elg_ui::{
+    EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt, ZStack,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -261,4 +263,106 @@ fn a_press_in_the_window_outside_the_popup_closes_it_and_so_does_escape() {
 
     assert!(!shown);
     assert_eq!(destroyed, 1);
+}
+
+/// What the window and the platform came to, when a popup is closed by what the platform says.
+#[test]
+fn the_press_that_closes_a_popup_does_not_click_what_is_under_it_and_losing_focus_closes_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let window = elg_platform::WindowId(1);
+    let press = move |pressed: bool| Event::Input {
+        window,
+        event: InputEvent::PointerButton {
+            pressed,
+            position: (5.0, 5.0),
+            button: elg_app::PointerButton::Left,
+            clicks: 1,
+            modifiers: elg_app::Modifiers::default(),
+        },
+    };
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let shown = State::new(false);
+    let clicks = Rc::new(std::cell::Cell::new(0));
+    let counted = clicks.clone();
+
+    // Something to click over the whole window, and the popover from a view in it.
+    let content = ZStack::new()
+        .child(
+            Rectangle
+                .fill(Color::hex(0xDDDDDD))
+                .on_click(move |_| counted.set(counted.get() + 1)),
+        )
+        .child(view(&shown))
+        .into_view();
+    let toggle = shown.clone();
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let seen: Rc<RefCell<Vec<(u32, bool, usize)>>> = Rc::default();
+    let noted = seen.clone();
+    let reading = shown.clone();
+    let counting = clicks.clone();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Popups").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(content),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    2 => toggle.set(true),
+                    6 => {
+                        log.send(press(true));
+                        log.send(press(false));
+                    }
+                    10 => {
+                        noted.borrow_mut().push((
+                            counting.get(),
+                            reading.get(),
+                            log.destroyed.borrow().len(),
+                        ));
+                        toggle.set(true);
+                    }
+                    14 => {
+                        // Opened again, and the user goes to another application.
+                        log.send(Event::FocusChanged {
+                            window,
+                            focused: false,
+                        });
+                    }
+                    18 => {
+                        noted.borrow_mut().push((
+                            counting.get(),
+                            reading.get(),
+                            log.destroyed.borrow().len(),
+                        ));
+                        handle.quit();
+                    }
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    // The press went to the popup's closing and not to the click handler under it; and the
+    // popup that was opened again is closed by the focus going.
+    assert_eq!(*seen.borrow(), [(0, false, 1), (0, false, 2)]);
 }
