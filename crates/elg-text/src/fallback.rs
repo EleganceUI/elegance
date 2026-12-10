@@ -8,6 +8,7 @@ use crate::FontLibrary;
 use crate::emoji::{is_joiner, wants_emoji};
 use crate::font::FontId;
 use crate::shape::{ShapedGlyph, ShapedRun};
+use std::collections::HashSet;
 use std::ops::Range;
 
 /// The fonts that draw what a text's own font cannot, and what is known of who draws what.
@@ -78,6 +79,11 @@ impl FontLibrary {
         glyphs: &[ShapedGlyph],
     ) -> Vec<Range<usize>> {
         let colour = self.has_color_glyphs(font);
+        let missing: HashSet<usize> = glyphs
+            .iter()
+            .filter(|g| g.glyph == 0)
+            .map(|g| g.cluster)
+            .collect();
         let mut starts: Vec<usize> = glyphs.iter().map(|g| g.cluster).collect();
 
         starts.sort_unstable();
@@ -87,10 +93,10 @@ impl FontLibrary {
 
         for (position, &start) in starts.iter().enumerate() {
             let end = starts.get(position + 1).copied().unwrap_or(text.len());
-            let missing = glyphs.iter().any(|g| g.cluster == start && g.glyph == 0);
-            let emoji = !colour && self.asks_for_colour(text, start);
+            let replace =
+                missing.contains(&start) || (!colour && self.asks_for_colour(text, start));
 
-            if !missing && !emoji {
+            if !replace {
                 continue;
             }
 
@@ -125,55 +131,64 @@ impl FontLibrary {
         glyphs: &[ShapedGlyph],
         ranges: &[Range<usize>],
     ) -> Vec<ShapedGlyph> {
-        let mut out = Vec::with_capacity(glyphs.len());
-        let mut done: Vec<bool> = vec![false; ranges.len()];
+        let in_range = |cluster: usize| {
+            let index = ranges.partition_point(|r| r.end <= cluster);
+
+            ranges
+                .get(index)
+                .filter(|r| r.contains(&cluster))
+                .map(|_| index)
+        };
+
+        // The glyphs of a right-to-left run are in the order of falling clusters, which the glyphs
+        // that replace them have to follow.
+        let mut last = vec![None; ranges.len()];
 
         for glyph in glyphs {
-            let Some(index) = ranges.iter().position(|r| r.contains(&glyph.cluster)) else {
+            if let Some(index) = in_range(glyph.cluster) {
+                last[index] = Some(glyph.cluster);
+            }
+        }
+
+        let mut out = Vec::with_capacity(glyphs.len());
+        let mut done = vec![false; ranges.len()];
+
+        for glyph in glyphs {
+            let Some(index) = in_range(glyph.cluster) else {
                 out.push(*glyph);
 
                 continue;
             };
 
-            if done[index] {
+            if std::mem::replace(&mut done[index], true) {
                 continue;
             }
 
-            done[index] = true;
+            let descending = last[index].is_some_and(|last| last < glyph.cluster);
 
-            let range = &ranges[index];
-            let descending = glyphs
-                .iter()
-                .filter(|g| range.contains(&g.cluster))
-                .map(|g| g.cluster)
-                .next_back()
-                .is_some_and(|last| last < glyph.cluster);
-
-            out.extend(self.replacement(text, size, range, glyph, descending));
+            out.extend(self.replacement(text, size, &ranges[index], glyphs, descending));
         }
 
         out
     }
 
-    /// The glyphs for the text in `range`: from the fallback font of each character, and the first
-    /// glyph the text's own font gave for a character that no font has.
+    /// The glyphs for the text in `range`: from the fallback font of each character, and the glyphs
+    /// the text's own font made for what no font has.
     fn replacement(
         &self,
         text: &str,
         size: f32,
         range: &Range<usize>,
-        first: &ShapedGlyph,
+        own: &[ShapedGlyph],
         descending: bool,
     ) -> Vec<ShapedGlyph> {
         let pieces = self.pieces(text, range);
         let mut glyphs = Vec::new();
 
         for (font, bytes) in pieces {
-            let piece_text = &text[bytes.clone()];
-
             match font {
                 Some(font) => {
-                    let Some(shaped) = self.shape(font, piece_text, size) else {
+                    let Some(shaped) = self.shape(font, &text[bytes.clone()], size) else {
                         continue;
                     };
 
@@ -183,7 +198,7 @@ impl FontLibrary {
                         g
                     }));
                 }
-                None => glyphs.extend(self.unknown(piece_text, bytes.start, first)),
+                None => glyphs.extend(own.iter().filter(|g| bytes.contains(&g.cluster)).copied()),
             }
         }
 
@@ -232,19 +247,6 @@ impl FontLibrary {
         self.font_for(c, wants_emoji(c, next))
     }
 
-    /// The glyphs that the text's own font made for the characters of a piece no font has: its
-    /// glyph 0 for each, which draws as that font's missing glyph.
-    fn unknown(&self, piece: &str, start: usize, first: &ShapedGlyph) -> Vec<ShapedGlyph> {
-        piece
-            .char_indices()
-            .map(|(offset, _)| ShapedGlyph {
-                cluster: start + offset,
-                glyph: 0,
-                ..*first
-            })
-            .collect()
-    }
-
     /// The first font that draws `c`: for emoji, the emoji fonts and then the chain, one that draws
     /// it in colour before any that draws it plain. `None` when no font has it.
     pub(crate) fn font_for(&self, c: char, emoji: bool) -> Option<FontId> {
@@ -263,7 +265,17 @@ impl FontLibrary {
         found
     }
 
+    /// Emoji fonts answer for emoji and nothing else: for plain text only the chain is asked.
     fn search(&self, c: char, emoji: bool) -> Option<FontId> {
+        if !emoji {
+            return self
+                .fallbacks
+                .chain
+                .iter()
+                .copied()
+                .find(|&f| self.draws(f, c));
+        }
+
         let all = || {
             self.fallbacks
                 .emoji
@@ -271,15 +283,8 @@ impl FontLibrary {
                 .chain(&self.fallbacks.chain)
                 .copied()
         };
+        let coloured = all().find(|&f| self.has_color_glyphs(f) && self.draws(f, c));
 
-        if emoji {
-            let coloured = all().find(|&f| self.has_color_glyphs(f) && self.draws(f, c));
-
-            if coloured.is_some() {
-                return coloured;
-            }
-        }
-
-        all().find(|&f| self.draws(f, c))
+        coloured.or_else(|| all().find(|&f| self.draws(f, c)))
     }
 }

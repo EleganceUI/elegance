@@ -80,6 +80,8 @@ pub(crate) fn wants_emoji(c: char, next: Option<char>) -> bool {
     match next {
         Some(EMOJI_PRESENTATION) => true,
         Some(TEXT_PRESENTATION) => false,
+        // Nothing before this is an emoji by default; most text is.
+        _ if c < '\u{231A}' => false,
         _ => in_ranges(EMOJI_BY_DEFAULT, c),
     }
 }

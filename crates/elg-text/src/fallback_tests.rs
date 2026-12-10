@@ -264,3 +264,69 @@ fn a_colour_glyph_is_its_layers_with_their_colours_or_the_colour_of_the_text() {
     assert!(f.library.colour_layers(f.colour, first[0].glyph).is_none());
     assert!(f.library.colour_layers(f.primary, 1).is_none());
 }
+
+#[test]
+fn a_character_asked_for_as_text_comes_from_the_chain_and_not_from_an_emoji_font() {
+    let f = fonts();
+
+    // The face is in the chain's font as a plain glyph and in the emoji font as colour.
+    let text = f
+        .library
+        .shape_with_fallback(f.primary, "\u{1F600}\u{FE0E}", SIZE)
+        .unwrap();
+
+    assert_eq!(text.glyphs[0].font, f.fallback);
+
+    // A character that only an emoji font has is not asked of it for text.
+    let mut library = FontLibrary::new();
+    let primary = library
+        .register(PRIMARY, 0, description("Primary"))
+        .unwrap();
+    let colour = library.register(COLOUR, 0, description("Colour")).unwrap();
+
+    library.add_emoji_font(colour);
+
+    let heart_only = library
+        .shape_with_fallback(primary, "\u{1F600}\u{FE0E}", SIZE)
+        .unwrap();
+
+    assert_eq!(heart_only.glyphs[0].font, primary);
+    assert_eq!(heart_only.glyphs[0].glyph, 0);
+}
+
+#[test]
+fn many_scattered_characters_from_fallbacks_are_each_drawn_from_theirs_in_a_long_text() {
+    let f = fonts();
+    let text: String = (0..3000)
+        .map(|i| if i % 7 == 3 { 'c' } else { 'a' })
+        .collect();
+
+    let run = f
+        .library
+        .shape_with_fallback(f.primary, &text, SIZE)
+        .unwrap();
+
+    assert_eq!(run.glyphs.len(), 3000);
+
+    for (i, glyph) in run.glyphs.iter().enumerate() {
+        let expected = if i % 7 == 3 { f.fallback } else { f.primary };
+
+        assert_eq!(glyph.font, expected, "glyph {i}");
+        assert_eq!(glyph.cluster, i);
+    }
+}
+
+#[test]
+fn clusters_nothing_draws_keep_the_glyphs_the_text_font_made_for_them() {
+    let f = fonts();
+
+    // A combining mark after a character that no font has: one glyph for each, as the font made.
+    let text = "a\u{0416}\u{0301}b";
+    let plain = f.library.shape(f.primary, text, SIZE).unwrap();
+    let run = f
+        .library
+        .shape_with_fallback(f.primary, text, SIZE)
+        .unwrap();
+
+    assert_eq!(run.glyphs, plain.glyphs);
+}
