@@ -4,6 +4,7 @@ mod app;
 mod backend;
 mod error;
 mod fullscreen;
+mod popup;
 mod run;
 mod text_input;
 mod view_content;

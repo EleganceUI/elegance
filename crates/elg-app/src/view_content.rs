@@ -9,8 +9,8 @@ use elg_reactive::{State, flush_effects};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
     EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, KeyEvent, KeyKind,
-    KeyboardShortcut, MenuBar, MenuRequest, Mount, TextInputState, ThemeColor, TreeRef, View,
-    build_frame, window_layer,
+    KeyboardShortcut, MenuBar, MenuRequest, Mount, PopupHostKey, TextInputState, ThemeColor,
+    TreeRef, View, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -82,7 +82,7 @@ impl ViewContent {
 
     /// Mounts the view, with the focus of the window in its environment, and makes what routes
     /// the input to it.
-    fn mount(&mut self, fonts: Option<Fonts>) -> ElementId {
+    fn mount(&mut self, fonts: Option<Fonts>, window: &WindowHandle) -> ElementId {
         if let Some(mount) = &self.mount {
             return mount.root();
         }
@@ -93,6 +93,7 @@ impl ViewContent {
         environment.set::<FocusKey>(Some(focus.clone()));
         environment.set::<ClipboardKey>(self.clipboard.clone());
         environment.set::<FewerEffectsKey>(self.fewer_effects.clone());
+        environment.set::<PopupHostKey>(window.popup_host());
 
         // The app's fonts, unless the content was made with others.
         if let Some(fonts) = fonts.filter(|_| environment.get::<FontsKey>().is_none()) {
@@ -207,7 +208,7 @@ impl WindowContent for ViewContent {
         }
 
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
-        let root = self.mount(request.fonts.clone());
+        let root = self.mount(request.fonts.clone(), &request.window);
         let background = self.environment.color(ThemeColor::Background);
         let size = Size::new(request.size.width, request.size.height);
         let frame = build_frame(&self.tree, root, size, request.scale, background);
@@ -226,6 +227,21 @@ impl WindowContent for ViewContent {
             scene: frame.scene,
             animating: frame.animating,
         }
+    }
+
+    fn natural_size(
+        &mut self,
+        fonts: Option<Fonts>,
+        window: &WindowHandle,
+        limit: Option<Size>,
+    ) -> Option<Size> {
+        let root = self.mount(fonts, window);
+        let proposal = elg_geometry::ProposedSize {
+            width: limit.map(|limit| limit.width),
+            height: limit.map(|limit| limit.height),
+        };
+
+        Some(self.tree.size_that_fits(root, proposal))
     }
 
     fn input(&mut self, window: &WindowHandle, event: &InputEvent) -> bool {

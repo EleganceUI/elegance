@@ -1,6 +1,7 @@
 //! What an app gives for a window, and what it holds to act on one.
 
 use crate::fullscreen::WindowFullscreen;
+use crate::popup::{PopupRequests, WindowPopups};
 use crate::text_input::{TextInputRequest, TextInputRequests};
 use elg_display::Scene;
 use elg_geometry::{Rect, Size};
@@ -143,6 +144,18 @@ pub trait WindowContent {
         None
     }
 
+    /// How big the content wants to be, in points, when the room it has is `limit` across and
+    /// high: for a window that is made to fit its content, as a popup is. None where the content
+    /// does not say.
+    fn natural_size(
+        &mut self,
+        _fonts: Option<elg_ui::Fonts>,
+        _window: &WindowHandle,
+        _limit: Option<elg_geometry::Size>,
+    ) -> Option<elg_geometry::Size> {
+        None
+    }
+
     /// The tree that a screen reader is told of the window, which has `title` and is `size` points
     /// across and high: none where the content has nothing to tell.
     fn accessibility(
@@ -188,6 +201,8 @@ pub(crate) struct WindowState {
     pub fullscreen: WindowFullscreen,
     /// What the window was asked to do that its title bar does, until the platform is given it.
     pub chrome: RefCell<Vec<ChromeRequest>>,
+    /// What its views asked of the host of popups.
+    pub popups: PopupRequests,
     pub text_input: TextInputRequests,
     /// The system clipboard, where there is one.
     pub clipboard: Option<Rc<dyn elg_platform::Clipboard>>,
@@ -237,6 +252,17 @@ impl WindowHandle {
     /// A handle to no window, on which everything does nothing.
     pub fn none() -> Self {
         Self { state: None }
+    }
+
+    /// What the views of the window ask for windows of their own through, where the platform has
+    /// them.
+    pub(crate) fn popup_host(&self) -> Option<Rc<dyn elg_ui::PopupHost>> {
+        let state = self.state.as_ref()?;
+
+        state
+            .popups
+            .supported()
+            .then(|| Rc::new(WindowPopups(Rc::downgrade(state))) as Rc<dyn elg_ui::PopupHost>)
     }
 
     pub(crate) fn of(state: Rc<WindowState>) -> Self {

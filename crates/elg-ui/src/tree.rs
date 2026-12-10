@@ -201,6 +201,9 @@ pub struct Tree {
     changed: bool,
     /// What elements that make their children as they are laid out do about it, outside the layout.
     syncs: std::collections::HashMap<ElementId, Rc<dyn Fn()>>,
+    /// What elements do once a frame has been painted, outside the pass: they ask where things are
+    /// drawn, which they cannot while it goes on.
+    after_paint: std::collections::HashMap<ElementId, Rc<dyn Fn()>>,
     /// The elements that asked, in the layout that is going on or was, to be synced.
     pub(crate) pending_syncs: Vec<ElementId>,
 }
@@ -347,6 +350,7 @@ impl Tree {
             let slot = &mut self.slots[id.index as usize];
 
             if let Some(content) = slot.content.take() {
+                self.after_paint.remove(&id);
                 kinds.extend(content.kind);
                 slot.generation = slot.generation.wrapping_add(1);
                 self.free.push(id.index);
@@ -578,6 +582,11 @@ impl TreeRef {
     /// that has the tree cannot do.
     pub(crate) fn register_sync(&self, id: ElementId, sync: Rc<dyn Fn()>) {
         self.borrow_mut().syncs.insert(id, sync);
+    }
+
+    /// What is done for `id` after each frame is painted, until it is removed.
+    pub(crate) fn register_after_paint(&self, id: ElementId, after: Rc<dyn Fn()>) {
+        self.borrow_mut().after_paint.insert(id, after);
     }
 
     /// Does what the elements that asked in the last layout want done, outside it. Returns whether
@@ -895,13 +904,20 @@ impl TreeRef {
 
     /// What the element and what is inside it draw, at `scale` pixels to a point.
     pub fn paint(&self, root: ElementId, scale: f32) -> DisplayList {
-        self.layout(|layout| {
+        let list = self.layout(|layout| {
             let mut list = DisplayList::new(scale);
 
             layout.paint(root, &mut list);
 
             list
-        })
+        });
+        let after: Vec<Rc<dyn Fn()>> = self.borrow().after_paint.values().cloned().collect();
+
+        for after in after {
+            after();
+        }
+
+        list
     }
 
     /// Whether the element or something inside it needs laying out again.

@@ -45,6 +45,7 @@ mod number_input;
 mod paint;
 mod picker;
 mod popover;
+mod popup_host;
 mod progress;
 mod prop;
 mod raster;
@@ -164,6 +165,7 @@ pub use popover::{
     AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverExt,
     PopoverOptions, PopoverStyle, PopoverStyleKey,
 };
+pub use popup_host::{PopupHost, PopupHostKey, PopupRequest};
 pub use progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
     ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,

@@ -146,6 +146,9 @@ impl Window for FakeWindow {
     }
 }
 
+/// `(x, y, width, height)` in points.
+pub type PopupFrame = (f32, f32, f32, f32);
+
 /// Shared between the platform the app owns and the test that scripts it.
 #[derive(Default)]
 pub struct Control {
@@ -161,6 +164,12 @@ pub struct Control {
     pub clipboard_now: RefCell<Option<String>>,
     /// Makes putting something on the clipboard, and reading it, fail.
     pub clipboard_fails: Cell<bool>,
+    /// Whether the platform can make popups of windows.
+    pub popups_supported: Cell<bool>,
+    /// The popups that were made, with the window that each is a popup of.
+    pub popup_windows: RefCell<Vec<(WindowId, elg_platform::PopupSpec)>>,
+    /// Where popups were put, in order: `(x, y, width, height)` in the points of the parent.
+    pub popup_frames: RefCell<Vec<(WindowId, PopupFrame)>>,
     /// The trees that screen readers were given, in order.
     pub access: RefCell<Vec<(WindowId, elg_platform::AccessSnapshot)>>,
 }
@@ -261,6 +270,18 @@ impl FakePlatform {
 }
 
 impl Platform for FakePlatform {
+    fn supports_popups(&self) -> bool {
+        self.control.popups_supported.get()
+    }
+
+    fn set_popup_frame(&self, popup: WindowId, frame: (f32, f32, f32, f32)) {
+        self.control.popup_frames.borrow_mut().push((popup, frame));
+    }
+
+    fn usable_area(&self, _window: WindowId) -> Option<(f32, f32, f32, f32)> {
+        Some((0.0, 0.0, 800.0, 600.0))
+    }
+
     fn update_accessibility(&mut self, window: WindowId, tree: &elg_platform::AccessSnapshot) {
         self.control
             .access
@@ -284,6 +305,10 @@ impl Platform for FakePlatform {
         let id = WindowId(self.next);
 
         self.next += 1;
+
+        if let Some(popup) = desc.popup {
+            self.control.popup_windows.borrow_mut().push((id, popup));
+        }
 
         let log = Rc::new(WindowLog::default());
 

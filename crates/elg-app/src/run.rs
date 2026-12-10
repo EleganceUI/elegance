@@ -6,17 +6,20 @@
 
 use crate::app::PendingWindow;
 use crate::fullscreen::WindowFullscreen;
+use crate::popup::{POPUP_MARGIN, PopupLive, PopupOp};
 use crate::text_input::{TextInputRequest, TextInputRequests};
 use crate::window::{ChromeRequest, WindowState};
-use crate::{App, AppError, Backend, Built, FrameRequest, WindowContent, WindowHandle};
+use crate::{
+    App, AppError, Backend, Built, FrameRequest, ViewContent, WindowContent, WindowHandle,
+};
 use elg_animation::{LayoutAnimationScope, set_frame_time, take_flush_animation};
 use elg_core::ui_tasks::{begin_ui_tasks, end_ui_tasks, run_ui_tasks, set_ui_task_waker};
 use elg_core::{
     AppCode, AppException, Error, ErrorAction, ErrorKind, app_frame_ended, begin_app_errors,
     end_app_errors, handle_app_errors, run_app_code, seconds_now, set_ui_thread,
 };
-use elg_geometry::Size;
-use elg_platform::{AccessibilityAction, Event, InputEvent, Platform, WindowId};
+use elg_geometry::{Rect, Size};
+use elg_platform::{AccessibilityAction, Event, InputEvent, Platform, PopupSpec, WindowId};
 use elg_reactive::{
     DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
     has_lifecycle_actions, has_scheduled_effects, next_timer_due, run_due_timers,
@@ -26,6 +29,7 @@ use elg_render::{
     Call, FrameMailbox, RenderCommand, RenderThread, WindowFrame, WindowId as RenderId,
     call_presented,
 };
+use elg_ui::{PopupRequest, ViewExt, place_floating};
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -121,6 +125,8 @@ struct Live {
     access_stale: bool,
     /// The tree that was last given.
     access_given: Option<elg_platform::AccessSnapshot>,
+    /// Set for a window made for content that floats, which is not an app window.
+    popup: Option<PopupLive>,
 }
 
 fn render_id(id: WindowId) -> RenderId {
@@ -130,6 +136,8 @@ fn render_id(id: WindowId) -> RenderId {
 struct Run<'a> {
     app: &'a App,
     platform: Option<Box<dyn Platform>>,
+    /// What adds windows to the render thread, which windows opened during the run need.
+    backend: Option<Box<dyn Backend>>,
     mailbox: Arc<FrameMailbox<RenderCommand>>,
     thread: Option<RenderThread>,
     live: Vec<Live>,
@@ -181,6 +189,7 @@ pub(crate) fn run(
     let mut run = Run {
         app,
         platform: Some(platform),
+        backend: Some(backend),
         mailbox,
         thread: None,
         live: Vec::new(),
@@ -190,7 +199,7 @@ pub(crate) fn run(
         render_error: None,
     };
 
-    let started = run.start(pending, backend);
+    let started = run.start(pending);
 
     if let Err(error) = started {
         run.teardown();
@@ -209,44 +218,58 @@ impl Run<'_> {
             .expect("the platform is there until the run ends")
     }
 
-    /// Opens the windows, starts the render thread, and draws and shows the first frames.
-    fn start(
+    /// Makes a window and its place in the run, as the platform makes it hidden.
+    fn make_live(
         &mut self,
-        pending: Vec<PendingWindow>,
-        mut backend: Box<dyn Backend>,
-    ) -> Result<(), Error> {
+        desc: &elg_platform::WindowDesc,
+        content: Box<dyn WindowContent>,
+        popup: Option<PopupLive>,
+    ) -> Result<usize, Error> {
+        let id = self.platform().create_window(desc)?;
+        let state = Rc::new(WindowState {
+            presentation: RefCell::default(),
+            frame_requested: Default::default(),
+            close_requested: Default::default(),
+            open: Default::default(),
+            fullscreen: WindowFullscreen::new(),
+            chrome: RefCell::default(),
+            popups: Default::default(),
+            text_input: TextInputRequests::default(),
+            clipboard: self.platform().clipboard(),
+        });
+
+        // Popups of popups are not made: what floats in one is drawn in it.
+        state
+            .popups
+            .set_supported(popup.is_none() && self.platform().supports_popups());
+        state.open.set(true);
+
+        self.live.push(Live {
+            id,
+            content,
+            handle: WindowHandle::of(state.clone()),
+            state,
+            dirty: true,
+            animating: false,
+            last_frame: 0,
+            closed: false,
+            title: desc.title.clone(),
+            access_active: false,
+            access_next: 0.0,
+            access_stale: false,
+            access_given: None,
+            popup,
+        });
+
+        Ok(self.live.len() - 1)
+    }
+
+    /// Opens the windows, starts the render thread, and draws and shows the first frames.
+    fn start(&mut self, pending: Vec<PendingWindow>) -> Result<(), Error> {
         for PendingWindow { desc, mut content } in pending {
             content.attach_menu_bar(&self.app.menu_bar, &self.app.handle());
 
-            let id = self.platform().create_window(&desc.for_platform())?;
-            let state = Rc::new(WindowState {
-                presentation: RefCell::default(),
-                frame_requested: Default::default(),
-                close_requested: Default::default(),
-                open: Default::default(),
-                fullscreen: WindowFullscreen::new(),
-                chrome: RefCell::default(),
-                text_input: TextInputRequests::default(),
-                clipboard: self.platform().clipboard(),
-            });
-
-            state.open.set(true);
-
-            self.live.push(Live {
-                id,
-                content,
-                handle: WindowHandle::of(state.clone()),
-                state,
-                dirty: true,
-                animating: false,
-                last_frame: 0,
-                closed: false,
-                title: desc.title.clone(),
-                access_active: false,
-                access_next: 0.0,
-                access_stale: false,
-                access_given: None,
-            });
+            self.make_live(&desc.for_platform(), content, None)?;
         }
 
         let first = self.live[0].id;
@@ -258,7 +281,10 @@ impl Run<'_> {
                 .window(first)
                 .ok_or_else(|| Error::new(ErrorKind::Platform, "the first window is not there"))?;
 
-            backend.start(mailbox, (render_id(first), window))?
+            self.backend
+                .as_mut()
+                .expect("the backend is there")
+                .start(mailbox, (render_id(first), window))?
         };
 
         self.thread = Some(thread);
@@ -277,7 +303,10 @@ impl Run<'_> {
                     .window(id)
                     .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))?;
 
-                backend.add_window(render_id(id), window)?
+                self.backend
+                    .as_mut()
+                    .expect("the backend is there")
+                    .add_window(render_id(id), window)?
             };
 
             self.mailbox.post_command(command);
@@ -330,6 +359,10 @@ impl Run<'_> {
         self.live[index].dirty = false;
         self.live[index].state.frame_requested.set(false);
 
+        if self.live[index].popup.is_some() {
+            self.fit_popup(index);
+        }
+
         let Some(request) = self.request_for(index, id) else {
             return;
         };
@@ -375,6 +408,16 @@ impl Run<'_> {
         };
 
         let scale = if scale > 0.0 { scale } else { 1.0 };
+
+        // A popup is drawn at the size it was put at, whether the window system has made it that
+        // size yet or not.
+        let pixel_size = match &self.live[index].popup {
+            Some(popup) => (
+                (popup.frame.2 * scale - 0.01).ceil().max(1.0) as u32,
+                (popup.frame.3 * scale - 0.01).ceil().max(1.0) as u32,
+            ),
+            None => pixel_size,
+        };
 
         Some(FrameRequest {
             window: self.live[index].handle.clone(),
@@ -485,9 +528,13 @@ impl Run<'_> {
             Event::Wake => {}
             Event::Exposed(window)
             | Event::Resized { window, .. }
-            | Event::ScaleChanged { window, .. } => self.mark_dirty(window),
-            // Where a window is on the screen matters to what is placed relative to it, later.
-            Event::FocusChanged { .. } | Event::Moved(_) => {}
+            | Event::ScaleChanged { window, .. } => {
+                self.mark_dirty(window);
+                self.replace_popups_of(window);
+            }
+            Event::FocusChanged { .. } => {}
+            // What is placed relative to a window is put again where it is.
+            Event::Moved(window) => self.replace_popups_of(window),
             Event::VisibilityChanged { window, visible } => {
                 self.mailbox.post_command(RenderCommand::SetVisible {
                     window: render_id(window),
@@ -625,6 +672,8 @@ impl Run<'_> {
             return;
         };
 
+        self.dismiss_popups(window, &event);
+
         // A wheel that is not fine and has Shift held scrolls across, as it does in a browser.
         if let InputEvent::Scroll {
             dx,
@@ -697,11 +746,21 @@ impl Run<'_> {
     /// A window closes: its callbacks are handed over, and it goes. The last window closing ends the
     /// app, and is taken down with the rest at the end of the run.
     fn close_window(&mut self, window: WindowId) {
+        if !self.live.iter().any(|w| w.id == window && !w.closed) {
+            return;
+        }
+
+        // What floats near a window goes with it.
+        self.destroy_popups_of(window);
+
         let Some(index) = self.live.iter().position(|w| w.id == window && !w.closed) else {
             return;
         };
-
-        let open = self.live.iter().filter(|w| !w.closed).count();
+        let open = self
+            .live
+            .iter()
+            .filter(|w| !w.closed && w.popup.is_none())
+            .count();
 
         self.live[index].closed = true;
         self.live[index].state.open.set(false);
@@ -733,6 +792,313 @@ impl Run<'_> {
         drop(gone);
 
         self.platform().destroy_window(window);
+    }
+
+    /// Does what views asked of the host of popups: opens the windows, takes them away, and tells
+    /// them where what they are near is.
+    fn process_popups(&mut self) {
+        let parents: Vec<(WindowId, Vec<PopupOp>)> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed && w.popup.is_none())
+            .map(|w| (w.id, w.state.popups.take()))
+            .filter(|(_, ops)| !ops.is_empty())
+            .collect();
+
+        for (parent, ops) in parents {
+            for op in ops {
+                match op {
+                    PopupOp::Open { popup, request } => self.open_popup(parent, popup, request),
+                    PopupOp::Close(popup) => self.close_popup(parent, popup),
+                    PopupOp::Move(popup, anchor) => {
+                        if let Some(live) = self.popup_of(parent, popup)
+                            && let Some(popup) = &mut live.popup
+                            && popup.anchor != anchor
+                        {
+                            popup.anchor = anchor;
+                            popup.stale = true;
+                            live.dirty = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn popup_of(&mut self, parent: WindowId, popup: u64) -> Option<&mut Live> {
+        self.live.iter_mut().find(|w| {
+            !w.closed
+                && w.popup
+                    .as_ref()
+                    .is_some_and(|live| live.parent == parent && live.popup == popup)
+        })
+    }
+
+    /// Makes the window of a popup, puts it by what it is near, draws it and shows it.
+    fn open_popup(&mut self, parent: WindowId, popup: u64, request: PopupRequest) {
+        let environment = request.environment.clone();
+        let mut view = None;
+
+        run_app_code(AppCode::Body, || {
+            view = Some((request.content)(&environment));
+        });
+
+        let Some(view) = view else {
+            (request.on_close)();
+
+            return;
+        };
+        let content = ViewContent::new(view.padding(POPUP_MARGIN)).with_environment(environment);
+        let desc = elg_platform::WindowDesc {
+            title: String::new(),
+            size: (1.0, 1.0),
+            resizable: false,
+            popup: Some(PopupSpec {
+                parent,
+                tooltip: false,
+            }),
+            ..elg_platform::WindowDesc::default()
+        };
+        let live = PopupLive {
+            parent,
+            popup,
+            anchor: request.anchor,
+            placement: request.placement,
+            dismiss: request.dismiss,
+            on_close: request.on_close.clone(),
+            frame: (0.0, 0.0, 1.0, 1.0),
+            stale: true,
+        };
+
+        let made = self.make_live(&desc, Box::new(content), Some(live));
+        let Ok(index) = made else {
+            (request.on_close)();
+
+            return;
+        };
+        let id = self.live[index].id;
+        let added = {
+            let platform = self.platform.as_deref().expect("there");
+
+            platform.window(id).and_then(|window| {
+                self.backend
+                    .as_mut()
+                    .expect("the backend is there")
+                    .add_window(render_id(id), window)
+                    .ok()
+            })
+        };
+
+        let Some(command) = added else {
+            self.live.remove(index);
+            self.platform().destroy_window(id);
+            (request.on_close)();
+
+            return;
+        };
+
+        self.mailbox.post_command(command);
+
+        set_frame_time(seconds_now());
+
+        self.post_frame(index);
+
+        // Shown once its first frame is drawn, so that it does not appear blank.
+        let last = self.live[index].last_frame;
+
+        self.mailbox.wait_until_done(last, FIRST_FRAME_TIMEOUT);
+
+        if let Some(window) = self.platform().window(id) {
+            window.show();
+        }
+    }
+
+    /// Takes the window of a popup away, as its views asked.
+    fn close_popup(&mut self, parent: WindowId, popup: u64) {
+        let Some(index) = self.live.iter().position(|w| {
+            !w.closed
+                && w.popup
+                    .as_ref()
+                    .is_some_and(|live| live.parent == parent && live.popup == popup)
+        }) else {
+            return;
+        };
+
+        self.destroy_popup(index);
+    }
+
+    /// Destroys a popup at once: it is removed from the render thread, which it is waited for.
+    fn destroy_popup(&mut self, index: usize) {
+        let id = self.live[index].id;
+
+        if !self.remove_from_render_thread(id) {
+            // The render thread may still draw in it: it is hidden, and left to the end of the run.
+            self.live[index].closed = true;
+
+            if let Some(window) = self.platform().window(id) {
+                window.hide();
+            }
+
+            return;
+        }
+
+        let gone = self.live.remove(index);
+
+        drop(gone);
+
+        self.platform().destroy_window(id);
+    }
+
+    /// The popups that float near a window go when it does: what asked for them is told they are
+    /// closed, as the user's closing would.
+    fn destroy_popups_of(&mut self, window: WindowId) {
+        loop {
+            let Some(index) = self.live.iter().position(|w| {
+                !w.closed && w.popup.as_ref().is_some_and(|popup| popup.parent == window)
+            }) else {
+                return;
+            };
+
+            let on_close = self.live[index].popup.as_ref().map(|p| p.on_close.clone());
+
+            self.destroy_popup(index);
+
+            if let Some(on_close) = on_close {
+                run_app_code(AppCode::EventHandler, || on_close());
+            }
+        }
+    }
+
+    /// What floats near a window is put again by where the window is, as it moved or changed size.
+    fn replace_popups_of(&mut self, window: WindowId) {
+        for live in &mut self.live {
+            if let Some(popup) = &mut live.popup
+                && popup.parent == window
+            {
+                popup.stale = true;
+                live.dirty = true;
+            }
+        }
+    }
+
+    /// A press anywhere but in a popup closes the popups that a press outside closes, and Escape
+    /// closes the newest one that Escape closes: a popup is never given the keyboard, so what is
+    /// typed goes to the window near it.
+    fn dismiss_popups(&mut self, window: WindowId, event: &InputEvent) {
+        let pressed = matches!(event, InputEvent::PointerButton { pressed: true, .. });
+        let escape = matches!(
+            event,
+            InputEvent::Key {
+                pressed: true,
+                key: elg_platform::Key::Escape,
+                ..
+            }
+        );
+
+        if !pressed && !escape {
+            return;
+        }
+
+        let mut closing: Vec<Rc<dyn Fn()>> = Vec::new();
+
+        for live in self.live.iter().rev() {
+            let Some(popup) = live.popup.as_ref().filter(|_| !live.closed) else {
+                continue;
+            };
+
+            let wanted = if pressed {
+                live.id != window && popup.dismiss.outside_click
+            } else {
+                popup.parent == window && popup.dismiss.escape
+            };
+
+            if wanted {
+                closing.push(popup.on_close.clone());
+
+                // Escape closes one.
+                if escape {
+                    break;
+                }
+            }
+        }
+
+        for on_close in closing {
+            run_app_code(AppCode::EventHandler, || on_close());
+        }
+    }
+
+    /// Measures the content of a popup, puts its window by what it is near within the display, and
+    /// tells the platform where, if that changed.
+    fn fit_popup(&mut self, index: usize) {
+        let Some(popup) = self.live[index].popup.as_ref() else {
+            return;
+        };
+        let (parent, anchor, placement, stale, frame) = (
+            popup.parent,
+            popup.anchor,
+            popup.placement,
+            popup.stale,
+            popup.frame,
+        );
+        let area = self
+            .platform()
+            .usable_area(parent)
+            .map_or(Rect::new(-1.0e6, -1.0e6, 2.0e6, 2.0e6), |(x, y, w, h)| {
+                Rect::new(x, y, w, h)
+            });
+        let fonts = self.app.fonts.borrow().clone();
+        let handle = self.live[index].handle.clone();
+        let mut size = None;
+
+        {
+            let _defer = DeferEffects::new();
+            let live = &mut self.live[index];
+
+            run_app_code(AppCode::Body, || {
+                size = live.content.natural_size(fonts.clone(), &handle, None);
+
+                // Too big for the display: measured again with the room that it has.
+                let room = Size::new(
+                    area.width + 2.0 * POPUP_MARGIN,
+                    area.height + 2.0 * POPUP_MARGIN,
+                );
+
+                if size.is_some_and(|size| size.width > room.width || size.height > room.height) {
+                    size = live
+                        .content
+                        .natural_size(fonts.clone(), &handle, Some(room));
+                }
+            });
+        }
+
+        let Some(size) = size else {
+            return;
+        };
+
+        let panel = Size::new(
+            (size.width - 2.0 * POPUP_MARGIN).max(0.0),
+            (size.height - 2.0 * POPUP_MARGIN).max(0.0),
+        );
+        let origin = place_floating(panel, anchor, &placement, area);
+        let wanted = (
+            origin.x - POPUP_MARGIN,
+            origin.y - POPUP_MARGIN,
+            size.width,
+            size.height,
+        );
+
+        if !stale && wanted == frame {
+            return;
+        }
+
+        let id = self.live[index].id;
+
+        if let Some(popup) = &mut self.live[index].popup {
+            popup.frame = wanted;
+            popup.stale = false;
+        }
+
+        self.platform().set_popup_frame(id, wanted);
     }
 
     /// Whether the render thread has removed the window, which it is waited for.
@@ -807,6 +1173,7 @@ impl Run<'_> {
                     || w.state.close_requested.get()
                     || w.state.fullscreen.has_requests()
                     || !w.state.chrome.borrow().is_empty()
+                    || !w.state.popups.is_empty()
                     || !w.state.text_input.is_empty()
                     || (w.access_stale && seconds_now() >= w.access_next))
         });
@@ -885,6 +1252,9 @@ impl Run<'_> {
         self.give_fullscreen_requests();
         self.give_text_input_requests();
 
+        // What views asked of the host of popups, once effects have run and before the frames.
+        self.process_popups();
+
         // What effects changed since the turn began is in this turn's frames.
         self.poll_changes();
 
@@ -904,7 +1274,6 @@ impl Run<'_> {
                 }
             }
         }
-
         self.give_accessibility_after_frames();
 
         end_update();
@@ -931,7 +1300,7 @@ impl Run<'_> {
         let requests: Vec<(WindowId, Vec<bool>)> = self
             .live
             .iter()
-            .filter(|w| !w.closed)
+            .filter(|w| !w.closed && w.popup.is_none())
             .map(|w| (w.id, w.state.fullscreen.take_requests()))
             .filter(|(_, requests)| !requests.is_empty())
             .collect();

@@ -9,6 +9,7 @@ use crate::floating_layer::{
 };
 use crate::layout::Layout;
 use crate::paint::DisplayList;
+use crate::popup_host::{PopupHost, PopupHostKey, PopupRequest};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
@@ -65,6 +66,10 @@ struct Shared {
     arranged: Cell<bool>,
     token: Cell<Option<u64>>,
     layer: RefCell<Option<FloatingLayer>>,
+    /// The host and the name of the popup it was asked to show, where it is in a window of its own.
+    popup: RefCell<Option<(Rc<dyn PopupHost>, u64)>>,
+    /// Where what it is near was last said to be, to the host.
+    told: Cell<Option<Rect>>,
 }
 
 impl Shared {
@@ -105,6 +110,10 @@ impl Shared {
 
             presence.open = true;
             presence.generation += 1;
+        }
+
+        if self.open_in_window_of_its_own() {
+            return;
         }
 
         let layer = untrack(|| {
@@ -167,6 +176,55 @@ impl Shared {
         *self.layer.borrow_mut() = Some(layer);
     }
 
+    /// Asks the host of popup windows to show the content, if there is one and the content is for
+    /// the screen. Returns whether it was asked.
+    fn open_in_window_of_its_own(self: &Rc<Self>) -> bool {
+        // Menus and tooltips are still drawn in the window.
+        if self.options.boundary != FloatingBoundary::Screen
+            || self.kind.menu
+            || self.kind.look_only
+        {
+            return false;
+        }
+
+        let Some(host) = untrack(|| self.context.environment().get::<PopupHostKey>()) else {
+            return false;
+        };
+        let Some(anchor) = self.anchor_rect() else {
+            return false;
+        };
+        let content = self.content.clone();
+        let popup = host.open(PopupRequest {
+            placement: self.options.placement,
+            anchor,
+            content: Rc::new(move |environment| content(environment)),
+            environment: self.context.environment().for_popup(),
+            dismiss: self.options.dismiss,
+            motion: self.options.motion.clone().filter(PopupMotion::animates),
+            on_close: self.closed_by_user(),
+        });
+
+        self.told.set(Some(anchor));
+        *self.popup.borrow_mut() = Some((host, popup));
+
+        true
+    }
+
+    /// Where the view the content is near is in the window, as it is drawn: or where the content
+    /// is to be near instead.
+    fn anchor_rect(&self) -> Option<Rect> {
+        if let Some(at) = self.kind.at.as_ref().and_then(|at| at.get()) {
+            return Some(at);
+        }
+
+        let tree = self.context.tree();
+        let id = self.element.get()?;
+        let frame = tree.frame(id)?;
+        let shift = tree.drawn_shift(id);
+
+        Some(frame.translated(shift.x, shift.y))
+    }
+
     fn close(&self) {
         {
             let mut presence = self.presence.borrow_mut();
@@ -176,6 +234,13 @@ impl Shared {
             }
 
             presence.generation += 1;
+        }
+
+        if let Some((host, popup)) = self.popup.borrow_mut().take() {
+            host.close(popup);
+            self.told.set(None);
+
+            return;
         }
 
         let layer = self.layer.borrow_mut().take();
@@ -226,6 +291,23 @@ impl Shared {
             shared.is_presented.set(false);
             shared.dismissals.set(shared.dismissals.peek() + 1);
         })
+    }
+
+    /// Tells the host of the popup, if there is one, that what it is near is somewhere else now.
+    fn follow(&self, anchor: Rect) {
+        // The content near a point stays where it was opened.
+        if self.kind.at.is_some() {
+            return;
+        }
+
+        if self.told.get() == Some(anchor) {
+            return;
+        }
+
+        if let Some((host, popup)) = &*self.popup.borrow() {
+            self.told.set(Some(anchor));
+            host.move_to(*popup, anchor);
+        }
     }
 
     /// Opens what was waiting for the view to be laid out.
@@ -341,6 +423,8 @@ impl ViewNode for FloatingNode {
             arranged: Cell::new(false),
             token: Cell::new(None),
             layer: RefCell::new(None),
+            popup: RefCell::new(None),
+            told: Cell::new(None),
         });
         let id = context.tree().insert(FloatingAnchor {
             shared: shared.clone(),
@@ -360,6 +444,21 @@ impl ViewNode for FloatingNode {
             Rc::new(move || {
                 if let Some(shared) = waiting.upgrade() {
                     shared.open_if_wanted();
+                }
+            }),
+        );
+
+        // A popup in a window of its own is told where it is to be near as it moves, once what is
+        // drawn is known.
+        let watching = Rc::downgrade(&shared);
+
+        context.tree().register_after_paint(
+            id,
+            Rc::new(move || {
+                if let Some(shared) = watching.upgrade()
+                    && let Some(anchor) = shared.anchor_rect()
+                {
+                    shared.follow(anchor);
                 }
             }),
         );
