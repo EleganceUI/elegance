@@ -56,6 +56,7 @@ mod scroll;
 mod selection;
 mod separator;
 mod shapes;
+mod size_observer;
 mod slider;
 mod split;
 mod stacks;
@@ -188,6 +189,7 @@ pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use selection::SelectionSlot;
 pub use separator::Separator;
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
+pub use size_observer::SizeObserverExt;
 pub use slider::{
     AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
     SliderStyleKey,

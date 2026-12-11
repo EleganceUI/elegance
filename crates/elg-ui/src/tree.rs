@@ -214,6 +214,9 @@ pub struct Tree {
     /// What elements do once a frame has been painted, outside the pass: they ask where things are
     /// drawn, which they cannot while it goes on.
     after_paint: std::collections::HashMap<ElementId, Rc<dyn Fn()>>,
+    /// The elements whose size is told to an observer, once placed.
+    pub(crate) size_observers:
+        std::collections::HashMap<ElementId, Rc<crate::size_observer::SizeObserver>>,
     /// The elements that asked, in the layout that is going on or was, to be synced.
     pub(crate) pending_syncs: Vec<ElementId>,
 }
@@ -361,6 +364,7 @@ impl Tree {
 
             if let Some(content) = slot.content.take() {
                 self.after_paint.remove(&id);
+                self.size_observers.remove(&id);
                 kinds.extend(content.kind);
                 slot.generation = slot.generation.wrapping_add(1);
                 self.free.push(id.index);
@@ -447,11 +451,11 @@ impl TreeRef {
 
     /// Borrows the tree for one call. A call made while a layout pass has the tree is a mistake of
     /// the code that made it, and says so.
-    fn borrow(&self) -> Ref<'_, Tree> {
+    pub(crate) fn borrow(&self) -> Ref<'_, Tree> {
         self.0.try_borrow().unwrap_or_else(|_| throw_usage(BUSY))
     }
 
-    fn borrow_mut(&self) -> RefMut<'_, Tree> {
+    pub(crate) fn borrow_mut(&self) -> RefMut<'_, Tree> {
         self.0
             .try_borrow_mut()
             .unwrap_or_else(|_| throw_usage(BUSY))
@@ -926,6 +930,8 @@ impl TreeRef {
         for after in after {
             after();
         }
+
+        self.notify_render_size(scale);
 
         list
     }
