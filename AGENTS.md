@@ -32,6 +32,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-text` | fonts, shaping, layout of text, glyph fields and the atlas |
 | `elg-display` | the display list that a frame is drawn from |
 | `elg-net` | HTTP fetching and the HTTP cache |
+| `elg-media` | sound: decoding, mixing, players |
 | `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
 | `elg-platform`, `elg-platform-winit` | the platform interface; its winit implementation |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |

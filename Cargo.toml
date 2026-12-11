@@ -10,6 +10,7 @@ members = [
     "crates/elg-display",
     "crates/elg-text",
     "crates/elg-net",
+    "crates/elg-media",
     "crates/elg-render",
     "crates/elg-platform",
     "crates/elg-platform-winit",
@@ -40,6 +41,7 @@ elg-paint = { path = "crates/elg-paint" }
 elg-display = { path = "crates/elg-display" }
 elg-text = { path = "crates/elg-text" }
 elg-net = { path = "crates/elg-net" }
+elg-media = { path = "crates/elg-media" }
 elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-platform-winit = { path = "crates/elg-platform-winit" }
@@ -55,6 +57,11 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 # Decoding of the image files that Image shows: the formats that views take, no encoding, and no
 # threads of its own.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "ico", "webp"] }
+
+# Audio: the devices of the system, and the decoding of the files that sounds are made of (WAV, FLAC
+# and MP3), as pure Rust. The mixing and the resampling are done by elg-media.
+cpal = "0.16"
+symphonia = { version = "0.5", default-features = false, features = ["wav", "flac", "mp3", "pcm"] }
 
 # HTTP: a blocking client, which runs on threads of its own; redirects, limits and the cache are
 # done by elg-net, not by the client.

@@ -1,0 +1,16 @@
+[package]
+name = "elg-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-core.workspace = true
+elg-reactive.workspace = true
+elg-display.workspace = true
+cpal.workspace = true
+symphonia.workspace = true
+
+[lints]
+workspace = true
