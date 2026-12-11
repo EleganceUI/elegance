@@ -115,6 +115,31 @@ impl RunStyle {
     }
 }
 
+/// A stretch of the text of a field with a style of its own, given by the styler of the field.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TextSpan {
+    /// The first byte, and the byte after the last: a range of the text of the field.
+    pub begin: usize,
+    pub end: usize,
+    pub style: RunStyle,
+}
+
+impl TextSpan {
+    pub fn new(begin: usize, end: usize) -> Self {
+        Self {
+            begin,
+            end,
+            style: RunStyle::default(),
+        }
+    }
+
+    pub fn style(mut self, style: RunStyle) -> Self {
+        self.style = style;
+
+        self
+    }
+}
+
 /// A stretch of a text with a style of its own.
 #[derive(Clone)]
 pub struct TextRun {

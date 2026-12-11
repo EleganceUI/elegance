@@ -194,7 +194,7 @@ pub use row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
     RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
 };
-pub use run_style::{RunStyle, TextRun};
+pub use run_style::{RunStyle, TextRun, TextSpan};
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use selection::SelectionSlot;
 pub use separator::Separator;

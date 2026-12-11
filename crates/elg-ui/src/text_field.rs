@@ -13,13 +13,14 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, PointerEvent, PointerKind, PointerStyle,
     ScrollEvent, TextInputEvent, contains,
 };
-use crate::field_state::{FieldColors, FieldMetrics, FieldState, Shared};
+use crate::field_state::{FieldColors, FieldMetrics, FieldState, Shared, Styler};
 use crate::focus::{FocusKey, FocusManager};
 use crate::font::{FontKey, FontsKey};
 use crate::layout::Layout;
 use crate::modifiers::ViewExt;
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
+use crate::run_style::TextSpan;
 use crate::selection::selection_color;
 use crate::shapes::Shape;
 use crate::target::{EventBinding, HandlerRef};
@@ -125,6 +126,7 @@ pub struct TextField {
     line_limit: Prop<usize>,
     on_submit: Option<Rc<dyn Fn()>>,
     on_key: Option<KeyFilter>,
+    styler: Option<Styler>,
     area: bool,
 }
 
@@ -138,6 +140,7 @@ impl TextField {
             line_limit: Prop::Value(1),
             on_submit: None,
             on_key: None,
+            styler: None,
             area: false,
         }
     }
@@ -160,6 +163,17 @@ impl TextField {
     /// More than 1: the field wraps and grows up to this many lines, and then scrolls.
     pub fn line_limit(mut self, lines: impl IntoProp<usize>) -> Self {
         self.line_limit = lines.into_prop();
+
+        self
+    }
+
+    /// Styles the text: `styler` is given the text each time it changes, and says which stretches of
+    /// it have a font, a colour, a background or lines of their own. Ranges that are outside the
+    /// text, empty, or overlap an earlier one are left out, and ones that end inside a character end
+    /// before it. It is app code: what it throws leaves the text unstyled. A secure field is never
+    /// styled.
+    pub fn styler(mut self, styler: impl Fn(&str) -> Vec<TextSpan> + 'static) -> Self {
+        self.styler = Some(Rc::new(styler));
 
         self
     }
@@ -200,6 +214,13 @@ impl TextArea {
 
         self
     }
+
+    /// As [`TextField::styler`].
+    pub fn styler(mut self, styler: impl Fn(&str) -> Vec<TextSpan> + 'static) -> Self {
+        self.field = self.field.styler(styler);
+
+        self
+    }
 }
 
 impl IntoView for TextArea {
@@ -232,6 +253,7 @@ impl ViewNode for TextField {
         state.focus = focus.clone();
         state.tree = Some(context.tree().downgrade());
         state.fonts = untrack(|| environment.get::<FontsKey>());
+        state.styler = self.styler.clone();
 
         let state: Shared = Rc::new(RefCell::new(state));
         let (focused, hovered) = (State::new(false), State::new(false));
