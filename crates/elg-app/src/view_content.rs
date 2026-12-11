@@ -4,13 +4,13 @@ use crate::AppHandle;
 use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
 use elg_core::seconds_now;
 use elg_geometry::Size;
-use elg_platform::InputEvent;
+use elg_platform::{Cursor, InputEvent};
 use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
     EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, KeyEvent, KeyKind,
-    KeyboardShortcut, MenuBar, MenuRequest, Mount, PopupHostKey, TextInputState, ThemeColor,
-    TreeRef, View, build_frame, window_layer,
+    KeyboardShortcut, MenuBar, MenuRequest, Mount, PointerStyle, PopupHostKey, TextInputState,
+    ThemeColor, TreeRef, View, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -40,6 +40,24 @@ pub struct ViewContent {
     transparent: bool,
     /// Whether the arrows, Home and End move among what takes focus, as in a menu.
     menu_navigation: bool,
+}
+
+/// The shape of the mouse pointer for a style that views gave.
+fn cursor_of(style: PointerStyle) -> Cursor {
+    match style {
+        PointerStyle::Automatic | PointerStyle::Arrow => Cursor::Default,
+        PointerStyle::Pointer => Cursor::Pointer,
+        PointerStyle::Text => Cursor::Text,
+        PointerStyle::Crosshair => Cursor::Crosshair,
+        PointerStyle::Move => Cursor::Move,
+        PointerStyle::Wait => Cursor::Wait,
+        PointerStyle::Progress => Cursor::Progress,
+        PointerStyle::ResizeHorizontal => Cursor::ResizeHorizontal,
+        PointerStyle::ResizeVertical => Cursor::ResizeVertical,
+        PointerStyle::ResizeNwse => Cursor::ResizeNwse,
+        PointerStyle::ResizeNesw => Cursor::ResizeNesw,
+        PointerStyle::NotAllowed => Cursor::NotAllowed,
+    }
 }
 
 /// The clipboard of a window, for the views in it.
@@ -357,6 +375,14 @@ impl WindowContent for ViewContent {
             (Some(events), Some(wake)) => Some(events.min(wake)),
             (events, wake) => events.or(wake),
         }
+    }
+
+    fn cursor(&self) -> Option<Cursor> {
+        let events = self.events.as_ref()?;
+
+        events
+            .pointer_inside()
+            .then(|| cursor_of(events.pointer_style()))
     }
 
     fn inspected(&self) -> Option<elg_ui::InspectedTree> {

@@ -58,6 +58,8 @@ pub struct WindowLog {
     pub made_fullscreen: Cell<bool>,
     /// What the app asked about text input, as text.
     pub text_input: RefCell<Vec<String>>,
+    /// The shapes the mouse pointer was given, in order.
+    pub cursors: RefCell<Vec<elg_platform::Cursor>>,
 }
 
 pub struct FakeWindow {
@@ -105,6 +107,10 @@ impl Window for FakeWindow {
 
     fn request_fullscreen(&self, fullscreen: bool) {
         self.log.fullscreen_requests.borrow_mut().push(fullscreen);
+    }
+
+    fn set_cursor(&self, cursor: elg_platform::Cursor) {
+        self.log.cursors.borrow_mut().push(cursor);
     }
 
     fn request_minimize(&self) {

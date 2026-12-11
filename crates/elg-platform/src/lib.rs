@@ -68,6 +68,31 @@ pub enum WindowMaterial {
     Acrylic,
 }
 
+/// The shape of the mouse pointer over a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Cursor {
+    /// The arrow.
+    #[default]
+    Default,
+    /// A hand, over what can be clicked.
+    Pointer,
+    /// The I-beam, over text.
+    Text,
+    Crosshair,
+    Move,
+    /// Busy: nothing can be done until it is over.
+    Wait,
+    /// Busy, but input still works.
+    Progress,
+    ResizeHorizontal,
+    ResizeVertical,
+    /// The corners from the top left to the bottom right.
+    ResizeNwse,
+    /// The corners from the top right to the bottom left.
+    ResizeNesw,
+    NotAllowed,
+}
+
 /// How a window is asked for. Sizes are in points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowDesc {
@@ -201,6 +226,12 @@ pub trait Window {
     /// Asks for the window to be maximized, or to be as it was if it is: what the zoom button of a
     /// title bar does.
     fn request_toggle_maximize(&self) {}
+
+    /// Sets the shape of the mouse pointer while it is over the window. Where the window system has
+    /// no such shape the arrow is shown.
+    fn set_cursor(&self, cursor: Cursor) {
+        let _ = cursor;
+    }
 
     /// Whether the window is maximized now, which is what [`Event::MaximizedChanged`] says changed.
     fn is_maximized(&self) -> bool {

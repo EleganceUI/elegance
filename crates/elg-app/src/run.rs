@@ -169,6 +169,9 @@ struct Run<'a> {
     focus_lost: bool,
     /// The inspector, which F12 opens.
     inspector: crate::inspector::Host,
+    /// The window that last had its cursor set and what it was set to, so that it is set when that
+    /// changes and not each turn.
+    cursor: Option<(WindowId, elg_platform::Cursor)>,
 }
 
 impl Drop for Run<'_> {
@@ -224,6 +227,7 @@ pub(crate) fn run(
         exit_error: None,
         render_error: None,
         focus_lost: false,
+        cursor: None,
         inspector: crate::inspector::Host::new(app.inspector.get()),
     };
 
@@ -1795,6 +1799,7 @@ impl Run<'_> {
             }
         }
         self.give_accessibility_after_frames();
+        self.follow_pointer_style();
 
         end_update();
         app_frame_ended();
@@ -1839,6 +1844,32 @@ impl Run<'_> {
     }
 
     /// Gives the platform what windows were asked that their title bars do.
+    /// The mouse pointer takes the shape of what is under it, after the frames, so that content that
+    /// moved, came or went under a still pointer changes it too. The window that was made last is
+    /// over the others, as a popup is over its window, and decides.
+    fn follow_pointer_style(&mut self) {
+        let wanted = self
+            .live
+            .iter()
+            .rev()
+            .filter(|w| !w.closed)
+            .find_map(|w| w.content.cursor().map(|cursor| (w.id, cursor)));
+
+        let Some((window, cursor)) = wanted else {
+            return;
+        };
+
+        if self.cursor == Some((window, cursor)) {
+            return;
+        }
+
+        self.cursor = Some((window, cursor));
+
+        if let Some(window) = self.platform().window(window) {
+            window.set_cursor(cursor);
+        }
+    }
+
     fn give_chrome_requests(&mut self) {
         let requests: Vec<(WindowId, Vec<ChromeRequest>)> = self
             .live

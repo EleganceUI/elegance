@@ -11,9 +11,9 @@ use elg_app::{
 use elg_display::{Command, Scene};
 use elg_geometry::Rect;
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Event, WindowId};
+use elg_platform::{Cursor, Event, WindowId};
 use elg_reactive::State;
-use elg_ui::{Rectangle, ShapeExt, ViewExt};
+use elg_ui::{EventExt, PointerStyle, Rectangle, ShapeExt, ViewExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -47,14 +47,22 @@ impl WindowContent for Spy {
         built
     }
 
-    fn input(&mut self, _: &WindowHandle, _: &InputEvent) -> bool {
+    fn input(&mut self, window: &WindowHandle, event: &InputEvent) -> bool {
         (self.on_input)();
 
-        false
+        // The pointer is the view's; the keys are only counted.
+        match event {
+            InputEvent::PointerMoved { .. } => self.inner.input(window, event),
+            _ => false,
+        }
     }
 
     fn changed(&mut self) -> bool {
         self.inner.changed()
+    }
+
+    fn cursor(&self) -> Option<elg_platform::Cursor> {
+        self.inner.cursor()
     }
 }
 
@@ -488,4 +496,58 @@ fn a_window_asked_to_be_see_through_is_drawn_on_no_background_and_a_plain_one_on
 
     assert_eq!(scenes.borrow()[0].background, Color::CLEAR);
     assert_ne!(other_scenes.borrow()[0].background, Color::CLEAR);
+}
+
+#[test]
+fn the_mouse_pointer_takes_the_shape_of_the_view_under_it_and_is_set_only_when_that_changes() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let move_to = move |x: f32, y: f32| {
+        control.send(Event::Input {
+            window: WindowId(1),
+            event: InputEvent::PointerMoved {
+                position: (x, y),
+                modifiers: Modifiers::default(),
+            },
+        });
+    };
+
+    h.app.window(
+        desc(),
+        Spy {
+            inner: ViewContent::new(
+                Rectangle
+                    .fill(Color::hex(0xFF3B30))
+                    .pointer_style(PointerStyle::Pointer)
+                    .frame(40.0, 20.0),
+            ),
+            scenes,
+            on_build: Box::new(move |number, request| {
+                match number {
+                    // Over the view, and then still over it, and then beside it.
+                    1 => move_to(30.0, 20.0),
+                    2 => move_to(31.0, 21.0),
+                    3 => move_to(2.0, 2.0),
+                    _ => handle.quit(),
+                }
+
+                request.window.request_frame();
+            }),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    assert_eq!(
+        *h.control.log(WindowId(1)).cursors.borrow(),
+        vec![Cursor::Pointer, Cursor::Default]
+    );
 }

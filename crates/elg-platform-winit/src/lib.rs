@@ -8,7 +8,8 @@
 
 use elg_core::Error;
 use elg_platform::{
-    Clipboard, Event, Handles, InputEvent, Platform, PopupSpec, Waker, Window, WindowDesc, WindowId,
+    Clipboard, Cursor, Event, Handles, InputEvent, Platform, PopupSpec, Waker, Window, WindowDesc,
+    WindowId,
 };
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
 use std::cell::{Cell, RefCell, RefMut};
@@ -72,6 +73,26 @@ struct WinitWindow {
     popup_parent: Option<WindowId>,
 }
 
+/// The shape winit shows for a cursor.
+fn cursor_icon(cursor: Cursor) -> winit::window::CursorIcon {
+    use winit::window::CursorIcon;
+
+    match cursor {
+        Cursor::Default => CursorIcon::Default,
+        Cursor::Pointer => CursorIcon::Pointer,
+        Cursor::Text => CursorIcon::Text,
+        Cursor::Crosshair => CursorIcon::Crosshair,
+        Cursor::Move => CursorIcon::Move,
+        Cursor::Wait => CursorIcon::Wait,
+        Cursor::Progress => CursorIcon::Progress,
+        Cursor::ResizeHorizontal => CursorIcon::EwResize,
+        Cursor::ResizeVertical => CursorIcon::NsResize,
+        Cursor::ResizeNwse => CursorIcon::NwseResize,
+        Cursor::ResizeNesw => CursorIcon::NeswResize,
+        Cursor::NotAllowed => CursorIcon::NotAllowed,
+    }
+}
+
 impl Window for WinitWindow {
     fn id(&self) -> WindowId {
         self.id
@@ -130,6 +151,10 @@ impl Window for WinitWindow {
 
     fn is_maximized(&self) -> bool {
         self.window.is_maximized()
+    }
+
+    fn set_cursor(&self, cursor: Cursor) {
+        self.window.set_cursor(cursor_icon(cursor));
     }
 
     fn request_attention(&self, critical: bool) {
@@ -871,4 +896,31 @@ fn popup_attributes(
     let _ = (popup, event_loop);
 
     attributes
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn each_cursor_has_a_shape_of_its_own() {
+        let all = [
+            Cursor::Default,
+            Cursor::Pointer,
+            Cursor::Text,
+            Cursor::Crosshair,
+            Cursor::Move,
+            Cursor::Wait,
+            Cursor::Progress,
+            Cursor::ResizeHorizontal,
+            Cursor::ResizeVertical,
+            Cursor::ResizeNwse,
+            Cursor::ResizeNesw,
+            Cursor::NotAllowed,
+        ];
+        let shapes: HashSet<_> = all.iter().map(|cursor| cursor_icon(*cursor)).collect();
+
+        assert_eq!(shapes.len(), all.len());
+    }
 }

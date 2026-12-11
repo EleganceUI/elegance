@@ -193,6 +193,12 @@ pub trait WindowContent {
         None
     }
 
+    /// The shape of the mouse pointer that the content wants where it is now, or none while the
+    /// pointer is not over the window. Asked once each turn, after the frames are made.
+    fn cursor(&self) -> Option<elg_platform::Cursor> {
+        None
+    }
+
     /// The tree of the window, for the inspector to show: none where the content is not made of a
     /// tree of views.
     fn inspected(&self) -> Option<elg_ui::InspectedTree> {
