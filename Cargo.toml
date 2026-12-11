@@ -68,6 +68,11 @@ symphonia = { version = "0.5", default-features = false, features = ["wav", "fla
 # Cameras on Linux: Video4Linux2, through the kernel's own header (no libv4l).
 v4l = { version = "0.14", default-features = false, features = ["v4l2"] }
 
+# Video playback on Linux: GStreamer's playbin, with the pictures taken out through an appsink.
+gstreamer = "0.25"
+gstreamer-app = "0.25"
+gstreamer-video = "0.25"
+
 # HTTP: a blocking client, which runs on threads of its own; redirects, limits and the cache are
 # done by elg-net, not by the client.
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }

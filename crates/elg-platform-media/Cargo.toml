@@ -12,9 +12,13 @@ elg-media.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 v4l.workspace = true
+gstreamer.workspace = true
+gstreamer-app.workspace = true
+gstreamer-video.workspace = true
 
 [dev-dependencies]
 elg-geometry.workspace = true
+elg-reactive.workspace = true
 
 [lints]
 workspace = true
