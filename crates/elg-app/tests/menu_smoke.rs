@@ -98,28 +98,30 @@ fn drive(ran: &AtomicU32) -> Result<(), String> {
     let (x, y) = position_of(&id)?;
     let (at_x, at_y) = (x + 230, y + 40);
 
-    xdotool(&["mousemove", &at_x.to_string(), &at_y.to_string()])?;
-    std::thread::sleep(Duration::from_millis(200));
-    xdotool(&["click", "3"])?;
-    std::thread::sleep(Duration::from_millis(1500));
-
     // The menu has its corner at the pointer, to the right of it where the display has room: its
     // first item is a little way in from there, outside the window of the app, which ends at 240.
     let (item_x, item_y) = (at_x + 30, at_y + 14);
 
-    xdotool(&["mousemove", &item_x.to_string(), &item_y.to_string()])?;
-    // The item is clicked until it is chosen: a machine that is under load may not have opened the
-    // menu yet, and a click that comes before it lands outside the window of the app, which is
-    // nothing.
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // The whole of it is tried again if it did not work: a machine under load may have lost the press
+    // that opens the menu, which no click on the item makes up for. A press that finds the menu from
+    // an attempt before it open closes it, and the next attempt opens it again.
+    for _ in 0..5 {
+        xdotool(&["mousemove", &at_x.to_string(), &at_y.to_string()])?;
+        std::thread::sleep(Duration::from_millis(200));
+        xdotool(&["click", "3"])?;
+        std::thread::sleep(Duration::from_millis(1500));
+        xdotool(&["mousemove", &item_x.to_string(), &item_y.to_string()])?;
 
-    while Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(500));
-        xdotool(&["click", "1"])?;
-        std::thread::sleep(Duration::from_millis(500));
+        // The item is clicked until it is chosen: the menu may not be open yet, and a click that comes
+        // before it lands outside the window of the app, which is nothing.
+        for _ in 0..4 {
+            std::thread::sleep(Duration::from_millis(500));
+            xdotool(&["click", "1"])?;
+            std::thread::sleep(Duration::from_millis(500));
 
-        if ran.load(Ordering::SeqCst) > 0 {
-            return Ok(());
+            if ran.load(Ordering::SeqCst) > 0 {
+                return Ok(());
+            }
         }
     }
 
