@@ -1,10 +1,12 @@
 //! A texture that a producer made in GPU memory and a platform imported, which the renderer draws
 //! like the converted picture of a video: it is copied into the image of its source, on the GPU.
 
-use crate::display::{ExternalFrame, ReleaseDelivery, ReleaseStatus};
+use crate::display::{
+    ExternalFrame, ExternalImporter, ReleaseDelivery, ReleaseStatus, importer, set_importer,
+};
 use crate::gpu::GpuContext;
 use std::any::Any;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// What gives the memory back, when the frame is let go of. It runs on any thread, and does not
 /// block.
@@ -71,5 +73,40 @@ impl ExternalFrame for ImportedTexture {
             Some(retire) => retire(release),
             None => release.deliver(ReleaseStatus::InternalError, None),
         }
+    }
+}
+
+/// What makes the importer of a platform for the device that the renderer has: the render thread
+/// asks it when it has a device, and again when it has a new one. The platform sets it, once, before
+/// the app runs.
+pub trait ExternalBackend: Send + Sync {
+    /// The importer for `context`: one that answers `Unsupported` when the device cannot import what
+    /// the platform hands over, or none where there is nothing to import.
+    fn importer_for(&self, context: &GpuContext) -> Option<Arc<dyn ExternalImporter>>;
+}
+
+static BACKEND: Mutex<Option<Arc<dyn ExternalBackend>>> = Mutex::new(None);
+
+/// Sets the backend of the process, or takes it away.
+pub fn set_external_backend(backend: Option<Arc<dyn ExternalBackend>>) {
+    *BACKEND.lock().unwrap_or_else(|e| e.into_inner()) = backend;
+}
+
+/// Makes the importer for the device of `context`, which is the one that frames are imported
+/// with from now, and returns it for the renderer to withdraw when it ends. None without a backend.
+pub fn announce_importer(context: &GpuContext) -> Option<Arc<dyn ExternalImporter>> {
+    let backend = BACKEND.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+    let made = backend.importer_for(context);
+
+    set_importer(made.clone());
+
+    made
+}
+
+/// Takes `own` away as the importer of the process, if it still is: another renderer may have made
+/// the importer since.
+pub fn withdraw_importer(own: &Arc<dyn ExternalImporter>) {
+    if importer().is_some_and(|current| Arc::ptr_eq(&current, own)) {
+        set_importer(None);
     }
 }

@@ -22,7 +22,10 @@ mod video;
 pub use blit::Blit;
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
-pub use external::{ImportedTexture, Retire};
+pub use external::{
+    ExternalBackend, ImportedTexture, Retire, announce_importer, set_external_backend,
+    withdraw_importer,
+};
 pub use frame::{FrameOutcome, FrameRenderer};
 pub use glyphs::{GlyphAtlas, GlyphMode, GlyphPlacement, GlyphPlacements, key as glyph_key};
 pub use images::{MipPipeline, TextureCache};

@@ -106,6 +106,8 @@ struct Worker {
     /// What the device is, for whoever looks from another thread.
     effects: Arc<DeviceFacts>,
     failure: Option<Error>,
+    /// What imports frames in GPU memory into this device, while this thread is the renderer.
+    importer: Option<Arc<dyn crate::display::ExternalImporter>>,
     context: GpuContext,
 }
 
@@ -137,6 +139,7 @@ impl Worker {
             device_errors,
             effects,
             failure: None,
+            importer: None,
         }
     }
 
@@ -352,6 +355,9 @@ impl Worker {
 
         // A new device may be another kind of adapter, which draws other effects.
         publish_effects(&self.effects, &self.context);
+
+        // Frames in GPU memory are imported into the new device from now on.
+        self.importer = crate::gpu::announce_importer(&self.context).or(self.importer.take());
 
         let mut drew = false;
         let had_something = self.windows.values().any(|w| w.visible && w.last.is_some());
@@ -785,11 +791,17 @@ fn run_thread(
         worker.add_window(id, presenter);
     }
 
+    worker.importer = crate::gpu::announce_importer(&worker.context);
+
     let _ = ready.send(Ok(()));
 
     worker.run();
 
     let failure = worker.failure.take();
+
+    if let Some(own) = worker.importer.take() {
+        crate::gpu::withdraw_importer(&own);
+    }
 
     // Presenters, with their surfaces, go before the device.
     worker.windows.clear();
