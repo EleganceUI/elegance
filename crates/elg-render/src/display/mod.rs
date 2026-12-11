@@ -4,6 +4,7 @@ mod command;
 mod damage;
 mod items;
 mod scrolls;
+mod text_decoration;
 mod text_run;
 mod video;
 
@@ -16,6 +17,7 @@ pub use items::{Header, Item, Reader, items};
 pub use scrolls::{
     ScrollChanges, content_bounds, duplicate_scroll_ids, scroll_changes, scroll_changes_with,
 };
+pub use text_decoration::{RunLook, TextLook, run_backgrounds, run_lines};
 pub use video::{
     FrameData, FrameSlot, PixelFormat, VideoFrame, VideoFrames, YuvMatrix, next_source_id,
     sources_of,

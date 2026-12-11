@@ -1,6 +1,6 @@
 //! Building a glyph run from a text layout.
 
-use crate::display::{Command, GlyphRun, Image, ImageCommand, PathCommand, PlacedGlyph};
+use crate::display::{Command, GlyphRun, Image, ImageCommand, PathCommand, PlacedGlyph, TextLook};
 use elg_geometry::{FillRule, Point, Rect};
 use elg_paint::{
     Color, GradientStop, LinearGradient, RadialGradient, ShapeStyle, Stops, UnitPoint,
@@ -37,6 +37,37 @@ impl GlyphRun {
         alignment: TextAlignment,
         scale: f32,
     ) -> Vec<Command> {
+        let look = TextLook::plain(color);
+
+        Self::from_layout_with(
+            fonts,
+            layout,
+            kind,
+            size,
+            &look,
+            origin,
+            frame_width,
+            alignment,
+            scale,
+        )
+    }
+
+    /// [`from_layout`](Self::from_layout) with a colour of its own for the glyphs of each run: the
+    /// plain glyphs are grouped by font and colour, and the colours of colour glyphs that are the
+    /// text's are the colour of the run they are in. Placeholders, which are the room of something
+    /// else, are not drawn.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_layout_with(
+        fonts: &FontLibrary,
+        layout: &TextLayout,
+        kind: FieldKind,
+        size: f32,
+        look: &TextLook,
+        origin: Point,
+        frame_width: f32,
+        alignment: TextAlignment,
+        scale: f32,
+    ) -> Vec<Command> {
         let size = if size.is_finite() { size.max(0.0) } else { 0.0 };
         let mut plain: Vec<Self> = Vec::new();
         let mut colour: Vec<Command> = Vec::new();
@@ -46,6 +77,11 @@ impl GlyphRun {
             let baseline = layout.baseline(index, origin.y, scale);
 
             for glyph in line.glyphs.iter().chain(&line.ellipsis) {
+                if glyph.placeholder {
+                    continue;
+                }
+
+                let color = look.color_of(glyph.run);
                 let at = Point::new(left + glyph.x + glyph.x_offset, baseline - glyph.y_offset);
 
                 if let Some(drawn) = fonts.colour_glyph(glyph.font, glyph.glyph) {
@@ -68,7 +104,10 @@ impl GlyphRun {
                     (glyph.font, glyph.glyph),
                     (kind, size, color),
                     at,
-                    |runs| runs.iter().position(|run| run.font == glyph.font),
+                    |runs| {
+                        runs.iter()
+                            .position(|run| run.font == glyph.font && run.color == color)
+                    },
                 );
             }
         }
@@ -523,6 +562,68 @@ mod tests {
         // Layers of one glyph are where the glyph is.
         assert_eq!(runs[1].glyphs[0].x, runs[2].glyphs[0].x);
         assert!(runs[3].glyphs[0].x > runs[1].glyphs[0].x);
+    }
+
+    #[test]
+    fn the_colour_glyphs_of_a_run_take_the_colour_and_the_opacity_of_that_run() {
+        let mut library = FontLibrary::new();
+        let description = |family: &str| FontDescription {
+            family: family.into(),
+            weight: Weight::REGULAR,
+            italic: false,
+        };
+        let primary = library
+            .register(
+                &include_bytes!("../../../elg-text/tests/data/Primary.ttf")[..],
+                0,
+                description("Primary"),
+            )
+            .unwrap();
+        let colour = library
+            .register(
+                &include_bytes!("../../../elg-text/tests/data/Colour.ttf")[..],
+                0,
+                description("Colour"),
+            )
+            .unwrap();
+
+        library.add_emoji_font(colour);
+
+        // The heart, with its selector, is a run of its own: bytes 5 to 11.
+        let text = "a\u{1F600}\u{2764}\u{FE0F}";
+        let runs = [elg_text::StyledRun::new(5..11, primary)];
+        let layout = library
+            .layout_runs(text, &runs, &LayoutOptions::new(primary, 20.0))
+            .unwrap();
+        let text_colour = Color::new(0.2, 0.4, 0.6, 0.5);
+        let of_run = Color::new(0.9, 0.1, 0.3, 1.0);
+        let looks = [crate::display::RunLook {
+            color: Some(of_run),
+            ..crate::display::RunLook::default()
+        }];
+        let look = TextLook {
+            color: text_colour,
+            runs: &looks,
+        };
+        let drawn = glyph_runs(GlyphRun::from_layout_with(
+            &library,
+            &layout,
+            FieldKind::Multi,
+            20.0,
+            &look,
+            Point::new(0.0, 0.0),
+            layout.width(),
+            TextAlignment::Leading,
+            1.0,
+        ));
+
+        // The face is outside the run: its layers keep their own colours at the opacity of the
+        // text.
+        assert_eq!(drawn[1].color, Color::new(1.0, 200.0 / 255.0, 0.0, 0.5));
+        // The heart is in it: its layer in the colour of the text is the colour of the run, and its
+        // other layer keeps its own colour at the opacity of the run.
+        assert_eq!(drawn[3].color, Color::new(1.0, 0.0, 0.0, 1.0));
+        assert_eq!(drawn[4].color, of_run);
     }
 
     #[test]
