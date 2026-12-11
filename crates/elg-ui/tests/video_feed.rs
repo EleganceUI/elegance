@@ -167,3 +167,22 @@ fn a_new_frame_is_a_new_version_of_the_source_and_wakes_who_asked() {
     assert_eq!(woken.load(Ordering::Relaxed), 2);
     assert!(source.frame().is_none());
 }
+
+#[test]
+fn a_view_keeps_working_when_the_app_lets_go_of_the_feed_it_shows() {
+    let _turn = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
+    let feed = VideoFeed::new();
+    let sender = feed.sender();
+    let mut window = Window::fill(VideoFeedView::new(&feed).into_view());
+
+    drop(feed);
+    sender.push(PixelFormat::Bgra, 64, 48, bgra(64, 48), false);
+    run_ui_tasks();
+    window.frame();
+
+    let size = window
+        .tree
+        .size_that_fits(window.root, elg_geometry::ProposedSize::default());
+
+    assert_eq!(size, Size::new(64.0, 48.0));
+}

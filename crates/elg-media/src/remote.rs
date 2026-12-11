@@ -79,6 +79,14 @@ pub struct RemoteSetter<T> {
     _value: PhantomData<fn(T)>,
 }
 
+impl<T> std::fmt::Debug for RemoteSetter<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteSetter")
+            .field("id", &self.id)
+            .finish()
+    }
+}
+
 impl<T> Clone for RemoteSetter<T> {
     fn clone(&self) -> Self {
         Self {

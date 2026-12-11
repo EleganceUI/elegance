@@ -16,4 +16,7 @@ pub use items::{Header, Item, Reader, items};
 pub use scrolls::{
     ScrollChanges, content_bounds, duplicate_scroll_ids, scroll_changes, scroll_changes_with,
 };
-pub use video::{PixelFormat, VideoFrame, VideoFrames, YuvMatrix, next_source_id, sources_of};
+pub use video::{
+    FrameData, FrameSlot, PixelFormat, VideoFrame, VideoFrames, YuvMatrix, next_source_id,
+    sources_of,
+};

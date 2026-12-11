@@ -3,8 +3,8 @@
 
 use crate::{Command, Scene};
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Weak};
 
 /// How the bytes of a frame are laid out. Every format has 8 bits per sample and no row padding;
 /// the top row comes first.
@@ -87,6 +87,146 @@ static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
 /// A number no other source of this process has had, for [`FrameSource::id`](crate::FrameSource::id).
 pub fn next_source_id() -> u64 {
     NEXT_SOURCE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+/// A frame to put in a [`FrameSlot`]. Rows are packed, with no padding, the top one first.
+#[derive(Debug, Clone)]
+pub struct FrameData {
+    pub format: PixelFormat,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Arc<[u8]>,
+    /// The matrix of a YUV picture, or none for the one usual for its height.
+    pub matrix: Option<YuvMatrix>,
+    pub full_range: bool,
+}
+
+type Waker = Weak<dyn Fn() + Send + Sync>;
+
+/// What a slot holds, changed together under one lock.
+struct SlotState {
+    frame: Option<VideoFrame>,
+    /// The number of the newest frame, 0 when there has been none.
+    version: u64,
+}
+
+/// A source of frames that any thread fills: it keeps the newest frame, and says when there is a
+/// new one. Cameras, players and apps push into one; the renderer reads it as a [`FrameSource`].
+pub struct FrameSlot {
+    id: u64,
+    state: Mutex<SlotState>,
+    /// The version of `state`, to read it without waiting for a thread that is pushing.
+    version: AtomicU64,
+    /// What to call when there is a new frame. Dropped when whoever asked has gone.
+    wakers: Mutex<Vec<Waker>>,
+}
+
+impl FrameSlot {
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self {
+            id: next_source_id(),
+            state: Mutex::new(SlotState {
+                frame: None,
+                version: 0,
+            }),
+            version: AtomicU64::new(0),
+            wakers: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// Shows `data` as the newest frame. A frame that has no area, or fewer bytes than its format
+    /// takes, is ignored, and the result says so. YUV pictures take BT.709 from 720 rows up and
+    /// BT.601 below, unless the data names a matrix.
+    pub fn push(&self, data: FrameData) -> bool {
+        let mut frame = VideoFrame {
+            source: self.id,
+            frame_id: 0,
+            width: data.width,
+            height: data.height,
+            format: data.format,
+            matrix: data
+                .matrix
+                .unwrap_or_else(|| YuvMatrix::for_height(data.height)),
+            full_range: data.full_range,
+            pixels: data.pixels,
+        };
+
+        if !frame.is_drawable() {
+            return false;
+        }
+
+        // The number is given where the frame is kept, so that two threads never publish the same.
+        {
+            let mut state = self.state.lock().expect("the frame of a slot");
+
+            state.version += 1;
+            frame.frame_id = state.version;
+            self.version.store(state.version, Ordering::Release);
+            state.frame = Some(frame);
+        }
+
+        self.wake();
+
+        true
+    }
+
+    /// Shows nothing but black until the next frame.
+    pub fn clear(&self) {
+        {
+            let mut state = self.state.lock().expect("the frame of a slot");
+
+            // A number that was not a frame's before, so that what drew the last one draws again.
+            state.version += 1;
+            state.frame = None;
+            self.version.store(state.version, Ordering::Release);
+        }
+
+        self.wake();
+    }
+
+    fn wake(&self) {
+        let mut wakers = self.wakers.lock().expect("the wakers of a slot");
+
+        wakers.retain(|waker| match waker.upgrade() {
+            Some(wake) => {
+                wake();
+
+                true
+            }
+            None => false,
+        });
+    }
+}
+
+impl std::fmt::Debug for FrameSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("FrameSlot").field("id", &self.id).finish()
+    }
+}
+
+impl crate::FrameSource for FrameSlot {
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn version(&self) -> u64 {
+        self.version.load(Ordering::Acquire)
+    }
+
+    fn frame(&self) -> Option<VideoFrame> {
+        self.state
+            .lock()
+            .expect("the frame of a slot")
+            .frame
+            .clone()
+    }
+
+    fn watch(&self, wake: &Arc<dyn Fn() + Send + Sync>) {
+        self.wakers
+            .lock()
+            .expect("the wakers of a slot")
+            .push(Arc::downgrade(wake));
+    }
 }
 
 /// The sources a scene draws, each once, wherever they are in it.
@@ -223,5 +363,104 @@ mod tests {
     #[test]
     fn source_ids_are_never_repeated() {
         assert_ne!(next_source_id(), next_source_id());
+    }
+
+    fn data(width: u32, height: u32) -> FrameData {
+        FrameData {
+            format: PixelFormat::Bgra,
+            width,
+            height,
+            pixels: vec![9; (width * height * 4) as usize].into(),
+            matrix: None,
+            full_range: false,
+        }
+    }
+
+    #[test]
+    fn a_slot_numbers_frames_and_a_clear_and_ignores_what_cannot_be_drawn() {
+        use crate::FrameSource;
+
+        let slot = FrameSlot::new();
+
+        assert_eq!(slot.version(), 0);
+        assert!(slot.frame().is_none());
+        assert!(!slot.push(data(0, 4)));
+        assert_eq!(slot.version(), 0);
+
+        assert!(slot.push(data(2, 2)));
+        assert_eq!(slot.version(), 1);
+        assert_eq!(slot.frame().unwrap().frame_id, 1);
+
+        slot.clear();
+
+        assert_eq!(slot.version(), 2);
+        assert!(slot.frame().is_none());
+    }
+
+    #[test]
+    fn a_matrix_in_the_data_wins_over_the_one_of_the_height() {
+        use crate::FrameSource;
+
+        let slot = FrameSlot::new();
+        let mut frame = data(2, 2);
+
+        frame.matrix = Some(YuvMatrix::Bt709);
+        slot.push(frame);
+
+        assert_eq!(slot.frame().unwrap().matrix, YuvMatrix::Bt709);
+
+        slot.push(data(2, 2));
+
+        assert_eq!(slot.frame().unwrap().matrix, YuvMatrix::Bt601);
+    }
+
+    #[test]
+    fn frames_pushed_from_many_threads_never_share_a_number() {
+        use crate::FrameSource;
+
+        let slot = FrameSlot::new();
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let slot = slot.clone();
+
+                std::thread::spawn(move || {
+                    for _ in 0..200 {
+                        slot.push(data(2, 2));
+                    }
+                })
+            })
+            .collect();
+
+        for thread in threads {
+            thread.join().unwrap();
+        }
+
+        // 1600 pushes were numbered 1 to 1600, each once: none took the number of another.
+        assert_eq!(slot.version(), 1600);
+        assert_eq!(slot.frame().unwrap().frame_id, 1600);
+    }
+
+    #[test]
+    fn a_waker_is_called_for_each_frame_until_it_is_dropped() {
+        use crate::FrameSource;
+        use std::sync::atomic::AtomicUsize;
+
+        let slot = FrameSlot::new();
+        let count = Arc::new(AtomicUsize::new(0));
+        let counter = count.clone();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+
+        slot.watch(&wake);
+        slot.push(data(2, 2));
+        slot.clear();
+
+        assert_eq!(count.load(Ordering::SeqCst), 2);
+
+        drop(wake);
+        slot.push(data(2, 2));
+
+        assert_eq!(count.load(Ordering::SeqCst), 2);
     }
 }

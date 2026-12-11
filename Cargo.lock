@@ -951,6 +951,7 @@ dependencies = [
  "cpal",
  "elg-core",
  "elg-display",
+ "elg-geometry",
  "elg-reactive",
  "symphonia",
 ]
@@ -1041,6 +1042,7 @@ dependencies = [
  "elg-core",
  "elg-display",
  "elg-geometry",
+ "elg-media",
  "elg-net",
  "elg-paint",
  "elg-platform",

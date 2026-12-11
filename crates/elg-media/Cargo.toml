@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 elg-core.workspace = true
+elg-geometry.workspace = true
 elg-reactive.workspace = true
 elg-display.workspace = true
 cpal.workspace = true

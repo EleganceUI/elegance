@@ -10,6 +10,7 @@ elg-animation.workspace = true
 elg-core.workspace = true
 elg-geometry.workspace = true
 elg-display.workspace = true
+elg-media.workspace = true
 elg-paint.workspace = true
 elg-platform.workspace = true
 elg-reactive.workspace = true

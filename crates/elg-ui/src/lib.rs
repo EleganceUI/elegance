@@ -102,6 +102,7 @@ pub use dispatcher::EventDispatcher;
 pub use effects::{
     AnchorOptions, BlurOptions, ColorFilter, EffectsExt, FewerEffectsKey, ShadowOptions,
 };
+pub use elg_media::{FeedSender, VideoFeed};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use environment_ext::EnvironmentExt;
 pub use event_element::{DisabledKey, HoverDelayKey};
@@ -225,6 +226,6 @@ pub use transition::{
     AnimationValue, ImplicitAnimationExt, LayoutAnimationExt, TransitionExt, Watch,
 };
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
-pub use video::{FeedSender, VideoFeed, VideoFeedView};
+pub use video::VideoFeedView;
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
 pub use when::when;
