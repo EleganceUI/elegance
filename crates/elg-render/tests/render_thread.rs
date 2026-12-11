@@ -817,6 +817,7 @@ impl Wakes {
             matrix: elg_render::display::YuvMatrix::Bt601,
             full_range: true,
             pixels: vec![grey; 4 * 4 * 4].into(),
+            external: None,
         });
 
         for waker in self.wakers.lock().unwrap().iter() {

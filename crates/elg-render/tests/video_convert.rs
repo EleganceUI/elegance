@@ -22,6 +22,7 @@ fn frame(
         matrix,
         full_range,
         pixels: pixels.into(),
+        external: None,
     }
 }
 

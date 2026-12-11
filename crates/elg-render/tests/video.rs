@@ -46,6 +46,7 @@ impl Feed {
             matrix: YuvMatrix::Bt601,
             full_range: false,
             pixels: pixels.into(),
+            external: None,
         });
     }
 

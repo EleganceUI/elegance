@@ -55,6 +55,9 @@ pub struct VideoFrame {
     /// Whether luma and chroma use all 256 values, and not 16 to 235 and 16 to 240.
     pub full_range: bool,
     pub pixels: Arc<[u8]>,
+    /// For a frame that is in GPU memory a producer made, which holds the frame as long as it is
+    /// drawn or kept, and gives it back after: `pixels` are then empty.
+    pub external: Option<Arc<crate::display::ArmedFrame>>,
 }
 
 impl VideoFrame {
@@ -73,6 +76,10 @@ impl VideoFrame {
     /// Whether the frame can be drawn: it has an area, enough bytes, and the width its format
     /// needs.
     pub fn is_drawable(&self) -> bool {
+        if self.external.is_some() {
+            return self.width > 0 && self.height > 0;
+        }
+
         let even = self.format != PixelFormat::Yuy2 || self.width.is_multiple_of(2);
 
         self.width > 0
@@ -149,6 +156,7 @@ impl FrameSlot {
                 .unwrap_or_else(|| YuvMatrix::for_height(data.height)),
             full_range: data.full_range,
             pixels: data.pixels,
+            external: None,
         };
 
         if !frame.is_drawable() {
@@ -345,6 +353,7 @@ mod tests {
             matrix: YuvMatrix::Bt601,
             full_range: false,
             pixels: vec![0; len].into(),
+            external: None,
         };
 
         assert!(frame(PixelFormat::Bgra, 2, 2, 16).is_drawable());

@@ -2,6 +2,7 @@
 
 mod command;
 mod damage;
+mod external;
 mod items;
 mod scrolls;
 mod text_decoration;
@@ -13,6 +14,11 @@ pub use command::{
     InnerShadowCommand, Layer, PathCommand, PlacedGlyph, RectCommand, Scene, Scroll, VideoCommand,
 };
 pub use damage::{Damage, PixelRect, damage, damage_in, damage_with};
+pub use external::{
+    ArmedFrame, ExternalFrame, ExternalImporter, GpuImageError, GpuImageFormat, GpuImageOrigin,
+    GpuImageRelease, ImportRequest, NativeFrame, ReleaseDelivery, ReleaseFn, ReleaseStatus,
+    importer, set_importer,
+};
 pub use items::{Header, Item, Reader, items};
 pub use scrolls::{
     ScrollChanges, content_bounds, duplicate_scroll_ids, scroll_changes, scroll_changes_with,

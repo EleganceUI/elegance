@@ -170,6 +170,7 @@ mod tests {
             matrix: YuvMatrix::Bt601,
             full_range: full,
             pixels: pixels.into(),
+            external: None,
         }
     }
 
