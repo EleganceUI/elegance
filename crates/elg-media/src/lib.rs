@@ -8,6 +8,8 @@
 mod audio;
 mod backend;
 mod camera;
+mod camera_format;
+mod convert;
 mod decode;
 mod devices;
 mod feed;
@@ -23,6 +25,8 @@ pub use backend::{
     media_backend, set_media_backend,
 };
 pub use camera::{Camera, CameraOptions};
+pub use camera_format::{CameraFormat, CameraMode, FrameSizes, choose_mode, pack_frame};
+pub use convert::{decode_jpeg, encode_png, frame_to_bgra};
 pub use devices::{AudioDevice, audio_input_devices, audio_output_devices};
 pub use feed::{FeedSender, VideoFeed};
 pub use recorder::{AudioRecorder, AudioRecorderOptions, SamplesFn};

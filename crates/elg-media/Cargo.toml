@@ -11,6 +11,7 @@ elg-geometry.workspace = true
 elg-reactive.workspace = true
 elg-display.workspace = true
 cpal.workspace = true
+image.workspace = true
 symphonia.workspace = true
 
 [lints]

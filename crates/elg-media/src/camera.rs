@@ -137,6 +137,14 @@ impl Camera {
         self.inner.mirrored
     }
 
+    /// The newest frame as a PNG file, not mirrored, or none before the first frame.
+    pub fn snapshot(&self) -> Option<Vec<u8>> {
+        let frame = self.inner.feed.source().frame()?;
+        let bgra = crate::convert::frame_to_bgra(&frame)?;
+
+        crate::convert::encode_png(&bgra, frame.width, frame.height)
+    }
+
     /// Where its frames are, for the view that shows it.
     pub fn feed(&self) -> &VideoFeed {
         &self.inner.feed
@@ -360,6 +368,33 @@ mod tests {
         drop(copy);
 
         assert_eq!(seen.stopped.load(Ordering::SeqCst), 1);
+
+        run_ui_tasks();
+    }
+
+    #[test]
+    fn a_snapshot_is_a_png_of_the_newest_frame_and_there_is_none_before_one() {
+        let _tasks = crate::UI_TASKS.lock().unwrap_or_else(|e| e.into_inner());
+        let (backend, _) = backend(false);
+        let camera = Camera::with_backend(&backend, CameraOptions::default());
+
+        assert!(camera.snapshot().is_none());
+
+        // Blue, green, red, alpha of each of two pixels.
+        camera.feed().push(
+            PixelFormat::Bgra,
+            2,
+            1,
+            vec![255, 0, 0, 255, 0, 0, 255, 255],
+            false,
+        );
+
+        let file = camera.snapshot().unwrap();
+        let picture = image::load_from_memory(&file).unwrap().into_rgba8();
+
+        // Not mirrored, though the camera is: the first pixel is blue.
+        assert!(camera.mirrored());
+        assert_eq!(picture.as_raw(), &[0, 0, 255, 255, 255, 0, 0, 255]);
 
         run_ui_tasks();
     }

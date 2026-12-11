@@ -953,6 +953,7 @@ dependencies = [
  "elg-display",
  "elg-geometry",
  "elg-reactive",
+ "image",
  "symphonia",
 ]
 
