@@ -371,6 +371,49 @@ impl ElementKind for EffectElement {
         "Effect"
     }
 
+    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+        if self.clip_shape.is_some() {
+            out.property("clip", "yes");
+        }
+
+        if self.opacity != 1.0 {
+            out.property("opacity", self.opacity);
+        }
+
+        if self.shadow.is_some() {
+            out.property("shadow", "yes");
+        }
+
+        if self.inner_shadow.is_some() {
+            out.property("inner shadow", "yes");
+        }
+
+        if self.offset != Point::default() {
+            out.property("offset", format!("{}, {}", self.offset.x, self.offset.y));
+        }
+
+        if let Some(z_index) = self.z_index {
+            out.property("z", z_index);
+        }
+
+        if self.blur > 0.0 {
+            out.property("blur", self.blur);
+        }
+
+        if self.rotation != 0.0 {
+            out.property("rotation", self.rotation);
+        }
+
+        // What needs a layer of its own to be drawn: it costs a pass of the renderer.
+        if self.blur > 0.0
+            || self.filter.is_some()
+            || self.blend != BlendMode::default()
+            || self.compositing_group
+        {
+            out.property("cost", "offscreen layer");
+        }
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         Self::content(layout, id).map_or(Size::default(), |content| {
             layout.size_that_fits(content, proposal)

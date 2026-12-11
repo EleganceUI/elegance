@@ -723,6 +723,24 @@ impl ElementKind for ShapeElement {
         "Shape"
     }
 
+    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+        out.detail = match &self.kind {
+            ShapeKind::Rectangle => "Rectangle".to_owned(),
+            ShapeKind::RoundedRectangle(radii) => format!("RoundedRectangle {}", radii.top_left),
+            ShapeKind::Capsule => "Capsule".to_owned(),
+            ShapeKind::Circle => "Circle".to_owned(),
+            ShapeKind::Path(_) => "Path".to_owned(),
+        };
+
+        if self.filled {
+            out.property("fill", format!("{:?}", self.fill));
+        }
+
+        if self.stroke.is_some() {
+            out.property("stroke", format!("{:?}", self.stroke_color));
+        }
+    }
+
     /// Exactly what is proposed, and the ideal size where nothing is: no other minimum or maximum
     /// than what is asked.
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {

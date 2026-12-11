@@ -53,6 +53,15 @@ impl LayoutChild {
 /// inside it is invalidated, so it must depend on nothing but the proposal and what it asks of its
 /// content.
 pub trait LayoutModifier: 'static {
+    /// The name that a tool that shows the tree gives the view of this modifier: that of its type,
+    /// without its path and the word "Modifier" it ends with.
+    fn inspect_name(&self) -> String {
+        let full = std::any::type_name::<Self>();
+        let short = full.rsplit("::").next().unwrap_or(full);
+
+        short.strip_suffix("Modifier").unwrap_or(short).to_owned()
+    }
+
     /// The size of the modified view for `proposal`, usually from measuring `content`.
     fn size_that_fits(
         &self,
@@ -97,6 +106,10 @@ impl LayoutModifierElement {
 impl ElementKind for LayoutModifierElement {
     fn name(&self) -> &'static str {
         "LayoutModifier"
+    }
+
+    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+        out.name = self.modifier.inspect_name();
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -244,6 +257,18 @@ struct PaddingElement {
 impl ElementKind for PaddingElement {
     fn name(&self) -> &'static str {
         "Padding"
+    }
+
+    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+        let insets = self.insets;
+
+        out.property(
+            "insets",
+            format!(
+                "top {}, leading {}, bottom {}, trailing {}",
+                insets.top, insets.leading, insets.bottom, insets.trailing
+            ),
+        );
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {

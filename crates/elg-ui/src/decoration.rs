@@ -43,6 +43,15 @@ impl ElementKind for DecorationElement {
         "Decoration"
     }
 
+    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+        out.detail = match self.placement {
+            Placement::Behind => "Background",
+            Placement::InFront => "Overlay",
+            Placement::Mask => "Mask",
+        }
+        .to_owned();
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         Self::parts(layout, id).map_or(Size::default(), |(content, _)| {
             layout.size_that_fits(content, proposal)

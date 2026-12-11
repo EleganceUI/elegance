@@ -4,7 +4,11 @@ mod common;
 
 use common::Window;
 use elg_geometry::Point;
-use elg_ui::{Button, InspectedTree, IntoView, Spacer, Text, VStack, ViewExt};
+use elg_paint::Color;
+use elg_ui::{
+    Button, DecorationExt, EffectsExt, InspectedTree, IntoView, Rectangle, ShapeExt, Spacer, Text,
+    VStack, ViewExt,
+};
 
 fn tree_of(window: &Window) -> InspectedTree {
     InspectedTree::new(&window.tree, window.root)
@@ -119,4 +123,75 @@ fn a_view_made_of_modifiers_is_inspected_like_any_other() {
 
     assert!(names.contains(&"Text".to_owned()), "{names:?}");
     assert!(names.len() >= 2, "{names:?}");
+}
+
+fn find<'a>(rows: &'a [elg_ui::InspectRow], name: &str) -> &'a elg_ui::InspectRow {
+    rows.iter()
+        .find(|row| row.info.name == name)
+        .unwrap_or_else(|| {
+            panic!(
+                "no {name} in {:?}",
+                rows.iter().map(|r| &r.info.name).collect::<Vec<_>>()
+            )
+        })
+}
+
+#[test]
+fn padding_decorations_shapes_and_effects_say_what_they_do() {
+    let window = Window::fill(
+        Rectangle
+            .fill(Color::BLACK)
+            .into_view()
+            .overlay(Text::new("On top"))
+            .background(Color::WHITE)
+            .padding(8)
+            .opacity(0.5)
+            .blur(4.0),
+    );
+    let rows = tree_of(&window).rows();
+    // Each modifier of effects is an element of its own: what one of them says is looked for in all.
+    let property = |element: &str, name: &str| {
+        rows.iter()
+            .filter(|row| row.info.name == element)
+            .find_map(|row| {
+                row.info
+                    .properties
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.clone())
+            })
+    };
+
+    assert!(property("Padding", "insets").unwrap().contains("top 8"));
+    assert_eq!(property("Effect", "opacity").as_deref(), Some("0.5"));
+    assert_eq!(property("Effect", "blur").as_deref(), Some("4"));
+    assert_eq!(
+        property("Effect", "cost").as_deref(),
+        Some("offscreen layer")
+    );
+
+    let details: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.info.name == "Decoration")
+        .map(|row| row.info.detail.as_str())
+        .collect();
+
+    assert!(
+        details.contains(&"Overlay") && details.contains(&"Background"),
+        "{details:?}"
+    );
+    assert!(!find(&rows, "Shape").info.detail.is_empty());
+    assert!(property("Shape", "fill").is_some());
+}
+
+#[test]
+fn a_modifier_of_layout_is_named_for_its_type_and_not_as_a_modifier() {
+    let window = Window::fill(Text::new("Sized").into_view().frame(40, 20));
+    let rows = tree_of(&window).rows();
+
+    assert!(
+        rows.iter().all(|row| row.info.name != "LayoutModifier"),
+        "{:?}",
+        rows.iter().map(|r| &r.info.name).collect::<Vec<_>>()
+    );
 }
