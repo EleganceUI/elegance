@@ -1000,6 +1000,8 @@ version = "0.1.0"
 dependencies = [
  "elg-core",
  "elg-display",
+ "elg-media",
+ "image",
 ]
 
 [[package]]

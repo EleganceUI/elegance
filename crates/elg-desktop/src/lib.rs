@@ -19,6 +19,7 @@ pub use backend::{
     NotificationRequest, TrayConfig, TrayEvent, TrayEvents, TrayId,
 };
 pub use dialogs::{choose_files, choose_folders, choose_save_file, notify};
+pub use elg_media::ImageSource;
 pub use files::{
     ChooseFolderOptions, DialogFilter, FileFilter, OpenFilesOptions, SaveFileOptions,
     normalise_filters, save_file_name,
@@ -26,4 +27,7 @@ pub use files::{
 pub use launcher::{ProgressState, clamp_progress, set_badge, set_progress};
 pub use notify::Notification;
 pub use session::{begin_session, end_session};
-pub use tray::{Handler, TrayEntry, TrayEntryKind, TrayMenuItem, menu_entries};
+pub use tray::{
+    Handler, TrayEntry, TrayEntryKind, TrayIcon, TrayIconOptions, TrayMenuItem, default_picture,
+    menu_entries,
+};

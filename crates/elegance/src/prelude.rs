@@ -8,8 +8,8 @@ pub use elg_app::{ViewContent, request_attention};
 // The system's dialogs for files, notifications, and the badge and progress on the icon.
 pub use elg_desktop::{
     ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
-    SaveFileOptions, choose_files, choose_folders, choose_save_file, notify, set_badge,
-    set_progress,
+    SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
+    choose_save_file, notify, set_badge, set_progress,
 };
 // Sound, microphones, cameras and feeds of frames. What the platform crates implement
 // (`MediaBackend` and its parts) is not for apps, and is not here.

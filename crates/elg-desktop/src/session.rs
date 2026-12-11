@@ -19,11 +19,18 @@ pub fn begin_session(backend: Arc<dyn DesktopBackend>) {
 pub fn end_session() {
     let backend = SESSION.with(|session| session.borrow_mut().take());
 
+    crate::tray::remove_all();
+
     crate::callbacks::forget_all();
 
     if let Some(backend) = backend {
         backend.end_session();
     }
+}
+
+/// The backend of the app that runs, if one does and this is the UI thread.
+pub(crate) fn try_backend() -> Option<Arc<dyn DesktopBackend>> {
+    SESSION.with(|session| session.borrow().clone())
 }
 
 /// The backend of the app that runs. The desktop services are the UI thread's, and an app's:

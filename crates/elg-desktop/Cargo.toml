@@ -8,6 +8,10 @@ rust-version.workspace = true
 [dependencies]
 elg-core.workspace = true
 elg-display.workspace = true
+elg-media.workspace = true
+
+[dev-dependencies]
+image.workspace = true
 
 [lints]
 workspace = true

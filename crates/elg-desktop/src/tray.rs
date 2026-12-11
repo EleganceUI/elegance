@@ -1,6 +1,13 @@
 //! The menu of a tray icon, as the app writes it and as a backend gets it.
 
+use crate::backend::{DesktopBackend, TrayConfig, TrayEvent, TrayEvents, TrayId};
+use elg_core::{Error, is_ui_thread, log_warning};
+use elg_media::{ImageLimits, ImageSource};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One entry of the menu of a tray icon. An empty title is a separator.
 pub struct TrayMenuItem {
@@ -154,6 +161,207 @@ fn convert(
             }
         })
         .collect()
+}
+
+// --- The icon ---
+
+/// The longest side that the picture of a tray icon is given: a larger one is scaled down.
+const MAX_PICTURE_SIDE: u32 = 256;
+
+static NEXT_TRAY: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    /// The icons that are alive, for the events that the system sends them.
+    static TRAYS: RefCell<HashMap<TrayId, Weak<TrayShared>>> = RefCell::default();
+}
+
+/// How a tray icon is made.
+#[derive(Default)]
+pub struct TrayIconOptions {
+    /// The picture, a file or data; none, or one that can't be read (with a warning in the log), is a
+    /// plain blue dot.
+    pub icon: Option<ImageSource>,
+    /// Shown when the pointer rests on the icon.
+    pub tooltip: String,
+    /// The menu that the icon opens.
+    pub menu: Vec<TrayMenuItem>,
+}
+
+/// What the icon and the events of the system share.
+struct TrayShared {
+    id: TrayId,
+    backend: Arc<dyn DesktopBackend>,
+    /// What each entry of the menu does. Taken out while it runs, so that it may change the menu.
+    handlers: RefCell<HashMap<u32, Handler>>,
+    /// Counts the menus, to tell whether the menu was replaced while a handler ran.
+    generation: Cell<u64>,
+    removed: Cell<bool>,
+}
+
+impl TrayShared {
+    fn remove(&self) {
+        if !self.removed.replace(true) {
+            self.backend.remove_tray(self.id);
+        }
+
+        self.handlers.borrow_mut().clear();
+    }
+
+    /// The system says an entry was chosen: its handler runs, unless it is already running.
+    fn dispatch(&self, event: TrayEvent) {
+        let Some(mut handler) = self.handlers.borrow_mut().remove(&event.entry) else {
+            return;
+        };
+        let generation = self.generation.get();
+
+        match event.checked {
+            Some(checked) => {
+                if let Some(toggled) = handler.toggled.as_mut() {
+                    toggled(checked);
+                }
+            }
+            None => {
+                if let Some(action) = handler.action.as_mut() {
+                    action();
+                }
+            }
+        }
+
+        // The menu it was in is still the menu: it can be chosen again.
+        if self.generation.get() == generation && !self.removed.get() {
+            self.handlers.borrow_mut().insert(event.entry, handler);
+        }
+    }
+}
+
+/// An icon in the tray of the system (the notification area of Windows), with a menu. It is shown
+/// while any copy of it lives. Where the system has no tray there is a warning in the log, and
+/// nothing shows. Make it on the UI thread of a running app.
+#[derive(Clone)]
+pub struct TrayIcon {
+    shared: Rc<TrayShared>,
+}
+
+impl TrayIcon {
+    /// Shows the icon. A usage error when no app runs or off the UI thread.
+    pub fn new(options: TrayIconOptions) -> Result<Self, Error> {
+        if !is_ui_thread() {
+            return Err(Error::usage("TrayIcon::new() is called on the UI thread"));
+        }
+
+        let backend = crate::session::try_backend()
+            .ok_or_else(|| Error::usage("TrayIcon::new() is called while an App runs"))?;
+        let id = NEXT_TRAY.fetch_add(1, Ordering::Relaxed);
+        let (menu, handlers) = menu_entries(options.menu);
+        let shared = Rc::new(TrayShared {
+            id,
+            backend: backend.clone(),
+            handlers: RefCell::new(handlers),
+            generation: Cell::new(0),
+            removed: Cell::new(false),
+        });
+
+        TRAYS.with(|trays| trays.borrow_mut().insert(id, Rc::downgrade(&shared)));
+
+        // The system says what happens from any thread; it is the UI thread that runs the handlers.
+        let events: TrayEvents = Arc::new(move |event| {
+            elg_core::ui_tasks::post_ui_task(move || {
+                let shared = TRAYS.with(|trays| trays.borrow().get(&id).and_then(Weak::upgrade));
+
+                if let Some(shared) = shared {
+                    shared.dispatch(event);
+                }
+            });
+        });
+
+        backend.create_tray(
+            id,
+            TrayConfig {
+                picture: picture_of(options.icon),
+                tooltip: options.tooltip,
+                menu,
+            },
+            events,
+        );
+
+        Ok(Self { shared })
+    }
+
+    pub fn set_tooltip(&self, tooltip: &str) {
+        self.shared
+            .backend
+            .set_tray_tooltip(self.shared.id, tooltip.to_owned());
+    }
+
+    /// Replaces the menu.
+    pub fn set_menu(&self, menu: Vec<TrayMenuItem>) {
+        let (entries, handlers) = menu_entries(menu);
+
+        self.shared.generation.set(self.shared.generation.get() + 1);
+        *self.shared.handlers.borrow_mut() = handlers;
+        self.shared.backend.set_tray_menu(self.shared.id, entries);
+    }
+}
+
+impl Drop for TrayShared {
+    fn drop(&mut self) {
+        // The last copy of the icon is gone.
+        self.remove();
+        TRAYS.with(|trays| trays.borrow_mut().remove(&self.id));
+    }
+}
+
+/// The icons go when the run ends, and are not shown again by the copies that are kept.
+pub(crate) fn remove_all() {
+    let all: Vec<Rc<TrayShared>> = TRAYS.with(|trays| {
+        std::mem::take(&mut *trays.borrow_mut())
+            .into_values()
+            .filter_map(|shared| shared.upgrade())
+            .collect()
+    });
+
+    for shared in all {
+        shared.remove();
+    }
+}
+
+/// The picture of an icon: the one that was given, within limits, and the blue dot where there is
+/// none or it can't be read.
+fn picture_of(icon: Option<ImageSource>) -> Arc<elg_display::Image> {
+    if let Some(source) = icon {
+        match source.decode(&ImageLimits::new(0, MAX_PICTURE_SIDE)) {
+            Ok(picture) => return picture,
+            Err(error) => log_warning(&format!("tray icon: {error}; a plain dot is shown")),
+        }
+    }
+
+    default_picture()
+}
+
+/// A blue dot, 32 pixels across, with a soft edge.
+pub fn default_picture() -> Arc<elg_display::Image> {
+    const SIDE: u32 = 32;
+    const RADIUS: f32 = 13.0;
+    // 0x8AADF4.
+    const COLOUR: [u8; 3] = [0x8A, 0xAD, 0xF4];
+
+    let mut rgba = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let (dx, dy) = (x as f32 + 0.5 - 16.0, y as f32 + 0.5 - 16.0);
+            let coverage = (RADIUS + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+
+            rgba.extend_from_slice(&[
+                COLOUR[0],
+                COLOUR[1],
+                COLOUR[2],
+                (coverage * 255.0).round() as u8,
+            ]);
+        }
+    }
+
+    elg_display::Image::new(SIDE, SIDE, rgba)
 }
 
 #[cfg(test)]
