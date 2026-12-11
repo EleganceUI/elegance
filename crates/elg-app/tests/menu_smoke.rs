@@ -71,7 +71,9 @@ fn position_of(id: &str) -> Result<(i32, i32), String> {
 
 /// What the real pointer does, from a thread of its own while the app runs.
 fn drive(ran: &AtomicU32) -> Result<(), String> {
-    let deadline = Instant::now() + Duration::from_secs(10);
+    // The window is looked for for as long as a machine under load takes to start the app; what
+    // the click does has a time of its own, from the click.
+    let deadline = Instant::now() + Duration::from_secs(30);
     let mut id = String::new();
 
     while Instant::now() < deadline {
@@ -91,7 +93,7 @@ fn drive(ran: &AtomicU32) -> Result<(), String> {
     }
 
     // Shown and drawn.
-    std::thread::sleep(Duration::from_millis(800));
+    std::thread::sleep(Duration::from_millis(1500));
 
     let (x, y) = position_of(&id)?;
     let (at_x, at_y) = (x + 230, y + 40);
@@ -99,22 +101,26 @@ fn drive(ran: &AtomicU32) -> Result<(), String> {
     xdotool(&["mousemove", &at_x.to_string(), &at_y.to_string()])?;
     std::thread::sleep(Duration::from_millis(200));
     xdotool(&["click", "3"])?;
-    std::thread::sleep(Duration::from_millis(800));
+    std::thread::sleep(Duration::from_millis(1500));
 
     // The menu has its corner at the pointer, to the right of it where the display has room: its
     // first item is a little way in from there, outside the window of the app, which ends at 240.
     let (item_x, item_y) = (at_x + 30, at_y + 14);
 
     xdotool(&["mousemove", &item_x.to_string(), &item_y.to_string()])?;
-    std::thread::sleep(Duration::from_millis(400));
-    xdotool(&["click", "1"])?;
+    // The item is clicked until it is chosen: a machine that is under load may not have opened the
+    // menu yet, and a click that comes before it lands outside the window of the app, which is
+    // nothing.
+    let deadline = Instant::now() + Duration::from_secs(20);
 
     while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(500));
+        xdotool(&["click", "1"])?;
+        std::thread::sleep(Duration::from_millis(500));
+
         if ran.load(Ordering::SeqCst) > 0 {
             return Ok(());
         }
-
-        std::thread::sleep(Duration::from_millis(50));
     }
 
     Err("the item was not chosen".into())
