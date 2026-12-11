@@ -990,6 +990,14 @@ name = "elg-core"
 version = "0.1.0"
 
 [[package]]
+name = "elg-desktop"
+version = "0.1.0"
+dependencies = [
+ "elg-core",
+ "elg-display",
+]
+
+[[package]]
 name = "elg-display"
 version = "0.1.0"
 dependencies = [

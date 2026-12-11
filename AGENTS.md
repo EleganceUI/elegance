@@ -33,6 +33,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-display` | the display list that a frame is drawn from |
 | `elg-net` | HTTP fetching and the HTTP cache |
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
+| `elg-desktop` | the system's file dialogs, notifications, icon badge and progress, and tray icon, behind a `DesktopBackend` |
 | `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
 | `elg-platform`, `elg-platform-winit` | the platform interface; its winit implementation |
 | `elg-platform-media` | what captures from cameras (and later plays video) on each system, behind `elg-media`'s `MediaBackend` |

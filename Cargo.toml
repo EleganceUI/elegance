@@ -11,6 +11,7 @@ members = [
     "crates/elg-text",
     "crates/elg-net",
     "crates/elg-media",
+    "crates/elg-desktop",
     "crates/elg-render",
     "crates/elg-platform",
     "crates/elg-platform-winit",
@@ -43,6 +44,7 @@ elg-display = { path = "crates/elg-display" }
 elg-text = { path = "crates/elg-text" }
 elg-net = { path = "crates/elg-net" }
 elg-media = { path = "crates/elg-media" }
+elg-desktop = { path = "crates/elg-desktop" }
 elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-platform-winit = { path = "crates/elg-platform-winit" }
