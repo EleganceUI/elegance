@@ -1,0 +1,60 @@
+//! Linux: the services of the desktop over D-Bus.
+
+mod app_id;
+mod launcher;
+mod worker;
+
+use app_id::app_id;
+use elg_desktop::{DesktopBackend, ProgressState};
+use launcher::Launcher;
+use std::sync::Mutex;
+use worker::Worker;
+
+/// What this system gives for the desktop.
+pub struct LinuxDesktop {
+    worker: Worker,
+    launcher: Mutex<Launcher>,
+}
+
+impl LinuxDesktop {
+    /// Makes no connection: the first thing that needs the bus opens it.
+    pub fn new() -> Self {
+        Self::with_app_id(app_id())
+    }
+
+    /// For the app whose launcher entry is `<id>.desktop`.
+    pub fn with_app_id(id: String) -> Self {
+        Self {
+            worker: Worker::new(),
+            launcher: Mutex::new(Launcher::new(id)),
+        }
+    }
+}
+
+impl Default for LinuxDesktop {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl DesktopBackend for LinuxDesktop {
+    fn set_badge(&self, text: Option<String>) {
+        let update = self
+            .launcher
+            .lock()
+            .expect("the launcher entry")
+            .set_badge(text.as_deref());
+
+        self.worker.run(move |bus| launcher::send(bus, update));
+    }
+
+    fn set_progress(&self, fraction: Option<f64>, state: ProgressState) {
+        let update = self
+            .launcher
+            .lock()
+            .expect("the launcher entry")
+            .set_progress(fraction, state);
+
+        self.worker.run(move |bus| launcher::send(bus, update));
+    }
+}

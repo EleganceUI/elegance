@@ -37,6 +37,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
 | `elg-platform`, `elg-platform-winit` | the platform interface; its winit implementation |
 | `elg-platform-media` | what captures from cameras (and later plays video) on each system, behind `elg-media`'s `MediaBackend` |
+| `elg-platform-desktop` | the desktop services of each system (badge and progress over D-Bus on Linux, ...), behind `elg-desktop`'s `DesktopBackend` |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
 

@@ -16,6 +16,7 @@ members = [
     "crates/elg-platform",
     "crates/elg-platform-winit",
     "crates/elg-platform-media",
+    "crates/elg-platform-desktop",
     "crates/elg-ui",
     "crates/elg-app",
     "crates/elegance-macros",
@@ -49,6 +50,7 @@ elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-platform-winit = { path = "crates/elg-platform-winit" }
 elg-platform-media = { path = "crates/elg-platform-media" }
+elg-platform-desktop = { path = "crates/elg-platform-desktop" }
 elg-ui = { path = "crates/elg-ui" }
 elg-app = { path = "crates/elg-app" }
 elegance-macros = { path = "crates/elegance-macros" }
@@ -74,6 +76,10 @@ v4l = { version = "0.14", default-features = false, features = ["v4l2"] }
 gstreamer = "0.25"
 gstreamer-app = "0.25"
 gstreamer-video = "0.25"
+
+# D-Bus, for what the desktop of Linux is told over it: the badge and progress on the icon of the app,
+# and the notifications. One version, that of the accessibility bridge.
+zbus = "5"
 
 # HTTP: a blocking client, which runs on threads of its own; redirects, limits and the cache are
 # done by elg-net, not by the client.

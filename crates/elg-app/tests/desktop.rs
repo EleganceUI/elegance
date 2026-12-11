@@ -99,7 +99,8 @@ fn the_services_are_for_the_run_of_an_app_and_answers_reach_it_on_the_ui_thread(
 }
 
 #[test]
-fn a_run_with_no_backend_of_its_own_has_the_defaults_and_a_dialog_answers_nothing_chosen() {
+fn a_run_with_a_system_that_has_no_desktop_services_has_the_defaults_and_a_dialog_answers_nothing_chosen()
+ {
     if !have_gpu() {
         return;
     }
@@ -111,6 +112,8 @@ fn a_run_with_no_backend_of_its_own_has_the_defaults_and_a_dialog_answers_nothin
     let asked = Rc::new(Cell::new(false));
     let handle = h.app.handle();
     let (kept, was_asked, watching) = (answered.clone(), asked.clone(), answered.clone());
+
+    h.app.desktop_backend(Arc::new(elg_desktop::NoDesktop));
 
     h.app.window(
         elg_app::WindowDesc::new("test").size(60, 40),

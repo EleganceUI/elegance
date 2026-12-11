@@ -1,0 +1,28 @@
+[package]
+name = "elg-platform-desktop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-core.workspace = true
+elg-desktop.workspace = true
+elg-display.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus.workspace = true
+
+[dev-dependencies]
+elg-desktop.workspace = true
+
+[[test]]
+name = "bus_launcher"
+harness = false
+
+[[test]]
+name = "no_bus"
+harness = false
+
+[lints]
+workspace = true

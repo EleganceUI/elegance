@@ -64,7 +64,7 @@ impl App {
             quit: Arc::new(AtomicBool::new(false)),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
-            desktop: RefCell::new(None),
+            desktop: RefCell::new(elg_platform_desktop::backend()),
         }
     }
 

@@ -17,6 +17,7 @@ elg-platform-winit.workspace = true
 elg-media.workspace = true
 elg-desktop.workspace = true
 elg-platform-media.workspace = true
+elg-platform-desktop.workspace = true
 elg-reactive.workspace = true
 elg-ui.workspace = true
 elg-render.workspace = true

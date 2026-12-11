@@ -979,6 +979,7 @@ dependencies = [
  "elg-media",
  "elg-paint",
  "elg-platform",
+ "elg-platform-desktop",
  "elg-platform-media",
  "elg-platform-winit",
  "elg-reactive",
@@ -1068,6 +1069,16 @@ dependencies = [
  "elg-core",
  "elg-geometry",
  "raw-window-handle",
+]
+
+[[package]]
+name = "elg-platform-desktop"
+version = "0.1.0"
+dependencies = [
+ "elg-core",
+ "elg-desktop",
+ "elg-display",
+ "zbus",
 ]
 
 [[package]]
