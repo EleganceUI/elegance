@@ -75,6 +75,10 @@ zbus = "5"
 # found when it is used), and no toolkit: the GTK ones are not needed.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 
+# Vulkan on Linux, for importing the memory a producer made into the device of the renderer (GPU
+# images). The version of wgpu-hal's own, so that wgpu's build does not change.
+ash = "0.38"
+
 # The tray icon of Linux: StatusNotifierItem and its menu over D-Bus. Without the tokio runtime that
 # it has by default: it runs on the async-io one that the accessibility bridge and zbus use.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }

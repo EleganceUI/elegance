@@ -70,7 +70,7 @@ fn frame(context: &GpuContext, rgba: [u8; 4], token: u64, released: &Released) -
         }),
     );
     let imported = ImportedTexture::new(
-        context,
+        context.generation(),
         texture,
         view,
         Box::new(|release| release.deliver(ReleaseStatus::Ok, None)),

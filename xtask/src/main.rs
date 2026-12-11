@@ -110,6 +110,22 @@ fn main() -> ExitCode {
                     &["test", "-p", "elg-app"],
                     &[("ELG_GPU_SOFTWARE", "1")],
                 )
+                // Frames of another Vulkan device imported into the renderer's, on the CPU adapter, which
+                // can import memory and cannot export semaphores: release is by completion there. The
+                // test must not pass by skipping.
+                && run_with(
+                    "cargo",
+                    &[
+                        "test",
+                        "-p",
+                        "elg-platform",
+                        "--features",
+                        "system",
+                        "--test",
+                        "gpu_image_vulkan",
+                    ],
+                    &[("ELG_GPU_SOFTWARE", "1"), ("ELG_GPU_REQUIRED", "1")],
+                )
                 && window_smoke()
         }
         "design-tokens" => {

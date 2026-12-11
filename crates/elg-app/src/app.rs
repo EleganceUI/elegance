@@ -63,6 +63,11 @@ impl App {
             elg_media::set_media_backend(backend);
         }
 
+        // The render thread asks it for the importer of frames in GPU memory when it has a device.
+        if let Some(backend) = elg_platform::gpu_image::backend() {
+            elg_render::gpu::set_external_backend(Some(backend));
+        }
+
         Self {
             windows: RefCell::new(Vec::new()),
             error_handler: Rc::new(RefCell::new(None)),

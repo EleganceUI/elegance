@@ -1058,6 +1058,7 @@ dependencies = [
  "accesskit",
  "accesskit_winit",
  "arboard",
+ "ash",
  "elg-core",
  "elg-geometry",
  "elg-media",
@@ -1072,6 +1073,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "v4l",
+ "wgpu",
  "winit",
  "zbus",
 ]

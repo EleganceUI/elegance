@@ -1,0 +1,363 @@
+//! Imports the memory of a Vulkan frame, exported by its producer as an opaque file descriptor, into
+//! a texture of the Vulkan device that wgpu made for the renderer.
+//!
+//! wgpu-hal is reached through `wgpu::hal`, and the image is made with ash on the same `VkDevice`:
+//! no create-info of the producer is used, the image is rebuilt from the checked fields of the
+//! payload. Ownership of the image moves between the producer's queue family and ours with barriers
+//! that this importer records itself, one when the frame is accepted and one when it is let go of.
+
+mod barrier;
+mod image;
+mod retire;
+
+use super::VulkanOpaqueFd;
+use ash::vk;
+use elg_render::display::{
+    ExternalFrame, ExternalImporter, GpuImageError, ImportRequest, ReleaseDelivery,
+};
+use elg_render::gpu::{ExternalBackend, GpuContext, ImportedTexture, Retire};
+use image::{Formats, ImageSpec, Made};
+use retire::Job;
+use std::sync::Arc;
+use std::sync::mpsc::Sender;
+use std::task::{Context, Poll, Waker};
+
+type Hal = wgpu::hal::api::Vulkan;
+
+/// Makes the importer for the device of a context: one that imports when the device is a Vulkan one
+/// that can, and answers `Unsupported` when it is not.
+pub(super) struct VulkanBackend;
+
+impl ExternalBackend for VulkanBackend {
+    fn importer_for(&self, context: &GpuContext) -> Option<Arc<dyn ExternalImporter>> {
+        match VulkanImporter::new(context) {
+            Ok(importer) => Some(Arc::new(importer)),
+            Err(error) => Some(Arc::new(Refuses(error))),
+        }
+    }
+}
+
+/// The importer of a device that cannot import this payload.
+struct Refuses(GpuImageError);
+
+impl ExternalImporter for Refuses {
+    fn import(&self, _: &ImportRequest<'_>) -> Result<Box<dyn ExternalFrame>, GpuImageError> {
+        Err(self.0)
+    }
+}
+
+/// The device the frames are imported for, and what is read of it once.
+struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    /// Valid as long as `device` is: wgpu keeps the `VkDevice` until the last handle of it goes.
+    raw: ash::Device,
+    family: u32,
+    memory_type_count: u32,
+    /// Whether an image can say which formats its views are of.
+    format_list: bool,
+    max_dimension: u32,
+    generation: u64,
+}
+
+struct VulkanImporter {
+    gpu: Arc<Gpu>,
+    retirer: Sender<Job>,
+}
+
+impl VulkanImporter {
+    fn new(context: &GpuContext) -> Result<Self, GpuImageError> {
+        if context.adapter.get_info().backend != wgpu::Backend::Vulkan {
+            return Err(GpuImageError::Unsupported);
+        }
+
+        let gpu = Arc::new(Gpu::of(context)?);
+        let retirer = retire::spawn().map_err(|_| GpuImageError::DeviceUnavailable)?;
+
+        Ok(Self { gpu, retirer })
+    }
+
+    /// The texture for the memory of `made`, and the view of it that reads colour as sRGB.
+    fn wrap(
+        &self,
+        spec: &ImageSpec,
+        made: Made,
+    ) -> Result<(wgpu::Texture, wgpu::TextureView), GpuImageError> {
+        let texture = self.gpu.texture_from_raw(spec, made)?;
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(spec.formats.wgpu_srgb),
+            ..Default::default()
+        });
+
+        Ok((texture, view))
+    }
+
+    /// Takes the ownership of the image from the producer, and leaves it ready to be sampled.
+    fn acquire(&self, image: vk::Image, payload: &VulkanOpaqueFd) -> Result<(), GpuImageError> {
+        let from = vk::ImageLayout::from_raw(payload.old_layout);
+        let to = vk::ImageLayout::from_raw(payload.new_layout);
+
+        barrier::submit(&self.gpu, |raw, commands| {
+            barrier::record_acquire(raw, commands, image, self.gpu.family, from, to)
+        })
+        .map(drop)
+        .ok_or(GpuImageError::ImportFailed)
+    }
+
+    /// What is done when the frame is let go of: the job goes to the thread that gives the image
+    /// back, which keeps the texture alive until then.
+    fn retire_with(&self, texture: wgpu::Texture, image: vk::Image, layout: i32) -> Retire {
+        let gpu = self.gpu.clone();
+        let sender = self.retirer.clone();
+
+        Box::new(move |release: ReleaseDelivery| {
+            let layout = vk::ImageLayout::from_raw(layout);
+            let job = Job {
+                gpu,
+                texture,
+                image,
+                layout,
+                release,
+            };
+
+            // A thread that is gone drops the job, and with it the delivery, which says that
+            // synchronization failed.
+            let _ = sender.send(job);
+        })
+    }
+}
+
+impl ExternalImporter for VulkanImporter {
+    fn import(&self, request: &ImportRequest<'_>) -> Result<Box<dyn ExternalFrame>, GpuImageError> {
+        let payload = request
+            .native
+            .as_any()
+            .downcast_ref::<VulkanOpaqueFd>()
+            .ok_or(GpuImageError::Unsupported)?;
+
+        request.native.validate()?;
+
+        // The semaphore of the producer is waited for by a later step.
+        if payload.producer_fence_fd.is_some() {
+            return Err(GpuImageError::Unsupported);
+        }
+
+        let spec = self.gpu.spec(request, payload)?;
+        let made = image::build(&self.gpu, &spec, payload)?;
+        let image = made.image();
+        let (texture, view) = self.gpu.scoped(|| self.wrap(&spec, made))??;
+
+        self.acquire(image, payload)?;
+
+        let retire = self.retire_with(texture.clone(), image, payload.new_layout);
+        let imported = ImportedTexture::new(self.gpu.generation, texture, view, retire);
+
+        Ok(Box::new(imported))
+    }
+}
+
+impl Gpu {
+    fn of(context: &GpuContext) -> Result<Self, GpuImageError> {
+        // SAFETY: the device is only read through shared references, while the guard is held.
+        let hal = unsafe { context.device.as_hal::<Hal>() }.ok_or(GpuImageError::Unsupported)?;
+        let memory_fd = ash::khr::external_memory_fd::NAME;
+
+        if !hal.enabled_device_extensions().contains(&memory_fd) {
+            return Err(GpuImageError::Unsupported);
+        }
+
+        let shared = hal.shared_instance();
+        let instance = shared.raw_instance();
+        let physical = hal.raw_physical_device();
+        // SAFETY: the instance and the physical device are those of the device that is held.
+        let properties = unsafe { instance.get_physical_device_properties(physical) };
+        // SAFETY: as above.
+        let memory = unsafe { instance.get_physical_device_memory_properties(physical) };
+        let version = properties.api_version.min(shared.instance_api_version());
+
+        // Dedicated allocations and the format list of an image need what Vulkan 1.1 and 1.2 made
+        // part of it, or the extension for the list.
+        let format_list = version >= vk::API_VERSION_1_2
+            || hal
+                .enabled_device_extensions()
+                .contains(&ash::khr::image_format_list::NAME);
+
+        if version < vk::API_VERSION_1_1 {
+            return Err(GpuImageError::Unsupported);
+        }
+
+        Ok(Self {
+            device: context.device.clone(),
+            queue: context.queue.clone(),
+            raw: hal.raw_device().clone(),
+            family: hal.queue_family_index(),
+            memory_type_count: memory.memory_type_count,
+            format_list,
+            max_dimension: context.device.limits().max_texture_dimension_2d,
+            generation: context.generation(),
+        })
+    }
+
+    /// What the image is made of, when the frame can be imported at all.
+    fn spec(
+        &self,
+        request: &ImportRequest<'_>,
+        payload: &VulkanOpaqueFd,
+    ) -> Result<ImageSpec, GpuImageError> {
+        let (width, height) = (request.width, request.height);
+
+        if width == 0 || height == 0 || width > self.max_dimension || height > self.max_dimension {
+            return Err(GpuImageError::InvalidArgument);
+        }
+
+        Ok(ImageSpec {
+            formats: Formats::of(request.format),
+            width,
+            height,
+            usage: vk::ImageUsageFlags::from_raw(payload.image_usage),
+            tiling: vk::ImageTiling::from_raw(payload.image_tiling),
+            handle_types: vk::ExternalMemoryHandleTypeFlags::from_raw(
+                payload.external_handle_types,
+            ),
+            format_list: self.format_list,
+        })
+    }
+
+    /// Wraps the image and its memory as a texture of wgpu, which owns both from now on.
+    fn texture_from_raw(
+        &self,
+        spec: &ImageSpec,
+        made: Made,
+    ) -> Result<wgpu::Texture, GpuImageError> {
+        let size = wgpu::Extent3d {
+            width: spec.width,
+            height: spec.height,
+            depth_or_array_layers: 1,
+        };
+        let hal_desc = wgpu::hal::TextureDescriptor {
+            label: Some("gpu image"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: spec.formats.wgpu,
+            usage: wgpu::TextureUses::RESOURCE,
+            memory_flags: wgpu::hal::MemoryFlags::empty(),
+            texture_binding_view_dimension: None,
+            view_formats: vec![spec.formats.wgpu_srgb],
+        };
+        let desc = wgpu::TextureDescriptor {
+            label: Some("gpu image"),
+            size,
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: spec.formats.wgpu,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING,
+            texture_binding_view_dimension: None,
+            view_formats: &[spec.formats.wgpu_srgb],
+        };
+
+        // SAFETY: the device is only read, while the guard is held.
+        let hal = unsafe { self.device.as_hal::<Hal>() }.ok_or(GpuImageError::DeviceUnavailable)?;
+
+        // From here the image and its memory are wgpu-hal's, and it frees them if wgpu refuses.
+        let (image, memory) = made.into_parts();
+        let memory = wgpu::hal::vulkan::TextureMemory::Dedicated(memory);
+
+        // SAFETY: the image was made as `hal_desc` says, on this device, and nothing else owns it or
+        // its memory: that is handed over with it.
+        let hal_texture = unsafe { hal.texture_from_raw(image, &hal_desc, None, memory) };
+
+        // SAFETY: the texture is of this device and was made as `desc` says. Its contents are the
+        // producer's: it is cleared by no one, and is in the layout that sampling needs.
+        let texture = unsafe {
+            self.device.create_texture_from_hal::<Hal>(
+                hal_texture,
+                &desc,
+                wgpu::TextureUses::RESOURCE,
+                true,
+            )
+        };
+
+        Ok(texture)
+    }
+
+    /// Runs `make`, and turns what wgpu found wrong with it into an error instead of letting the
+    /// device report it.
+    fn scoped<T>(&self, make: impl FnOnce() -> T) -> Result<T, GpuImageError> {
+        let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let made = make();
+        let invalid = ready(validation.pop());
+        let exhausted = ready(memory.pop());
+
+        match (invalid, exhausted) {
+            (Some(None), Some(None)) => Ok(made),
+            _ => Err(GpuImageError::ImportFailed),
+        }
+    }
+}
+
+/// The value of a future that wgpu has already finished, or none.
+fn ready<T>(future: impl std::future::Future<Output = T>) -> Option<T> {
+    let mut future = std::pin::pin!(future);
+    let mut context = Context::from_waker(Waker::noop());
+
+    match future.as_mut().poll(&mut context) {
+        Poll::Ready(value) => Some(value),
+        Poll::Pending => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::raw;
+    use ash::vk;
+
+    #[test]
+    fn the_raw_values_of_a_payload_are_those_of_vulkan() {
+        let usage = vk::ImageUsageFlags::SAMPLED | vk::ImageUsageFlags::TRANSFER_DST;
+
+        assert_eq!(
+            raw::IMAGE_USAGE_SAMPLED | raw::IMAGE_USAGE_TRANSFER_DST,
+            usage.as_raw()
+        );
+        assert_eq!(
+            raw::IMAGE_CREATE_MUTABLE_FORMAT,
+            vk::ImageCreateFlags::MUTABLE_FORMAT.as_raw()
+        );
+        assert_eq!(raw::TILING_OPTIMAL, vk::ImageTiling::OPTIMAL.as_raw());
+        assert_eq!(raw::TILING_LINEAR, vk::ImageTiling::LINEAR.as_raw());
+        assert_eq!(
+            raw::HANDLE_TYPE_OPAQUE_FD,
+            vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD.as_raw()
+        );
+        assert_eq!(
+            raw::HANDLE_TYPE_DMA_BUF,
+            vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT.as_raw()
+        );
+        assert_eq!(raw::LAYOUT_UNDEFINED, vk::ImageLayout::UNDEFINED.as_raw());
+        assert_eq!(raw::LAYOUT_GENERAL, vk::ImageLayout::GENERAL.as_raw());
+        assert_eq!(
+            raw::LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL.as_raw()
+        );
+        assert_eq!(
+            raw::LAYOUT_TRANSFER_DST_OPTIMAL,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL.as_raw()
+        );
+        assert_eq!(
+            raw::LAYOUT_PREINITIALIZED,
+            vk::ImageLayout::PREINITIALIZED.as_raw()
+        );
+        assert_eq!(
+            raw::LAYOUT_PRESENT_SRC,
+            vk::ImageLayout::PRESENT_SRC_KHR.as_raw()
+        );
+        assert_eq!(
+            raw::LAYOUT_ATTACHMENT_OPTIMAL,
+            vk::ImageLayout::ATTACHMENT_OPTIMAL.as_raw()
+        );
+    }
+}

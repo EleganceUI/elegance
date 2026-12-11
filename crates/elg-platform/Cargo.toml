@@ -28,6 +28,9 @@ v4l = { workspace = true, optional = true }
 gstreamer = { workspace = true, optional = true }
 gstreamer-app = { workspace = true, optional = true }
 gstreamer-video = { workspace = true, optional = true }
+# Frames in GPU memory (gpu_image): the device of the renderer, and Vulkan to import into it.
+wgpu = { workspace = true, optional = true }
+ash = { workspace = true, optional = true }
 
 [features]
 # What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and
@@ -44,6 +47,8 @@ system = [
     "dep:gstreamer",
     "dep:gstreamer-app",
     "dep:gstreamer-video",
+    "dep:wgpu",
+    "dep:ash",
 ]
 
 [dev-dependencies]
@@ -97,4 +102,9 @@ required-features = ["system"]
 
 [[test]]
 name = "video_playback"
+required-features = ["system"]
+
+# The import of frames in GPU memory, with a second Vulkan device standing in for the producer.
+[[test]]
+name = "gpu_image_vulkan"
 required-features = ["system"]

@@ -13,6 +13,7 @@ mod access;
 pub mod desktop;
 mod edges;
 mod fonts;
+pub mod gpu_image;
 mod input;
 #[cfg(feature = "system")]
 pub mod media;

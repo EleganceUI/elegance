@@ -30,8 +30,10 @@ pub struct ImportedTexture {
 }
 
 impl ImportedTexture {
+    /// `generation` is that of the device the texture was made for ([`GpuContext::generation`]): an
+    /// importer keeps it from the context it was made for.
     pub fn new(
-        context: &GpuContext,
+        generation: u64,
         texture: wgpu::Texture,
         view: wgpu::TextureView,
         retire: Retire,
@@ -41,7 +43,7 @@ impl ImportedTexture {
             height: texture.height(),
             texture,
             view,
-            generation: context.generation(),
+            generation,
             retire: Mutex::new(Some(retire)),
         }
     }
