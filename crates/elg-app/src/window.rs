@@ -193,6 +193,11 @@ pub trait WindowContent {
         None
     }
 
+    /// Whether pressing at `point` (in points) moves the window: a view there is a drag area.
+    fn drags_window_at(&self, _point: elg_geometry::Point) -> bool {
+        false
+    }
+
     /// The shape of the mouse pointer that the content wants where it is now, or none while the
     /// pointer is not over the window. Asked once each turn, after the frames are made.
     fn cursor(&self) -> Option<elg_platform::Cursor> {

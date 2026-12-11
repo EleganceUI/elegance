@@ -3,6 +3,7 @@
 mod app;
 mod attention;
 mod backend;
+mod custom_frame;
 mod error;
 mod facts;
 mod fonts;

@@ -60,6 +60,8 @@ pub struct WindowLog {
     pub text_input: RefCell<Vec<String>>,
     /// The shapes the mouse pointer was given, in order.
     pub cursors: RefCell<Vec<elg_platform::Cursor>>,
+    /// What the window was asked to move or resize by with the pointer, as text.
+    pub drags: RefCell<Vec<String>>,
 }
 
 pub struct FakeWindow {
@@ -107,6 +109,14 @@ impl Window for FakeWindow {
 
     fn request_fullscreen(&self, fullscreen: bool) {
         self.log.fullscreen_requests.borrow_mut().push(fullscreen);
+    }
+
+    fn request_drag_move(&self) {
+        self.log.drags.borrow_mut().push("move".to_owned());
+    }
+
+    fn request_drag_resize(&self, edge: elg_platform::ResizeEdge) {
+        self.log.drags.borrow_mut().push(format!("{edge:?}"));
     }
 
     fn set_cursor(&self, cursor: elg_platform::Cursor) {

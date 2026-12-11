@@ -7,8 +7,8 @@
 //! until it has been served.
 
 use crate::{
-    Clipboard, Cursor, Event, Handles, InputEvent, Platform, PopupSpec, Waker, Window, WindowDesc,
-    WindowId,
+    Clipboard, Cursor, Event, Handles, InputEvent, Platform, PopupSpec, ResizeEdge, Waker, Window,
+    WindowDesc, WindowId,
 };
 use elg_core::Error;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
@@ -71,6 +71,22 @@ struct WinitWindow {
     access: Option<RefCell<accesskit_winit::Adapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
+}
+
+/// The direction winit resizes in for an edge.
+fn resize_direction(edge: ResizeEdge) -> winit::window::ResizeDirection {
+    use winit::window::ResizeDirection;
+
+    match edge {
+        ResizeEdge::Top => ResizeDirection::North,
+        ResizeEdge::Bottom => ResizeDirection::South,
+        ResizeEdge::Left => ResizeDirection::West,
+        ResizeEdge::Right => ResizeDirection::East,
+        ResizeEdge::TopLeft => ResizeDirection::NorthWest,
+        ResizeEdge::TopRight => ResizeDirection::NorthEast,
+        ResizeEdge::BottomLeft => ResizeDirection::SouthWest,
+        ResizeEdge::BottomRight => ResizeDirection::SouthEast,
+    }
 }
 
 /// The shape winit shows for a cursor.
@@ -151,6 +167,15 @@ impl Window for WinitWindow {
 
     fn is_maximized(&self) -> bool {
         self.window.is_maximized()
+    }
+
+    fn request_drag_move(&self) {
+        // Refused where the system does not know the press: nothing to do then.
+        let _ = self.window.drag_window();
+    }
+
+    fn request_drag_resize(&self, edge: ResizeEdge) {
+        let _ = self.window.drag_resize_window(resize_direction(edge));
     }
 
     fn set_cursor(&self, cursor: Cursor) {
@@ -922,5 +947,25 @@ mod cursor_tests {
         let shapes: HashSet<_> = all.iter().map(|cursor| cursor_icon(*cursor)).collect();
 
         assert_eq!(shapes.len(), all.len());
+    }
+
+    #[test]
+    fn each_edge_is_resized_in_a_direction_of_its_own() {
+        let edges = [
+            ResizeEdge::Top,
+            ResizeEdge::Bottom,
+            ResizeEdge::Left,
+            ResizeEdge::Right,
+            ResizeEdge::TopLeft,
+            ResizeEdge::TopRight,
+            ResizeEdge::BottomLeft,
+            ResizeEdge::BottomRight,
+        ];
+        let directions: HashSet<_> = edges
+            .iter()
+            .map(|edge| format!("{:?}", resize_direction(*edge)))
+            .collect();
+
+        assert_eq!(directions.len(), edges.len());
     }
 }

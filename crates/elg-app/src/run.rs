@@ -5,6 +5,7 @@
 //! posts a frame for each window that needs one, and settles what the app asked of its windows.
 
 use crate::app::PendingWindow;
+use crate::custom_frame::{CustomFrame, FrameNow, PressAction};
 use crate::facts::WindowFacts;
 use crate::fullscreen::WindowFullscreen;
 use crate::popup::{POPUP_MARGIN, PopupLive, PopupOp};
@@ -20,7 +21,9 @@ use elg_core::{
     end_app_errors, handle_app_errors, run_app_code, seconds_now, set_ui_thread,
 };
 use elg_geometry::{Rect, Size};
-use elg_platform::{AccessibilityAction, Event, InputEvent, Platform, PopupSpec, WindowId};
+use elg_platform::{
+    AccessibilityAction, Event, InputEvent, Platform, PointerButton, PopupSpec, WindowId,
+};
 use elg_reactive::{
     DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
     has_lifecycle_actions, has_scheduled_effects, next_timer_due, run_due_timers,
@@ -141,6 +144,10 @@ struct Live {
     focused: bool,
     /// What is behind the window shows through where nothing is drawn.
     see_through: bool,
+    /// What presses in the window do before they are the content's, where the app gives it a frame.
+    frame: CustomFrame,
+    /// Where the pointer was last in the window, in points; none once it has left.
+    pointer: Option<(f32, f32)>,
 }
 
 /// What the views that asked for a popup do when it closes.
@@ -296,6 +303,8 @@ impl Run<'_> {
             swallowing_press: false,
             focused: false,
             see_through: desc.transparent || popup_made,
+            frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
+            pointer: None,
         });
 
         Ok(self.live.len() - 1)
@@ -807,6 +816,8 @@ impl Run<'_> {
             return;
         };
 
+        self.note_pointer(index, &event);
+
         // F12 is the inspector's, before it is anyone else's.
         let inspectable = self.live[index].content.inspected().is_some();
         let modal = self.top_menu().is_some();
@@ -841,6 +852,10 @@ impl Run<'_> {
                 self.live[index].swallowing_press = true;
             }
 
+            return;
+        }
+
+        if self.press_on_frame(index, &event) {
             return;
         }
 
@@ -884,6 +899,104 @@ impl Run<'_> {
         if needs_frame {
             self.live[index].dirty = true;
         }
+    }
+
+    /// Notes where the pointer is, and forgets a press that was taken whose release never came: a
+    /// system that moves or resizes a window with the pointer may keep the release.
+    fn note_pointer(&mut self, index: usize, event: &InputEvent) {
+        let live = &mut self.live[index];
+
+        match event {
+            InputEvent::PointerMoved { position, .. } => live.pointer = Some(*position),
+            InputEvent::PointerLeft => live.pointer = None,
+            InputEvent::PointerButton {
+                pressed, position, ..
+            } => {
+                live.pointer = Some(*position);
+
+                if *pressed {
+                    live.swallowing_press = false;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What the window is now, for the frame the app gave it.
+    fn frame_now(&self, index: usize) -> Option<FrameNow> {
+        let live = &self.live[index];
+        let window = self.platform.as_deref()?.window(live.id)?;
+        let (width, height) = window.pixel_size();
+        let scale = window.scale();
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+
+        Some(FrameNow {
+            size: (width as f32 / scale, height as f32 / scale),
+            maximized: window.is_maximized(),
+            fullscreen: live.state.fullscreen.read(),
+        })
+    }
+
+    /// A press of the left button on an edge or a drag area of a window that has a frame of the
+    /// app's is the window system's to move or resize by, and not the content's: it is taken here,
+    /// and so is its release. Returns whether it was taken.
+    fn press_on_frame(&mut self, index: usize, event: &InputEvent) -> bool {
+        let InputEvent::PointerButton {
+            pressed: true,
+            position,
+            button: PointerButton::Left,
+            clicks,
+            ..
+        } = event
+        else {
+            return false;
+        };
+
+        if self.live[index].popup.is_some() {
+            return false;
+        }
+
+        let Some(now) = self.frame_now(index) else {
+            return false;
+        };
+
+        let live = &self.live[index];
+        let action = live.frame.press(*position, *clicks, &now, |point| {
+            live.content.drags_window_at(point)
+        });
+        let Some(action) = action else {
+            return false;
+        };
+
+        let id = live.id;
+
+        if let Some(window) = self.platform().window(id) {
+            match action {
+                PressAction::Resize(edge) => window.request_drag_resize(edge),
+                PressAction::Move => window.request_drag_move(),
+                PressAction::ToggleMaximized => window.request_toggle_maximize(),
+            }
+        }
+
+        self.live[index].swallowing_press = true;
+
+        true
+    }
+
+    /// The cursor of a window: the shape of the edge that the pointer is on, if the app gave the
+    /// window a frame and it is on one, and else what the content wants.
+    fn cursor_of(&self, index: usize) -> Option<elg_platform::Cursor> {
+        let live = &self.live[index];
+
+        if let Some(point) = live.pointer
+            && live.popup.is_none()
+            && let Some(now) = self.frame_now(index)
+            && let Some(edge) = live.frame.edge_at(point, &now)
+        {
+            return Some(edge.cursor());
+        }
+
+        live.content.cursor()
     }
 
     /// Lets each window's content see what the turn did, once effects have run: what became
@@ -1848,12 +1961,13 @@ impl Run<'_> {
     /// moved, came or went under a still pointer changes it too. The window that was made last is
     /// over the others, as a popup is over its window, and decides.
     fn follow_pointer_style(&mut self) {
-        let wanted = self
-            .live
-            .iter()
+        let wanted = (0..self.live.len())
             .rev()
-            .filter(|w| !w.closed)
-            .find_map(|w| w.content.cursor().map(|cursor| (w.id, cursor)));
+            .filter(|index| !self.live[*index].closed)
+            .find_map(|index| {
+                self.cursor_of(index)
+                    .map(|cursor| (self.live[index].id, cursor))
+            });
 
         let Some((window, cursor)) = wanted else {
             return;

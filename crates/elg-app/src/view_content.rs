@@ -377,6 +377,12 @@ impl WindowContent for ViewContent {
         }
     }
 
+    fn drags_window_at(&self, point: elg_geometry::Point) -> bool {
+        self.events
+            .as_ref()
+            .is_some_and(|events| events.drags_window_at(point))
+    }
+
     fn cursor(&self) -> Option<Cursor> {
         let events = self.events.as_ref()?;
 

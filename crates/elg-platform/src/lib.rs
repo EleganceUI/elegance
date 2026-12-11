@@ -11,6 +11,7 @@
 
 mod access;
 pub mod desktop;
+mod edges;
 mod fonts;
 mod input;
 #[cfg(feature = "system")]
@@ -22,6 +23,8 @@ pub use access::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
     AccessibilityInfo, ToggleState,
 };
+
+pub use edges::{RESIZE_MARGIN, ResizeEdge, resize_edge_at};
 
 pub use fonts::{
     emoji_font_candidates, fallback_font_candidates, system_font_candidates, system_font_file,
@@ -241,6 +244,16 @@ pub trait Window {
     /// no such shape the arrow is shown.
     fn set_cursor(&self, cursor: Cursor) {
         let _ = cursor;
+    }
+
+    /// Starts moving the window with the pointer, as a press on its title bar does, and lets it go
+    /// when the button is released. Only for a press of the left button that has just happened; a
+    /// window system that has no such thing leaves it as it is.
+    fn request_drag_move(&self) {}
+
+    /// The same for resizing the window by `edge`.
+    fn request_drag_resize(&self, edge: ResizeEdge) {
+        let _ = edge;
     }
 
     /// Whether the window is maximized now, which is what [`Event::MaximizedChanged`] says changed.

@@ -3,10 +3,15 @@
 mod common;
 
 use common::*;
-use elg_app::{Backend, OffscreenBackend, TitleBar, WindowDesc, WindowHandle, WindowMaterial};
-use elg_platform::{Event, WindowId};
+use elg_app::{
+    Backend, Built, FrameRequest, InputEvent, Modifiers, OffscreenBackend, TitleBar, ViewContent,
+    WindowContent, WindowDesc, WindowHandle, WindowMaterial,
+};
+use elg_paint::Color;
+use elg_platform::{Event, PointerButton, WindowId};
 use elg_reactive::Scope;
 use elg_render::{FrameMailbox, RenderCommand, RenderThread};
+use elg_ui::{EventExt, IntoView, Rectangle, ShapeExt, VStack, ViewExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -231,4 +236,206 @@ fn the_renderer_is_told_which_windows_are_see_through_the_first_and_those_added_
 
     assert!(h.run_on(Box::new(backend)).is_ok());
     assert_eq!(*told.borrow(), vec![true, false, true]);
+}
+
+/// What a test does as a frame is built.
+type Step = Box<dyn FnMut(&Control)>;
+
+/// What a run of a framed window left: what the platform was asked to move or resize by, what the
+/// content heard of the buttons, the cursors it was given, and the requests of the title bar.
+type Left = (
+    Vec<String>,
+    Vec<String>,
+    Vec<elg_platform::Cursor>,
+    Vec<&'static str>,
+);
+
+/// A view window whose frame is the app's, and the steps of a test: each is run as a frame is built
+/// and sends what the user does.
+struct Framed {
+    inner: ViewContent,
+    steps: Vec<Step>,
+    control: Rc<Control>,
+    handle: elg_app::AppHandle,
+    pressed: Rc<RefCell<Vec<String>>>,
+}
+
+impl WindowContent for Framed {
+    fn build(&mut self, request: &FrameRequest) -> Built {
+        let built = self.inner.build(request);
+
+        if self.steps.is_empty() {
+            self.handle.quit();
+        } else {
+            let mut step = self.steps.remove(0);
+
+            step(&self.control);
+            request.window.request_frame();
+        }
+
+        built
+    }
+
+    fn input(&mut self, window: &WindowHandle, event: &InputEvent) -> bool {
+        if let InputEvent::PointerButton { pressed, .. } = event {
+            self.pressed.borrow_mut().push(format!("pressed {pressed}"));
+        }
+
+        self.inner.input(window, event)
+    }
+
+    fn changed(&mut self) -> bool {
+        self.inner.changed()
+    }
+
+    fn drags_window_at(&self, point: elg_geometry::Point) -> bool {
+        self.inner.drags_window_at(point)
+    }
+
+    fn cursor(&self) -> Option<elg_platform::Cursor> {
+        self.inner.cursor()
+    }
+}
+
+fn pointer(control: &Control, x: f32, y: f32) {
+    control.send(Event::Input {
+        window: WindowId(1),
+        event: InputEvent::PointerMoved {
+            position: (x, y),
+            modifiers: Modifiers::default(),
+        },
+    });
+}
+
+fn press(control: &Control, x: f32, y: f32, clicks: u32, pressed: bool) {
+    control.send(Event::Input {
+        window: WindowId(1),
+        event: InputEvent::PointerButton {
+            pressed,
+            position: (x, y),
+            button: PointerButton::Left,
+            clicks,
+            modifiers: Modifiers::default(),
+        },
+    });
+}
+
+/// Runs a window of 60 by 40 points with a drag area above and plain content under it, with
+/// `title_bar`, and says what it was asked to do, what the content heard of the buttons, and the
+/// cursors it was given.
+fn run_framed(title_bar: TitleBar, steps: Vec<Step>) -> Left {
+    let mut h = Harness::new();
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    let view = VStack::new()
+        .spacing(0.0)
+        .child(
+            Rectangle
+                .fill(Color::hex(0xFF3B30))
+                .window_drag_area(true)
+                .frame(60.0, 20.0),
+        )
+        .child(Rectangle.fill(Color::hex(0x34C759)).frame(60.0, 20.0));
+
+    h.app.window(
+        WindowDesc::new("Framed").size(60, 40).title_bar(title_bar),
+        Framed {
+            inner: ViewContent::new(view.into_view()),
+            steps,
+            control: h.control.clone(),
+            handle: h.app.handle(),
+            pressed: pressed.clone(),
+        },
+    );
+
+    assert!(h.run().is_ok());
+
+    let log = h.control.log(WindowId(1));
+    let drags = log.drags.borrow().clone();
+    let cursors = log.cursors.borrow().clone();
+    let chrome = log.chrome_requests.borrow().clone();
+    let heard = pressed.borrow().clone();
+
+    (drags, heard, cursors, chrome)
+}
+
+#[test]
+fn a_press_on_a_drag_area_or_an_edge_of_a_window_with_no_frame_is_the_window_systems_and_not_the_contents()
+ {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let steps: Vec<Step> = vec![
+        // On the drag area, and its release.
+        Box::new(|c| press(c, 30.0, 12.0, 1, true)),
+        Box::new(|c| press(c, 30.0, 12.0, 1, false)),
+        // On the plain content under it, which is the content's.
+        Box::new(|c| press(c, 30.0, 30.0, 1, true)),
+        Box::new(|c| press(c, 30.0, 30.0, 1, false)),
+        // At the left edge, and the top left corner.
+        Box::new(|c| press(c, 2.0, 30.0, 1, true)),
+        Box::new(|c| press(c, 2.0, 30.0, 1, false)),
+        Box::new(|c| press(c, 1.0, 1.0, 1, true)),
+        Box::new(|c| press(c, 1.0, 1.0, 1, false)),
+        // Twice on the drag area.
+        Box::new(|c| press(c, 30.0, 12.0, 2, true)),
+    ];
+
+    let (drags, heard, _, chrome) = run_framed(TitleBar::Hidden, steps);
+
+    assert_eq!(drags, ["move", "Left", "TopLeft"]);
+    assert_eq!(chrome, ["toggle maximize"]);
+    // Only the press and the release on the plain content reached it.
+    assert_eq!(heard, ["pressed true", "pressed false"]);
+}
+
+#[test]
+fn a_window_with_the_frame_of_the_system_leaves_every_press_to_the_content() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let steps: Vec<Step> = vec![
+        Box::new(|c| press(c, 30.0, 12.0, 1, true)),
+        Box::new(|c| press(c, 2.0, 30.0, 1, true)),
+    ];
+
+    let (drags, heard, cursors, chrome) = run_framed(TitleBar::System, steps);
+
+    assert!(drags.is_empty() && chrome.is_empty());
+    assert_eq!(heard, ["pressed true", "pressed true"]);
+    assert!(cursors.iter().all(|c| *c == elg_platform::Cursor::Default));
+}
+
+#[test]
+fn the_pointer_shows_the_shape_of_the_edge_it_is_on_and_a_press_that_was_taken_is_forgotten() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let steps: Vec<Step> = vec![
+        Box::new(|c| pointer(c, 2.0, 30.0)),
+        Box::new(|c| pointer(c, 58.0, 38.0)),
+        Box::new(|c| pointer(c, 30.0, 12.0)),
+        // A press that the window system took, whose release never came, and then a press that
+        // is the content's, with its release.
+        Box::new(|c| press(c, 30.0, 12.0, 1, true)),
+        Box::new(|c| press(c, 30.0, 30.0, 1, true)),
+        Box::new(|c| press(c, 30.0, 30.0, 1, false)),
+    ];
+
+    let (_, heard, cursors, _) = run_framed(TitleBar::Hidden, steps);
+
+    assert_eq!(
+        cursors,
+        [
+            elg_platform::Cursor::ResizeHorizontal,
+            elg_platform::Cursor::ResizeNwse,
+            elg_platform::Cursor::Default,
+        ]
+    );
+    assert_eq!(heard, ["pressed true", "pressed false"]);
 }
