@@ -6,19 +6,24 @@
 //! thread, and everything is called on the UI thread of a running app.
 
 mod backend;
+mod callbacks;
+mod dialogs;
 mod files;
 mod launcher;
 mod notify;
+mod session;
 mod tray;
 
 pub use backend::{
     DesktopBackend, DialogKind, DialogRequest, Done, NotificationOutcome, NotificationRequest,
     TrayConfig, TrayEvent, TrayEvents, TrayId,
 };
+pub use dialogs::{choose_files, choose_folders, choose_save_file, notify};
 pub use files::{
     ChooseFolderOptions, DialogFilter, FileFilter, OpenFilesOptions, SaveFileOptions,
     normalise_filters, save_file_name,
 };
-pub use launcher::{ProgressState, clamp_progress};
+pub use launcher::{ProgressState, clamp_progress, set_badge, set_progress};
 pub use notify::Notification;
+pub use session::{begin_session, end_session};
 pub use tray::{Handler, TrayEntry, TrayEntryKind, TrayMenuItem, menu_entries};

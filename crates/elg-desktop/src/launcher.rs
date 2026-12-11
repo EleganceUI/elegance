@@ -24,6 +24,21 @@ pub fn clamp_progress(fraction: Option<f64>) -> Option<f64> {
     })
 }
 
+/// A short label on the icon of the app, as an unread count is: the Dock shows the text, the taskbar
+/// button a badge of about two characters, and a launcher of Linux a number, so other text is not
+/// shown there. None removes it.
+#[track_caller]
+pub fn set_badge(text: Option<&str>) {
+    crate::session::backend().set_badge(text.map(str::to_owned));
+}
+
+/// A progress bar on the icon of the app, from 0 to 1 (a number that is not one is 0), or none to
+/// remove it. `state` says what else the bar says.
+#[track_caller]
+pub fn set_progress(fraction: Option<f64>, state: ProgressState) {
+    crate::session::backend().set_progress(clamp_progress(fraction), state);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

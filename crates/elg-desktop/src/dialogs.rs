@@ -1,0 +1,94 @@
+//! The functions that open the dialogs for files, and show notifications.
+
+use crate::backend::{DialogKind, DialogRequest, NotificationOutcome, NotificationRequest};
+use crate::callbacks::once;
+use crate::files::{
+    ChooseFolderOptions, OpenFilesOptions, SaveFileOptions, normalise_filters, save_file_name,
+};
+use crate::notify::Notification;
+use crate::session::backend;
+use std::path::PathBuf;
+
+/// The open dialog of the system. It returns at once, and `done` is called on the UI thread with
+/// the files that were chosen, none when it was cancelled or failed.
+///
+/// Panics with a usage error off the UI thread, and when no app runs.
+#[track_caller]
+pub fn choose_files(options: OpenFilesOptions, done: impl FnOnce(Vec<PathBuf>) + 'static) {
+    let backend = backend();
+
+    backend.choose(
+        DialogRequest {
+            kind: DialogKind::OpenFiles {
+                multiple: options.multiple,
+            },
+            filters: normalise_filters(&options.filters),
+            directory: options.directory,
+        },
+        once(done),
+    );
+}
+
+/// The save dialog. The file is not made, and the dialog asks about replacing one. `done` gets the
+/// path, or none if it was cancelled.
+#[track_caller]
+pub fn choose_save_file(options: SaveFileOptions, done: impl FnOnce(Option<PathBuf>) + 'static) {
+    let backend = backend();
+
+    backend.choose(
+        DialogRequest {
+            kind: DialogKind::SaveFile {
+                name: save_file_name(&options.name),
+            },
+            filters: normalise_filters(&options.filters),
+            directory: options.directory,
+        },
+        once(move |paths: Vec<PathBuf>| done(paths.into_iter().next())),
+    );
+}
+
+/// The dialog for folders. `done` gets those that were chosen, none when it was cancelled.
+#[track_caller]
+pub fn choose_folders(options: ChooseFolderOptions, done: impl FnOnce(Vec<PathBuf>) + 'static) {
+    let backend = backend();
+
+    backend.choose(
+        DialogRequest {
+            kind: DialogKind::Folders {
+                multiple: options.multiple,
+            },
+            filters: Vec::new(),
+            directory: options.directory,
+        },
+        once(done),
+    );
+}
+
+/// Shows a notification of the system. Clicking it runs its `on_click` on the UI thread, while the
+/// app runs.
+#[track_caller]
+pub fn notify(notification: Notification) {
+    let backend = backend();
+    let Notification {
+        title,
+        body,
+        on_click,
+    } = notification;
+    let clickable = on_click.is_some();
+    let followed = on_click.map(|on_click| {
+        once(move |outcome: NotificationOutcome| {
+            if outcome == NotificationOutcome::Clicked {
+                on_click();
+            }
+        })
+    });
+
+    backend.notify(
+        NotificationRequest {
+            title,
+            body,
+            clickable,
+        },
+        followed,
+    );
+}
