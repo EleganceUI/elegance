@@ -218,6 +218,20 @@ impl ElementKind for TextElement {
         "Text"
     }
 
+    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+        let data = self.data.borrow();
+
+        out.detail = crate::inspect::detail_of(&data.content);
+        out.property(
+            "line limit",
+            if data.line_limit == 0 {
+                "none".to_owned()
+            } else {
+                data.line_limit.to_string()
+            },
+        );
+    }
+
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
         let data = self.data.borrow();
 

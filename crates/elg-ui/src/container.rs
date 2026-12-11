@@ -39,6 +39,15 @@ pub trait ContainerLayout: 'static {
         None
     }
 
+    /// The name that a tool that shows the tree gives the view of this layout: that of its type,
+    /// without its path and the word "Layout" it ends with.
+    fn inspect_name(&self) -> String {
+        let full = std::any::type_name::<Self>();
+        let short = full.rsplit("::").next().unwrap_or(full);
+
+        short.strip_suffix("Layout").unwrap_or(short).to_owned()
+    }
+
     /// Whether the cells of a list among the children are the rows that a selection is of. Only
     /// stacks have rows: the cells of a grid, or of a layout of your own, are not rows, and are not
     /// given the look of one.
@@ -65,6 +74,10 @@ fn children_of(layout: &Layout<'_>, element: ElementId) -> Vec<LayoutChild> {
 impl ElementKind for ContainerElement {
     fn name(&self) -> &'static str {
         "Container"
+    }
+
+    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+        out.name = self.layout.inspect_name();
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {

@@ -35,6 +35,7 @@ mod handlers;
 mod icon;
 mod icons;
 mod image;
+mod inspect;
 mod layout;
 mod lazy;
 mod menu;
@@ -137,6 +138,7 @@ pub use icons::{
     set_default_icon_set,
 };
 pub use image::{Image, Label};
+pub use inspect::{DETAIL_LIMIT, InspectRow, InspectedTree, Inspection, detail_of};
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
 pub use lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use menu::{

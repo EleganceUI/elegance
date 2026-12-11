@@ -27,7 +27,7 @@ pub struct ElementId {
 
 impl ElementId {
     /// A number that is the element's and no other that is, or was, in the tree.
-    pub(crate) fn number(self) -> u64 {
+    pub fn number(self) -> u64 {
         u64::from(self.generation) << 32 | u64::from(self.index)
     }
 }
@@ -147,6 +147,11 @@ pub trait ElementKind: Any {
     fn reveal(&mut self, _rect: elg_geometry::Rect) -> bool {
         false
     }
+
+    /// What a tool that shows the tree is told of the element, besides its name: a detail, and
+    /// properties. Runs inside a borrow of the tree, so it must only read what the element keeps,
+    /// without tracking.
+    fn inspect(&self, _out: &mut crate::inspect::Inspection) {}
 
     /// How far what is inside the element is drawn, and hit, from where it was laid out.
     fn content_offset(&self) -> Point {
@@ -495,6 +500,88 @@ impl TreeRef {
             }
             None => false,
         }
+    }
+
+    /// Every element under `root`, `root` included, an element before what is in it, with its
+    /// frame in the window and what its layout was last asked. What is leaving comes after what
+    /// stays, and says so.
+    pub fn inspect_rows(&self, root: ElementId) -> Vec<crate::inspect::InspectRow> {
+        let tree = self.borrow();
+        let mut rows = Vec::new();
+        // What is still to be read: the element, how deep, how far its parent shifts what is in it,
+        // and whether it is on its way out.
+        let mut next = vec![(root, 0_usize, Point::default(), false)];
+
+        while let Some((id, depth, shift, leaving)) = next.pop() {
+            let Some(content) = tree.get(id) else {
+                continue;
+            };
+            let exiting = content
+                .kind
+                .as_ref()
+                .map(|kind| kind.exiting_children())
+                .unwrap_or_default();
+            let mut info = crate::inspect::Inspection::default();
+
+            if let Some(kind) = &content.kind {
+                info.name = kind.name().to_owned();
+                kind.inspect(&mut info);
+            }
+
+            if leaving {
+                info.property("state", "leaving");
+            }
+
+            let layout = &content.layout;
+            let shown = layout.shown.current();
+            let frame = layout.placed.then(|| {
+                elg_geometry::Rect::new(
+                    shown.x + shift.x,
+                    shown.y + shift.y,
+                    shown.width,
+                    shown.height,
+                )
+            });
+
+            // Where it is going, when the layout that moved it is still gliding.
+            if layout.placed && layout.frame != shown {
+                info.property(
+                    "moving to",
+                    format!(
+                        "{:.0}, {:.0}, {:.0} x {:.0}",
+                        layout.frame.x, layout.frame.y, layout.frame.width, layout.frame.height
+                    ),
+                );
+            }
+
+            rows.push(crate::inspect::InspectRow {
+                id,
+                key: id.number(),
+                depth,
+                children: content.children.len() + exiting.len(),
+                info,
+                frame,
+                proposal: layout.last_proposal,
+            });
+
+            let offset = content
+                .kind
+                .as_ref()
+                .map(|kind| kind.content_offset())
+                .unwrap_or_default();
+            let inside = Point::new(shift.x + offset.x, shift.y + offset.y);
+
+            // Pushed backwards, so that the first is read first.
+            for child in exiting.iter().rev() {
+                next.push((*child, depth + 1, inside, true));
+            }
+
+            for child in content.children.iter().rev() {
+                next.push((*child, depth + 1, inside, false));
+            }
+        }
+
+        rows
     }
 
     /// Whether the element is still in the tree.
