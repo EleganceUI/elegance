@@ -4,8 +4,9 @@
 //! Every distance is in points. Lines are numbered from the top; x is measured from the start of a
 //! line before alignment moves it.
 
+use crate::styled::{self, CleanRun, Shaped};
 use crate::wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
-use crate::{FontId, FontLibrary, ShapedGlyph};
+use crate::{FontId, FontLibrary, ShapedGlyph, StyledRun};
 use elg_geometry::{Point, Rect, Size};
 
 /// Where the lines of a text sit within its frame.
@@ -76,6 +77,11 @@ pub struct LaidGlyph {
     pub advance: f32,
     /// Whether it is a space or tab.
     pub is_space: bool,
+    /// The run it is in: 0 outside every run, else one more than the place of the run in the list
+    /// that [`FontLibrary::layout_runs`] was given. A run that was left out keeps its number free.
+    pub run: u32,
+    /// Whether it is the room of what a run stands for, and has nothing to draw.
+    pub placeholder: bool,
 }
 
 /// One line of laid-out text.
@@ -119,6 +125,9 @@ struct Paragraph {
     /// Byte offset one past its text, at the line break or the end.
     end: usize,
     glyphs: Vec<ShapedGlyph>,
+    /// The run of each glyph, and whether it is a placeholder.
+    runs: Vec<u32>,
+    placeholders: Vec<bool>,
     breaks: Vec<BreakGlyph>,
     lines: Vec<LineRange>,
 }
@@ -149,6 +158,8 @@ impl Paragraph {
                 y_offset: glyph.y_offset,
                 advance: glyph.advance,
                 is_space: self.breaks[index].is_space,
+                run: self.runs[index],
+                placeholder: self.placeholders[index],
             });
 
             x += glyph.advance;
@@ -188,16 +199,38 @@ impl FontLibrary {
     /// than the line limit or the height allows, the extra lines are dropped and the last one is
     /// shortened to make room for an ellipsis.
     pub fn layout(&self, text: &str, options: &LayoutOptions) -> Option<TextLayout> {
+        self.layout_runs(text, &[], options)
+    }
+
+    /// [`layout`](Self::layout) with stretches of the text in fonts of their own: the text outside
+    /// every run is in `options.font`. The lines are as high as the tallest font in use, as the
+    /// fonts that stand in for missing glyphs are not counted. Runs that are not inside the text, or
+    /// overlap, are left out; the glyphs say which run they are in.
+    pub fn layout_runs(
+        &self,
+        text: &str,
+        runs: &[StyledRun],
+        options: &LayoutOptions,
+    ) -> Option<TextLayout> {
         let metrics = self.metrics(options.font)?;
         let size = sane_size(options.size);
-        let line_height = metrics.line_height(size);
+        let runs = self.usable(styled::clean(text, runs), options.font);
+        let mut ascent = metrics.ascent;
+        let mut line_height = metrics.line_height(size);
+
+        for run in &runs {
+            if let Some(own) = self.metrics(run.font) {
+                ascent = ascent.max(own.ascent);
+                line_height = line_height.max(own.line_height(size));
+            }
+        }
 
         let max_width = match options.max_width {
             Some(width) if !width.is_nan() => width.max(0.0),
             _ => f32::INFINITY,
         };
 
-        let paragraphs = self.paragraphs(text, options.font, size, max_width)?;
+        let paragraphs = self.paragraphs(text, &runs, options.font, size, max_width)?;
         let max_lines = allowed_lines(options, line_height);
 
         let mut lines = keep_lines(&paragraphs, max_lines);
@@ -221,16 +254,28 @@ impl FontLibrary {
         Some(TextLayout {
             lines,
             stops,
-            ascent: metrics.ascent * size,
+            ascent: ascent * size,
             line_height,
             text_len: text.len(),
         })
+    }
+
+    /// The runs whose fonts exist; the others are shaped in the text's own font.
+    fn usable(&self, mut runs: Vec<CleanRun>, base: FontId) -> Vec<CleanRun> {
+        for run in &mut runs {
+            if self.metrics(run.font).is_none() {
+                run.font = base;
+            }
+        }
+
+        runs
     }
 
     /// Splits `text` at line breaks, shapes each paragraph and breaks it into lines.
     fn paragraphs(
         &self,
         text: &str,
+        runs: &[CleanRun],
         font: FontId,
         size: f32,
         max_width: f32,
@@ -242,15 +287,25 @@ impl FontLibrary {
             let after_piece = start + piece.len();
             let body = piece.strip_suffix('\r').unwrap_or(piece);
 
-            let shaped = self.shape_with_fallback(font, body, size)?;
-            let breaks = break_glyphs(body, &shaped.glyphs);
+            let Shaped {
+                glyphs,
+                runs: glyph_runs,
+                placeholders,
+                pieces,
+            } = self.shape_paragraph(text, start..start + body.len(), runs, font, size)?;
+            let mut breaks = break_glyphs(body, &glyphs);
+
+            styled::mark_breaks(&mut breaks, &pieces);
+
             let lines = wrap(&breaks, max_width);
 
             paragraphs.push(Paragraph {
                 start,
                 // Before a carriage return: that is where the line's text ends.
                 end: start + body.len(),
-                glyphs: shaped.glyphs,
+                glyphs,
+                runs: glyph_runs,
+                placeholders,
                 breaks,
                 lines,
             });
@@ -414,6 +469,8 @@ fn place_ellipsis(ellipsis: &[ShapedGlyph], start_x: f32, end_byte: usize) -> Ve
             y_offset: glyph.y_offset,
             advance: glyph.advance,
             is_space: false,
+            run: 0,
+            placeholder: false,
         });
 
         x += glyph.advance;
@@ -527,6 +584,30 @@ impl TextLayout {
         } else {
             y
         }
+    }
+
+    /// The glyph under `point`, given relative to the frame's top-left. Unlike
+    /// [`offset_at`](Self::offset_at) it never clamps: a point below the text, or beside the line,
+    /// or not a number, is on no glyph.
+    pub fn glyph_at(
+        &self,
+        point: Point,
+        frame_width: f32,
+        alignment: TextAlignment,
+    ) -> Option<&LaidGlyph> {
+        let inside = point.x.is_finite() && point.y.is_finite() && point.y >= 0.0;
+
+        if !inside || self.line_height <= 0.0 {
+            return None;
+        }
+
+        let index = (point.y / self.line_height).floor() as usize;
+        let line = self.lines.get(index)?;
+        let x = point.x - self.line_offset(index, frame_width, alignment);
+
+        line.glyphs
+            .iter()
+            .find(|glyph| x >= glyph.x && x < glyph.x + glyph.advance)
     }
 
     /// The byte offset of the caret stop nearest `point`, given relative to the frame's top-left.

@@ -12,6 +12,7 @@ mod font;
 mod glyph_cache;
 mod layout;
 mod shape;
+mod styled;
 mod worker;
 mod wrap;
 
@@ -24,6 +25,7 @@ pub use font::{FontDescription, FontId, FontLibrary, Metrics, Weight};
 pub use glyph_cache::{CacheKey, GlyphCache, stable_hash};
 pub use layout::{CaretStop, LaidGlyph, LayoutOptions, Line, TextAlignment, TextLayout};
 pub use shape::{ShapedGlyph, ShapedRun};
+pub use styled::StyledRun;
 pub use worker::{GlyphWorker, Waker};
 pub use wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};
 
@@ -35,6 +37,8 @@ mod colour_tests;
 mod fallback_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod styled_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
