@@ -53,6 +53,7 @@ mod progress;
 mod prop;
 mod raster;
 mod row_selection;
+mod run_style;
 mod scroll;
 mod selection;
 mod separator;
@@ -61,6 +62,7 @@ mod size_observer;
 mod slider;
 mod split;
 mod stacks;
+mod styled_text;
 mod target;
 mod text;
 mod text_field;
@@ -192,6 +194,7 @@ pub use row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
     RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
 };
+pub use run_style::{RunStyle, TextRun};
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use selection::SelectionSlot;
 pub use separator::Separator;
@@ -206,6 +209,7 @@ pub use split::{
     VSplitView,
 };
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
+pub use styled_text::StyledText;
 pub use target::{EventBinding, EventTarget};
 pub use text::{Text, TextAlignment};
 pub use text_field::{
