@@ -181,7 +181,8 @@ pub use progress::{
 };
 pub use prop::{IntoProp, Number, Prop};
 pub use raster::{
-    ImageInfo, ImageLimits, decode_image, max_texture_side, probe_image, set_max_texture_side,
+    ImageInfo, ImageLimits, ImageSource, decode_image, max_texture_side, probe_image,
+    set_max_texture_side,
 };
 pub use row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,

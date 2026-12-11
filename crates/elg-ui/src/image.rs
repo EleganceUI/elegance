@@ -9,7 +9,7 @@ use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
-use crate::raster::{ImageAsset, ImageLimits, Source, load_asset};
+use crate::raster::{ImageAsset, ImageLimits, ImageSource, load_asset};
 use crate::stacks::{HStack, ZStack};
 use crate::text::{Text, TextAlignment};
 use crate::theme::ForegroundKey;
@@ -29,7 +29,7 @@ enum Kind {
         layers: Vec<(String, f32)>,
     },
     Raster {
-        source: Source,
+        source: ImageSource,
         scale: f32,
         limits: ImageLimits,
         resizable: bool,
@@ -67,7 +67,7 @@ impl Image {
         }
     }
 
-    fn raster(source: Source) -> Self {
+    fn raster(source: ImageSource) -> Self {
         Self {
             kind: Kind::Raster {
                 source,
@@ -78,14 +78,19 @@ impl Image {
         }
     }
 
+    /// The picture of a source: a file, or encoded data.
+    pub fn source(source: impl Into<ImageSource>) -> Self {
+        Self::raster(source.into())
+    }
+
     /// The picture in a file.
     pub fn file(path: impl Into<std::path::PathBuf>) -> Self {
-        Self::raster(Source::File(path.into()))
+        Self::raster(ImageSource::File(path.into()))
     }
 
     /// The picture in encoded data.
     pub fn data(data: impl Into<std::sync::Arc<[u8]>>) -> Self {
-        Self::raster(Source::Data(data.into()))
+        Self::raster(ImageSource::Data(data.into()))
     }
 
     /// How many pixels of a picture make a point; below 1 counts as 1.
@@ -246,7 +251,7 @@ impl ElementKind for RasterElement {
 }
 
 struct RasterNode {
-    source: Source,
+    source: ImageSource,
     scale: f32,
     limits: ImageLimits,
     resizable: bool,

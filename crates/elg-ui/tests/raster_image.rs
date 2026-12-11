@@ -336,3 +336,13 @@ fn a_picture_is_upright_by_the_orientation_that_its_exif_data_gives() {
 
     assert_eq!((decoded.width, decoded.height), (2, 3));
 }
+
+#[test]
+fn an_image_is_made_from_a_source_as_from_the_file_or_the_data_it_names() {
+    let _turn = ui();
+    let from_source = Image::source(elg_ui::ImageSource::data(png(8, 4)));
+    let from_bytes = Image::source(png(8, 4));
+
+    assert_eq!(size_of(from_source.into_view()), Size::new(8.0, 4.0));
+    assert_eq!(size_of(from_bytes.into_view()), Size::new(8.0, 4.0));
+}
