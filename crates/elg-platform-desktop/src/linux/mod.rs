@@ -1,12 +1,15 @@
 //! Linux: the services of the desktop over D-Bus.
 
 mod app_id;
+mod dialogs;
 mod launcher;
 mod notifications;
 mod worker;
 
 use app_id::app_id;
-use elg_desktop::{DesktopBackend, Done, NotificationOutcome, NotificationRequest, ProgressState};
+use elg_desktop::{
+    DesktopBackend, DialogRequest, Done, NotificationOutcome, NotificationRequest, ProgressState,
+};
 use launcher::Launcher;
 use notifications::Notifier;
 use std::sync::{Arc, Mutex};
@@ -42,6 +45,10 @@ impl Default for LinuxDesktop {
 }
 
 impl DesktopBackend for LinuxDesktop {
+    fn choose(&self, request: DialogRequest, done: Done<Vec<std::path::PathBuf>>) {
+        dialogs::choose(request, done);
+    }
+
     fn notify(&self, request: NotificationRequest, done: Option<Done<NotificationOutcome>>) {
         let notifier = self.notifier.clone();
 

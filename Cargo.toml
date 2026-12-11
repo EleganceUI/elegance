@@ -81,6 +81,10 @@ gstreamer-video = "0.25"
 # and the notifications. One version, that of the accessibility bridge.
 zbus = "5"
 
+# The dialogs for files of Linux, through the portal of the desktop (it speaks D-Bus by libdbus,
+# found when it is used), and no toolkit: the GTK ones are not needed.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
+
 # HTTP: a blocking client, which runs on threads of its own; redirects, limits and the cache are
 # done by elg-net, not by the client.
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
