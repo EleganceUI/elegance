@@ -121,14 +121,25 @@ fn main() {
         .interface("com.canonical.Unity.LauncherEntry")
         .unwrap()
         .build();
-    let mut updates =
+    let updates =
         zbus::blocking::MessageIterator::for_match_rule(rule, &client, None).expect("a match rule");
+    let (heard, badge) = std::sync::mpsc::channel();
+
+    std::thread::spawn(move || {
+        for _ in updates.flatten() {
+            if heard.send(()).is_err() {
+                return;
+            }
+        }
+    });
     let (done, _lost) = outcomes();
 
     desktop.notify(request("Lost", "", true), Some(done));
     desktop.set_badge(Some("1".to_owned()));
 
-    updates.next().expect("the badge").expect("a signal");
+    badge
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the badge reaches the launcher");
 
     // A server that shows markup.
     let calls = Arc::new(Mutex::new(Vec::new()));

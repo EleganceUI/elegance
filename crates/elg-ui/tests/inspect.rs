@@ -187,11 +187,13 @@ fn padding_decorations_shapes_and_effects_say_what_they_do() {
 #[test]
 fn a_modifier_of_layout_is_named_for_its_type_and_not_as_a_modifier() {
     let window = Window::fill(Text::new("Sized").into_view().frame(40, 20));
-    let rows = tree_of(&window).rows();
+    let names: Vec<String> = tree_of(&window)
+        .rows()
+        .into_iter()
+        .map(|row| row.info.name)
+        .collect();
 
-    assert!(
-        rows.iter().all(|row| row.info.name != "LayoutModifier"),
-        "{:?}",
-        rows.iter().map(|r| &r.info.name).collect::<Vec<_>>()
-    );
+    // `frame` is a layout modifier named `FrameModifier`: the row is "Frame", and not
+    // "LayoutModifier", which is what every modifier of layout would be called without a name of its own.
+    assert_eq!(names, ["Frame", "Text"]);
 }
