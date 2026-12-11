@@ -58,6 +58,8 @@ struct Gpu {
     format_list: bool,
     max_dimension: u32,
     generation: u64,
+    /// One import at a time: the error scopes it uses belong to the device, not the thread.
+    importing: std::sync::Mutex<()>,
 }
 
 struct VulkanImporter {
@@ -142,6 +144,7 @@ impl ExternalImporter for VulkanImporter {
             return Err(GpuImageError::Unsupported);
         }
 
+        let _one = self.gpu.importing.lock().unwrap_or_else(|e| e.into_inner());
         let spec = self.gpu.spec(request, payload)?;
         let made = image::build(&self.gpu, &spec, payload)?;
         let image = made.image();
@@ -195,6 +198,7 @@ impl Gpu {
             format_list,
             max_dimension: context.device.limits().max_texture_dimension_2d,
             generation: context.generation(),
+            importing: std::sync::Mutex::new(()),
         })
     }
 

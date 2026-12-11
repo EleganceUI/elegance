@@ -26,6 +26,7 @@ mod raw {
     pub const TILING_OPTIMAL: i32 = 0;
     pub const TILING_LINEAR: i32 = 1;
     pub const HANDLE_TYPE_OPAQUE_FD: u32 = 0x1;
+    #[cfg(test)]
     pub const HANDLE_TYPE_DMA_BUF: u32 = 0x200;
 
     pub const LAYOUT_UNDEFINED: i32 = 0;
@@ -55,13 +56,15 @@ mod raw {
 pub struct VulkanOpaqueFd {
     /// The file descriptor of the memory. It stays the producer's: the importer duplicates it.
     pub memory_fd: i32,
-    /// `VkImageCreateFlags`; must include `MUTABLE_FORMAT`, which is the only flag the image gets.
+    /// `VkImageCreateFlags`; exactly `MUTABLE_FORMAT`, which is the only flag the image gets: an
+    /// image made with others (sparse, cube) has memory of another shape.
     pub image_flags: u32,
     /// `VkImageUsageFlags`; must include `SAMPLED` and `TRANSFER_DST`.
     pub image_usage: u32,
     /// `VkImageTiling`: `OPTIMAL` or `LINEAR`.
     pub image_tiling: i32,
-    /// `VkExternalMemoryHandleTypeFlags` the image was made for; must include `OPAQUE_FD`.
+    /// `VkExternalMemoryHandleTypeFlags` the image was made for; exactly `OPAQUE_FD`, which is
+    /// what the file descriptor is imported as.
     pub external_handle_types: u32,
     pub memory_type_index: u32,
     /// The size in bytes of the allocation that was exported.
@@ -128,15 +131,12 @@ impl NativeFrame for VulkanOpaqueFd {
             && known_layout(self.new_layout)
             && self.new_layout != raw::LAYOUT_UNDEFINED
             && self.new_layout != raw::LAYOUT_PREINITIALIZED;
-        let flags = self.image_flags & raw::IMAGE_CREATE_MUTABLE_FORMAT != 0;
+        let flags = self.image_flags == raw::IMAGE_CREATE_MUTABLE_FORMAT;
         let wanted = raw::IMAGE_USAGE_SAMPLED | raw::IMAGE_USAGE_TRANSFER_DST;
         let usage =
             self.image_usage & wanted == wanted && self.image_usage & !raw::IMAGE_USAGE_KNOWN == 0;
         let tiling = matches!(self.image_tiling, raw::TILING_OPTIMAL | raw::TILING_LINEAR);
-        let handles = self.external_handle_types & raw::HANDLE_TYPE_OPAQUE_FD != 0
-            && self.external_handle_types
-                & !(raw::HANDLE_TYPE_OPAQUE_FD | raw::HANDLE_TYPE_DMA_BUF)
-                == 0;
+        let handles = self.external_handle_types == raw::HANDLE_TYPE_OPAQUE_FD;
         let fds = self.memory_fd >= 0 && self.producer_fence_fd.is_none_or(|fd| fd >= 0);
 
         let valid =
@@ -235,6 +235,16 @@ mod tests {
             },
             VulkanOpaqueFd {
                 image_flags: 0,
+                ..payload()
+            },
+            // Flags that give the image another shape.
+            VulkanOpaqueFd {
+                image_flags: raw::IMAGE_CREATE_MUTABLE_FORMAT | 0x1,
+                ..payload()
+            },
+            // A descriptor of another kind is not imported as an opaque one.
+            VulkanOpaqueFd {
+                external_handle_types: raw::HANDLE_TYPE_OPAQUE_FD | raw::HANDLE_TYPE_DMA_BUF,
                 ..payload()
             },
             VulkanOpaqueFd {
