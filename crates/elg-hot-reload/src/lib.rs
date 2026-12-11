@@ -12,9 +12,11 @@
 
 pub mod abi;
 mod hash;
+mod loader;
 mod refusal;
 
 pub use hash::layout_hash;
+pub use loader::{LoadError, Loader, Module, ModulePreview};
 pub use refusal::{Refusal, check_header};
 
 /// The build of the framework and of the compiler that this code is from: a module is only loaded
