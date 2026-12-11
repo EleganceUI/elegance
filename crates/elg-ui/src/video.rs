@@ -22,7 +22,7 @@ use crate::text::Text;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{CornerRadii, EdgeInsets, Point, ProposedSize, Rect, Size};
-use elg_media::{Camera, VideoFeed, VideoPlayer};
+use elg_media::{Camera, GpuImage, GpuImageOrigin, VideoFeed, VideoPlayer};
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Clip, Command, ContentMode, FrameSource, RectCommand, VideoCommand};
 use std::any::Any;
@@ -202,6 +202,43 @@ impl IntoView for VideoFeedView {
             mirrored: self.mirrored,
             flipped: false,
             owner: Some(Rc::new(self.feed)),
+        })
+    }
+}
+
+/// The frames that a producer published to a [`GpuImage`], on black, fitted to the view or filling
+/// it. A frame whose first row is at the bottom is shown the right way up.
+pub struct GpuImageView {
+    image: GpuImage,
+    mode: ContentMode,
+}
+
+impl GpuImageView {
+    /// A view that fits the whole picture in itself.
+    pub fn new(image: &GpuImage) -> Self {
+        Self {
+            image: image.clone(),
+            mode: ContentMode::Fit,
+        }
+    }
+
+    /// Fits the picture in the view or has it fill the view and be cut off.
+    pub fn mode(mut self, mode: impl Into<ContentMode>) -> Self {
+        self.mode = mode.into();
+
+        self
+    }
+}
+
+impl IntoView for GpuImageView {
+    fn into_view(self) -> View {
+        View::new(VideoNode {
+            source: self.image.source(),
+            size: self.image.size_state().into_prop(),
+            mode: self.mode,
+            mirrored: false,
+            flipped: self.image.origin() == GpuImageOrigin::BottomLeft,
+            owner: Some(Rc::new(self.image)),
         })
     }
 }

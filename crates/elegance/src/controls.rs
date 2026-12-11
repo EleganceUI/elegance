@@ -6,6 +6,7 @@ use elg_core::throw_usage;
 use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
 use elg_media::{Camera, VideoFeed, VideoPlayer};
 use elg_reactive::{Binding, State};
+use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
     CameraView, Capsule, Checkbox, Circle, Grid, GridItem, GridRow, HGrid, HSplitView, Image,
@@ -520,6 +521,14 @@ impl ElgNew<(Camera,)> for CameraView {
 
     fn elg_new((camera,): (Camera,)) -> CameraView {
         CameraView::new(&camera)
+    }
+}
+
+impl ElgNew<(&elg_media::GpuImage,)> for GpuImageView {
+    type Out = GpuImageView;
+
+    fn elg_new((image,): (&elg_media::GpuImage,)) -> GpuImageView {
+        GpuImageView::new(image)
     }
 }
 
