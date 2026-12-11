@@ -65,6 +65,21 @@ pub struct ShadowToken {
     pub opacity: f32,
 }
 
+/// One layer of a fill token: a colour drawn over the layers below it, at an opacity that multiplies
+/// the colour's own alpha.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FillLayer {
+    pub color: Color,
+    /// From 0 to 1.
+    pub opacity: f32,
+}
+
+impl FillLayer {
+    pub fn new(color: Color, opacity: f32) -> Self {
+        Self { color, opacity }
+    }
+}
+
 /// The value of a token for one colour scheme.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TokenValue {
@@ -190,6 +205,7 @@ fn out_of_range(value: &TokenValue) -> Option<&'static str> {
         TokenValue::FontWeight(weight) if !(100..=900).contains(weight) => {
             Some("has a font weight that is not from 100 to 900")
         }
+        TokenValue::Fill(layers) if layers.is_empty() => Some("has a fill with no layer"),
         TokenValue::Fill(layers) if layers.iter().any(|(_, o)| !opacity_in_range(*o)) => {
             Some("has a layer with an opacity that is not from 0 to 1")
         }
@@ -201,6 +217,16 @@ fn out_of_range(value: &TokenValue) -> Option<&'static str> {
         }
         _ => None,
     }
+}
+
+/// The value of a fill token of `layers`.
+fn fill_value(layers: &[FillLayer]) -> TokenValue {
+    TokenValue::Fill(
+        layers
+            .iter()
+            .map(|layer| (layer.color, layer.opacity))
+            .collect(),
+    )
 }
 
 /// Whether `name` is made of lowercase letters, digits and `_`, in parts separated by `.`.
@@ -283,6 +309,27 @@ impl TokenSet {
 
     pub fn font_weight(self, name: &str, weight: u16) -> Self {
         self.token(name, TokenValue::FontWeight(weight))
+    }
+
+    /// Adds a fill token: layers from the bottom to the top, which are read as the one colour that
+    /// they make. Panics with a usage error for no layer, as for any other value out of range.
+    pub fn fill(self, name: &str, layers: &[FillLayer]) -> Self {
+        self.token(name, fill_value(layers))
+    }
+
+    /// Adds a fill token with layers for each colour scheme.
+    pub fn fill_schemes(self, name: &str, light: &[FillLayer], dark: &[FillLayer]) -> Self {
+        self.token_schemes(name, fill_value(light), fill_value(dark))
+    }
+
+    /// Adds a shadow token.
+    pub fn shadow(self, name: &str, shadow: ShadowToken) -> Self {
+        self.token(name, TokenValue::Shadow(shadow))
+    }
+
+    /// Adds a shadow token with a shadow for each colour scheme.
+    pub fn shadow_schemes(self, name: &str, light: ShadowToken, dark: ShadowToken) -> Self {
+        self.token_schemes(name, TokenValue::Shadow(light), TokenValue::Shadow(dark))
     }
 
     pub fn get(&self, name: &str) -> Option<&Token> {

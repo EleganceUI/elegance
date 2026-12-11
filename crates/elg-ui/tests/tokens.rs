@@ -433,3 +433,55 @@ fn values_that_are_not_in_the_range_of_their_kind_are_refused() {
         .font_weight("app.c", 100)
         .font_weight("app.d", 900);
 }
+
+#[test]
+fn a_fill_and_a_shadow_are_added_by_their_own_builders_for_both_schemes_or_each() {
+    let dark_shadow = elg_ui::ShadowToken {
+        x: 0.0,
+        y: 2.0,
+        blur: 8.0,
+        color: Color::new(0.0, 0.0, 0.0, 1.0),
+        opacity: 0.5,
+    };
+    let light_shadow = elg_ui::ShadowToken {
+        opacity: 0.2,
+        ..dark_shadow
+    };
+    let set = TokenSet::new()
+        .fill(
+            "app.glass",
+            &[elg_ui::FillLayer::new(Color::new(1.0, 0.0, 0.0, 1.0), 0.5)],
+        )
+        .fill_schemes(
+            "app.tint",
+            &[elg_ui::FillLayer::new(Color::new(1.0, 1.0, 1.0, 1.0), 1.0)],
+            &[elg_ui::FillLayer::new(Color::new(0.0, 0.0, 0.0, 1.0), 1.0)],
+        )
+        .shadow_schemes("app.lift", light_shadow, dark_shadow);
+    let tokens = Tokens::shipped().replaced_by(&set);
+
+    assert!(near(tokens.colour("app.glass", ColorScheme::Light).a, 0.5));
+    assert!(near(tokens.colour("app.tint", ColorScheme::Light).r, 1.0));
+    assert!(near(tokens.colour("app.tint", ColorScheme::Dark).r, 0.0));
+    assert_eq!(tokens.shadow("app.lift", ColorScheme::Light), light_shadow);
+    assert_eq!(tokens.shadow("app.lift", ColorScheme::Dark), dark_shadow);
+}
+
+#[test]
+fn a_fill_with_no_layer_or_a_layer_out_of_range_is_a_usage_error() {
+    assert!(
+        usage_error(|| {
+            TokenSet::new().fill("app.empty", &[]);
+        })
+        .contains("no layer")
+    );
+    assert!(
+        usage_error(|| {
+            TokenSet::new().fill(
+                "app.loud",
+                &[elg_ui::FillLayer::new(Color::new(1.0, 0.0, 0.0, 1.0), 2.0)],
+            );
+        })
+        .contains("opacity")
+    );
+}
