@@ -7,8 +7,8 @@
 //! until it has been served.
 
 use crate::{
-    Clipboard, Cursor, Event, Handles, InputEvent, Platform, PopupSpec, ResizeEdge, Waker, Window,
-    WindowDesc, WindowId,
+    Clipboard, Cursor, DropEvent, Event, Handles, InputEvent, Platform, PopupSpec, ResizeEdge,
+    Waker, Window, WindowDesc, WindowId,
 };
 use elg_core::Error;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
@@ -380,6 +380,18 @@ impl State {
         self.tell_fullscreen_changes();
         self.tell_maximized_changes();
         self.tell_minimized_changes();
+        self.tell_drops_complete();
+    }
+
+    /// The end of a drop of files: winit tells each file, and not that there are no more, so it
+    /// is told once the events that came together have all been seen.
+    fn tell_drops_complete(&mut self) {
+        for window in self.translator.finish_drops() {
+            self.events.push_back(Event::Input {
+                window,
+                event: InputEvent::Drop(DropEvent::Complete),
+            });
+        }
     }
 
     /// winit has no event for a window becoming fullscreen or leaving it, so each window is asked

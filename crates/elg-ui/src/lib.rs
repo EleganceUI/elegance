@@ -13,6 +13,7 @@ mod container;
 mod control;
 mod decoration;
 mod dispatcher;
+mod drop;
 mod editor;
 mod effects;
 mod environment;
@@ -104,6 +105,7 @@ pub use container::{ContainerLayout, container};
 pub use control::IntoBinding;
 pub use decoration::{BackdropExt, BackdropOptions, DecorationExt, DecorationOptions};
 pub use dispatcher::EventDispatcher;
+pub use drop::{DropExt, DropOptions};
 pub use effects::{
     AnchorOptions, BlurOptions, ColorFilter, EffectsExt, FewerEffectsKey, ShadowOptions,
 };

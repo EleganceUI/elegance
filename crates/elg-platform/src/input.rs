@@ -91,9 +91,29 @@ pub enum Key {
     Unknown,
 }
 
+/// A drag of files or text from outside the app over one of its windows, as it goes: it begins,
+/// moves, carries what it carries, and then ends in a drop or is called off.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DropEvent {
+    /// A drag begins, or a drop does and what it carried before is no longer what it carries.
+    Begin,
+    /// Where the drag is over the window, in points.
+    Position((f32, f32)),
+    /// A file that it carries.
+    File(std::path::PathBuf),
+    /// Text that it carries. The window systems this runs on do not all give text.
+    Text(String),
+    /// The drag ended over the window, and what it carried is dropped.
+    Complete,
+    /// The drag left, or was given up, and nothing is dropped.
+    Cancelled,
+}
+
 /// What happened to a window that the user did.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputEvent {
+    /// Something dragged from outside the app goes over the window or is dropped on it.
+    Drop(DropEvent),
     /// The pointer moved over the window. It is told as the pointer's entering too.
     PointerMoved {
         position: (f32, f32),

@@ -32,7 +32,8 @@ pub use fonts::{
 };
 
 pub use input::{
-    GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier, word_modifier,
+    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier,
+    word_modifier,
 };
 
 use elg_core::Error;

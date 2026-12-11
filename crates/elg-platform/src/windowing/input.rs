@@ -5,7 +5,7 @@
 //! [`CLICK_DISTANCE`] points of where that was; a notch of a wheel is [`POINTS_PER_NOTCH`] points;
 //! and what winit gives no time for is timed when it is translated.
 
-use crate::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, WindowId};
+use crate::{DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, WindowId};
 use std::collections::HashMap;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::{Key as WinitKey, KeyLocation, ModifiersState, NamedKey};
@@ -25,6 +25,10 @@ struct PerWindow {
     position: (f32, f32),
     /// Whether a scroll gesture has begun and not ended.
     scrolling: bool,
+    /// Whether files are being dragged over it, as the window system has told.
+    hovering: bool,
+    /// Whether files were dropped on it that the end of the drop has not been told of.
+    dropped: bool,
 }
 
 /// The press that the next one may be the second of.
@@ -163,6 +167,20 @@ pub(crate) fn key_events(
 }
 
 impl Translator {
+    /// The windows that files were dropped on since this was last asked, which the end of the drop
+    /// is told of, in the order they were first dropped on.
+    pub(crate) fn finish_drops(&mut self) -> Vec<WindowId> {
+        let mut done: Vec<WindowId> = self
+            .windows
+            .iter_mut()
+            .filter_map(|(window, known)| std::mem::take(&mut known.dropped).then_some(*window))
+            .collect();
+
+        done.sort();
+
+        done
+    }
+
     /// What the window's event is told as, if it is the user's. `scale` is the pixels to a point of
     /// the window and `now` the time in seconds. Keys are told by [`key_events`].
     pub(crate) fn translate(
@@ -194,6 +212,45 @@ impl Translator {
                 }]
             }
             WindowEvent::CursorLeft { .. } => vec![InputEvent::PointerLeft],
+            WindowEvent::HoveredFile(path) => {
+                let known = self.windows.entry(window).or_default();
+                let mut events = Vec::new();
+
+                if !std::mem::replace(&mut known.hovering, true) {
+                    events.push(InputEvent::Drop(DropEvent::Begin));
+                }
+
+                // The window system tells no place for the files, but the pointer is where it was.
+                events.push(InputEvent::Drop(DropEvent::Position(known.position)));
+                events.push(InputEvent::Drop(DropEvent::File(path.clone())));
+
+                events
+            }
+            WindowEvent::HoveredFileCancelled => {
+                let known = self.windows.entry(window).or_default();
+
+                if std::mem::take(&mut known.hovering) {
+                    vec![InputEvent::Drop(DropEvent::Cancelled)]
+                } else {
+                    Vec::new()
+                }
+            }
+            WindowEvent::DroppedFile(path) => {
+                let known = self.windows.entry(window).or_default();
+                let mut events = Vec::new();
+
+                // The files that were dragged over are told again, one at a time, as they are
+                // dropped: what was carried is carried anew.
+                if !std::mem::replace(&mut known.dropped, true) {
+                    events.push(InputEvent::Drop(DropEvent::Begin));
+                    events.push(InputEvent::Drop(DropEvent::Position(known.position)));
+                }
+
+                known.hovering = false;
+                events.push(InputEvent::Drop(DropEvent::File(path.clone())));
+
+                events
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = *state == ElementState::Pressed;
 
@@ -818,5 +875,64 @@ mod tests {
                 repeat: false
             }
         );
+    }
+
+    fn all(t: &mut Translator, event: &WindowEvent) -> Vec<InputEvent> {
+        t.translate(WINDOW, 1.0, event, 0.0)
+    }
+
+    fn dropped_file(name: &str) -> WindowEvent {
+        WindowEvent::DroppedFile(name.into())
+    }
+
+    #[test]
+    fn files_dragged_over_begin_a_drag_once_and_carry_each_file_and_where_the_pointer_was() {
+        let mut t = Translator::default();
+
+        all(&mut t, &moved(20.0, 30.0));
+
+        let first = all(&mut t, &WindowEvent::HoveredFile("a.txt".into()));
+
+        assert_eq!(
+            first,
+            [
+                InputEvent::Drop(DropEvent::Begin),
+                InputEvent::Drop(DropEvent::Position((20.0, 30.0))),
+                InputEvent::Drop(DropEvent::File("a.txt".into())),
+            ]
+        );
+
+        // The second file of the same drag does not begin it again.
+        let second = all(&mut t, &WindowEvent::HoveredFile("b.txt".into()));
+
+        assert_eq!(second.len(), 2);
+        assert_eq!(second[1], InputEvent::Drop(DropEvent::File("b.txt".into())));
+
+        assert_eq!(
+            all(&mut t, &WindowEvent::HoveredFileCancelled),
+            [InputEvent::Drop(DropEvent::Cancelled)]
+        );
+        // Nothing to give up when nothing was over.
+        assert!(all(&mut t, &WindowEvent::HoveredFileCancelled).is_empty());
+    }
+
+    #[test]
+    fn a_drop_is_told_anew_file_by_file_and_its_end_once_for_all_of_them() {
+        let mut t = Translator::default();
+
+        all(&mut t, &WindowEvent::HoveredFile("a.txt".into()));
+
+        let first = all(&mut t, &dropped_file("a.txt"));
+        let second = all(&mut t, &dropped_file("b.txt"));
+
+        assert_eq!(first[0], InputEvent::Drop(DropEvent::Begin));
+        assert_eq!(first.len(), 3);
+        assert_eq!(second, [InputEvent::Drop(DropEvent::File("b.txt".into()))]);
+
+        assert_eq!(t.finish_drops(), [WINDOW]);
+        assert!(t.finish_drops().is_empty());
+
+        // What was dragged is not given up when it was dropped.
+        assert!(all(&mut t, &WindowEvent::HoveredFileCancelled).is_empty());
     }
 }

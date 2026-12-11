@@ -189,6 +189,10 @@ impl EventTarget {
         self.with(|handler| handler.drags_window())
     }
 
+    pub(crate) fn drop_binding(&self) -> Option<crate::drop::DropBinding> {
+        self.with(|handler| handler.drop_binding())
+    }
+
     /// The delay before this handler hears hover changes: its own, or the environment's.
     pub fn hover_delay(&self) -> HoverDelay {
         let own = self.with(|handler| handler.hover_delay());

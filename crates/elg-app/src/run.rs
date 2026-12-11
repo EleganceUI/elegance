@@ -1529,7 +1529,7 @@ impl Run<'_> {
             | InputEvent::Scroll { .. }
             | InputEvent::Magnify { .. }
             | InputEvent::Rotate { .. } => !in_popup,
-            InputEvent::PointerButton { .. } => false,
+            InputEvent::PointerButton { .. } | InputEvent::Drop(_) => false,
         }
     }
 

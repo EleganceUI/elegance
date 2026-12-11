@@ -421,6 +421,11 @@ pub trait EventHandler {
         false
     }
 
+    /// What the view does with a drop, if it takes any.
+    fn drop_binding(&self) -> Option<crate::drop::DropBinding> {
+        None
+    }
+
     /// The gesture recognizer this is, if it is one.
     fn recognizer(&mut self) -> Option<&mut dyn GestureRecognizer> {
         None
