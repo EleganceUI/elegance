@@ -39,6 +39,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-platform-media` | what captures from cameras (and later plays video) on each system, behind `elg-media`'s `MediaBackend` |
 | `elg-platform-desktop` | the desktop services of each system (badge and progress over D-Bus on Linux, ...), behind `elg-desktop`'s `DesktopBackend` |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
+| `elg-hot-reload` | views in a module that is built and loaded again while the app runs; the interface between a module and an app |
 | `elg-app` | the app, windows and the run loop |
 
 Anything that is specific to an operating system lives in the platform crates (`elg-platform-*`), except `elg_core::Os`,

@@ -18,6 +18,7 @@ members = [
     "crates/elg-platform-media",
     "crates/elg-platform-desktop",
     "crates/elg-ui",
+    "crates/elg-hot-reload",
     "crates/elg-app",
     "crates/elegance-macros",
     "crates/elegance",
@@ -52,6 +53,7 @@ elg-platform-winit = { path = "crates/elg-platform-winit" }
 elg-platform-media = { path = "crates/elg-platform-media" }
 elg-platform-desktop = { path = "crates/elg-platform-desktop" }
 elg-ui = { path = "crates/elg-ui" }
+elg-hot-reload = { path = "crates/elg-hot-reload" }
 elg-app = { path = "crates/elg-app" }
 elegance-macros = { path = "crates/elegance-macros" }
 elegance = { path = "crates/elegance" }

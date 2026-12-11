@@ -1055,6 +1055,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "elg-hot-reload"
+version = "0.1.0"
+dependencies = [
+ "elg-core",
+ "elg-ui",
+]
+
+[[package]]
 name = "elg-media"
 version = "0.1.0"
 dependencies = [
