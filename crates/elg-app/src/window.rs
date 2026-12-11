@@ -156,6 +156,12 @@ pub trait WindowContent {
         None
     }
 
+    /// The tree of the window, for the inspector to show: none where the content is not made of a
+    /// tree of views.
+    fn inspected(&self) -> Option<elg_ui::InspectedTree> {
+        None
+    }
+
     /// The tree that a screen reader is told of the window, which has `title` and is `size` points
     /// across and high: none where the content has nothing to tell.
     fn accessibility(

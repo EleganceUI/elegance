@@ -27,6 +27,11 @@ pub struct App {
     pub(crate) fonts: RefCell<Option<Fonts>>,
     pub(crate) menu_bar: elg_ui::MenuBar,
     pub(crate) desktop: RefCell<Option<Arc<dyn elg_desktop::DesktopBackend>>>,
+    /// Whether the inspector may open in the windows of the app.
+    pub(crate) inspector: std::cell::Cell<bool>,
+    /// Whether this app is running, which is not whether any is: a second app that is not running
+    /// can still be set up.
+    pub(crate) running: std::cell::Cell<bool>,
 }
 
 impl Default for App {
@@ -65,7 +70,24 @@ impl App {
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
             desktop: RefCell::new(elg_platform_desktop::backend()),
+            inspector: std::cell::Cell::new(true),
+            running: std::cell::Cell::new(false),
         }
+    }
+
+    /// Sets whether the inspector, the developer tool that F12 opens, may open in the windows of this
+    /// app. It may, unless this says it may not: F12 is then the app's, and its key handlers and menu
+    /// shortcuts get it like any key. The setting holds for every run of the app.
+    ///
+    /// Panics with a usage error while the app runs: it can't change then.
+    pub fn inspector(&self, enabled: bool) -> &Self {
+        if self.running.get() {
+            elg_core::throw_usage("App::inspector(): the setting can't change while the app runs");
+        }
+
+        self.inspector.set(enabled);
+
+        self
     }
 
     /// The desktop services (dialogs for files, notifications, the badge and progress on the icon,
@@ -159,6 +181,17 @@ impl App {
         platform: Box<dyn Platform>,
         backend: Box<dyn Backend>,
     ) -> Result<ExitCode, Error> {
+        // Set for as long as this run goes, and put back as it was, whatever ends it.
+        struct Running<'a>(&'a std::cell::Cell<bool>, bool);
+
+        impl Drop for Running<'_> {
+            fn drop(&mut self) {
+                self.0.set(self.1);
+            }
+        }
+
+        let _running = Running(&self.running, self.running.replace(true));
+
         crate::run::run(self, platform, backend)
     }
 }

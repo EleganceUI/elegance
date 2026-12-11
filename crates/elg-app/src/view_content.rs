@@ -359,6 +359,12 @@ impl WindowContent for ViewContent {
         }
     }
 
+    fn inspected(&self) -> Option<elg_ui::InspectedTree> {
+        self.mount
+            .as_ref()
+            .map(|mount| elg_ui::InspectedTree::new(&self.tree, mount.root()))
+    }
+
     fn accessibility(
         &mut self,
         title: &str,

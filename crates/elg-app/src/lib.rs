@@ -6,6 +6,7 @@ mod backend;
 mod error;
 mod fonts;
 mod fullscreen;
+mod inspector;
 mod popup;
 mod run;
 mod text_input;

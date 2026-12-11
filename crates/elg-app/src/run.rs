@@ -164,6 +164,8 @@ struct Run<'a> {
     render_error: Option<Error>,
     /// A window lost the keyboard focus since the events of the turn were looked at.
     focus_lost: bool,
+    /// The inspector, which F12 opens.
+    inspector: crate::inspector::Host,
 }
 
 impl Drop for Run<'_> {
@@ -219,6 +221,7 @@ pub(crate) fn run(
         exit_error: None,
         render_error: None,
         focus_lost: false,
+        inspector: crate::inspector::Host::new(app.inspector.get()),
     };
 
     let started = run.start(pending);
@@ -778,6 +781,21 @@ impl Run<'_> {
             return;
         };
 
+        // F12 is the inspector's, before it is anyone else's.
+        let inspectable = self.live[index].content.inspected().is_some();
+        let modal = self.top_menu().is_some();
+
+        if self.live[index].popup.is_none()
+            && self.inspector.key(
+                window,
+                &event,
+                inspectable || self.inspector.is_tool(window),
+                modal,
+            )
+        {
+            return;
+        }
+
         if self.menus_take(window, &event) {
             return;
         }
@@ -868,9 +886,150 @@ impl Run<'_> {
 
     /// A window closes: its callbacks are handed over, and it goes. The last window closing ends the
     /// app, and is taken down with the rest at the end of the run.
+    /// Does what F12 asked of the inspector.
+    fn process_inspector(&mut self) {
+        let Some(toggle) = self.inspector.take_pending() else {
+            return;
+        };
+
+        match toggle {
+            crate::inspector::Toggle::Close => self.close_inspector(),
+            crate::inspector::Toggle::Open(target) => {
+                // One at a time: it moves to the window that asked.
+                self.close_inspector();
+                self.open_inspector(target);
+            }
+        }
+    }
+
+    fn open_inspector(&mut self, target: WindowId) {
+        let Some(index) = self.live_index(target) else {
+            return;
+        };
+        let name = match self.live[index].title.as_str() {
+            "" => "Window".to_owned(),
+            title => title.to_owned(),
+        };
+        let desc = elg_platform::WindowDesc {
+            title: format!("Inspector — {name}"),
+            size: (480.0, 720.0),
+            ..elg_platform::WindowDesc::default()
+        };
+        let content = ViewContent::new(crate::inspector::view(&name));
+
+        match self.open_tool_window(&desc, Box::new(content)) {
+            Ok(tool) => self.inspector.opened(tool, target),
+            Err(error) => elg_core::log_warning(&format!("the inspector can't open: {error}")),
+        }
+    }
+
+    fn close_inspector(&mut self) {
+        let Some(tool) = self.inspector.tool() else {
+            return;
+        };
+
+        self.inspector.closed();
+        self.close_tool_window(tool);
+    }
+
+    /// Opens a window of the app's own, which is not one of its windows, during the run.
+    fn open_tool_window(
+        &mut self,
+        desc: &elg_platform::WindowDesc,
+        content: Box<dyn WindowContent>,
+    ) -> Result<WindowId, Error> {
+        let index = self.make_live(desc, content, None)?;
+        let id = self.live[index].id;
+
+        let added = {
+            let platform = self.platform.as_deref().expect("there");
+
+            platform
+                .window(id)
+                .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))
+                .and_then(|window| {
+                    self.backend
+                        .as_mut()
+                        .expect("the backend is there")
+                        .add_window(render_id(id), window)
+                })
+        };
+
+        match added {
+            Ok(command) => {
+                self.mailbox.post_command(command);
+            }
+            Err(error) => {
+                self.live.remove(index);
+                self.platform().destroy_window(id);
+
+                return Err(error);
+            }
+        }
+
+        set_frame_time(seconds_now());
+
+        self.post_frame(index);
+
+        // Shown once its first frame is drawn, so that it does not appear blank.
+        let last = self.live[index].last_frame;
+
+        self.mailbox.wait_until_done(last, FIRST_FRAME_TIMEOUT);
+
+        if let Some(window) = self.platform().window(id) {
+            window.show();
+        }
+
+        Ok(id)
+    }
+
+    /// Closes a window of the app's own. What it shows is let go of before the window is, so that
+    /// nothing reads what it showed.
+    fn close_tool_window(&mut self, window: WindowId) {
+        self.destroy_popups_of(window);
+
+        let Some(index) = self.live.iter().position(|w| w.id == window && !w.closed) else {
+            return;
+        };
+
+        self.live[index].content = Box::new(Gone);
+
+        flush_effects();
+
+        self.live[index].closed = true;
+        self.live[index].state.open.set(false);
+
+        if !self.remove_from_render_thread(window) {
+            // The render thread may still draw in it: it is hidden, and left to the end of the run.
+            if let Some(platform_window) = self.platform().window(window) {
+                platform_window.hide();
+            }
+
+            return;
+        }
+
+        let gone = self.live.remove(index);
+
+        drop(gone);
+
+        self.platform().destroy_window(window);
+    }
+
     fn close_window(&mut self, window: WindowId) {
         if !self.live.iter().any(|w| w.id == window && !w.closed) {
             return;
+        }
+
+        // The inspector is not an app window: closing it does not quit. The window it shows takes it
+        // along when that closes, so that it is never the last window left.
+        if self.inspector.is_tool(window) {
+            self.close_inspector();
+
+            return;
+        }
+
+        if self.inspector.target() == Some(window) {
+            self.close_inspector();
         }
 
         // What floats near a window goes with it.
@@ -1572,6 +1731,9 @@ impl Run<'_> {
 
         // What views asked of the host of popups, once effects have run and before the frames.
         self.process_popups();
+
+        // What F12 asked, here and not where the key came: a window is made between events.
+        self.process_inspector();
 
         // What effects changed since the turn began is in this turn's frames.
         self.poll_changes();
