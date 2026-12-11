@@ -59,6 +59,8 @@ struct WinitWindow {
     occluded: Cell<bool>,
     /// What was last told of whether the window is fullscreen.
     fullscreen_told: Cell<bool>,
+    /// What was last told of whether the window is maximized.
+    maximized_told: Cell<bool>,
     /// What was last told of whether the window is minimized.
     minimized_told: Cell<bool>,
     /// Whether the program has started text input in the window.
@@ -124,6 +126,10 @@ impl Window for WinitWindow {
 
     fn request_toggle_maximize(&self) {
         self.window.set_maximized(!self.window.is_maximized());
+    }
+
+    fn is_maximized(&self) -> bool {
+        self.window.is_maximized()
     }
 
     fn request_attention(&self, critical: bool) {
@@ -305,6 +311,7 @@ impl State {
                             closes: self.closes.clone(),
                             occluded: Cell::new(false),
                             fullscreen_told: Cell::new(false),
+                            maximized_told: Cell::new(false),
                             minimized_told: Cell::new(false),
                             text_input: Cell::new(false),
                             access: access.map(RefCell::new),
@@ -321,6 +328,7 @@ impl State {
         }
 
         self.tell_fullscreen_changes();
+        self.tell_maximized_changes();
         self.tell_minimized_changes();
     }
 
@@ -347,6 +355,27 @@ impl State {
             changes
                 .into_iter()
                 .map(|(window, visible)| Event::VisibilityChanged { window, visible }),
+        );
+    }
+
+    /// winit has no event for a window being maximized either, and so it is asked as fullscreen is.
+    fn tell_maximized_changes(&mut self) {
+        let mut changes: Vec<(WindowId, bool)> = Vec::new();
+
+        for (id, window) in &self.windows {
+            let now = window.window.is_maximized();
+
+            if window.maximized_told.replace(now) != now {
+                changes.push((*id, now));
+            }
+        }
+
+        changes.sort_by_key(|(id, _)| *id);
+
+        self.events.extend(
+            changes
+                .into_iter()
+                .map(|(window, maximized)| Event::MaximizedChanged { window, maximized }),
         );
     }
 
@@ -470,6 +499,7 @@ fn event_window(event: &Event) -> Option<WindowId> {
         | Event::FocusChanged { window, .. }
         | Event::VisibilityChanged { window, .. }
         | Event::FullscreenChanged { window, .. }
+        | Event::MaximizedChanged { window, .. }
         | Event::Input { window, .. }
         | Event::AccessibilityRequested(window)
         | Event::AccessibilityEnded(window)

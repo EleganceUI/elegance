@@ -1,5 +1,6 @@
 //! What an app gives for a window, and what it holds to act on one.
 
+use crate::facts::WindowFacts;
 use crate::fullscreen::WindowFullscreen;
 use crate::popup::{PopupRequests, WindowPopups};
 use crate::text_input::{TextInputRequest, TextInputRequests};
@@ -238,6 +239,8 @@ pub(crate) struct WindowState {
     /// Whether the window is open.
     pub open: Cell<bool>,
     pub fullscreen: WindowFullscreen,
+    /// What views read of the window: whether it is maximized and active, and its title bar.
+    pub facts: WindowFacts,
     /// What the window was asked to do that its title bar does, until the platform is given it.
     pub chrome: RefCell<Vec<ChromeRequest>>,
     /// What its views asked of the host of popups.
@@ -336,6 +339,30 @@ impl WindowHandle {
             .is_some_and(|state| state.fullscreen.read())
     }
 
+    /// Whether the window is maximized, as the platform reports it. False for a handle to no window
+    /// or to one that has closed. Effects and computed values that read it run again when it
+    /// changes.
+    pub fn is_maximized(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.facts.maximized())
+    }
+
+    /// Whether the window has the keyboard focus: it is the one of the app that is in front. A
+    /// tracked read, like [`is_maximized`](Self::is_maximized).
+    pub fn is_active(&self) -> bool {
+        self.state
+            .as_ref()
+            .is_some_and(|state| state.facts.active())
+    }
+
+    /// What the frame of the window is, as the window was asked for.
+    pub fn title_bar(&self) -> TitleBar {
+        self.state
+            .as_ref()
+            .map_or(TitleBar::System, |state| state.facts.title_bar())
+    }
+
     /// Asks for the window to be fullscreen: the whole of the display it is on, without the
     /// decorations of a window and without changing the display's mode. It does not wait, and does
     /// not fail when the platform refuses: [`is_fullscreen`](Self::is_fullscreen) says how it went.
@@ -364,7 +391,7 @@ impl WindowHandle {
 
     /// Asks for the window to be maximized, or to be as it was if it is: what the zoom button of a
     /// title bar does.
-    pub fn toggle_maximize(&self) {
+    pub fn toggle_maximized(&self) {
         self.ask_open(|state| {
             state
                 .chrome

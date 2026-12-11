@@ -5,6 +5,7 @@
 //! posts a frame for each window that needs one, and settles what the app asked of its windows.
 
 use crate::app::PendingWindow;
+use crate::facts::WindowFacts;
 use crate::fullscreen::WindowFullscreen;
 use crate::popup::{POPUP_MARGIN, PopupLive, PopupOp};
 use crate::text_input::{TextInputRequest, TextInputRequests};
@@ -257,6 +258,7 @@ impl Run<'_> {
             close_requested: Default::default(),
             open: Default::default(),
             fullscreen: WindowFullscreen::new(),
+            facts: WindowFacts::new(desc.title_bar),
             chrome: RefCell::default(),
             popups: Default::default(),
             text_input: TextInputRequests::default(),
@@ -585,6 +587,11 @@ impl Run<'_> {
                     live.state.fullscreen.reported(fullscreen);
                 }
             }
+            Event::MaximizedChanged { window, maximized } => {
+                if let Some(live) = self.live.iter().find(|w| w.id == window && !w.closed) {
+                    live.state.facts.set_maximized(maximized);
+                }
+            }
             Event::Input { window, event } => self.deliver_input(window, event),
             Event::CloseRequested(window) => {
                 // What the system asks of a popup is what the user closing it is.
@@ -639,6 +646,7 @@ impl Run<'_> {
             }
 
             live.focused = focused;
+            live.state.facts.set_active(focused);
         }
     }
 
@@ -1069,6 +1077,7 @@ impl Run<'_> {
         self.live[index].closed = true;
         self.live[index].state.open.set(false);
         self.live[index].state.fullscreen.gone();
+        self.live[index].state.facts.gone();
         self.live[index]
             .state
             .presentation
@@ -1940,6 +1949,7 @@ impl Run<'_> {
         for window in &self.live {
             window.state.open.set(false);
             window.state.fullscreen.gone();
+            window.state.facts.gone();
             window.state.presentation.borrow_mut().end();
         }
 

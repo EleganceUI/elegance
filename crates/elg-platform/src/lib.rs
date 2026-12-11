@@ -136,6 +136,8 @@ pub enum Event {
     /// the system. It is told when the platform says so, and only when that differs from what it
     /// last said, so a request that is refused is not answered.
     FullscreenChanged { window: WindowId, fullscreen: bool },
+    /// The window was maximized, or is as it was before it was.
+    MaximizedChanged { window: WindowId, maximized: bool },
     /// The user did something with the window: the pointer, the wheel, a key or text.
     Input { window: WindowId, event: InputEvent },
     /// A screen reader wants the tree of the window: it is given by [`Platform::update_accessibility`].
@@ -199,6 +201,11 @@ pub trait Window {
     /// Asks for the window to be maximized, or to be as it was if it is: what the zoom button of a
     /// title bar does.
     fn request_toggle_maximize(&self) {}
+
+    /// Whether the window is maximized now, which is what [`Event::MaximizedChanged`] says changed.
+    fn is_maximized(&self) -> bool {
+        false
+    }
 
     /// Asks the window system to bring the person's attention to the app, which is in the
     /// background: the icon bounces, or the button of the taskbar flashes, once or, if `critical`,

@@ -4,6 +4,7 @@ mod app;
 mod attention;
 mod backend;
 mod error;
+mod facts;
 mod fonts;
 mod fullscreen;
 mod inspector;

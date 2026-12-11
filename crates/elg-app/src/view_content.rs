@@ -174,7 +174,7 @@ impl ViewContent {
                     }
                 }
                 MenuRequest::Minimize => window.minimize(),
-                MenuRequest::Zoom => window.toggle_maximize(),
+                MenuRequest::Zoom => window.toggle_maximized(),
             }
         }
 

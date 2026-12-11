@@ -394,8 +394,8 @@ fn what_the_title_bar_does_is_asked_of_the_platform_in_the_order_it_was_asked() 
         desc(),
         vec![Box::new(|window, _| {
             window.minimize();
-            window.toggle_maximize();
-            window.toggle_maximize();
+            window.toggle_maximized();
+            window.toggle_maximized();
         })],
     );
 
