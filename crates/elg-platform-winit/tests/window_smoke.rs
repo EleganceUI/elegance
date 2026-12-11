@@ -212,6 +212,7 @@ fn run() -> Result<(), String> {
         mailbox.clone(),
         GpuOptions::from_env(),
         Some((WindowId(1), raw)),
+        false,
     );
 
     let thread = match started {

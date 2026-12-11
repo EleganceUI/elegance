@@ -138,6 +138,9 @@ pub struct FrameRequest {
     pub fewer_effects: bool,
     /// The largest side of an image that the device takes, once there is a device.
     pub max_texture_side: Option<u32>,
+    /// Whether the window is see-through: it was asked for, or it is a popup. Content that draws
+    /// its own background draws none then, so that what is behind the window shows.
+    pub see_through: bool,
 }
 
 /// What content gives for a frame.

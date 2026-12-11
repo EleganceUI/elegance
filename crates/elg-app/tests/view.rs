@@ -451,3 +451,41 @@ fn transparent_content_is_drawn_on_no_background() {
 
     assert_eq!(scenes.borrow()[0].background, Color::CLEAR);
 }
+
+#[test]
+fn a_window_asked_to_be_see_through_is_drawn_on_no_background_and_a_plain_one_on_the_theme() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let other_scenes = Rc::new(RefCell::new(Vec::new()));
+    let content = || ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0));
+
+    h.app.window(
+        desc().transparent(true),
+        Spy {
+            inner: content(),
+            scenes: scenes.clone(),
+            on_build: Box::new(|_, _| {}),
+            on_input: Box::new(|| {}),
+        },
+    );
+    h.app.window(
+        desc(),
+        Spy {
+            inner: content(),
+            scenes: other_scenes.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    assert_eq!(scenes.borrow()[0].background, Color::CLEAR);
+    assert_ne!(other_scenes.borrow()[0].background, Color::CLEAR);
+}

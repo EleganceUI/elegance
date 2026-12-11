@@ -3,11 +3,13 @@
 mod common;
 
 use common::*;
-use elg_app::{TitleBar, WindowDesc, WindowHandle, WindowMaterial};
+use elg_app::{Backend, OffscreenBackend, TitleBar, WindowDesc, WindowHandle, WindowMaterial};
 use elg_platform::{Event, WindowId};
 use elg_reactive::Scope;
+use elg_render::{FrameMailbox, RenderCommand, RenderThread};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[test]
 fn the_title_bar_and_what_shows_through_are_given_to_the_platform_and_a_plain_window_has_none_of_it()
@@ -159,4 +161,74 @@ fn a_handle_to_no_window_is_not_maximized_nor_active_and_has_the_system_frame() 
     assert!(!none.is_maximized());
     assert!(!none.is_active());
     assert_eq!(none.title_bar(), TitleBar::System);
+}
+
+/// A backend that is the offscreen one and notes which windows it was told were see-through, in the
+/// order it was told.
+struct Noting {
+    inside: OffscreenBackend,
+    told: Rc<RefCell<Vec<bool>>>,
+}
+
+impl Backend for Noting {
+    fn start(
+        &mut self,
+        mailbox: Arc<FrameMailbox<RenderCommand>>,
+        first: (elg_render::WindowId, &dyn elg_platform::Window),
+        see_through: bool,
+    ) -> Result<RenderThread, elg_core::Error> {
+        self.told.borrow_mut().push(see_through);
+
+        self.inside.start(mailbox, first, see_through)
+    }
+
+    fn add_window(
+        &mut self,
+        id: elg_render::WindowId,
+        window: &dyn elg_platform::Window,
+        see_through: bool,
+    ) -> Result<RenderCommand, elg_core::Error> {
+        self.told.borrow_mut().push(see_through);
+
+        self.inside.add_window(id, window, see_through)
+    }
+}
+
+#[test]
+fn the_renderer_is_told_which_windows_are_see_through_the_first_and_those_added_after() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let told = Rc::new(RefCell::new(Vec::new()));
+    let (inside, _) = OffscreenBackend::new(elg_gpu::GpuOptions::from_env());
+    let seen = Rc::new(Seen::default());
+
+    h.app.window(
+        WindowDesc::new("A").size(60, 40).transparent(true),
+        Counting::new(seen.clone(), |_, _| false),
+    );
+    h.app.window(
+        WindowDesc::new("B").size(60, 40),
+        Counting::new(seen.clone(), move |_, _| {
+            handle.quit();
+
+            false
+        }),
+    );
+    h.app.window(
+        WindowDesc::new("C").size(60, 40).transparent(true),
+        Counting::new(seen, |_, _| false),
+    );
+
+    let backend = Noting {
+        inside,
+        told: told.clone(),
+    };
+
+    assert!(h.run_on(Box::new(backend)).is_ok());
+    assert_eq!(*told.borrow(), vec![true, false, true]);
 }

@@ -139,6 +139,8 @@ struct Live {
     swallowing_press: bool,
     /// The system gave the window the keyboard focus, and has not taken it.
     focused: bool,
+    /// What is behind the window shows through where nothing is drawn.
+    see_through: bool,
 }
 
 /// What the views that asked for a popup do when it closes.
@@ -252,6 +254,7 @@ impl Run<'_> {
         popup: Option<PopupLive>,
     ) -> Result<usize, Error> {
         let id = self.platform().create_window(desc)?;
+        let popup_made = popup.is_some();
         let state = Rc::new(WindowState {
             presentation: RefCell::default(),
             frame_requested: Default::default(),
@@ -288,6 +291,7 @@ impl Run<'_> {
             popup,
             swallowing_press: false,
             focused: false,
+            see_through: desc.transparent || popup_made,
         });
 
         Ok(self.live.len() - 1)
@@ -309,11 +313,13 @@ impl Run<'_> {
             let window = platform
                 .window(first)
                 .ok_or_else(|| Error::new(ErrorKind::Platform, "the first window is not there"))?;
+            let see_through = self.live[0].see_through;
 
-            self.backend
-                .as_mut()
-                .expect("the backend is there")
-                .start(mailbox, (render_id(first), window))?
+            self.backend.as_mut().expect("the backend is there").start(
+                mailbox,
+                (render_id(first), window),
+                see_through,
+            )?
         };
 
         self.thread = Some(thread);
@@ -335,7 +341,7 @@ impl Run<'_> {
                 self.backend
                     .as_mut()
                     .expect("the backend is there")
-                    .add_window(render_id(id), window)?
+                    .add_window(render_id(id), window, self.live[index].see_through)?
             };
 
             self.mailbox.post_command(command);
@@ -471,6 +477,7 @@ impl Run<'_> {
                 .thread
                 .as_ref()
                 .and_then(RenderThread::max_texture_side),
+            see_through: self.live[index].see_through,
         })
     }
 
@@ -981,7 +988,7 @@ impl Run<'_> {
                     self.backend
                         .as_mut()
                         .expect("the backend is there")
-                        .add_window(render_id(id), window)
+                        .add_window(render_id(id), window, self.live[index].see_through)
                 })
         };
 
@@ -1214,7 +1221,7 @@ impl Run<'_> {
                 self.backend
                     .as_mut()
                     .expect("the backend is there")
-                    .add_popup_window(render_id(id), window)
+                    .add_window(render_id(id), window, true)
                     .ok()
             })
         };

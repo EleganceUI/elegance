@@ -54,24 +54,13 @@ pub enum RenderCommand {
 }
 
 impl RenderCommand {
-    /// Adds a window that is see-through, such as a popup, shown in the window the handles name.
-    pub fn add_raw_popup_window(window: WindowId, raw: RawWindow) -> Self {
+    /// Adds a window shown in the window the handles name. `see_through`: what is drawn blends with
+    /// what is behind the window by its alpha, as far as the system can, as a popup's does.
+    pub fn add_raw_window(window: WindowId, raw: RawWindow, see_through: bool) -> Self {
         Self::AddWindow {
             window,
             make_presenter: Box::new(move |context| {
-                let presenter = SurfacePresenter::new(context, raw, None)?.transparent(true);
-
-                Ok(Box::new(presenter) as Box<dyn Presenter>)
-            }),
-        }
-    }
-
-    /// Adds a window shown in the window the handles name.
-    pub fn add_raw_window(window: WindowId, raw: RawWindow) -> Self {
-        Self::AddWindow {
-            window,
-            make_presenter: Box::new(move |context| {
-                let presenter = SurfacePresenter::new(context, raw, None)?;
+                let presenter = SurfacePresenter::new(context, raw, None)?.transparent(see_through);
 
                 Ok(Box::new(presenter) as Box<dyn Presenter>)
             }),
@@ -602,11 +591,13 @@ impl RenderThread {
     }
 
     /// Starts the thread on a device chosen for the window `first` shows, if there is one. That
-    /// window is added at once.
+    /// window is added at once, and is see-through if `see_through` says so, as in
+    /// [`RenderCommand::add_raw_window`].
     pub fn start(
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         options: GpuOptions,
         first: Option<(WindowId, RawWindow)>,
+        see_through: bool,
     ) -> Result<Self, Error> {
         let abandoned = Arc::new(AtomicBool::new(false));
         let gave_up = abandoned.clone();
@@ -634,7 +625,8 @@ impl RenderThread {
                     return Err(Error::gpu("starting was given up"));
                 }
 
-                let presenter = SurfacePresenter::new(&context, raw, surface)?;
+                let presenter =
+                    SurfacePresenter::new(&context, raw, surface)?.transparent(see_through);
 
                 Ok(Prepared {
                     context,

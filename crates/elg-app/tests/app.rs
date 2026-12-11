@@ -575,6 +575,7 @@ impl Backend for DyingBackend {
         &mut self,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         first: (elg_render::WindowId, &dyn elg_platform::Window),
+        _see_through: bool,
     ) -> Result<RenderThread, elg_core::Error> {
         let id = first.0;
 
@@ -590,6 +591,7 @@ impl Backend for DyingBackend {
         &mut self,
         _id: elg_render::WindowId,
         _window: &dyn elg_platform::Window,
+        _see_through: bool,
     ) -> Result<RenderCommand, elg_core::Error> {
         Err(elg_core::Error::new(ErrorKind::Usage, "one window only"))
     }

@@ -242,7 +242,7 @@ impl WindowContent for ViewContent {
 
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
         let root = self.mount(request.fonts.clone(), &request.window);
-        let background = if self.transparent {
+        let background = if self.transparent || request.see_through {
             elg_paint::Color::CLEAR
         } else {
             self.environment.color(ThemeColor::Background)
