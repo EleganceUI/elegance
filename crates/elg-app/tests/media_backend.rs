@@ -9,7 +9,7 @@ use elg_media::{Camera, CameraOptions, camera_devices, media_backend};
 fn an_app_installs_the_media_of_the_system_and_a_camera_without_a_device_says_so() {
     let _app = App::new();
 
-    // A system that the platform crate has no cameras for yet gives no backend.
+    // A system that the platform has no cameras for yet gives no backend.
     if media_backend().is_none() {
         println!("media_backend: this system has no media backend yet");
 

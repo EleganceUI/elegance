@@ -7,8 +7,96 @@ rust-version.workspace = true
 
 [dependencies]
 elg-core.workspace = true
+elg-display.workspace = true
 elg-geometry.workspace = true
+elg-media.workspace = true
 raw-window-handle.workspace = true
+# What `system` brings: the window system (winit), the clipboard and the tree for screen readers.
+arboard = { workspace = true, optional = true }
+winit = { version = "0.30", optional = true }
+# The tree for screen readers: through the winit adapter, which needs the winit of this crate.
+accesskit = { version = "0.25", optional = true }
+accesskit_winit = { version = "0.34", optional = true }
+
+# Dialogs, notifications, tray icon and the bus of the desktop (desktop::native).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { workspace = true, optional = true }
+rfd = { workspace = true, optional = true }
+ksni = { workspace = true, optional = true }
+# Cameras and video (media).
+v4l = { workspace = true, optional = true }
+gstreamer = { workspace = true, optional = true }
+gstreamer-app = { workspace = true, optional = true }
+gstreamer-video = { workspace = true, optional = true }
+
+[features]
+# What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and
+# the media (`media`). Without it this is the interface only, which the layers above build on.
+system = [
+    "dep:arboard",
+    "dep:winit",
+    "dep:accesskit",
+    "dep:accesskit_winit",
+    "dep:zbus",
+    "dep:rfd",
+    "dep:ksni",
+    "dep:v4l",
+    "dep:gstreamer",
+    "dep:gstreamer-app",
+    "dep:gstreamer-video",
+]
+
+[dev-dependencies]
+elg-geometry.workspace = true
+elg-gpu.workspace = true
+elg-paint.workspace = true
+elg-reactive.workspace = true
+elg-render.workspace = true
+image.workspace = true
 
 [lints]
 workspace = true
+
+# winit allows one event loop to a process, and wants it on the main thread: one program that goes
+# through its scenes in order, not a test harness.
+[[test]]
+name = "window_smoke"
+harness = false
+required-features = ["system"]
+
+# Real input into a window needs a virtual X server and `xdotool`: one program like window_smoke.
+[[test]]
+name = "input_smoke"
+harness = false
+required-features = ["system"]
+
+# The desktop services on a bus of their own, one program to each so that what one does to the
+# environment does not reach another.
+[[test]]
+name = "bus_launcher"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "bus_notify"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "bus_dialogs"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "bus_tray"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "no_bus"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "video_playback"
+required-features = ["system"]

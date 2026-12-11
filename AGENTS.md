@@ -33,17 +33,14 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-display` | the display list that a frame is drawn from |
 | `elg-net` | HTTP fetching and the HTTP cache |
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
-| `elg-desktop` | the system's file dialogs, notifications, icon badge and progress, and tray icon, behind a `DesktopBackend` |
 | `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
-| `elg-platform`, `elg-platform-winit` | the platform interface; its winit implementation |
-| `elg-platform-media` | what captures from cameras (and later plays video) on each system, behind `elg-media`'s `MediaBackend` |
-| `elg-platform-desktop` | the desktop services of each system (badge and progress over D-Bus on Linux, ...), behind `elg-desktop`'s `DesktopBackend` |
+| `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-hot-reload` | views in a module that is built and loaded again while the app runs; the interface between a module and an app |
 | `elg-app` | the app, windows and the run loop |
 
-Anything that is specific to an operating system lives in the platform crates (`elg-platform-*`), except `elg_core::Os`,
-which says which system this is for the crates below the platform ones (menu words and shortcuts,
+Anything that is specific to an operating system lives in `elg-platform`, except `elg_core::Os`,
+which says which system this is for the crates below the platform (menu words and shortcuts,
 where files are kept). Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]` anywhere else.
 
 ## Decisions that are settled

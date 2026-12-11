@@ -1,6 +1,6 @@
 //! What the system provides for cameras, and how an app's `Camera` reaches it.
 //!
-//! The code that talks to the system's camera lives in a platform crate, which installs a
+//! The code that talks to the system's camera lives in `elg-platform`, which installs a
 //! [`MediaBackend`] once with [`set_media_backend`]. This crate only holds the interface, so that
 //! it has no operating system code of its own.
 

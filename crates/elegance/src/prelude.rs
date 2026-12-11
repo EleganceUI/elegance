@@ -6,12 +6,12 @@ pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
 pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
 pub use elg_app::{ViewContent, request_attention};
 // The system's dialogs for files, notifications, and the badge and progress on the icon.
-pub use elg_desktop::{
+pub use elg_platform::desktop::{
     ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
     SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
     choose_save_file, notify, set_badge, set_progress,
 };
-// Sound, microphones, cameras and feeds of frames. What the platform crates implement
+// Sound, microphones, cameras and feeds of frames. What `elg-platform` implements
 // (`MediaBackend` and its parts) is not for apps, and is not here.
 pub use elg_media::{
     AudioDevice, AudioPlayer, AudioRecorder, AudioRecorderOptions, AudioStream, AudioStreamOptions,

@@ -33,8 +33,8 @@ fn window_smoke() -> bool {
     }
 
     let tests = [
-        ("elg-platform-winit", "window_smoke"),
-        ("elg-platform-winit", "input_smoke"),
+        ("elg-platform", "window_smoke"),
+        ("elg-platform", "input_smoke"),
         ("elg-app", "run_smoke"),
         ("elg-app", "popup_smoke"),
         ("elg-app", "menu_smoke"),
@@ -61,6 +61,10 @@ fn window_smoke() -> bool {
                     "test",
                     "-p",
                     package,
+                    // What the window tests are of is behind a feature that nothing else turns on
+                    // when only this package is asked for.
+                    "--features",
+                    "elg-platform/system",
                     "--test",
                     test,
                 ],

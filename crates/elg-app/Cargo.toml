@@ -12,12 +12,8 @@ elg-display.workspace = true
 elg-geometry.workspace = true
 elg-gpu.workspace = true
 elg-paint.workspace = true
-elg-platform.workspace = true
-elg-platform-winit.workspace = true
+elg-platform = { workspace = true, features = ["system"] }
 elg-media.workspace = true
-elg-desktop.workspace = true
-elg-platform-media.workspace = true
-elg-platform-desktop.workspace = true
 elg-reactive.workspace = true
 elg-ui.workspace = true
 elg-render.workspace = true

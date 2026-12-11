@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use elg_core::ErrorKind;
-use elg_desktop::{
+use elg_platform::desktop::{
     DesktopBackend, DialogRequest, Done, OpenFilesOptions, ProgressState, choose_files, set_badge,
     set_progress,
 };
@@ -113,7 +113,8 @@ fn a_run_with_a_system_that_has_no_desktop_services_has_the_defaults_and_a_dialo
     let handle = h.app.handle();
     let (kept, was_asked, watching) = (answered.clone(), asked.clone(), answered.clone());
 
-    h.app.desktop_backend(Arc::new(elg_desktop::NoDesktop));
+    h.app
+        .desktop_backend(Arc::new(elg_platform::desktop::NoDesktop));
 
     h.app.window(
         elg_app::WindowDesc::new("test").size(60, 40),

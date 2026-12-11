@@ -959,7 +959,6 @@ dependencies = [
  "elg-animation",
  "elg-app",
  "elg-core",
- "elg-desktop",
  "elg-geometry",
  "elg-media",
  "elg-paint",
@@ -992,16 +991,12 @@ version = "0.1.0"
 dependencies = [
  "elg-animation",
  "elg-core",
- "elg-desktop",
  "elg-display",
  "elg-geometry",
  "elg-gpu",
  "elg-media",
  "elg-paint",
  "elg-platform",
- "elg-platform-desktop",
- "elg-platform-media",
- "elg-platform-winit",
  "elg-reactive",
  "elg-render",
  "elg-text",
@@ -1011,16 +1006,6 @@ dependencies = [
 [[package]]
 name = "elg-core"
 version = "0.1.0"
-
-[[package]]
-name = "elg-desktop"
-version = "0.1.0"
-dependencies = [
- "elg-core",
- "elg-display",
- "elg-media",
- "image",
-]
 
 [[package]]
 name = "elg-display"
@@ -1097,42 +1082,6 @@ dependencies = [
 name = "elg-platform"
 version = "0.1.0"
 dependencies = [
- "elg-core",
- "elg-geometry",
- "raw-window-handle",
-]
-
-[[package]]
-name = "elg-platform-desktop"
-version = "0.1.0"
-dependencies = [
- "elg-core",
- "elg-desktop",
- "elg-display",
- "ksni",
- "rfd",
- "zbus",
-]
-
-[[package]]
-name = "elg-platform-media"
-version = "0.1.0"
-dependencies = [
- "elg-core",
- "elg-display",
- "elg-geometry",
- "elg-media",
- "elg-reactive",
- "gstreamer",
- "gstreamer-app",
- "gstreamer-video",
- "v4l",
-]
-
-[[package]]
-name = "elg-platform-winit"
-version = "0.1.0"
-dependencies = [
  "accesskit",
  "accesskit_winit",
  "arboard",
@@ -1140,11 +1089,20 @@ dependencies = [
  "elg-display",
  "elg-geometry",
  "elg-gpu",
+ "elg-media",
  "elg-paint",
- "elg-platform",
+ "elg-reactive",
  "elg-render",
+ "gstreamer",
+ "gstreamer-app",
+ "gstreamer-video",
+ "image",
+ "ksni",
  "raw-window-handle",
+ "rfd",
+ "v4l",
  "winit",
+ "zbus",
 ]
 
 [[package]]

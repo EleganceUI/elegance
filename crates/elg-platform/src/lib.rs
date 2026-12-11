@@ -1,12 +1,22 @@
-//! What the rest of Elegance needs of the system's windows: how to ask for one, what happens to it,
-//! and how to wait for that.
+//! What the rest of Elegance needs of the system: its windows (how to ask for one, what happens to
+//! it, and how to wait for that), its desktop services, and its media.
 //!
-//! This is the interface; a platform crate implements it. Input events (the pointer, the keyboard,
-//! text input, drag and drop) are not here yet: they arrive with the UI layer that consumes them.
+//! The interface is at the root of this crate, and [`desktop`] has the desktop services that apps
+//! call. What talks to a system is behind the `system` feature, so that the layers that only need
+//! the interface do not build it:
+//!
+//! - `windowing`: the windows, input, clipboard and the tree for screen readers, with winit.
+//! - `desktop::native`: dialogs, notifications, badge and progress, and the tray icon.
+//! - `media`: cameras and video.
 
 mod access;
+pub mod desktop;
 mod fonts;
 mod input;
+#[cfg(feature = "system")]
+pub mod media;
+#[cfg(feature = "system")]
+pub mod windowing;
 
 pub use access::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,

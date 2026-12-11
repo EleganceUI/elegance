@@ -4,7 +4,7 @@ use crate::{AppError, Backend, SurfaceBackend, WindowContent, WindowDesc};
 use elg_core::{Error, ErrorAction, ErrorKind};
 use elg_gpu::GpuOptions;
 use elg_platform::Platform;
-use elg_platform_winit::WinitPlatform;
+use elg_platform::windowing::WinitPlatform;
 use elg_ui::Fonts;
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -26,7 +26,7 @@ pub struct App {
     pub(crate) quit: Arc<AtomicBool>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
     pub(crate) menu_bar: elg_ui::MenuBar,
-    pub(crate) desktop: RefCell<Option<Arc<dyn elg_desktop::DesktopBackend>>>,
+    pub(crate) desktop: RefCell<Option<Arc<dyn elg_platform::desktop::DesktopBackend>>>,
     /// Whether the inspector may open in the windows of the app.
     pub(crate) inspector: std::cell::Cell<bool>,
     /// Whether this app is running, which is not whether any is: a second app that is not running
@@ -59,7 +59,7 @@ impl AppHandle {
 impl App {
     pub fn new() -> Self {
         // Cameras and players are made before `run`, so the media of this system is there from now.
-        if let Some(backend) = elg_platform_media::backend() {
+        if let Some(backend) = elg_platform::media::backend() {
             elg_media::set_media_backend(backend);
         }
 
@@ -69,7 +69,7 @@ impl App {
             quit: Arc::new(AtomicBool::new(false)),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
-            desktop: RefCell::new(elg_platform_desktop::backend()),
+            desktop: RefCell::new(elg_platform::desktop::native::backend()),
             inspector: std::cell::Cell::new(true),
             running: std::cell::Cell::new(false),
         }
@@ -92,7 +92,10 @@ impl App {
 
     /// The desktop services (dialogs for files, notifications, the badge and progress on the icon,
     /// the tray) that this app runs with, instead of the ones of the system.
-    pub fn desktop_backend(&self, backend: Arc<dyn elg_desktop::DesktopBackend>) -> &Self {
+    pub fn desktop_backend(
+        &self,
+        backend: Arc<dyn elg_platform::desktop::DesktopBackend>,
+    ) -> &Self {
         *self.desktop.borrow_mut() = Some(backend);
 
         self

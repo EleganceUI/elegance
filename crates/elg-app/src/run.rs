@@ -56,7 +56,7 @@ struct Session;
 impl Session {
     fn begin(
         platform: &dyn Platform,
-        desktop: Arc<dyn elg_desktop::DesktopBackend>,
+        desktop: Arc<dyn elg_platform::desktop::DesktopBackend>,
     ) -> Result<Self, Error> {
         if RUNNING.swap(true, Ordering::SeqCst) {
             return Err(Error::new(
@@ -69,7 +69,7 @@ impl Session {
         begin_ui_tasks();
         set_ui_task_waker(Some(platform.waker()));
         begin_app_errors();
-        elg_desktop::begin_session(desktop);
+        elg_platform::desktop::begin_session(desktop);
 
         Ok(Self)
     }
@@ -78,7 +78,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         // First, while the tasks that answer its callbacks can still be posted and dropped.
-        elg_desktop::end_session();
+        elg_platform::desktop::end_session();
         let _ = crate::attention::take();
         cancel_all_timers();
         clear_lifecycle_actions();
@@ -196,7 +196,7 @@ pub(crate) fn run(
         .desktop
         .borrow()
         .clone()
-        .unwrap_or_else(|| Arc::new(elg_desktop::NoDesktop));
+        .unwrap_or_else(|| Arc::new(elg_platform::desktop::NoDesktop));
     let _session = Session::begin(platform.as_ref(), desktop)?;
 
     app.quit.store(false, Ordering::SeqCst);
