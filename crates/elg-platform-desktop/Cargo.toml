@@ -13,6 +13,7 @@ elg-display.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus.workspace = true
 rfd.workspace = true
+ksni.workspace = true
 
 [dev-dependencies]
 elg-desktop.workspace = true
@@ -27,6 +28,10 @@ harness = false
 
 [[test]]
 name = "bus_dialogs"
+harness = false
+
+[[test]]
+name = "bus_tray"
 harness = false
 
 [[test]]

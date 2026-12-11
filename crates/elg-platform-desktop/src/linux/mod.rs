@@ -4,15 +4,18 @@ mod app_id;
 mod dialogs;
 mod launcher;
 mod notifications;
+mod tray;
 mod worker;
 
 use app_id::app_id;
 use elg_desktop::{
     DesktopBackend, DialogRequest, Done, NotificationOutcome, NotificationRequest, ProgressState,
+    TrayConfig, TrayEntry, TrayEvents, TrayId,
 };
 use launcher::Launcher;
 use notifications::Notifier;
 use std::sync::{Arc, Mutex};
+use tray::Trays;
 use worker::Worker;
 
 /// What this system gives for the desktop.
@@ -20,6 +23,7 @@ pub struct LinuxDesktop {
     worker: Worker,
     launcher: Mutex<Launcher>,
     notifier: Arc<Notifier>,
+    trays: Trays,
 }
 
 impl LinuxDesktop {
@@ -33,6 +37,7 @@ impl LinuxDesktop {
         Self {
             worker: Worker::new(),
             notifier: Arc::new(Notifier::new(id.clone())),
+            trays: Trays::new(id.clone()),
             launcher: Mutex::new(Launcher::new(id)),
         }
     }
@@ -45,6 +50,26 @@ impl Default for LinuxDesktop {
 }
 
 impl DesktopBackend for LinuxDesktop {
+    fn create_tray(&self, id: TrayId, config: TrayConfig, events: TrayEvents) {
+        self.trays.create(id, config, events);
+    }
+
+    fn set_tray_tooltip(&self, id: TrayId, tooltip: String) {
+        self.trays.set_tooltip(id, tooltip);
+    }
+
+    fn set_tray_menu(&self, id: TrayId, menu: Vec<TrayEntry>) {
+        self.trays.set_menu(id, menu);
+    }
+
+    fn remove_tray(&self, id: TrayId) {
+        self.trays.remove(id);
+    }
+
+    fn end_session(&self) {
+        self.trays.remove_all();
+    }
+
     fn choose(&self, request: DialogRequest, done: Done<Vec<std::path::PathBuf>>) {
         dialogs::choose(request, done);
     }
