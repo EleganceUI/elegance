@@ -16,7 +16,10 @@ mod window;
 pub use app::{App, AppHandle};
 pub use attention::request_attention;
 pub use backend::{Backend, OffscreenBackend, Shown, SurfaceBackend};
-pub use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier};
+pub use elg_platform::{
+    GesturePhase, InputEvent, Key, Modifiers, PointerButton, TitleBar, WindowMaterial,
+    primary_modifier,
+};
 pub use error::AppError;
 pub use view_content::ViewContent;
 pub use window::{Built, FrameRequest, WindowContent, WindowDesc, WindowHandle};

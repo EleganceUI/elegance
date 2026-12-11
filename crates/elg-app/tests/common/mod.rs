@@ -165,6 +165,8 @@ pub struct Control {
     pub destroyed: RefCell<Vec<WindowId>>,
     /// The windows that were made, with their titles, in order. Popups are not here.
     pub created: RefCell<Vec<(WindowId, String)>>,
+    /// What each of those windows was asked for, in the same order.
+    pub descs: RefCell<Vec<WindowDesc>>,
     pub waits: Cell<u64>,
     /// How many windows can be made before making one fails.
     pub window_limit: Cell<Option<usize>>,
@@ -323,6 +325,7 @@ impl Platform for FakePlatform {
                 .created
                 .borrow_mut()
                 .push((id, desc.title.clone()));
+            self.control.descs.borrow_mut().push(desc.clone());
         }
 
         let log = Rc::new(WindowLog::default());

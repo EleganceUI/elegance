@@ -5,8 +5,8 @@ use crate::popup::{PopupRequests, WindowPopups};
 use crate::text_input::{TextInputRequest, TextInputRequests};
 use elg_display::Scene;
 use elg_geometry::{Rect, Size};
-use elg_platform::InputEvent;
 use elg_platform::WindowDesc as PlatformWindowDesc;
+use elg_platform::{InputEvent, TitleBar, WindowMaterial};
 use elg_render::{Callback, WindowPresentation};
 use elg_ui::Fonts;
 use std::cell::{Cell, RefCell};
@@ -22,6 +22,12 @@ pub struct WindowDesc {
     pub min_size: Option<Size>,
     /// Whether to ask once, as the window is made, for it to be fullscreen.
     pub fullscreen: bool,
+    pub title_bar: TitleBar,
+    /// Whether what is behind the window shows through where the content is clear. Where the system
+    /// cannot, the window is opaque.
+    pub transparent: bool,
+    /// What the system draws behind the content of a window that shows through, where it can.
+    pub material: WindowMaterial,
 }
 
 impl Default for WindowDesc {
@@ -33,6 +39,9 @@ impl Default for WindowDesc {
             resizable: true,
             min_size: None,
             fullscreen: false,
+            title_bar: TitleBar::System,
+            transparent: false,
+            material: WindowMaterial::None,
         }
     }
 }
@@ -54,6 +63,27 @@ impl WindowDesc {
 
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.resizable = resizable;
+
+        self
+    }
+
+    /// What the frame of the window is: with `Hidden` the app draws it, and makes its own controls.
+    pub fn title_bar(mut self, title_bar: TitleBar) -> Self {
+        self.title_bar = title_bar;
+
+        self
+    }
+
+    /// Lets what is behind the window show through where the content is clear.
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+
+        self
+    }
+
+    /// What the system draws behind the content of a window that shows through.
+    pub fn material(mut self, material: WindowMaterial) -> Self {
+        self.material = material;
 
         self
     }
@@ -81,6 +111,9 @@ impl WindowDesc {
             resizable: self.resizable,
             fullscreen: self.fullscreen,
             popup: None,
+            title_bar: self.title_bar,
+            transparent: self.transparent,
+            material: self.material,
         }
     }
 }

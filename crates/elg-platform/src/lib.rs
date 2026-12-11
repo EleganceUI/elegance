@@ -42,6 +42,32 @@ pub struct PopupSpec {
     pub tooltip: bool,
 }
 
+/// What the frame of a window is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TitleBar {
+    /// The window system's own title bar and frame.
+    #[default]
+    System,
+    /// No frame and no title bar: the app draws what it wants, and says which of its views drag the
+    /// window and where its edges are. On macOS the window keeps its edges and its shadow, and loses
+    /// its title and its buttons.
+    Hidden,
+    /// The content goes under the title bar and the controls of the system stay over it, as the
+    /// traffic lights do on macOS. Where there is no such thing it is the same as `System`.
+    Integrated,
+}
+
+/// What a window system draws behind a window that is see-through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WindowMaterial {
+    #[default]
+    None,
+    Sidebar,
+    UnderWindow,
+    Mica,
+    Acrylic,
+}
+
 /// How a window is asked for. Sizes are in points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowDesc {
@@ -57,6 +83,13 @@ pub struct WindowDesc {
     /// Set for a popup, which is borderless, transparent and above its parent, and is placed with
     /// [`Platform::set_popup_frame`]. Only where [`Platform::supports_popups`] says so.
     pub popup: Option<PopupSpec>,
+    pub title_bar: TitleBar,
+    /// Whether what is behind the content shows through where it is clear. Where the window system
+    /// cannot, the window is opaque.
+    pub transparent: bool,
+    /// What the window system draws behind the content, for a window that is see-through. Not every
+    /// platform draws one: it is as `None` where it does not.
+    pub material: WindowMaterial,
 }
 
 impl Default for WindowDesc {
@@ -68,6 +101,9 @@ impl Default for WindowDesc {
             resizable: true,
             fullscreen: false,
             popup: None,
+            title_bar: TitleBar::System,
+            transparent: false,
+            material: WindowMaterial::None,
         }
     }
 }

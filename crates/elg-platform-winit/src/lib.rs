@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 mod access;
+mod chrome;
 mod input;
 
 use input::{Translator, key_events, key_of};
@@ -267,8 +268,11 @@ impl State {
                     .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
             }
 
+            // A popup has no frame and shows through, as it is its own kind of window below.
             if let Some(popup) = desc.popup {
                 attributes = popup_attributes(attributes, popup, event_loop);
+            } else {
+                attributes = chrome::apply(attributes, &desc);
             }
 
             let result = match event_loop.create_window(attributes) {
