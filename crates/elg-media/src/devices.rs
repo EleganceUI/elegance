@@ -44,6 +44,32 @@ pub fn audio_input_devices() -> Vec<AudioDevice> {
     list(host.input_devices().into_iter().flatten(), default)
 }
 
+/// The output device with `id`, or the default for an empty id.
+pub(crate) fn output_device(id: &str) -> Option<cpal::Device> {
+    let host = cpal::default_host();
+
+    if id.is_empty() {
+        return host.default_output_device();
+    }
+
+    host.output_devices()
+        .ok()?
+        .find(|device| device.name().is_ok_and(|name| id_of(&name) == id))
+}
+
+/// The input device with `id`, or the default for an empty id.
+pub(crate) fn input_device(id: &str) -> Option<cpal::Device> {
+    let host = cpal::default_host();
+
+    if id.is_empty() {
+        return host.default_input_device();
+    }
+
+    host.input_devices()
+        .ok()?
+        .find(|device| device.name().is_ok_and(|name| id_of(&name) == id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

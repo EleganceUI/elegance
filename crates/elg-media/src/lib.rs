@@ -2,17 +2,26 @@
 //!
 //! Sounds are played by one mixer that the system's default output is given, files are decoded as
 //! WAV, FLAC and MP3 by Symphonia, and the devices are reached through CPAL. What a view shows of
-//! a player (its position, its state) is reactive state of the UI thread, which the threads that
-//! work on audio update through [`Remote`].
+//! a player (its position, its state) or of a recorder (its level, its length) is reactive state
+//! of the UI thread, which the threads that work on audio update through [`Remote`].
 
 mod audio;
 mod decode;
 mod devices;
 mod mixer;
+mod recorder;
 mod remote;
+mod stream;
 mod wav;
 
 pub use audio::{AudioPlayer, PlayOptions, Sound};
 pub use devices::{AudioDevice, audio_input_devices, audio_output_devices};
+pub use recorder::{AudioRecorder, AudioRecorderOptions, SamplesFn};
 pub use remote::{Remote, RemoteSetter};
+pub use stream::{AudioStream, AudioStreamOptions, RenderFn, StreamWriter};
 pub use wav::encode_wav;
+
+/// Tests that wait for what other threads post to the UI thread take this: the queue of UI tasks
+/// is shared by the whole process, so two of them would take each other's tasks.
+#[cfg(test)]
+pub(crate) static UI_TASKS: std::sync::Mutex<()> = std::sync::Mutex::new(());
