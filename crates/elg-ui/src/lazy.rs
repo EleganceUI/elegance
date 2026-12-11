@@ -13,12 +13,12 @@ use crate::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
-use elg_display::{Command, RectCommand};
 use elg_geometry::{
     Axis, CornerRadii, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Scope, effect, on_scope_end, untrack};
+use elg_render::display::{Command, RectCommand};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};

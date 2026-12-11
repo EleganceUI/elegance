@@ -4,11 +4,11 @@
 mod common;
 
 use common::{Window, test_fonts};
-use elg_display::{BoxShadowCommand, Command, RectCommand};
 use elg_geometry::{ProposedSize, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
 use elg_reactive::State;
+use elg_render::display::{BoxShadowCommand, Command, RectCommand};
 use elg_ui::{
     EnvironmentValues, EventExt, FontsKey, IntoView, KeyKind, Mount, SwitchToggleStyle, Text,
     ThemeColor, TintKey, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle, TreeRef, View,

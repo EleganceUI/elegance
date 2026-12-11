@@ -3,9 +3,9 @@
 mod common;
 
 use common::{Window, square};
-use elg_display::{Clip, Command};
 use elg_geometry::Rect;
 use elg_paint::ShapeStyle;
+use elg_render::display::{Clip, Command};
 use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
     HSplitView, IntoView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions, Text,

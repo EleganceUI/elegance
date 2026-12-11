@@ -5,11 +5,11 @@
 mod common;
 
 use common::{Clock, Window};
-use elg_display::{Clip, Command, GlyphRun, RectCommand};
 use elg_geometry::Rect;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers, primary_modifier, word_modifier};
 use elg_reactive::State;
+use elg_render::display::{Clip, Command, GlyphRun, RectCommand};
 use elg_ui::{
     EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, PointerStyle, TextArea, TextField,
     TextFieldExt, TextInputEvent, ThemeColor, TintKey, ViewExt,

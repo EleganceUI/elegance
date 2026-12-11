@@ -4,8 +4,8 @@
 mod common;
 
 use common::{Window, square};
-use elg_display::Command;
 use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{ForEach, IntoView, Text, VStack, ViewExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

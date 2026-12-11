@@ -8,9 +8,7 @@ rust-version.workspace = true
 [dependencies]
 elg-animation.workspace = true
 elg-core.workspace = true
-elg-display.workspace = true
 elg-geometry.workspace = true
-elg-gpu.workspace = true
 elg-paint.workspace = true
 elg-platform = { workspace = true, features = ["system"] }
 elg-media.workspace = true

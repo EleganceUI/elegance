@@ -1,9 +1,9 @@
 //! What a frame is drawn from: the commands that elements add, in painter's order, and the helpers
 //! that move, measure and fade them.
 
-use elg_display::{Command, PathCommand};
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{Color, ColorMatrix, ShapeStyle};
+use elg_render::display::{Command, PathCommand};
 
 /// The commands of one frame, in logical points, and what is known about them while they are made.
 #[derive(Debug, Clone, Default)]
@@ -193,7 +193,7 @@ pub(crate) fn append_faded(list: &mut DisplayList, mut commands: Vec<Command>, o
     };
 
     list.commands
-        .push(Command::Layer(Box::new(elg_display::Layer {
+        .push(Command::Layer(Box::new(elg_render::display::Layer {
             bounds,
             opacity,
             shadow: None,
@@ -396,7 +396,7 @@ pub(crate) fn scaled(commands: &mut [Command], scale: f32, pivot: Point) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elg_display::{GlyphRun, InnerShadowCommand, PlacedGlyph};
+    use elg_render::display::{GlyphRun, InnerShadowCommand, PlacedGlyph};
 
     #[test]
     fn scaling_reaches_text_and_inner_shadows() {

@@ -1,15 +1,15 @@
 //! The render thread: takes what the UI thread posts, draws each window's frame, shows it, and says
 //! what became of it.
 
+use crate::display::PixelRect;
+use crate::gpu::{
+    Effects, FrameOutcome as Drew, FrameRenderer, GlyphMode, GpuContext, GpuOptions, RawWindow,
+    Shown, SurfacePresenter,
+};
 use crate::{
     FrameMailbox, FrameOutcome, FrameResult, Presenter, WindowFrame, WindowId, was_presented,
 };
 use elg_core::{Error, log_error};
-use elg_display::PixelRect;
-use elg_gpu::{
-    Effects, FrameOutcome as Drew, FrameRenderer, GlyphMode, GpuContext, GpuOptions, RawWindow,
-    Shown, SurfacePresenter,
-};
 use elg_text::FontLibrary;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
@@ -85,7 +85,7 @@ struct Window {
     unanswered: Option<u64>,
     /// The sources of video the window drew last, each with the version it was drawn at: a source
     /// that has a newer one is drawn again without a frame from the UI thread.
-    sources: Vec<(Arc<dyn elg_display::FrameSource>, u64)>,
+    sources: Vec<(Arc<dyn crate::display::FrameSource>, u64)>,
     /// The sources that were asked to wake the thread, by their numbers.
     watching: std::collections::HashSet<u64>,
 }
@@ -245,7 +245,7 @@ impl Worker {
 
         // The versions of the sources are read before the frame is drawn from them: one that gets
         // a new frame meanwhile is drawn again.
-        window.sources = elg_display::sources_of(&frame.scene)
+        window.sources = crate::display::sources_of(&frame.scene)
             .into_iter()
             .map(|source| {
                 let version = source.version();

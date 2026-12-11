@@ -426,9 +426,9 @@ fn a_handler_that_moves_focus_as_it_loses_it_is_not_told_it_gained_what_it_no_lo
 #[test]
 fn a_view_that_takes_focus_has_the_ring_drawn_around_it_when_focus_came_by_tab_and_not_by_a_press()
 {
-    use elg_display::Command;
     use elg_geometry::{Point, ProposedSize, Rect};
     use elg_platform::Key;
+    use elg_render::display::Command;
     use elg_ui::KeyKind;
 
     let mut window = Window::fill(common::small_square().focusable(true));

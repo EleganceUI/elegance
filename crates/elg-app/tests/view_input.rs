@@ -8,10 +8,10 @@ use elg_app::{
     Built, FrameRequest, InputEvent, Key, Modifiers, PointerButton, ViewContent, WindowContent,
     WindowDesc, WindowHandle,
 };
-use elg_display::{Command, Scene};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Event, WindowId};
 use elg_reactive::State;
+use elg_render::display::{Command, Scene};
 use elg_ui::{
     EffectsExt, EventExt, HoverDelay, IntoView, Rectangle, ShapeExt, Text, TextField, View, ViewExt,
 };

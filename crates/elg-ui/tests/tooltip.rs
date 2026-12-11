@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Clock, Window, square};
-use elg_display::Command;
+use elg_render::display::Command;
 use elg_ui::{
     Button, EventExt, FloatingBoundary, IntoView, TooltipExt, TooltipOptions, View, ViewExt,
     window_layer,

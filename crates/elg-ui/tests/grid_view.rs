@@ -5,9 +5,9 @@
 mod common;
 
 use common::{Window, square};
-use elg_display::Command;
 use elg_geometry::{Alignment, HorizontalAlignment, Rect, Size, VerticalAlignment};
 use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{ForEach, Grid, GridExt, GridItem, GridRow, HGrid, IntoView, VGrid, View, ViewExt};
 
 const INFINITY: f32 = f32::INFINITY;

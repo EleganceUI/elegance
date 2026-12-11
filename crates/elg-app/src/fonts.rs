@@ -165,8 +165,8 @@ mod tests {
 
     #[test]
     fn text_in_the_system_font_is_drawn_with_glyphs() {
-        use elg_display::Command;
         use elg_geometry::{Point, ProposedSize};
+        use elg_render::display::Command;
         use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
 
         let Some(fonts) = system_fonts() else {
@@ -196,8 +196,8 @@ mod tests {
 
     #[test]
     fn text_with_a_character_the_system_font_lacks_is_drawn_in_a_run_of_a_fallback_font() {
-        use elg_display::Command;
         use elg_geometry::{Point, ProposedSize};
+        use elg_render::display::Command;
         use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
 
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../elg-text/tests/data");
@@ -251,8 +251,8 @@ mod tests {
 
     #[test]
     fn an_emoji_in_text_is_drawn_in_colour_by_the_layers_of_an_emoji_font() {
-        use elg_display::Command;
         use elg_geometry::{Point, ProposedSize};
+        use elg_render::display::Command;
         use elg_text::FieldKind;
         use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
 
@@ -318,8 +318,8 @@ mod tests {
 
     #[test]
     fn the_noto_color_emoji_of_the_system_draws_an_emoji_as_a_picture_of_the_size_of_the_text() {
-        use elg_display::Command;
         use elg_geometry::{Point, ProposedSize};
+        use elg_render::display::Command;
         use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
 
         let Some(path) = emoji_font_candidates()

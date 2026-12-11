@@ -4,11 +4,11 @@
 mod common;
 
 use common::{Window, test_fonts};
-use elg_display::{Command, PathCommand, RectCommand};
 use elg_geometry::{ProposedSize, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
 use elg_reactive::State;
+use elg_render::display::{Command, PathCommand, RectCommand};
 use elg_ui::{
     BoxCheckboxStyle, Checkbox, CheckboxExt, EnvironmentValues, EventExt, FontsKey, IntoView,
     KeyKind, Mount, Text, ThemeColor, TintKey, TreeRef,

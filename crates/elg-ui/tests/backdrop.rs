@@ -3,9 +3,9 @@
 mod common;
 
 use common::Window;
-use elg_display::Command;
 use elg_paint::{BackdropFill, Color, ShapeStyle};
 use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{
     BackdropExt, BackdropOptions, Capsule, DecorationExt, IntoProp, IntoView, ShapeExt, ThemeBlur,
 };

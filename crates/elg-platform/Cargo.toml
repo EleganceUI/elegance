@@ -7,7 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 elg-core.workspace = true
-elg-display.workspace = true
+elg-render.workspace = true
 elg-geometry.workspace = true
 elg-media.workspace = true
 raw-window-handle.workspace = true
@@ -48,10 +48,8 @@ system = [
 
 [dev-dependencies]
 elg-geometry.workspace = true
-elg-gpu.workspace = true
 elg-paint.workspace = true
 elg-reactive.workspace = true
-elg-render.workspace = true
 image.workspace = true
 
 [lints]

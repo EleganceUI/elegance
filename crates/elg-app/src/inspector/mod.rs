@@ -98,7 +98,7 @@ impl Host {
     pub fn on_target_frame(
         &mut self,
         window: WindowId,
-        scene: &mut elg_display::Scene,
+        scene: &mut elg_render::display::Scene,
         build_seconds: f64,
         now: f64,
     ) {
@@ -413,8 +413,8 @@ mod tests {
         (host, model, mount)
     }
 
-    fn scene_of(commands: usize) -> elg_display::Scene {
-        use elg_display::{Command, RectCommand};
+    fn scene_of(commands: usize) -> elg_render::display::Scene {
+        use elg_render::display::{Command, RectCommand};
 
         let rect = Command::Rect(RectCommand {
             rect: elg_geometry::Rect::new(0.0, 0.0, 1.0, 1.0),
@@ -424,7 +424,7 @@ mod tests {
             border_width: 0.0,
         });
 
-        elg_display::Scene {
+        elg_render::display::Scene {
             size: elg_geometry::Size::new(100.0, 100.0),
             scale: 1.0,
             background: elg_paint::Color::WHITE,

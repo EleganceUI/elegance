@@ -2,10 +2,10 @@
 //! test pins these at the view level, so the display lists are traced by hand from the C++
 //! painting code.
 
-use elg_display::{Command, Layer};
 use elg_geometry::{FillRule, Path, Point, ProposedSize, Rect};
 use elg_paint::{BlendMode, Color, ColorMatrix, Shadow, ShapeStyle, UnitPoint};
 use elg_reactive::{State, flush_effects};
+use elg_render::display::{Command, Layer};
 use elg_ui::{
     AnchorOptions, ColorFilter, EffectsExt, EnvironmentValues, IntoProp, Mount, Rectangle, Shape,
     ShapeExt, TreeRef, View, ViewExt,
@@ -70,7 +70,7 @@ fn only_layer(commands: &[Command]) -> &Layer {
     }
 }
 
-fn rect_of(command: &Command) -> &elg_display::RectCommand {
+fn rect_of(command: &Command) -> &elg_render::display::RectCommand {
     match command {
         Command::Rect(rect) => rect,
         other => panic!("not a rectangle: {other:?}"),

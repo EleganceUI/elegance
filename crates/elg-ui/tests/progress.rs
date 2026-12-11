@@ -4,10 +4,10 @@
 mod common;
 
 use common::{Clock, environment_with_fonts};
-use elg_display::Command;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
+use elg_render::display::Command;
 use elg_ui::{
     CircularProgressStyle, ColorScheme, ColorSchemeKey, EnvironmentExt, EnvironmentValues,
     IntoView, LinearProgressStyle, Mount, Progress, ProgressExt, ThemeColor, TintKey, TreeRef,

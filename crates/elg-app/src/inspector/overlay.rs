@@ -1,8 +1,8 @@
 //! The rectangles that mark elements of the inspected window, drawn over its content.
 
-use elg_display::{Command, RectCommand};
 use elg_geometry::CornerRadii;
 use elg_paint::{Color, ShapeStyle};
+use elg_render::display::{Command, RectCommand};
 use elg_ui::{ElementId, InspectedTree};
 
 /// The colour of the element that is selected.

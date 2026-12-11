@@ -6,8 +6,8 @@ mod common;
 use common::Window;
 use elg_core::ErrorKind;
 use elg_core::ui_tasks::run_ui_tasks;
-use elg_display::Command;
 use elg_geometry::Size;
+use elg_render::display::Command;
 use elg_ui::{
     ContentMode, FlexibleFrameOptions, Image, ImageLimits, IntoView, ViewExt, decode_image,
     probe_image, set_max_texture_side,
@@ -42,7 +42,7 @@ fn size_of(view: impl IntoView) -> Size {
 }
 
 /// What the window has drawn once the decoder is done: the commands of the pictures.
-fn drawn(window: &mut Window) -> Vec<elg_display::ImageCommand> {
+fn drawn(window: &mut Window) -> Vec<elg_render::display::ImageCommand> {
     for _ in 0..500 {
         run_ui_tasks();
         window.frame();

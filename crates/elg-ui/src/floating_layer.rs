@@ -732,12 +732,13 @@ impl ElementKind for FloatingLayerElement {
             }
 
             list.absorb(&inside);
-            list.commands
-                .push(elg_display::Command::Clip(elg_display::Clip {
+            list.commands.push(elg_render::display::Command::Clip(
+                elg_render::display::Clip {
                     rect: bounds,
                     radii: elg_geometry::CornerRadii::default(),
                     children: inside.commands,
-                }));
+                },
+            ));
 
             return;
         }

@@ -6,9 +6,9 @@ use crate::paint::DisplayList;
 use crate::prop::Prop;
 use crate::theme::TintKey;
 use crate::tree::ElementId;
-use elg_display::{Command, RectCommand};
 use elg_geometry::{CornerRadii, Rect};
 use elg_paint::{Color, ShapeStyle};
+use elg_render::display::{Command, RectCommand};
 
 /// How the ring is drawn: a band of `width` points that begins `gap` points outside the frame,
 /// with rounded corners, in the tint.

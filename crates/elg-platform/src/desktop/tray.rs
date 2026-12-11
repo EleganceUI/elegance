@@ -327,7 +327,7 @@ pub(crate) fn remove_all() {
 
 /// The picture of an icon: the one that was given, within limits, and the blue dot where there is
 /// none or it can't be read.
-fn picture_of(icon: Option<ImageSource>) -> Arc<elg_display::Image> {
+fn picture_of(icon: Option<ImageSource>) -> Arc<elg_render::display::Image> {
     if let Some(source) = icon {
         match source.decode(&ImageLimits::new(0, MAX_PICTURE_SIDE)) {
             Ok(picture) => return picture,
@@ -339,7 +339,7 @@ fn picture_of(icon: Option<ImageSource>) -> Arc<elg_display::Image> {
 }
 
 /// A blue dot, 32 pixels across, with a soft edge.
-pub fn default_picture() -> Arc<elg_display::Image> {
+pub fn default_picture() -> Arc<elg_render::display::Image> {
     const SIDE: u32 = 32;
     const RADIUS: f32 = 13.0;
     // 0x8AADF4.
@@ -361,7 +361,7 @@ pub fn default_picture() -> Arc<elg_display::Image> {
         }
     }
 
-    elg_display::Image::new(SIDE, SIDE, rgba)
+    elg_render::display::Image::new(SIDE, SIDE, rgba)
 }
 
 #[cfg(test)]

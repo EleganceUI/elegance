@@ -6,9 +6,9 @@
 
 use elg_app::{App, Built, FrameRequest, WindowContent, WindowDesc};
 use elg_core::ErrorKind;
-use elg_display::{Command, RectCommand, Scene};
 use elg_geometry::{CornerRadii, Rect};
 use elg_paint::{Color, ShapeStyle};
+use elg_render::display::{Command, RectCommand, Scene};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

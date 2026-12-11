@@ -4,10 +4,10 @@ mod common;
 
 use common::Window;
 use elg_animation::set_frame_time;
-use elg_display::Command;
 use elg_geometry::{Point, Rect};
 use elg_platform::{GesturePhase, Key, Modifiers};
 use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{
     BarNavigationStackStyle, Button, IntoView, KeyEvent, KeyKind, NavigationStack,
     NavigationStackConfiguration, NavigationStackOptions, NavigationStackStyle,

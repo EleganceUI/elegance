@@ -4,9 +4,9 @@ mod common;
 
 use common::Window;
 use elg_core::ui_tasks::run_ui_tasks;
-use elg_display::{Command, ContentMode, PixelFormat};
 use elg_geometry::{ProposedSize, Rect, Size};
 use elg_media::{EngineHost, MediaBackend, VideoEngine, VideoPlayer};
+use elg_render::display::{Command, ContentMode, PixelFormat};
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, IntoView,
     VideoControls, VideoView, build_accessibility_tree, perform_access_request,

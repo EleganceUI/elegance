@@ -1,12 +1,12 @@
 //! What views draw. The shape and stack numbers are those of the C++ golden display lists; the
 //! effects, which no C++ test pins, are traced by hand from the C++ code.
 
-use elg_display::{Clip, Command};
 use elg_geometry::{
     Alignment, CornerRadii, FillRule, Path, Point, ProposedSize, Rect, Size, StrokeStyle,
 };
 use elg_paint::{BlendMode, Color, Shadow, ShapeStyle};
 use elg_reactive::{State, flush_effects};
+use elg_render::display::{Clip, Command};
 use elg_ui::{
     ColorScheme, ColorSchemeKey, DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape,
     IntoView, Mount, Rectangle, Shape, ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt,
@@ -53,7 +53,7 @@ fn paint(view: &View) -> Vec<Command> {
     paint_in(view, ProposedSize::unspecified(), 1.0)
 }
 
-fn rect_of(command: &Command) -> &elg_display::RectCommand {
+fn rect_of(command: &Command) -> &elg_render::display::RectCommand {
     match command {
         Command::Rect(rect) => rect,
         other => panic!("not a rectangle: {other:?}"),

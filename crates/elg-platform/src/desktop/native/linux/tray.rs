@@ -233,7 +233,7 @@ pub fn flip(entries: &mut [TrayEntry], id: u32) -> Option<bool> {
 }
 
 /// The picture as the service takes it: ARGB32, in network byte order, so alpha first.
-pub fn argb_of(picture: &elg_display::Image) -> ksni::Icon {
+pub fn argb_of(picture: &elg_render::display::Image) -> ksni::Icon {
     let mut data = Vec::with_capacity(picture.rgba.len());
 
     for pixel in picture.rgba.chunks_exact(4) {
@@ -262,7 +262,7 @@ mod tests {
 
     #[test]
     fn a_picture_is_argb_with_alpha_first() {
-        let picture = elg_display::Image::new(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        let picture = elg_render::display::Image::new(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8]);
         let icon = argb_of(&picture);
 
         assert_eq!((icon.width, icon.height), (2, 1));

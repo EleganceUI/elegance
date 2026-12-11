@@ -102,11 +102,6 @@ fn main() -> ExitCode {
                 // strength and fewer effects are checked on the adapter they are meant for.
                 && run_with(
                     "cargo",
-                    &["test", "-p", "elg-gpu"],
-                    &[("ELG_GPU_SOFTWARE", "1")],
-                )
-                && run_with(
-                    "cargo",
                     &["test", "-p", "elg-render"],
                     &[("ELG_GPU_SOFTWARE", "1")],
                 )

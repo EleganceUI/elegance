@@ -2,7 +2,7 @@
 //! image comes from.
 
 use elg_core::Error;
-use elg_display::Image as Pixels;
+use elg_render::display::Image as Pixels;
 use image::metadata::Orientation;
 use image::{ImageDecoder, ImageReader};
 use std::io::Cursor;

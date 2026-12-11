@@ -5,8 +5,8 @@
 
 use elg_app::{App, Built, FrameRequest, WindowContent, WindowDesc};
 use elg_core::ErrorKind;
-use elg_display::Scene;
 use elg_paint::Color;
+use elg_render::display::Scene;
 
 struct Empty;
 

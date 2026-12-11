@@ -5,10 +5,10 @@ mod common;
 
 use common::{Window, square};
 use elg_animation::set_frame_time;
-use elg_display::{Command, RectCommand};
 use elg_geometry::{Point, Rect};
 use elg_platform::Key;
 use elg_reactive::State;
+use elg_render::display::{Command, RectCommand};
 use elg_ui::{
     ForEach, LazyHStack, LazyVStack, ScrollPosition, ScrollView, StackSeparators, ViewExt,
 };

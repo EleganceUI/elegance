@@ -5,8 +5,8 @@ mod common;
 use common::*;
 use elg_app::{App, AppError, Backend, WindowDesc};
 use elg_core::{AppCode, ErrorAction, ErrorKind};
-use elg_gpu::{GpuContext, GpuOptions, Shown};
 use elg_platform::{Event, WindowId};
+use elg_render::gpu::{GpuContext, GpuOptions, Shown};
 use elg_render::{FrameMailbox, Prepared, Presenter, RenderCommand, RenderThread};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -553,8 +553,8 @@ impl Presenter for Dying {
     fn show(
         &mut self,
         _context: &GpuContext,
-        _image: &elg_gpu::Target,
-        _damage: &[elg_display::PixelRect],
+        _image: &elg_render::gpu::Target,
+        _damage: &[elg_render::display::PixelRect],
     ) -> Shown {
         self.shown += 1;
 

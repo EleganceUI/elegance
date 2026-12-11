@@ -1,6 +1,6 @@
 //! Choosing the mode a camera captures in, and getting its frames into the shape the renderer takes.
 
-use elg_display::PixelFormat;
+use elg_render::display::PixelFormat;
 
 /// A format that a camera is asked for, best first: those that the renderer converts as they are,
 /// then MJPEG.

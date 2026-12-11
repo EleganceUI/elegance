@@ -166,7 +166,7 @@ mod tests {
     use super::*;
     use crate::backend::CameraDevice;
     use elg_core::ui_tasks::run_ui_tasks;
-    use elg_display::PixelFormat;
+    use elg_render::display::PixelFormat;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::thread::JoinHandle;
 

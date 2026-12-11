@@ -10,9 +10,9 @@ use crate::prop::{IntoProp, Prop};
 use crate::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_display::{BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, UnitPoint};
+use elg_render::display::{BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer};
 
 /// Whether the window is drawn with fewer effects, as on a CPU adapter: backdrop blurs are a flat tint,
 /// views are not blurred, and only the shadows of single shapes are drawn. A view can read it to choose

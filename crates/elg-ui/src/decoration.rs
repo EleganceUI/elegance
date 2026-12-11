@@ -8,9 +8,9 @@ use crate::prop::{IntoProp, Prop};
 use crate::shapes::{IntoShape, Shape};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_display::{Command, Layer};
 use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
 use elg_paint::{BlendMode, Color, ShapeStyle};
+use elg_render::display::{Command, Layer};
 
 /// Where the second view goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

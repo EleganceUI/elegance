@@ -204,7 +204,7 @@ fn the_renderer_is_told_which_windows_are_see_through_the_first_and_those_added_
     let mut h = Harness::new();
     let handle = h.app.handle();
     let told = Rc::new(RefCell::new(Vec::new()));
-    let (inside, _) = OffscreenBackend::new(elg_gpu::GpuOptions::from_env());
+    let (inside, _) = OffscreenBackend::new(elg_render::gpu::GpuOptions::from_env());
     let seen = Rc::new(Seen::default());
 
     h.app.window(

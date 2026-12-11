@@ -6,12 +6,12 @@
 //! no display it says so and ends well. The adapter must be one that can present, which under a
 //! virtual X server is the CPU one: run it with `ELG_GPU_SOFTWARE=1`.
 
-use elg_display::{Command, RectCommand, Scene};
 use elg_geometry::{CornerRadii, Rect, Size};
-use elg_gpu::{GpuOptions, RawWindow};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::windowing::WinitPlatform;
 use elg_platform::{Event, Platform, WindowDesc};
+use elg_render::display::{Command, RectCommand, Scene};
+use elg_render::gpu::{GpuOptions, RawWindow};
 use elg_render::{FrameMailbox, FrameOutcome, RenderCommand, RenderThread, WindowFrame, WindowId};
 use std::sync::Arc;
 use std::time::{Duration, Instant};

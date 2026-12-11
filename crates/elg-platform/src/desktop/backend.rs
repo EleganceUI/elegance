@@ -62,7 +62,7 @@ pub enum NotificationOutcome {
 /// What a tray icon is made with.
 #[derive(Debug, Clone)]
 pub struct TrayConfig {
-    pub picture: Arc<elg_display::Image>,
+    pub picture: Arc<elg_render::display::Image>,
     pub tooltip: String,
     pub menu: Vec<TrayEntry>,
 }

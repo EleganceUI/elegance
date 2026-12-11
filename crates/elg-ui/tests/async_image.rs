@@ -242,7 +242,7 @@ fn the_view_without_content_shows_the_picture_in_the_room_it_has() {
             .paint(window.root, 1.0)
             .commands
             .iter()
-            .any(|command| matches!(command, elg_display::Command::Image(_)));
+            .any(|command| matches!(command, elg_render::display::Command::Image(_)));
 
         if drawn {
             break;

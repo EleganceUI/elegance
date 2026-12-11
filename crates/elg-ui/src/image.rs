@@ -17,8 +17,8 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, View};
 use crate::view::{LowerContext, ViewNode};
 use elg_core::throw_usage;
-use elg_display::{Command, ImageCommand};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_render::display::{Command, ImageCommand};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -195,7 +195,7 @@ struct RasterElement {
     asset: Rc<ImageAsset>,
     scale: f32,
     resizable: bool,
-    pixels: Option<Arc<elg_display::Image>>,
+    pixels: Option<Arc<elg_render::display::Image>>,
 }
 
 impl ElementKind for RasterElement {

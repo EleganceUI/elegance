@@ -1,0 +1,165 @@
+//! Copying an image into another of the same size, in any format that can be drawn into.
+
+use crate::gpu::GpuContext;
+use std::collections::HashMap;
+
+struct Shared {
+    module: wgpu::ShaderModule,
+    group_layout: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+}
+
+/// The pipelines that copy an image into a target, made for each format of target that is asked
+/// for.
+#[derive(Default)]
+pub struct Blit {
+    shared: Option<Shared>,
+    pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
+    /// The device they were made for.
+    generation: u64,
+}
+
+impl Blit {
+    fn shared(&mut self, context: &GpuContext) -> &Shared {
+        self.shared.get_or_insert_with(|| {
+            let device = &context.device;
+
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("blit"),
+                source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/blit.wgsl").into()),
+            });
+
+            let group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("blit"),
+                entries: &[wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                }],
+            });
+
+            let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("blit"),
+                bind_group_layouts: &[Some(&group_layout)],
+                immediate_size: 0,
+            });
+
+            Shared {
+                module,
+                group_layout,
+                layout,
+            }
+        })
+    }
+
+    fn pipeline(
+        &mut self,
+        context: &GpuContext,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::RenderPipeline {
+        if let Some(found) = self.pipelines.get(&format) {
+            return found.clone();
+        }
+
+        let shared = self.shared(context);
+
+        let pipeline = context
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("blit"),
+                layout: Some(&shared.layout),
+                vertex: wgpu::VertexState {
+                    module: &shared.module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shared.module,
+                    entry_point: Some("fs_main"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: context.pipeline_cache(),
+            });
+
+        context.note_pipeline_made();
+        self.pipelines.insert(format, pipeline.clone());
+
+        pipeline
+    }
+
+    /// Draws all of `source` into `target`, which has the size of `source` and a view of `format`.
+    pub fn draw(
+        &mut self,
+        context: &GpuContext,
+        source: &wgpu::TextureView,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+    ) {
+        // What was made for a device that has been replaced is of no use.
+        if self.generation != context.generation() {
+            self.shared = None;
+            self.pipelines.clear();
+            self.generation = context.generation();
+        }
+
+        let pipeline = self.pipeline(context, format);
+        let shared = self.shared.as_ref().expect("made by pipeline");
+
+        let group = context
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blit"),
+                layout: &shared.group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(source),
+                }],
+            });
+
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("blit"),
+            });
+
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("blit"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: target,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+
+            pass.set_pipeline(&pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        }
+
+        context.queue.submit([encoder.finish()]);
+    }
+}

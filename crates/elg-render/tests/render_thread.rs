@@ -2,10 +2,10 @@
 //! one when `ELG_GPU_SOFTWARE=1`) with presenters that keep what they are shown.
 
 use elg_core::Error;
-use elg_display::{Command, RectCommand, Scene};
 use elg_geometry::{CornerRadii, Rect, Size};
-use elg_gpu::{GpuContext, GpuOptions};
 use elg_paint::{Color, ShapeStyle};
+use elg_render::display::{Command, RectCommand, Scene};
+use elg_render::gpu::{GpuContext, GpuOptions};
 use elg_render::{
     FrameMailbox, FrameOutcome, FrameResult, OffscreenPresenter, Prepared, Presenter, Record,
     RenderCommand, RenderThread, WindowFrame, WindowId,
@@ -471,7 +471,7 @@ fn word_scene(fonts: &elg_text::FontLibrary, font: elg_text::FontId) -> Arc<Scen
         .layout("HELLO", &elg_text::LayoutOptions::new(font, 24.0))
         .expect("the font is registered");
 
-    let run = elg_display::GlyphRun::from_layout(
+    let run = elg_render::display::GlyphRun::from_layout(
         fonts,
         &layout,
         elg_text::FieldKind::Multi,
@@ -549,7 +549,7 @@ fn text_whose_glyphs_arrive_later_is_drawn_again_without_a_new_frame_and_an_idle
     let Ok(context) = GpuContext::new(GpuOptions::from_env()) else {
         return;
     };
-    let mut reference = elg_gpu::FrameRenderer::new();
+    let mut reference = elg_render::gpu::FrameRenderer::new();
 
     reference.set_fonts(fonts);
     reference.set_full_redraw(true);
@@ -793,14 +793,14 @@ fn a_thread_that_does_not_stop_in_time_says_so_and_finishes_by_itself_later() {
 #[derive(Debug)]
 struct Wakes {
     id: u64,
-    frame: Mutex<Option<elg_display::VideoFrame>>,
+    frame: Mutex<Option<elg_render::display::VideoFrame>>,
     wakers: Mutex<Vec<std::sync::Weak<dyn Fn() + Send + Sync>>>,
 }
 
 impl Wakes {
     fn new() -> Arc<Self> {
         Arc::new(Self {
-            id: elg_display::next_source_id(),
+            id: elg_render::display::next_source_id(),
             frame: Mutex::new(None),
             wakers: Mutex::new(Vec::new()),
         })
@@ -808,13 +808,13 @@ impl Wakes {
 
     /// Shows a picture of one grey and tells the windows that show it.
     fn show(&self, frame_id: u64, grey: u8) {
-        *self.frame.lock().unwrap() = Some(elg_display::VideoFrame {
+        *self.frame.lock().unwrap() = Some(elg_render::display::VideoFrame {
             source: self.id,
             frame_id,
             width: 4,
             height: 4,
-            format: elg_display::PixelFormat::Bgra,
-            matrix: elg_display::YuvMatrix::Bt601,
+            format: elg_render::display::PixelFormat::Bgra,
+            matrix: elg_render::display::YuvMatrix::Bt601,
             full_range: true,
             pixels: vec![grey; 4 * 4 * 4].into(),
         });
@@ -827,7 +827,7 @@ impl Wakes {
     }
 }
 
-impl elg_display::FrameSource for Wakes {
+impl elg_render::display::FrameSource for Wakes {
     fn id(&self) -> u64 {
         self.id
     }
@@ -840,7 +840,7 @@ impl elg_display::FrameSource for Wakes {
             .map_or(0, |frame| frame.frame_id)
     }
 
-    fn frame(&self) -> Option<elg_display::VideoFrame> {
+    fn frame(&self) -> Option<elg_render::display::VideoFrame> {
         self.frame.lock().unwrap().clone()
     }
 
@@ -861,7 +861,7 @@ fn a_window_showing_a_source_of_video_is_drawn_again_when_the_source_has_a_new_f
         size: Size::new(16.0, 16.0),
         scale: 1.0,
         background: Color::BLACK,
-        commands: vec![Command::Video(elg_display::VideoCommand {
+        commands: vec![Command::Video(elg_render::display::VideoCommand {
             rect: Rect::new(0.0, 0.0, 16.0, 16.0),
             uv: Rect::new(0.0, 0.0, 1.0, 1.0),
             source: source.clone(),

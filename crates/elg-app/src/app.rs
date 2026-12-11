@@ -2,9 +2,9 @@
 
 use crate::{AppError, Backend, SurfaceBackend, WindowContent, WindowDesc};
 use elg_core::{Error, ErrorAction, ErrorKind};
-use elg_gpu::GpuOptions;
 use elg_platform::Platform;
 use elg_platform::windowing::WinitPlatform;
+use elg_render::gpu::GpuOptions;
 use elg_ui::Fonts;
 use std::cell::RefCell;
 use std::process::ExitCode;

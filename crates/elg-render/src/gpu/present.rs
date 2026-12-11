@@ -1,0 +1,410 @@
+//! Showing a window's image in the window: a surface made from the window's handle, kept the size of
+//! the image, made again when it is lost.
+
+use crate::display::PixelRect;
+use crate::gpu::{Blit, GpuContext, Target};
+use elg_core::{Error, log_error};
+use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
+
+/// A window as the render thread knows it: the handles a surface is made from, which own nothing.
+/// They stay with the presenter, so a surface that is lost can be made again.
+///
+/// The window belongs to the UI thread, which must destroy it. So the render thread holds no
+/// reference to it, only these handles, and the UI thread keeps the window alive until the render
+/// thread has dropped every surface made from them: until it has finished removing the window, and
+/// until the render thread has stopped.
+#[derive(Debug, Clone, Copy)]
+pub struct RawWindow {
+    display: RawDisplayHandle,
+    window: RawWindowHandle,
+}
+
+impl RawWindow {
+    /// The handles of a window.
+    ///
+    /// # Safety
+    ///
+    /// The window and its display must stay valid until after every surface made from these handles
+    /// has been dropped.
+    pub unsafe fn new(display: RawDisplayHandle, window: RawWindowHandle) -> Self {
+        Self { display, window }
+    }
+
+    /// A surface for the window, from `instance`.
+    pub fn make_surface(
+        &self,
+        instance: &wgpu::Instance,
+    ) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> {
+        let target = wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(self.display),
+            raw_window_handle: self.window,
+        };
+
+        // SAFETY: `RawWindow::new` makes its caller keep the handles valid for as long as the
+        // surface lives.
+        unsafe { instance.create_surface_unsafe(target) }
+    }
+}
+
+// SAFETY: the handles are plain values naming a window; nothing is done with the window itself.
+unsafe impl Send for RawWindow {}
+// SAFETY: as above.
+unsafe impl Sync for RawWindow {}
+
+/// What became of an image that was to be shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// It was given to the window system.
+    Presented,
+    /// It was not shown: the surface could not be had this time. The next image that is shown
+    /// answers for it.
+    Skipped,
+}
+
+/// The formats a surface is configured in, best first. The shaders write linear light and the
+/// hardware encodes it, so a format that is not sRGB is drawn through an sRGB view.
+const FORMATS: [wgpu::TextureFormat; 4] = [
+    wgpu::TextureFormat::Bgra8UnormSrgb,
+    wgpu::TextureFormat::Rgba8UnormSrgb,
+    wgpu::TextureFormat::Bgra8Unorm,
+    wgpu::TextureFormat::Rgba8Unorm,
+];
+
+/// The format to configure a surface in and the format to draw into it with, out of those it
+/// supports.
+fn choose_format(
+    supported: &[wgpu::TextureFormat],
+) -> Option<(wgpu::TextureFormat, wgpu::TextureFormat)> {
+    FORMATS
+        .into_iter()
+        .find(|format| supported.contains(format))
+        .map(|format| (format, format.add_srgb_suffix()))
+}
+
+/// How the surface of a window blends with what is behind it: not at all for a window that is not
+/// see-through, and by its alpha, where the system can, for one that is.
+fn choose_alpha(
+    supported: &[wgpu::CompositeAlphaMode],
+    transparent: bool,
+) -> wgpu::CompositeAlphaMode {
+    use wgpu::CompositeAlphaMode::*;
+
+    let order = if transparent {
+        [PreMultiplied, PostMultiplied, Opaque, Inherit]
+    } else {
+        [Opaque, Inherit, PreMultiplied, PostMultiplied]
+    };
+
+    order
+        .into_iter()
+        .find(|mode| supported.contains(mode))
+        .unwrap_or(Auto)
+}
+
+/// What to do about a surface that did not give a texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Fault {
+    /// Configure it again and try once more: it is out of date or was not ready in time.
+    Reconfigure,
+    /// Make a new surface and try once more.
+    NewSurface,
+    /// Give up on this image.
+    Skip,
+}
+
+fn fault_of(result: &wgpu::CurrentSurfaceTexture) -> Fault {
+    use wgpu::CurrentSurfaceTexture::*;
+
+    match result {
+        Timeout | Outdated => Fault::Reconfigure,
+        Lost => Fault::NewSurface,
+        Occluded | Validation | Success(_) | Suboptimal(_) => Fault::Skip,
+    }
+}
+
+struct Configured {
+    size: (u32, u32),
+    /// The device the surface was configured for.
+    generation: u64,
+    view_format: wgpu::TextureFormat,
+}
+
+/// Shows images in one window.
+pub struct SurfacePresenter {
+    window: RawWindow,
+    surface: wgpu::Surface<'static>,
+    configured: Option<Configured>,
+    /// Set when the surface reported that its configuration no longer fits.
+    stale: bool,
+    surfaces_made: u64,
+    blit: Blit,
+    /// Whether the window is see-through.
+    transparent: bool,
+}
+
+impl SurfacePresenter {
+    /// A presenter for `window`. `surface` is the one `GpuContext::new_for_surface` made for it, if
+    /// the context was made for this window; otherwise one is made here.
+    pub fn new(
+        context: &GpuContext,
+        window: RawWindow,
+        surface: Option<wgpu::Surface<'static>>,
+    ) -> Result<Self, Error> {
+        let surface = match surface {
+            Some(surface) => surface,
+            None => make_surface(context, &window)?,
+        };
+
+        Ok(Self {
+            window,
+            surface,
+            configured: None,
+            stale: false,
+            surfaces_made: 1,
+            blit: Blit::default(),
+            transparent: false,
+        })
+    }
+
+    /// Makes the surface blend with what is behind the window by the alpha of what is drawn, as a
+    /// window that is see-through needs, where the system can.
+    pub fn transparent(mut self, transparent: bool) -> Self {
+        self.transparent = transparent;
+
+        self
+    }
+
+    /// The window's surface, for choosing a device that can present to it.
+    pub fn surface(&self) -> &wgpu::Surface<'static> {
+        &self.surface
+    }
+
+    /// How many surfaces have been made. A new one shows nothing of what the window showed, so the
+    /// whole window must be drawn again when this changes.
+    pub fn surfaces_made(&self) -> u64 {
+        self.surfaces_made
+    }
+
+    /// Makes the surface fit `size` and the device, when it does not already.
+    fn prepare(&mut self, context: &GpuContext, size: (u32, u32)) -> bool {
+        if size.0 == 0 || size.1 == 0 {
+            return false;
+        }
+
+        let fits = !self.stale
+            && self
+                .configured
+                .as_ref()
+                .is_some_and(|c| c.size == size && c.generation == context.generation());
+
+        if fits {
+            return true;
+        }
+
+        let capabilities = self.surface.get_capabilities(&context.adapter);
+
+        let Some((format, view_format)) = choose_format(&capabilities.formats) else {
+            log_error("the window's surface has no format to draw in");
+
+            return false;
+        };
+
+        let view_formats = if view_format == format {
+            Vec::new()
+        } else {
+            vec![view_format]
+        };
+
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: size.0,
+            height: size.1,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: choose_alpha(&capabilities.alpha_modes, self.transparent),
+            view_formats,
+            // The backend's choice, which for these formats is sRGB.
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+
+        self.surface.configure(&context.device, &config);
+        self.stale = false;
+        self.configured = Some(Configured {
+            size,
+            generation: context.generation(),
+            view_format,
+        });
+
+        true
+    }
+
+    /// Shows `image`, the window's whole image, in the window. `damage` is the part of it that
+    /// changed since the last image shown, as a hint to the window system; empty for all of it.
+    pub fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
+        let size = (image.width, image.height);
+
+        if !self.prepare(context, size) {
+            return Shown::Skipped;
+        }
+
+        // A second try, after what the first one's fault asked for.
+        for attempt in 0..2 {
+            match self.surface.get_current_texture() {
+                wgpu::CurrentSurfaceTexture::Success(texture) => {
+                    return self.present(context, texture, image, damage);
+                }
+                wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
+                    // Shown now, and configured again for the next.
+                    self.stale = true;
+
+                    return self.present(context, texture, image, damage);
+                }
+                failed => {
+                    let fault = fault_of(&failed);
+
+                    if attempt == 1 || fault == Fault::Skip {
+                        return Shown::Skipped;
+                    }
+
+                    if fault == Fault::NewSurface && !self.replace_surface(context) {
+                        return Shown::Skipped;
+                    }
+
+                    self.stale = true;
+                }
+            }
+
+            if !self.prepare(context, size) {
+                return Shown::Skipped;
+            }
+        }
+
+        Shown::Skipped
+    }
+
+    fn replace_surface(&mut self, context: &GpuContext) -> bool {
+        match make_surface(context, &self.window) {
+            Ok(surface) => {
+                self.surface = surface;
+                self.configured = None;
+                self.surfaces_made += 1;
+
+                true
+            }
+            Err(error) => {
+                log_error(&format!("could not make a new surface: {error}"));
+
+                false
+            }
+        }
+    }
+
+    fn present(
+        &mut self,
+        context: &GpuContext,
+        texture: wgpu::SurfaceTexture,
+        image: &Target,
+        damage: &[PixelRect],
+    ) -> Shown {
+        let Some(view_format) = self.configured.as_ref().map(|c| c.view_format) else {
+            return Shown::Skipped;
+        };
+
+        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(view_format),
+            ..Default::default()
+        });
+
+        self.blit.draw(context, &image.view, &view, view_format);
+
+        let rects: Vec<wgpu::Rect<u32>> = damage
+            .iter()
+            .map(|rect| wgpu::Rect {
+                x: rect.x as u32,
+                y: rect.y as u32,
+                w: rect.width,
+                h: rect.height,
+            })
+            .collect();
+
+        context.queue.present_with_damage(texture, &rects);
+
+        Shown::Presented
+    }
+}
+
+fn make_surface(context: &GpuContext, window: &RawWindow) -> Result<wgpu::Surface<'static>, Error> {
+    window
+        .make_surface(&context.instance)
+        .map_err(|e| Error::gpu(format!("could not make a surface for the window: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::CompositeAlphaMode as Alpha;
+    use wgpu::TextureFormat as Format;
+
+    #[test]
+    fn the_best_supported_format_is_chosen_and_drawn_into_through_an_srgb_view() {
+        assert_eq!(
+            choose_format(&[Format::Bgra8Unorm, Format::Bgra8UnormSrgb]),
+            Some((Format::Bgra8UnormSrgb, Format::Bgra8UnormSrgb))
+        );
+        assert_eq!(
+            choose_format(&[Format::Rgba8Unorm, Format::Rgba8UnormSrgb]),
+            Some((Format::Rgba8UnormSrgb, Format::Rgba8UnormSrgb))
+        );
+        assert_eq!(
+            choose_format(&[Format::Rgba8Unorm, Format::Bgra8Unorm]),
+            Some((Format::Bgra8Unorm, Format::Bgra8UnormSrgb))
+        );
+        assert_eq!(choose_format(&[Format::Rgba16Float]), None);
+    }
+
+    #[test]
+    fn a_see_through_window_prefers_the_modes_that_blend_by_alpha() {
+        assert_eq!(
+            choose_alpha(
+                &[Alpha::Opaque, Alpha::PostMultiplied, Alpha::PreMultiplied],
+                true
+            ),
+            Alpha::PreMultiplied
+        );
+        assert_eq!(
+            choose_alpha(&[Alpha::Opaque, Alpha::PostMultiplied], true),
+            Alpha::PostMultiplied
+        );
+        // With nothing to blend by it is drawn opaque.
+        assert_eq!(choose_alpha(&[Alpha::Opaque], true), Alpha::Opaque);
+    }
+
+    #[test]
+    fn an_opaque_window_prefers_opaque_then_inherit() {
+        assert_eq!(
+            choose_alpha(&[Alpha::PreMultiplied, Alpha::Opaque], false),
+            Alpha::Opaque
+        );
+        assert_eq!(
+            choose_alpha(&[Alpha::PostMultiplied, Alpha::Inherit], false),
+            Alpha::Inherit
+        );
+        assert_eq!(
+            choose_alpha(&[Alpha::PostMultiplied], false),
+            Alpha::PostMultiplied
+        );
+        assert_eq!(choose_alpha(&[], false), Alpha::Auto);
+    }
+
+    #[test]
+    fn a_timeout_or_outdated_surface_is_configured_again_and_a_lost_one_is_made_again() {
+        use wgpu::CurrentSurfaceTexture as Result;
+
+        assert_eq!(fault_of(&Result::Timeout), Fault::Reconfigure);
+        assert_eq!(fault_of(&Result::Outdated), Fault::Reconfigure);
+        assert_eq!(fault_of(&Result::Lost), Fault::NewSurface);
+        assert_eq!(fault_of(&Result::Occluded), Fault::Skip);
+        assert_eq!(fault_of(&Result::Validation), Fault::Skip);
+    }
+}

@@ -3,8 +3,8 @@
 
 use elg_core::log_warning;
 use elg_core::ui_tasks::post_ui_task;
-use elg_display::Image as Pixels;
 use elg_reactive::{State, without_scope};
+use elg_render::display::Image as Pixels;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;

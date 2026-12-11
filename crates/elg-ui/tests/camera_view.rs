@@ -4,11 +4,11 @@ mod common;
 
 use common::Window;
 use elg_core::ui_tasks::run_ui_tasks;
-use elg_display::{Command, ContentMode, PixelFormat};
 use elg_geometry::{ProposedSize, Rect, Size};
 use elg_media::{
     Camera, CameraDevice, CameraEngine, CameraOptions, CameraRequest, EngineHost, MediaBackend,
 };
+use elg_render::display::{Command, ContentMode, PixelFormat};
 use elg_ui::{CameraView, IntoView};
 use std::sync::{Arc, Mutex};
 

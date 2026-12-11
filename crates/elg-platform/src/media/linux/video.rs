@@ -2,8 +2,8 @@
 //! pictures go to an appsink as NV12, which is packed and pushed to the player's feed.
 
 use elg_core::log_warning;
-use elg_display::{FrameData, PixelFormat, YuvMatrix};
 use elg_media::{EngineHost, VideoEngine};
+use elg_render::display::{FrameData, PixelFormat, YuvMatrix};
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use gstreamer_app as gst_app;

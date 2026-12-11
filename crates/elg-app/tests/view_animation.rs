@@ -8,10 +8,10 @@ use elg_animation::{Animation, with_animation};
 use elg_app::{
     Built, FrameRequest, InputEvent, ViewContent, WindowContent, WindowDesc, WindowHandle,
 };
-use elg_display::{Command, Scene};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Event;
 use elg_reactive::State;
+use elg_render::display::{Command, Scene};
 use elg_ui::{ForEach, IntoView, Rectangle, ShapeExt, VStack, ViewExt};
 use std::cell::RefCell;
 use std::rc::Rc;

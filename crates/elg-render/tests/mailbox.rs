@@ -1,9 +1,9 @@
 //! The mailbox between the UI thread and the render thread, as the render thread and the UI
 //! thread use it.
 
-use elg_display::Scene;
 use elg_geometry::Size;
 use elg_paint::Color;
+use elg_render::display::Scene;
 use elg_render::{FrameMailbox, FrameOutcome, FrameResult, WindowFrame, WindowId, was_presented};
 use std::sync::{
     Arc,

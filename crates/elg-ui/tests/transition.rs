@@ -4,9 +4,9 @@ mod common;
 
 use common::{Window, square};
 use elg_animation::{Animation, Transition, set_frame_time, with_animation};
-use elg_display::Command;
 use elg_geometry::Size;
 use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{ForEach, If, TransitionExt, VStack, ViewExt};
 
 fn layout(window: &mut Window) {

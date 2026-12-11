@@ -7,14 +7,15 @@ rust-version.workspace = true
 
 [dependencies]
 elg-core.workspace = true
-elg-display.workspace = true
-elg-gpu.workspace = true
+elg-geometry.workspace = true
+elg-paint.workspace = true
 elg-text.workspace = true
 wgpu.workspace = true
-elg-paint.workspace = true
+pollster = "0.4"
+bytemuck = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-elg-geometry.workspace = true
+ttf-parser = "0.25"
 
 [lints]
 workspace = true

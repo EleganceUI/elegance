@@ -991,9 +991,7 @@ version = "0.1.0"
 dependencies = [
  "elg-animation",
  "elg-core",
- "elg-display",
  "elg-geometry",
- "elg-gpu",
  "elg-media",
  "elg-paint",
  "elg-platform",
@@ -1008,35 +1006,10 @@ name = "elg-core"
 version = "0.1.0"
 
 [[package]]
-name = "elg-display"
-version = "0.1.0"
-dependencies = [
- "elg-core",
- "elg-geometry",
- "elg-paint",
- "elg-text",
-]
-
-[[package]]
 name = "elg-geometry"
 version = "0.1.0"
 dependencies = [
  "elg-core",
-]
-
-[[package]]
-name = "elg-gpu"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "elg-core",
- "elg-display",
- "elg-geometry",
- "elg-paint",
- "elg-text",
- "pollster 0.4.0",
- "ttf-parser",
- "wgpu",
 ]
 
 [[package]]
@@ -1054,9 +1027,9 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "elg-core",
- "elg-display",
  "elg-geometry",
  "elg-reactive",
+ "elg-render",
  "image",
  "symphonia",
 ]
@@ -1086,9 +1059,7 @@ dependencies = [
  "accesskit_winit",
  "arboard",
  "elg-core",
- "elg-display",
  "elg-geometry",
- "elg-gpu",
  "elg-media",
  "elg-paint",
  "elg-reactive",
@@ -1116,12 +1087,13 @@ dependencies = [
 name = "elg-render"
 version = "0.1.0"
 dependencies = [
+ "bytemuck",
  "elg-core",
- "elg-display",
  "elg-geometry",
- "elg-gpu",
  "elg-paint",
  "elg-text",
+ "pollster 0.4.0",
+ "ttf-parser",
  "wgpu",
 ]
 
@@ -1145,13 +1117,13 @@ version = "0.1.0"
 dependencies = [
  "elg-animation",
  "elg-core",
- "elg-display",
  "elg-geometry",
  "elg-media",
  "elg-net",
  "elg-paint",
  "elg-platform",
  "elg-reactive",
+ "elg-render",
  "elg-text",
  "image",
 ]

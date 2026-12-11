@@ -15,10 +15,10 @@ use crate::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation};
-use elg_display::{Command, RectCommand, Scroll};
 use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{GesturePhase, Key, PointerButton};
+use elg_render::display::{Command, RectCommand, Scroll};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 

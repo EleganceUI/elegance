@@ -1,6 +1,6 @@
 //! Pictures of frames in memory: YUV to colour, JPEG to colour, and PNG files.
 
-use elg_display::{PixelFormat, VideoFrame, YuvMatrix};
+use elg_render::display::{PixelFormat, VideoFrame, YuvMatrix};
 use image::{ExtendedColorType, ImageEncoder, ImageFormat};
 
 /// The frame as blue, green, red and alpha bytes, alpha being 255, or none when the frame cannot be

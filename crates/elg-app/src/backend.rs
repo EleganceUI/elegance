@@ -1,8 +1,8 @@
 //! What the app needs of the graphics side: a render thread, and a way to show each window.
 
 use elg_core::Error;
-use elg_gpu::{GpuOptions, RawWindow};
 use elg_platform::Window;
+use elg_render::gpu::{GpuOptions, RawWindow};
 use elg_render::{
     FrameMailbox, OffscreenPresenter, Prepared, Record, RenderCommand, RenderThread, WindowId,
 };
@@ -119,7 +119,7 @@ impl Backend for OffscreenBackend {
 
         RenderThread::start_with_context(mailbox, move || {
             Ok(Prepared {
-                context: elg_gpu::GpuContext::new(options)?,
+                context: elg_render::gpu::GpuContext::new(options)?,
                 first: Some((id, Box::new(presenter))),
             })
         })

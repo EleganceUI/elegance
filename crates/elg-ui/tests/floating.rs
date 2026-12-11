@@ -353,14 +353,14 @@ fn near(a: f32, b: f32) -> bool {
 }
 
 /// The commands of the panel: its layer, and what is in it.
-fn panel(window: &Window) -> elg_display::Layer {
+fn panel(window: &Window) -> elg_render::display::Layer {
     window
         .tree
         .paint(window.root, 1.0)
         .commands
         .into_iter()
         .find_map(|command| match command {
-            elg_display::Command::Layer(layer) => Some(*layer),
+            elg_render::display::Command::Layer(layer) => Some(*layer),
             _ => None,
         })
         .expect("a layer for the panel")
@@ -385,22 +385,22 @@ fn a_popover_is_a_panel_below_its_view_and_centred_on_it() {
         .children
         .iter()
         .map(|command| match command {
-            elg_display::Command::Rect(rect) if rect.border_width > 0.0 => "outline",
-            elg_display::Command::Rect(_) => "surface",
-            elg_display::Command::Clip(_) => "clip",
+            elg_render::display::Command::Rect(rect) if rect.border_width > 0.0 => "outline",
+            elg_render::display::Command::Rect(_) => "surface",
+            elg_render::display::Command::Clip(_) => "clip",
             _ => "other",
         })
         .collect();
 
     assert_eq!(names, ["surface", "clip", "outline"]);
 
-    let elg_display::Command::Rect(surface) = &layer.children[0] else {
+    let elg_render::display::Command::Rect(surface) = &layer.children[0] else {
         panic!()
     };
 
     assert!(near(surface.radii.top_left, 10.0));
 
-    let elg_display::Command::Rect(outline) = &layer.children[2] else {
+    let elg_render::display::Command::Rect(outline) = &layer.children[2] else {
         panic!()
     };
 
@@ -411,7 +411,7 @@ fn a_popover_is_a_panel_below_its_view_and_centred_on_it() {
 fn a_popover_without_padding_is_as_big_as_its_content() {
     let window = popover_window(false);
     let layer = panel(&window);
-    let elg_display::Command::Rect(surface) = &layer.children[0] else {
+    let elg_render::display::Command::Rect(surface) = &layer.children[0] else {
         panic!()
     };
 

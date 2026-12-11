@@ -2,11 +2,11 @@
 
 use super::devices::{capture_name, first_camera};
 use elg_core::{StackThread, log_warning};
-use elg_display::{FrameData, PixelFormat, YuvMatrix};
 use elg_media::{
     CameraEngine, CameraFormat, CameraRequest, EngineHost, FrameSizes, choose_mode, decode_jpeg,
     pack_frame,
 };
+use elg_render::display::{FrameData, PixelFormat, YuvMatrix};
 use std::io;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

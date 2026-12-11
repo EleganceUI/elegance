@@ -7,10 +7,10 @@ use crate::shapes::{fill_command, stroke_command};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
-use elg_display::{Clip, Command, RectCommand};
 use elg_geometry::{CornerRadii, FillRule, Path, Point, ProposedSize, Rect, Size, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Tracker, tracker};
+use elg_render::display::{Clip, Command, RectCommand};
 use std::cell::Cell;
 use std::rc::Rc;
 

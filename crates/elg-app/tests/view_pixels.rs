@@ -1,11 +1,11 @@
-//! Views drawn by the renderer: what `build_frame` makes is rendered by elg-gpu and its pixels are
+//! Views drawn by the renderer: what `build_frame` makes is rendered by elg-render and its pixels are
 //! looked at, so that what the command tests take for granted about how the renderer reads layers,
 //! masks, clips and paths is checked on screen. It needs an adapter: run with `ELG_GPU_SOFTWARE=1`
 //! where there is none but the CPU one.
 
 use elg_geometry::{Alignment, FillRule, Path, Point, Size, StrokeStyle};
-use elg_gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
 use elg_paint::{Color, linear_to_srgb, srgb_to_linear};
+use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
 use elg_ui::{
     DecorationExt, EffectsExt, EnvironmentValues, IntoShape, IntoView, Mount, Rectangle, Shape,
     ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,

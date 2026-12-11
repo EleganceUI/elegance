@@ -4,10 +4,10 @@
 #![cfg(target_os = "linux")]
 
 use elg_core::ui_tasks::run_ui_tasks;
-use elg_display::PixelFormat;
 use elg_geometry::Size;
 use elg_media::{MediaBackend, VideoPlayer};
 use elg_reactive::run_due_timers;
+use elg_render::display::PixelFormat;
 use gstreamer as gst;
 use gstreamer::prelude::*;
 use std::path::{Path, PathBuf};

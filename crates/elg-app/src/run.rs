@@ -97,7 +97,7 @@ struct Gone;
 impl WindowContent for Gone {
     fn build(&mut self, request: &FrameRequest) -> Built {
         Built {
-            scene: elg_display::Scene {
+            scene: elg_render::display::Scene {
                 size: request.size,
                 scale: request.scale,
                 background: elg_paint::Color::CLEAR,
@@ -476,7 +476,7 @@ impl Run<'_> {
                 .thread
                 .as_ref()
                 .and_then(RenderThread::effects)
-                .is_some_and(|effects| effects == elg_gpu::Effects::Fewer),
+                .is_some_and(|effects| effects == elg_render::gpu::Effects::Fewer),
             max_texture_side: self
                 .thread
                 .as_ref()

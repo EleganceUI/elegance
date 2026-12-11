@@ -4,10 +4,10 @@
 mod common;
 
 use common::environment_with_fonts;
-use elg_display::{Command, GlyphRun};
 use elg_geometry::{Point, ProposedSize, Size};
 use elg_paint::Color;
 use elg_reactive::{State, flush_effects};
+use elg_render::display::{Command, GlyphRun};
 use elg_ui::{
     EnvironmentValues, Font, FontExt, IntoView, Mount, Text, TextAlignment, ThemeColor, TreeRef,
     View, Weight,

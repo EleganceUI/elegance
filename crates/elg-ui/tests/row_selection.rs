@@ -515,7 +515,7 @@ fn the_default_style_fills_the_selected_row_with_the_tint_and_builds_when_disabl
         .commands
         .iter()
         .filter(|command| {
-            matches!(command, elg_display::Command::Rect(rect)
+            matches!(command, elg_render::display::Command::Rect(rect)
                 if rect.fill == elg_paint::ShapeStyle::Color(tint))
         })
         .count();
@@ -642,14 +642,14 @@ fn golden_rows(chosen: Option<i32>) -> Window {
 }
 
 /// The rectangles that rows draw, in order: the background and then the ring of each row.
-fn row_rects(window: &Window) -> Vec<elg_display::RectCommand> {
+fn row_rects(window: &Window) -> Vec<elg_render::display::RectCommand> {
     window
         .tree
         .paint(window.root, 1.0)
         .commands
         .into_iter()
         .filter_map(|command| match command {
-            elg_display::Command::Rect(rect) => Some(rect),
+            elg_render::display::Command::Rect(rect) => Some(rect),
             _ => None,
         })
         .collect()
@@ -688,7 +688,7 @@ fn the_default_style_lays_rows_out_as_the_reference_does_and_fills_the_selected_
         .commands
         .into_iter()
         .filter_map(|command| match command {
-            elg_display::Command::Glyphs(run) => Some(run.color),
+            elg_render::display::Command::Glyphs(run) => Some(run.color),
             _ => None,
         })
         .collect();

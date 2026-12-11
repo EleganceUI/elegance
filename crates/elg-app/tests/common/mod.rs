@@ -6,11 +6,11 @@ use elg_app::{
     App, Built, FrameRequest, InputEvent, OffscreenBackend, Shown, WindowContent, WindowHandle,
 };
 use elg_core::Error;
-use elg_display::{Command, RectCommand, Scene};
 use elg_geometry::{CornerRadii, Rect, Size};
-use elg_gpu::GpuOptions;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Clipboard, Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
+use elg_render::display::{Command, RectCommand, Scene};
+use elg_render::gpu::GpuOptions;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::process::ExitCode;
@@ -27,7 +27,7 @@ pub fn one_at_a_time() -> MutexGuard<'static, ()> {
 
 /// Whether the machine has an adapter to run on.
 pub fn have_gpu() -> bool {
-    match elg_gpu::GpuContext::new(GpuOptions::from_env()) {
+    match elg_render::gpu::GpuContext::new(GpuOptions::from_env()) {
         Ok(_) => true,
         Err(error) => {
             assert!(

@@ -4,11 +4,11 @@
 mod common;
 
 use common::Window;
-use elg_display::{Command, GlyphRun, RectCommand};
 use elg_geometry::{Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
 use elg_reactive::State;
+use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
     Button, EnvironmentValues, EventExt, IntoView, KeyKind, Picker, PickerConfiguration, PickerExt,
     PickerStyle, SegmentedPickerStyle, Text, ThemeColor, View,

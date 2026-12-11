@@ -1,9 +1,9 @@
 //! Frames that an app, a camera or a player pushes, and the handle that the UI thread reads.
 
 use crate::remote::{Remote, RemoteSetter};
-use elg_display::{FrameData, FrameSlot, FrameSource, PixelFormat};
 use elg_geometry::Size;
 use elg_reactive::State;
+use elg_render::display::{FrameData, FrameSlot, FrameSource, PixelFormat};
 use std::sync::{Arc, Mutex};
 
 /// Frames pushed by the app, from any thread: what a video view shows.

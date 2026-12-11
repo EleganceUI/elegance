@@ -797,7 +797,7 @@ impl AspectRatioOptions {
 
 /// Whether content at an aspect ratio fits inside what it is offered or covers it, which is also
 /// how pictures and video are drawn in their frames: one type for both.
-pub use elg_display::ContentMode;
+pub use elg_render::display::ContentMode;
 
 /// Offers the content a size at an aspect ratio.
 struct AspectRatioModifier {

@@ -30,10 +30,9 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-animation` | frame clock, curves, springs, `Animated`, transactions |
 | `elg-paint` | colours, gradients, shape styles, filters |
 | `elg-text` | fonts, shaping, layout of text, glyph fields and the atlas |
-| `elg-display` | the display list that a frame is drawn from |
+| `elg-render` | `display`, the display list that a frame is drawn from; `gpu`, the wgpu renderer; and at its root the frame plans and the render thread |
 | `elg-net` | HTTP fetching and the HTTP cache |
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
-| `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
 | `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-hot-reload` | views in a module that is built and loaded again while the app runs; the interface between a module and an app |

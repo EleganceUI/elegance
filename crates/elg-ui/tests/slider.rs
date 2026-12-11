@@ -4,11 +4,11 @@
 mod common;
 
 use common::Window;
-use elg_display::{Command, Layer, RectCommand};
 use elg_geometry::{ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
+use elg_render::display::{Command, Layer, RectCommand};
 use elg_ui::{
     DragGesture, EffectsExt, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind,
     KnobSliderStyle, Shape, Slider, SliderConfiguration, SliderExt, SliderStyle, ThemeColor,

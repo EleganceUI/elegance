@@ -1,6 +1,6 @@
 //! A frame for one window, and what became of it.
 
-use elg_display::Scene;
+use crate::display::Scene;
 use elg_paint::Color;
 use std::sync::Arc;
 

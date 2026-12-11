@@ -3,11 +3,11 @@
 mod common;
 
 use common::{Window, square};
-use elg_display::Command;
 use elg_geometry::{HorizontalAlignment, Point, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
+use elg_render::display::Command;
 use elg_ui::{
     DragGesture, EventExt, KeyEvent, KeyKind, PointerKind, PointerStyle, Text, TextAlignment,
     VStack, ViewExt,

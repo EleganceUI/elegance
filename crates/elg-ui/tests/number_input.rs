@@ -4,10 +4,10 @@
 mod common;
 
 use common::Window;
-use elg_display::{Clip, Command, PathCommand, RectCommand};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
+use elg_render::display::{Clip, Command, PathCommand, RectCommand};
 use elg_ui::{
     EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, NumberInput, NumberInputExt,
     PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey, ViewExt,

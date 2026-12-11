@@ -9,10 +9,10 @@ use crate::font::{Font, Fonts};
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, WeakTreeRef};
 use elg_core::seconds_now;
-use elg_display::{Clip, Command, GlyphRun, RectCommand};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::Binding;
+use elg_render::display::{Clip, Command, GlyphRun, RectCommand};
 use elg_text::{FieldKind, LayoutOptions, TextAlignment, TextLayout};
 use std::rc::Rc;
 

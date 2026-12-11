@@ -5,11 +5,11 @@
 mod common;
 
 use common::Window;
-use elg_display::{Command, RectCommand};
 use elg_geometry::Size;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, PointerButton};
 use elg_reactive::{State, flush_effects};
+use elg_render::display::{Command, RectCommand};
 use elg_ui::{
     BorderedButtonStyle, Button, ButtonExt, ButtonStyle, ColorScheme, ColorSchemeKey,
     EnvironmentExt, EventExt, IntoView, KeyKind, PlainButtonStyle, PointerKind,

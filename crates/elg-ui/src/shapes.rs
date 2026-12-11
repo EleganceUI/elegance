@@ -7,11 +7,11 @@ use crate::prop::{IntoProp, Prop};
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_display::{Command, PathCommand, RectCommand};
 use elg_geometry::{
     CornerRadii, FillRule, Path, Point, Polyline, ProposedSize, Rect, Size, StrokeStyle,
 };
 use elg_paint::{Color, ShapeStyle};
+use elg_render::display::{Command, PathCommand, RectCommand};
 use std::rc::Rc;
 use std::sync::Arc;
 

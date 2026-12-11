@@ -1,6 +1,6 @@
 //! What the last frame of the inspected window cost.
 
-use elg_display::Command;
+use elg_render::display::Command;
 
 /// The cost of a frame, as a developer wants to know it.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -45,9 +45,9 @@ impl FrameStats {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elg_display::{Clip, Layer, RectCommand, Scroll};
     use elg_geometry::{CornerRadii, Point, Rect};
     use elg_paint::{Color, ShapeStyle};
+    use elg_render::display::{Clip, Layer, RectCommand, Scroll};
 
     fn rect() -> Command {
         Command::Rect(RectCommand {

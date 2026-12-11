@@ -2,9 +2,9 @@
 
 use crate::layout::aligned_position;
 use crate::tree::{ElementId, TreeRef};
-use elg_display::Scene;
 use elg_geometry::{Alignment, ProposedSize, Rect, Size};
 use elg_paint::Color;
+use elg_render::display::Scene;
 
 /// What a frame made, and whether the window needs another one because something animates.
 pub struct Frame {

@@ -18,10 +18,10 @@ use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::seconds_now;
-use elg_display::{Clip, Command, RectCommand};
 use elg_geometry::{CornerRadii, LineCap, Path, Point, ProposedSize, Rect, Size, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::untrack;
+use elg_render::display::{Clip, Command, RectCommand};
 use std::f32::consts::TAU;
 use std::rc::Rc;
 

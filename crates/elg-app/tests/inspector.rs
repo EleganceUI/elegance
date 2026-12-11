@@ -9,8 +9,8 @@ use elg_app::{
     WindowDesc,
 };
 use elg_core::ErrorKind;
-use elg_gpu::GpuOptions;
 use elg_platform::{Event, WindowId};
+use elg_render::gpu::GpuOptions;
 use elg_ui::{IntoView, Text};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

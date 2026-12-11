@@ -5,11 +5,11 @@ mod common;
 
 use common::{Stops, Window, square};
 use elg_animation::set_frame_time;
-use elg_display::{Command, RectCommand, Scroll};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_platform::Key;
 use elg_reactive::State;
+use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
     EventExt, If, KeyKind, ScrollAxes, ScrollEvent, ScrollPosition, ScrollView, VStack, ViewExt,
 };

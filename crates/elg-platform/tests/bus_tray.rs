@@ -60,7 +60,7 @@ fn entry(id: u32, title: &str, kind: TrayEntryKind) -> TrayEntry {
 fn config(tooltip: &str, menu: Vec<TrayEntry>) -> TrayConfig {
     TrayConfig {
         // Two pixels: red, and half clear green.
-        picture: elg_display::Image::new(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 128]),
+        picture: elg_render::display::Image::new(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 128]),
         tooltip: tooltip.to_owned(),
         menu,
     }

@@ -1,7 +1,7 @@
 //! How the render thread shows a window's image, and a stand-in that shows it nowhere.
 
-use elg_display::PixelRect;
-use elg_gpu::{GpuContext, Shown, SurfacePresenter, Target};
+use crate::display::PixelRect;
+use crate::gpu::{GpuContext, Shown, SurfacePresenter, Target};
 use std::sync::{Arc, Mutex};
 
 /// Shows the image of one window. The render thread owns it, and so every GPU object it holds.

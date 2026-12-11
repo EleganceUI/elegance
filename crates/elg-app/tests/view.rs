@@ -8,11 +8,11 @@ use elg_app::{
     Built, FrameRequest, InputEvent, Key, Modifiers, ViewContent, WindowContent, WindowDesc,
     WindowHandle,
 };
-use elg_display::{Command, Scene};
 use elg_geometry::Rect;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Cursor, Event, WindowId};
 use elg_reactive::State;
+use elg_render::display::{Command, Scene};
 use elg_ui::{EventExt, PointerStyle, Rectangle, ShapeExt, ViewExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -338,8 +338,8 @@ fn text_in_the_view_is_laid_out_with_the_fonts_of_the_app_and_drawn_with_them() 
 
 /// The colour of the first rectangle of the first frame of a view that is red while the window is
 /// drawn with fewer effects and blue while it is not.
-fn first_color(setting: elg_gpu::EffectsSetting) -> Color {
-    use elg_gpu::GpuOptions;
+fn first_color(setting: elg_render::gpu::EffectsSetting) -> Color {
+    use elg_render::gpu::GpuOptions;
     use elg_ui::{EnvironmentValues, FewerEffectsKey, IntoView, Prop};
 
     let mut h = Harness::with_options(GpuOptions {
@@ -388,11 +388,11 @@ fn views_can_tell_whether_the_window_is_drawn_with_fewer_effects() {
     let _one = one_at_a_time();
 
     assert_eq!(
-        first_color(elg_gpu::EffectsSetting::Fewer),
+        first_color(elg_render::gpu::EffectsSetting::Fewer),
         Color::hex(0xFF0000)
     );
     assert_eq!(
-        first_color(elg_gpu::EffectsSetting::Full),
+        first_color(elg_render::gpu::EffectsSetting::Full),
         Color::hex(0x0000FF)
     );
 }
