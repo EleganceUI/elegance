@@ -73,6 +73,8 @@ mod tree;
 mod video;
 mod view;
 mod when;
+mod window_controls;
+mod window_host;
 #[allow(dead_code)]
 mod wipe;
 
@@ -232,3 +234,5 @@ pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, Wea
 pub use video::{CameraView, VideoControls, VideoFeedView, VideoView};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
 pub use when::when;
+pub use window_controls::{WindowControls, WindowControlsStyle};
+pub use window_host::{WindowHost, WindowKey, WindowRef};

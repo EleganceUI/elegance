@@ -13,8 +13,18 @@ use elg_ui::{
     MenuItem, NavigationSplitView, NavigationSplitViewOptions, NavigationStack, Number,
     NumberInput, Picker, Progress, ScrollView, Separator, Shape, Slider, StackSeparators, Submenu,
     TextArea, TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View,
-    canvas,
+    WindowControls, canvas,
 };
+
+/// `WindowControls()` of the DSL: the buttons of a custom title bar, with the options of the
+/// builder (`WindowControls::new().minimize(false)`) where they are wanted.
+impl ElgNew<()> for WindowControls {
+    type Out = WindowControls;
+
+    fn elg_new((): ()) -> WindowControls {
+        WindowControls::new()
+    }
+}
 
 impl ElgNew<()> for Capsule {
     type Out = Capsule;

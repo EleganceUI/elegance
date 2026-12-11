@@ -11,7 +11,10 @@ use elg_paint::Color;
 use elg_platform::{Event, PointerButton, WindowId};
 use elg_reactive::Scope;
 use elg_render::{FrameMailbox, RenderCommand, RenderThread};
-use elg_ui::{EventExt, IntoView, Rectangle, ShapeExt, VStack, ViewExt};
+use elg_ui::{
+    EventExt, HStack, IntoView, Rectangle, ShapeExt, Spacer, VStack, ViewExt, WindowControls,
+    WindowControlsStyle,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -438,4 +441,139 @@ fn the_pointer_shows_the_shape_of_the_edge_it_is_on_and_a_press_that_was_taken_i
         ]
     );
     assert_eq!(heard, ["pressed true", "pressed false"]);
+}
+
+#[test]
+fn the_window_controls_of_a_window_with_no_title_bar_act_on_that_window() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let view = HStack::new()
+        .child(WindowControls::new().style(WindowControlsStyle::Caption))
+        .child(Spacer::new());
+    let click = |x: f32| -> Vec<Step> {
+        vec![
+            Box::new(move |c| pointer(c, x, 16.0)),
+            Box::new(move |c| press(c, x, 16.0, 1, true)),
+            Box::new(move |c| press(c, x, 16.0, 1, false)),
+        ]
+    };
+    let mut steps: Vec<Step> = Vec::new();
+
+    // Minimize, then maximize.
+    steps.extend(click(23.0));
+    steps.extend(click(69.0));
+
+    h.app.window(
+        WindowDesc::new("Controls")
+            .size(300, 32)
+            .title_bar(TitleBar::Hidden),
+        Framed {
+            inner: ViewContent::new(view.into_view()),
+            steps,
+            control: h.control.clone(),
+            handle: h.app.handle(),
+            pressed: Rc::default(),
+        },
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(
+        *h.control.log(WindowId(1)).chrome_requests.borrow(),
+        ["minimize", "toggle maximize"]
+    );
+}
+
+#[test]
+fn the_close_control_closes_the_window_and_so_ends_the_run() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let view = HStack::new()
+        .child(WindowControls::new().style(WindowControlsStyle::Caption))
+        .child(Spacer::new());
+    let reached = Rc::new(Cell::new(false));
+    let marking = reached.clone();
+    let steps: Vec<Step> = vec![
+        Box::new(|c| pointer(c, 115.0, 16.0)),
+        Box::new(|c| press(c, 115.0, 16.0, 1, true)),
+        Box::new(|c| press(c, 115.0, 16.0, 1, false)),
+        // Not reached if the window closes: no frame is made for it after that.
+        Box::new(move |_| marking.set(true)),
+    ];
+
+    h.app.window(
+        WindowDesc::new("Controls")
+            .size(300, 32)
+            .title_bar(TitleBar::Hidden),
+        Framed {
+            inner: ViewContent::new(view.into_view()),
+            steps,
+            control: h.control.clone(),
+            handle: h.app.handle(),
+            pressed: Rc::default(),
+        },
+    );
+
+    assert!(h.run().is_ok());
+    assert!(h.control.destroyed.borrow().contains(&WindowId(1)));
+    assert!(
+        !reached.get(),
+        "frames were made after the window was closed"
+    );
+}
+
+#[test]
+fn controls_in_a_drag_area_take_their_clicks_and_the_rest_of_the_bar_moves_the_window() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let view = HStack::new()
+        .child(WindowControls::new().style(WindowControlsStyle::Caption))
+        .child(Spacer::new())
+        .frame(300.0, 32.0)
+        .window_drag_area(true);
+    let reached = Rc::new(Cell::new(false));
+    let marking = reached.clone();
+    let steps: Vec<Step> = vec![
+        // The empty part of the bar, which moves the window.
+        Box::new(|c| pointer(c, 200.0, 16.0)),
+        Box::new(|c| press(c, 200.0, 16.0, 1, true)),
+        Box::new(|c| press(c, 200.0, 16.0, 1, false)),
+        // The close button, which is a control inside the drag area and takes its click.
+        Box::new(|c| pointer(c, 115.0, 16.0)),
+        Box::new(|c| press(c, 115.0, 16.0, 1, true)),
+        Box::new(|c| press(c, 115.0, 16.0, 1, false)),
+        Box::new(move |_| marking.set(true)),
+    ];
+
+    h.app.window(
+        WindowDesc::new("Controls")
+            .size(300, 32)
+            .title_bar(TitleBar::Hidden),
+        Framed {
+            inner: ViewContent::new(view.into_view()),
+            steps,
+            control: h.control.clone(),
+            handle: h.app.handle(),
+            pressed: Rc::default(),
+        },
+    );
+
+    assert!(h.run().is_ok());
+
+    let log = h.control.log(WindowId(1));
+
+    assert_eq!(*log.drags.borrow(), ["move"]);
+    assert!(h.control.destroyed.borrow().contains(&WindowId(1)));
+    assert!(!reached.get(), "the close click was taken for a move");
 }

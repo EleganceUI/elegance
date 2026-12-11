@@ -4,13 +4,13 @@ use crate::AppHandle;
 use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
 use elg_core::seconds_now;
 use elg_geometry::Size;
-use elg_platform::{Cursor, InputEvent};
+use elg_platform::{Cursor, InputEvent, TitleBar};
 use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
     EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, KeyEvent, KeyKind,
     KeyboardShortcut, MenuBar, MenuRequest, Mount, PointerStyle, PopupHostKey, TextInputState,
-    ThemeColor, TreeRef, View, build_frame, window_layer,
+    ThemeColor, TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -40,6 +40,33 @@ pub struct ViewContent {
     transparent: bool,
     /// Whether the arrows, Home and End move among what takes focus, as in a menu.
     menu_navigation: bool,
+}
+
+/// The window, for the views that act on it.
+impl WindowHost for WindowHandle {
+    fn close(&self) {
+        WindowHandle::close(self);
+    }
+
+    fn minimize(&self) {
+        WindowHandle::minimize(self);
+    }
+
+    fn toggle_maximized(&self) {
+        WindowHandle::toggle_maximized(self);
+    }
+
+    fn is_maximized(&self) -> bool {
+        WindowHandle::is_maximized(self)
+    }
+
+    fn is_active(&self) -> bool {
+        WindowHandle::is_active(self)
+    }
+
+    fn title_bar(&self) -> TitleBar {
+        WindowHandle::title_bar(self)
+    }
 }
 
 /// The shape of the mouse pointer for a style that views gave.
@@ -141,6 +168,7 @@ impl ViewContent {
         environment.set::<ClipboardKey>(self.clipboard.clone());
         environment.set::<FewerEffectsKey>(self.fewer_effects);
         environment.set::<PopupHostKey>(window.popup_host());
+        environment.set::<WindowKey>(WindowRef::new(Rc::new(window.clone())));
 
         // The app's fonts, unless the content was made with others.
         if let Some(fonts) = fonts.filter(|_| environment.get::<FontsKey>().is_none()) {

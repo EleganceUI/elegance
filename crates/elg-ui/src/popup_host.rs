@@ -76,6 +76,7 @@ impl EnvironmentValues {
         environment.set::<crate::event_element::InControlKey>(false);
         environment.set::<crate::event_element::PointerStyleGivenKey>(false);
         environment.set::<crate::popup_host::PopupHostKey>(None);
+        environment.set::<crate::window_host::WindowKey>(crate::window_host::WindowRef::none());
 
         environment
     }

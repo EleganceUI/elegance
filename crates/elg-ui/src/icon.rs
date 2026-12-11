@@ -1,4 +1,5 @@
-//! The small symbols that built-in views use: a check mark and the chevrons, glyphs of the
+//! The small symbols that built-in views use: a check mark, the chevrons and the symbols of window
+//! controls, glyphs of the
 //! built-in icon set.
 
 use crate::font::{Font, FontExt, Weight};
@@ -13,6 +14,10 @@ pub enum Icon {
     ChevronRight,
     ChevronDown,
     ChevronUp,
+    Minimize,
+    Maximize,
+    Restore,
+    Close,
 }
 
 impl Icon {
@@ -23,6 +28,10 @@ impl Icon {
             Self::ChevronRight => "phosphor.caret-right",
             Self::ChevronDown => "phosphor.caret-down",
             Self::ChevronUp => "phosphor.caret-up",
+            Self::Minimize => "phosphor.minus",
+            Self::Maximize => "phosphor.square",
+            Self::Restore => "phosphor.copy-simple",
+            Self::Close => "phosphor.x",
         }
     }
 }

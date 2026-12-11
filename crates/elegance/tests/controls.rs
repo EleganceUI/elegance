@@ -266,3 +266,15 @@ fn the_sizes_of_grid_tracks_take_whole_numbers_and_are_changed_by_name() {
         (40.0, Some(Alignment::TRAILING))
     );
 }
+
+#[test]
+fn window_controls_are_made_by_name_and_are_nothing_outside_a_window_with_no_title_bar() {
+    let view = elg! {
+        HStack(spacing: 0) {
+            WindowControls()
+        }
+    };
+
+    // The window here has the frame of the system, which has its own controls.
+    assert_eq!(size_of(view.into_view()), (0.0, 0.0));
+}
