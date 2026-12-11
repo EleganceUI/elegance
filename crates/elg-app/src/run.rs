@@ -395,6 +395,7 @@ impl Run<'_> {
         };
 
         let mut built: Option<Built> = None;
+        let started = std::time::Instant::now();
 
         {
             // Effects written to while a frame is built wait until it is built.
@@ -406,10 +407,16 @@ impl Run<'_> {
             });
         }
 
-        let Some(built) = built else {
+        let build_seconds = started.elapsed().as_secs_f64();
+
+        let Some(mut built) = built else {
             // The content threw: no frame this time, and it is asked again when it is next needed.
             return;
         };
+
+        // What the inspector says of the frame, and what it marks in it.
+        self.inspector
+            .on_target_frame(id, &mut built.scene, build_seconds, seconds_now());
 
         let live = &mut self.live[index];
 
@@ -809,6 +816,15 @@ impl Run<'_> {
             return;
         }
 
+        // While an element is being picked, a press is the pick's, and not the window's.
+        if let Some(press) = self.inspector.pointer(window, &event) {
+            if press {
+                self.live[index].swallowing_press = true;
+            }
+
+            return;
+        }
+
         if matches!(event, InputEvent::PointerButton { pressed: false, .. })
             && std::mem::take(&mut self.live[index].swallowing_press)
         {
@@ -919,6 +935,8 @@ impl Run<'_> {
             return;
         };
         let (view, model) = crate::inspector::make(&name, tree);
+
+        model.set_target(self.live[index].handle.clone());
         let content = ViewContent::new(view);
 
         match self.open_tool_window(&desc, Box::new(content)) {
@@ -1681,6 +1699,7 @@ impl Run<'_> {
                 .into_iter()
                 .chain(wakes)
                 .chain(access)
+                .chain(self.inspector.next_deadline())
                 .min_by(f64::total_cmp)
                 .map(|due| Duration::from_secs_f64((due - seconds_now()).max(0.0)));
 
@@ -1738,6 +1757,7 @@ impl Run<'_> {
 
         // What F12 asked, here and not where the key came: a window is made between events.
         self.process_inspector();
+        self.inspector.tick(seconds_now());
 
         // What effects changed since the turn began is in this turn's frames.
         self.poll_changes();

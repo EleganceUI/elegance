@@ -22,6 +22,21 @@ pub(crate) fn view(model: &Rc<Model>) -> View {
 
         Button::new("Refresh", move || model.refresh())
     };
+    let pick = {
+        let shown = model.clone();
+        let model = model.clone();
+
+        Button::new(
+            Text::new(move || {
+                if shown.picking.get() {
+                    "Picking…".to_owned()
+                } else {
+                    "Pick".to_owned()
+                }
+            }),
+            move || model.set_picking(!model.picking.peek()),
+        )
+    };
     let bar = HStack::new()
         .spacing(8)
         .child(
@@ -30,7 +45,31 @@ pub(crate) fn view(model: &Rc<Model>) -> View {
                 .line_limit(1),
         )
         .child(Spacer::new())
+        .child(pick)
         .child(refresh);
+    let costs = {
+        let model = model.clone();
+
+        Text::new(move || {
+            let stats = model.stats.get();
+
+            format!(
+                "{:.2} ms · {} views · {} cmds · {} glyphs · {} paths",
+                stats.build_ms, stats.elements, stats.commands, stats.glyphs, stats.paths
+            )
+        })
+        .foreground_style(ThemeColor::Secondary)
+    };
+    let passes = {
+        let model = model.clone();
+
+        Text::new(move || match model.stats.get().layers {
+            0 => String::new(),
+            1 => "1 offscreen pass".to_owned(),
+            layers => format!("{layers} offscreen passes"),
+        })
+        .foreground_style(ThemeColor::Warning)
+    };
     let shown = {
         let model = model.clone();
 
@@ -54,6 +93,8 @@ pub(crate) fn view(model: &Rc<Model>) -> View {
     VStack::new()
         .spacing(8)
         .child(bar)
+        .child(costs)
+        .child(passes)
         .child(tree.into_view().padding(4).background(ThemeColor::Surface))
         .child(details(model))
         .into_view()

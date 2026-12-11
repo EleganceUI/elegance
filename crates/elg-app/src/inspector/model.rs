@@ -1,8 +1,11 @@
 //! What the inspector window shows and reads: the rows of the tree of the window it inspects, which
 //! of them are folded, which is selected.
 
+use super::stats::FrameStats;
+use crate::window::WindowHandle;
 use elg_reactive::{State, without_scope};
 use elg_ui::{ElementId, InspectRow, InspectedTree, ScrollPosition};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// The state of an inspector. Its states belong to no scope, as the window that reads them is not
@@ -19,13 +22,29 @@ pub(crate) struct Model {
     pub collapsed: State<Vec<ElementId>>,
     /// Where the list of rows is scrolled to.
     pub scroll: ScrollPosition,
+    /// What the last frame of the window cost.
+    pub stats: State<FrameStats>,
+    /// The element that the pointer is over, while one is being picked.
+    pub hovered: State<Option<ElementId>>,
+    /// Whether the next press in the inspected window picks the element that it is on.
+    pub picking: State<bool>,
+    /// The window that is inspected, which is asked for a frame when what is marked in it changes.
+    target: RefCell<Option<WindowHandle>>,
 }
 
 impl Model {
     pub fn new(title: &str, tree: InspectedTree) -> Rc<Self> {
         let rows = tree.rows();
-        let (rows, selected, collapsed) =
-            without_scope(|| (State::new(rows), State::new(None), State::new(Vec::new())));
+        let (rows, selected, collapsed, stats, hovered, picking) = without_scope(|| {
+            (
+                State::new(rows),
+                State::new(None),
+                State::new(Vec::new()),
+                State::new(FrameStats::default()),
+                State::new(None),
+                State::new(false),
+            )
+        });
 
         Rc::new(Self {
             tree,
@@ -34,7 +53,27 @@ impl Model {
             selected,
             collapsed,
             scroll: ScrollPosition::new(),
+            stats,
+            hovered,
+            picking,
+            target: RefCell::new(None),
         })
+    }
+
+    /// The tree that is inspected.
+    pub fn tree(&self) -> &InspectedTree {
+        &self.tree
+    }
+
+    /// Says which window is inspected, which is drawn again when what is marked in it changes.
+    pub fn set_target(&self, window: WindowHandle) {
+        *self.target.borrow_mut() = Some(window);
+    }
+
+    fn redraw_target(&self) {
+        if let Some(window) = self.target.borrow().as_ref() {
+            window.request_frame();
+        }
     }
 
     /// Reads the tree again. What was selected or folded and is gone is forgotten: an element is
@@ -62,8 +101,41 @@ impl Model {
         self.rows.set(rows);
     }
 
+    /// Starts picking, or stops it. What was hovered is let go.
+    pub fn set_picking(&self, picking: bool) {
+        self.picking.set(picking);
+        self.hover(None);
+    }
+
+    /// The element that the pointer is over, if it changed.
+    pub fn hover(&self, id: Option<ElementId>) {
+        if self.hovered.peek() != id {
+            self.hovered.set(id);
+            self.redraw_target();
+        }
+    }
+
+    /// Makes the element visible in the tree: what it is inside is unfolded, and the list is
+    /// scrolled to it.
+    pub fn reveal(&self, id: ElementId) {
+        let above = self.tree.ancestors(id);
+        let collapsed = self.collapsed.peek();
+
+        if collapsed.iter().any(|folded| above.contains(folded)) {
+            self.collapsed.set(
+                collapsed
+                    .into_iter()
+                    .filter(|folded| !above.contains(folded))
+                    .collect(),
+            );
+        }
+
+        self.scroll.scroll_to(id);
+    }
+
     pub fn select(&self, id: Option<ElementId>) {
         self.selected.set(id);
+        self.redraw_target();
     }
 
     /// Folds the element, or unfolds it.
@@ -96,6 +168,9 @@ impl Drop for Model {
         self.rows.dispose();
         self.selected.dispose();
         self.collapsed.dispose();
+        self.stats.dispose();
+        self.hovered.dispose();
+        self.picking.dispose();
     }
 }
 
