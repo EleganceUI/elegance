@@ -866,6 +866,7 @@ dependencies = [
  "elg-app",
  "elg-core",
  "elg-geometry",
+ "elg-media",
  "elg-paint",
  "elg-platform",
  "elg-reactive",

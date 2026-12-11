@@ -4,14 +4,15 @@
 use crate::dsl::{ElgChildren, ElgNew, single};
 use elg_core::throw_usage;
 use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
+use elg_media::{Camera, VideoFeed};
 use elg_reactive::{Binding, State};
 use elg_ui::GraphicsContext;
 use elg_ui::{
-    Capsule, Checkbox, Circle, Grid, GridItem, GridRow, HGrid, HSplitView, Image, IntoBinding,
-    IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack, Menu, MenuButton, MenuItem,
-    NavigationSplitView, NavigationSplitViewOptions, NavigationStack, Number, NumberInput, Picker,
-    Progress, ScrollView, Separator, Shape, Slider, StackSeparators, Submenu, TextArea, TextField,
-    Toggle, VGrid, VSplitView, View, canvas,
+    CameraView, Capsule, Checkbox, Circle, Grid, GridItem, GridRow, HGrid, HSplitView, Image,
+    IntoBinding, IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack, Menu, MenuButton,
+    MenuItem, NavigationSplitView, NavigationSplitViewOptions, NavigationStack, Number,
+    NumberInput, Picker, Progress, ScrollView, Separator, Shape, Slider, StackSeparators, Submenu,
+    TextArea, TextField, Toggle, VGrid, VSplitView, VideoFeedView, View, canvas,
 };
 
 impl ElgNew<()> for Capsule {
@@ -494,3 +495,35 @@ macro_rules! tables {
 }
 
 tables!(Grid, GridRow);
+
+impl ElgNew<(&Camera,)> for CameraView {
+    type Out = CameraView;
+
+    fn elg_new((camera,): (&Camera,)) -> CameraView {
+        CameraView::new(camera)
+    }
+}
+
+impl ElgNew<(Camera,)> for CameraView {
+    type Out = CameraView;
+
+    fn elg_new((camera,): (Camera,)) -> CameraView {
+        CameraView::new(&camera)
+    }
+}
+
+impl ElgNew<(&VideoFeed,)> for VideoFeedView {
+    type Out = VideoFeedView;
+
+    fn elg_new((feed,): (&VideoFeed,)) -> VideoFeedView {
+        VideoFeedView::new(feed)
+    }
+}
+
+impl ElgNew<(VideoFeed,)> for VideoFeedView {
+    type Out = VideoFeedView;
+
+    fn elg_new((feed,): (VideoFeed,)) -> VideoFeedView {
+        VideoFeedView::new(&feed)
+    }
+}

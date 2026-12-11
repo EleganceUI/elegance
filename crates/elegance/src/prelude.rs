@@ -5,6 +5,13 @@ pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
 pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
 pub use elg_app::ViewContent;
+// Sound, microphones, cameras and feeds of frames. What the platform crates implement
+// (`MediaBackend` and its parts) is not for apps, and is not here.
+pub use elg_media::{
+    AudioDevice, AudioPlayer, AudioRecorder, AudioRecorderOptions, AudioStream, AudioStreamOptions,
+    Camera, CameraDevice, CameraOptions, FeedSender, PlayOptions, Sound, StreamWriter, VideoFeed,
+    audio_input_devices, audio_output_devices, camera_devices, encode_wav,
+};
 // The whole of the layers an app builds views with: their names do not clash, and where they
 // would the one of the UI layer is the one meant.
 pub use elg_animation::*;

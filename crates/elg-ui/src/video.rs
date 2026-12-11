@@ -12,7 +12,7 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_display::{Clip, Command, ContentMode, FrameSource, RectCommand, VideoCommand};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
-use elg_media::VideoFeed;
+use elg_media::{Camera, VideoFeed};
 use elg_paint::{Color, ShapeStyle};
 use std::any::Any;
 use std::rc::Rc;
@@ -168,8 +168,8 @@ impl VideoFeedView {
     }
 
     /// Fits the picture in the view or has it fill the view and be cut off.
-    pub fn content_mode(mut self, mode: ContentMode) -> Self {
-        self.mode = mode;
+    pub fn content_mode(mut self, mode: impl Into<ContentMode>) -> Self {
+        self.mode = mode.into();
 
         self
     }
@@ -191,6 +191,46 @@ impl IntoView for VideoFeedView {
             mirrored: self.mirrored,
             flipped: false,
             owner: Some(Rc::new(self.feed)),
+        })
+    }
+}
+
+/// A camera's picture, filling the view (cut off at it) or fitted into it, on black. It is a
+/// mirror image where the camera was made mirrored. Without a proposed size it takes the size of
+/// the frames, and 320 by 180 until there is one. The view keeps the camera alive.
+pub struct CameraView {
+    camera: Camera,
+    mode: ContentMode,
+}
+
+impl CameraView {
+    /// A view of `camera` that fills itself.
+    pub fn new(camera: &Camera) -> Self {
+        Self {
+            camera: camera.clone(),
+            mode: ContentMode::Fill,
+        }
+    }
+
+    /// Fills the view and is cut off at it, or fits the whole picture in it.
+    pub fn content_mode(mut self, mode: impl Into<ContentMode>) -> Self {
+        self.mode = mode.into();
+
+        self
+    }
+}
+
+impl IntoView for CameraView {
+    fn into_view(self) -> View {
+        let feed = self.camera.feed();
+
+        View::new(VideoNode {
+            source: feed.source(),
+            size: feed.size_state().into_prop(),
+            mode: self.mode,
+            mirrored: self.camera.mirrored(),
+            flipped: false,
+            owner: Some(Rc::new(self.camera)),
         })
     }
 }
