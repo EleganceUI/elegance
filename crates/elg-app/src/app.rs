@@ -52,6 +52,11 @@ impl AppHandle {
 
 impl App {
     pub fn new() -> Self {
+        // Cameras and players are made before `run`, so the media of this system is there from now.
+        if let Some(backend) = elg_platform_media::backend() {
+            elg_media::set_media_backend(backend);
+        }
+
         Self {
             windows: RefCell::new(Vec::new()),
             error_handler: Rc::new(RefCell::new(None)),

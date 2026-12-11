@@ -1,0 +1,20 @@
+[package]
+name = "elg-platform-media"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elg-core.workspace = true
+elg-display.workspace = true
+elg-media.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+v4l.workspace = true
+
+[dev-dependencies]
+elg-geometry.workspace = true
+
+[lints]
+workspace = true

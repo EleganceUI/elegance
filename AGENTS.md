@@ -35,10 +35,11 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
 | `elg-gpu`, `elg-render` | the wgpu renderer; frame plans and the render thread |
 | `elg-platform`, `elg-platform-winit` | the platform interface; its winit implementation |
+| `elg-platform-media` | what captures from cameras (and later plays video) on each system, behind `elg-media`'s `MediaBackend` |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
 
-Anything that is specific to an operating system lives in the platform crates, except `elg_core::Os`,
+Anything that is specific to an operating system lives in the platform crates (`elg-platform-*`), except `elg_core::Os`,
 which says which system this is for the crates below the platform ones (menu words and shortcuts,
 where files are kept). Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]` anywhere else.
 

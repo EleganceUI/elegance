@@ -14,6 +14,7 @@ members = [
     "crates/elg-render",
     "crates/elg-platform",
     "crates/elg-platform-winit",
+    "crates/elg-platform-media",
     "crates/elg-ui",
     "crates/elg-app",
     "crates/elegance-macros",
@@ -45,6 +46,7 @@ elg-media = { path = "crates/elg-media" }
 elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-platform-winit = { path = "crates/elg-platform-winit" }
+elg-platform-media = { path = "crates/elg-platform-media" }
 elg-ui = { path = "crates/elg-ui" }
 elg-app = { path = "crates/elg-app" }
 elegance-macros = { path = "crates/elegance-macros" }
@@ -62,6 +64,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 # and MP3), as pure Rust. The mixing and the resampling are done by elg-media.
 cpal = "0.16"
 symphonia = { version = "0.5", default-features = false, features = ["wav", "flac", "mp3", "pcm"] }
+
+# Cameras on Linux: Video4Linux2, through the kernel's own header (no libv4l).
+v4l = { version = "0.14", default-features = false, features = ["v4l2"] }
 
 # HTTP: a blocking client, which runs on threads of its own; redirects, limits and the cache are
 # done by elg-net, not by the client.
