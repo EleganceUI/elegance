@@ -10,10 +10,12 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
-    AccessNode, AccessRole, AccessTree, EnvironmentValues, Font, FontExt, IntoView, Mount,
-    RunStyle, StyledText, TextRun, ThemeColor, TreeRef, View, ViewExt, Weight,
+    AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, FontExt, IntoView,
+    Mount, RunStyle, StyledText, TextRun, ThemeColor, TreeRef, View, ViewExt, Weight,
     build_accessibility_tree,
 };
+use std::cell::RefCell;
+use std::rc::Rc;
 
 fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 0.02
@@ -291,4 +293,92 @@ fn labels_of(window: &Window) -> Vec<String> {
         .iter()
         .map(|node| node.info.label.clone())
         .collect()
+}
+
+/// Two runs that do something and a plain one, in a window wide enough for them on one line. The
+/// first run is about 65 points across, the second begins after it.
+fn tappable(log: &Rc<RefCell<Vec<&'static str>>>) -> Window {
+    let first = log.clone();
+    let second = log.clone();
+
+    Window::sized(
+        StyledText::new([
+            TextRun::new("aaaaaaaa").on_tap(move || first.borrow_mut().push("first")),
+            TextRun::new("bbbbbbbb").on_tap(move || second.borrow_mut().push("second")),
+            TextRun::new("cc"),
+        ]),
+        400.0,
+        100.0,
+    )
+}
+
+#[test]
+fn a_press_and_a_release_on_the_same_run_is_a_tap_of_that_run() {
+    let log = Rc::default();
+    let mut window = tappable(&log);
+
+    window.click(20.0, 10.0);
+    window.click(100.0, 10.0);
+
+    assert_eq!(*log.borrow(), ["first", "second"]);
+}
+
+#[test]
+fn a_press_on_one_run_and_a_release_on_another_or_on_none_is_no_tap() {
+    let log = Rc::default();
+    let mut window = tappable(&log);
+
+    window.move_to(20.0, 10.0);
+    window.down(20.0, 10.0);
+    window.up(100.0, 10.0);
+
+    window.move_to(100.0, 10.0);
+    window.down(100.0, 10.0);
+    window.up(300.0, 10.0);
+
+    assert!(log.borrow().is_empty(), "{:?}", log.borrow());
+}
+
+#[test]
+fn a_press_on_a_run_with_no_tap_or_beside_the_text_does_nothing_and_is_not_taken() {
+    let log = Rc::default();
+    let mut window = tappable(&log);
+
+    // On "cc", past the end of the line, and under the text.
+    for (x, y) in [(150.0, 10.0), (300.0, 10.0), (20.0, 60.0)] {
+        window.click(x, y);
+    }
+
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn text_with_no_taps_has_no_handler_and_text_with_one_has() {
+    let none = Window::sized(StyledText::new(["aaaa", "bbbb"]), 400.0, 100.0);
+    let log = Rc::default();
+    let some = tappable(&log);
+
+    assert!(none.targets_at(10.0, 10.0).is_empty());
+    assert!(!some.targets_at(10.0, 10.0).is_empty());
+}
+
+#[test]
+fn a_press_on_a_run_with_a_tap_is_taken_and_one_on_any_other_text_goes_to_the_view_around() {
+    let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let (first, outer) = (log.clone(), log.clone());
+    let mut window = Window::sized(
+        StyledText::new([
+            TextRun::new("aaaaaaaa").on_tap(move || first.borrow_mut().push("tap")),
+            TextRun::new("cc"),
+        ])
+        .into_view()
+        .on_click(move |_| outer.borrow_mut().push("around")),
+        400.0,
+        100.0,
+    );
+
+    window.click(20.0, 10.0);
+    window.click(75.0, 10.0);
+
+    assert_eq!(*log.borrow(), ["tap", "around"]);
 }

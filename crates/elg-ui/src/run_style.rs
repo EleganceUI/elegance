@@ -3,6 +3,7 @@
 use crate::font::{Font, Weight};
 use elg_paint::Color;
 use elg_render::display::RunLook;
+use std::rc::Rc;
 
 /// How a run of text differs from the text around it. What is not set is the text's own.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -109,10 +110,22 @@ impl RunStyle {
 }
 
 /// A stretch of a text with a style of its own.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct TextRun {
     pub text: String,
     pub style: RunStyle,
+    /// What a tap on the run does: the pointer pressed and let go on the run.
+    pub(crate) on_tap: Option<Rc<dyn Fn()>>,
+}
+
+impl std::fmt::Debug for TextRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TextRun")
+            .field("text", &self.text)
+            .field("style", &self.style)
+            .field("on_tap", &self.on_tap.is_some())
+            .finish()
+    }
 }
 
 impl TextRun {
@@ -120,11 +133,20 @@ impl TextRun {
         Self {
             text: text.into(),
             style: RunStyle::default(),
+            on_tap: None,
         }
     }
 
     pub fn style(mut self, style: RunStyle) -> Self {
         self.style = style;
+
+        self
+    }
+
+    /// What a tap on the run does: the pointer is pressed on it with the left button and let go on
+    /// it. A press on another run, or on none, and a release elsewhere, are not a tap.
+    pub fn on_tap(mut self, action: impl FnMut() + 'static) -> Self {
+        self.on_tap = Some(crate::callback::action(action));
 
         self
     }

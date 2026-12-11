@@ -2,20 +2,23 @@
 //! own, laid out and wrapped as one text.
 
 use crate::environment::EnvironmentValues;
-use crate::events::contains;
+use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, contains};
 use crate::font::{Font, FontKey, Fonts, FontsKey};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::Prop;
 use crate::run_style::TextRun;
+use crate::target::EventBinding;
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::Color;
+use elg_platform::PointerButton;
 use elg_reactive::untrack;
 use elg_render::display::{GlyphRun, RunLook, TextLook, run_backgrounds, run_lines};
 use elg_text::{FieldKind, LayoutOptions, StyledRun, TextAlignment, TextLayout};
+use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -41,8 +44,9 @@ impl IntoView for StyledText {
     }
 }
 
-/// What a styled text is, and what it was last laid out as.
-struct StyledElement {
+/// What a styled text is, and what it was last laid out as: shared by its element, which draws
+/// it, and its handler, which hears the taps from where the dispatcher calls it.
+struct StyledData {
     runs: Vec<TextRun>,
     /// The text of every run, one after the other.
     text: String,
@@ -53,9 +57,11 @@ struct StyledElement {
     fonts: Option<Fonts>,
     /// The layout in the width it was last made for: the bits of the width, none for no limit.
     laid: Option<(Option<u32>, Rc<TextLayout>)>,
+    /// The run a tap began on.
+    pressed: Option<usize>,
 }
 
-impl StyledElement {
+impl StyledData {
     fn new(runs: Vec<TextRun>, fonts: Option<Fonts>) -> Self {
         let mut text = String::new();
         let mut ranges = Vec::new();
@@ -75,6 +81,7 @@ impl StyledElement {
             color: Color::BLACK,
             fonts,
             laid: None,
+            pressed: None,
         }
     }
 
@@ -113,43 +120,117 @@ impl StyledElement {
     }
 }
 
+/// The element of a styled text.
+struct StyledElement {
+    data: Rc<RefCell<StyledData>>,
+    binding: EventBinding,
+}
+
+/// The handler of the taps on the runs of a styled text.
+struct Tapper {
+    data: Rc<RefCell<StyledData>>,
+}
+
+impl Tapper {
+    /// The run with a tap that is at `location` (in the window), when the text is in `frame`.
+    fn run_at(&self, location: Point, frame: Rect) -> Option<usize> {
+        let mut data = self.data.borrow_mut();
+        let layout = data.layout(Some(frame.width))?;
+        let local = Point::new(location.x - frame.x, location.y - frame.y);
+        let glyph = layout.glyph_at(local, frame.width, TextAlignment::Leading)?;
+        let index = (glyph.run as usize).checked_sub(1)?;
+
+        data.runs.get(index)?.on_tap.is_some().then_some(index)
+    }
+}
+
+impl EventHandler for Tapper {
+    fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        match event.kind {
+            PointerKind::Down if event.button == PointerButton::Left => {
+                let run = self.run_at(event.location, frame);
+
+                self.data.borrow_mut().pressed = run;
+
+                // Taken only on a run that does something; a gesture around may take it over.
+                EventResult {
+                    consumed: run.is_some(),
+                    redraw: false,
+                    cancellable: true,
+                }
+            }
+            PointerKind::Up => {
+                let pressed = self.data.borrow_mut().pressed.take();
+                let released = self.run_at(event.location, frame);
+                let tap = pressed
+                    .filter(|run| Some(*run) == released)
+                    .and_then(|run| self.data.borrow().runs[run].on_tap.clone());
+
+                // Called after the borrow ends: the action may change the text.
+                if let Some(tap) = &tap {
+                    tap();
+                }
+
+                if pressed.is_some() {
+                    EventResult::consumed()
+                } else {
+                    EventResult::NONE
+                }
+            }
+            PointerKind::Cancel => {
+                self.data.borrow_mut().pressed = None;
+
+                EventResult::NONE
+            }
+            _ => EventResult::NONE,
+        }
+    }
+}
+
 impl ElementKind for StyledElement {
     fn name(&self) -> &'static str {
         "StyledText"
     }
 
     fn inspect(&self, out: &mut crate::inspect::Inspection) {
-        out.detail = crate::inspect::detail_of(&self.text);
-        out.property("runs", self.runs.len().to_string());
+        let data = self.data.borrow();
+
+        out.detail = crate::inspect::detail_of(&data.text);
+        out.property("runs", data.runs.len().to_string());
     }
 
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
-        if self.text.is_empty() {
+        let data = self.data.borrow();
+
+        if data.text.is_empty() {
             info.hidden = true;
 
             return;
         }
 
         info.role = crate::accessibility::AccessRole::Label;
-        info.label = self.text.clone();
+        info.label = data.text.clone();
     }
 
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
-        self.layout(proposal.width)
+        self.data
+            .borrow_mut()
+            .layout(proposal.width)
             .map_or_else(Size::default, |layout| layout.size())
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame: Rect = layout.frame_of(id);
-        let Some(text) = self.layout(Some(frame.width)) else {
+        let mut data = self.data.borrow_mut();
+        let Some(text) = data.layout(Some(frame.width)) else {
             return;
         };
-        let Some(fonts) = &self.fonts else {
+        let Some(fonts) = &data.fonts else {
             return;
         };
-        let looks: Vec<RunLook> = self.runs.iter().map(|run| run.style.look()).collect();
+        let looks: Vec<RunLook> = data.runs.iter().map(|run| run.style.look()).collect();
         let look = TextLook {
-            color: self.color,
+            color: data.color,
             runs: &looks,
         };
         let origin = Point::new(frame.x, frame.y);
@@ -175,7 +256,7 @@ impl ElementKind for StyledElement {
             fonts.library(),
             &text,
             FieldKind::Multi,
-            self.font.size(),
+            data.font.size(),
             &look,
             origin,
             frame.width,
@@ -193,6 +274,17 @@ impl ElementKind for StyledElement {
     ) -> bool {
         contains(layout.frame_of(id), point)
     }
+
+    fn event_binding(&self) -> Option<EventBinding> {
+        let taps = self
+            .data
+            .borrow()
+            .runs
+            .iter()
+            .any(|run| run.on_tap.is_some());
+
+        taps.then(|| self.binding.clone())
+    }
 }
 
 impl ViewNode for StyledText {
@@ -202,20 +294,31 @@ impl ViewNode for StyledText {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         let fonts = untrack(|| context.environment().get::<FontsKey>());
-        let id = context
-            .tree()
-            .insert(StyledElement::new(self.runs.clone(), fonts));
+        let data = Rc::new(RefCell::new(StyledData::new(self.runs.clone(), fonts)));
+        let handler: crate::target::HandlerRef =
+            Rc::new(RefCell::new(Tapper { data: data.clone() }));
+        let id = context.tree().insert(StyledElement {
+            data,
+            binding: EventBinding {
+                handler,
+                enabled: true,
+                filtered: true,
+                environment: context.environment().clone(),
+            },
+        });
 
         let font =
             Prop::from_environment(|environment: &EnvironmentValues| environment.get::<FontKey>());
 
         context.bind(id, font, |element: &mut StyledElement, font| {
-            if element.font == font {
+            let mut data = element.data.borrow_mut();
+
+            if data.font == font {
                 return Change::None;
             }
 
-            element.font = font;
-            element.laid = None;
+            data.font = font;
+            data.laid = None;
 
             Change::Layout
         });
@@ -225,10 +328,12 @@ impl ViewNode for StyledText {
         });
 
         context.bind(id, color, |element: &mut StyledElement, color| {
-            if element.color == color {
+            let mut data = element.data.borrow_mut();
+
+            if data.color == color {
                 Change::None
             } else {
-                element.color = color;
+                data.color = color;
 
                 Change::Paint
             }
