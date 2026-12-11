@@ -32,6 +32,9 @@ pub struct EngineHost {
     pub(crate) frames: FeedSender,
     pub(crate) playing: RemoteSetter<bool>,
     pub(crate) error: RemoteSetter<String>,
+    /// Only a video has them: a camera has no length.
+    pub(crate) ready: Option<RemoteSetter<bool>>,
+    pub(crate) duration: Option<RemoteSetter<f64>>,
 }
 
 impl EngineHost {
@@ -50,6 +53,20 @@ impl EngineHost {
     pub fn set_error(&self, error: impl Into<String>) {
         self.error.set(error.into());
     }
+
+    /// Says that the duration and the size of a video are known.
+    pub fn set_ready(&self) {
+        if let Some(ready) = &self.ready {
+            ready.set(true);
+        }
+    }
+
+    /// Says how long a video is, in seconds.
+    pub fn set_duration(&self, seconds: f64) {
+        if let Some(duration) = &self.duration {
+            duration.set(seconds);
+        }
+    }
 }
 
 /// A camera as the system captures it. It is made and used on the UI thread, and the thread that
@@ -62,6 +79,30 @@ pub trait CameraEngine {
     /// Stops capturing and returns when the capture thread has ended, so that nothing is pushed
     /// afterwards.
     fn stop(&mut self);
+}
+
+/// A video as the system plays it. It is made and used on the UI thread; what decodes and plays
+/// runs on threads of its own, which push frames and report through the [`EngineHost`] given to it.
+/// It opens the video when it is made, and is paused at the start.
+pub trait VideoEngine {
+    fn play(&mut self);
+
+    fn pause(&mut self);
+
+    /// Moves to `seconds` from the start, a number from 0 to the length.
+    fn seek(&mut self, seconds: f64);
+
+    /// The volume, from 0 to 1.
+    fn set_volume(&mut self, volume: f32);
+
+    fn set_muted(&mut self, muted: bool);
+
+    /// Whether playing past the end starts over, which the engine does by itself. Where it does
+    /// not, it says through the host that it is no longer playing.
+    fn set_looping(&mut self, looping: bool);
+
+    /// Where it is, in seconds, which the player reads about ten times a second while it plays.
+    fn position(&self) -> Option<f64>;
 }
 
 /// The operating system's part of the media of an app.
@@ -82,9 +123,18 @@ pub trait MediaBackend: Send + Sync {
 
         Err(NO_CAMERAS.to_owned())
     }
+
+    /// An engine that plays the video at `source`, a file's full path or an `http` or `https` URL.
+    /// An error says why this system cannot play videos.
+    fn open_video(&self, source: &str, host: EngineHost) -> Result<Box<dyn VideoEngine>, String> {
+        let _ = (source, host);
+
+        Err(NO_VIDEO.to_owned())
+    }
 }
 
 pub(crate) const NO_CAMERAS: &str = "cameras aren't available on this system";
+pub(crate) const NO_VIDEO: &str = "video playback isn't available on this system";
 
 static BACKEND: OnceLock<Arc<dyn MediaBackend>> = OnceLock::new();
 

@@ -17,12 +17,13 @@ mod mixer;
 mod recorder;
 mod remote;
 mod stream;
+mod video_player;
 mod wav;
 
 pub use audio::{AudioPlayer, PlayOptions, Sound};
 pub use backend::{
-    CameraDevice, CameraEngine, CameraRequest, EngineHost, MediaBackend, camera_devices,
-    media_backend, set_media_backend,
+    CameraDevice, CameraEngine, CameraRequest, EngineHost, MediaBackend, VideoEngine,
+    camera_devices, media_backend, set_media_backend,
 };
 pub use camera::{Camera, CameraOptions};
 pub use camera_format::{CameraFormat, CameraMode, FrameSizes, choose_mode, pack_frame};
@@ -32,6 +33,7 @@ pub use feed::{FeedSender, VideoFeed};
 pub use recorder::{AudioRecorder, AudioRecorderOptions, SamplesFn};
 pub use remote::{Remote, RemoteSetter};
 pub use stream::{AudioStream, AudioStreamOptions, RenderFn, StreamWriter};
+pub use video_player::VideoPlayer;
 pub use wav::encode_wav;
 
 /// Tests that wait for what other threads post to the UI thread take this: the queue of UI tasks

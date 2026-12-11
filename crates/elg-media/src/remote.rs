@@ -67,7 +67,10 @@ impl<T: Clone + PartialEq + Send + 'static> Remote<T> {
 
 impl<T: Clone + PartialEq + Send + 'static> Drop for Remote<T> {
     fn drop(&mut self) {
-        STATES.with(|states| states.borrow_mut().remove(&self.id));
+        // At the end of a thread what holds a remote may be dropped after the table of states is
+        // gone, which is nothing to remove.
+        let _ = STATES.try_with(|states| states.borrow_mut().remove(&self.id));
+
         self.state.dispose();
     }
 }

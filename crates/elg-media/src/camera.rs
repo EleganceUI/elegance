@@ -66,6 +66,8 @@ impl Camera {
             frames: inner.feed.sender(),
             playing: inner.running.setter(),
             error: inner.error.setter(),
+            ready: None,
+            duration: None,
         };
         let request = CameraRequest {
             device_id: options.device_id,
