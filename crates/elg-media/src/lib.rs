@@ -6,6 +6,8 @@
 //! of the UI thread, which the threads that work on audio update through [`Remote`].
 
 mod audio;
+mod backend;
+mod camera;
 mod decode;
 mod devices;
 mod feed;
@@ -16,6 +18,11 @@ mod stream;
 mod wav;
 
 pub use audio::{AudioPlayer, PlayOptions, Sound};
+pub use backend::{
+    CameraDevice, CameraEngine, CameraRequest, EngineHost, MediaBackend, camera_devices,
+    media_backend, set_media_backend,
+};
+pub use camera::{Camera, CameraOptions};
 pub use devices::{AudioDevice, audio_input_devices, audio_output_devices};
 pub use feed::{FeedSender, VideoFeed};
 pub use recorder::{AudioRecorder, AudioRecorderOptions, SamplesFn};
