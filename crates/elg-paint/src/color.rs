@@ -57,6 +57,11 @@ impl Color {
         Self::rgb(channel(16), channel(8), channel(0))
     }
 
+    /// A colour from `0xRRGGBB` and an opacity.
+    pub fn hex_with_alpha(rgb: u32, alpha: f32) -> Self {
+        Self::hex(rgb).with_alpha(alpha)
+    }
+
     /// The same colour with its opacity replaced.
     pub const fn with_alpha(self, a: f32) -> Self {
         Self { a, ..self }
@@ -149,5 +154,12 @@ mod tests {
     fn clamping_removes_nan_and_out_of_range_channels() {
         let c = Color::new(f32::NAN, 2.0, -1.0, 0.5).clamped();
         assert_eq!((c.r, c.g, c.b, c.a), (0.0, 1.0, 0.0, 0.5));
+    }
+
+    #[test]
+    fn a_colour_from_hex_takes_an_opacity_of_its_own() {
+        let c = Color::hex_with_alpha(0x0000FF, 0.25);
+
+        assert_eq!((c.r, c.g, c.b, c.a), (0.0, 0.0, 1.0, 0.25));
     }
 }

@@ -29,6 +29,9 @@ pub struct WindowDesc {
     pub transparent: bool,
     /// What the system draws behind the content of a window that shows through, where it can.
     pub material: WindowMaterial,
+    /// The colour of the window where no view draws, instead of the theme's background, or of
+    /// nothing where the window shows through.
+    pub background: Option<elg_paint::Color>,
 }
 
 impl Default for WindowDesc {
@@ -43,6 +46,7 @@ impl Default for WindowDesc {
             title_bar: TitleBar::System,
             transparent: false,
             material: WindowMaterial::None,
+            background: None,
         }
     }
 }
@@ -53,6 +57,13 @@ impl WindowDesc {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    /// The colour of the window where no view draws.
+    pub fn background(mut self, color: elg_paint::Color) -> Self {
+        self.background = Some(color);
+
+        self
     }
 
     pub fn size(mut self, width: i32, height: i32) -> Self {
@@ -141,6 +152,8 @@ pub struct FrameRequest {
     /// Whether the window is see-through: it was asked for, or it is a popup. Content that draws
     /// its own background draws none then, so that what is behind the window shows.
     pub see_through: bool,
+    /// The colour the window was asked to have where no view draws, if it was.
+    pub background: Option<elg_paint::Color>,
 }
 
 /// What content gives for a frame.

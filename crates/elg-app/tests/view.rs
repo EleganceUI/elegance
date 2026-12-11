@@ -551,3 +551,44 @@ fn the_mouse_pointer_takes_the_shape_of_the_view_under_it_and_is_set_only_when_t
         vec![Cursor::Pointer, Cursor::Default]
     );
 }
+
+#[test]
+fn a_window_asked_for_a_background_is_drawn_on_it_whether_it_shows_through_or_not() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let (given, see_through) = (
+        Rc::new(RefCell::new(Vec::new())),
+        Rc::new(RefCell::new(Vec::new())),
+    );
+    let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+    let content = || ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0));
+
+    h.app.window(
+        desc().background(blue),
+        Spy {
+            inner: content(),
+            scenes: given.clone(),
+            on_build: Box::new(|_, _| {}),
+            on_input: Box::new(|| {}),
+        },
+    );
+    h.app.window(
+        desc().transparent(true).background(blue),
+        Spy {
+            inner: content(),
+            scenes: see_through.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    assert_eq!(given.borrow()[0].background, blue);
+    assert_eq!(see_through.borrow()[0].background, blue);
+}

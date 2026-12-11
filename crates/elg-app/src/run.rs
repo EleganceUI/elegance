@@ -144,6 +144,8 @@ struct Live {
     focused: bool,
     /// What is behind the window shows through where nothing is drawn.
     see_through: bool,
+    /// The colour the window was asked to have where no view draws.
+    background: Option<elg_paint::Color>,
     /// What presses in the window do before they are the content's, where the app gives it a frame.
     frame: CustomFrame,
     /// Where the pointer was last in the window, in points; none once it has left.
@@ -303,6 +305,7 @@ impl Run<'_> {
             swallowing_press: false,
             focused: false,
             see_through: desc.transparent || popup_made,
+            background: None,
             frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
             pointer: None,
         });
@@ -315,7 +318,9 @@ impl Run<'_> {
         for PendingWindow { desc, mut content } in pending {
             content.attach_menu_bar(&self.app.menu_bar, &self.app.handle());
 
-            self.make_live(&desc.for_platform(), content, None)?;
+            let index = self.make_live(&desc.for_platform(), content, None)?;
+
+            self.live[index].background = desc.background;
         }
 
         let first = self.live[0].id;
@@ -491,6 +496,7 @@ impl Run<'_> {
                 .as_ref()
                 .and_then(RenderThread::max_texture_side),
             see_through: self.live[index].see_through,
+            background: self.live[index].background,
         })
     }
 

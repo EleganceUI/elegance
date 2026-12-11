@@ -133,3 +133,11 @@ fn count_plus_equals_one_in_a_closure_changes_the_state_when_the_view_is_clicked
 
     assert_eq!(count.peek(), 3);
 }
+
+#[test]
+fn the_library_says_its_version() {
+    let version = elegance::version();
+
+    assert_eq!(version.split('.').count(), 3, "{version}");
+    assert!(version.split('.').all(|part| part.parse::<u32>().is_ok()));
+}
