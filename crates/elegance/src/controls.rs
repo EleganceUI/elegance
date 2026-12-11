@@ -4,7 +4,7 @@
 use crate::dsl::{ElgChildren, ElgNew, single};
 use elg_core::throw_usage;
 use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
-use elg_media::{Camera, VideoFeed};
+use elg_media::{Camera, VideoFeed, VideoPlayer};
 use elg_reactive::{Binding, State};
 use elg_ui::GraphicsContext;
 use elg_ui::{
@@ -12,7 +12,8 @@ use elg_ui::{
     IntoBinding, IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack, Menu, MenuButton,
     MenuItem, NavigationSplitView, NavigationSplitViewOptions, NavigationStack, Number,
     NumberInput, Picker, Progress, ScrollView, Separator, Shape, Slider, StackSeparators, Submenu,
-    TextArea, TextField, Toggle, VGrid, VSplitView, VideoFeedView, View, canvas,
+    TextArea, TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View,
+    canvas,
 };
 
 impl ElgNew<()> for Capsule {
@@ -525,5 +526,37 @@ impl ElgNew<(VideoFeed,)> for VideoFeedView {
 
     fn elg_new((feed,): (VideoFeed,)) -> VideoFeedView {
         VideoFeedView::new(&feed)
+    }
+}
+
+impl ElgNew<(&VideoPlayer,)> for VideoView {
+    type Out = VideoView;
+
+    fn elg_new((player,): (&VideoPlayer,)) -> VideoView {
+        VideoView::new(player)
+    }
+}
+
+impl ElgNew<(VideoPlayer,)> for VideoView {
+    type Out = VideoView;
+
+    fn elg_new((player,): (VideoPlayer,)) -> VideoView {
+        VideoView::new(&player)
+    }
+}
+
+impl ElgNew<(&VideoPlayer,)> for VideoControls {
+    type Out = VideoControls;
+
+    fn elg_new((player,): (&VideoPlayer,)) -> VideoControls {
+        VideoControls::new(player)
+    }
+}
+
+impl ElgNew<(VideoPlayer,)> for VideoControls {
+    type Out = VideoControls;
+
+    fn elg_new((player,): (VideoPlayer,)) -> VideoControls {
+        VideoControls::new(&player)
     }
 }

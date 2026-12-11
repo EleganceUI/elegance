@@ -226,6 +226,6 @@ pub use transition::{
     AnimationValue, ImplicitAnimationExt, LayoutAnimationExt, TransitionExt, Watch,
 };
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
-pub use video::{CameraView, VideoFeedView};
+pub use video::{CameraView, VideoControls, VideoFeedView, VideoView};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
 pub use when::when;

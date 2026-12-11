@@ -40,3 +40,22 @@ fn a_camera_with_no_backend_says_why_it_cannot_capture() {
     assert_eq!(camera.error(), "cameras aren't available on this system");
     assert!(camera_devices().is_empty());
 }
+
+#[test]
+fn a_video_and_its_controls_are_shown_by_name_and_a_player_without_a_backend_says_why() {
+    let player = VideoPlayer::new("clip.mp4");
+    let view = elg! {
+        VStack(spacing: 0) {
+            VideoView(&player).mode(.fill)
+            VideoControls(&player)
+        }
+    };
+
+    let (width, height) = size_of(view.into_view());
+
+    assert!(width >= 320.0 && height > 180.0, "{width} x {height}");
+    assert_eq!(
+        player.error(),
+        "video playback isn't available on this system"
+    );
+}

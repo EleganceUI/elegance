@@ -6,13 +6,24 @@
 //! frames itself; [`VideoFeedView`] shows it. A camera, a player and a GPU image make their own sources and are
 //! shown by the same element.
 
+use crate::accessibility::AccessibilityExt;
+use crate::button::{Button, ButtonExt, PlainButtonStyle};
+use crate::decoration::DecorationExt;
+use crate::effects::EffectsExt;
+use crate::font::{Font, FontExt, Weight};
+use crate::image::Image;
 use crate::layout::Layout;
+use crate::modifiers::ViewExt;
 use crate::prop::{IntoProp, Prop};
+use crate::shapes::Capsule;
+use crate::slider::Slider;
+use crate::stacks::{HStack, ZStack};
+use crate::text::Text;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_display::{Clip, Command, ContentMode, FrameSource, RectCommand, VideoCommand};
-use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
-use elg_media::{Camera, VideoFeed};
+use elg_geometry::{CornerRadii, EdgeInsets, Point, ProposedSize, Rect, Size};
+use elg_media::{Camera, VideoFeed, VideoPlayer};
 use elg_paint::{Color, ShapeStyle};
 use std::any::Any;
 use std::rc::Rc;
@@ -232,5 +243,195 @@ impl IntoView for CameraView {
             flipped: false,
             owner: Some(Rc::new(self.camera)),
         })
+    }
+}
+
+/// A video's picture, fitted into the view or filling it, on black. Its ideal size is the video's
+/// own, and 320 by 180 until it is known. The view keeps the player alive.
+pub struct VideoView {
+    player: VideoPlayer,
+    mode: ContentMode,
+}
+
+impl VideoView {
+    /// A view that fits the whole picture in itself.
+    pub fn new(player: &VideoPlayer) -> Self {
+        Self {
+            player: player.clone(),
+            mode: ContentMode::Fit,
+        }
+    }
+
+    /// Fits the picture in the view, or has it fill the view and be cut off.
+    pub fn mode(mut self, mode: impl Into<ContentMode>) -> Self {
+        self.mode = mode.into();
+
+        self
+    }
+}
+
+impl IntoView for VideoView {
+    fn into_view(self) -> View {
+        let feed = self.player.feed();
+
+        View::new(VideoNode {
+            source: feed.source(),
+            size: feed.size_state().into_prop(),
+            mode: self.mode,
+            mirrored: false,
+            flipped: false,
+            owner: Some(Rc::new(self.player)),
+        })
+    }
+}
+
+/// The time as `m:ss`, or `h:mm:ss` from an hour, for a count of seconds that a media file gave and
+/// that may be anything.
+fn clock(seconds: f64) -> String {
+    let whole = if seconds.is_finite() {
+        seconds.clamp(0.0, f64::from(i32::MAX)) as i64
+    } else {
+        0
+    };
+
+    if whole >= 3600 {
+        format!("{}:{:02}:{:02}", whole / 3600, whole / 60 % 60, whole % 60)
+    } else {
+        format!("{}:{:02}", whole / 60, whole % 60)
+    }
+}
+
+/// Two icons with one showing: an image does not change, and its opacity can.
+fn switch_icon(on: &str, off: &str, showing_on: impl Fn() -> bool + Clone + 'static) -> View {
+    let for_off = showing_on.clone();
+
+    ZStack::new()
+        .child(Image::system(on).opacity(move || if showing_on() { 1.0 } else { 0.0 }))
+        .child(Image::system(off).opacity(move || if for_off() { 0.0 } else { 1.0 }))
+        .into_view()
+        .frame(18, 18)
+}
+
+/// A button of an icon that does not look like a button.
+fn icon_button(
+    icon: View,
+    label: impl Fn() -> String + 'static,
+    action: impl FnMut() + 'static,
+) -> View {
+    Button::new(icon, action)
+        .into_view()
+        .button_style(PlainButtonStyle)
+        .accessibility_label(label)
+}
+
+/// Controls of a video: play and pause, a scrubber, the time, and mute. They go over the picture
+/// or under it: white on a translucent black capsule, and the time reads "Can't play this video"
+/// when the player has an error.
+pub struct VideoControls {
+    player: VideoPlayer,
+}
+
+impl VideoControls {
+    pub fn new(player: &VideoPlayer) -> Self {
+        Self {
+            player: player.clone(),
+        }
+    }
+}
+
+impl IntoView for VideoControls {
+    fn into_view(self) -> View {
+        let player = self.player;
+        let (for_play, for_label, for_action) = (player.clone(), player.clone(), player.clone());
+        let play = icon_button(
+            switch_icon("pause.fill", "play.fill", move || for_play.is_playing()),
+            move || {
+                String::from(if for_label.is_playing() {
+                    "Pause"
+                } else {
+                    "Play"
+                })
+            },
+            move || for_action.toggle(),
+        );
+        let (for_icon, for_label, for_action) = (player.clone(), player.clone(), player.clone());
+        let mute = icon_button(
+            switch_icon("speaker-slash.fill", "speaker-high.fill", move || {
+                for_icon.is_muted()
+            }),
+            move || {
+                String::from(if for_label.is_muted() {
+                    "Unmute"
+                } else {
+                    "Mute"
+                })
+            },
+            move || for_action.set_muted(!for_action.is_muted()),
+        );
+        let for_time = player.clone();
+        let time = Text::new(move || {
+            if for_time.error().is_empty() {
+                format!(
+                    "{} / {}",
+                    clock(for_time.time()),
+                    clock(for_time.duration())
+                )
+            } else {
+                String::from("Can't play this video")
+            }
+        })
+        .font(Font::system(12.0, Weight::Regular))
+        .into_view()
+        .fixed_size(true, true);
+        let for_value = player.clone();
+        let scrubber = Slider::new(player.progress_binding())
+            .into_view()
+            .accessibility_label("Position")
+            .accessibility_value(move || {
+                format!(
+                    "{} of {}",
+                    clock(for_value.time()),
+                    clock(for_value.duration())
+                )
+            });
+
+        HStack::new()
+            .spacing(12)
+            .child(play)
+            .child(scrubber)
+            .child(time)
+            .child(mute)
+            .into_view()
+            .foreground_style(Color::WHITE)
+            .padding_insets(EdgeInsets {
+                top: 8.0,
+                leading: 14.0,
+                bottom: 8.0,
+                trailing: 14.0,
+            })
+            .background_in(Color::BLACK.with_alpha(0.55), Capsule)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clock;
+
+    #[test]
+    fn the_time_is_minutes_and_seconds_and_hours_from_an_hour() {
+        assert_eq!(clock(0.0), "0:00");
+        assert_eq!(clock(59.9), "0:59");
+        assert_eq!(clock(61.0), "1:01");
+        assert_eq!(clock(3599.0), "59:59");
+        assert_eq!(clock(3600.0), "1:00:00");
+        assert_eq!(clock(3.0 * 3600.0 + 125.0), "3:02:05");
+    }
+
+    #[test]
+    fn a_time_that_a_file_gave_wrongly_is_zero_or_the_nearest_that_makes_sense() {
+        assert_eq!(clock(f64::NAN), "0:00");
+        assert_eq!(clock(f64::INFINITY), "0:00");
+        assert_eq!(clock(-5.0), "0:00");
+        assert!(clock(1e30).starts_with("596523:"));
     }
 }
