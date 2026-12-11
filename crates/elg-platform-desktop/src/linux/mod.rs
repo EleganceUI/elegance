@@ -2,18 +2,21 @@
 
 mod app_id;
 mod launcher;
+mod notifications;
 mod worker;
 
 use app_id::app_id;
-use elg_desktop::{DesktopBackend, ProgressState};
+use elg_desktop::{DesktopBackend, Done, NotificationOutcome, NotificationRequest, ProgressState};
 use launcher::Launcher;
-use std::sync::Mutex;
+use notifications::Notifier;
+use std::sync::{Arc, Mutex};
 use worker::Worker;
 
 /// What this system gives for the desktop.
 pub struct LinuxDesktop {
     worker: Worker,
     launcher: Mutex<Launcher>,
+    notifier: Arc<Notifier>,
 }
 
 impl LinuxDesktop {
@@ -26,6 +29,7 @@ impl LinuxDesktop {
     pub fn with_app_id(id: String) -> Self {
         Self {
             worker: Worker::new(),
+            notifier: Arc::new(Notifier::new(id.clone())),
             launcher: Mutex::new(Launcher::new(id)),
         }
     }
@@ -38,6 +42,13 @@ impl Default for LinuxDesktop {
 }
 
 impl DesktopBackend for LinuxDesktop {
+    fn notify(&self, request: NotificationRequest, done: Option<Done<NotificationOutcome>>) {
+        let notifier = self.notifier.clone();
+
+        self.worker
+            .run(move |bus| notifier.show(bus, request, done));
+    }
+
     fn set_badge(&self, text: Option<String>) {
         let update = self
             .launcher

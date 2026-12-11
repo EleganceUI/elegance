@@ -21,6 +21,10 @@ name = "bus_launcher"
 harness = false
 
 [[test]]
+name = "bus_notify"
+harness = false
+
+[[test]]
 name = "no_bus"
 harness = false
 
