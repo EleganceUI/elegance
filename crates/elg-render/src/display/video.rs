@@ -145,7 +145,7 @@ impl FrameSlot {
     /// takes, is ignored, and the result says so. YUV pictures take BT.709 from 720 rows up and
     /// BT.601 below, unless the data names a matrix.
     pub fn push(&self, data: FrameData) -> bool {
-        let mut frame = VideoFrame {
+        let frame = VideoFrame {
             source: self.id,
             frame_id: 0,
             width: data.width,
@@ -163,31 +163,65 @@ impl FrameSlot {
             return false;
         }
 
+        // The frame that was there may be one that gives its memory back as it goes: after the lock.
+        drop(self.publish(frame));
+
+        true
+    }
+
+    /// Shows a frame that is in GPU memory as the newest, and gives back the one there was, for the
+    /// caller to let go of when it holds no lock: what a release does must not wait for the slot.
+    pub fn push_external(
+        &self,
+        frame: Arc<crate::display::ArmedFrame>,
+        width: u32,
+        height: u32,
+    ) -> Option<VideoFrame> {
+        self.publish(VideoFrame {
+            source: self.id,
+            frame_id: 0,
+            width,
+            height,
+            format: PixelFormat::Bgra,
+            matrix: YuvMatrix::Bt709,
+            full_range: true,
+            pixels: Arc::from(Vec::new()),
+            external: Some(frame),
+        })
+    }
+
+    /// Keeps `frame` as the newest, with the number the slot gives it, and gives back the one that
+    /// was there.
+    fn publish(&self, mut frame: VideoFrame) -> Option<VideoFrame> {
         // The number is given where the frame is kept, so that two threads never publish the same.
-        {
+        let before = {
             let mut state = self.state.lock().expect("the frame of a slot");
 
             state.version += 1;
             frame.frame_id = state.version;
             self.version.store(state.version, Ordering::Release);
-            state.frame = Some(frame);
-        }
+
+            state.frame.replace(frame)
+        };
 
         self.wake();
 
-        true
+        before
     }
 
     /// Shows nothing but black until the next frame.
     pub fn clear(&self) {
-        {
+        let before = {
             let mut state = self.state.lock().expect("the frame of a slot");
 
             // A number that was not a frame's before, so that what drew the last one draws again.
             state.version += 1;
-            state.frame = None;
             self.version.store(state.version, Ordering::Release);
-        }
+
+            state.frame.take()
+        };
+
+        drop(before);
 
         self.wake();
     }

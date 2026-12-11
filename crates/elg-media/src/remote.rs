@@ -75,6 +75,24 @@ impl<T: Clone + PartialEq + Send + 'static> Drop for Remote<T> {
     }
 }
 
+/// What is called when a task is dropped without having run.
+struct Unrun(Option<Box<dyn FnOnce() + Send>>);
+
+impl Unrun {
+    /// The task is running: it is not dropped unrun.
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Unrun {
+    fn drop(&mut self) {
+        if let Some(unrun) = self.0.take() {
+            unrun();
+        }
+    }
+}
+
 /// Sets the value of a [`Remote`] from any thread, by posting a task to the UI thread. A remote
 /// that is gone is not set.
 pub struct RemoteSetter<T> {
@@ -100,6 +118,40 @@ impl<T> Clone for RemoteSetter<T> {
 }
 
 impl<T: Clone + PartialEq + Send + 'static> RemoteSetter<T> {
+    /// Sets the value to what `latest` says when the task runs, which is later than now: a number
+    /// of these that are posted before any has run are one change, to the last of what was said. The
+    /// task keeps nothing alive: if `latest` is gone when it runs, it does nothing.
+    ///
+    /// `unrun` is called if the task is dropped without running, as the tasks of a run that ended are,
+    /// so that whoever waits for the task to say a change can post another.
+    pub fn set_latest(
+        &self,
+        latest: std::sync::Weak<dyn Fn() -> T + Send + Sync>,
+        unrun: impl FnOnce() + Send + 'static,
+    ) {
+        let id = self.id;
+        let mut unrun = Unrun(Some(Box::new(unrun)));
+
+        post_ui_task(move || {
+            unrun.disarm();
+
+            let Some(read) = latest.upgrade() else {
+                return;
+            };
+            let value = read();
+
+            STATES.with(|states| {
+                if let Some(state) = states
+                    .borrow()
+                    .get(&id)
+                    .and_then(|state| state.downcast_ref::<State<T>>())
+                {
+                    state.set(value);
+                }
+            });
+        });
+    }
+
     pub fn set(&self, value: T) {
         let id = self.id;
 

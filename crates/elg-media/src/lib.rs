@@ -13,6 +13,7 @@ mod convert;
 mod decode;
 mod devices;
 mod feed;
+mod gpu_image;
 mod mixer;
 mod raster;
 mod recorder;
@@ -30,7 +31,12 @@ pub use camera::{Camera, CameraOptions};
 pub use camera_format::{CameraFormat, CameraMode, FrameSizes, choose_mode, pack_frame};
 pub use convert::{decode_jpeg, encode_png, frame_to_bgra};
 pub use devices::{AudioDevice, audio_input_devices, audio_output_devices};
+pub use elg_render::display::{
+    GpuImageError, GpuImageFormat, GpuImageOrigin, GpuImageRelease, NativeFrame, ReleaseFn,
+    ReleaseStatus,
+};
 pub use feed::{FeedSender, VideoFeed};
+pub use gpu_image::{GpuImage, GpuImageFrame, GpuImageSender};
 pub use raster::{
     ImageInfo, ImageLimits, ImageSource, decode_image, max_texture_side, probe_image,
     set_max_texture_side,
