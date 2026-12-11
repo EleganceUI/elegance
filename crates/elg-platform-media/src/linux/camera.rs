@@ -47,9 +47,9 @@ impl V4l2Camera {
 
 impl CameraEngine for V4l2Camera {
     fn start(&mut self) {
-        if self.thread.is_some() {
-            return;
-        }
+        // A thread that ended by itself, as when there was no camera, is still held: it is joined,
+        // so that a camera that is plugged in later can be started again.
+        self.stop();
 
         let stop = Arc::new(AtomicBool::new(false));
         let (request, host, flag) = (self.request.clone(), self.host.clone(), stop.clone());
@@ -270,7 +270,7 @@ struct Mmap<'a, 'd> {
 
 impl Frames for Mmap<'_, '_> {
     fn ready(&mut self, milliseconds: i32) -> io::Result<bool> {
-        Ok((self.wait)(milliseconds)? > 0)
+        readiness((self.wait)(milliseconds))
     }
 
     fn take(&mut self) -> io::Result<&[u8]> {
@@ -284,9 +284,25 @@ impl Frames for Mmap<'_, '_> {
         }
 
         let (data, meta) = CaptureStream::next(self.stream)?;
+
+        // A buffer the driver marks as wrong is let go, as an empty frame is.
+        if meta.flags.contains(v4l::buffer::Flags::ERROR) {
+            return Ok(&[]);
+        }
+
         let used = (meta.bytesused as usize).min(data.len());
 
         Ok(&data[..used])
+    }
+}
+
+/// What the wait of poll(2) says: how many are ready. A signal that interrupts the wait is not a
+/// failure of the camera, and only means that there is no frame yet.
+fn readiness(waited: io::Result<i32>) -> io::Result<bool> {
+    match waited {
+        Ok(ready) => Ok(ready > 0),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => Ok(false),
+        Err(error) => Err(error),
     }
 }
 
@@ -534,6 +550,14 @@ mod tests {
     }
 
     #[test]
+    fn an_interrupted_wait_is_no_frame_yet_and_other_failures_are_failures() {
+        assert!(readiness(Ok(1)).unwrap());
+        assert!(!readiness(Ok(0)).unwrap());
+        assert!(!readiness(Err(io::Error::from(io::ErrorKind::Interrupted))).unwrap());
+        assert!(readiness(Err(io::Error::other("gone"))).is_err());
+    }
+
+    #[test]
     fn the_four_character_codes_are_the_formats_of_the_camera() {
         assert_eq!(camera_format(b"NV12"), Some(CameraFormat::Nv12));
         assert_eq!(camera_format(b"YUYV"), Some(CameraFormat::Yuyv));
@@ -570,6 +594,60 @@ mod tests {
             camera
                 .error()
                 .starts_with("can't open the camera /no/such/video0"),
+            "{}",
+            camera.error()
+        );
+        assert!(!camera.is_running());
+    }
+
+    /// A backend whose cameras are the Linux ones.
+    struct Real;
+
+    impl MediaBackend for Real {
+        fn open_camera(
+            &self,
+            request: &CameraRequest,
+            host: EngineHost,
+        ) -> Result<Box<dyn CameraEngine>, String> {
+            Ok(Box::new(V4l2Camera::new(request.clone(), host)))
+        }
+    }
+
+    #[test]
+    fn a_camera_that_failed_to_open_can_be_started_again_and_says_so_again() {
+        let _tasks = elg_media_test_lock();
+        let backend: Arc<dyn MediaBackend> = Arc::new(Real);
+        let camera = Camera::with_backend(
+            &backend,
+            CameraOptions {
+                device_id: "/no/such/video0".to_owned(),
+                ..CameraOptions::default()
+            },
+        );
+        let wait_for_error = |camera: &Camera| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+            while camera.error().is_empty() && std::time::Instant::now() < deadline {
+                run_ui_tasks();
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+        };
+
+        camera.start();
+        wait_for_error(&camera);
+
+        assert!(camera.error().starts_with("can't open the camera"));
+        assert!(!camera.is_running());
+
+        // Starting clears the error and tries again: the thread of the first try is not in the way.
+        camera.start();
+
+        assert_eq!(camera.error(), "");
+
+        wait_for_error(&camera);
+
+        assert!(
+            camera.error().starts_with("can't open the camera"),
             "{}",
             camera.error()
         );
