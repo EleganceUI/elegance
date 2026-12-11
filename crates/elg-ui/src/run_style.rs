@@ -1,9 +1,15 @@
 //! How a run of text differs from the text around it, and the runs a text is made of.
 
 use crate::font::{Font, Weight};
+use crate::view::{IntoView, View};
 use elg_paint::Color;
 use elg_render::display::RunLook;
 use std::rc::Rc;
+
+/// The side of the square of an attachment, in ems, unless it is given.
+const DEFAULT_ATTACHMENT_SIZE: f32 = 1.25;
+/// The largest side of the square of an attachment, in ems.
+const MAX_ATTACHMENT_SIZE: f32 = 32.0;
 
 /// How a run of text differs from the text around it. What is not set is the text's own.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -110,12 +116,17 @@ impl RunStyle {
 }
 
 /// A stretch of a text with a style of its own.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct TextRun {
     pub text: String,
     pub style: RunStyle,
     /// What a tap on the run does: the pointer pressed and let go on the run.
     pub(crate) on_tap: Option<Rc<dyn Fn()>>,
+    /// A view drawn in the place of the text, in a square that is `attachment_size` ems across.
+    /// The text stays what a screen reader reads, and what takes the room of the view where it is
+    /// empty: a run with an attachment and no text has none.
+    pub(crate) attachment: Option<View>,
+    pub(crate) attachment_size: f32,
 }
 
 impl std::fmt::Debug for TextRun {
@@ -124,7 +135,14 @@ impl std::fmt::Debug for TextRun {
             .field("text", &self.text)
             .field("style", &self.style)
             .field("on_tap", &self.on_tap.is_some())
+            .field("attachment", &self.attachment.is_some())
             .finish()
+    }
+}
+
+impl Default for TextRun {
+    fn default() -> Self {
+        Self::new("")
     }
 }
 
@@ -134,11 +152,34 @@ impl TextRun {
             text: text.into(),
             style: RunStyle::default(),
             on_tap: None,
+            attachment: None,
+            attachment_size: DEFAULT_ATTACHMENT_SIZE,
         }
     }
 
     pub fn style(mut self, style: RunStyle) -> Self {
         self.style = style;
+
+        self
+    }
+
+    /// A view in the place of the text of the run, in a square 1.25 ems across unless
+    /// [`attachment_size`](Self::attachment_size) says otherwise. The run's text stays what a screen
+    /// reader reads, and has to be there: the view is put where it is.
+    pub fn attachment(mut self, view: impl IntoView) -> Self {
+        self.attachment = Some(view.into_view());
+
+        self
+    }
+
+    /// How many ems across the square of the attachment is. A size that is not a number is the
+    /// default, and one is held to 0 up to 32.
+    pub fn attachment_size(mut self, ems: f32) -> Self {
+        self.attachment_size = if ems.is_finite() {
+            ems.clamp(0.0, MAX_ATTACHMENT_SIZE)
+        } else {
+            DEFAULT_ATTACHMENT_SIZE
+        };
 
         self
     }

@@ -4,14 +4,14 @@
 
 mod common;
 
-use common::{Window, environment_with_fonts};
-use elg_geometry::{Point, ProposedSize, Size};
+use common::{Window, environment_with_fonts, test_fonts};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{State, flush_effects};
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_ui::{
     AccessNode, AccessRole, AccessTree, EnvironmentValues, EventExt, Font, FontExt, IntoView,
-    Mount, RunStyle, StyledText, TextRun, ThemeColor, TreeRef, View, ViewExt, Weight,
+    Mount, RunStyle, ShapeExt, StyledText, TextRun, ThemeColor, TreeRef, View, ViewExt, Weight,
     build_accessibility_tree,
 };
 use std::cell::RefCell;
@@ -381,4 +381,145 @@ fn a_press_on_a_run_with_a_tap_is_taken_and_one_on_any_other_text_goes_to_the_vi
     window.click(75.0, 10.0);
 
     assert_eq!(*log.borrow(), ["tap", "around"]);
+}
+
+const RED: Color = Color::new(1.0, 0.0, 0.0, 1.0);
+
+/// "ab ", a run of two characters that a red square stands for, and " cd".
+fn with_attachment(size: Option<f32>) -> StyledText {
+    let mut run = TextRun::new("XX").attachment(elg_ui::Rectangle.fill(RED));
+
+    if let Some(size) = size {
+        run = run.attachment_size(size);
+    }
+
+    StyledText::new([TextRun::new("ab "), run, TextRun::new(" cd")])
+}
+
+/// The rectangles in red that were painted.
+fn reds(commands: &[Command]) -> Vec<Rect> {
+    rects(commands)
+        .iter()
+        .filter(|rect| rect.fill == ShapeStyle::Color(RED))
+        .map(|rect| rect.rect)
+        .collect()
+}
+
+#[test]
+fn an_attachment_is_a_square_of_its_size_in_the_middle_of_the_line_where_its_text_would_be() {
+    let environment = environment_with_fonts();
+    let shown = Shown::new(&with_attachment(None).into_view(), environment.clone());
+    let commands = shown.commands(None);
+    let red = reds(&commands);
+    let library = test_fonts().library().clone();
+    let font = test_fonts()
+        .resolve(&Font::system(15.0, Weight::Regular))
+        .unwrap();
+    let before = library.shape(font, "ab ", 15.0).unwrap().width();
+    let side = 1.25 * 15.0;
+    let line = shown.size(None).height;
+
+    assert_eq!(red.len(), 1, "{commands:?}");
+    assert!(near(red[0].x, before), "{:?}", red[0]);
+    assert!(near(red[0].width, side) && near(red[0].height, side));
+    assert!(near(red[0].y, (line - side) / 2.0));
+    // The room is the square's, whatever the text it stands for was.
+    let plain = Shown::new(&StyledText::new(["ab XX cd"]).into_view(), environment).size(None);
+
+    assert!(shown.size(None).width < plain.width + side);
+}
+
+#[test]
+fn the_attachment_goes_where_the_text_wraps_and_is_drawn_after_the_text() {
+    let shown = Shown::new(&with_attachment(None).into_view(), environment_with_fonts());
+    let line = shown.size(None).height;
+    // Room for "ab " and not for the square after it.
+    let commands = shown.commands(Some(35.0));
+    let red = reds(&commands);
+
+    assert_eq!(red.len(), 1);
+    assert!(red[0].y > line, "{:?}", red[0]);
+
+    let last_glyphs = commands
+        .iter()
+        .rposition(|command| matches!(command, Command::Glyphs(_)))
+        .unwrap();
+    let attachment = commands
+        .iter()
+        .position(
+            |command| matches!(command, Command::Rect(rect) if rect.fill == ShapeStyle::Color(RED)),
+        )
+        .unwrap();
+
+    assert!(last_glyphs < attachment);
+}
+
+#[test]
+fn a_tap_on_an_attachment_is_a_tap_of_its_run() {
+    let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let tapped = log.clone();
+    let run = TextRun::new("XX")
+        .attachment(elg_ui::Rectangle.fill(RED))
+        .on_tap(move || tapped.borrow_mut().push("tapped"));
+    let mut window = Window::sized(
+        StyledText::new([TextRun::new("ab "), run, TextRun::new(" cd")]),
+        400.0,
+        100.0,
+    );
+
+    // The square begins after "ab " (about 25 points) and is 18.75 across.
+    window.click(35.0, 10.0);
+
+    assert_eq!(*log.borrow(), ["tapped"]);
+}
+
+#[test]
+fn a_size_that_is_not_a_number_is_the_default_and_a_huge_one_is_held() {
+    for size in [f32::NAN, f32::INFINITY, 1.0e9] {
+        let shown = Shown::new(
+            &with_attachment(Some(size)).into_view(),
+            environment_with_fonts(),
+        );
+        let red = reds(&shown.commands(None));
+
+        assert_eq!(red.len(), 1, "{size}");
+        assert!(red[0].width <= 32.0 * 15.0 + 0.01, "{size}");
+    }
+
+    // A negative size is no room at all, and nothing to draw in it.
+    let none = Shown::new(
+        &with_attachment(Some(-4.0)).into_view(),
+        environment_with_fonts(),
+    );
+
+    assert!(reds(&none.commands(None)).is_empty());
+
+    let shown = Shown::new(
+        &with_attachment(Some(f32::NAN)).into_view(),
+        environment_with_fonts(),
+    );
+
+    assert!(near(reds(&shown.commands(None))[0].width, 18.75));
+}
+
+#[test]
+fn what_is_in_the_place_of_text_hears_the_press_before_the_text_does() {
+    let log: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+    let (tapped, inside) = (log.clone(), log.clone());
+    let run = TextRun::new("XX")
+        .attachment(
+            elg_ui::Rectangle
+                .fill(RED)
+                .on_click(move |_| inside.borrow_mut().push("attachment")),
+        )
+        .on_tap(move || tapped.borrow_mut().push("run"));
+    let mut window = Window::sized(
+        StyledText::new([TextRun::new("ab "), run, TextRun::new(" cd")]),
+        400.0,
+        100.0,
+    );
+
+    window.click(35.0, 10.0);
+
+    assert_eq!(*log.borrow(), ["attachment"]);
 }

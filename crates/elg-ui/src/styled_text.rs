@@ -105,7 +105,7 @@ impl StyledData {
                 range: range.clone(),
                 font: fonts.resolve(&run.style.font(&self.font)).unwrap_or(base),
                 keep_together: run.style.keeps_together(),
-                placeholder: None,
+                placeholder: run.attachment.is_some().then_some(run.attachment_size),
             })
             .collect();
         let mut options = LayoutOptions::new(base, self.font.size());
@@ -124,6 +124,10 @@ impl StyledData {
 struct StyledElement {
     data: Rc<RefCell<StyledData>>,
     binding: EventBinding,
+    /// The views that stand in the place of runs, by the run, as they were made.
+    attachments: Vec<(usize, ElementId)>,
+    /// Those of them that have a place in the text as it is laid out now.
+    shown: Vec<ElementId>,
 }
 
 /// The handler of the taps on the runs of a styled text.
@@ -263,6 +267,53 @@ impl ElementKind for StyledElement {
             alignment,
             list.scale,
         ));
+
+        // What stands in the place of text is drawn over it.
+        drop(data);
+
+        for child in self.shown.clone() {
+            layout.paint(child, list);
+        }
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        _id: ElementId,
+        bounds: Rect,
+        _proposal: ProposedSize,
+    ) {
+        self.shown.clear();
+
+        let Some(text) = self.data.borrow_mut().layout(Some(bounds.width)) else {
+            return;
+        };
+
+        for (run, child) in &self.attachments {
+            let found = text.lines().iter().enumerate().find_map(|(line, laid)| {
+                laid.glyphs
+                    .iter()
+                    .find(|glyph| glyph.placeholder && glyph.run as usize == run + 1)
+                    .map(|glyph| (line, *glyph))
+            });
+            let Some((line, glyph)) = found else {
+                continue;
+            };
+
+            // In the middle of the line, as wide as its room, which is a square.
+            let side = glyph.advance;
+            let at = Point::new(
+                bounds.x + text.line_offset(line, bounds.width, TextAlignment::Leading) + glyph.x,
+                bounds.y + line as f32 * text.line_height() + (text.line_height() - side) / 2.0,
+            );
+            let offer = ProposedSize {
+                width: Some(side),
+                height: Some(side),
+            };
+
+            layout.place(*child, at, offer);
+            self.shown.push(*child);
+        }
     }
 
     fn hit(
@@ -270,8 +321,15 @@ impl ElementKind for StyledElement {
         layout: &mut Layout<'_>,
         id: ElementId,
         point: Point,
-        _path: &mut Vec<ElementId>,
+        path: &mut Vec<ElementId>,
     ) -> bool {
+        // What stands in the place of text is over it.
+        for child in self.shown.iter().rev() {
+            if layout.hit_test(*child, point, path) {
+                return true;
+            }
+        }
+
         contains(layout.frame_of(id), point)
     }
 
@@ -305,7 +363,25 @@ impl ViewNode for StyledText {
                 filtered: true,
                 environment: context.environment().clone(),
             },
+            attachments: Vec::new(),
+            shown: Vec::new(),
         });
+        let mut attachments = Vec::new();
+
+        for (run, own) in self.runs.iter().enumerate() {
+            if let Some(view) = &own.attachment {
+                let child = view.lower(context);
+
+                context.tree().attach(id, child);
+                attachments.push((run, child));
+            }
+        }
+
+        context
+            .tree()
+            .with_kind_mut(id, |element: &mut StyledElement| {
+                element.attachments = attachments;
+            });
 
         let font =
             Prop::from_environment(|environment: &EnvironmentValues| environment.get::<FontKey>());
