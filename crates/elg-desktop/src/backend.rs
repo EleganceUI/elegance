@@ -74,6 +74,13 @@ pub struct TrayEvent {
     pub checked: Option<bool>,
 }
 
+/// A system that has no desktop services: dialogs answer that nothing was chosen, and the rest does
+/// nothing. What an app runs with where no platform crate gives anything.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoDesktop;
+
+impl DesktopBackend for NoDesktop {}
+
 /// The services of the desktop on one system.
 pub trait DesktopBackend: Send + Sync {
     /// Opens a dialog and calls `done` with the paths that were chosen, none when it was cancelled

@@ -10,6 +10,7 @@ rust-version.workspace = true
 elg-animation.workspace = true
 elg-app.workspace = true
 elg-core.workspace = true
+elg-desktop.workspace = true
 elg-geometry.workspace = true
 elg-media.workspace = true
 elg-paint.workspace = true

@@ -5,6 +5,12 @@ pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
 pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
 pub use elg_app::ViewContent;
+// The system's dialogs for files, notifications, and the badge and progress on the icon.
+pub use elg_desktop::{
+    ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
+    SaveFileOptions, choose_files, choose_folders, choose_save_file, notify, set_badge,
+    set_progress,
+};
 // Sound, microphones, cameras and feeds of frames. What the platform crates implement
 // (`MediaBackend` and its parts) is not for apps, and is not here.
 pub use elg_media::{

@@ -15,8 +15,8 @@ mod session;
 mod tray;
 
 pub use backend::{
-    DesktopBackend, DialogKind, DialogRequest, Done, NotificationOutcome, NotificationRequest,
-    TrayConfig, TrayEvent, TrayEvents, TrayId,
+    DesktopBackend, DialogKind, DialogRequest, Done, NoDesktop, NotificationOutcome,
+    NotificationRequest, TrayConfig, TrayEvent, TrayEvents, TrayId,
 };
 pub use dialogs::{choose_files, choose_folders, choose_save_file, notify};
 pub use files::{

@@ -26,6 +26,7 @@ pub struct App {
     pub(crate) quit: Arc<AtomicBool>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
     pub(crate) menu_bar: elg_ui::MenuBar,
+    pub(crate) desktop: RefCell<Option<Arc<dyn elg_desktop::DesktopBackend>>>,
 }
 
 impl Default for App {
@@ -63,7 +64,16 @@ impl App {
             quit: Arc::new(AtomicBool::new(false)),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
+            desktop: RefCell::new(None),
         }
+    }
+
+    /// The desktop services (dialogs for files, notifications, the badge and progress on the icon,
+    /// the tray) that this app runs with, instead of the ones of the system.
+    pub fn desktop_backend(&self, backend: Arc<dyn elg_desktop::DesktopBackend>) -> &Self {
+        *self.desktop.borrow_mut() = Some(backend);
+
+        self
     }
 
     /// The fonts that text is laid out and drawn with, and the family that is the system font.

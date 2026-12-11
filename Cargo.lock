@@ -939,6 +939,7 @@ dependencies = [
  "elg-animation",
  "elg-app",
  "elg-core",
+ "elg-desktop",
  "elg-geometry",
  "elg-media",
  "elg-paint",
@@ -971,6 +972,7 @@ version = "0.1.0"
 dependencies = [
  "elg-animation",
  "elg-core",
+ "elg-desktop",
  "elg-display",
  "elg-geometry",
  "elg-gpu",

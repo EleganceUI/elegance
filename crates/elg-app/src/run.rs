@@ -53,7 +53,10 @@ const ANIMATION_FRAME_TIMEOUT: Duration = Duration::from_millis(50);
 struct Session;
 
 impl Session {
-    fn begin(platform: &dyn Platform) -> Result<Self, Error> {
+    fn begin(
+        platform: &dyn Platform,
+        desktop: Arc<dyn elg_desktop::DesktopBackend>,
+    ) -> Result<Self, Error> {
         if RUNNING.swap(true, Ordering::SeqCst) {
             return Err(Error::new(
                 ErrorKind::Usage,
@@ -65,6 +68,7 @@ impl Session {
         begin_ui_tasks();
         set_ui_task_waker(Some(platform.waker()));
         begin_app_errors();
+        elg_desktop::begin_session(desktop);
 
         Ok(Self)
     }
@@ -72,6 +76,8 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        // First, while the tasks that answer its callbacks can still be posted and dropped.
+        elg_desktop::end_session();
         cancel_all_timers();
         clear_lifecycle_actions();
         end_ui_tasks();
@@ -177,7 +183,12 @@ pub(crate) fn run(
     platform: Box<dyn Platform>,
     backend: Box<dyn Backend>,
 ) -> Result<ExitCode, Error> {
-    let _session = Session::begin(platform.as_ref())?;
+    let desktop = app
+        .desktop
+        .borrow()
+        .clone()
+        .unwrap_or_else(|| Arc::new(elg_desktop::NoDesktop));
+    let _session = Session::begin(platform.as_ref(), desktop)?;
 
     app.quit.store(false, Ordering::SeqCst);
 
