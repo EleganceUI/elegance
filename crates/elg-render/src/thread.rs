@@ -17,9 +17,11 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-/// How long starting the render thread waits for its GPU device, in seconds. Past it the thread is
-/// let go, and a device that comes late is never used.
-pub const START_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long starting the render thread waits for its GPU device. Past it the thread is let go, and a
+/// device that comes late is never used. The first device of a process loads the driver and may
+/// compile what it needs, which on a busy machine or a software adapter takes seconds, so this is
+/// long: it only ends a device that is not coming.
+pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// How long stopping the render thread waits for it to finish, in seconds. Past it the thread is
 /// let go: it holds nothing the UI thread's objects depend on.
