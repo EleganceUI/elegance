@@ -89,6 +89,37 @@ pub fn next_source_id() -> u64 {
     NEXT_SOURCE_ID.fetch_add(1, Ordering::Relaxed)
 }
 
+/// The sources a scene draws, each once, wherever they are in it.
+pub fn sources_of(scene: &Scene) -> Vec<Arc<dyn crate::FrameSource>> {
+    fn walk(commands: &[Command], found: &mut Vec<Arc<dyn crate::FrameSource>>) {
+        for command in commands {
+            match command {
+                Command::Video(video) => {
+                    if !found.iter().any(|source| source.id() == video.source.id()) {
+                        found.push(video.source.clone());
+                    }
+                }
+                Command::Clip(clip) => walk(&clip.children, found),
+                Command::Scroll(scroll) => walk(&scroll.children, found),
+                Command::Layer(layer) => {
+                    walk(&layer.children, found);
+
+                    if let Some(mask) = &layer.mask {
+                        walk(mask, found);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut found = Vec::new();
+
+    walk(&scene.commands, &mut found);
+
+    found
+}
+
 /// The current frame of each source a scene draws, taken once so that every part of one frame is
 /// drawn from the same picture however many frames arrive meanwhile.
 #[derive(Debug, Clone, Default)]

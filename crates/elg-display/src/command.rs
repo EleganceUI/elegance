@@ -66,6 +66,12 @@ pub trait FrameSource: Send + Sync + std::fmt::Debug {
     fn frame(&self) -> Option<crate::VideoFrame> {
         None
     }
+
+    /// Asks to be told when a new frame is available, by calling `wake` from any thread. The source
+    /// keeps `wake` only as long as it is alive elsewhere, which is as long as whoever draws the
+    /// source wants to be told. A source that does not call it is drawn again only when what shows
+    /// it is.
+    fn watch(&self, _wake: &std::sync::Arc<dyn Fn() + Send + Sync>) {}
 }
 
 /// How a video frame fits its rectangle.

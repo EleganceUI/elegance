@@ -92,6 +92,11 @@ struct Window {
     owes_show: bool,
     /// The sequence of the newest frame that has no outcome, because it could not be shown.
     unanswered: Option<u64>,
+    /// The sources of video the window drew last, each with the version it was drawn at: a source
+    /// that has a newer one is drawn again without a frame from the UI thread.
+    sources: Vec<(Arc<dyn elg_display::FrameSource>, u64)>,
+    /// The sources that were asked to wake the thread, by their numbers.
+    watching: std::collections::HashSet<u64>,
 }
 
 struct Worker {
@@ -99,6 +104,9 @@ struct Worker {
     windows: HashMap<WindowId, Window>,
     mailbox: Arc<FrameMailbox<RenderCommand>>,
     fonts: Option<Arc<FontLibrary>>,
+    /// What a source of video calls when it has a new frame: it wakes this thread. The sources keep
+    /// it weakly, so it is kept here.
+    video_wake: Arc<dyn Fn() + Send + Sync>,
     /// Devices made in a row that drew nothing.
     fruitless: u32,
     turns: Arc<AtomicU64>,
@@ -124,11 +132,15 @@ impl Worker {
         context.set_loss_waker(Arc::new(move || waking.wake()));
         publish_effects(&effects, &context);
 
+        let waking = mailbox.clone();
+        let video_wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waking.wake());
+
         Self {
             context,
             mailbox,
             windows: HashMap::new(),
             fonts: None,
+            video_wake,
             fruitless: 0,
             turns,
             device_errors,
@@ -162,6 +174,8 @@ impl Worker {
                 surfaces,
                 owes_show: false,
                 unanswered: None,
+                sources: Vec::new(),
+                watching: std::collections::HashSet::new(),
             },
         );
     }
@@ -238,6 +252,23 @@ impl Worker {
 
         let show_again = frame.show_again || window.owes_show;
 
+        // The versions of the sources are read before the frame is drawn from them: one that gets
+        // a new frame meanwhile is drawn again.
+        window.sources = elg_display::sources_of(&frame.scene)
+            .into_iter()
+            .map(|source| {
+                let version = source.version();
+
+                (source, version)
+            })
+            .collect();
+
+        for (source, _) in &window.sources {
+            if window.watching.insert(source.id()) {
+                source.watch(&self.video_wake);
+            }
+        }
+
         match window.renderer.render_sized(context, &frame.scene, pixels) {
             Drew::Drawn(damage) => {
                 let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
@@ -266,7 +297,10 @@ impl Worker {
                     && (w.owes_show
                         || w.renderer.glyphs_arrived()
                         || w.renderer.glyphs_in_flight()
-                        || w.renderer.tiles_ahead_pending())
+                        || w.renderer.tiles_ahead_pending()
+                        || w.sources
+                            .iter()
+                            .any(|(source, drawn)| source.version() != *drawn))
             })
             .map(|(id, _)| *id)
             .collect();

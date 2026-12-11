@@ -69,6 +69,7 @@ mod tokens;
 mod tooltip;
 mod transition;
 mod tree;
+mod video;
 mod view;
 mod when;
 #[allow(dead_code)]
@@ -224,5 +225,6 @@ pub use transition::{
     AnimationValue, ImplicitAnimationExt, LayoutAnimationExt, TransitionExt, Watch,
 };
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
+pub use video::{FeedSender, VideoFeed, VideoFeedView};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
 pub use when::when;

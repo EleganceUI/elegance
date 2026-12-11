@@ -788,3 +788,112 @@ fn a_thread_that_does_not_stop_in_time_says_so_and_finishes_by_itself_later() {
 
     assert!(mailbox.wait_until_done(u64::MAX, LONG));
 }
+
+/// A source of frames that wakes whoever asked when there is a new one.
+#[derive(Debug)]
+struct Wakes {
+    id: u64,
+    frame: Mutex<Option<elg_display::VideoFrame>>,
+    wakers: Mutex<Vec<std::sync::Weak<dyn Fn() + Send + Sync>>>,
+}
+
+impl Wakes {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            id: elg_display::next_source_id(),
+            frame: Mutex::new(None),
+            wakers: Mutex::new(Vec::new()),
+        })
+    }
+
+    /// Shows a picture of one grey and tells the windows that show it.
+    fn show(&self, frame_id: u64, grey: u8) {
+        *self.frame.lock().unwrap() = Some(elg_display::VideoFrame {
+            source: self.id,
+            frame_id,
+            width: 4,
+            height: 4,
+            format: elg_display::PixelFormat::Bgra,
+            matrix: elg_display::YuvMatrix::Bt601,
+            full_range: true,
+            pixels: vec![grey; 4 * 4 * 4].into(),
+        });
+
+        for waker in self.wakers.lock().unwrap().iter() {
+            if let Some(wake) = waker.upgrade() {
+                wake();
+            }
+        }
+    }
+}
+
+impl elg_display::FrameSource for Wakes {
+    fn id(&self) -> u64 {
+        self.id
+    }
+
+    fn version(&self) -> u64 {
+        self.frame
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |frame| frame.frame_id)
+    }
+
+    fn frame(&self) -> Option<elg_display::VideoFrame> {
+        self.frame.lock().unwrap().clone()
+    }
+
+    fn watch(&self, wake: &Arc<dyn Fn() + Send + Sync>) {
+        self.wakers.lock().unwrap().push(Arc::downgrade(wake));
+    }
+}
+
+#[test]
+fn a_window_showing_a_source_of_video_is_drawn_again_when_the_source_has_a_new_frame() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let source = Wakes::new();
+
+    source.show(1, 0);
+
+    let scene = Arc::new(Scene {
+        size: Size::new(16.0, 16.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![Command::Video(elg_display::VideoCommand {
+            rect: Rect::new(0.0, 0.0, 16.0, 16.0),
+            uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+            source: source.clone(),
+            frame_version: 1,
+            opacity: 1.0,
+            content_mode: None,
+        })],
+    });
+    let sequence = h.post(1, &scene, false);
+
+    h.wait(sequence);
+
+    assert_eq!(h.results().len(), 1);
+
+    let first = record.lock().unwrap().pixels.clone();
+
+    assert!(first.chunks(4).all(|p| p[0] < 40), "black at first");
+
+    // A new frame, and no new frame from the UI thread: the window is drawn from it all the same.
+    source.show(2, 255);
+
+    let deadline = Instant::now() + LONG;
+
+    while record.lock().unwrap().pixels.chunks(4).any(|p| p[0] < 200) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    let second = record.lock().unwrap().pixels.clone();
+
+    assert!(
+        second.chunks(4).all(|p| p[0] > 200),
+        "white after the new frame"
+    );
+    assert!(h.results().is_empty(), "nothing was asked for the redraw");
+}
