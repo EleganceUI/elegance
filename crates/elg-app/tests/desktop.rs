@@ -134,3 +134,44 @@ fn a_run_with_no_backend_of_its_own_has_the_defaults_and_a_dialog_answers_nothin
     assert!(h.run().is_ok());
     assert_eq!(*answered.borrow(), Some(Vec::new()));
 }
+
+#[test]
+fn asking_for_attention_reaches_the_first_window_once_and_is_critical_if_any_ask_was() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    // Before any run there is no app to ask for.
+    assert!(usage_error(|| elg_app::request_attention(false)));
+
+    let mut h = Harness::new();
+    let seen = Rc::new(Seen::default());
+    let handle = h.app.handle();
+    let asked = Rc::new(Cell::new(false));
+
+    h.app.window(
+        elg_app::WindowDesc::new("test").size(60, 40),
+        Counting::new(seen, move |_, _| {
+            if !asked.replace(true) {
+                elg_app::request_attention(false);
+                elg_app::request_attention(true);
+                elg_app::request_attention(false);
+            } else {
+                handle.quit();
+            }
+
+            true
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(
+        *h.control
+            .log(elg_platform::WindowId(1))
+            .chrome_requests
+            .borrow(),
+        ["attention (critical)"]
+    );
+}

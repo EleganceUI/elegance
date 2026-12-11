@@ -78,6 +78,7 @@ impl Drop for Session {
     fn drop(&mut self) {
         // First, while the tasks that answer its callbacks can still be posted and dropped.
         elg_desktop::end_session();
+        let _ = crate::attention::take();
         cancel_all_timers();
         clear_lifecycle_actions();
         end_ui_tasks();
@@ -1656,6 +1657,25 @@ impl Run<'_> {
                     ChromeRequest::ToggleMaximize => window.request_toggle_maximize(),
                 }
             }
+        }
+
+        self.give_attention_request();
+    }
+
+    /// Gives the platform what the app asked of `request_attention`, through the first of its windows
+    /// that is not a popup and has not closed.
+    fn give_attention_request(&mut self) {
+        let Some(critical) = crate::attention::take() else {
+            return;
+        };
+        let first = self
+            .live
+            .iter()
+            .find(|w| !w.closed && w.popup.is_none())
+            .map(|w| w.id);
+
+        if let Some(window) = first.and_then(|id| self.platform().window(id)) {
+            window.request_attention(critical);
         }
     }
 

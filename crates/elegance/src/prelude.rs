@@ -4,7 +4,7 @@ pub use crate::app::{App, AppHandle, WindowDesc, WindowHandle};
 pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
 pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
-pub use elg_app::ViewContent;
+pub use elg_app::{ViewContent, request_attention};
 // The system's dialogs for files, notifications, and the badge and progress on the icon.
 pub use elg_desktop::{
     ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,

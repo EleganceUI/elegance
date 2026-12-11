@@ -1,6 +1,7 @@
 //! The app: its windows, its error handler, and the loop that runs them.
 
 mod app;
+mod attention;
 mod backend;
 mod error;
 mod fonts;
@@ -12,6 +13,7 @@ mod view_content;
 mod window;
 
 pub use app::{App, AppHandle};
+pub use attention::request_attention;
 pub use backend::{Backend, OffscreenBackend, Shown, SurfaceBackend};
 pub use elg_platform::{GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier};
 pub use error::AppError;

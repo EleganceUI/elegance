@@ -164,6 +164,13 @@ pub trait Window {
     /// title bar does.
     fn request_toggle_maximize(&self) {}
 
+    /// Asks the window system to bring the person's attention to the app, which is in the
+    /// background: the icon bounces, or the button of the taskbar flashes, once or, if `critical`,
+    /// until the app is active. A window system that has no such thing leaves it as it is.
+    fn request_attention(&self, critical: bool) {
+        let _ = critical;
+    }
+
     /// Starts text input in the window, so that [`InputEvent::TextCommit`] and
     /// [`InputEvent::TextComposition`] come for what the user types. `secure`: what is typed is not
     /// to be learned by the system, as for a password.

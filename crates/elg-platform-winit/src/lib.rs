@@ -125,6 +125,14 @@ impl Window for WinitWindow {
         self.window.set_maximized(!self.window.is_maximized());
     }
 
+    fn request_attention(&self, critical: bool) {
+        self.window.request_user_attention(Some(if critical {
+            winit::window::UserAttentionType::Critical
+        } else {
+            winit::window::UserAttentionType::Informational
+        }));
+    }
+
     fn start_text_input(&self, secure: bool) {
         self.text_input.set(true);
         self.window.set_ime_allowed(true);
