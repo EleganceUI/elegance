@@ -250,7 +250,7 @@ impl AudioRecorder {
 
     /// The recording as a sound to play.
     pub fn sound(&self) -> Result<crate::Sound, Error> {
-        crate::Sound::load_bytes(&self.wav())
+        crate::Sound::load_data(&self.wav())
     }
 }
 

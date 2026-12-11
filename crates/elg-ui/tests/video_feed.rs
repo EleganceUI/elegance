@@ -70,7 +70,7 @@ fn a_view_of_a_feed_is_black_with_the_picture_on_it_and_clips_it_where_it_fills(
     let fit = Window::sized(VideoFeedView::new(&feed).into_view(), 200.0, 100.0);
     let fill = Window::sized(
         VideoFeedView::new(&feed)
-            .content_mode(ContentMode::Fill)
+            .mode(ContentMode::Fill)
             .mirrored(true)
             .into_view(),
         200.0,

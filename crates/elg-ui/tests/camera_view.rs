@@ -79,7 +79,7 @@ fn a_camera_view_fills_and_clips_and_is_a_mirror_image_where_the_camera_is() {
 #[test]
 fn a_camera_that_is_not_mirrored_shows_the_picture_as_it_is_and_fit_does_not_clip() {
     let _turn = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
-    let view = CameraView::new(&camera(false)).content_mode(ContentMode::Fit);
+    let view = CameraView::new(&camera(false)).mode(ContentMode::Fit);
     let window = Window::fill(view.into_view());
     let commands = window.tree.paint(window.root, 1.0).commands;
     let Command::Video(video) = &commands[1] else {

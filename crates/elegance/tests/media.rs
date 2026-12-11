@@ -22,7 +22,7 @@ fn a_feed_of_frames_and_a_camera_are_shown_by_name_with_the_size_of_a_video_befo
     let camera = Camera::new(CameraOptions::default());
     let view = elg! {
         VStack(spacing: 0) {
-            VideoFeedView(&feed).content_mode(.fit)
+            VideoFeedView(&feed).mode(.fit)
             CameraView(&camera)
         }
     };

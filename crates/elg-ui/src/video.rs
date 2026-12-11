@@ -168,7 +168,7 @@ impl VideoFeedView {
     }
 
     /// Fits the picture in the view or has it fill the view and be cut off.
-    pub fn content_mode(mut self, mode: impl Into<ContentMode>) -> Self {
+    pub fn mode(mut self, mode: impl Into<ContentMode>) -> Self {
         self.mode = mode.into();
 
         self
@@ -213,7 +213,7 @@ impl CameraView {
     }
 
     /// Fills the view and is cut off at it, or fits the whole picture in it.
-    pub fn content_mode(mut self, mode: impl Into<ContentMode>) -> Self {
+    pub fn mode(mut self, mode: impl Into<ContentMode>) -> Self {
         self.mode = mode.into();
 
         self

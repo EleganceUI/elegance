@@ -159,7 +159,7 @@ impl Sound {
     }
 
     /// Decodes a WAV, FLAC or MP3 file that is in memory.
-    pub fn load_bytes(bytes: &[u8]) -> Result<Self, Error> {
+    pub fn load_data(bytes: &[u8]) -> Result<Self, Error> {
         Self::decode(bytes.to_vec(), None, "the data")
     }
 
@@ -187,9 +187,14 @@ impl Sound {
         frames as f64 / f64::from(self.data.rate.max(1))
     }
 
+    /// Starts the sound at its own volume and pitch, in the middle. See [`play_with`](Self::play_with).
+    pub fn play(&self) {
+        self.play_with(PlayOptions::default());
+    }
+
     /// Starts the sound, which goes on while this returns. Every call is a sound of its own: they
     /// play together. Nothing happens where there is no output.
-    pub fn play(&self, options: PlayOptions) {
+    pub fn play_with(&self, options: PlayOptions) {
         let Some(engine) = engine() else {
             return;
         };
@@ -721,12 +726,12 @@ mod tests {
 
     #[test]
     fn a_sound_decodes_from_memory_and_knows_how_long_it_is() {
-        let sound = Sound::load_bytes(&wav(11025, 22050)).unwrap();
+        let sound = Sound::load_data(&wav(11025, 22050)).unwrap();
 
         assert!((sound.duration() - 0.5).abs() < 0.01);
 
         // Playing it, where there is no output or where there is, does nothing wrong.
-        sound.play(PlayOptions {
+        sound.play_with(PlayOptions {
             volume: 0.0,
             ..PlayOptions::default()
         });
@@ -738,7 +743,7 @@ mod tests {
 
         assert!(missing.to_string().contains("can't read"), "{missing}");
 
-        let garbage = Sound::load_bytes(&[7; 100]).err().expect("an error");
+        let garbage = Sound::load_data(&[7; 100]).err().expect("an error");
 
         assert!(
             garbage
