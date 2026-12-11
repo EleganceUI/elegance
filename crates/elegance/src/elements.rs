@@ -4,8 +4,8 @@
 use crate::dsl::{ElgChildren, ElgNew};
 use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
-    Button, ForEach, HStack, IntoItemKey, IntoLabel, IntoProp, IntoView, Prop, Rectangle, Spacer,
-    Text, VStack, View, ZStack,
+    Button, ForEach, HStack, IntoItemKey, IntoLabel, IntoProp, IntoView, Prop, Rectangle, RunStyle,
+    Spacer, StyledText, Text, TextRun, VStack, View, ZStack,
 };
 use std::rc::Rc;
 
@@ -14,6 +14,36 @@ impl<S: IntoProp<String>> ElgNew<(S,)> for Text {
 
     fn elg_new((content,): (S,)) -> Text {
         Text::new(content)
+    }
+}
+
+/// `StyledText([TextRun::new("a"), "b"])` of the DSL: runs, each a [`TextRun`] or a string.
+impl<R, I> ElgNew<(R,)> for StyledText
+where
+    R: IntoIterator<Item = I>,
+    I: Into<TextRun>,
+{
+    type Out = StyledText;
+
+    fn elg_new((runs,): (R,)) -> StyledText {
+        StyledText::new(runs)
+    }
+}
+
+/// `TextRun("text", style: .., on_tap: ..)` of the DSL, where it is an element of a block.
+impl<S: Into<String>> ElgNew<(S,)> for TextRun {
+    type Out = TextRun;
+
+    fn elg_new((text,): (S,)) -> TextRun {
+        TextRun::new(text)
+    }
+}
+
+impl ElgNew<()> for RunStyle {
+    type Out = RunStyle;
+
+    fn elg_new((): ()) -> RunStyle {
+        RunStyle::new()
     }
 }
 

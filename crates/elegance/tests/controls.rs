@@ -278,3 +278,45 @@ fn window_controls_are_made_by_name_and_are_nothing_outside_a_window_with_no_tit
     // The window here has the frame of the system, which has its own controls.
     assert_eq!(size_of(view.into_view()), (0.0, 0.0));
 }
+
+#[test]
+fn styled_text_is_made_of_runs_and_strings_and_is_as_wide_as_the_text_it_says() {
+    let styled = elg! {
+        StyledText([
+            TextRun::new("Hello "),
+            TextRun::new("world").style(RunStyle::new().weight(Weight::Bold).underline(true)),
+        ])
+    };
+    let strings = elg! {
+        StyledText(["Hello ", "world"])
+    };
+    let plain = elg! {
+        Text("Hello world")
+    };
+    let (styled, strings, plain) = (
+        size_of(styled.into_view()),
+        size_of(strings.into_view()),
+        size_of(plain.into_view()),
+    );
+
+    // Strings are runs with no style, so they lay out as the text does; bold is wider.
+    assert_eq!(strings, plain);
+    assert!(
+        styled.0 >= plain.0 && styled.1 == plain.1,
+        "{styled:?} {plain:?}"
+    );
+}
+
+#[test]
+fn a_text_run_and_a_style_are_elements_of_a_block_too() {
+    let run = elg! {
+        TextRun("tap me", style: RunStyle::new().underline(true))
+    };
+    let style = elg! {
+        RunStyle()
+    };
+
+    assert_eq!(run.text, "tap me");
+    assert!(run.style.underline);
+    assert_eq!(style, RunStyle::new());
+}
