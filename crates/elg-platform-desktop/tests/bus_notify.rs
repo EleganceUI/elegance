@@ -112,11 +112,23 @@ fn main() {
 
     let desktop = LinuxDesktop::with_app_id("elg-test".to_owned());
 
-    // With no server on the bus yet, a notification is lost and nothing goes wrong.
+    // With no server on the bus yet, a notification is lost and nothing goes wrong. The thread of
+    // the desktop does its jobs in order, and so when it has told the launcher of a badge that was
+    // asked for after the notification, the notification has been tried.
+    let client = zbus::blocking::Connection::session().expect("a client");
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .interface("com.canonical.Unity.LauncherEntry")
+        .unwrap()
+        .build();
+    let mut updates =
+        zbus::blocking::MessageIterator::for_match_rule(rule, &client, None).expect("a match rule");
     let (done, _lost) = outcomes();
 
     desktop.notify(request("Lost", "", true), Some(done));
-    std::thread::sleep(Duration::from_millis(200));
+    desktop.set_badge(Some("1".to_owned()));
+
+    updates.next().expect("the badge").expect("a signal");
 
     // A server that shows markup.
     let calls = Arc::new(Mutex::new(Vec::new()));
