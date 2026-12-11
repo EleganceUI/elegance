@@ -915,10 +915,14 @@ impl Run<'_> {
             size: (480.0, 720.0),
             ..elg_platform::WindowDesc::default()
         };
-        let content = ViewContent::new(crate::inspector::view(&name));
+        let Some(tree) = self.live[index].content.inspected() else {
+            return;
+        };
+        let (view, model) = crate::inspector::make(&name, tree);
+        let content = ViewContent::new(view);
 
         match self.open_tool_window(&desc, Box::new(content)) {
-            Ok(tool) => self.inspector.opened(tool, target),
+            Ok(tool) => self.inspector.opened(tool, target, model),
             Err(error) => elg_core::log_warning(&format!("the inspector can't open: {error}")),
         }
     }

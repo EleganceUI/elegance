@@ -1,0 +1,274 @@
+//! What the inspector window is made of: a bar with the title and Refresh, the tree of the window,
+//! and what is known of the element that is selected.
+
+use super::model::{Model, details_of, visible_rows};
+use elg_geometry::EdgeInsets;
+use elg_reactive::Computed;
+use elg_ui::{
+    Button, DecorationExt, EffectsExt, EventExt, Font, FontExt, ForEach, HStack, InspectRow,
+    IntoView, LazyVStack, Rectangle, ScrollView, ShapeExt, Spacer, Text, ThemeColor, VStack, View,
+    ViewExt, Weight, ZStack,
+};
+use std::rc::Rc;
+
+/// The font of the inspector: small, as it is a tool.
+fn small() -> Font {
+    Font::system(12.0, Weight::Regular)
+}
+
+pub(crate) fn view(model: &Rc<Model>) -> View {
+    let refresh = {
+        let model = model.clone();
+
+        Button::new("Refresh", move || model.refresh())
+    };
+    let bar = HStack::new()
+        .spacing(8)
+        .child(
+            Text::new(model.title.clone())
+                .font(Font::system(12.0, Weight::Semibold))
+                .line_limit(1),
+        )
+        .child(Spacer::new())
+        .child(refresh);
+    let shown = {
+        let model = model.clone();
+
+        Computed::new(move || visible_rows(&model.rows.get(), &model.collapsed.get()))
+    };
+    let tree = {
+        let scroll = model.scroll.clone();
+        let model = model.clone();
+
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                shown,
+                |row: &InspectRow| row.key,
+                move |row: &InspectRow| tree_row(&model, row),
+            ))
+            .spacing(0),
+        )
+        .position(scroll)
+    };
+
+    VStack::new()
+        .spacing(8)
+        .child(bar)
+        .child(tree.into_view().padding(4).background(ThemeColor::Surface))
+        .child(details(model))
+        .into_view()
+        .padding(12)
+        .font(small())
+}
+
+/// A row of the tree: a mark that folds it, what it is, what it says, and its size.
+fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
+    let id = row.id;
+    let fold = {
+        if row.children > 0 {
+            let shown = model.clone();
+            let model = model.clone();
+
+            Text::new(move || {
+                if shown.is_collapsed(id) {
+                    "▸".to_owned()
+                } else {
+                    "▾".to_owned()
+                }
+            })
+            .into_view()
+            .on_click(move |_| model.toggle(id))
+        } else {
+            Text::new(" ").into_view()
+        }
+    };
+    let size = row.frame.map_or_else(String::new, |frame| {
+        format!("{:.0} × {:.0}", frame.width, frame.height)
+    });
+    let content = HStack::new()
+        .spacing(6)
+        .child(fold.frame(12, 14))
+        .child(Text::new(row.info.name.clone()).font(Font::system(12.0, Weight::Semibold)))
+        .child(
+            Text::new(row.info.detail.clone())
+                .line_limit(1)
+                .foreground_style(ThemeColor::Secondary),
+        )
+        .child(Spacer::new())
+        .child(Text::new(size).foreground_style(ThemeColor::Tertiary))
+        .into_view()
+        .padding_insets(EdgeInsets {
+            top: 2.0,
+            leading: 4.0 + 12.0 * row.depth as f32,
+            bottom: 2.0,
+            trailing: 4.0,
+        });
+    let marked = {
+        let model = model.clone();
+
+        Rectangle.fill(ThemeColor::Accent).opacity(move || {
+            if model.selected.get() == Some(id) {
+                0.25
+            } else {
+                0.0
+            }
+        })
+    };
+    let select = {
+        let model = model.clone();
+
+        move |_: &elg_ui::ClickEvent| model.select(Some(id))
+    };
+
+    ZStack::new()
+        .child(marked)
+        .child(content)
+        .into_view()
+        .on_click(select)
+}
+
+/// What is known of the element that is selected, or what to do to select one.
+fn details(model: &Rc<Model>) -> View {
+    let lines = {
+        let model = model.clone();
+
+        Computed::new(move || {
+            model
+                .selected_row()
+                .map(|row| {
+                    details_of(&row)
+                        .into_iter()
+                        .enumerate()
+                        .map(|(at, (name, value))| (at, name, value))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    };
+    let none = {
+        let model = model.clone();
+
+        Text::new(move || {
+            if model.selected_row().is_none() {
+                "Select a view in the tree.".to_owned()
+            } else {
+                String::new()
+            }
+        })
+        .foreground_style(ThemeColor::Secondary)
+    };
+
+    VStack::new()
+        .spacing(2)
+        .child(none)
+        .child(ForEach::new(
+            lines,
+            // By place: a name and a value that are the same as another's are not another key.
+            |line: &(usize, String, String)| line.0 as i64,
+            |line: &(usize, String, String)| {
+                HStack::new()
+                    .spacing(8)
+                    .child(
+                        Text::new(line.1.clone())
+                            .foreground_style(ThemeColor::Secondary)
+                            .into_view()
+                            .frame(70, 14),
+                    )
+                    .child(Text::new(line.2.clone()))
+            },
+        ))
+        .into_view()
+        .padding(8)
+        .background(ThemeColor::Surface)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elg_geometry::{Point, ProposedSize, Size};
+    use elg_reactive::flush_effects;
+    use elg_ui::{
+        AccessRole, EnvironmentValues, InspectedTree, Mount, TreeRef, build_accessibility_tree,
+    };
+
+    /// The texts and buttons that a screen reader reads in the window.
+    fn labels(tree: &TreeRef, root: elg_ui::ElementId) -> Vec<String> {
+        build_accessibility_tree(tree, root, "Inspector", Size::new(480.0, 720.0), None)
+            .nodes
+            .into_iter()
+            .filter(|node| matches!(node.info.role, AccessRole::Label | AccessRole::Button))
+            .map(|node| node.info.label)
+            .collect()
+    }
+
+    fn lay_out(tree: &TreeRef, root: elg_ui::ElementId) {
+        tree.place_settled(
+            root,
+            Point::default(),
+            ProposedSize {
+                width: Some(480.0),
+                height: Some(720.0),
+            },
+        );
+    }
+
+    #[test]
+    fn the_window_shows_the_rows_and_what_is_known_of_the_one_that_is_selected_and_folding_hides() {
+        // The window that is inspected: a stack of two texts.
+        let target = TreeRef::new();
+        let shown = VStack::new()
+            .child(Text::new("Hello"))
+            .child(Text::new("World"))
+            .into_view();
+        let target_mount = Mount::new(&target, &shown, EnvironmentValues::new());
+
+        lay_out(&target, target_mount.root());
+
+        let model = Model::new("Notes", InspectedTree::new(&target, target_mount.root()));
+
+        // The inspector window.
+        let tool = TreeRef::new();
+        let content = view(&model);
+        let mount = Mount::new(&tool, &content, EnvironmentValues::new());
+
+        lay_out(&tool, mount.root());
+
+        let first = labels(&tool, mount.root());
+
+        assert!(first.contains(&"Notes".to_owned()), "{first:?}");
+        assert!(first.contains(&"Refresh".to_owned()), "{first:?}");
+        assert!(first.contains(&"VStack".to_owned()), "{first:?}");
+        assert!(first.contains(&"Hello".to_owned()), "{first:?}");
+        assert!(first.contains(&"World".to_owned()), "{first:?}");
+        assert!(
+            first.contains(&"Select a view in the tree.".to_owned()),
+            "{first:?}"
+        );
+
+        // Selecting a row tells of it.
+        let rows = model.rows.get();
+
+        model.select(Some(rows[1].id));
+        flush_effects();
+        lay_out(&tool, mount.root());
+
+        let selected = labels(&tool, mount.root());
+
+        assert!(selected.contains(&"frame".to_owned()), "{selected:?}");
+        assert!(selected.contains(&"children".to_owned()), "{selected:?}");
+        assert!(
+            !selected.contains(&"Select a view in the tree.".to_owned()),
+            "{selected:?}"
+        );
+
+        // Folding the stack hides what is inside it.
+        model.toggle(rows[0].id);
+        flush_effects();
+        lay_out(&tool, mount.root());
+
+        let folded = labels(&tool, mount.root());
+
+        assert!(!folded.contains(&"World".to_owned()), "{folded:?}");
+        assert!(folded.contains(&"VStack".to_owned()), "{folded:?}");
+    }
+}

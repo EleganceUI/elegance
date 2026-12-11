@@ -4,8 +4,13 @@
 //! This module has what the run keeps of it and decides: whether it may open, which window it
 //! shows, and what F12 asks. The run opens and closes the window, as it does all windows.
 
+mod model;
+mod view;
+
 use elg_platform::{InputEvent, Key, WindowId};
-use elg_ui::{IntoView, Text, View, ViewExt};
+use elg_ui::{InspectedTree, View};
+use model::Model;
+use std::rc::Rc;
 
 /// What the run is to do about the inspector, at a place where it is safe to open and close windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,11 +20,12 @@ pub(crate) enum Toggle {
     Close,
 }
 
-/// What the inspector window shows of the window with this title.
-pub(crate) fn view(title: &str) -> View {
-    Text::new(format!("Inspector — {title}"))
-        .into_view()
-        .padding(12)
+/// What the inspector window shows of the tree of a window with this title, and the state that it
+/// reads, which the run keeps to bring up to date.
+pub(crate) fn make(title: &str, tree: InspectedTree) -> (View, Rc<Model>) {
+    let model = Model::new(title, tree);
+
+    (view::view(&model), model)
 }
 
 /// What the run keeps of the inspector.
@@ -30,6 +36,8 @@ pub(crate) struct Host {
     pending: Option<Toggle>,
     /// The window of the inspector, and the window it shows, while it is open.
     open: Option<(WindowId, WindowId)>,
+    /// What the inspector window reads.
+    model: Option<Rc<Model>>,
 }
 
 impl Host {
@@ -38,6 +46,7 @@ impl Host {
             enabled,
             pending: None,
             open: None,
+            model: None,
         }
     }
 
@@ -52,12 +61,14 @@ impl Host {
     }
 
     /// The inspector is open, as `tool`, showing `target`.
-    pub fn opened(&mut self, tool: WindowId, target: WindowId) {
+    pub fn opened(&mut self, tool: WindowId, target: WindowId, model: Rc<Model>) {
         self.open = Some((tool, target));
+        self.model = Some(model);
     }
 
     pub fn closed(&mut self) {
         self.open = None;
+        self.model = None;
     }
 
     /// The window of the inspector, while it is open.
@@ -125,6 +136,14 @@ mod tests {
             modifiers,
             repeat,
         }
+    }
+
+    fn test_model() -> Rc<Model> {
+        let tree = elg_ui::TreeRef::new();
+        let view = elg_ui::IntoView::into_view(elg_ui::Text::new("x"));
+        let mount = elg_ui::Mount::new(&tree, &view, elg_ui::EnvironmentValues::new());
+
+        Model::new("T", InspectedTree::new(&tree, mount.root()))
     }
 
     fn f12() -> InputEvent {
@@ -223,7 +242,7 @@ mod tests {
     fn f12_in_the_inspector_or_in_what_it_shows_closes_it_and_in_another_window_shows_that() {
         let mut host = Host::new(true);
 
-        host.opened(WindowId(2), WindowId(1));
+        host.opened(WindowId(2), WindowId(1), test_model());
 
         assert!(host.key(WindowId(2), &f12(), false, false));
         assert_eq!(host.take_pending(), Some(Toggle::Close));
