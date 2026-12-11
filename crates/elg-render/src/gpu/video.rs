@@ -2,7 +2,8 @@
 //! source, kept only while windows draw them.
 
 use crate::display::{PixelFormat, VideoFrame, YuvMatrix};
-use crate::gpu::{GpuContext, Limits, Stamp, TARGET_FORMAT, Target, evict};
+use crate::gpu::external::ImportedTexture;
+use crate::gpu::{Blit, GpuContext, Limits, Stamp, TARGET_FORMAT, Target, evict};
 use elg_core::log_error;
 use std::collections::HashMap;
 
@@ -38,6 +39,8 @@ struct Entry {
     /// How the image is bound for drawing, once it has been.
     bind_group: Option<wgpu::BindGroup>,
     bytes: u64,
+    /// Whether the frames of the source are in GPU memory, and so there are no planes.
+    in_gpu_memory: bool,
 }
 
 struct Shared {
@@ -55,6 +58,8 @@ pub struct VideoTextures {
     frame: u64,
     now: f64,
     too_large_logged: bool,
+    /// Copies the frames that are in GPU memory into the images of their sources.
+    blit: Blit,
 }
 
 /// The size and texture format of each plane a frame is uploaded to, with the bytes it takes from
@@ -240,6 +245,21 @@ impl VideoTextures {
             return None;
         }
 
+        // A frame in GPU memory has no pixels to upload: what is there is copied.
+        let external = match &frame.external {
+            Some(armed) => Some(armed.frame().as_any().downcast_ref::<ImportedTexture>()?),
+            None => None,
+        };
+
+        // A texture that was imported for another device, or is not the size its frame says it is,
+        // is not drawn: the copy would be of what is not the picture.
+        if let Some(imported) = external
+            && (!imported.is_current(context)
+                || (imported.width, imported.height) != (frame.width, frame.height))
+        {
+            return None;
+        }
+
         self.shared(context);
         self.entry_for(context, frame);
 
@@ -249,8 +269,18 @@ impl VideoTextures {
         entry.stamp.touch(frame_no, now);
 
         if entry.frame_id != Some(frame.frame_id) {
-            upload(context, entry, frame);
-            self.run(context, frame);
+            match external {
+                Some(imported) => {
+                    self.blit
+                        .draw(context, &imported.view, &entry.image.view, TARGET_FORMAT);
+
+                    entry.frame_id = Some(frame.frame_id);
+                }
+                None => {
+                    upload(context, entry, frame);
+                    self.run(context, frame);
+                }
+            }
         }
 
         self.entries.get(&frame.source).map(|entry| &entry.image)
@@ -260,16 +290,22 @@ impl VideoTextures {
     fn entry_for(&mut self, context: &GpuContext, frame: &VideoFrame) {
         let size = (frame.width, frame.height);
 
-        let fits = self
-            .entries
-            .get(&frame.source)
-            .is_some_and(|entry| entry.size == size && entry.format == frame.format);
+        let fits = self.entries.get(&frame.source).is_some_and(|entry| {
+            entry.size == size
+                && entry.format == frame.format
+                && entry.in_gpu_memory == frame.external.is_some()
+        });
 
         if fits {
             return;
         }
 
-        let layout = planes(frame.format, frame.width, frame.height);
+        // What is in GPU memory has no planes of its own: it is copied into the image.
+        let layout = if frame.external.is_some() {
+            Vec::new()
+        } else {
+            planes(frame.format, frame.width, frame.height)
+        };
 
         let planes: Vec<wgpu::Texture> = layout
             .iter()
@@ -301,6 +337,7 @@ impl VideoTextures {
                 frame_id: None,
                 bind_group: None,
                 bytes,
+                in_gpu_memory: frame.external.is_some(),
             },
         );
     }

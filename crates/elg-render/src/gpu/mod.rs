@@ -3,6 +3,7 @@
 mod blit;
 mod blur;
 mod context;
+mod external;
 mod frame;
 mod glyphs;
 mod images;
@@ -21,6 +22,7 @@ mod video;
 pub use blit::Blit;
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
+pub use external::{ImportedTexture, Retire};
 pub use frame::{FrameOutcome, FrameRenderer};
 pub use glyphs::{GlyphAtlas, GlyphMode, GlyphPlacement, GlyphPlacements, key as glyph_key};
 pub use images::{MipPipeline, TextureCache};
