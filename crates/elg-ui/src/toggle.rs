@@ -16,7 +16,6 @@ use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer};
 use crate::theme::{ThemeColor, TintKey};
-use crate::transition::{ImplicitAnimationExt, Watch};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animation;
 use elg_geometry::Alignment;
@@ -33,6 +32,8 @@ pub struct ToggleConfiguration {
     label: Option<View>,
     is_on: Binding<bool>,
     state: ControlState,
+    /// The animation of the style, that a flip is made in.
+    animation: Option<Animation>,
 }
 
 impl ToggleConfiguration {
@@ -45,9 +46,9 @@ impl ToggleConfiguration {
         self.is_on.get()
     }
 
-    /// Flips it.
+    /// Flips it, with the animation of the style.
     pub fn toggle(&self) {
-        self.is_on.set(!self.is_on.get());
+        flip(self.is_on, self.animation.as_ref());
     }
 
     /// Pressed, with the pointer still over it.
@@ -75,6 +76,23 @@ pub trait ToggleStyle: 'static {
     /// The appearance of a toggle, made once for it, where the environment of the toggle is
     /// current.
     fn make_body(&self, toggle: ToggleConfiguration) -> View;
+
+    /// What a flip by the user animates with: the knob moves, the colours change. Smooth over 0.3
+    /// seconds unless it says otherwise; none changes at once. A change that the app makes to what
+    /// the toggle is bound to is not animated, unless it is made in an animation of the app.
+    fn animation(&self) -> Option<Animation> {
+        Some(Animation::smooth(0.3))
+    }
+}
+
+/// Flips `is_on`, in `animation` if there is one.
+fn flip(is_on: Binding<bool>, animation: Option<&Animation>) {
+    let next = !is_on.get();
+
+    match animation {
+        Some(animation) => elg_animation::with_animation(animation, || is_on.set(next)),
+        None => is_on.set(next),
+    }
 }
 
 /// A style of toggles as the environment holds it.
@@ -152,18 +170,20 @@ impl ViewNode for ToggleNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<ToggleStyleKey>());
         let (label, is_on) = (self.label.clone(), self.is_on);
-        let flip = is_on;
+        let animation = style.0.animation();
+        let flipping = animation.clone();
 
         let on = is_on;
         let button = lower_control(
             context,
             "Toggle",
-            Rc::new(move || flip.set(!flip.get())),
+            Rc::new(move || flip(is_on, flipping.as_ref())),
             move |state| {
                 style.0.make_body(ToggleConfiguration {
                     label,
                     is_on,
                     state,
+                    animation: animation.clone(),
                 })
             },
         );
@@ -199,7 +219,8 @@ pub struct SwitchToggleStyle {
     knob_inset: Option<f32>,
     spacing: Option<f32>,
     fills_width: bool,
-    /// How the knob moves: smooth, over 0.3 seconds, unless said otherwise.
+    /// How a flip by the user moves the knob and changes the colours: smooth, over 0.3 seconds,
+    /// unless said otherwise.
     motion: Motion,
 }
 
@@ -269,7 +290,7 @@ impl SwitchToggleStyle {
         self
     }
 
-    /// Moves the knob with `animation` when the switch is flipped, instead of smoothly over 0.3
+    /// Moves the knob with `animation` when the user flips the switch, instead of smoothly over 0.3
     /// seconds.
     pub fn animation(mut self, animation: Animation) -> Self {
         self.motion = Motion::Animated(animation);
@@ -335,6 +356,14 @@ impl SwitchToggleStyle {
 }
 
 impl ToggleStyle for SwitchToggleStyle {
+    fn animation(&self) -> Option<Animation> {
+        match &self.motion {
+            Motion::Smooth => Some(Animation::smooth(0.3)),
+            Motion::Animated(animation) => Some(animation.clone()),
+            Motion::Instant => None,
+        }
+    }
+
     fn make_body(&self, toggle: ToggleConfiguration) -> View {
         let width = self
             .width
@@ -375,16 +404,6 @@ impl ToggleStyle for SwitchToggleStyle {
             .into_view()
             .frame(width, height)
             .overlay_aligned(row, Alignment::LEADING);
-        let flipping = toggle.clone();
-        let track = match &self.motion {
-            Motion::Instant => track,
-            Motion::Smooth => {
-                track.animation(Animation::smooth(0.3), Watch(move || flipping.is_on()))
-            }
-            Motion::Animated(animation) => {
-                track.animation(animation.clone(), Watch(move || flipping.is_on()))
-            }
-        };
 
         let fills_width = self.fills_width;
 

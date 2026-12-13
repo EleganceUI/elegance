@@ -323,3 +323,183 @@ fn a_check_and_a_dash_of_the_style_are_shown_in_place_of_the_marks_while_checked
 
     assert_eq!(seen(&window), (false, true));
 }
+
+/// What the app does for a frame: the effects, then the layout under the animation they ran in.
+fn frame(window: &mut Window) {
+    window.frame();
+
+    let scope = elg_animation::LayoutAnimationScope::new(elg_animation::take_flush_animation());
+
+    window.relayout();
+    drop(scope);
+
+    elg_reactive::end_update();
+}
+
+/// The opacity of the red square that a style gives as its check mark, none while it is not drawn.
+fn red_alpha(window: &Window) -> Option<f32> {
+    commands(window).iter().find_map(|command| match command {
+        Command::Rect(rect) => match rect.fill {
+            ShapeStyle::Color(color) if color.r > 0.9 && color.b < 0.1 => Some(color.a),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+fn clicked(style: BoxCheckboxStyle) -> Window {
+    use elg_ui::{ShapeExt, ViewExt};
+
+    elg_animation::set_frame_time(100.0);
+
+    let red = Color::new(1.0, 0.0, 0.0, 1.0);
+    let mark = elg_ui::Rectangle.fill(red).into_view().frame(6.0, 6.0);
+    let mut window = Window::fill(
+        Checkbox::unlabeled(State::new(false))
+            .into_view()
+            .checkbox_style(style.check(mark)),
+    );
+
+    frame(&mut window);
+    window.click(5.0, 5.0);
+    frame(&mut window);
+
+    window
+}
+
+#[test]
+fn the_check_mark_fades_in_when_the_box_is_clicked_with_the_animation_of_the_style() {
+    let window = clicked(BoxCheckboxStyle::new().animation(elg_animation::Animation::linear(1.0)));
+
+    assert_eq!(red_alpha(&window), None, "not drawn yet");
+
+    elg_animation::set_frame_time(100.5);
+
+    assert!(red_alpha(&window).is_some_and(|alpha| near(alpha, 0.5)));
+    assert!(window.tree.paint(window.root, 1.0).animating);
+
+    elg_animation::set_frame_time(101.0);
+
+    assert!(red_alpha(&window).is_some_and(|alpha| near(alpha, 1.0)));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn an_instant_box_shows_the_check_mark_at_once_when_it_is_clicked() {
+    let window = clicked(BoxCheckboxStyle::new().instant());
+
+    assert!(red_alpha(&window).is_some_and(|alpha| near(alpha, 1.0)));
+    assert!(!window.tree.paint(window.root, 1.0).animating);
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_box_with_no_animation_given_changes_smoothly_over_a_third_of_a_second() {
+    let window = clicked(BoxCheckboxStyle::new());
+
+    assert_eq!(red_alpha(&window), None, "not drawn yet");
+
+    elg_animation::set_frame_time(100.15);
+
+    assert!(red_alpha(&window).is_some_and(|alpha| alpha > 0.1 && alpha < 0.95));
+
+    elg_animation::set_frame_time(101.0);
+
+    assert!(red_alpha(&window).is_some_and(|alpha| near(alpha, 1.0)));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+/// A style that keeps what it was given, so that a test can flip the box as a style does.
+struct Keeping(std::rc::Rc<std::cell::RefCell<Option<elg_ui::CheckboxConfiguration>>>);
+
+impl elg_ui::CheckboxStyle for Keeping {
+    fn make_body(&self, checkbox: elg_ui::CheckboxConfiguration) -> elg_ui::View {
+        *self.0.borrow_mut() = Some(checkbox);
+
+        elg_ui::Rectangle.into_view()
+    }
+
+    fn animation(&self) -> Option<elg_animation::Animation> {
+        None
+    }
+}
+
+#[test]
+fn a_style_flips_the_box_and_a_mixed_box_becomes_checked() {
+    let kept = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let is_checked = State::new(false);
+    let mixed = State::new(false);
+    let _window = Window::fill(
+        Checkbox::unlabeled(is_checked)
+            .mixed(mixed)
+            .into_view()
+            .checkbox_style(Keeping(kept.clone())),
+    );
+    let flip = || kept.borrow().as_ref().expect("made").toggle();
+
+    flip();
+
+    assert!(is_checked.get());
+
+    flip();
+
+    assert!(!is_checked.get());
+
+    flip();
+    mixed.set(true);
+    flip();
+
+    assert!(is_checked.get(), "a mixed box that was checked stays so");
+
+    is_checked.set(false);
+    flip();
+
+    assert!(is_checked.get(), "a mixed box becomes checked");
+}
+
+/// A style that says nothing of animation: black while unchecked and white while checked.
+struct Plain;
+
+impl elg_ui::CheckboxStyle for Plain {
+    fn make_body(&self, checkbox: elg_ui::CheckboxConfiguration) -> elg_ui::View {
+        use elg_ui::{ShapeExt, ViewExt};
+
+        elg_ui::Rectangle
+            .fill(elg_ui::Prop::from_fn(move || {
+                ShapeStyle::Color(if checkbox.is_checked() {
+                    Color::WHITE
+                } else {
+                    Color::BLACK
+                })
+            }))
+            .frame(40.0, 20.0)
+    }
+}
+
+#[test]
+fn a_style_that_says_nothing_of_animation_flips_the_box_smoothly() {
+    elg_animation::set_frame_time(100.0);
+
+    let mut window = Window::fill(
+        Checkbox::unlabeled(State::new(false))
+            .into_view()
+            .checkbox_style(Plain),
+    );
+
+    frame(&mut window);
+    window.click(5.0, 5.0);
+    frame(&mut window);
+    elg_animation::set_frame_time(100.15);
+
+    let red = rects(&window).first().and_then(|rect| match rect.fill {
+        ShapeStyle::Color(color) => Some(color.r),
+        _ => None,
+    });
+
+    assert!(red.is_some_and(|red| red > 0.05 && red < 0.95), "{red:?}");
+
+    elg_animation::set_frame_time(0.0);
+}

@@ -15,6 +15,7 @@ use crate::stacks::HStack;
 use crate::theme::{ThemeColor, TintKey};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Animation;
 use elg_geometry::{FillRule, LineCap, LineJoin, Path, Point, Rect, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Binding, untrack};
@@ -30,6 +31,8 @@ pub struct CheckboxConfiguration {
     is_mixed: Prop<bool>,
     environment: EnvironmentValues,
     state: ControlState,
+    /// The animation of the style, that a flip is made in.
+    animation: Option<Animation>,
 }
 
 impl CheckboxConfiguration {
@@ -45,6 +48,16 @@ impl CheckboxConfiguration {
     /// Some of what it stands for is checked.
     pub fn is_mixed(&self) -> bool {
         self.is_mixed.get(&self.environment)
+    }
+
+    /// Flips it, with the animation of the style: a box that is mixed becomes checked.
+    pub fn toggle(&self) {
+        flip(
+            self.is_checked,
+            &self.is_mixed,
+            &self.environment,
+            self.animation.as_ref(),
+        );
     }
 
     /// Pressed, with the pointer still over it.
@@ -73,6 +86,28 @@ pub trait CheckboxStyle: 'static {
     /// The appearance of a check box, made once for it, where the environment of the check box is
     /// current.
     fn make_body(&self, checkbox: CheckboxConfiguration) -> View;
+
+    /// What a flip by the user animates with: the marks fade, the colours change. Smooth over 0.3
+    /// seconds unless it says otherwise; none changes at once. A change that the app makes to what
+    /// the check box is bound to is not animated, unless it is made in an animation of the app.
+    fn animation(&self) -> Option<Animation> {
+        Some(Animation::smooth(0.3))
+    }
+}
+
+/// Flips `is_checked`, in `animation` if there is one: a box that is mixed becomes checked.
+fn flip(
+    is_checked: Binding<bool>,
+    mixed: &Prop<bool>,
+    environment: &EnvironmentValues,
+    animation: Option<&Animation>,
+) {
+    let next = untrack(|| mixed.get(environment) || !is_checked.get());
+
+    match animation {
+        Some(animation) => elg_animation::with_animation(animation, || is_checked.set(next)),
+        None => is_checked.set(next),
+    }
 }
 
 /// A style of check boxes as the environment holds it.
@@ -163,17 +198,11 @@ impl ViewNode for CheckboxNode {
         let environment = context.environment().clone();
         let style = untrack(|| environment.get::<CheckboxStyleKey>());
         let (label, is_checked, mixed) = (self.label.clone(), self.is_checked, self.mixed.clone());
-        let (flip, mixed_now) = (is_checked, mixed.clone());
-        let at_press = environment.clone();
+        let animation = style.0.animation();
+        let (mixed_now, at_press, flipping) =
+            (mixed.clone(), environment.clone(), animation.clone());
 
-        let action = Rc::new(move || {
-            // A box that is mixed becomes checked.
-            if untrack(|| mixed_now.get(&at_press)) {
-                flip.set(true);
-            } else {
-                flip.set(!flip.get());
-            }
-        });
+        let action = Rc::new(move || flip(is_checked, &mixed_now, &at_press, flipping.as_ref()));
 
         let (checked_now, mixed_for_access, at_access) =
             (is_checked, mixed.clone(), environment.clone());
@@ -184,6 +213,7 @@ impl ViewNode for CheckboxNode {
                 is_mixed: mixed,
                 environment,
                 state,
+                animation: animation.clone(),
             })
         });
 
@@ -224,6 +254,17 @@ pub struct BoxCheckboxStyle {
     spacing: Option<f32>,
     check: Option<View>,
     dash: Option<View>,
+    /// How a flip by the user changes the box: smooth, over 0.3 seconds, unless said otherwise.
+    motion: Motion,
+}
+
+/// How a box changes when it is flipped: by an animation, or at once.
+#[derive(Clone, Default)]
+enum Motion {
+    #[default]
+    Smooth,
+    Animated(Animation),
+    Instant,
 }
 
 impl BoxCheckboxStyle {
@@ -285,6 +326,21 @@ impl BoxCheckboxStyle {
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         let spacing = spacing.to_f32();
         self.spacing = Some(spacing);
+
+        self
+    }
+
+    /// Changes the box with `animation` when the user flips it, instead of smoothly over 0.3
+    /// seconds.
+    pub fn animation(mut self, animation: Animation) -> Self {
+        self.motion = Motion::Animated(animation);
+
+        self
+    }
+
+    /// Flips the box at once, with no motion.
+    pub fn instant(mut self) -> Self {
+        self.motion = Motion::Instant;
 
         self
     }
@@ -418,6 +474,14 @@ fn default_dash(size: f32, thickness: f32, mark: Prop<Color>) -> View {
 }
 
 impl CheckboxStyle for BoxCheckboxStyle {
+    fn animation(&self) -> Option<Animation> {
+        match &self.motion {
+            Motion::Smooth => Some(Animation::smooth(0.3)),
+            Motion::Animated(animation) => Some(animation.clone()),
+            Motion::Instant => None,
+        }
+    }
+
     fn make_body(&self, checkbox: CheckboxConfiguration) -> View {
         let size = self
             .size

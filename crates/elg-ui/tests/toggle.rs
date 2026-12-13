@@ -13,7 +13,7 @@ use elg_ui::{
     EnvironmentValues, EventExt, FontsKey, IntoView, KeyKind, Mount, SwitchToggleStyle, Text,
     ThemeColor, TintKey, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle, TreeRef, View,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 fn near(a: f32, b: f32) -> bool {
@@ -350,7 +350,8 @@ fn knob_at(window: &Window) -> f32 {
     knob.rect.x - track.rect.x
 }
 
-/// A switch in `style` that is off, and then flipped on at time 100 with a frame of the app.
+/// A switch in `style` that is off, and then flipped on at time 100 by a click and a frame of the
+/// app.
 fn flipped(style: SwitchToggleStyle) -> Window {
     elg_animation::set_frame_time(100.0);
 
@@ -358,7 +359,7 @@ fn flipped(style: SwitchToggleStyle) -> Window {
     let mut window = Window::fill(Toggle::unlabeled(on).toggle_style(style));
 
     frame(&mut window);
-    on.set(true);
+    window.click(10.0, 10.0);
     frame(&mut window);
 
     window
@@ -407,6 +408,128 @@ fn the_knob_moves_with_the_animation_the_style_gives() {
     elg_animation::set_frame_time(101.0);
 
     assert!(near(knob_at(&window), 18.0), "{}", knob_at(&window));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_change_of_the_state_that_the_app_makes_jumps_unless_it_is_made_in_an_animation() {
+    elg_animation::set_frame_time(100.0);
+
+    let on = State::new(false);
+    let mut jumping = Window::fill(Toggle::unlabeled(on));
+
+    frame(&mut jumping);
+    on.set(true);
+    frame(&mut jumping);
+
+    assert!(near(knob_at(&jumping), 18.0), "{}", knob_at(&jumping));
+
+    let off = State::new(false);
+    let mut gliding = Window::fill(Toggle::unlabeled(off));
+
+    frame(&mut gliding);
+    elg_animation::with_animation(&elg_animation::Animation::linear(1.0), || off.set(true));
+    frame(&mut gliding);
+    elg_animation::set_frame_time(100.5);
+
+    assert!(near(knob_at(&gliding), 10.0), "{}", knob_at(&gliding));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+/// A style that draws the state as a fill of black or white, and keeps what it was given so that a
+/// test can flip the toggle as a style does.
+struct Own(Rc<RefCell<Option<elg_ui::ToggleConfiguration>>>);
+
+impl elg_ui::ToggleStyle for Own {
+    fn make_body(&self, toggle: elg_ui::ToggleConfiguration) -> View {
+        *self.0.borrow_mut() = Some(toggle.clone());
+
+        use elg_ui::{ShapeExt, ViewExt};
+
+        elg_ui::Rectangle
+            .fill(elg_ui::Prop::from_fn(move || {
+                elg_paint::ShapeStyle::Color(if toggle.is_on() {
+                    Color::WHITE
+                } else {
+                    Color::BLACK
+                })
+            }))
+            .frame(40.0, 20.0)
+    }
+
+    fn animation(&self) -> Option<elg_animation::Animation> {
+        Some(elg_animation::Animation::linear(1.0))
+    }
+}
+
+#[test]
+fn a_style_flips_the_toggle_with_its_own_animation() {
+    elg_animation::set_frame_time(100.0);
+
+    let kept = Rc::new(RefCell::new(None));
+    let on = State::new(false);
+    let mut window = Window::fill(Toggle::unlabeled(on).toggle_style(Own(kept.clone())));
+
+    frame(&mut window);
+    kept.borrow().as_ref().expect("the style was made").toggle();
+    frame(&mut window);
+    elg_animation::set_frame_time(100.5);
+
+    let fill = rects(&window).first().map(color_of);
+
+    assert!(
+        fill.is_some_and(|fill| close(fill, Color::new(0.5, 0.5, 0.5, 1.0))),
+        "{fill:?}"
+    );
+
+    elg_animation::set_frame_time(0.0);
+}
+
+/// A style that says nothing of animation: black while off and white while on.
+struct Plain;
+
+impl elg_ui::ToggleStyle for Plain {
+    fn make_body(&self, toggle: elg_ui::ToggleConfiguration) -> View {
+        use elg_ui::{ShapeExt, ViewExt};
+
+        elg_ui::Rectangle
+            .fill(elg_ui::Prop::from_fn(move || {
+                elg_paint::ShapeStyle::Color(if toggle.is_on() {
+                    Color::WHITE
+                } else {
+                    Color::BLACK
+                })
+            }))
+            .frame(40.0, 20.0)
+    }
+}
+
+#[test]
+fn a_style_that_says_nothing_of_animation_flips_smoothly_over_a_third_of_a_second() {
+    elg_animation::set_frame_time(100.0);
+
+    let on = State::new(false);
+    let mut window = Window::fill(Toggle::unlabeled(on).toggle_style(Plain));
+
+    frame(&mut window);
+    window.click(5.0, 5.0);
+    frame(&mut window);
+    elg_animation::set_frame_time(100.15);
+
+    let between = rects(&window).first().map(color_of).map(|color| color.r);
+
+    assert!(
+        between.is_some_and(|red| red > 0.05 && red < 0.95),
+        "{between:?}"
+    );
+
+    elg_animation::set_frame_time(101.0);
+
+    let end = rects(&window).first().map(color_of).map(|color| color.r);
+
+    assert!(end.is_some_and(|red| near(red, 1.0)), "{end:?}");
 
     elg_animation::set_frame_time(0.0);
 }
