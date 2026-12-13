@@ -39,6 +39,7 @@ mod image;
 mod inspect;
 mod layout;
 mod lazy;
+mod lifecycle;
 mod menu;
 mod menu_bar;
 mod menu_picker;
@@ -147,6 +148,7 @@ pub use image::{Image, Label};
 pub use inspect::{DETAIL_LIMIT, InspectRow, InspectedTree, Inspection, detail_of};
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
 pub use lazy::{LazyHStack, LazyVStack, StackSeparators};
+pub use lifecycle::LifecycleExt;
 pub use menu::{
     AnyMenuStyle, ContextMenuExt, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
     MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt, MenuStyleKey,

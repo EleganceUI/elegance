@@ -17,7 +17,9 @@ use std::rc::Rc;
 pub use arena::live_handles;
 pub use computed::{Binding, Computed, Signal};
 pub use runtime::Transaction;
-pub use scope::{Scope, ScopeGuard, has_scope, on_scope_end, without_scope};
+pub use scope::{
+    Scope, ScopeGuard, ScopeRef, current_scope_ref, has_scope, on_scope_end, without_scope,
+};
 pub use state::State;
 pub use timers::{
     Timer, after, cancel_all_timers, clear_lifecycle_actions, every, has_lifecycle_actions,

@@ -24,6 +24,32 @@ pub struct Scope {
 }
 
 /// Makes a scope current until dropped. See [`Scope::enter`].
+/// A reference to a scope that does not keep it alive: to run work in the scope later, while it
+/// is still there. What is made in it, timers and effects, ends with the scope.
+#[derive(Clone)]
+pub struct ScopeRef {
+    inner: std::rc::Weak<ScopeInner>,
+}
+
+impl ScopeRef {
+    /// Runs `f` with the scope current, if it is still there; none when it has ended.
+    pub fn run<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
+        let inner = self.inner.upgrade()?;
+        let _guard = ScopeGuard {
+            previous: with_runtime(|rt| rt.scope.replace(Some(inner))),
+        };
+
+        Some(f())
+    }
+}
+
+/// The scope that is current, if there is one.
+pub fn current_scope_ref() -> Option<ScopeRef> {
+    current_scope().map(|inner| ScopeRef {
+        inner: Rc::downgrade(&inner),
+    })
+}
+
 pub struct ScopeGuard {
     previous: Option<Rc<ScopeInner>>,
 }
