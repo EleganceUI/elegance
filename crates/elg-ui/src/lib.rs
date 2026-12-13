@@ -38,6 +38,7 @@ mod icons;
 mod image;
 mod inspect;
 mod layout;
+mod layout_value;
 mod lazy;
 mod lifecycle;
 mod menu;
@@ -147,6 +148,7 @@ pub use icons::{
 pub use image::{Image, Label};
 pub use inspect::{DETAIL_LIMIT, InspectRow, InspectedTree, Inspection, detail_of};
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
+pub use layout_value::{LayoutKey, LayoutValueExt};
 pub use lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use lifecycle::LifecycleExt;
 pub use menu::{

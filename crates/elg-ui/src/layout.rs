@@ -100,6 +100,18 @@ impl<'a> Layout<'a> {
             .flatten()
     }
 
+    /// What the element said to its layout for the key `name`, if its value is a `V`.
+    pub(crate) fn layout_value<V: Clone + 'static>(&self, id: ElementId, name: &str) -> Option<V> {
+        let content = self.tree.get(id)?;
+        let kind = std::any::TypeId::of::<V>();
+        let (_, _, value) = content
+            .layout_values
+            .iter()
+            .find(|(key, found, _)| key == name && *found == kind)?;
+
+        value.downcast_ref::<V>().cloned()
+    }
+
     /// The children of an element, in order.
     pub fn children(&self, id: ElementId) -> Vec<ElementId> {
         self.tree

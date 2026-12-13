@@ -1,0 +1,66 @@
+//! Values that a view says to the layout it is a child of: a rank, an order, a column, whatever a
+//! layout of your own reads of its children.
+
+use crate::layout::Layout;
+use crate::modifiers::LayoutChild;
+use crate::tree::ElementId;
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use std::any::{Any, TypeId};
+use std::rc::Rc;
+
+/// A kind of value that views say to their layout. Keys are told apart by their `NAME` and the type
+/// of their value, and not by their own type, so that two crates that each define it agree.
+pub trait LayoutKey: 'static {
+    type Value: Clone + 'static;
+
+    /// The name of the key, such as `"app.rank"`.
+    const NAME: &'static str;
+
+    /// What a child that said nothing has.
+    fn default_value() -> Self::Value;
+}
+
+impl LayoutChild {
+    /// What the child said for `K`, or its default.
+    pub fn value<K: LayoutKey>(&self, layout: &Layout<'_>) -> K::Value {
+        layout
+            .layout_value::<K::Value>(self.element(), K::NAME)
+            .unwrap_or_else(K::default_value)
+    }
+}
+
+struct LayoutValueNode {
+    content: View,
+    name: &'static str,
+    kind: TypeId,
+    value: Rc<dyn Any>,
+}
+
+impl ViewNode for LayoutValueNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = self.content.lower(context);
+
+        context
+            .tree()
+            .set_layout_value(id, self.name, (self.kind, self.value.clone()));
+
+        id
+    }
+}
+
+/// Saying a value to the layout a view is in.
+pub trait LayoutValueExt: IntoView + Sized {
+    /// Says `value` for `K` to the layout this view is a child of, which reads it with
+    /// [`LayoutChild::value`]. It is said by the view that is the child: a modifier put around it
+    /// afterwards hides it.
+    fn layout_value<K: LayoutKey>(self, value: K::Value) -> View {
+        View::new(LayoutValueNode {
+            content: self.into_view(),
+            name: K::NAME,
+            kind: TypeId::of::<K::Value>(),
+            value: Rc::new(value),
+        })
+    }
+}
+
+impl<V: IntoView> LayoutValueExt for V {}

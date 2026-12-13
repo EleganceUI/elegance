@@ -21,6 +21,10 @@ impl LayoutChild {
         Self(element)
     }
 
+    pub(crate) fn element(&self) -> ElementId {
+        self.0
+    }
+
     /// How much room a stack gives the view before others: higher first.
     pub fn layout_priority(&self, layout: &mut Layout<'_>) -> f32 {
         layout.layout_priority(self.0)

@@ -194,6 +194,9 @@ pub(crate) struct Content {
     pub(crate) parent: Option<ElementId>,
     pub(crate) children: Vec<ElementId>,
     pub(crate) layout: LayoutState,
+    /// What the view says to the layout it is a child of, by the name of the key and the type of
+    /// the value.
+    pub(crate) layout_values: Vec<(String, std::any::TypeId, Rc<dyn Any>)>,
 }
 
 struct Slot {
@@ -276,6 +279,7 @@ impl Tree {
             parent: None,
             children: Vec::new(),
             layout: LayoutState::default(),
+            layout_values: Vec::new(),
         };
 
         let id = if let Some(index) = self.free.pop() {
@@ -833,6 +837,27 @@ impl TreeRef {
         let binding = self.borrow().get(id)?.kind.as_ref()?.event_binding()?;
 
         Some(EventTarget::new(id, binding))
+    }
+
+    /// Says something to the layout the element is a child of: a value for the key `name`. A value
+    /// of the same key and type that was said before is replaced.
+    pub(crate) fn set_layout_value(
+        &self,
+        id: ElementId,
+        name: &str,
+        value: (std::any::TypeId, Rc<dyn Any>),
+    ) {
+        let mut tree = self.borrow_mut();
+        let Some(content) = tree.get_mut(id) else {
+            return;
+        };
+
+        content
+            .layout_values
+            .retain(|(key, kind, _)| !(key == name && *kind == value.0));
+        content
+            .layout_values
+            .push((name.to_owned(), value.0, value.1));
     }
 
     /// Scrolls the views that scroll what is around the element `id` far enough that it is in
