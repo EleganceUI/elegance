@@ -51,7 +51,12 @@ mod raw {
 ///
 /// The producer releases its ownership of the image to the external queue family with a barrier
 /// that changes `old_layout` to `new_layout`, and its writes are finished when the frame is handed
-/// over: `producer_fence_fd` is for a semaphore that says so, and is not accepted yet.
+/// over: either they are finished, or `producer_fence_fd` is a semaphore that the writes signal and
+/// the GPU waits for before it uses the image. That semaphore is used up by the wait, so each frame
+/// has one of its own, which must be signalled by a submission already made. A device that cannot
+/// import it (it lacks `VK_KHR_external_semaphore_fd`, as the software adapter does) refuses the
+/// frame as `Unsupported`, and a producer that waits for its own work and gives none is accepted
+/// everywhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VulkanOpaqueFd {
     /// The file descriptor of the memory. It stays the producer's: the importer duplicates it.
@@ -75,8 +80,9 @@ pub struct VulkanOpaqueFd {
     pub old_layout: i32,
     /// `VkImageLayout` of the producer's release of ownership, to.
     pub new_layout: i32,
-    /// A binary semaphore, as a file descriptor, that the producer's writes signal; borrowed like
-    /// `memory_fd`. None says that the writes are already done.
+    /// A binary semaphore of `VK_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD`, as a file descriptor, that the
+    /// producer's writes signal; borrowed like `memory_fd`. None says that the writes are already
+    /// done.
     pub producer_fence_fd: Option<i32>,
 }
 

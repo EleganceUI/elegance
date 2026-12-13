@@ -6,6 +6,7 @@
 //! That is stricter than the contract asks, and it works where the driver cannot export a semaphore.
 
 use super::super::VulkanRelease;
+use super::semaphore::ProducerWait;
 use super::{Gpu, barrier};
 use ash::vk;
 use elg_render::display::{ReleaseDelivery, ReleaseStatus};
@@ -26,6 +27,9 @@ pub(super) struct Job {
     pub image: vk::Image,
     /// The layout the producer is given the image back in.
     pub layout: vk::ImageLayout,
+    /// The semaphore of the producer that the frame waited for, to be destroyed once the work that
+    /// waited for it is known to be finished.
+    pub wait: Option<ProducerWait>,
     pub release: ReleaseDelivery,
 }
 
@@ -53,6 +57,7 @@ impl Job {
             texture,
             image,
             layout,
+            wait,
             release,
         } = self;
 
@@ -68,15 +73,23 @@ impl Job {
             _ => release.deliver(status, None),
         }
 
-        // Only now that the barrier is finished may wgpu free the image.
+        // Only now that the barrier is finished may wgpu free the image. The release barrier is
+        // after the acquire that waited for the semaphore of the producer in the chain of the queue,
+        // so that has finished too; when the GPU was not waited for to the end, a submission may
+        // still refer to the semaphore, and it is left.
         drop(texture);
+
+        if let (ReleaseStatus::Ok, Some(wait)) = (status, wait) {
+            // SAFETY: the submission that waited for it is finished, as the status says.
+            unsafe { wait.destroy(&gpu) };
+        }
     }
 }
 
 /// Submits the barrier that releases the ownership of `image`, and waits for the GPU to be done
 /// with it and with everything the renderer submitted before.
 fn give_back(gpu: &Gpu, image: vk::Image, layout: vk::ImageLayout) -> ReleaseStatus {
-    let submitted = barrier::submit(gpu, |raw, commands| {
+    let submitted = barrier::submit(gpu, None, |raw, commands| {
         barrier::record_release(raw, commands, image, gpu.family, layout)
     });
     let Some(index) = submitted else {

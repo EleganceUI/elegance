@@ -118,10 +118,15 @@ pub(super) fn record_release(
     unsafe { record(raw, commands, image, &give) };
 }
 
-/// Records what `record` does on a command buffer of a new encoder, and submits it. None when the
-/// command buffer could not be had or submitted.
+/// Records what `record` does on a command buffer of a new encoder, and submits it, after
+/// `wait` is signalled if there is one. None when the command buffer could not be had or submitted.
+///
+/// The wait is staged on the queue for the next submission, which is this one unless another thread
+/// submits first: that submission is earlier in the chain of the queue, so this one still comes
+/// after the signal.
 pub(super) fn submit(
     gpu: &Gpu,
+    wait: Option<vk::Semaphore>,
     record: impl FnOnce(&ash::Device, vk::CommandBuffer),
 ) -> Option<wgpu::SubmissionIndex> {
     let mut encoder = gpu
@@ -145,5 +150,15 @@ pub(super) fn submit(
 
     recorded?;
 
-    gpu.queue.submit([encoder.finish()])
+    let finished = encoder.finish();
+
+    if let Some(semaphore) = wait {
+        // SAFETY: the queue is only read, while the guard is held, which is dropped before the
+        // submission.
+        let queue = unsafe { gpu.queue.as_hal::<Hal>() }?;
+
+        queue.add_wait_semaphore(semaphore, None, vk::PipelineStageFlags::ALL_COMMANDS);
+    }
+
+    gpu.queue.submit([finished])
 }

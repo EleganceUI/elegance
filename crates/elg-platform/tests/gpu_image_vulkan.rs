@@ -44,6 +44,12 @@ impl Drop for Reset {
 fn start() -> Option<(GpuContext, Reset)> {
     let lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let required = std::env::var("ELG_GPU_REQUIRED").is_ok();
+
+    // Before the context: the backend opens the device, with the extension for semaphores.
+    let reset = Reset(lock);
+
+    set_external_backend(backend());
+
     let context = match GpuContext::new(GpuOptions::from_env()) {
         Ok(context) => context,
         Err(error) => {
@@ -71,10 +77,6 @@ fn start() -> Option<(GpuContext, Reset)> {
         return None;
     }
 
-    let reset = Reset(lock);
-
-    set_external_backend(backend());
-
     assert!(announce_importer(&context).is_some());
 
     Some((context, reset))
@@ -87,6 +89,9 @@ struct Producer {
     queue: vk::Queue,
     family: u32,
     memory: vk::PhysicalDeviceMemoryProperties,
+    /// Whether it can hold its work back until the test opens a gate, and signal a semaphore that
+    /// it exports.
+    signals: bool,
 }
 
 impl Producer {
@@ -102,6 +107,8 @@ impl Producer {
             ash::khr::external_memory_fd::NAME,
             ash::khr::dedicated_allocation::NAME,
             ash::khr::get_memory_requirements2::NAME,
+            ash::khr::external_semaphore::NAME,
+            ash::khr::external_semaphore_fd::NAME,
         ];
         // SAFETY: the physical device is the renderer's, of the instance that is held.
         let offered = unsafe { instance.enumerate_device_extension_properties(physical) }
@@ -120,9 +127,32 @@ impl Producer {
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(family)
             .queue_priorities(&priorities)];
+        // Waiting for a semaphore of a count, which keeps the producer's work from starting until the
+        // test says so, needs the feature of Vulkan 1.2 that a device may not have.
+        let mut timeline = vk::PhysicalDeviceTimelineSemaphoreFeatures::default();
+        let mut features = vk::PhysicalDeviceFeatures2::default().push_next(&mut timeline);
+
+        // SAFETY: the physical device is the renderer's, of the instance that is held.
+        unsafe { instance.get_physical_device_features2(physical, &mut features) };
+
+        let timeline_offered = timeline.timeline_semaphore == vk::TRUE;
+        let signals = timeline_offered
+            && [
+                ash::khr::external_semaphore::NAME,
+                ash::khr::external_semaphore_fd::NAME,
+            ]
+            .iter()
+            .all(|name| {
+                offered
+                    .iter()
+                    .any(|offer| offer.extension_name_as_c_str() == Ok(*name))
+            });
+        let mut enabled = vk::PhysicalDeviceTimelineSemaphoreFeatures::default()
+            .timeline_semaphore(timeline_offered);
         let info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queues)
-            .enabled_extension_names(&names);
+            .enabled_extension_names(&names)
+            .push_next(&mut enabled);
 
         // SAFETY: the info points to what lives until the call returns, on the renderer's physical device.
         let raw = unsafe { instance.create_device(physical, &info, None) }.expect("a device");
@@ -137,6 +167,7 @@ impl Producer {
             queue,
             family,
             memory,
+            signals,
         }
     }
 
@@ -679,12 +710,18 @@ fn a_frame_that_cannot_be_imported_is_given_back_with_the_reason_and_is_never_re
             GpuImageError::InvalidArgument,
         ),
         (
-            "a semaphore to wait for",
+            // Not a semaphore: refused where semaphores are imported, and not imported at all
+            // where the device cannot.
+            "a descriptor that is not a semaphore",
             VulkanOpaqueFd {
                 producer_fence_fd: Some(good.memory_fd),
                 ..good.clone()
             },
-            GpuImageError::Unsupported,
+            if imports_semaphores(&context) {
+                GpuImageError::ImportFailed
+            } else {
+                GpuImageError::Unsupported
+            },
         ),
     ];
 
@@ -743,5 +780,266 @@ fn a_frame_that_cannot_be_imported_is_given_back_with_the_reason_and_is_never_re
     );
 
     drop(exported);
+    drop(producer);
+}
+
+/// The extension that lets a device of the renderer import the semaphore of a producer, as the
+/// importer enabled it.
+fn imports_semaphores(context: &GpuContext) -> bool {
+    // SAFETY: the device is only read, while the guard is held.
+    let hal = unsafe { context.device.as_hal::<Hal>() }.expect("a Vulkan device");
+
+    hal.enabled_device_extensions()
+        .contains(&ash::khr::external_semaphore_fd::NAME)
+}
+
+/// What holds a producer's work back until it is opened, and the memory of that work.
+struct Gate {
+    raw: ash::Device,
+    /// A semaphore of a count, which the work waits to reach 1.
+    gate: vk::Semaphore,
+    /// The binary semaphore that the work signals, and that is exported.
+    done: vk::Semaphore,
+    pool: vk::CommandPool,
+    buffer: vk::Buffer,
+    memory: vk::DeviceMemory,
+}
+
+impl Gate {
+    fn open(&self) {
+        let info = vk::SemaphoreSignalInfo::default()
+            .semaphore(self.gate)
+            .value(1);
+
+        // SAFETY: the semaphore is of this device, and 1 is above its count.
+        unsafe { self.raw.signal_semaphore(&info) }.expect("the gate opens");
+    }
+}
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        // SAFETY: the work is finished before what it uses is destroyed.
+        unsafe {
+            let _ = self.raw.device_wait_idle();
+
+            self.raw.destroy_command_pool(self.pool, None);
+            self.raw.destroy_buffer(self.buffer, None);
+            self.raw.free_memory(self.memory, None);
+            self.raw.destroy_semaphore(self.gate, None);
+            self.raw.destroy_semaphore(self.done, None);
+        }
+    }
+}
+
+impl Producer {
+    /// Like `export`, but the work that fills the image waits for the gate, and signals a semaphore
+    /// that is exported as a descriptor. Returns when the work is submitted, which is not when it
+    /// is done.
+    fn export_gated(&self, pixels: &[u8]) -> (Exported, OwnedFd, Gate) {
+        let (image, memory, size, type_index) = self.exported_image();
+        let (buffer, staging) = self.staging(pixels);
+
+        let mut kind = vk::SemaphoreTypeCreateInfo::default()
+            .semaphore_type(vk::SemaphoreType::TIMELINE)
+            .initial_value(0);
+        let gate_info = vk::SemaphoreCreateInfo::default().push_next(&mut kind);
+        let mut export = vk::ExportSemaphoreCreateInfo::default()
+            .handle_types(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD);
+        let done_info = vk::SemaphoreCreateInfo::default().push_next(&mut export);
+
+        // SAFETY: the infos live until the calls return.
+        let (gate, done) = unsafe {
+            (
+                self.raw.create_semaphore(&gate_info, None).expect("a gate"),
+                self.raw
+                    .create_semaphore(&done_info, None)
+                    .expect("a semaphore to signal"),
+            )
+        };
+
+        let pool_info = vk::CommandPoolCreateInfo::default().queue_family_index(self.family);
+        // SAFETY: the infos live until the calls return; the gate destroys what is made here.
+        let pool = unsafe { self.raw.create_command_pool(&pool_info, None) }.expect("a pool");
+        let allocate = vk::CommandBufferAllocateInfo::default()
+            .command_pool(pool)
+            .command_buffer_count(1);
+        // SAFETY: as above.
+        let commands =
+            unsafe { self.raw.allocate_command_buffers(&allocate) }.expect("commands")[0];
+
+        self.record(commands, image, buffer);
+
+        let buffers = [commands];
+        let waits = [gate];
+        let signals = [done];
+        let stages = [vk::PipelineStageFlags::TOP_OF_PIPE];
+        let wait_values = [1_u64];
+        let signal_values = [0_u64];
+        let mut values = vk::TimelineSemaphoreSubmitInfo::default()
+            .wait_semaphore_values(&wait_values)
+            .signal_semaphore_values(&signal_values);
+        let submit = vk::SubmitInfo::default()
+            .command_buffers(&buffers)
+            .wait_semaphores(&waits)
+            .wait_dst_stage_mask(&stages)
+            .signal_semaphores(&signals)
+            .push_next(&mut values);
+
+        // SAFETY: the commands are recorded, and what they use lives as long as the gate does.
+        unsafe {
+            self.raw
+                .queue_submit(self.queue, &[submit], vk::Fence::null())
+                .expect("a submission");
+        }
+
+        let fd_functions = ash::khr::external_semaphore_fd::Device::new(&self.instance, &self.raw);
+        let get = vk::SemaphoreGetFdInfoKHR::default()
+            .semaphore(done)
+            .handle_type(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD);
+        // SAFETY: the semaphore was made to be exported as a descriptor of this type.
+        let fd = unsafe { fd_functions.get_semaphore_fd(&get) }.expect("a descriptor");
+
+        let memory_fd = ash::khr::external_memory_fd::Device::new(&self.instance, &self.raw);
+        let info = vk::MemoryGetFdInfoKHR::default()
+            .memory(memory)
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::OPAQUE_FD);
+        // SAFETY: the memory was allocated to be exported as a descriptor of this type.
+        let memory_fd = unsafe { memory_fd.get_memory_fd(&info) }.expect("a file descriptor");
+
+        (
+            Exported {
+                raw: self.raw.clone(),
+                image,
+                memory,
+                // SAFETY: the descriptor is new, and is the test's own.
+                fd: unsafe { OwnedFd::from_raw_fd(memory_fd) },
+                size,
+                memory_type_index: type_index,
+            },
+            // SAFETY: as above.
+            unsafe { OwnedFd::from_raw_fd(fd) },
+            Gate {
+                raw: self.raw.clone(),
+                gate,
+                done,
+                pool,
+                buffer,
+                memory: staging,
+            },
+        )
+    }
+}
+
+/// A context and a producer that can hold its work back, or none where the machine cannot.
+fn gated() -> Option<(GpuContext, Reset, Producer)> {
+    let (context, reset) = start()?;
+    let producer = Producer::new(&context);
+
+    if !producer.signals || !imports_semaphores(&context) {
+        eprintln!("skipping: semaphores of descriptors are not imported here");
+
+        return None;
+    }
+
+    Some((context, reset, producer))
+}
+
+#[test]
+fn a_frame_waits_for_the_semaphore_of_its_producer_before_it_is_drawn() {
+    let Some((context, _reset, producer)) = gated() else {
+        return;
+    };
+    let released = Released::default();
+    let image = GpuImage::new(WIDTH, HEIGHT, GpuImageOrigin::TopLeft).unwrap();
+    let sender = image.sender();
+
+    let (exported, signal, gate) = producer.export_gated(&picture(0));
+    let gate = Arc::new(gate);
+    let opening = gate.clone();
+    let started = Instant::now();
+    let opener = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        opening.open();
+    });
+    let payload = VulkanOpaqueFd {
+        producer_fence_fd: Some(signal.as_raw_fd()),
+        ..exported.payload()
+    };
+    let accepted = sender.publish(frame(payload, 1, &released));
+
+    assert!(
+        accepted.is_ok(),
+        "{:?}",
+        accepted.err().map(|(error, _)| error)
+    );
+    // The CPU does not wait: the GPU does.
+    assert!(started.elapsed() < Duration::from_millis(300));
+
+    // Drawn only after the producer's work was, and with what it wrote.
+    let pixels = drawn(&context, &image);
+
+    assert!(started.elapsed() >= Duration::from_millis(350));
+    assert_picture(&pixels, 0);
+
+    sender.clear();
+    opener.join().unwrap();
+
+    wait_for("the release", || told(&released).len() == 1);
+
+    assert_eq!(told(&released)[0].0, ReleaseStatus::Ok);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+
+    drop(image);
+    drop(sender);
+    drop(exported);
+    drop(gate);
+    drop(producer);
+}
+
+#[test]
+fn a_frame_that_is_dropped_before_it_is_drawn_is_given_back_when_its_producer_signals() {
+    let Some((context, _reset, producer)) = gated() else {
+        return;
+    };
+    let released = Released::default();
+    let image = GpuImage::new(WIDTH, HEIGHT, GpuImageOrigin::TopLeft).unwrap();
+    let sender = image.sender();
+
+    let (exported, signal, gate) = producer.export_gated(&picture(0));
+    let payload = VulkanOpaqueFd {
+        producer_fence_fd: Some(signal.as_raw_fd()),
+        ..exported.payload()
+    };
+
+    assert!(sender.publish(frame(payload, 1, &released)).is_ok());
+
+    sender.clear();
+
+    // The GPU still waits for the producer, and the image is not given back before it is done with.
+    std::thread::sleep(Duration::from_millis(150));
+
+    assert!(told(&released).is_empty());
+
+    gate.open();
+
+    wait_for("the release", || told(&released).len() == 1);
+
+    assert_eq!(told(&released)[0].0, ReleaseStatus::Ok);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+
+    drop(image);
+    drop(sender);
+    drop(exported);
+    drop(gate);
     drop(producer);
 }

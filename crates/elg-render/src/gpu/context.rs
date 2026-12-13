@@ -205,8 +205,12 @@ fn open_device(
         ..Default::default()
     };
 
-    let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
-        .map_err(|e| Error::gpu(format!("could not create a graphics device: {e}")))?;
+    // The backend of the platform may open the device, to enable what it imports frames with.
+    let (device, queue) = match super::external::open_device(adapter, &descriptor) {
+        Some(opened) => opened,
+        None => pollster::block_on(adapter.request_device(&descriptor))
+            .map_err(|e| Error::gpu(format!("could not create a graphics device: {e}")))?,
+    };
 
     let sink = errors.clone();
 

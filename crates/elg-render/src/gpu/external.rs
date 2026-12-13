@@ -85,6 +85,17 @@ pub trait ExternalBackend: Send + Sync {
     /// The importer for `context`: one that answers `Unsupported` when the device cannot import what
     /// the platform hands over, or none where there is nothing to import.
     fn importer_for(&self, context: &GpuContext) -> Option<Arc<dyn ExternalImporter>>;
+
+    /// Opens the device for `adapter` itself, with what its importer needs enabled that wgpu does not
+    /// enable, or none to have the context open it as it does without a backend. An error is as
+    /// good as none: the context then opens the device as usual.
+    fn open_device(
+        &self,
+        _adapter: &wgpu::Adapter,
+        _descriptor: &wgpu::DeviceDescriptor<'_>,
+    ) -> Option<Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError>> {
+        None
+    }
 }
 
 static BACKEND: Mutex<Option<Arc<dyn ExternalBackend>>> = Mutex::new(None);
@@ -92,6 +103,17 @@ static BACKEND: Mutex<Option<Arc<dyn ExternalBackend>>> = Mutex::new(None);
 /// Sets the backend of the process, or takes it away.
 pub fn set_external_backend(backend: Option<Arc<dyn ExternalBackend>>) {
     *BACKEND.lock().unwrap_or_else(|e| e.into_inner()) = backend;
+}
+
+/// The device that the backend of the process opens for `adapter`, if there is a backend and it
+/// opens one: for the context, which opens a device as usual otherwise.
+pub(crate) fn open_device(
+    adapter: &wgpu::Adapter,
+    descriptor: &wgpu::DeviceDescriptor<'_>,
+) -> Option<(wgpu::Device, wgpu::Queue)> {
+    let backend = BACKEND.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
+
+    backend.open_device(adapter, descriptor)?.ok()
 }
 
 /// Makes the importer for the device of `context`, which is the one that frames are imported

@@ -9,6 +9,7 @@
 mod barrier;
 mod image;
 mod retire;
+mod semaphore;
 
 use super::VulkanOpaqueFd;
 use ash::vk;
@@ -18,6 +19,7 @@ use elg_render::display::{
 use elg_render::gpu::{ExternalBackend, GpuContext, ImportedTexture, Retire};
 use image::{Formats, ImageSpec, Made};
 use retire::Job;
+use semaphore::ProducerWait;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::task::{Context, Poll, Waker};
@@ -34,6 +36,47 @@ impl ExternalBackend for VulkanBackend {
             Ok(importer) => Some(Arc::new(importer)),
             Err(error) => Some(Arc::new(Refuses(error))),
         }
+    }
+
+    /// Opens the device with `VK_KHR_external_semaphore_fd` enabled when the adapter has it, which
+    /// wgpu does not enable: it is how a frame waits for the semaphore of its producer.
+    fn open_device(
+        &self,
+        adapter: &wgpu::Adapter,
+        descriptor: &wgpu::DeviceDescriptor<'_>,
+    ) -> Option<Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError>> {
+        let name = ash::khr::external_semaphore_fd::NAME;
+
+        // SAFETY: the adapter is only read, while the guard is held.
+        let hal = unsafe { adapter.as_hal::<Hal>() }?;
+
+        if !hal.physical_device_capabilities().supports_extension(name) {
+            return None;
+        }
+
+        let add = Box::new(
+            move |args: wgpu::hal::vulkan::CreateDeviceCallbackArgs<'_, '_, '_>| {
+                if !args.extensions.contains(&name) {
+                    args.extensions.push(name);
+                }
+            },
+        );
+
+        // SAFETY: the callback only adds an extension that the adapter supports.
+        let opened = unsafe {
+            hal.open_with_callback(
+                descriptor.required_features,
+                &descriptor.required_limits,
+                &descriptor.memory_hints,
+                Some(add),
+            )
+        }
+        .ok()?;
+
+        drop(hal);
+
+        // SAFETY: the device was opened on this adapter, with the features the descriptor asks for.
+        Some(unsafe { adapter.create_device_from_hal::<Hal>(opened, descriptor) })
     }
 }
 
@@ -57,6 +100,9 @@ struct Gpu {
     /// Whether an image can say which formats its views are of.
     format_list: bool,
     max_dimension: u32,
+    /// Importing the semaphore of a producer, where the device has the extension for it and it
+    /// takes opaque file descriptors.
+    semaphore_fd: Option<ash::khr::external_semaphore_fd::Device>,
     generation: u64,
     /// One import at a time: the error scopes it uses belong to the device, not the thread.
     importing: std::sync::Mutex<()>,
@@ -95,20 +141,45 @@ impl VulkanImporter {
     }
 
     /// Takes the ownership of the image from the producer, and leaves it ready to be sampled.
-    fn acquire(&self, image: vk::Image, payload: &VulkanOpaqueFd) -> Result<(), GpuImageError> {
+    ///
+    /// The submission waits for `wait`, the semaphore that the producer's writes signal, when there
+    /// is one: what is submitted after it on the queue is after the writes. When it is not
+    /// submitted, the semaphore is taken back and destroyed, if no submission took it.
+    fn acquire(
+        &self,
+        image: vk::Image,
+        payload: &VulkanOpaqueFd,
+        wait: Option<ProducerWait>,
+    ) -> Result<Option<ProducerWait>, GpuImageError> {
         let from = vk::ImageLayout::from_raw(payload.old_layout);
         let to = vk::ImageLayout::from_raw(payload.new_layout);
+        let semaphore = wait.as_ref().map(ProducerWait::raw);
 
-        barrier::submit(&self.gpu, |raw, commands| {
+        let submitted = barrier::submit(&self.gpu, semaphore, |raw, commands| {
             barrier::record_acquire(raw, commands, image, self.gpu.family, from, to)
-        })
-        .map(drop)
-        .ok_or(GpuImageError::ImportFailed)
+        });
+
+        match submitted {
+            Some(_) => Ok(wait),
+            None => {
+                if let Some(wait) = wait {
+                    wait.withdraw(&self.gpu);
+                }
+
+                Err(GpuImageError::ImportFailed)
+            }
+        }
     }
 
     /// What is done when the frame is let go of: the job goes to the thread that gives the image
     /// back, which keeps the texture alive until then.
-    fn retire_with(&self, texture: wgpu::Texture, image: vk::Image, layout: i32) -> Retire {
+    fn retire_with(
+        &self,
+        texture: wgpu::Texture,
+        image: vk::Image,
+        layout: i32,
+        wait: Option<ProducerWait>,
+    ) -> Retire {
         let gpu = self.gpu.clone();
         let sender = self.retirer.clone();
 
@@ -119,6 +190,7 @@ impl VulkanImporter {
                 texture,
                 image,
                 layout,
+                wait,
                 release,
             };
 
@@ -139,8 +211,8 @@ impl ExternalImporter for VulkanImporter {
 
         request.native.validate()?;
 
-        // The semaphore of the producer is waited for by a later step.
-        if payload.producer_fence_fd.is_some() {
+        // A semaphore to wait for needs a device that can import one: refused before anything is made.
+        if payload.producer_fence_fd.is_some() && self.gpu.semaphore_fd.is_none() {
             return Err(GpuImageError::Unsupported);
         }
 
@@ -150,9 +222,15 @@ impl ExternalImporter for VulkanImporter {
         let image = made.image();
         let (texture, view) = self.gpu.scoped(|| self.wrap(&spec, made))??;
 
-        self.acquire(image, payload)?;
+        // The last step that can fail before the acquire, which takes it: a frame that is refused
+        // leaves the signal of the producer as it is, and is not waited for.
+        let wait = payload
+            .producer_fence_fd
+            .map(|fd| ProducerWait::import(&self.gpu, fd))
+            .transpose()?;
+        let wait = self.acquire(image, payload, wait)?;
 
-        let retire = self.retire_with(texture.clone(), image, payload.new_layout);
+        let retire = self.retire_with(texture.clone(), image, payload.new_layout, wait);
         let imported = ImportedTexture::new(self.gpu.generation, texture, view, retire);
 
         Ok(Box::new(imported))
@@ -197,6 +275,7 @@ impl Gpu {
             memory_type_count: memory.memory_type_count,
             format_list,
             max_dimension: context.device.limits().max_texture_dimension_2d,
+            semaphore_fd: semaphore_fd(&hal, instance, physical),
             generation: context.generation(),
             importing: std::sync::Mutex::new(()),
         })
@@ -301,6 +380,35 @@ impl Gpu {
             _ => Err(GpuImageError::ImportFailed),
         }
     }
+}
+
+/// The functions to import the semaphore of a producer, when the device was opened with the extension
+/// for them and the driver imports an opaque file descriptor as a semaphore.
+fn semaphore_fd(
+    hal: &wgpu::hal::vulkan::Device,
+    instance: &ash::Instance,
+    physical: vk::PhysicalDevice,
+) -> Option<ash::khr::external_semaphore_fd::Device> {
+    if !hal
+        .enabled_device_extensions()
+        .contains(&ash::khr::external_semaphore_fd::NAME)
+    {
+        return None;
+    }
+
+    let info = vk::PhysicalDeviceExternalSemaphoreInfo::default()
+        .handle_type(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD);
+    let mut properties = vk::ExternalSemaphoreProperties::default();
+
+    // SAFETY: the instance and the physical device are those of the device that is held.
+    unsafe {
+        instance.get_physical_device_external_semaphore_properties(physical, &info, &mut properties)
+    };
+
+    properties
+        .external_semaphore_features
+        .contains(vk::ExternalSemaphoreFeatureFlags::IMPORTABLE)
+        .then(|| ash::khr::external_semaphore_fd::Device::new(instance, hal.raw_device()))
 }
 
 /// The value of a future that wgpu has already finished, or none.
