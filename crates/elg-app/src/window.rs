@@ -387,6 +387,16 @@ impl WindowHandle {
             .is_some_and(|state| state.fullscreen.read())
     }
 
+    /// Where the window system draws its own controls over the content of the window, in points
+    /// from its top left corner, for content to leave room for. An empty rectangle where it draws
+    /// none over the content: with the system's title bar the controls are the title bar's, and
+    /// with [`TitleBar::Integrated`] the controls are the app's own (see `WindowControls`). The
+    /// traffic lights that macOS draws over an integrated title bar are not placed or measured: this
+    /// is empty there too.
+    pub fn system_controls_frame(&self) -> elg_geometry::Rect {
+        elg_geometry::Rect::default()
+    }
+
     /// Whether the window is maximized, as the platform reports it. False for a handle to no window
     /// or to one that has closed. Effects and computed values that read it run again when it
     /// changes.
