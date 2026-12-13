@@ -242,6 +242,54 @@ impl ViewNode for Modified {
     }
 }
 
+/// A frame of one fixed size that follows state: the size is read where the view is laid out, and
+/// the view is laid out again when it changes.
+struct SizedFrame {
+    content: View,
+    size: Prop<Size>,
+    alignment: Alignment,
+}
+
+impl ViewNode for SizedFrame {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(LayoutModifierElement {
+            modifier: Rc::new(FrameModifier::default()),
+            failed: false,
+        });
+        let alignment = self.alignment;
+
+        context.bind(
+            id,
+            self.size.clone(),
+            move |element: &mut LayoutModifierElement, size| {
+                let length = |length: f32| {
+                    if length.is_finite() {
+                        length.max(0.0)
+                    } else {
+                        0.0
+                    }
+                };
+                let options = FrameOptions {
+                    width: Some(length(size.width)),
+                    height: Some(length(size.height)),
+                    alignment,
+                    ..FrameOptions::default()
+                };
+
+                element.modifier = Rc::new(FrameModifier { options });
+
+                Change::Layout
+            },
+        );
+
+        let content = self.content.lower(context);
+
+        context.tree().attach(id, content);
+
+        id
+    }
+}
+
 /// The proposal with `insets` taken off, never below 0; a side that is not proposed stays so.
 fn inset(proposal: ProposedSize, insets: EdgeInsets) -> ProposedSize {
     let shrink = |length: Option<f32>, amount: f32| length.map(|length| (length - amount).max(0.0));
@@ -493,6 +541,7 @@ impl FrameOptions {
     }
 }
 
+#[derive(Default)]
 struct FrameModifier {
     options: FrameOptions,
 }
@@ -980,6 +1029,18 @@ pub trait ViewExt: IntoView + Sized {
             height: Some(height),
             alignment: Alignment::CENTER,
             ..FrameOptions::default()
+        })
+    }
+
+    /// A frame of one fixed size that follows state, like [`frame`](ViewExt::frame) but laid out
+    /// again whenever the size changes: a panel or a window that is resized by dragging. The content
+    /// is offered that size and sits in the frame at `alignment`. A size that is not finite or is
+    /// negative is taken as 0.
+    fn frame_size(self, size: impl IntoProp<Size>, alignment: Alignment) -> View {
+        View::new(SizedFrame {
+            content: self.into_view(),
+            size: size.into_prop(),
+            alignment,
         })
     }
 
