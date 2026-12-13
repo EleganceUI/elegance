@@ -281,3 +281,164 @@ fn a_blur_glides_in_an_animation() {
 
     set_frame_time(0.0);
 }
+
+#[test]
+fn a_fill_that_changes_in_an_animation_glides_in_colour() {
+    set_frame_time(100.0);
+
+    let red = State::new(true);
+    let mut window = Window::fill(
+        Rectangle
+            .fill(Prop::from_fn(move || {
+                ShapeStyle::Color(if red.get() {
+                    Color::new(1.0, 0.0, 0.0, 1.0)
+                } else {
+                    Color::new(0.0, 0.0, 1.0, 1.0)
+                })
+            }))
+            .frame(40.0, 20.0),
+    );
+
+    frame(&mut window);
+    with_animation(&Animation::linear(1.0), || red.set(false));
+    frame(&mut window);
+    set_frame_time(100.5);
+
+    let fill = drawn_commands(&window)
+        .iter()
+        .find_map(|command| match command {
+            Command::Rect(rect) => Some(rect.fill.clone()),
+            _ => None,
+        });
+    let Some(ShapeStyle::Color(color)) = fill else {
+        panic!("a colour: {fill:?}");
+    };
+
+    assert!(near(color.r, 0.5) && near(color.b, 0.5), "{color:?}");
+    assert!(window.tree.paint(window.root, 1.0).animating);
+
+    set_frame_time(101.0);
+
+    assert!(!window.tree.paint(window.root, 1.0).animating);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn the_fraction_of_a_progress_bar_glides_in_an_animation() {
+    set_frame_time(100.0);
+
+    let fraction = State::new(0.0_f32);
+    let mut window = Window::sized(
+        elg_ui::Progress::new(Prop::from_fn(move || fraction.get())),
+        100.0,
+        20.0,
+    );
+
+    frame(&mut window);
+    with_animation(&Animation::linear(1.0), || fraction.set(1.0));
+    frame(&mut window);
+    set_frame_time(100.5);
+
+    let widths: Vec<f32> = drawn_commands(&window)
+        .iter()
+        .filter_map(|command| match command {
+            Command::Rect(rect) => Some(rect.rect.width),
+            _ => None,
+        })
+        .collect();
+
+    assert!(widths.iter().any(|width| near(*width, 50.0)), "{widths:?}");
+    assert!(window.tree.paint(window.root, 1.0).animating);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn a_progress_bar_that_becomes_determinate_in_an_animation_starts_at_its_value() {
+    set_frame_time(100.0);
+
+    let fraction = State::new(None::<f32>);
+    let mut window = Window::sized(
+        elg_ui::Progress::optional(Prop::from_fn(move || fraction.get())),
+        100.0,
+        20.0,
+    );
+
+    frame(&mut window);
+    with_animation(&Animation::linear(1.0), || fraction.set(Some(0.8)));
+    frame(&mut window);
+    set_frame_time(100.5);
+
+    let widths: Vec<f32> = drawn_commands(&window)
+        .iter()
+        .filter_map(|command| match command {
+            Command::Rect(rect) => Some(rect.rect.width),
+            _ => None,
+        })
+        .collect();
+
+    // The bar is 60 wide when it is not asked for more, and filled to four fifths of it.
+    assert!(widths.iter().any(|width| near(*width, 48.0)), "{widths:?}");
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn the_colour_of_a_text_glides_in_an_animation() {
+    set_frame_time(100.0);
+
+    let dark = State::new(true);
+    let mut window = Window::fill(elg_ui::Text::new("a").foreground_style(Prop::from_fn(
+        move || {
+            if dark.get() {
+                Color::new(0.0, 0.0, 0.0, 1.0)
+            } else {
+                Color::new(1.0, 1.0, 1.0, 1.0)
+            }
+        },
+    )));
+
+    frame(&mut window);
+    with_animation(&Animation::linear(1.0), || dark.set(false));
+    frame(&mut window);
+    set_frame_time(100.5);
+
+    let color = drawn_commands(&window)
+        .iter()
+        .find_map(|command| match command {
+            Command::Glyphs(run) => Some(run.color),
+            _ => None,
+        });
+
+    assert!(color.is_some_and(|color| near(color.r, 0.5)), "{color:?}");
+    assert!(window.tree.paint(window.root, 1.0).animating);
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn the_value_of_a_slider_that_changes_in_an_animation_glides() {
+    set_frame_time(100.0);
+
+    let value = State::new(0.0_f32);
+    let mut window = Window::sized(elg_ui::Slider::new(value), 200.0, 30.0);
+
+    frame(&mut window);
+    with_animation(&Animation::linear(1.0), || value.set(1.0));
+    frame(&mut window);
+    set_frame_time(100.5);
+
+    let widths: Vec<f32> = drawn_commands(&window)
+        .iter()
+        .filter_map(|command| match command {
+            Command::Rect(rect) => Some(rect.rect.width),
+            _ => None,
+        })
+        .collect();
+
+    // The track is 180 wide, and the part that is filled is half of it half way.
+    assert!(widths.iter().any(|width| near(*width, 90.0)), "{widths:?}");
+
+    set_frame_time(0.0);
+}

@@ -17,6 +17,7 @@ use crate::shapes::stroke_command;
 use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Animated;
 use elg_core::seconds_now;
 use elg_geometry::{CornerRadii, LineCap, Path, Point, ProposedSize, Rect, Size, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
@@ -204,6 +205,7 @@ impl ViewNode for Indicator {
                 line_width: 0.0,
             },
             fraction: None,
+            shown: Animated::new(0.0),
             track: Color::CLEAR,
             fill: Color::CLEAR,
         });
@@ -222,10 +224,10 @@ impl ViewNode for Indicator {
             },
         );
 
-        context.bind(
+        context.bind_animated(
             id,
             self.fraction.clone(),
-            |element: &mut IndicatorElement, fraction| {
+            |element: &mut IndicatorElement, fraction, animation| {
                 // Nothing is as far along as a fraction that is not a number.
                 let fraction = fraction.map(|fraction| {
                     if fraction.is_nan() {
@@ -240,8 +242,16 @@ impl ViewNode for Indicator {
                 }
 
                 let was_ring = element.is_ring();
+                let was_determinate = element.fraction.is_some();
 
                 element.fraction = fraction;
+
+                // Becoming determinate starts from the value, and does not slide from the last one.
+                if let Some(fraction) = fraction {
+                    element
+                        .shown
+                        .set(fraction, animation.filter(|_| was_determinate));
+                }
 
                 // A ring and a bar are not the same size.
                 if was_ring == element.is_ring() {
@@ -290,6 +300,9 @@ struct IndicatorElement {
     metrics: Metrics,
     /// From 0 to 1; none while busy.
     fraction: Option<f32>,
+    /// What the bar or the ring shows while there is a fraction: it glides to it when it changes
+    /// in an animation.
+    shown: Animated<f32>,
     track: Color,
     fill: Color,
 }
@@ -347,7 +360,7 @@ impl ElementKind for IndicatorElement {
         let frame = layout.frame_of(id);
 
         // Busy: another frame is needed after each one.
-        list.animating |= self.fraction.is_none();
+        list.animating |= self.fraction.is_none() || self.shown.animating();
 
         if self.is_ring() {
             self.paint_ring(frame, list);
@@ -361,7 +374,7 @@ impl IndicatorElement {
     fn paint_bar(&self, frame: Rect, list: &mut DisplayList) {
         list.commands.push(capsule(frame, self.track));
 
-        match self.fraction {
+        match self.fraction.map(|_| self.shown.current()) {
             Some(fraction) => {
                 let width = frame.width * fraction;
 
@@ -423,7 +436,7 @@ impl IndicatorElement {
         ));
 
         // In turns, clockwise from the top.
-        let (start, sweep) = match self.fraction {
+        let (start, sweep) = match self.fraction.map(|_| self.shown.current()) {
             Some(fraction) => (0.0, fraction),
             None => (((seconds_now() % RING_PERIOD) / RING_PERIOD) as f32, 0.25),
         };

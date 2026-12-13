@@ -13,6 +13,7 @@ use crate::target::EventBinding;
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Animated;
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::PointerButton;
@@ -116,7 +117,8 @@ impl IntoView for Text {
 struct TextData {
     content: String,
     font: Font,
-    color: Color,
+    /// Glides when it is set in an animation.
+    color: Animated<Color>,
     fonts: Option<Fonts>,
     line_limit: usize,
     alignment: TextAlignment,
@@ -291,7 +293,7 @@ impl ElementKind for TextElement {
             &text,
             FieldKind::Multi,
             data.font.size(),
-            data.color,
+            data.color.current(),
             Point::new(frame.x, frame.y),
             frame.width,
             data.alignment,
@@ -299,6 +301,7 @@ impl ElementKind for TextElement {
         );
 
         list.commands.extend(drawn);
+        list.animating |= data.color.animating();
     }
 
     fn hit(
@@ -463,7 +466,7 @@ impl ViewNode for Text {
         let data = Rc::new(RefCell::new(TextData {
             content: String::new(),
             font: Font::default(),
-            color: Color::BLACK,
+            color: Animated::new(Color::BLACK),
             fonts,
             line_limit: self.line_limit,
             alignment: self.alignment,
@@ -533,16 +536,10 @@ impl ViewNode for Text {
                 None => environment.get::<ForegroundKey>(),
             });
 
-        context.bind(id, color, |text: &mut TextElement, color| {
+        context.bind_animated(id, color, |text: &mut TextElement, color, animation| {
             let mut data = text.data.borrow_mut();
 
-            if data.color == color {
-                Change::None
-            } else {
-                data.color = color;
-
-                Change::Paint
-            }
+            crate::effects::glide(&mut data.color, color, animation)
         });
 
         self.bind_selection(context, id);

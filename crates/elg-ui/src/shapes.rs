@@ -7,6 +7,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::{Animated, Animation};
 use elg_geometry::{
     CornerRadii, FillRule, Path, Point, Polyline, ProposedSize, Rect, Size, StrokeStyle,
 };
@@ -517,10 +518,11 @@ struct ShapeElement {
     /// Whether the shape was given a fill.
     filled: bool,
     stroke: Option<ShapeStroke>,
-    /// What it is filled with, once it has been told.
-    fill: ShapeStyle,
+    /// What it is filled with, once it has been told. Colours glide when they are set in an
+    /// animation.
+    fill: Animated<ShapeStyle>,
     fill_set: bool,
-    stroke_color: Color,
+    stroke_color: Animated<Color>,
     fill_area: AreaCache,
     stroke_area: AreaCache,
     geometry: Option<PaintGeometry>,
@@ -626,13 +628,18 @@ impl ShapeElement {
         )
     }
 
-    fn paint_paths(&mut self, frame: Rect, list: &mut DisplayList) {
-        let fill = if self.fill_set {
-            self.fill.clone()
+    /// What it is filled with now: clear until it has been told.
+    fn shown_fill(&self) -> ShapeStyle {
+        if self.fill_set {
+            self.fill.current()
         } else {
             ShapeStyle::Color(Color::CLEAR)
-        };
-        let stroke_color = self.stroke_color;
+        }
+    }
+
+    fn paint_paths(&mut self, frame: Rect, list: &mut DisplayList) {
+        let fill = self.shown_fill();
+        let stroke_color = self.stroke_color.current();
         let is_path = matches!(self.kind, ShapeKind::Path(_));
         let rule = match &self.kind {
             ShapeKind::Path(source) => source.rule,
@@ -733,11 +740,11 @@ impl ElementKind for ShapeElement {
         };
 
         if self.filled {
-            out.property("fill", format!("{:?}", self.fill));
+            out.property("fill", format!("{:?}", self.fill.target()));
         }
 
         if self.stroke.is_some() {
-            out.property("stroke", format!("{:?}", self.stroke_color));
+            out.property("stroke", format!("{:?}", self.stroke_color.target()));
         }
     }
 
@@ -754,6 +761,8 @@ impl ElementKind for ShapeElement {
             return;
         }
 
+        list.animating |= self.fill.animating() || self.stroke_color.animating();
+
         if self.uses_path() {
             self.paint_paths(frame, list);
 
@@ -763,11 +772,8 @@ impl ElementKind for ShapeElement {
         let (rect, radii) = shape_outline(&self.kind, frame);
 
         // A line makes a shape unfilled unless it is filled too.
-        let fill = if self.fill_set {
-            self.fill.clone()
-        } else {
-            ShapeStyle::Color(Color::CLEAR)
-        };
+        let fill = self.shown_fill();
+        let stroke_color = self.stroke_color.current();
 
         let Some(stroke) = &self.stroke else {
             list.commands.push(Command::Rect(RectCommand {
@@ -786,7 +792,7 @@ impl ElementKind for ShapeElement {
                 rect,
                 radii,
                 fill,
-                border: self.stroke_color,
+                border: stroke_color,
                 border_width: stroke.width,
             }));
 
@@ -816,7 +822,7 @@ impl ElementKind for ShapeElement {
                 bottom_left: grow(radii.bottom_left),
             },
             fill: ShapeStyle::Color(Color::CLEAR),
-            border: self.stroke_color,
+            border: stroke_color,
             border_width: stroke.width,
         }));
     }
@@ -889,38 +895,35 @@ impl ViewNode for Shape {
             kind: self.kind.clone(),
             filled: self.fill.is_some(),
             stroke: self.stroke.clone(),
-            fill: ShapeStyle::Color(Color::CLEAR),
+            fill: Animated::new(ShapeStyle::Color(Color::CLEAR)),
             fill_set: false,
-            stroke_color: Color::CLEAR,
+            stroke_color: Animated::new(Color::CLEAR),
             fill_area: AreaCache::default(),
             stroke_area: AreaCache::default(),
             geometry: None,
         });
 
-        let set_fill = |shape: &mut ShapeElement, fill: ShapeStyle| {
-            let same = shape.fill_set && shape.fill == fill;
+        let set_fill =
+            |shape: &mut ShapeElement, fill: ShapeStyle, animation: Option<&Animation>| {
+                let same = shape.fill_set && *shape.fill.target() == fill;
 
-            shape.fill = fill;
-            shape.fill_set = true;
+                shape.fill.set(fill, animation);
+                shape.fill_set = true;
 
-            // Set to what it was, nothing is drawn differently.
-            if same { Change::None } else { Change::Paint }
-        };
+                // Set to what it was, nothing is drawn differently.
+                if same { Change::None } else { Change::Paint }
+            };
 
         if let Some(fill) = &self.fill {
-            context.bind(id, fill.clone(), set_fill);
+            context.bind_animated(id, fill.clone(), set_fill);
         }
 
         if let Some(stroke) = &self.stroke {
-            context.bind(
+            context.bind_animated(
                 id,
                 stroke.color.clone(),
-                |shape: &mut ShapeElement, color| {
-                    let same = shape.stroke_color == color;
-
-                    shape.stroke_color = color;
-
-                    if same { Change::None } else { Change::Paint }
+                |shape: &mut ShapeElement, color, animation| {
+                    crate::effects::glide(&mut shape.stroke_color, color, animation)
                 },
             );
         } else if self.fill.is_none() {
@@ -929,7 +932,7 @@ impl ViewNode for Shape {
                 ShapeStyle::Color(environment.get::<ForegroundKey>())
             });
 
-            context.bind(id, foreground, set_fill);
+            context.bind_animated(id, foreground, set_fill);
         }
 
         id
