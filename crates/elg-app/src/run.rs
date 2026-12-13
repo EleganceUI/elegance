@@ -1046,6 +1046,7 @@ impl Run<'_> {
     /// A window closes: its callbacks are handed over, and it goes. The last window closing ends the
     /// app, and is taken down with the rest at the end of the run.
     /// Does what F12 asked of the inspector.
+    #[cfg(feature = "inspector")]
     fn process_inspector(&mut self) {
         let Some(toggle) = self.inspector.take_pending() else {
             return;
@@ -1061,6 +1062,7 @@ impl Run<'_> {
         }
     }
 
+    #[cfg(feature = "inspector")]
     fn open_inspector(&mut self, target: WindowId) {
         let Some(index) = self.live_index(target) else {
             return;
@@ -1088,6 +1090,7 @@ impl Run<'_> {
         }
     }
 
+    #[cfg(feature = "inspector")]
     fn close_inspector(&mut self) {
         let Some(tool) = self.inspector.tool() else {
             return;
@@ -1098,6 +1101,7 @@ impl Run<'_> {
     }
 
     /// Opens a window of the app's own, which is not one of its windows, during the run.
+    #[cfg(feature = "inspector")]
     fn open_tool_window(
         &mut self,
         desc: &elg_platform::WindowDesc,
@@ -1150,6 +1154,7 @@ impl Run<'_> {
 
     /// Closes a window of the app's own. What it shows is let go of before the window is, so that
     /// nothing reads what it showed.
+    #[cfg(feature = "inspector")]
     fn close_tool_window(&mut self, window: WindowId) {
         self.destroy_popups_of(window);
 
@@ -1187,14 +1192,17 @@ impl Run<'_> {
 
         // The inspector is not an app window: closing it does not quit. The window it shows takes it
         // along when that closes, so that it is never the last window left.
-        if self.inspector.is_tool(window) {
-            self.close_inspector();
+        #[cfg(feature = "inspector")]
+        {
+            if self.inspector.is_tool(window) {
+                self.close_inspector();
 
-            return;
-        }
+                return;
+            }
 
-        if self.inspector.target() == Some(window) {
-            self.close_inspector();
+            if self.inspector.target() == Some(window) {
+                self.close_inspector();
+            }
         }
 
         // What floats near a window goes with it.
@@ -1900,6 +1908,7 @@ impl Run<'_> {
         self.process_popups();
 
         // What F12 asked, here and not where the key came: a window is made between events.
+        #[cfg(feature = "inspector")]
         self.process_inspector();
         self.inspector.tick(seconds_now());
 

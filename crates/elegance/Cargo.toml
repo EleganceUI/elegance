@@ -18,5 +18,10 @@ elg-reactive.workspace = true
 elg-ui.workspace = true
 elegance-macros.workspace = true
 
+[features]
+default = ["inspector"]
+# The inspector, the developer tool that F12 opens; off leaves its code out of the build.
+inspector = ["elg-app/inspector"]
+
 [lints]
 workspace = true

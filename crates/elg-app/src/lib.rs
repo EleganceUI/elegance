@@ -8,6 +8,10 @@ mod error;
 mod facts;
 mod fonts;
 mod fullscreen;
+#[cfg(feature = "inspector")]
+mod inspector;
+#[cfg(not(feature = "inspector"))]
+#[path = "inspector_off.rs"]
 mod inspector;
 mod popup;
 mod run;

@@ -42,7 +42,7 @@ elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-ui = { path = "crates/elg-ui" }
 elg-hot-reload = { path = "crates/elg-hot-reload" }
-elg-app = { path = "crates/elg-app" }
+elg-app = { path = "crates/elg-app", default-features = false }
 elegance-macros = { path = "crates/elegance-macros" }
 elegance = { path = "crates/elegance" }
 

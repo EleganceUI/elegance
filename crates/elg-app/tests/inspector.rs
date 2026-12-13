@@ -42,12 +42,14 @@ impl Spy {
     }
 
     /// Shows another view than the one that says its name.
+    #[cfg(feature = "inspector")]
     fn showing(mut self, view: elg_ui::View) -> Self {
         self.inner = ViewContent::new(view);
 
         self
     }
 
+    #[cfg(feature = "inspector")]
     fn watching_presses(mut self, presses: &Rc<RefCell<Vec<bool>>>) -> Self {
         self.presses = Some(presses.clone());
 
@@ -112,12 +114,14 @@ fn f12(window: u32, pressed: bool) -> Event {
 }
 
 /// The most frames a test lets go by before it ends the run itself.
+#[cfg(feature = "inspector")]
 const LIMIT: usize = 400;
 
 fn desc(title: &str) -> WindowDesc {
     WindowDesc::new(title).size(60, 40)
 }
 
+#[cfg(feature = "inspector")]
 #[test]
 fn f12_opens_the_inspector_for_the_window_and_f12_again_closes_it_and_the_app_sees_only_the_key_coming_up()
  {
@@ -207,6 +211,7 @@ fn an_app_that_does_not_let_it_open_gets_f12_as_any_key_and_no_window_is_made() 
     );
 }
 
+#[cfg(feature = "inspector")]
 #[test]
 fn closing_the_inspector_does_not_end_the_app() {
     if !have_gpu() {
@@ -261,6 +266,7 @@ fn closing_the_inspector_does_not_end_the_app() {
     assert!(frames.get() < LIMIT);
 }
 
+#[cfg(feature = "inspector")]
 #[test]
 fn closing_the_window_it_shows_closes_it_and_closing_the_last_window_of_the_app_ends_the_run() {
     if !have_gpu() {
@@ -363,6 +369,7 @@ fn the_setting_cannot_change_while_the_app_runs_and_can_before_and_after() {
     app.inspector(false);
 }
 
+#[cfg(feature = "inspector")]
 #[test]
 fn the_inspector_window_shows_the_rows_of_the_window_and_the_cost_of_its_frames() {
     if !have_gpu() {
@@ -436,6 +443,7 @@ fn the_inspector_window_shows_the_rows_of_the_window_and_the_cost_of_its_frames(
     );
 }
 
+#[cfg(feature = "inspector")]
 fn moved_in(window: u32, position: (f32, f32)) -> Event {
     Event::Input {
         window: WindowId(window),
@@ -446,6 +454,7 @@ fn moved_in(window: u32, position: (f32, f32)) -> Event {
     }
 }
 
+#[cfg(feature = "inspector")]
 fn button(window: u32, position: (f32, f32), pressed: bool) -> Event {
     Event::Input {
         window: WindowId(window),
@@ -459,6 +468,7 @@ fn button(window: u32, position: (f32, f32), pressed: bool) -> Event {
     }
 }
 
+#[cfg(feature = "inspector")]
 #[test]
 fn picking_an_element_with_the_pointer_selects_it_in_the_inspector_and_the_press_is_not_the_apps() {
     if !have_gpu() {
@@ -565,4 +575,40 @@ fn picking_an_element_with_the_pointer_selects_it_in_the_inspector_and_the_press
 
     // The press that picked, and its release, were not for the window.
     assert!(presses.borrow().is_empty(), "{:?}", presses.borrow());
+}
+
+#[cfg(not(feature = "inspector"))]
+#[test]
+fn a_build_without_the_inspector_gives_f12_to_the_app_as_any_key_and_no_window_is_made() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let frames = Rc::new(Cell::new(0));
+    let handle = h.app.handle();
+    let control = h.control.clone();
+
+    h.app.window(
+        desc("Notes"),
+        Spy::new(&keys, &frames, move |n| {
+            if n == 1 {
+                control.send(f12(1, true));
+                control.send(f12(1, false));
+            }
+
+            if n > 10 {
+                handle.quit();
+            }
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(h.control.created.borrow().len(), 1);
+    assert_eq!(
+        *keys.borrow(),
+        [(true, Key::Function(12)), (false, Key::Function(12))]
+    );
 }

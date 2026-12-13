@@ -126,6 +126,32 @@ fn main() -> ExitCode {
                     ],
                     &[("ELG_GPU_SOFTWARE", "1"), ("ELG_GPU_REQUIRED", "1")],
                 )
+                // Without the inspector: its code is left out, and F12 is the app's.
+                && run(
+                    "cargo",
+                    &[
+                        "clippy",
+                        "-p",
+                        "elg-app",
+                        "--no-default-features",
+                        "--all-targets",
+                        "--",
+                        "-D",
+                        "warnings",
+                    ],
+                )
+                && run_with(
+                    "cargo",
+                    &[
+                        "test",
+                        "-p",
+                        "elg-app",
+                        "--no-default-features",
+                        "--test",
+                        "inspector",
+                    ],
+                    &[("ELG_GPU_SOFTWARE", "1")],
+                )
                 && window_smoke()
         }
         "design-tokens" => {

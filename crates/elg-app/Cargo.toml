@@ -18,6 +18,12 @@ elg-render.workspace = true
 elg-text.workspace = true
 
 
+[features]
+default = ["inspector"]
+# The inspector, the developer tool that F12 opens. Without it its code is left out, and F12 is
+# the app's.
+inspector = []
+
 [lints]
 workspace = true
 
