@@ -9,9 +9,9 @@ use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_render::display::{Clip, Command, PathCommand, RectCommand};
 use elg_ui::{
-    EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, NumberInput, NumberInputExt,
-    PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey, ViewExt,
-    default_format, default_parse,
+    BoxNumberInputStyle, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, NumberInput,
+    NumberInputExt, PlainNumberInputStyle, PointerStyle, Text, TextInputEvent, ThemeColor, TintKey,
+    ViewExt, default_format, default_parse,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -205,6 +205,43 @@ fn the_box_and_the_arrows_are_the_ones_of_the_golden_dump() {
     assert_eq!(
         outline.border.r,
         EnvironmentValues::new().color(ThemeColor::Outline).r
+    );
+}
+
+#[test]
+fn the_box_style_takes_the_width_the_radius_the_padding_and_the_arrow_size_it_is_given() {
+    let input = NumberInput::new(State::new(42.0_f64))
+        .min(0.0)
+        .max(100.0)
+        .into_view()
+        .number_input_style(
+            BoxNumberInputStyle::new()
+                .border_width(3.0)
+                .corner_radius(10.0)
+                .padding(elg_geometry::EdgeInsets::symmetric(20.0, 2.0))
+                .arrow_size(7.0),
+        )
+        .frame(120.0, 32.0);
+    let mut window = Window::sized(input, 200.0, 60.0);
+    let drawn = commands(&mut window);
+    let boxes = rects(&drawn);
+
+    assert!(near(boxes[0].radii.top_left, 10.0));
+    // The line, and 2 above and below it.
+    assert!(near(boxes[0].rect.height, 24.43), "{:?}", boxes[0]);
+    assert!(near(boxes.last().unwrap().border_width, 3.0));
+
+    // The arrows are 7 high now, and the field is 20 from the left.
+    let arrows: Vec<_> = boxes
+        .iter()
+        .filter(|rect| near(rect.rect.height, 7.0) && rect.rect.width > 10.0)
+        .collect();
+
+    assert_eq!(arrows.len(), 2, "{boxes:?}");
+    assert!(
+        near(clip(&drawn).rect.x - boxes[0].rect.x, 20.0 - 1.5),
+        "{:?}",
+        clip(&drawn).rect
     );
 }
 
@@ -491,6 +528,37 @@ fn a_format_and_a_parse_of_the_app_are_used_for_units() {
 
     assert_eq!(size.get(), 30.0);
     assert_eq!(shown(&mut window), glyphs_of("30 px"));
+}
+
+#[test]
+fn a_format_alone_shows_numbers_its_way_and_still_reads_plain_numbers_and_a_parse_alone_reads_more()
+{
+    let size = State::new(12.0_f64);
+    let mut shows = window(NumberInput::new(size).formatter(|value| format!("{value:.0} px")));
+
+    assert_eq!(shown(&mut shows), glyphs_of("12 px"));
+
+    focus_field(&mut shows);
+    type_(&mut shows, "30");
+    blur(&mut shows);
+
+    assert_eq!(size.get(), 30.0);
+
+    // What the default format writes, and a parse that reads a suffix.
+    let other = State::new(12.0_f64);
+    let mut reads = window(
+        NumberInput::new(other)
+            .parser(|text| text.trim().trim_end_matches('%').trim().parse().ok()),
+    );
+
+    assert_eq!(shown(&mut reads), glyphs_of("12"));
+
+    focus_field(&mut reads);
+    type_(&mut reads, "40 %");
+    blur(&mut reads);
+
+    assert_eq!(other.get(), 40.0);
+    assert_eq!(shown(&mut reads), glyphs_of("40"));
 }
 
 #[test]

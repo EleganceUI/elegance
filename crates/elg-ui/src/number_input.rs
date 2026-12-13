@@ -15,7 +15,7 @@ use crate::handlers::EventExt;
 use crate::layout::Layout;
 use crate::modifiers::ViewExt;
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Prop};
+use crate::prop::{IntoProp, Number, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, VStack};
 use crate::target::{EventBinding, HandlerRef};
@@ -281,6 +281,22 @@ impl NumberInput {
         parse: impl Fn(&str) -> Option<f64> + 'static,
     ) -> Self {
         self.format = Some(Rc::new(format));
+        self.parse = Some(Rc::new(parse));
+
+        self
+    }
+
+    /// The text of a number, and the default way of reading a text back as a number: for a field
+    /// that shows a number its own way and takes plain numbers.
+    pub fn formatter(mut self, format: impl Fn(f64) -> String + 'static) -> Self {
+        self.format = Some(Rc::new(format));
+
+        self
+    }
+
+    /// The number of a text (none for what is not one), and the default way of writing a number: for
+    /// a field that takes more than plain numbers and shows them as it does by default.
+    pub fn parser(mut self, parse: impl Fn(&str) -> Option<f64> + 'static) -> Self {
         self.parse = Some(Rc::new(parse));
 
         self
@@ -921,6 +937,10 @@ pub struct BoxNumberInputStyle {
     background: Option<Prop<Color>>,
     border: Option<Prop<Color>>,
     focused_border: Option<Prop<Color>>,
+    border_width: Option<f32>,
+    corner_radius: Option<f32>,
+    padding: Option<EdgeInsets>,
+    arrow_size: Option<f32>,
 }
 
 impl BoxNumberInputStyle {
@@ -948,15 +968,53 @@ impl BoxNumberInputStyle {
 
         self
     }
+
+    /// The width of the outline.
+    pub fn border_width(mut self, width: impl Number) -> Self {
+        self.border_width = Some(width.to_f32());
+
+        self
+    }
+
+    /// The radius of the corners of the box.
+    pub fn corner_radius(mut self, radius: impl Number) -> Self {
+        self.corner_radius = Some(radius.to_f32());
+
+        self
+    }
+
+    /// The room around the number and the arrows.
+    pub fn padding(mut self, padding: EdgeInsets) -> Self {
+        self.padding = Some(padding);
+
+        self
+    }
+
+    /// The size of the icons of the arrows.
+    pub fn arrow_size(mut self, size: impl Number) -> Self {
+        self.arrow_size = Some(size.to_f32());
+
+        self
+    }
 }
 
 impl NumberInputStyle for BoxNumberInputStyle {
     fn make_body(&self, input: NumberInputConfiguration) -> View {
-        let radius = length_here("classic.radius.number_input");
-        let padding = EdgeInsets::symmetric(
-            length_here("classic.padding.number_input.x"),
-            length_here("classic.padding.number_input.y"),
-        );
+        let radius = self
+            .corner_radius
+            .unwrap_or_else(|| length_here("classic.radius.number_input"));
+        let padding = self.padding.unwrap_or_else(|| {
+            EdgeInsets::symmetric(
+                length_here("classic.padding.number_input.x"),
+                length_here("classic.padding.number_input.y"),
+            )
+        });
+        let arrow_size = self
+            .arrow_size
+            .unwrap_or_else(|| length_here("classic.size.number_input.arrow_icon"));
+        let border_width = self
+            .border_width
+            .unwrap_or_else(|| length_here("classic.border.number_input"));
         let (background, border, focused_border) = (
             self.background.clone(),
             self.border.clone(),
@@ -994,13 +1052,10 @@ impl NumberInputStyle for BoxNumberInputStyle {
             }
         });
 
-        number_row(&input, length_here("classic.size.number_input.arrow_icon"))
+        number_row(&input, arrow_size)
             .padding_insets(padding)
             .background_in(fill, Shape::rounded_rectangle(radius))
-            .overlay(
-                Shape::rounded_rectangle(radius)
-                    .stroke_border(outline, length_here("classic.border.number_input")),
-            )
+            .overlay(Shape::rounded_rectangle(radius).stroke_border(outline, border_width))
             .opacity(faint)
     }
 }
