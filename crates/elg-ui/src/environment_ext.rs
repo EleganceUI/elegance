@@ -31,6 +31,12 @@ pub trait EnvironmentExt: IntoView + Sized {
             set: Rc::new(move |environment| environment.set::<K>(value.clone())),
         })
     }
+
+    /// Draws this view and everything inside it in `scheme`, light or dark, whatever the views
+    /// around it are in.
+    fn color_scheme(self, scheme: impl IntoProp<crate::theme::ColorScheme>) -> View {
+        self.environment::<crate::theme::ColorSchemeKey>(scheme)
+    }
 }
 
 impl<V: IntoView> EnvironmentExt for V {}
