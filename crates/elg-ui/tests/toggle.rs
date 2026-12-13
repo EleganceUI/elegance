@@ -99,9 +99,15 @@ fn a_switch_is_a_track_of_40_by_24_with_a_knob_of_20_that_slides() {
     // Off: at the leading end, 2 points in. On: at the trailing end.
     assert!(near(knob.rect.x - track.rect.x, 2.0), "{knob:?}");
 
+    // The knob is placed by the layout of the next frame, and glides there: when it has, it is at
+    // the trailing end.
+    elg_animation::set_frame_time(100.0);
+
+    let mut window = window;
+
     on.set(true);
-    window.tree.take_changed();
-    elg_reactive::flush_effects();
+    frame(&mut window);
+    elg_animation::set_frame_time(102.0);
 
     let (track, knob) = switch(&window);
 
@@ -111,6 +117,8 @@ fn a_switch_is_a_track_of_40_by_24_with_a_knob_of_20_that_slides() {
         "{knob:?}"
     );
     assert!(near(knob.rect.y - track.rect.y, 2.0));
+
+    elg_animation::set_frame_time(0.0);
 }
 
 #[test]
@@ -321,4 +329,84 @@ fn style_options_win_over_the_tokens() {
     assert_eq!(color_of(track), green);
     assert!(near(track.rect.height, 30.0));
     assert!(near(track.rect.max_x() - knob.rect.max_x(), 5.0));
+}
+
+/// What the app does for a frame: the effects, then the layout under the animation they ran in.
+fn frame(window: &mut Window) {
+    window.frame();
+
+    let scope = elg_animation::LayoutAnimationScope::new(elg_animation::take_flush_animation());
+
+    window.relayout();
+    drop(scope);
+
+    elg_reactive::end_update();
+}
+
+/// How far from the leading end of the track the knob is drawn.
+fn knob_at(window: &Window) -> f32 {
+    let (track, knob) = switch(window);
+
+    knob.rect.x - track.rect.x
+}
+
+/// A switch in `style` that is off, and then flipped on at time 100 with a frame of the app.
+fn flipped(style: SwitchToggleStyle) -> Window {
+    elg_animation::set_frame_time(100.0);
+
+    let on = State::new(false);
+    let mut window = Window::fill(Toggle::unlabeled(on).toggle_style(style));
+
+    frame(&mut window);
+    on.set(true);
+    frame(&mut window);
+
+    window
+}
+
+#[test]
+fn the_knob_glides_when_the_switch_is_flipped() {
+    let window = flipped(SwitchToggleStyle::new());
+
+    // Where it was, then between, then at the other end.
+    assert!(near(knob_at(&window), 2.0), "{}", knob_at(&window));
+
+    elg_animation::set_frame_time(100.1);
+
+    let between = knob_at(&window);
+
+    assert!(between > 2.5 && between < 17.5, "{between}");
+
+    elg_animation::set_frame_time(102.0);
+
+    assert!(near(knob_at(&window), 18.0), "{}", knob_at(&window));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn a_switch_that_is_instant_flips_the_knob_at_once() {
+    let window = flipped(SwitchToggleStyle::new().instant());
+
+    assert!(near(knob_at(&window), 18.0), "{}", knob_at(&window));
+
+    elg_animation::set_frame_time(0.0);
+}
+
+#[test]
+fn the_knob_moves_with_the_animation_the_style_gives() {
+    let window = flipped(SwitchToggleStyle::new().animation(elg_animation::Animation::linear(1.0)));
+
+    assert!(near(knob_at(&window), 2.0), "{}", knob_at(&window));
+
+    // Half way through a linear second, half way along the 16 points.
+    elg_animation::set_frame_time(100.5);
+
+    assert!(near(knob_at(&window), 10.0), "{}", knob_at(&window));
+
+    elg_animation::set_frame_time(101.0);
+
+    assert!(near(knob_at(&window), 18.0), "{}", knob_at(&window));
+
+    elg_animation::set_frame_time(0.0);
 }

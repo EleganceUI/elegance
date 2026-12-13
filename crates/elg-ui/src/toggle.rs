@@ -1,5 +1,6 @@
 //! The toggle: an on and off control. A style draws it; the default is a switch.
 
+use crate::branch::If;
 use crate::button::{IntoLabel, over};
 use crate::control::{
     ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
@@ -15,7 +16,10 @@ use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer};
 use crate::theme::{ThemeColor, TintKey};
+use crate::transition::{ImplicitAnimationExt, Watch};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Animation;
+use elg_geometry::Alignment;
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Binding, untrack};
 use std::rc::Rc;
@@ -195,6 +199,17 @@ pub struct SwitchToggleStyle {
     knob_inset: Option<f32>,
     spacing: Option<f32>,
     fills_width: bool,
+    /// How the knob moves: smooth, over 0.3 seconds, unless said otherwise.
+    motion: Motion,
+}
+
+/// How a switch changes: by an animation, or at once.
+#[derive(Clone, Default)]
+enum Motion {
+    #[default]
+    Smooth,
+    Animated(Animation),
+    Instant,
 }
 
 impl SwitchToggleStyle {
@@ -250,6 +265,21 @@ impl SwitchToggleStyle {
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         let spacing = spacing.to_f32();
         self.spacing = Some(spacing);
+
+        self
+    }
+
+    /// Moves the knob with `animation` when the switch is flipped, instead of smoothly over 0.3
+    /// seconds.
+    pub fn animation(mut self, animation: Animation) -> Self {
+        self.motion = Motion::Animated(animation);
+
+        self
+    }
+
+    /// Flips the switch at once, with no motion.
+    pub fn instant(mut self) -> Self {
+        self.motion = Motion::Instant;
 
         self
     }
@@ -316,7 +346,6 @@ impl ToggleStyle for SwitchToggleStyle {
             .knob_inset
             .unwrap_or_else(|| length_here("classic.inset.switch.knob"));
         let knob_size = (height - 2.0 * inset).max(0.0);
-        let travel = (width - height) / 2.0;
         let knob_color = self.knob.clone().unwrap_or_else(|| {
             Prop::from_environment(|environment| {
                 environment.token_colour("classic.color.switch.knob")
@@ -332,16 +361,30 @@ impl ToggleStyle for SwitchToggleStyle {
             ))
             .into_view()
             .frame(knob_size, knob_size)
-            .shadow(shadow_here("classic.shadow.toggle.knob"))
-            .offset(
-                Prop::from_fn(move || if state.is_on() { travel } else { -travel }),
-                0.0,
-            );
+            .shadow(shadow_here("classic.shadow.toggle.knob"));
+
+        // The knob is at the leading end, and while on a spacer before it pushes it to the other:
+        // placed by layout, so that a flip is a move that an animation glides.
+        let row = HStack::new()
+            .spacing(0.0)
+            .child(If::new(Prop::from_fn(move || state.is_on()), Spacer::new()))
+            .child(knob)
+            .padding(inset);
         let track = Shape::capsule()
             .fill(self.track_fill(&toggle))
             .into_view()
             .frame(width, height)
-            .overlay(knob);
+            .overlay_aligned(row, Alignment::LEADING);
+        let flipping = toggle.clone();
+        let track = match &self.motion {
+            Motion::Instant => track,
+            Motion::Smooth => {
+                track.animation(Animation::smooth(0.3), Watch(move || flipping.is_on()))
+            }
+            Motion::Animated(animation) => {
+                track.animation(animation.clone(), Watch(move || flipping.is_on()))
+            }
+        };
 
         let fills_width = self.fills_width;
 
