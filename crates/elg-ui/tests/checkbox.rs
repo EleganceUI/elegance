@@ -269,3 +269,57 @@ fn a_selectable_text_in_the_label_of_a_check_box_does_not_select() {
     assert!(checked.get());
     assert_eq!(window.focus.selection().copy_text(), None);
 }
+
+/// The colour of the rectangles of the commands, whatever they are in.
+fn fills(commands: &[Command], found: &mut Vec<Color>) {
+    for command in commands {
+        match command {
+            Command::Rect(rect) => {
+                if let ShapeStyle::Color(color) = rect.fill {
+                    found.push(color);
+                }
+            }
+            Command::Layer(layer) => fills(&layer.children, found),
+            Command::Clip(clip) => fills(&clip.children, found),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_check_and_a_dash_of_the_style_are_shown_in_place_of_the_marks_while_checked_and_mixed() {
+    use elg_ui::{ShapeExt, ViewExt};
+
+    let red = Color::new(1.0, 0.0, 0.0, 1.0);
+    let blue = Color::new(0.0, 0.0, 1.0, 1.0);
+    let mark = |color: Color| elg_ui::Rectangle.fill(color).into_view().frame(6.0, 6.0);
+    let style = BoxCheckboxStyle::new().check(mark(red)).dash(mark(blue));
+    let is_checked = State::new(false);
+    let mixed = State::new(false);
+    let window = Window::fill(
+        Checkbox::unlabeled(is_checked)
+            .mixed(mixed)
+            .into_view()
+            .checkbox_style(style),
+    );
+    let seen = |window: &Window| {
+        let mut colours = Vec::new();
+
+        fills(&commands(window), &mut colours);
+
+        (colours.contains(&red), colours.contains(&blue))
+    };
+
+    // Neither while the box is empty.
+    assert_eq!(seen(&window), (false, false));
+
+    is_checked.set(true);
+    elg_reactive::flush_effects();
+
+    assert_eq!(seen(&window), (true, false));
+
+    mixed.set(true);
+    elg_reactive::flush_effects();
+
+    assert_eq!(seen(&window), (false, true));
+}

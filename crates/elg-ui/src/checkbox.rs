@@ -222,6 +222,8 @@ pub struct BoxCheckboxStyle {
     border_width: Option<f32>,
     mark: Option<Prop<Color>>,
     spacing: Option<f32>,
+    check: Option<View>,
+    dash: Option<View>,
 }
 
 impl BoxCheckboxStyle {
@@ -283,6 +285,21 @@ impl BoxCheckboxStyle {
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         let spacing = spacing.to_f32();
         self.spacing = Some(spacing);
+
+        self
+    }
+
+    /// What is shown in the box while it is checked, instead of a check mark. It is laid out in the
+    /// box, over it, and shown only while the box is checked and not mixed.
+    pub fn check(mut self, view: impl IntoView) -> Self {
+        self.check = Some(view.into_view());
+
+        self
+    }
+
+    /// What is shown in the box while it is mixed, instead of a dash.
+    pub fn dash(mut self, view: impl IntoView) -> Self {
+        self.dash = Some(view.into_view());
 
         self
     }
@@ -374,6 +391,32 @@ impl BoxCheckboxStyle {
     }
 }
 
+/// The check mark of the default style: a stroke in `mark`, in a box that is `size` across.
+fn default_check(size: f32, mark: Prop<Color>) -> View {
+    Shape::custom(check_mark, FillRule::NonZero)
+        .stroke_styled(
+            mark,
+            StrokeStyle {
+                width: size * 0.13,
+                cap: LineCap::Round,
+                join: LineJoin::Round,
+                ..StrokeStyle::default()
+            },
+        )
+        .into_view()
+        .frame(size * 0.72, size * 0.72)
+}
+
+/// The dash of the default style: a capsule of `thickness` in `mark`, half the box across.
+fn default_dash(size: f32, thickness: f32, mark: Prop<Color>) -> View {
+    Shape::capsule()
+        .fill(Prop::from_environment(
+            move |environment: &EnvironmentValues| ShapeStyle::Color(mark.get(environment)),
+        ))
+        .into_view()
+        .frame(size * 0.5, thickness)
+}
+
 impl CheckboxStyle for BoxCheckboxStyle {
     fn make_body(&self, checkbox: CheckboxConfiguration) -> View {
         let size = self
@@ -387,37 +430,26 @@ impl CheckboxStyle for BoxCheckboxStyle {
             .unwrap_or_else(|| length_here("classic.border.checkbox"));
         let dash = length_here("classic.size.checkbox.dash_thickness");
 
-        let shown = checkbox.clone();
-        let check = Shape::custom(check_mark, FillRule::NonZero)
-            .stroke_styled(
-                self.mark_color(),
-                StrokeStyle {
-                    width: size * 0.13,
-                    cap: LineCap::Round,
-                    join: LineJoin::Round,
-                    ..StrokeStyle::default()
-                },
-            )
-            .into_view()
-            .frame(size * 0.72, size * 0.72)
+        let checked = checkbox.clone();
+        let check = self
+            .check
+            .clone()
+            .unwrap_or_else(|| default_check(size, self.mark_color()))
             .opacity(Prop::from_fn(move || {
-                if shown.is_checked() && !shown.is_mixed() {
+                if checked.is_checked() && !checked.is_mixed() {
                     1.0
                 } else {
                     0.0
                 }
             }));
 
-        let mark = self.mark_color();
-        let shown = checkbox.clone();
-        let dash = Shape::capsule()
-            .fill(Prop::from_environment(
-                move |environment: &EnvironmentValues| ShapeStyle::Color(mark.get(environment)),
-            ))
-            .into_view()
-            .frame(size * 0.5, dash)
+        let mixed = checkbox.clone();
+        let dash = self
+            .dash
+            .clone()
+            .unwrap_or_else(|| default_dash(size, dash, self.mark_color()))
             .opacity(Prop::from_fn(
-                move || if shown.is_mixed() { 1.0 } else { 0.0 },
+                move || if mixed.is_mixed() { 1.0 } else { 0.0 },
             ));
 
         let box_view = Shape::rounded_rectangle(radius)
