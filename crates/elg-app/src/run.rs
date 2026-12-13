@@ -146,6 +146,8 @@ struct Live {
     see_through: bool,
     /// The colour the window was asked to have where no view draws.
     background: Option<elg_paint::Color>,
+    /// How opaque the whole window is.
+    opacity: f32,
     /// What presses in the window do before they are the content's, where the app gives it a frame.
     frame: CustomFrame,
     /// Where the pointer was last in the window, in points; none once it has left.
@@ -306,6 +308,7 @@ impl Run<'_> {
             focused: false,
             see_through: desc.transparent || popup_made,
             background: None,
+            opacity: 1.0,
             frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
             pointer: None,
         });
@@ -321,6 +324,7 @@ impl Run<'_> {
             let index = self.make_live(&desc.for_platform(), content, None)?;
 
             self.live[index].background = desc.background;
+            self.live[index].opacity = desc.opacity;
         }
 
         let first = self.live[0].id;
@@ -497,6 +501,7 @@ impl Run<'_> {
                 .and_then(RenderThread::max_texture_side),
             see_through: self.live[index].see_through,
             background: self.live[index].background,
+            opacity: self.live[index].opacity,
         })
     }
 

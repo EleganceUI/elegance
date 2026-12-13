@@ -32,6 +32,11 @@ pub struct WindowDesc {
     /// The colour of the window where no view draws, instead of the theme's background, or of
     /// nothing where the window shows through.
     pub background: Option<elg_paint::Color>,
+    /// How opaque the whole window is, from 0 to 1: the content and the background are drawn
+    /// faded, so that what is behind the window shows through. A window with less than 1 is made
+    /// see-through; where the window system composes no alpha, it is drawn over black instead. A
+    /// value that is not a number counts as 1, and one outside 0 to 1 is brought into it.
+    pub opacity: f32,
 }
 
 impl Default for WindowDesc {
@@ -47,6 +52,7 @@ impl Default for WindowDesc {
             transparent: false,
             material: WindowMaterial::None,
             background: None,
+            opacity: 1.0,
         }
     }
 }
@@ -57,6 +63,13 @@ impl WindowDesc {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    /// How opaque the whole window is, from 0 to 1.
+    pub fn opacity(mut self, opacity: f32) -> Self {
+        self.opacity = opacity;
+
+        self
     }
 
     /// The colour of the window where no view draws.
@@ -114,6 +127,11 @@ impl WindowDesc {
         self
     }
 
+    /// Whether the window is drawn faded: its opacity is a number below 1.
+    pub(crate) fn fades(&self) -> bool {
+        opacity_of(self.opacity) < 1.0
+    }
+
     /// What the platform is asked for.
     pub(crate) fn for_platform(&self) -> PlatformWindowDesc {
         PlatformWindowDesc {
@@ -124,7 +142,7 @@ impl WindowDesc {
             fullscreen: self.fullscreen,
             popup: None,
             title_bar: self.title_bar,
-            transparent: self.transparent,
+            transparent: self.transparent || self.fades(),
             material: self.material,
         }
     }
@@ -154,6 +172,9 @@ pub struct FrameRequest {
     pub see_through: bool,
     /// The colour the window was asked to have where no view draws, if it was.
     pub background: Option<elg_paint::Color>,
+    /// How opaque the whole window is, from 0 to 1. Content that makes its own scenes draws them
+    /// with [`faded`]; a [`ViewContent`](crate::ViewContent) does.
+    pub opacity: f32,
 }
 
 /// What content gives for a frame.
@@ -512,5 +533,143 @@ impl WindowHandle {
         let callback: Callback = Box::new(callback);
 
         state.presentation.borrow_mut().ask(callback);
+    }
+}
+
+/// An opacity as a number from 0 to 1: one that is not a number is 1.
+pub(crate) fn opacity_of(opacity: f32) -> f32 {
+    if opacity.is_nan() {
+        1.0
+    } else {
+        opacity.clamp(0.0, 1.0)
+    }
+}
+
+/// The scene drawn at `opacity`, as a window that is not opaque is: cleared to nothing, with the
+/// background and the commands in one layer that is faded. An opacity of 1 changes nothing.
+pub fn faded(scene: Scene, opacity: f32) -> Scene {
+    let opacity = opacity_of(opacity);
+
+    if opacity >= 1.0 {
+        return scene;
+    }
+
+    let bounds = elg_geometry::Rect::new(0.0, 0.0, scene.size.width, scene.size.height);
+    let mut children = Vec::with_capacity(scene.commands.len() + 1);
+
+    if scene.background.a > 0.0 {
+        children.push(elg_render::display::Command::Rect(
+            elg_render::display::RectCommand {
+                rect: bounds,
+                radii: elg_geometry::CornerRadii::default(),
+                fill: elg_paint::ShapeStyle::Color(scene.background),
+                border: elg_paint::Color::CLEAR,
+                border_width: 0.0,
+            },
+        ));
+    }
+
+    children.extend(scene.commands);
+
+    Scene {
+        size: scene.size,
+        scale: scene.scale,
+        background: elg_paint::Color::CLEAR,
+        commands: vec![elg_render::display::Command::Layer(Box::new(
+            elg_render::display::Layer {
+                bounds,
+                opacity,
+                shadow: None,
+                inner_shadow: None,
+                blur: 0.0,
+                blur_opaque: false,
+                color_matrix: None,
+                blend: elg_paint::BlendMode::Normal,
+                transform: None,
+                mask: None,
+                children,
+            },
+        ))],
+    }
+}
+
+#[cfg(test)]
+mod opacity_tests {
+    use super::*;
+    use elg_geometry::Size;
+    use elg_render::display::Command;
+
+    fn scene(background: elg_paint::Color) -> Scene {
+        Scene {
+            size: Size::new(100.0, 50.0),
+            scale: 1.0,
+            background,
+            commands: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_window_with_an_opacity_below_1_is_asked_of_the_platform_as_see_through() {
+        assert!(!WindowDesc::new("a").for_platform().transparent);
+        assert!(WindowDesc::new("a").opacity(0.5).for_platform().transparent);
+        assert!(
+            !WindowDesc::new("a")
+                .opacity(f32::NAN)
+                .for_platform()
+                .transparent
+        );
+        assert!(!WindowDesc::new("a").opacity(2.0).for_platform().transparent);
+    }
+
+    #[test]
+    fn an_opaque_window_is_drawn_as_it_is() {
+        let drawn = faded(scene(elg_paint::Color::WHITE), 1.0);
+
+        assert_eq!(drawn.background, elg_paint::Color::WHITE);
+        assert!(drawn.commands.is_empty());
+    }
+
+    #[test]
+    fn a_window_that_is_not_opaque_is_cleared_to_nothing_and_drawn_in_a_faded_layer() {
+        let drawn = faded(scene(elg_paint::Color::WHITE), 0.25);
+
+        assert_eq!(drawn.background, elg_paint::Color::CLEAR);
+
+        let [Command::Layer(layer)] = &drawn.commands[..] else {
+            panic!("one layer: {:?}", drawn.commands);
+        };
+
+        assert_eq!(layer.opacity, 0.25);
+        assert_eq!(layer.bounds, elg_geometry::Rect::new(0.0, 0.0, 100.0, 50.0));
+
+        // The background is drawn in the layer, over the whole window.
+        let [Command::Rect(rect)] = &layer.children[..] else {
+            panic!("the background: {:?}", layer.children);
+        };
+
+        assert_eq!(rect.rect, layer.bounds);
+        assert_eq!(
+            rect.fill,
+            elg_paint::ShapeStyle::Color(elg_paint::Color::WHITE)
+        );
+    }
+
+    #[test]
+    fn a_clear_background_draws_no_rectangle_and_an_opacity_is_a_number_from_0_to_1() {
+        let drawn = faded(scene(elg_paint::Color::CLEAR), 2.0);
+
+        assert!(drawn.commands.is_empty(), "above 1 is opaque");
+
+        let drawn = faded(scene(elg_paint::Color::CLEAR), f32::NAN);
+
+        assert!(drawn.commands.is_empty(), "not a number is opaque");
+
+        let drawn = faded(scene(elg_paint::Color::CLEAR), -1.0);
+        let [Command::Layer(layer)] = &drawn.commands[..] else {
+            panic!("one layer");
+        };
+
+        assert_eq!(layer.opacity, 0.0);
+        assert!(layer.children.is_empty());
     }
 }

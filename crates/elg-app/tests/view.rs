@@ -592,3 +592,37 @@ fn a_window_asked_for_a_background_is_drawn_on_it_whether_it_shows_through_or_no
     assert_eq!(given.borrow()[0].background, blue);
     assert_eq!(see_through.borrow()[0].background, blue);
 }
+
+#[test]
+fn a_window_with_an_opacity_below_1_is_drawn_in_a_faded_layer_on_nothing() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+
+    h.app.window(
+        desc().opacity(0.4),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0)),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    assert_eq!(scenes[0].background, Color::CLEAR);
+
+    let [elg_render::display::Command::Layer(layer)] = &scenes[0].commands[..] else {
+        panic!("one layer: {:?}", scenes[0].commands);
+    };
+
+    assert_eq!(layer.opacity, 0.4);
+}

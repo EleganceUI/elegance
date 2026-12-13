@@ -24,4 +24,4 @@ pub use elg_platform::{
 };
 pub use error::AppError;
 pub use view_content::ViewContent;
-pub use window::{Built, FrameRequest, WindowContent, WindowDesc, WindowHandle};
+pub use window::{Built, FrameRequest, WindowContent, WindowDesc, WindowHandle, faded};

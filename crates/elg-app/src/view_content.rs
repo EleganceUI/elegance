@@ -309,7 +309,7 @@ impl WindowContent for ViewContent {
         }
 
         Built {
-            scene: frame.scene,
+            scene: crate::window::faded(frame.scene, request.opacity),
             animating: frame.animating,
         }
     }
