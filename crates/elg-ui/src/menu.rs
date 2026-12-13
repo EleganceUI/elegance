@@ -346,6 +346,7 @@ pub struct MenuItem {
     shortcut: Prop<String>,
     destructive: Prop<bool>,
     checked: Option<Prop<bool>>,
+    image: Option<crate::image::Image>,
 }
 
 impl MenuItem {
@@ -356,6 +357,7 @@ impl MenuItem {
             shortcut: String::new().into_prop(),
             destructive: false.into_prop(),
             checked: None,
+            image: None,
         }
     }
 
@@ -373,6 +375,14 @@ impl MenuItem {
         self
     }
 
+    /// An icon in front, after the check mark if there is one: 16 points square, in the font of
+    /// an icon of 15 points.
+    pub fn image(mut self, image: crate::image::Image) -> Self {
+        self.image = Some(image);
+
+        self
+    }
+
     /// A check mark in front while `checked` is true.
     pub fn checked(mut self, checked: impl IntoProp<bool>) -> Self {
         self.checked = Some(checked.into_prop());
@@ -383,11 +393,25 @@ impl MenuItem {
 
 impl IntoView for MenuItem {
     fn into_view(self) -> View {
-        let leading = match self.checked {
-            Some(checked) => If::new(checked, icon(Icon::Check, 13.0, Weight::Bold))
+        let check = self.checked.map(|checked| {
+            If::new(checked, icon(Icon::Check, 13.0, Weight::Bold))
                 .into_view()
-                .frame(14.0, 14.0),
-            None => View::empty(),
+                .frame(14.0, 14.0)
+        });
+        let picture = self.image.map(|image| {
+            image
+                .into_view()
+                .font(Font::system(15.0, Weight::Regular))
+                .frame(16.0, 16.0)
+        });
+        let leading = match (check, picture) {
+            (None, None) => View::empty(),
+            (Some(one), None) | (None, Some(one)) => one,
+            (Some(check), Some(picture)) => HStack::new()
+                .spacing(8.0)
+                .child(check)
+                .child(picture)
+                .into_view(),
         };
         let hint = Text::new(self.shortcut.clone())
             .font(Font::system(12.0, Weight::Regular))

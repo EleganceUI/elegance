@@ -566,3 +566,102 @@ fn a_menu_takes_its_motion_from_the_menu_style() {
 
     elg_animation::set_frame_time(0.0);
 }
+
+#[test]
+fn an_item_with_an_image_has_something_in_front_with_or_without_a_check_mark() {
+    let made = Rc::new(RefCell::new(Vec::new()));
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::VStack::new()
+                .spacing(0.0)
+                .child(MenuItem::new("Copy", || {}))
+                .child(MenuItem::new("Copy", || {}).image(elg_ui::Image::system("copy")))
+                .child(
+                    MenuItem::new("Copy", || {})
+                        .image(elg_ui::Image::system("copy"))
+                        .checked(true),
+                )
+                .menu_style(Recording(made.clone())),
+        ),
+        200.0,
+        200.0,
+    );
+
+    layout(&mut window);
+
+    let rows: Vec<Row> = made.borrow().iter().map(|row| row.get()).collect();
+
+    assert_eq!(
+        rows.iter().map(|row| row.leading).collect::<Vec<_>>(),
+        [false, true, true]
+    );
+}
+
+/// A style that puts a marker of 10 by 10 after what an item has in front, so that where the marker
+/// is says how wide that is.
+struct Measuring;
+
+impl elg_ui::MenuStyle for Measuring {
+    fn make_body(&self, menu: elg_ui::MenuConfiguration) -> View {
+        menu.items()
+    }
+
+    fn make_item(&self, item: elg_ui::MenuItemConfiguration) -> View {
+        elg_ui::HStack::new()
+            .spacing(0.0)
+            .child(item.leading())
+            .child(
+                elg_ui::Rectangle
+                    .fill(elg_paint::Color::new(1.0, 0.0, 0.0, 1.0))
+                    .frame(10.0, 10.0),
+            )
+            .into_view()
+            .frame(100.0, 20.0)
+    }
+}
+
+#[test]
+fn what_is_in_front_of_an_item_is_an_image_of_16_a_check_mark_of_14_or_both_8_apart() {
+    let mut window = Window::sized(
+        window_layer(
+            elg_ui::VStack::new()
+                .spacing(0.0)
+                .child(MenuItem::new("Copy", || {}))
+                .child(MenuItem::new("Copy", || {}).image(elg_ui::Image::system("copy")))
+                .child(
+                    MenuItem::new("Copy", || {})
+                        .image(elg_ui::Image::system("copy"))
+                        .checked(true),
+                )
+                .child(MenuItem::new("Copy", || {}).checked(true))
+                .menu_style(Measuring),
+        ),
+        200.0,
+        200.0,
+    );
+
+    layout(&mut window);
+
+    let mut markers: Vec<_> = window
+        .tree
+        .paint(window.root, 1.0)
+        .commands
+        .into_iter()
+        .filter_map(|command| match command {
+            elg_render::display::Command::Rect(rect) if near(rect.rect.width, 10.0) => Some(rect),
+            _ => None,
+        })
+        .collect();
+
+    markers.sort_by(|a, b| a.rect.y.total_cmp(&b.rect.y));
+
+    // The row is centred in 100: the marker is at 45 plus half the width in front of it.
+    let xs: Vec<f32> = markers.iter().map(|marker| marker.rect.x).collect();
+
+    assert_eq!(xs.len(), 4);
+    assert!(near(xs[1] - xs[0], 8.0), "{xs:?}: an image is 16 wide");
+    assert!(near(xs[3] - xs[0], 7.0), "{xs:?}: a check mark is 14 wide");
+
+    // A check mark, 8 points and the image: 38 wide in all.
+    assert!(near(xs[2] - xs[0], 19.0), "{xs:?}");
+}
