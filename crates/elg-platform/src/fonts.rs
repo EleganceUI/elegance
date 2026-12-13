@@ -20,7 +20,7 @@ pub fn system_font_candidates(weight: u16, italic: bool) -> Vec<PathBuf> {
             "/System/Library/Fonts/SFNS.ttf",
             "/System/Library/Fonts/Helvetica.ttc",
         ]),
-        Os::Other => linux_candidates(weight, italic),
+        Os::Linux => linux_candidates(weight, italic),
     }
 }
 
@@ -53,7 +53,7 @@ pub fn fallback_font_candidates() -> Vec<PathBuf> {
             "/System/Library/Fonts/AppleSDGothicNeo.ttc",
             "/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
         ]),
-        Os::Other => paths(&[
+        Os::Linux => paths(&[
             "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
             "/usr/share/fonts/TTF/DejaVuSans.ttf",
             "/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf",
@@ -72,7 +72,7 @@ pub fn emoji_font_candidates() -> Vec<PathBuf> {
     match Os::current() {
         Os::Windows => vec![windows_fonts_dir().join("seguiemj.ttf")],
         Os::MacOs => Vec::new(),
-        Os::Other => paths(&[
+        Os::Linux => paths(&[
             "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
             "/usr/share/fonts/noto/NotoColorEmoji.ttf",
             "/usr/share/fonts/google-noto-color-emoji-fonts/Noto-COLRv1.ttf",

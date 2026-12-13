@@ -6,8 +6,8 @@
 pub enum Os {
     Windows,
     MacOs,
-    /// Linux and the other systems that follow the XDG layout.
-    Other,
+    /// Linux, and the other systems that follow the XDG layout.
+    Linux,
 }
 
 impl Os {
@@ -18,7 +18,7 @@ impl Os {
         } else if cfg!(target_os = "macos") {
             Self::MacOs
         } else {
-            Self::Other
+            Self::Linux
         }
     }
 }

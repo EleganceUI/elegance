@@ -90,7 +90,7 @@ mod tests {
     };
 
     fn hidden() -> CustomFrame {
-        CustomFrame::new(TitleBar::Hidden, true, Os::Other)
+        CustomFrame::new(TitleBar::Hidden, true, Os::Linux)
     }
 
     fn drag_in_the_top(point: Point) -> bool {
@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn a_second_press_on_a_drag_area_maximizes_unless_the_window_cannot_be_resized() {
-        let fixed = CustomFrame::new(TitleBar::Hidden, false, Os::Other);
+        let fixed = CustomFrame::new(TitleBar::Hidden, false, Os::Linux);
 
         assert_eq!(
             hidden().press((100.0, 10.0), 2, &NOW, drag_in_the_top),
@@ -150,7 +150,7 @@ mod tests {
     fn the_system_frame_does_nothing_and_integrated_content_on_macos_only_moves() {
         let system = CustomFrame::new(TitleBar::System, true, Os::MacOs);
         let integrated = CustomFrame::new(TitleBar::Integrated, true, Os::MacOs);
-        let elsewhere = CustomFrame::new(TitleBar::Integrated, true, Os::Other);
+        let elsewhere = CustomFrame::new(TitleBar::Integrated, true, Os::Linux);
 
         assert_eq!(system.press((100.0, 10.0), 1, &NOW, drag_in_the_top), None);
         assert_eq!(
