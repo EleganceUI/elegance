@@ -1002,6 +1002,15 @@ impl TreeRef {
         }
     }
 
+    /// The animation of the nearest `animation` modifier around the element that fired in this
+    /// update, if there is one.
+    pub(crate) fn implicit_animation_of(
+        &self,
+        id: ElementId,
+    ) -> Option<Rc<elg_animation::Animation>> {
+        self.borrow().implicit_animation(id)
+    }
+
     /// Makes the layout of the element and of what is inside it animate with `implicit` in the
     /// updates where it fires.
     pub(crate) fn set_implicit_animation(

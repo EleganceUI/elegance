@@ -346,9 +346,10 @@ impl ViewNode for ImplicitAnimationNode {
 /// Animation of what a change of a value moves.
 pub trait ImplicitAnimationExt: IntoView + Sized {
     /// When `watching` (a `State`, a `Binding`, or `Watch(|| value)`) changes, what is placed
-    /// somewhere else by that update inside this view moves there with `animation`, with no
-    /// `with_animation` around the change. A layout that is animated by `with_animation` keeps its
-    /// own animation.
+    /// somewhere else by that update inside this view moves there with `animation`, and the opacity,
+    /// offset, blur, filters, rotation, scale, fills, strokes and text colours bound inside it glide
+    /// to their new values, with no `with_animation` around the change. A layout that is animated by
+    /// `with_animation` keeps its own animation. What is outside this view is not reached.
     fn animation(self, animation: Animation, watching: impl AnimationValue + Clone) -> View {
         View::new(ImplicitAnimationNode {
             content: self.into_view(),

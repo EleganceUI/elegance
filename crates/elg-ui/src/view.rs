@@ -6,9 +6,11 @@ use crate::prop::Prop;
 use crate::row_selection::RowSelection;
 use crate::stacks::VStackLayout;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef};
+use elg_animation::{Animation, current_animation};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::Axis;
 use elg_reactive::{Scope, effect, has_scope, on_scope_end, untrack};
+use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
@@ -101,6 +103,48 @@ impl LowerContext {
             if let Some(tree) = tree.upgrade() {
                 tree.update_kind::<K>(id, |kind| apply(kind, value));
             }
+        });
+    }
+}
+
+impl LowerContext {
+    /// Like [`bind`](Self::bind), for a property that can glide: `apply` is given the animation
+    /// that the change is in, if there is one: that of the `with_animation` the change was made in,
+    /// or else that of an implicit `.animation` around the element whose watched value changed in
+    /// the same update. The first value is where the element starts and is never animated, so a view
+    /// made inside an animation does not slide in from nothing.
+    ///
+    /// Must be called while a scope is current, which owns the effect.
+    pub fn bind_animated<K: ElementKind, T: Clone + 'static>(
+        &self,
+        id: ElementId,
+        prop: Prop<T>,
+        apply: impl Fn(&mut K, T, Option<&Animation>) -> Change + 'static,
+    ) {
+        if let Some(value) = prop.static_value() {
+            self.tree
+                .update_kind::<K>(id, |kind| apply(kind, value.clone(), None));
+
+            return;
+        }
+
+        let tree = self.tree.downgrade();
+        let environment = self.environment.clone();
+        let first = Cell::new(true);
+
+        effect(move || {
+            let value = prop.get(&environment);
+
+            let Some(tree) = tree.upgrade() else {
+                return;
+            };
+
+            let starting = first.replace(false);
+            let animation = current_animation()
+                .or_else(|| tree.implicit_animation_of(id))
+                .filter(|_| !starting);
+
+            tree.update_kind::<K>(id, |kind| apply(kind, value, animation.as_deref()));
         });
     }
 }

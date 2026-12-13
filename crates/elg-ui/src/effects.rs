@@ -10,6 +10,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::{Animated, Animation, Interpolate};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, UnitPoint};
 use elg_render::display::{BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer};
@@ -138,84 +139,132 @@ struct EffectElement {
     clip_shape: Option<ShapeKind>,
     content_shape: Option<ShapeKind>,
     allows_hit_testing: bool,
-    offset: Point,
     z_index: Option<f32>,
-    opacity: f32,
     shadow: Option<Shadow>,
     inner_shadow: Option<Shadow>,
-    blur: f32,
     blur_opaque: bool,
     filter: Option<FilterKind>,
-    filter_amount: f32,
-    filter_color: Color,
     blend: BlendMode,
     compositing_group: bool,
-    rotation: f32,
-    scale_x: f32,
-    scale_y: f32,
     anchor: UnitPoint,
     clip_area: AreaCache,
     content_area: AreaCache,
+    /// What changes with time when it is bound to something that changes in an animation: the
+    /// value that is drawn is read at the frame it is drawn at (see [`Shown`]).
+    offset_x: Animated<f32>,
+    offset_y: Animated<f32>,
+    opacity: Animated<f32>,
+    blur: Animated<f32>,
+    filter_amount: Animated<f32>,
+    filter_color: Animated<Color>,
+    rotation: Animated<f32>,
+    scale_x: Animated<f32>,
+    scale_y: Animated<f32>,
+}
+
+/// The animated values of an effect, at the time of a frame.
+#[derive(Clone, Copy)]
+struct Shown {
+    offset: Point,
+    opacity: f32,
+    blur: f32,
+    filter_amount: f32,
+    filter_color: Color,
+    rotation: f32,
+    scale_x: f32,
+    scale_y: f32,
 }
 
 impl EffectElement {
+    fn shown(&self) -> Shown {
+        Shown {
+            offset: Point::new(self.offset_x.current(), self.offset_y.current()),
+            opacity: self.opacity.current(),
+            blur: self.blur.current(),
+            filter_amount: self.filter_amount.current(),
+            filter_color: self.filter_color.current(),
+            rotation: self.rotation.current(),
+            scale_x: self.scale_x.current(),
+            scale_y: self.scale_y.current(),
+        }
+    }
+
+    /// Whether any of the values is still on its way to where it was set.
+    fn animating(&self) -> bool {
+        self.offset_x.animating()
+            || self.offset_y.animating()
+            || self.opacity.animating()
+            || self.blur.animating()
+            || self.filter_amount.animating()
+            || self.filter_color.animating()
+            || self.rotation.animating()
+            || self.scale_x.animating()
+            || self.scale_y.animating()
+    }
+
     fn content(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
         layout.children(id).first().copied()
     }
 
     /// Rotation and scale about the anchor, which moves with the offset; none when there is
     /// neither.
-    fn layer_transform(&self, frame: Rect) -> Option<LayerTransform> {
-        if self.rotation == 0.0 && self.scale_x == 1.0 && self.scale_y == 1.0 {
+    fn layer_transform(&self, shown: &Shown, frame: Rect) -> Option<LayerTransform> {
+        if shown.rotation == 0.0 && shown.scale_x == 1.0 && shown.scale_y == 1.0 {
             return None;
         }
 
         let pivot = Point::new(
-            frame.x + self.offset.x + self.anchor.x * frame.width,
-            frame.y + self.offset.y + self.anchor.y * frame.height,
+            frame.x + shown.offset.x + self.anchor.x * frame.width,
+            frame.y + shown.offset.y + self.anchor.y * frame.height,
         );
 
         Some(LayerTransform::rotate_scale(
-            self.rotation,
-            self.scale_x,
-            self.scale_y,
+            shown.rotation,
+            shown.scale_x,
+            shown.scale_y,
             pivot,
         ))
     }
 
-    fn color_matrix(&self) -> Option<ColorMatrix> {
+    fn color_matrix(&self, shown: &Shown) -> Option<ColorMatrix> {
         self.filter
-            .map(|kind| kind.matrix(self.filter_amount, self.filter_color))
+            .map(|kind| kind.matrix(shown.filter_amount, shown.filter_color))
     }
 
     /// Adds what the content drew, with what the effects do to it: moved and scaled, filtered,
     /// faded, shadowed, blurred and blended. A single filled shape takes the ones that change its
     /// colours or give it shadows by itself; the rest is drawn in a layer of its own.
-    fn finish(&self, mut commands: Vec<Command>, frame: Rect, list: &mut DisplayList) {
-        let mut transform = self.layer_transform(frame);
+    fn finish(
+        &self,
+        shown: &Shown,
+        mut commands: Vec<Command>,
+        frame: Rect,
+        list: &mut DisplayList,
+    ) {
+        let mut transform = self.layer_transform(shown, frame);
 
         if let Some(layer) = transform {
-            if self.scale_x == 0.0 || self.scale_y == 0.0 {
+            if shown.scale_x == 0.0 || shown.scale_y == 0.0 {
                 return;
             }
 
             // A uniform scale stays sharp, and is made in the commands, when it can be.
-            let uniform = self.rotation == 0.0 && self.scale_x == self.scale_y;
+            let uniform = shown.rotation == 0.0 && shown.scale_x == shown.scale_y;
 
-            if uniform && self.scale_x > 0.0 && !contains_scroll(&commands) {
-                scaled(&mut commands, self.scale_x, layer.pivot);
+            if uniform && shown.scale_x > 0.0 && !contains_scroll(&commands) {
+                scaled(&mut commands, shown.scale_x, layer.pivot);
 
                 transform = None;
             }
         }
 
-        let opacity = if self.opacity.is_nan() {
+        let opacity = if shown.opacity.is_nan() {
             1.0
         } else {
-            self.opacity.clamp(0.0, 1.0)
+            shown.opacity.clamp(0.0, 1.0)
         };
-        let blur = self.blur.max(0.0);
-        let matrix = self.color_matrix();
+        let blur = shown.blur.max(0.0);
+        let matrix = self.color_matrix(shown);
         let needs_layer = blur > 0.0
             || self.blend != BlendMode::Normal
             || self.compositing_group
@@ -376,8 +425,8 @@ impl ElementKind for EffectElement {
             out.property("clip", "yes");
         }
 
-        if self.opacity != 1.0 {
-            out.property("opacity", self.opacity);
+        if *self.opacity.target() != 1.0 {
+            out.property("opacity", *self.opacity.target());
         }
 
         if self.shadow.is_some() {
@@ -388,24 +437,26 @@ impl ElementKind for EffectElement {
             out.property("inner shadow", "yes");
         }
 
-        if self.offset != Point::default() {
-            out.property("offset", format!("{}, {}", self.offset.x, self.offset.y));
+        let offset = Point::new(*self.offset_x.target(), *self.offset_y.target());
+
+        if offset != Point::default() {
+            out.property("offset", format!("{}, {}", offset.x, offset.y));
         }
 
         if let Some(z_index) = self.z_index {
             out.property("z", z_index);
         }
 
-        if self.blur > 0.0 {
-            out.property("blur", self.blur);
+        if *self.blur.target() > 0.0 {
+            out.property("blur", *self.blur.target());
         }
 
-        if self.rotation != 0.0 {
-            out.property("rotation", self.rotation);
+        if *self.rotation.target() != 0.0 {
+            out.property("rotation", *self.rotation.target());
         }
 
         // What needs a layer of its own to be drawn: it costs a pass of the renderer.
-        if self.blur > 0.0
+        if *self.blur.target() > 0.0
             || self.filter.is_some()
             || self.blend != BlendMode::default()
             || self.compositing_group
@@ -513,13 +564,17 @@ impl ElementKind for EffectElement {
 
         list.absorb(&inner);
 
-        translate(&mut inner.commands, self.offset.x, self.offset.y);
+        let shown = self.shown();
 
-        self.finish(inner.commands, frame, list);
+        translate(&mut inner.commands, shown.offset.x, shown.offset.y);
+
+        self.finish(&shown, inner.commands, frame, list);
+
+        list.animating |= self.animating();
     }
 
     fn content_offset(&self) -> Point {
-        self.offset
+        self.shown().offset
     }
 
     fn hit(
@@ -535,7 +590,8 @@ impl ElementKind for EffectElement {
 
         // The content is drawn offset, so it is hit there. The shapes are tested at the frame, and
         // the point is moved instead.
-        let point = Point::new(point.x - self.offset.x, point.y - self.offset.y);
+        let offset = self.shown().offset;
+        let point = Point::new(point.x - offset.x, point.y - offset.y);
         let frame = layout.frame_of(id);
         let content = Self::content(layout, id);
 
@@ -575,93 +631,100 @@ impl ViewNode for Effected {
             clip_shape: effects.clip_shape.as_ref().map(|s| s.kind().clone()),
             content_shape: effects.content_shape.as_ref().map(|s| s.kind().clone()),
             allows_hit_testing: !effects.ignores_hits,
-            offset: Point::default(),
             z_index: None,
-            opacity: 1.0,
             shadow: effects.shadow,
             inner_shadow: effects.inner_shadow,
-            blur: 0.0,
             blur_opaque: effects.blur.as_ref().is_some_and(|(_, opaque)| *opaque),
             filter: effects.color_filter.as_ref().map(ColorFilter::kind),
-            filter_amount: effects
-                .color_filter
-                .as_ref()
-                .map_or(1.0, |filter| filter.kind().neutral()),
-            filter_color: Color::WHITE,
             blend: effects.blend_mode.unwrap_or_default(),
             compositing_group: effects.compositing_group,
-            rotation: 0.0,
-            scale_x: 1.0,
-            scale_y: 1.0,
             anchor: effects.anchor,
             clip_area: AreaCache::default(),
             content_area: AreaCache::default(),
+            offset_x: Animated::new(0.0),
+            offset_y: Animated::new(0.0),
+            opacity: Animated::new(1.0),
+            blur: Animated::new(0.0),
+            filter_amount: Animated::new(
+                effects
+                    .color_filter
+                    .as_ref()
+                    .map_or(1.0, |filter| filter.kind().neutral()),
+            ),
+            filter_color: Animated::new(Color::WHITE),
+            rotation: Animated::new(0.0),
+            scale_x: Animated::new(1.0),
+            scale_y: Animated::new(1.0),
         });
 
         if let Some((radius, _)) = &effects.blur {
-            context.bind(id, radius.clone(), |effect: &mut EffectElement, radius| {
-                let radius = finite_or(radius, 0.0);
+            context.bind_animated(
+                id,
+                radius.clone(),
+                |effect: &mut EffectElement, radius, animation| {
+                    let radius = finite_or(radius, 0.0);
 
-                changed(&mut effect.blur, radius)
-            });
+                    glide(&mut effect.blur, radius, animation)
+                },
+            );
         }
 
         if let Some(filter) = &effects.color_filter {
             let kind = filter.kind();
 
             if let Some(amount) = filter.amount() {
-                context.bind(id, amount, move |effect: &mut EffectElement, amount| {
-                    let amount = finite_or(amount, kind.neutral());
+                context.bind_animated(
+                    id,
+                    amount,
+                    move |effect: &mut EffectElement, amount, animation| {
+                        let amount = finite_or(amount, kind.neutral());
 
-                    changed(&mut effect.filter_amount, amount)
-                });
+                        glide(&mut effect.filter_amount, amount, animation)
+                    },
+                );
             }
 
             if let ColorFilter::Multiply(color) = filter {
-                context.bind(id, color.clone(), |effect: &mut EffectElement, color| {
-                    let finite = [color.r, color.g, color.b, color.a]
-                        .iter()
-                        .all(|channel| channel.is_finite());
-                    let color = if finite { color } else { Color::WHITE };
+                context.bind_animated(
+                    id,
+                    color.clone(),
+                    |effect: &mut EffectElement, color, animation| {
+                        let finite = [color.r, color.g, color.b, color.a]
+                            .iter()
+                            .all(|channel| channel.is_finite());
+                        let color = if finite { color } else { Color::WHITE };
 
-                    changed(&mut effect.filter_color, color)
-                });
+                        glide(&mut effect.filter_color, color, animation)
+                    },
+                );
             }
         }
 
         if let Some(degrees) = &effects.rotation {
-            context.bind(
+            context.bind_animated(
                 id,
                 degrees.clone(),
-                |effect: &mut EffectElement, degrees| {
-                    changed(&mut effect.rotation, finite_or(degrees, 0.0))
+                |effect: &mut EffectElement, degrees, animation| {
+                    glide(&mut effect.rotation, finite_or(degrees, 0.0), animation)
                 },
             );
         }
 
         if let Some((x, y)) = &effects.scale {
-            context.bind(id, x.clone(), |effect: &mut EffectElement, x| {
-                changed(&mut effect.scale_x, finite_or(x, 1.0))
+            context.bind_animated(id, x.clone(), |effect: &mut EffectElement, x, animation| {
+                glide(&mut effect.scale_x, finite_or(x, 1.0), animation)
             });
-            context.bind(id, y.clone(), |effect: &mut EffectElement, y| {
-                changed(&mut effect.scale_y, finite_or(y, 1.0))
+            context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
+                glide(&mut effect.scale_y, finite_or(y, 1.0), animation)
             });
         }
 
         if let Some((x, y)) = &effects.offset {
-            context.bind(id, x.clone(), |effect: &mut EffectElement, x| {
-                let same = effect.offset.x == x;
-
-                effect.offset.x = x;
-
-                if same { Change::None } else { Change::Paint }
+            context.bind_animated(id, x.clone(), |effect: &mut EffectElement, x, animation| {
+                glide(&mut effect.offset_x, x, animation)
             });
-            context.bind(id, y.clone(), |effect: &mut EffectElement, y| {
-                let same = effect.offset.y == y;
-
-                effect.offset.y = y;
-
-                if same { Change::None } else { Change::Paint }
+            context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
+                glide(&mut effect.offset_y, y, animation)
             });
         }
 
@@ -676,15 +739,11 @@ impl ViewNode for Effected {
         }
 
         if let Some(opacity) = &effects.opacity {
-            context.bind(
+            context.bind_animated(
                 id,
                 opacity.clone(),
-                |effect: &mut EffectElement, opacity| {
-                    let same = effect.opacity == opacity;
-
-                    effect.opacity = opacity;
-
-                    if same { Change::None } else { Change::Paint }
+                |effect: &mut EffectElement, opacity, animation| {
+                    glide(&mut effect.opacity, opacity, animation)
                 },
             );
         }
@@ -702,15 +761,20 @@ fn finite_or(value: f32, fallback: f32) -> f32 {
     if value.is_finite() { value } else { fallback }
 }
 
-/// Sets what an effect keeps, and says what that asks for: a frame, when it is different.
-fn changed<T: PartialEq>(slot: &mut T, value: T) -> Change {
-    if *slot == value {
-        Change::None
-    } else {
-        *slot = value;
-
-        Change::Paint
+/// Moves an animated value to `value`, with `animation` if there is one, and says what that asks
+/// for: a frame, when it is a different value than it is moving to.
+pub(crate) fn glide<T: PartialEq + Interpolate>(
+    slot: &mut Animated<T>,
+    value: T,
+    animation: Option<&Animation>,
+) -> Change {
+    if *slot.target() == value {
+        return Change::None;
     }
+
+    slot.set(value, animation);
+
+    Change::Paint
 }
 
 impl ColorFilter {
