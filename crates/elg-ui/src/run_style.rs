@@ -122,6 +122,10 @@ pub struct TextSpan {
     pub begin: usize,
     pub end: usize,
     pub style: RunStyle,
+    /// What shows in the place of the range, which is then edited as one unit: the caret goes
+    /// around it, and Backspace deletes it whole, as with a mention shown as a chip while the text
+    /// keeps its markup. None: the range shows its own text.
+    pub label: Option<String>,
 }
 
 impl TextSpan {
@@ -130,11 +134,19 @@ impl TextSpan {
             begin,
             end,
             style: RunStyle::default(),
+            label: None,
         }
     }
 
     pub fn style(mut self, style: RunStyle) -> Self {
         self.style = style;
+
+        self
+    }
+
+    /// Shows `label` in the place of the range, which is edited as one unit.
+    pub fn label(mut self, label: impl Into<String>) -> Self {
+        self.label = Some(label.into());
 
         self
     }

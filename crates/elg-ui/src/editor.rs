@@ -300,8 +300,33 @@ impl Editor {
     }
 
     /// Tells where the caret can stop in the text as it is now.
+    ///
+    /// A caret or an anchor that is not at a stop, as when what was shown there is now one unit
+    /// (a label in the place of a range), goes to the stop nearest to it, the later one if two are.
     pub fn set_geometry(&mut self, geometry: Geometry) {
         self.geometry = geometry;
+        self.caret = self.snapped(self.caret);
+        self.anchor = self.snapped(self.anchor);
+    }
+
+    /// `byte` if it is a stop, or the nearest stop. There is no snapping where nothing is known of
+    /// the stops yet.
+    fn snapped(&self, byte: usize) -> usize {
+        if byte > self.text.len()
+            || self.geometry.stops.is_empty()
+            || self.geometry.stops.iter().any(|stop| stop.byte == byte)
+        {
+            return byte;
+        }
+
+        let before = self.geometry.floor(byte);
+        let after = self.geometry.ceil(byte, self.text.len());
+
+        if byte - before < after - byte {
+            before
+        } else {
+            after
+        }
     }
 
     // --- The text ---

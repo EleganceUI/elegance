@@ -96,7 +96,7 @@ pub(crate) struct FieldState {
     pub styler: Option<Styler>,
     /// The spans the styler gave for `styled_text`, cleaned: in text order, inside the text and
     /// not overlapping, one to each run of the layout.
-    spans: Vec<(Range<usize>, RunStyle)>,
+    spans: Vec<Styled>,
     /// The text the spans are for. None before the styler ran.
     styled_text: Option<String>,
     /// Counts the changes of the spans, so that a layout made from others is made again.
@@ -167,20 +167,135 @@ impl FieldState {
             return self.editor.shown();
         }
 
-        let text = self.editor.text();
+        let labelled = self.labelled_text();
 
         if !self.editor.composing() {
-            return text.to_owned();
+            return labelled;
         }
 
-        let caret = self.editor.caret();
+        let at = self.labelled(self.editor.caret()).min(labelled.len());
 
         format!(
             "{}{}{}",
-            &text[..caret],
+            &labelled[..at],
             self.editor.composition(),
-            &text[caret..]
+            &labelled[at..]
         )
+    }
+
+    /// The labels of the spans that have one.
+    fn labels(&self) -> impl Iterator<Item = &Styled> {
+        let labelled = !self.editor.is_secure();
+
+        self.spans
+            .iter()
+            .filter(move |span| labelled && span.label.is_some())
+    }
+
+    /// The text with each labelled range replaced by its label, before any composition.
+    fn labelled_text(&self) -> String {
+        let text = self.editor.text();
+        let mut shown = String::with_capacity(text.len());
+        let mut done = 0;
+
+        for span in self.labels() {
+            if span.range.end > text.len() || span.range.start < done {
+                continue;
+            }
+
+            shown.push_str(&text[done..span.range.start]);
+            shown.push_str(span.label.as_deref().unwrap_or_default());
+
+            done = span.range.end;
+        }
+
+        shown.push_str(&text[done..]);
+
+        shown
+    }
+
+    /// Where the text at `byte` is in the text with the labels in place, before any composition. A
+    /// byte inside a labelled range is at the start of its label.
+    fn labelled(&self, byte: usize) -> usize {
+        let mut shift = 0_isize;
+
+        for span in self.labels() {
+            let label = span.label.as_deref().unwrap_or_default().len() as isize;
+
+            if span.range.end <= byte {
+                shift += label - span.range.len() as isize;
+            } else if span.range.start < byte {
+                return (span.range.start as isize + shift) as usize;
+            } else {
+                break;
+            }
+        }
+
+        (byte as isize + shift).max(0) as usize
+    }
+
+    /// Where `shown`, in the text with the labels in place and no composition, is in the text. A
+    /// byte inside a label is at the nearer end of the range it labels.
+    fn unlabelled(&self, shown: usize) -> usize {
+        let mut shift = 0_isize;
+
+        for span in self.labels() {
+            let label = span.label.as_deref().unwrap_or_default().len();
+            let begin = (span.range.start as isize + shift) as usize;
+            let end = begin + label;
+
+            if shown <= begin {
+                break;
+            }
+
+            if shown < end {
+                return if (shown - begin) * 2 >= label {
+                    span.range.end
+                } else {
+                    span.range.start
+                };
+            }
+
+            shift += label as isize - span.range.len() as isize;
+        }
+
+        (shown as isize - shift).max(0) as usize
+    }
+
+    /// Whether `shown`, in the text with the labels in place and no composition, is inside a label.
+    fn inside_label(&self, shown: usize) -> bool {
+        let mut shift = 0_isize;
+
+        for span in self.labels() {
+            let label = span.label.as_deref().unwrap_or_default().len();
+            let begin = (span.range.start as isize + shift) as usize;
+
+            if shown <= begin {
+                return false;
+            }
+
+            if shown < begin + label {
+                return true;
+            }
+
+            shift += label as isize - span.range.len() as isize;
+        }
+
+        false
+    }
+
+    /// `shown` without the text of an input method that is before it; none inside that text.
+    fn without_composition(&self, shown: usize) -> Option<usize> {
+        let length = self.editor.composition().len();
+        let at = self.labelled(self.editor.caret());
+
+        if length == 0 || shown <= at {
+            Some(shown)
+        } else if shown >= at + length {
+            Some(shown - length)
+        } else {
+            None
+        }
     }
 
     /// Where the text at `byte` is in what is shown.
@@ -191,34 +306,12 @@ impl FieldState {
             return characters * crate::editor::BULLET.len_utf8();
         }
 
+        let labelled = self.labelled(byte);
+
         if self.editor.composing() && byte > self.editor.caret() {
-            byte + self.editor.composition().len()
+            labelled + self.editor.composition().len()
         } else {
-            byte
-        }
-    }
-
-    /// Where `shown` in what is shown is in the text.
-    fn to_text(&self, shown: usize) -> usize {
-        if self.editor.is_secure() {
-            let characters = shown / crate::editor::BULLET.len_utf8();
-
-            return self
-                .editor
-                .text()
-                .char_indices()
-                .nth(characters)
-                .map_or(self.editor.text().len(), |(byte, _)| byte);
-        }
-
-        let (caret, length) = (self.editor.caret(), self.editor.composition().len());
-
-        if length == 0 || shown <= caret {
-            shown
-        } else if shown >= caret + length {
-            shown - length
-        } else {
-            caret
+            labelled
         }
     }
 
@@ -263,16 +356,18 @@ impl FieldState {
 
         self.spans
             .iter()
-            .map(|(range, style)| {
+            .map(|span| {
+                let (range, style) = (&span.range, &span.style);
+                let (first, last) = (self.labelled(range.start), self.labelled(range.end));
                 let begin = if composing && range.start >= caret {
-                    range.start + length
+                    first + length
                 } else {
-                    range.start
+                    first
                 };
                 let end = if composing && range.end > caret {
-                    range.end + length
+                    last + length
                 } else {
-                    range.end
+                    last
                 };
 
                 StyledRun {
@@ -378,16 +473,17 @@ impl FieldState {
         let mut stops: Vec<Stop> = Vec::new();
 
         for stop in shaped.layout.caret_stops() {
-            let inside = self.editor.composing()
-                && stop.byte > self.editor.caret()
-                && stop.byte < self.editor.caret() + self.editor.composition().len();
+            // Not inside the text of an input method, and not inside a label, which is one unit.
+            let Some(plain) = self.without_composition(stop.byte) else {
+                continue;
+            };
 
-            if inside {
+            if self.inside_label(plain) {
                 continue;
             }
 
             stops.push(Stop {
-                byte: self.to_text(stop.byte),
+                byte: self.unlabelled(plain),
                 x: stop.x,
                 line: stop.line,
             });
@@ -602,7 +698,7 @@ impl FieldState {
         let line_height = self.line_height();
         let size = self.size();
         let mut children: Vec<Command> = Vec::new();
-        let looks: Vec<RunLook> = self.spans.iter().map(|(_, style)| style.look()).collect();
+        let looks: Vec<RunLook> = self.spans.iter().map(|span| span.style.look()).collect();
 
         // The backgrounds of styled runs are under the selection, which is under the text.
         if let Some(shaped) = &self.shaped
@@ -804,9 +900,17 @@ fn solid(rect: Rect, color: Color) -> Command {
 /// The state that the element and the handler of a field share.
 pub(crate) type Shared = Rc<std::cell::RefCell<FieldState>>;
 
+/// A stretch of the text with its style, and the label that shows in its place if it has one.
+#[derive(Debug, Clone, PartialEq)]
+struct Styled {
+    range: Range<usize>,
+    style: RunStyle,
+    label: Option<String>,
+}
+
 /// The spans a styler gave, as they will be used: sorted by where they begin, cut back to the text
 /// and to the characters in it, and without the ones that are empty or begin inside the one before.
-fn clean_spans(text: &str, given: Vec<TextSpan>) -> Vec<(Range<usize>, RunStyle)> {
+fn clean_spans(text: &str, given: Vec<TextSpan>) -> Vec<Styled> {
     let inside = |byte: usize| {
         let mut byte = byte.min(text.len());
 
@@ -816,20 +920,24 @@ fn clean_spans(text: &str, given: Vec<TextSpan>) -> Vec<(Range<usize>, RunStyle)
 
         byte
     };
-    let mut spans: Vec<(Range<usize>, RunStyle)> = given
+    let mut spans: Vec<Styled> = given
         .into_iter()
-        .map(|span| (inside(span.begin)..inside(span.end), span.style))
-        .filter(|(range, _)| range.start < range.end)
+        .map(|span| Styled {
+            range: inside(span.begin)..inside(span.end),
+            style: span.style,
+            label: span.label,
+        })
+        .filter(|span| span.range.start < span.range.end)
         .collect();
 
-    spans.sort_by_key(|(range, _)| range.start);
+    spans.sort_by_key(|span| span.range.start);
 
-    let mut kept: Vec<(Range<usize>, RunStyle)> = Vec::new();
+    let mut kept: Vec<Styled> = Vec::new();
 
     for span in spans {
         if kept
             .last()
-            .is_none_or(|before| span.0.start >= before.0.end)
+            .is_none_or(|before| span.range.start >= before.range.end)
         {
             kept.push(span);
         }

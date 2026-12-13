@@ -235,3 +235,149 @@ fn what_an_input_method_composes_moves_the_spans_after_it_and_grows_the_one_it_i
     assert_eq!(runs[0].glyphs.len(), 4);
     assert_eq!((runs[1].glyphs.len(), runs[1].color), (2, RED));
 }
+
+/// A mention in the text of a field, which the styler shows as a label.
+const MENTION: &str = "see <@7> now";
+
+fn mention(text: &str) -> Vec<TextSpan> {
+    text.find("<@7>")
+        .map(|at| {
+            vec![
+                TextSpan::new(at, at + 4)
+                    .label("Ada")
+                    .style(RunStyle::new().color(RED)),
+            ]
+        })
+        .unwrap_or_default()
+}
+
+/// A field with a mention, focused, with the caret at the start.
+fn field_with_a_mention(text: &State<String>) -> Window {
+    let mut window = field_with(text, mention);
+
+    window.click(100.0, 16.0);
+    key(&mut window, Key::Home);
+
+    window
+}
+
+fn key(window: &mut Window, key: Key) {
+    window.events.key(KeyEvent::new(KeyKind::Down, key));
+    window.frame();
+}
+
+fn keys(window: &mut Window, key_: Key, times: usize) {
+    for _ in 0..times {
+        key(window, key_);
+    }
+}
+
+#[test]
+fn a_span_with_a_label_shows_the_label_in_the_place_of_its_text() {
+    let content = State::new(MENTION.to_owned());
+    let mut window = field_with(&content, mention);
+    let runs = glyph_runs(&clip(&commands(&mut window)));
+    let counts: Vec<usize> = runs.iter().map(|run| run.glyphs.len()).collect();
+
+    // "see now" without its spaces, and "Ada" in the colour of the span: not the four letters of
+    // the markup.
+    assert_eq!(counts, [6, 3], "{runs:?}");
+    assert_eq!(runs[1].color, RED);
+    assert_eq!(content.get(), MENTION);
+}
+
+#[test]
+fn the_caret_goes_around_a_label_and_text_typed_there_is_before_or_after_it() {
+    let content = State::new(MENTION.to_owned());
+    let mut window = field_with_a_mention(&content);
+
+    keys(&mut window, Key::Right, 5);
+    type_(&mut window, "X");
+
+    assert_eq!(content.get(), "see <@7>X now");
+
+    keys(&mut window, Key::Left, 2);
+    type_(&mut window, "Y");
+
+    assert_eq!(content.get(), "see Y<@7>X now");
+}
+
+#[test]
+fn backspace_and_delete_take_a_whole_label() {
+    let content = State::new(MENTION.to_owned());
+    let mut window = field_with_a_mention(&content);
+
+    keys(&mut window, Key::Right, 5);
+    key(&mut window, Key::Backspace);
+
+    assert_eq!(content.get(), "see  now");
+
+    let content = State::new(MENTION.to_owned());
+    let mut window = field_with_a_mention(&content);
+
+    keys(&mut window, Key::Right, 4);
+    key(&mut window, Key::Delete);
+
+    assert_eq!(content.get(), "see  now");
+}
+
+#[test]
+fn a_press_on_a_label_puts_the_caret_before_or_after_it_and_never_inside() {
+    let content = State::new(MENTION.to_owned());
+    let mut window = field_with(&content, mention);
+
+    // Wherever the label is on the screen, the text is typed at one of its ends.
+    for x in (20..60).step_by(4) {
+        content.set(MENTION.to_owned());
+        window.click(x as f32, 16.0);
+        type_(&mut window, "Q");
+
+        let typed = content.get();
+
+        assert!(typed.contains("<@7>"), "{typed:?} from a press at {x}");
+    }
+}
+
+#[test]
+fn a_label_that_is_gone_with_the_text_it_labelled_leaves_the_rest_as_it_was() {
+    let content = State::new(MENTION.to_owned());
+    let mut window = field_with(&content, mention);
+
+    commands(&mut window);
+    content.set("see now".to_owned());
+
+    let runs = glyph_runs(&clip(&commands(&mut window)));
+
+    assert_eq!(runs.iter().map(|run| run.glyphs.len()).sum::<usize>(), 6);
+}
+
+#[test]
+fn the_caret_after_a_label_is_drawn_right_after_it() {
+    let content = State::new(MENTION.to_owned());
+    let mut window = field_with_a_mention(&content);
+
+    keys(&mut window, Key::Right, 5);
+
+    let drawn = clip(&commands(&mut window));
+    let label = glyph_runs(&drawn)
+        .into_iter()
+        .find(|run| run.color == RED)
+        .expect("the label is drawn")
+        .bounds;
+    let caret = drawn
+        .children
+        .iter()
+        .find_map(|command| match command {
+            Command::Rect(rect) if (rect.rect.width - 1.5).abs() < 0.01 => Some(rect.rect),
+            _ => None,
+        })
+        .expect("the caret is drawn");
+
+    // Just after the label, and not after the space that follows it.
+    assert!(
+        caret.x >= label.max_x() - 1.0 && caret.x <= label.max_x() + 3.0,
+        "caret at {}, label ends at {}",
+        caret.x,
+        label.max_x()
+    );
+}

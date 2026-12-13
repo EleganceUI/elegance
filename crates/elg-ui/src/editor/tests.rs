@@ -871,3 +871,44 @@ fn the_pieces_a_secure_field_made_for_a_moment_are_overwritten() {
     f.press(Key::Backspace);
     assert_eq!(f.text(), "");
 }
+
+#[test]
+fn a_caret_that_is_not_at_a_stop_goes_to_the_nearest_one_when_the_stops_are_told() {
+    let mut f = Fixture::new();
+
+    f.type_("see <@7> now");
+    f.editor.press(6, false, 1);
+
+    // The four bytes of "<@7>" are one unit now: stops before it and after it only.
+    let stop = |byte: usize, x: f32| Stop { byte, x, line: 0 };
+    let mut stops: Vec<Stop> = (0..=4).map(|byte| stop(byte, byte as f32)).collect();
+
+    stops.extend((8..=12).map(|byte| stop(byte, (byte - 3) as f32)));
+    f.editor.set_geometry(Geometry { stops, lines: 1 });
+
+    // Nearest the end of it, which is the nearer of the two: 6 is 2 from each, and the later wins.
+    assert_eq!(f.editor.caret(), 8);
+    assert_eq!(f.editor.selection(), (8, 8));
+
+    f.editor.press(5, false, 1);
+
+    let stops = f.editor.geometry().stops.clone();
+
+    f.editor.set_geometry(Geometry { stops, lines: 1 });
+
+    assert_eq!(f.editor.caret(), 4);
+}
+
+#[test]
+fn nothing_is_snapped_where_the_stops_are_not_known() {
+    let mut f = Fixture::new();
+
+    f.type_("abc");
+    f.editor.press(2, false, 1);
+    f.editor.set_geometry(Geometry {
+        stops: Vec::new(),
+        lines: 1,
+    });
+
+    assert_eq!(f.editor.caret(), 2);
+}
