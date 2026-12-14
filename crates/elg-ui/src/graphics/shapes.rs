@@ -2,9 +2,9 @@
 
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::graphics::paint::{DisplayList, is_clear};
 use crate::layout::Layout;
-use crate::paint::{DisplayList, is_clear};
-use crate::theme::ForegroundKey;
+use crate::styles::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation};
@@ -923,7 +923,7 @@ impl ViewNode for Shape {
                 id,
                 stroke.color.clone(),
                 |shape: &mut ShapeElement, color, animation| {
-                    crate::effects::glide(&mut shape.stroke_color, color, animation)
+                    crate::graphics::effects::glide(&mut shape.stroke_color, color, animation)
                 },
             );
         } else if self.fill.is_none() {

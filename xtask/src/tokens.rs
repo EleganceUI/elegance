@@ -10,7 +10,7 @@ use std::path::Path;
 
 const DESIGN: &str = "assets/tokens/design-tokens.json";
 const CLASSIC: &str = "assets/tokens/classic-tokens-2.json";
-const TABLE: &str = "crates/elg-ui/src/tokens/default_tokens.rs";
+const TABLE: &str = "crates/elg-ui/src/styles/tokens/default_tokens.rs";
 
 /// What a JSON file holds.
 #[derive(Debug, Clone, PartialEq)]

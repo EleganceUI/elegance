@@ -3,11 +3,11 @@
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::layout::Layout;
-use crate::paint::{
+use crate::graphics::paint::{
     DisplayList, contains_scroll, draw_bounds, filtered, is_clear, scaled, translate, with_opacity,
 };
-use crate::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
+use crate::graphics::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
+use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, Interpolate};
@@ -886,7 +886,7 @@ pub trait EffectsExt: IntoView + Sized {
 
     /// Clips to the bounds.
     fn clipped(self) -> View {
-        self.clip_shape(crate::shapes::Rectangle)
+        self.clip_shape(crate::graphics::shapes::Rectangle)
     }
 
     /// Clips to a rounded rectangle.

@@ -2,6 +2,9 @@
 //! one of which shows at a time. The page below stays alive, with its state and scroll position,
 //! until its route is taken off the path.
 
+pub(crate) mod navigation_style;
+pub(crate) mod split;
+
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentScope, EnvironmentValues};
 use crate::events::event_element::handler_ref;
@@ -9,10 +12,10 @@ use crate::events::focus::FocusKey;
 use crate::events::handlers::EventExt;
 use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, FocusRole, KeyEvent, KeyKind, ScrollEvent};
+use crate::graphics::paint::{DisplayList, append_faded, translate};
 use crate::layout::Layout;
-use crate::navigation_style::{NavigationStackConfiguration, NavigationStackStyleKey};
-use crate::paint::{DisplayList, append_faded, translate};
-use crate::theme::ThemeColor;
+use crate::navigation::navigation_style::{NavigationStackConfiguration, NavigationStackStyleKey};
+use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, current_animation};

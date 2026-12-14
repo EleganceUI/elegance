@@ -3,8 +3,8 @@
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
 use crate::events::focus::{FocusKey, FocusManager};
-use crate::paint::DisplayList;
-use crate::theme::TintKey;
+use crate::graphics::paint::DisplayList;
+use crate::styles::theme::TintKey;
 use crate::tree::ElementId;
 use elg_geometry::{CornerRadii, Rect};
 use elg_paint::{Color, ShapeStyle};

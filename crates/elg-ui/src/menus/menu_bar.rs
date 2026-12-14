@@ -3,16 +3,16 @@
 
 use crate::controls::button::{ButtonExt, PlainButtonStyle};
 use crate::controls::separator::Separator;
-use crate::decoration::DecorationExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::callback;
 use crate::events::handlers::EventExt;
+use crate::graphics::decoration::DecorationExt;
 use crate::layout::modifiers::ViewExt;
-use crate::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
+use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
 use crate::stacks::{HStack, Spacer, VStack};
+use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::Font;
-use crate::theme::ThemeColor;
 use crate::view::branch::If;
 use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};

@@ -3,8 +3,8 @@
 
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::graphics::paint::DisplayList;
 use crate::layout::{Layout, aligned_position};
-use crate::paint::DisplayList;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code, throw_usage};

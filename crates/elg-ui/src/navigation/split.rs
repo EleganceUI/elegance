@@ -1,7 +1,6 @@
 //! Split views: panes side by side, or one above the other, with a divider between each two that
 //! can be dragged, and the navigation split view made of them.
 
-use crate::decoration::DecorationExt;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::event_element::handler_ref;
@@ -9,10 +8,11 @@ use crate::events::target::EventBinding;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind, PointerStyle, contains,
 };
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::paint::DisplayList;
-use crate::theme::{ThemeColor, TintKey};
+use crate::styles::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::transition::TransitionExt;
 use crate::view::{IntoView, LowerContext, View, ViewNode};

@@ -1,6 +1,12 @@
 //! Floating content: what is shown above the views of a window, near one of them, such as a menu, a
 //! popover or a tooltip. This is where it is put.
 
+pub(crate) mod floating_layer;
+pub(crate) mod floating_view;
+pub(crate) mod popover;
+pub(crate) mod popup_host;
+pub(crate) mod tooltip;
+
 use elg_geometry::{Point, Rect, Size};
 
 /// The side of its anchor that floating content is put on.

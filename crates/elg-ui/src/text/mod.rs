@@ -16,11 +16,11 @@ use crate::events::event_element::{DisabledKey, InControlKey, PointerStyleGivenK
 use crate::events::focus::FocusKey;
 use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, PointerStyle, contains};
+use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::paint::DisplayList;
+use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, FontKey, Fonts, FontsKey, Weight};
 use crate::text::selection::{Selectable, SelectionSlot, selection_color};
-use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animated;
@@ -549,7 +549,7 @@ impl ViewNode for Text {
         context.bind_animated(id, color, |text: &mut TextElement, color, animation| {
             let mut data = text.data.borrow_mut();
 
-            crate::effects::glide(&mut data.color, color, animation)
+            crate::graphics::effects::glide(&mut data.color, color, animation)
         });
 
         self.bind_selection(context, id);

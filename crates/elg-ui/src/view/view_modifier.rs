@@ -3,10 +3,10 @@
 //! handles events for it. The ones that change the environment and take part in layout are with the
 //! environment and the layout.
 
-use crate::decoration::DecorationExt;
-use crate::effects::{Effects, effected};
 use crate::events::EventHandler;
 use crate::events::event_element::{handled, handler_ref};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::{Effects, effected};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::Alignment;

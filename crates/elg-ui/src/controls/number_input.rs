@@ -3,8 +3,6 @@
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::controls::control::{IntoBinding, length_here};
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
@@ -14,13 +12,15 @@ use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle,
 };
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::paint::DisplayList;
+use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
-use crate::paint::DisplayList;
-use crate::shapes::Shape;
 use crate::stacks::{HStack, VStack};
+use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
-use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::when::when;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -357,7 +357,7 @@ impl ViewNode for NumberInput {
         let field = {
             let scrub = ScrubArea::view(logic.clone(), focused);
 
-            crate::decoration::DecorationExt::overlay(field, scrub)
+            crate::graphics::decoration::DecorationExt::overlay(field, scrub)
         };
 
         let enabled: Rc<dyn Fn() -> bool> = {

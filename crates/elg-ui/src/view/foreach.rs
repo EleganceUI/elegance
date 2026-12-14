@@ -3,8 +3,8 @@
 
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::IntoProp;
+use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::paint::DisplayList;
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Transition, current_animation};

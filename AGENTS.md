@@ -15,7 +15,7 @@ change; they say what is settled, how the code is built, and how work gets check
   exits 0. Read the exit code itself; do not trust the tail of the log.
 - On Linux the build links with `ld.lld` (the Debian package `lld`), as `.cargo/config.toml` says, and
   debug builds keep only line tables, which is what keeps a test binary small and its link fast.
-- `cargo xtask design-tokens` writes `crates/elg-ui/src/tokens/default_tokens.rs` from the token
+- `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token
   files in `assets/tokens/`. That file is generated: change the JSON and run the task, never edit the
   table.
 

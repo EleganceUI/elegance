@@ -1,23 +1,23 @@
 //! Tooltips: a hint that is shown near a view while the pointer rests on it.
 
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
+use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingPlacement, PopupMotion,
 };
-use crate::floating_view::{FloatingKind, floating_view};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::ViewExt;
-use crate::popover::panel_shadow;
-use crate::shapes::Shape;
+use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
-use crate::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{EdgeInsets, Point, Rect};

@@ -3,7 +3,7 @@
 
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::tokens::Tokens;
+use crate::styles::tokens::Tokens;
 use crate::view::{IntoView, View};
 use elg_paint::{Color, ShapeStyle};
 

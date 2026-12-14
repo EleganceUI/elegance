@@ -2,8 +2,8 @@
 //! it is not.
 
 use crate::environment::prop::{IntoProp, Prop};
+use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::paint::DisplayList;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};

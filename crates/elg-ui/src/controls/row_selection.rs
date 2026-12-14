@@ -2,7 +2,6 @@
 //! their keys in the list, drawn by a style.
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::decoration::DecorationExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
@@ -15,10 +14,11 @@ use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::shapes::Shape;
+use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::text::font::FontExt;
-use crate::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::foreach::{ForEachItem, IntoItemKey, ItemKey, Items};
 use crate::view::{IntoView, LowerContext, View, ViewNode};

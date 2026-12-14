@@ -3,9 +3,9 @@
 
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::graphics::paint::{DisplayList, draw_bounds};
+use crate::graphics::shapes::{IntoShape, Shape};
 use crate::layout::{Layout, aligned_position};
-use crate::paint::{DisplayList, draw_bounds};
-use crate::shapes::{IntoShape, Shape};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Alignment, Point, ProposedSize, Rect, Size};
@@ -374,7 +374,7 @@ pub trait BackdropExt: IntoView + Sized {
                 saturation: options.saturation.get(environment),
                 brightness: options.brightness.get(environment),
                 noise: options.noise.get(environment),
-                tint: environment.color(crate::theme::ThemeColor::Background),
+                tint: environment.color(crate::styles::theme::ThemeColor::Background),
             })
         });
 

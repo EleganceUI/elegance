@@ -2,16 +2,16 @@
 
 use crate::accessibility::AccessibilityExt;
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
-use crate::decoration::DecorationExt;
 use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentValues};
 use crate::events::handlers::EventExt;
-use crate::icon::{Icon, icon};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::icon::{Icon, icon};
+use crate::graphics::shapes::Circle;
 use crate::layout::modifiers::ViewExt;
-use crate::shapes::Circle;
 use crate::stacks::HStack;
+use crate::styles::theme::ThemeColor;
 use crate::text::font::{FontExt, Weight};
-use crate::theme::ThemeColor;
 use crate::view::branch::If;
 use crate::view::{IntoView, View};
 use crate::window::window_host::{WindowKey, WindowRef};

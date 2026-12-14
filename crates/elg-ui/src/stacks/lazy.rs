@@ -5,10 +5,10 @@
 use crate::controls::control::length_here;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::paint::DisplayList;
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
-use crate::theme::ThemeColor;
+use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
 use crate::view::foreach::{ForEach, ForEachItem, ItemKey, Items};
 use crate::view::{IntoView, LowerContext, View, ViewNode};

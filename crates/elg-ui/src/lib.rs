@@ -2,39 +2,19 @@
 //! them.
 
 mod accessibility;
-mod async_image;
-mod canvas;
 mod controls;
-mod decoration;
-mod effects;
 mod environment;
 mod events;
 mod floating;
-mod floating_layer;
-mod floating_view;
-mod icon;
-mod icons;
-mod image;
+mod graphics;
 mod layout;
-mod menu;
-mod menu_bar;
-mod menu_picker;
+mod menus;
 mod navigation;
-mod navigation_style;
-mod paint;
-mod popover;
-mod popup_host;
-mod raster;
 mod scroll;
-mod shapes;
-mod split;
 mod stacks;
+mod styles;
 mod text;
-mod theme;
-mod tokens;
-mod tooltip;
 mod tree;
-mod video;
 mod view;
 mod window;
 
@@ -44,11 +24,6 @@ pub use accessibility::{
     AccessibilityExt, AccessibilityInfo, AccessibilitySpec, ToggleState, access_id,
     build_accessibility_tree, element_of_access_id, perform_access_request,
 };
-pub use async_image::{
-    AsyncImageOptions, AsyncImagePhase, ImageCacheOptions, async_image, async_image_with,
-    clear_image_cache, set_image_cache,
-};
-pub use canvas::{GraphicsContext, canvas};
 pub use controls::button::{
     AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
     ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
@@ -84,10 +59,6 @@ pub use controls::toggle::{
     AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle,
     ToggleStyleKey,
 };
-pub use decoration::{BackdropExt, BackdropOptions, DecorationExt, DecorationOptions};
-pub use effects::{
-    AnchorOptions, BlurOptions, ColorFilter, Effects, EffectsExt, FewerEffectsKey, ShadowOptions,
-};
 pub use elg_media::{FeedSender, VideoFeed};
 pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
@@ -108,21 +79,48 @@ pub use events::{
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
+pub use floating::floating_layer::{
+    ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, MenuLevelKey,
+    window_layer,
+};
+pub use floating::floating_view::FloatingExt;
+pub use floating::popover::{
+    AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverExt,
+    PopoverOptions, PopoverStyle, PopoverStyleKey,
+};
+pub use floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
+pub use floating::tooltip::{
+    AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipExt,
+    TooltipOptions, TooltipStyle, TooltipStyleKey,
+};
 pub use floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingPlacement, PopupMotion, place_floating,
 };
-pub use floating_layer::{
-    ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, MenuLevelKey,
-    window_layer,
+pub use graphics::async_image::{
+    AsyncImageOptions, AsyncImagePhase, ImageCacheOptions, async_image, async_image_with,
+    clear_image_cache, set_image_cache,
 };
-pub use floating_view::FloatingExt;
-pub use icon::{Icon, icon};
-pub use icons::{
+pub use graphics::canvas::{GraphicsContext, canvas};
+pub use graphics::decoration::{BackdropExt, BackdropOptions, DecorationExt, DecorationOptions};
+pub use graphics::effects::{
+    AnchorOptions, BlurOptions, ColorFilter, Effects, EffectsExt, FewerEffectsKey, ShadowOptions,
+};
+pub use graphics::icon::{Icon, icon};
+pub use graphics::icons::{
     IconFont, IconNames, IconSetOptions, IconVariant, register_icon_fonts, register_icon_set,
     set_default_icon_set,
 };
-pub use image::{Image, Label};
+pub use graphics::image::{Image, Label};
+pub use graphics::paint::DisplayList;
+pub use graphics::raster::{
+    ImageInfo, ImageLimits, ImageSource, decode_image, max_texture_side, probe_image,
+    set_max_texture_side,
+};
+pub use graphics::shapes::{
+    Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
+};
+pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use layout::container::{ContainerLayout, container};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
 pub use layout::modifiers::{
@@ -131,43 +129,39 @@ pub use layout::modifiers::{
 };
 pub use layout::size_observer::SizeObserverExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
-pub use menu::{
+pub use menus::menu::{
     AnyMenuStyle, ContextMenuExt, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
     MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt, MenuStyleKey,
     PlainMenuStyle, Submenu,
 };
-pub use menu_bar::{
+pub use menus::menu_bar::{
     KeyboardShortcut, MenuBar, MenuBarItem, MenuItemShown, MenuRequest, MenuRole, MenuSource,
     edit_key, find_menu_item, match_shortcut, menu_bar_view, resolve_menus, shortcut_text,
     standard_shortcut,
 };
-pub use menu_picker::MenuPickerStyle;
-pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
-pub use navigation_style::{
+pub use menus::menu_picker::MenuPickerStyle;
+pub use navigation::navigation_style::{
     AnyNavigationStackStyle, BarNavigationStackStyle, BarNavigationStackStyleOptions,
     NavigationStackConfiguration, NavigationStackStyle, NavigationStackStyleExt,
     NavigationStackStyleKey, PlainNavigationStackStyle,
 };
-pub use paint::DisplayList;
-pub use popover::{
-    AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverExt,
-    PopoverOptions, PopoverStyle, PopoverStyleKey,
-};
-pub use popup_host::{PopupHost, PopupHostKey, PopupRequest};
-pub use raster::{
-    ImageInfo, ImageLimits, ImageSource, decode_image, max_texture_side, probe_image,
-    set_max_texture_side,
-};
-pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
-pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
-pub use split::{
+pub use navigation::split::{
     ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions,
     VSplitView,
 };
+pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
+pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
+pub use styles::theme::{
+    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
+    ThemeColors, ThemeKey, TintExt, TintKey,
+};
+pub use styles::tokens::{
+    FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
+};
 pub use text::font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
 pub use text::run_style::{RunStyle, TextRun, TextSpan};
 pub use text::selection::SelectionSlot;
@@ -177,20 +171,8 @@ pub use text::text_field::{
     TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
 };
 pub use text::{Text, TextAlignment};
-pub use theme::{
-    BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
-    ThemeColors, ThemeKey, TintExt, TintKey,
-};
-pub use tokens::{
-    FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
-};
-pub use tooltip::{
-    AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipExt,
-    TooltipOptions, TooltipStyle, TooltipStyleKey,
-};
 pub use tree::frame::{Frame, build_frame};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
-pub use video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use view::branch::If;
 pub use view::foreach::{ForEach, IntoItemKey, ItemKey};
 pub use view::lifecycle::LifecycleExt;

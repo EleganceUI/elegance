@@ -3,7 +3,7 @@
 use crate::controls::button::{BorderedButtonStyle, ButtonExt};
 use crate::controls::picker::{PickerConfiguration, PickerStyle};
 use crate::environment::prop::Prop;
-use crate::menu::{Menu, MenuButton, MenuItem};
+use crate::menus::menu::{Menu, MenuButton, MenuItem};
 use crate::text::Text;
 use crate::view::{IntoView, View};
 

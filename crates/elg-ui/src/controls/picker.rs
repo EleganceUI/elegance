@@ -3,16 +3,16 @@
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::controls::control::{IntoBinding, length_here};
-use crate::decoration::DecorationExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::shapes::Shape;
 use crate::stacks::HStack;
+use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt};
-use crate::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{EdgeInsets, VerticalAlignment};

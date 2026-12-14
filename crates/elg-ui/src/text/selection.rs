@@ -2,7 +2,7 @@
 //! selection, until it is cleared.
 
 use crate::environment::EnvironmentValues;
-use crate::theme::TintKey;
+use crate::styles::theme::TintKey;
 use crate::tree::{ElementId, TreeRef, WeakTreeRef};
 use elg_paint::Color;
 use std::cell::RefCell;

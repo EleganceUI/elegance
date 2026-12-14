@@ -50,8 +50,8 @@ pub trait EnvironmentExt: IntoView + Sized {
 
     /// Draws this view and everything inside it in `scheme`, light or dark, whatever the views
     /// around it are in.
-    fn color_scheme(self, scheme: impl IntoProp<crate::theme::ColorScheme>) -> View {
-        self.environment::<crate::theme::ColorSchemeKey>(scheme)
+    fn color_scheme(self, scheme: impl IntoProp<crate::styles::theme::ColorScheme>) -> View {
+        self.environment::<crate::styles::theme::ColorSchemeKey>(scheme)
     }
 }
 

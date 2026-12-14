@@ -4,7 +4,7 @@
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::theme::ForegroundKey;
+use crate::styles::theme::ForegroundKey;
 use crate::view::{IntoView, View};
 use elg_paint::Color;
 use elg_text::{FontId, FontLibrary};
@@ -207,7 +207,7 @@ impl Fonts {
     /// The same, with the fonts of the icon sets that are registered now added to `library`: icons
     /// are drawn with them.
     pub fn with_icons(mut library: FontLibrary, system_family: impl Into<String>) -> Self {
-        crate::icons::register_icon_fonts(&mut library);
+        crate::graphics::icons::register_icon_fonts(&mut library);
 
         Self::new(Arc::new(library), system_family)
     }

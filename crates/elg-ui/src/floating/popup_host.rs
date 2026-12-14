@@ -69,13 +69,13 @@ impl EnvironmentValues {
         let mut environment = self.clone();
 
         environment.set::<crate::events::focus::FocusKey>(None);
-        environment.set::<crate::floating_layer::FloatingLayerKey>(None);
-        environment.set::<crate::floating_layer::ContainerLayerKey>(None);
-        environment.set::<crate::floating_layer::MenuLevelKey>(-1);
+        environment.set::<crate::floating::floating_layer::FloatingLayerKey>(None);
+        environment.set::<crate::floating::floating_layer::ContainerLayerKey>(None);
+        environment.set::<crate::floating::floating_layer::MenuLevelKey>(-1);
         environment.set::<crate::scroll::ScrollInfoKey>(None);
         environment.set::<crate::events::event_element::InControlKey>(false);
         environment.set::<crate::events::event_element::PointerStyleGivenKey>(false);
-        environment.set::<crate::popup_host::PopupHostKey>(None);
+        environment.set::<crate::floating::popup_host::PopupHostKey>(None);
         environment.set::<crate::window::window_host::WindowKey>(
             crate::window::window_host::WindowRef::none(),
         );
@@ -90,7 +90,7 @@ pub(crate) fn close_menus_from(environment: &EnvironmentValues, from_level: i32)
     if let Some(host) = untrack(|| environment.get::<PopupHostKey>()) {
         host.close_menus(from_level);
     } else if let Some(layer) =
-        untrack(|| environment.get::<crate::floating_layer::FloatingLayerKey>())
+        untrack(|| environment.get::<crate::floating::floating_layer::FloatingLayerKey>())
     {
         layer.close_menus_from(from_level);
     }

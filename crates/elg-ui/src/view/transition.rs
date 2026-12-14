@@ -1,7 +1,7 @@
 //! Transitions: what a view does as it comes into a view that is changing or goes out of it.
 
+use crate::graphics::paint::{DisplayList, append_faded, scaled, translate};
 use crate::layout::Layout;
-use crate::paint::{DisplayList, append_faded, scaled, translate};
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, ImplicitAnimation, Transition};

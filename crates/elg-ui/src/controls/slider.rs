@@ -2,8 +2,6 @@
 //! style draws its three parts, which the slider places itself.
 
 use crate::controls::control::{IntoBinding, length_here, shadow_here};
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
@@ -15,12 +13,14 @@ use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::paint::DisplayList;
+use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
 use crate::layout::modifiers::{FrameOptions, ViewExt};
-use crate::paint::DisplayList;
-use crate::shapes::Shape;
 use crate::stacks::ZStack;
-use crate::theme::{ThemeColor, TintKey};
+use crate::styles::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};

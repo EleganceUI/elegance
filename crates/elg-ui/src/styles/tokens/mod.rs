@@ -9,7 +9,7 @@ mod default_tokens;
 
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::theme::{ColorScheme, ColorSchemeKey, Theme};
+use crate::styles::theme::{ColorScheme, ColorSchemeKey, Theme};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;

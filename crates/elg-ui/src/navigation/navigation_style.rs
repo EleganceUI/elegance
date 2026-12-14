@@ -3,17 +3,17 @@
 
 use crate::controls::button::{Button, ButtonExt, PlainButtonStyle};
 use crate::controls::separator::Separator;
-use crate::decoration::DecorationExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::icon::{Icon, icon};
+use crate::floating::tooltip::{TooltipExt, TooltipOptions};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::icon::{Icon, icon};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::stacks::{HStack, Spacer, VStack, ZStack};
+use crate::styles::theme::TintKey;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
-use crate::theme::TintKey;
-use crate::tooltip::{TooltipExt, TooltipOptions};
 use crate::view::branch::If;
 use crate::view::{IntoView, View};
 use elg_geometry::EdgeInsets;

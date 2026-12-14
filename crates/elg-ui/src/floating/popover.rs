@@ -1,19 +1,19 @@
 //! Popovers: content shown near a view, in a panel that a style draws.
 
 use crate::controls::control::IntoBinding;
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
+use crate::floating::floating_view::{FloatingKind, floating_view};
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingPlacement, PopupMotion,
 };
-use crate::floating_view::{FloatingKind, floating_view};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::ViewExt;
-use crate::shapes::Shape;
-use crate::theme::ThemeColor;
+use crate::styles::theme::ThemeColor;
 use crate::view::{IntoView, View};
 use elg_geometry::Point;
 use elg_paint::{Color, Shadow};

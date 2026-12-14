@@ -3,13 +3,13 @@
 use crate::controls::control::IntoBinding;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::floating::FloatingBoundary;
-use crate::floating::{FloatingOptions, PopupMotion};
-use crate::floating_layer::{
+use crate::floating::floating_layer::{
     ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
 };
+use crate::floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
+use crate::floating::{FloatingOptions, PopupMotion};
+use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::paint::DisplayList;
-use crate::popup_host::{PopupHost, PopupHostKey, PopupRequest};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};

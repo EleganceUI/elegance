@@ -10,10 +10,10 @@ use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
+use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::paint::DisplayList;
-use crate::theme::{ColorSchemeKey, ThemeColor};
-use crate::tokens::TokensKey;
+use crate::styles::theme::{ColorSchemeKey, ThemeColor};
+use crate::styles::tokens::TokensKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{LowerContext, View};
 use elg_geometry::{Point, ProposedSize, Rect, Size};

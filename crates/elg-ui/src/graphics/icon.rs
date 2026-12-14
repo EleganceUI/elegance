@@ -2,7 +2,7 @@
 //! controls, glyphs of the
 //! built-in icon set.
 
-use crate::image::Image;
+use crate::graphics::image::Image;
 use crate::text::font::{Font, FontExt, Weight};
 use crate::view::{IntoView, View};
 

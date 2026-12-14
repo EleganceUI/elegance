@@ -10,8 +10,8 @@
 pub(crate) mod frame;
 
 use crate::events::target::{EventBinding, EventTarget};
+use crate::graphics::paint::DisplayList;
 use crate::layout::{Layout, LayoutState};
-use crate::paint::DisplayList;
 use elg_core::throw_usage;
 use elg_geometry::{Point, ProposedSize, Size};
 use elg_reactive::DeferEffects;

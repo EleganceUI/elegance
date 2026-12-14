@@ -1,18 +1,18 @@
 //! Images: an icon of an icon set, which is a glyph of the font of the set, and the label that has
 //! one.
 
-use crate::effects::EffectsExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::contains;
-use crate::icons::resolve;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::icons::resolve;
+use crate::graphics::paint::DisplayList;
+use crate::graphics::raster::{ImageAsset, ImageLimits, ImageSource, load_asset};
 use crate::layout::Layout;
-use crate::paint::DisplayList;
-use crate::raster::{ImageAsset, ImageLimits, ImageSource, load_asset};
 use crate::stacks::{HStack, ZStack};
+use crate::styles::theme::ForegroundKey;
 use crate::text::font::{Font, FontKey};
 use crate::text::{Text, TextAlignment};
-use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, View};
 use crate::view::{LowerContext, ViewNode};

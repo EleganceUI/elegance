@@ -4,17 +4,17 @@ use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
     ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
 };
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::ViewExt;
-use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer};
+use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::font::FontExt;
-use crate::theme::{ThemeColor, TintKey};
 use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animation;

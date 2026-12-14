@@ -574,7 +574,7 @@ impl ElementKind for AccessibilityElement {
         &mut self,
         layout: &mut crate::layout::Layout<'_>,
         id: ElementId,
-        list: &mut crate::paint::DisplayList,
+        list: &mut crate::graphics::paint::DisplayList,
     ) {
         if let Some(content) = layout.children(id).first().copied() {
             layout.paint(content, list);

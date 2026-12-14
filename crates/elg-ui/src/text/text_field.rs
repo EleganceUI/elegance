@@ -2,8 +2,6 @@
 //! A style draws the box around the text; the text and the editing are the field's own.
 
 use crate::controls::control::IntoBinding;
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::clipboard::ClipboardKey;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
@@ -16,16 +14,18 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, PointerEvent, PointerKind, PointerStyle,
     ScrollEvent, TextInputEvent, contains,
 };
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::paint::DisplayList;
+use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
-use crate::paint::DisplayList;
-use crate::shapes::Shape;
+use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Shared, Styler};
 use crate::text::font::{FontKey, FontsKey};
 use crate::text::run_style::TextSpan;
 use crate::text::selection::selection_color;
 use crate::text::wipe::wipe;
-use crate::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;

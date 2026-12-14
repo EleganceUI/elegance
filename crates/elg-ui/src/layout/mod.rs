@@ -5,7 +5,7 @@ pub(crate) mod layout_value;
 pub(crate) mod modifiers;
 pub(crate) mod size_observer;
 
-use crate::paint::DisplayList;
+use crate::graphics::paint::DisplayList;
 use crate::tree::{ElementId, Tree};
 use elg_animation::{Animated, Animation, ImplicitAnimation, layout_animation};
 use elg_geometry::{

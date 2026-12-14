@@ -1,9 +1,9 @@
 //! Immediate-mode drawing: a view whose drawing is a function that is run each time the view is
 //! drawn.
 
+use crate::graphics::paint::DisplayList;
+use crate::graphics::shapes::{fill_command, stroke_command};
 use crate::layout::Layout;
-use crate::paint::DisplayList;
-use crate::shapes::{fill_command, stroke_command};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};

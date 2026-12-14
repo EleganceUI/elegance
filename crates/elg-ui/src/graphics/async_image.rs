@@ -2,12 +2,12 @@
 
 use crate::controls::progress::Progress;
 use crate::environment::prop::Prop;
-use crate::image::Image;
+use crate::floating::tooltip::{TooltipExt, TooltipOptions};
+use crate::graphics::image::Image;
+use crate::graphics::raster::{ImageLimits, probe_image};
 use crate::layout::modifiers::{ContentMode, ViewExt};
-use crate::raster::{ImageLimits, probe_image};
+use crate::styles::theme::ThemeColor;
 use crate::text::font::FontExt;
-use crate::theme::ThemeColor;
-use crate::tooltip::{TooltipExt, TooltipOptions};
 use crate::tree::ElementId;
 use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};

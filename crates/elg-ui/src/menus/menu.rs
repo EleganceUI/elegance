@@ -5,8 +5,6 @@
 use crate::accessibility::AccessibilityExt;
 use crate::controls::button::{ButtonConfiguration, ButtonStyleKey};
 use crate::controls::control::{ControlOptions, lower_control_with};
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
@@ -16,20 +14,22 @@ use crate::events::focus::FocusKey;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
+use crate::floating::floating_layer::MenuLevelKey;
+use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
     PopupMotion,
 };
-use crate::floating_layer::MenuLevelKey;
-use crate::floating_view::{FloatingKind, floating_view};
-use crate::icon::{Icon, icon};
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::icon::{Icon, icon};
+use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::popover::panel_shadow;
-use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer, VStack};
+use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
-use crate::theme::ThemeColor;
 use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -304,7 +304,7 @@ fn menu_row(
             }
 
             if closes_deeper && level >= 0 {
-                crate::popup_host::close_menus_from(&row_environment, level + 1);
+                crate::floating::popup_host::close_menus_from(&row_environment, level + 1);
             }
         });
         let (title, leading, trailing) = (title.clone(), leading.clone(), trailing.clone());
@@ -346,7 +346,7 @@ pub struct MenuItem {
     shortcut: Prop<String>,
     destructive: Prop<bool>,
     checked: Option<Prop<bool>>,
-    image: Option<crate::image::Image>,
+    image: Option<crate::graphics::image::Image>,
 }
 
 impl MenuItem {
@@ -377,7 +377,7 @@ impl MenuItem {
 
     /// An icon in front, after the check mark if there is one: 16 points square, in the font of
     /// an icon of 15 points.
-    pub fn image(mut self, image: crate::image::Image) -> Self {
+    pub fn image(mut self, image: crate::graphics::image::Image) -> Self {
         self.image = Some(image);
 
         self
@@ -441,7 +441,7 @@ impl IntoView for MenuItem {
             let environment = context.environment().clone();
             let action = action.clone();
             let chosen: Rc<dyn Fn()> = Rc::new(move || {
-                crate::popup_host::close_menus_from(&environment, 0);
+                crate::floating::popup_host::close_menus_from(&environment, 0);
 
                 action();
             });

@@ -4,7 +4,7 @@
 
 use crate::environment::clipboard::ClipboardHandle;
 use crate::events::focus::FocusManager;
-use crate::paint::DisplayList;
+use crate::graphics::paint::DisplayList;
 use crate::text::editor::{Editor, Geometry, Stop};
 use crate::text::font::{Font, Fonts};
 use crate::text::run_style::{RunStyle, TextSpan};

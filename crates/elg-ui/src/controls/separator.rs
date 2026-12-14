@@ -3,9 +3,9 @@
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::shapes::Shape;
-use crate::theme::ThemeColor;
+use crate::styles::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Axis, EdgeInsets};

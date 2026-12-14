@@ -159,17 +159,17 @@ fn bytes(data: &'static [u8]) -> IconFont {
 
 /// The icon set that is built in.
 fn phosphor() -> IconSetOptions {
-    let css = IconNames::Text(include_str!("../assets/phosphor/phosphor.css").to_owned());
+    let css = IconNames::Text(include_str!("../../assets/phosphor/phosphor.css").to_owned());
     #[allow(unused_mut)]
     let mut options = IconSetOptions {
-        font: Some(bytes(include_bytes!("../assets/phosphor/Phosphor.ttf"))),
+        font: Some(bytes(include_bytes!("../../assets/phosphor/Phosphor.ttf"))),
         weights: vec![(
             Weight(700),
-            bytes(include_bytes!("../assets/phosphor/Phosphor-Bold.ttf")),
+            bytes(include_bytes!("../../assets/phosphor/Phosphor-Bold.ttf")),
         )],
         variants: vec![IconVariant {
             name: "fill".to_owned(),
-            font: bytes(include_bytes!("../assets/phosphor/Phosphor-Fill.ttf")),
+            font: bytes(include_bytes!("../../assets/phosphor/Phosphor-Fill.ttf")),
             names: IconNames::None,
         }],
         names: css,
@@ -180,17 +180,17 @@ fn phosphor() -> IconSetOptions {
     {
         options.weights.push((
             Weight(200),
-            bytes(include_bytes!("../assets/phosphor/Phosphor-Thin.ttf")),
+            bytes(include_bytes!("../../assets/phosphor/Phosphor-Thin.ttf")),
         ));
         options.weights.push((
             Weight(300),
-            bytes(include_bytes!("../assets/phosphor/Phosphor-Light.ttf")),
+            bytes(include_bytes!("../../assets/phosphor/Phosphor-Light.ttf")),
         ));
         options.variants.push(IconVariant {
             name: "duotone".to_owned(),
-            font: bytes(include_bytes!("../assets/phosphor/Phosphor-Duotone.ttf")),
+            font: bytes(include_bytes!("../../assets/phosphor/Phosphor-Duotone.ttf")),
             names: IconNames::Text(
-                include_str!("../assets/phosphor/phosphor-duotone.css").to_owned(),
+                include_str!("../../assets/phosphor/phosphor-duotone.css").to_owned(),
             ),
         });
     }

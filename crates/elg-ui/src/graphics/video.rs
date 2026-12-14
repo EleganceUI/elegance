@@ -9,13 +9,13 @@
 use crate::accessibility::AccessibilityExt;
 use crate::controls::button::{Button, ButtonExt, PlainButtonStyle};
 use crate::controls::slider::Slider;
-use crate::decoration::DecorationExt;
-use crate::effects::EffectsExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::image::Image;
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::image::Image;
+use crate::graphics::shapes::Capsule;
 use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
-use crate::shapes::Capsule;
 use crate::stacks::{HStack, ZStack};
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
@@ -72,7 +72,7 @@ impl ElementKind for VideoElement {
         &mut self,
         layout: &mut Layout<'_>,
         id: ElementId,
-        list: &mut crate::paint::DisplayList,
+        list: &mut crate::graphics::paint::DisplayList,
     ) {
         let frame = layout.frame_of(id);
 
