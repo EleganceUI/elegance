@@ -13,7 +13,7 @@ use crate::events::{
 };
 use crate::focus_ring::Ring;
 use crate::layout::Layout;
-use crate::modifiers::{FrameOptions, ViewExt};
+use crate::layout::modifiers::{FrameOptions, ViewExt};
 use crate::paint::DisplayList;
 use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};

@@ -39,9 +39,9 @@ pub struct InspectRow {
     pub proposal: Option<ProposedSize>,
 }
 
-impl crate::foreach::IntoItemKey for ElementId {
-    fn into_item_key(self) -> crate::foreach::ItemKey {
-        crate::foreach::ItemKey::Number(self.number() as i64)
+impl crate::view::foreach::IntoItemKey for ElementId {
+    fn into_item_key(self) -> crate::view::foreach::ItemKey {
+        crate::view::foreach::ItemKey::Number(self.number() as i64)
     }
 }
 

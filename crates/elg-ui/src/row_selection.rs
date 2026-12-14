@@ -11,14 +11,14 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
 use crate::focus::{FocusKey, FocusManager};
-use crate::font::FontExt;
-use crate::foreach::{ForEachItem, IntoItemKey, ItemKey, Items};
-use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
+use crate::text::font::FontExt;
 use crate::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::tree::{ElementId, WeakTreeRef};
+use crate::view::foreach::{ForEachItem, IntoItemKey, ItemKey, Items};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{Alignment, Axis, EdgeInsets, Rect};

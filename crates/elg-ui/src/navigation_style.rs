@@ -1,20 +1,20 @@
 //! How a navigation stack looks around its pages: the style it is given, and the two that come
 //! with it.
 
-use crate::branch::If;
 use crate::button::{Button, ButtonExt, PlainButtonStyle};
 use crate::decoration::DecorationExt;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
-use crate::font::{Font, FontExt, Weight};
 use crate::icon::{Icon, icon};
-use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::prop::{IntoProp, Prop};
 use crate::separator::Separator;
 use crate::stacks::{HStack, Spacer, VStack, ZStack};
 use crate::text::Text;
+use crate::text::font::{Font, FontExt, Weight};
 use crate::theme::TintKey;
 use crate::tooltip::{TooltipExt, TooltipOptions};
+use crate::view::branch::If;
 use crate::view::{IntoView, View};
 use elg_geometry::EdgeInsets;
 use elg_paint::{Color, ShapeStyle};

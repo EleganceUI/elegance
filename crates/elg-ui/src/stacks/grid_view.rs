@@ -4,12 +4,12 @@
 //! [`GridRow`]s whose columns are as wide as their widest cell. None of them makes only what is in
 //! sight: every child is made.
 
-use crate::container::{ContainerLayout, container};
-use crate::foreach::ForEach;
-use crate::grid::{GridItem, GridTrack, grid_tracks_length, resolve_grid_tracks};
+use crate::layout::container::{ContainerLayout, container};
+use crate::layout::modifiers::{LayoutChild, LayoutModifier};
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
-use crate::modifiers::{LayoutChild, LayoutModifier};
 use crate::prop::{Number, Prop};
+use crate::stacks::grid::{GridItem, GridTrack, grid_tracks_length, resolve_grid_tracks};
+use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};
 use elg_geometry::{
     Alignment, Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
@@ -108,7 +108,7 @@ pub trait GridExt: IntoView + Sized {
 
     #[doc(hidden)]
     fn with_cell(self, cell: GridCell) -> View {
-        use crate::modifiers::ViewExt;
+        use crate::layout::modifiers::ViewExt;
 
         self.layout_modifier(GridCellModifier(cell))
     }

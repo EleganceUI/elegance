@@ -1,15 +1,25 @@
 //! The text view: a string in a font and a colour, laid out in the room it is given.
 
+pub(crate) mod editor;
+pub(crate) mod field_state;
+pub(crate) mod font;
+pub(crate) mod run_style;
+pub(crate) mod selection;
+pub(crate) mod styled_text;
+pub(crate) mod text_field;
+#[allow(dead_code)]
+pub(crate) mod wipe;
+
 use crate::environment::EnvironmentValues;
 use crate::event_element::{DisabledKey, InControlKey, PointerStyleGivenKey};
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, PointerStyle, contains};
 use crate::focus::FocusKey;
-use crate::font::{Font, FontKey, Fonts, FontsKey, Weight};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
-use crate::selection::{Selectable, SelectionSlot, selection_color};
 use crate::target::EventBinding;
+use crate::text::font::{Font, FontKey, Fonts, FontsKey, Weight};
+use crate::text::selection::{Selectable, SelectionSlot, selection_color};
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};

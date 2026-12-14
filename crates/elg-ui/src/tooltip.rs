@@ -11,12 +11,12 @@ use crate::floating::{
     FloatingPlacement, PopupMotion,
 };
 use crate::floating_view::{FloatingKind, floating_view};
-use crate::font::{Font, FontExt, Weight};
-use crate::modifiers::ViewExt;
+use crate::layout::modifiers::ViewExt;
 use crate::popover::panel_shadow;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::text::Text;
+use crate::text::font::{Font, FontExt, Weight};
 use crate::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};

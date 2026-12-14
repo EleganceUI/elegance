@@ -4,7 +4,7 @@
 
 use crate::clipboard::ClipboardHandle;
 use crate::events::{KeyEvent, KeyKind, TextInputEvent};
-use crate::wipe::{wipe, wipe_in_place};
+use crate::text::wipe::{wipe, wipe_in_place};
 use elg_platform::{Key, Modifiers, primary_modifier, word_modifier};
 use elg_text::word_around;
 

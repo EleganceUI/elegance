@@ -1,6 +1,6 @@
 //! How a run of text differs from the text around it, and the runs a text is made of.
 
-use crate::font::{Font, Weight};
+use crate::text::font::{Font, Weight};
 use crate::view::{IntoView, View};
 use elg_paint::Color;
 use elg_render::display::RunLook;

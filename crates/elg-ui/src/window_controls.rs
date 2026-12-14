@@ -1,18 +1,18 @@
 //! The buttons of a custom title bar: minimize, maximize or restore, and close.
 
 use crate::accessibility::AccessibilityExt;
-use crate::branch::If;
 use crate::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::decoration::DecorationExt;
 use crate::environment::{Environment, EnvironmentValues};
-use crate::font::{FontExt, Weight};
 use crate::handlers::EventExt;
 use crate::icon::{Icon, icon};
-use crate::modifiers::ViewExt;
+use crate::layout::modifiers::ViewExt;
 use crate::prop::Prop;
 use crate::shapes::Circle;
 use crate::stacks::HStack;
+use crate::text::font::{FontExt, Weight};
 use crate::theme::ThemeColor;
+use crate::view::branch::If;
 use crate::view::{IntoView, View};
 use crate::window_host::{WindowKey, WindowRef};
 use elg_paint::{Color, ShapeStyle};

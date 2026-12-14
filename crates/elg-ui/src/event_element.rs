@@ -112,7 +112,11 @@ impl ElementKind for EventElement {
         }
     }
 
-    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+    fn grid_cell(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> crate::stacks::grid_view::GridCell {
         Self::content(layout, id).map_or_else(Default::default, |content| layout.grid_cell(content))
     }
 

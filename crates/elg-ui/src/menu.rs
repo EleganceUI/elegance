@@ -3,7 +3,6 @@
 //! Escape closes, Left leaves a submenu and Right enters one.
 
 use crate::accessibility::AccessibilityExt;
-use crate::branch::If;
 use crate::button::{ButtonConfiguration, ButtonStyleKey};
 use crate::callback;
 use crate::control::{ControlOptions, lower_control_with};
@@ -22,16 +21,17 @@ use crate::floating::{
 use crate::floating_layer::MenuLevelKey;
 use crate::floating_view::{FloatingKind, floating_view};
 use crate::focus::FocusKey;
-use crate::font::{Font, FontExt, Weight};
 use crate::icon::{Icon, icon};
-use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::popover::panel_shadow;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::text::Text;
+use crate::text::font::{Font, FontExt, Weight};
 use crate::theme::ThemeColor;
 use crate::tree::{ElementId, WeakTreeRef};
+use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, Rect, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};

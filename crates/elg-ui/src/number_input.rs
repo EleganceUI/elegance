@@ -13,17 +13,17 @@ use crate::events::{
 };
 use crate::handlers::EventExt;
 use crate::layout::Layout;
-use crate::modifiers::ViewExt;
+use crate::layout::modifiers::ViewExt;
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Number, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, VStack};
 use crate::target::{EventBinding, HandlerRef};
-use crate::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
+use crate::text::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
 use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{ElementId, ElementKind};
+use crate::view::when::when;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use crate::when::when;
 use elg_geometry::{
     EdgeInsets, FillRule, LineCap, LineJoin, Path, Point, ProposedSize, Rect, Size, StrokeStyle,
 };

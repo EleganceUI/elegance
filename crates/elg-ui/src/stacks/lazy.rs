@@ -3,7 +3,6 @@
 //! sizes seen so far.
 
 use crate::control::length_here;
-use crate::foreach::{ForEach, ForEachItem, ItemKey, Items};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::Number;
@@ -11,6 +10,7 @@ use crate::prop::{IntoProp, Prop};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
+use crate::view::foreach::{ForEach, ForEachItem, ItemKey, Items};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{

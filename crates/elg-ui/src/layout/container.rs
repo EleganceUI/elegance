@@ -1,7 +1,7 @@
 //! Layouts that arrange any number of children.
 
 use crate::layout::Layout;
-use crate::modifiers::LayoutChild;
+use crate::layout::modifiers::LayoutChild;
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};

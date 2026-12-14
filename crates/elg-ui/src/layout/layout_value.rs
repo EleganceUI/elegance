@@ -2,7 +2,7 @@
 //! layout of your own reads of its children.
 
 use crate::layout::Layout;
-use crate::modifiers::LayoutChild;
+use crate::layout::modifiers::LayoutChild;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use std::any::{Any, TypeId};

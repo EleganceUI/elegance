@@ -3,12 +3,12 @@
 
 use crate::environment::EnvironmentValues;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, contains};
-use crate::font::{Font, FontKey, Fonts, FontsKey};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::Prop;
-use crate::run_style::TextRun;
 use crate::target::EventBinding;
+use crate::text::font::{Font, FontKey, Fonts, FontsKey};
+use crate::text::run_style::TextRun;
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};

@@ -36,7 +36,7 @@ impl LayoutChild {
     }
 
     /// What a grid reads of the view.
-    pub(crate) fn grid_cell(&self, layout: &mut Layout<'_>) -> crate::grid_view::GridCell {
+    pub(crate) fn grid_cell(&self, layout: &mut Layout<'_>) -> crate::stacks::grid_view::GridCell {
         layout.grid_cell(self.0)
     }
 
@@ -89,7 +89,7 @@ pub trait LayoutModifier: 'static {
     }
 
     /// What a grid reads of the view that it adds to what its content has.
-    fn grid_cell(&self) -> Option<crate::grid_view::GridCell> {
+    fn grid_cell(&self) -> Option<crate::stacks::grid_view::GridCell> {
         None
     }
 }
@@ -176,7 +176,11 @@ impl ElementKind for LayoutModifierElement {
         Self::content(layout, id).is_some_and(|content| content.is_spacer(layout))
     }
 
-    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+    fn grid_cell(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> crate::stacks::grid_view::GridCell {
         let mut own = None;
 
         // Its answer is app code: a panic is reported and counts as none.
@@ -339,7 +343,11 @@ impl ElementKind for PaddingElement {
         )
     }
 
-    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+    fn grid_cell(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> crate::stacks::grid_view::GridCell {
         layout
             .children(id)
             .first()

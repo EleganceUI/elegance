@@ -1,20 +1,20 @@
 //! The menu bar of an app: the menus it gives, as items with titles, shortcuts and actions; what
 //! the platform shows of them; and the bar that is drawn in a window where the system has none.
 
-use crate::branch::If;
 use crate::button::{ButtonExt, PlainButtonStyle};
 use crate::callback;
 use crate::decoration::DecorationExt;
-use crate::font::Font;
-use crate::foreach::ForEach;
 use crate::handlers::EventExt;
+use crate::layout::modifiers::ViewExt;
 use crate::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
-use crate::modifiers::ViewExt;
 use crate::prop::{IntoProp, Prop};
 use crate::separator::Separator;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::text::Text;
+use crate::text::font::Font;
 use crate::theme::ThemeColor;
+use crate::view::branch::If;
+use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};
 use elg_core::Os;
 use elg_geometry::EdgeInsets;
@@ -727,7 +727,7 @@ impl MenuBar {
             .spacing(0.0)
             .child(If::new(Prop::from_fn(move || !shown.get().is_empty()), bar))
             .child(
-                content.frame_flexible(crate::modifiers::FlexibleFrameOptions {
+                content.frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
                     max_width: Some(f32::INFINITY),
                     max_height: Some(f32::INFINITY),
                     ..Default::default()
@@ -836,7 +836,7 @@ pub fn menu_bar_view(
         ))
         .child(Spacer::new())
         .into_view()
-        .frame_flexible(crate::modifiers::FlexibleFrameOptions {
+        .frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
             max_width: Some(f32::INFINITY),
             ..Default::default()
         })

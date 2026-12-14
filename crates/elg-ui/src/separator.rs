@@ -1,7 +1,7 @@
 //! The separator: a thin line between groups, along either axis.
 
 use crate::environment::EnvironmentValues;
-use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;

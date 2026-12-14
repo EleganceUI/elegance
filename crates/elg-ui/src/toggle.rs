@@ -1,6 +1,5 @@
 //! The toggle: an on and off control. A style draws it; the default is a switch.
 
-use crate::branch::If;
 use crate::button::{IntoLabel, over};
 use crate::control::{
     ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
@@ -9,13 +8,14 @@ use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
-use crate::font::FontExt;
-use crate::modifiers::ViewExt;
+use crate::layout::modifiers::ViewExt;
 use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer};
+use crate::text::font::FontExt;
 use crate::theme::{ThemeColor, TintKey};
+use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animation;
 use elg_geometry::Alignment;

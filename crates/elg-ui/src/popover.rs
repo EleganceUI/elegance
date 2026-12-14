@@ -10,7 +10,7 @@ use crate::floating::{
     FloatingPlacement, PopupMotion,
 };
 use crate::floating_view::{FloatingKind, floating_view};
-use crate::modifiers::ViewExt;
+use crate::layout::modifiers::ViewExt;
 use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::theme::ThemeColor;

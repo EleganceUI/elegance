@@ -8,13 +8,13 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind, PointerStyle, contains,
 };
 use crate::layout::Layout;
-use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
 use crate::target::EventBinding;
 use crate::theme::{ThemeColor, TintKey};
-use crate::transition::TransitionExt;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
+use crate::view::transition::TransitionExt;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Transition;
 use elg_geometry::{Alignment, Axis, CornerRadii, Edges, Point, ProposedSize, Rect, Size};
@@ -854,7 +854,7 @@ fn sidebar_column(sidebar: View, options: &NavigationSplitViewOptions) -> View {
 
     match &options.sidebar_visible {
         // Hidden: the other columns have its width.
-        Some(visible) => crate::branch::If::new(
+        Some(visible) => crate::view::branch::If::new(
             visible.clone(),
             column.transition(options.sidebar_transition),
         )

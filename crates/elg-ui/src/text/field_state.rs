@@ -3,11 +3,11 @@
 //! events share it.
 
 use crate::clipboard::ClipboardHandle;
-use crate::editor::{Editor, Geometry, Stop};
 use crate::focus::FocusManager;
-use crate::font::{Font, Fonts};
 use crate::paint::DisplayList;
-use crate::run_style::{RunStyle, TextSpan};
+use crate::text::editor::{Editor, Geometry, Stop};
+use crate::text::font::{Font, Fonts};
+use crate::text::run_style::{RunStyle, TextSpan};
 use crate::tree::{ElementId, WeakTreeRef};
 use elg_core::seconds_now;
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
@@ -303,7 +303,7 @@ impl FieldState {
         if self.editor.is_secure() {
             let characters = self.editor.text()[..byte].chars().count();
 
-            return characters * crate::editor::BULLET.len_utf8();
+            return characters * crate::text::editor::BULLET.len_utf8();
         }
 
         let labelled = self.labelled(byte);

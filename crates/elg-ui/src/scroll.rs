@@ -6,13 +6,13 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
     ScrollEvent, contains,
 };
-use crate::foreach::{IntoItemKey, ItemKey};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
 use crate::target::{EventBinding, HandlerRef};
 use crate::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
+use crate::view::foreach::{IntoItemKey, ItemKey};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation};
 use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};

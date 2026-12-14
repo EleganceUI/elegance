@@ -58,7 +58,11 @@ impl ElementKind for TransitionElement {
         }
     }
 
-    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+    fn grid_cell(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> crate::stacks::grid_view::GridCell {
         layout
             .children(id)
             .first()

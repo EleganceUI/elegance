@@ -6,12 +6,12 @@ use crate::control::{IntoBinding, length_here};
 use crate::decoration::DecorationExt;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::environment_ext::EnvironmentExt;
-use crate::font::{Font, FontExt};
-use crate::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::prop::Prop;
 use crate::shapes::Shape;
 use crate::stacks::HStack;
 use crate::text::Text;
+use crate::text::font::{Font, FontExt};
 use crate::theme::ThemeColor;
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -170,7 +170,7 @@ impl ButtonStyle for SegmentStyle {
         let font = Prop::from_environment(|environment: &EnvironmentValues| {
             Font::system(
                 environment.token_font_size("classic.font.picker.segment.size"),
-                crate::font::Weight::new(
+                crate::text::font::Weight::new(
                     environment.token_font_weight("classic.font.picker.segment.weight"),
                 ),
             )

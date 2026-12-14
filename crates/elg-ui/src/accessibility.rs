@@ -539,7 +539,7 @@ impl ElementKind for AccessibilityElement {
         &mut self,
         layout: &mut crate::layout::Layout<'_>,
         id: ElementId,
-    ) -> crate::grid_view::GridCell {
+    ) -> crate::stacks::grid_view::GridCell {
         layout
             .children(id)
             .first()

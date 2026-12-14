@@ -7,6 +7,8 @@
 //! app code runs inside such a borrow: props are read before the element is changed, and what
 //! leaves the tree, such as the behaviour of a removed element, is dropped after the borrow ends.
 
+pub(crate) mod frame;
+
 use crate::layout::{Layout, LayoutState};
 use crate::paint::DisplayList;
 use crate::target::{EventBinding, EventTarget};
@@ -60,8 +62,8 @@ pub trait ElementKind: Any {
         &mut self,
         _layout: &mut Layout<'_>,
         _element: ElementId,
-    ) -> crate::grid_view::GridCell {
-        crate::grid_view::GridCell::default()
+    ) -> crate::stacks::grid_view::GridCell {
+        crate::stacks::grid_view::GridCell::default()
     }
 
     /// Adds what the element draws, and what is inside it, to `list`.
@@ -132,7 +134,10 @@ pub trait ElementKind: Any {
     }
 
     /// Where the item `key` of a lazy list is along the list, if the element is one that has it.
-    fn item_offset(&self, _key: &crate::foreach::ItemKey) -> Option<(elg_geometry::Axis, f32)> {
+    fn item_offset(
+        &self,
+        _key: &crate::view::foreach::ItemKey,
+    ) -> Option<(elg_geometry::Axis, f32)> {
         None
     }
 
@@ -224,7 +229,7 @@ pub struct Tree {
     after_paint: std::collections::HashMap<ElementId, Rc<dyn Fn()>>,
     /// The elements whose size is told to an observer, once placed.
     pub(crate) size_observers:
-        std::collections::HashMap<ElementId, Rc<crate::size_observer::SizeObserver>>,
+        std::collections::HashMap<ElementId, Rc<crate::layout::size_observer::SizeObserver>>,
     /// The elements that asked, in the layout that is going on or was, to be synced.
     pub(crate) pending_syncs: Vec<ElementId>,
 }
@@ -662,7 +667,7 @@ impl TreeRef {
     pub(crate) fn item_offset(
         &self,
         root: ElementId,
-        key: &crate::foreach::ItemKey,
+        key: &crate::view::foreach::ItemKey,
     ) -> Option<(ElementId, elg_geometry::Axis, f32)> {
         let mut pending = vec![root];
 

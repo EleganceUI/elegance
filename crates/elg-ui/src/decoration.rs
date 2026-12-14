@@ -85,7 +85,11 @@ impl ElementKind for DecorationElement {
         );
     }
 
-    fn grid_cell(&mut self, layout: &mut Layout<'_>, id: ElementId) -> crate::grid_view::GridCell {
+    fn grid_cell(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> crate::stacks::grid_view::GridCell {
         Self::parts(layout, id)
             .map_or_else(Default::default, |(content, _)| layout.grid_cell(content))
     }

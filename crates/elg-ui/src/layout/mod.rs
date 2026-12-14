@@ -1,5 +1,10 @@
 //! Sizing and placing elements.
 
+pub(crate) mod container;
+pub(crate) mod layout_value;
+pub(crate) mod modifiers;
+pub(crate) mod size_observer;
+
 use crate::paint::DisplayList;
 use crate::tree::{ElementId, Tree};
 use elg_animation::{Animated, Animation, ImplicitAnimation, layout_animation};
@@ -93,7 +98,7 @@ impl<'a> Layout<'a> {
     pub fn item_offset(
         &mut self,
         id: ElementId,
-        key: &crate::foreach::ItemKey,
+        key: &crate::view::foreach::ItemKey,
     ) -> Option<(Axis, f32)> {
         self.tree
             .with_taken(id, |_, kind| kind.item_offset(key))
@@ -319,7 +324,7 @@ impl<'a> Layout<'a> {
     }
 
     /// What a grid reads of the view in `id`'s place; see [`ElementKind::grid_cell`].
-    pub fn grid_cell(&mut self, id: ElementId) -> crate::grid_view::GridCell {
+    pub fn grid_cell(&mut self, id: ElementId) -> crate::stacks::grid_view::GridCell {
         self.tree
             .with_taken(id, |tree, kind| kind.grid_cell(&mut Layout::new(tree), id))
             .unwrap_or_default()

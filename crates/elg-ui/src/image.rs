@@ -3,7 +3,6 @@
 
 use crate::effects::EffectsExt;
 use crate::events::contains;
-use crate::font::{Font, FontKey};
 use crate::icons::resolve;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
@@ -11,6 +10,7 @@ use crate::prop::Number;
 use crate::prop::{IntoProp, Prop};
 use crate::raster::{ImageAsset, ImageLimits, ImageSource, load_asset};
 use crate::stacks::{HStack, ZStack};
+use crate::text::font::{Font, FontKey};
 use crate::text::{Text, TextAlignment};
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};

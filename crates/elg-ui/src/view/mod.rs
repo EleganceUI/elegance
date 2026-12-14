@@ -1,7 +1,14 @@
 //! Views, which describe what to mount, and how they are mounted.
 
-use crate::container::container;
+pub(crate) mod branch;
+pub(crate) mod foreach;
+pub(crate) mod lifecycle;
+pub(crate) mod transition;
+pub(crate) mod view_modifier;
+pub(crate) mod when;
+
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::layout::container::container;
 use crate::prop::Prop;
 use crate::row_selection::RowSelection;
 use crate::stacks::VStackLayout;
@@ -167,7 +174,7 @@ pub trait ViewNode {
     }
 
     /// The list, when the view is a `ForEach`.
-    fn as_for_each(&self) -> Option<crate::foreach::ForEach> {
+    fn as_for_each(&self) -> Option<crate::view::foreach::ForEach> {
         None
     }
 }
@@ -213,7 +220,7 @@ impl View {
     }
 
     /// The list, when the view is a `ForEach` itself: what a lazy stack is made of.
-    pub fn as_for_each(&self) -> Option<crate::foreach::ForEach> {
+    pub fn as_for_each(&self) -> Option<crate::view::foreach::ForEach> {
         self.node.as_ref().and_then(|node| node.as_for_each())
     }
 

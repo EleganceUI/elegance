@@ -13,21 +13,21 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, PointerEvent, PointerKind, PointerStyle,
     ScrollEvent, TextInputEvent, contains,
 };
-use crate::field_state::{FieldColors, FieldMetrics, FieldState, Shared, Styler};
 use crate::focus::{FocusKey, FocusManager};
-use crate::font::{FontKey, FontsKey};
 use crate::layout::Layout;
-use crate::modifiers::ViewExt;
+use crate::layout::modifiers::ViewExt;
 use crate::paint::DisplayList;
 use crate::prop::{IntoProp, Prop};
-use crate::run_style::TextSpan;
-use crate::selection::selection_color;
 use crate::shapes::Shape;
 use crate::target::{EventBinding, HandlerRef};
+use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Shared, Styler};
+use crate::text::font::{FontKey, FontsKey};
+use crate::text::run_style::TextSpan;
+use crate::text::selection::selection_color;
+use crate::text::wipe::wipe;
 use crate::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use crate::wipe::wipe;
 use elg_core::throw_usage;
 use elg_geometry::{EdgeInsets, Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
