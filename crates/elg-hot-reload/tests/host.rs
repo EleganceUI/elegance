@@ -368,7 +368,12 @@ fn a_host_that_is_dropped_while_it_builds_ends_the_build_and_what_it_started() {
 
     assert!(alive(sleeper));
 
+    let started = std::time::Instant::now();
+
     drop(host);
+
+    // The drop does not wait for the sleep that holds the output of the build open.
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
 
     let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
 

@@ -2,6 +2,7 @@
 //! panel that shows it. A build ends with the program that started it: the process group that the
 //! shell leads is ended, with the tools the build started.
 
+use elg_platform::process::ProcessTree;
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
@@ -18,6 +19,8 @@ pub struct BuildResult {
 /// A build that is running, or that ended and was not asked yet how.
 pub struct Build {
     child: Child,
+    /// The process and what it started, which end together.
+    tree: ProcessTree,
     output: Arc<Mutex<Vec<String>>>,
     reader: Option<JoinHandle<()>>,
     ended: bool,
@@ -40,6 +43,7 @@ impl Build {
         }
 
         let child = shell.spawn().ok()?;
+        let tree = ProcessTree::of(&child);
 
         // The writers are in the command, which is dropped with it: the reader ends when the build
         // and what it started have closed theirs.
@@ -58,6 +62,7 @@ impl Build {
 
         Some(Self {
             child,
+            tree,
             output,
             reader,
             ended: false,
@@ -96,7 +101,7 @@ impl Build {
     /// Ends the build and what it started.
     pub fn stop(&mut self) {
         if !self.ended {
-            elg_platform::process::kill_process_group(self.child.id());
+            self.tree.kill();
             let _ = self.child.kill();
             let _ = self.child.wait();
 
