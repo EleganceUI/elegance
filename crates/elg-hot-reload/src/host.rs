@@ -426,7 +426,13 @@ fn message(text: &'static str) -> View {
 }
 
 fn badge(inner: &Rc<Inner>) -> View {
-    let status = inner.status;
+    status_badge(inner.status)
+}
+
+/// The badge of a status: Building in blue, the error in red, "Reloaded (N ms)" in green, and nothing
+/// for the other statuses. The host puts it over what it shows, and so can an app that is patched while
+/// it runs.
+pub fn status_badge(status: State<HotReloadStatus>) -> View {
     let text = Prop::from_fn(move || match status.get() {
         HotReloadStatus::Building => "Building…".to_owned(),
         HotReloadStatus::Failed(line) => line,

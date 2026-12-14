@@ -21,7 +21,7 @@ mod watch;
 pub use hash::layout_hash;
 pub use host::{
     HotReload, HotReloadOptions, HotReloadShow, HotReloadStatus, LoadFn, ModuleViews, PreviewViews,
-    load_from_files,
+    load_from_files, status_badge,
 };
 pub use loader::{LoadError, Loader, Module, ModulePreview};
 pub use refusal::{Refusal, check_header};

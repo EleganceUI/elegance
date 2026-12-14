@@ -22,6 +22,9 @@ elegance-macros.workspace = true
 default = ["inspector"]
 # The inspector, the developer tool that F12 opens; off leaves its code out of the build.
 inspector = ["elg-app/inspector"]
+# Hot patching of the running app, by `dx serve --hot-patch --features hotreload`: see `App::window_fn`.
+# Debug builds only.
+hotreload = ["elg-app/hotreload"]
 
 [lints]
 workspace = true

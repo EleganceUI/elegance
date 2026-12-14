@@ -152,6 +152,26 @@ fn main() -> ExitCode {
                     ],
                     &[("ELG_GPU_SOFTWARE", "1")],
                 )
+                // Hot patching, which is a feature that `dx` runs: the handling of what the server says, and that
+                // a patch makes the roots of the windows again.
+                && run(
+                    "cargo",
+                    &[
+                        "clippy",
+                        "-p",
+                        "elg-app",
+                        "--features",
+                        "hotreload",
+                        "--all-targets",
+                        "--",
+                        "-D",
+                        "warnings",
+                    ],
+                )
+                && run(
+                    "cargo",
+                    &["test", "-p", "elg-app", "--features", "hotreload", "--lib"],
+                )
                 && window_smoke()
         }
         "design-tokens" => {

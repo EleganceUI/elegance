@@ -19,6 +19,7 @@ members = [
     "crates/elegance-dylib",
     "crates/elegance-preview",
     "crates/elegance-example-views",
+    "crates/elegance-example-hotpatch",
     "xtask",
 ]
 
@@ -47,6 +48,12 @@ elg-ui = { path = "crates/elg-ui" }
 elg-hot-reload = { path = "crates/elg-hot-reload" }
 elg-app = { path = "crates/elg-app", default-features = false }
 elegance-macros = { path = "crates/elegance-macros" }
+
+# Hot patching of a running app, behind the `hotreload` feature of elg-app: `subsecond` swaps the code of
+# functions through a jump table, and `dioxus-devtools` is the client of the server of `dx`, which builds
+# the patches. The two and `dx` are of one minor version: the messages between them are not versioned.
+subsecond = "=0.7.10"
+dioxus-devtools = { version = "=0.7.10", default-features = false }
 elegance = { path = "crates/elegance" }
 elegance-dylib = { path = "crates/elegance-dylib" }
 

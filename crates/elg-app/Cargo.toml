@@ -16,13 +16,18 @@ elg-reactive.workspace = true
 elg-ui.workspace = true
 elg-render.workspace = true
 elg-text.workspace = true
-
+elg-hot-reload = { workspace = true, optional = true }
+subsecond = { workspace = true, optional = true }
+dioxus-devtools = { workspace = true, optional = true }
 
 [features]
 default = ["inspector"]
 # The inspector, the developer tool that F12 opens. Without it its code is left out, and F12 is
 # the app's.
 inspector = []
+# Hot patching: `window_fn` calls the root of a window through `subsecond`, and the app connects to the
+# server of `dx serve --hot-patch`, which sends the patches. Debug builds only, and run by `dx`.
+hotreload = ["dep:subsecond", "dep:dioxus-devtools", "dep:elg-hot-reload"]
 
 [lints]
 workspace = true

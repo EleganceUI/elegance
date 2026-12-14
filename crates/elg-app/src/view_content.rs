@@ -8,9 +8,10 @@ use elg_platform::{Cursor, InputEvent, TitleBar};
 use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
-    EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, KeyEvent, KeyKind,
-    KeyboardShortcut, MenuBar, MenuRequest, Mount, PointerStyle, PopupHostKey, TextInputState,
-    ThemeColor, TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame, window_layer,
+    EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, IntoView, KeyEvent,
+    KeyKind, KeyboardShortcut, MenuBar, MenuRequest, Mount, PointerStyle, PopupHostKey,
+    TextInputState, ThemeColor, TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame,
+    window_layer,
 };
 use std::rc::Rc;
 
@@ -40,6 +41,22 @@ pub struct ViewContent {
     transparent: bool,
     /// Whether the arrows, Home and End move among what takes focus, as in a menu.
     menu_navigation: bool,
+    /// How the view is made again: for content that was made from a function of the app, which is
+    /// patched while the app runs.
+    root: Option<Rc<dyn Fn() -> View>>,
+    /// The status of patching that the view shows, and which patches and statuses this has seen.
+    #[cfg(feature = "hotreload")]
+    patching: Option<Patching>,
+}
+
+/// What content that is patched while it runs keeps of it.
+#[cfg(feature = "hotreload")]
+struct Patching {
+    status: State<elg_hot_reload::HotReloadStatus>,
+    patches_seen: u64,
+    status_seen: u64,
+    /// Takes "Reloaded" from the badge after a moment.
+    clear: Option<elg_reactive::Timer>,
 }
 
 /// The window, for the views that act on it.
@@ -104,6 +121,11 @@ impl ClipboardBackend for WindowClipboard {
 impl Drop for ViewContent {
     fn drop(&mut self) {
         self.fewer_effects.dispose();
+
+        #[cfg(feature = "hotreload")]
+        if let Some(patching) = &self.patching {
+            patching.status.dispose();
+        }
     }
 }
 
@@ -128,7 +150,108 @@ impl ViewContent {
             access: None,
             transparent: false,
             menu_navigation: false,
+            root: None,
+            #[cfg(feature = "hotreload")]
+            patching: None,
         }
+    }
+
+    /// Content that shows what `root` makes, a function of the app that is called each time the view
+    /// is made, and that is patched while the app runs when it is built with the `hotreload` feature
+    /// and run by `dx serve --hot-patch`: the view is then made again by the new code, in the same
+    /// window, and a badge says how the build went. `root` is called through the patches of
+    /// `subsecond`, which only a function that is named (not a closure that holds something) is.
+    /// What the app keeps outside the views stays, and what the views kept is made again.
+    pub fn from_fn<V: IntoView>(root: impl Fn() -> V + Copy + 'static) -> Self {
+        #[cfg(feature = "hotreload")]
+        {
+            crate::hotreload::connect();
+
+            let status = without_scope(|| State::new(elg_hot_reload::HotReloadStatus::Idle));
+            let make: Rc<dyn Fn() -> View> = Rc::new(move || {
+                let view = subsecond::call(root).into_view();
+
+                elg_ui::ZStack::new()
+                    .alignment(elg_geometry::Alignment::TOP_TRAILING)
+                    .child(view)
+                    .child(elg_hot_reload::status_badge(status))
+                    .into_view()
+            });
+            let mut content = Self::new(make());
+
+            content.root = Some(make);
+            content.patching = Some(Patching {
+                status,
+                patches_seen: crate::hotreload::patches(),
+                status_seen: crate::hotreload::status_version(),
+                clear: None,
+            });
+
+            content
+        }
+
+        #[cfg(not(feature = "hotreload"))]
+        {
+            let make: Rc<dyn Fn() -> View> = Rc::new(move || root().into_view());
+            let mut content = Self::new(make());
+
+            content.root = Some(make);
+
+            content
+        }
+    }
+
+    /// Makes the view again, as new code makes it: what was mounted is let go of, and the next frame
+    /// mounts the new view in a tree of its own.
+    #[cfg(feature = "hotreload")]
+    fn remount(&mut self) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+
+        self.mount = None;
+        self.events = None;
+        self.text_input = None;
+        self.access = None;
+        self.tree = TreeRef::new();
+        self.view = root();
+    }
+
+    /// Whether the code was patched, or what the server said changed, since this looked: the view is
+    /// then made again and the badge is told. True when there is a frame to draw.
+    #[cfg(feature = "hotreload")]
+    fn follow_patches(&mut self) -> bool {
+        let Some(patching) = &mut self.patching else {
+            return false;
+        };
+        let mut redraw = false;
+
+        if let Some(status) = crate::hotreload::status_since(&mut patching.status_seen) {
+            let reloaded = matches!(status, elg_hot_reload::HotReloadStatus::Reloaded(_));
+            let badge = patching.status;
+
+            badge.set(status);
+            redraw = true;
+
+            // As the host of modules does: "Reloaded" goes after 2.5 seconds, and an error stays.
+            patching.clear = reloaded.then(|| {
+                elg_reactive::after(2.5, move || {
+                    if matches!(badge.get(), elg_hot_reload::HotReloadStatus::Reloaded(_)) {
+                        badge.set(elg_hot_reload::HotReloadStatus::Idle);
+                    }
+                })
+            });
+        }
+
+        let patches = crate::hotreload::patches();
+
+        if patches != patching.patches_seen {
+            patching.patches_seen = patches;
+            self.remount();
+            redraw = true;
+        }
+
+        redraw
     }
 
     /// The same content, with no background drawn: where the view does not draw, the window is
@@ -366,6 +489,13 @@ impl WindowContent for ViewContent {
     fn update(&mut self, window: &WindowHandle) -> bool {
         self.connect_clipboard(window);
 
+        #[cfg(feature = "hotreload")]
+        if self.follow_patches() {
+            flush_effects();
+
+            return true;
+        }
+
         let Some(events) = &mut self.events else {
             return false;
         };
@@ -477,5 +607,107 @@ impl WindowContent for ViewContent {
 
     fn changed(&mut self) -> bool {
         self.mount.is_some() && self.tree.take_changed()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elg_ui::{Rectangle, ViewExt};
+    use std::cell::Cell;
+
+    thread_local! {
+        static MADE: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn root() -> impl IntoView {
+        MADE.set(MADE.get() + 1);
+
+        Rectangle.frame(10.0, 10.0)
+    }
+
+    #[test]
+    fn content_from_a_function_makes_the_view_when_it_is_made() {
+        MADE.set(0);
+
+        let content = ViewContent::from_fn(root);
+
+        assert_eq!(MADE.get(), 1);
+        assert!(content.root.is_some());
+    }
+
+    #[cfg(feature = "hotreload")]
+    #[test]
+    fn a_patch_makes_the_view_again_and_nothing_else_does() {
+        use dioxus_devtools::{DevserverMsg, HotReloadMsg};
+
+        let _turn = crate::hotreload::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        MADE.set(0);
+
+        let mut content = ViewContent::from_fn(root);
+
+        assert!(!content.follow_patches(), "nothing was patched");
+        assert_eq!(MADE.get(), 1);
+
+        let patch = DevserverMsg::HotReload(HotReloadMsg {
+            jump_table: Some(crate::hotreload::empty_table()),
+            for_pid: Some(1),
+            ..HotReloadMsg::default()
+        });
+
+        crate::hotreload::handle(patch, 1, &mut |_| Ok(()));
+
+        assert!(content.follow_patches());
+        assert_eq!(MADE.get(), 2, "the root was called again, by the new code");
+        assert!(!content.follow_patches(), "once for each patch");
+    }
+
+    #[cfg(feature = "hotreload")]
+    #[test]
+    fn reloaded_leaves_the_badge_after_a_moment_and_an_error_does_not() {
+        use dioxus_devtools::{DevserverMsg, HotReloadMsg};
+        use elg_hot_reload::HotReloadStatus;
+
+        let _turn = crate::hotreload::TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
+        elg_core::set_time_override(Some(100.0));
+
+        let mut content = ViewContent::from_fn(root);
+        let status = content.patching.as_ref().expect("patching").status;
+        let patch = |pid| {
+            DevserverMsg::HotReload(HotReloadMsg {
+                jump_table: Some(crate::hotreload::empty_table()),
+                for_pid: Some(pid),
+                ms_elapsed: 9,
+                ..HotReloadMsg::default()
+            })
+        };
+
+        crate::hotreload::handle(patch(1), 1, &mut |_| Ok(()));
+        content.follow_patches();
+
+        assert_eq!(status.get(), HotReloadStatus::Reloaded(9));
+
+        elg_reactive::run_due_timers(101.0);
+
+        assert_eq!(status.get(), HotReloadStatus::Reloaded(9));
+
+        elg_reactive::run_due_timers(103.0);
+
+        assert_eq!(status.get(), HotReloadStatus::Idle);
+
+        // An error stays until something else is said.
+        crate::hotreload::handle(DevserverMsg::FullReloadFailed, 1, &mut |_| Ok(()));
+        content.follow_patches();
+        elg_reactive::run_due_timers(200.0);
+
+        assert!(matches!(status.get(), HotReloadStatus::Failed(_)));
+
+        elg_core::set_time_override(None);
     }
 }

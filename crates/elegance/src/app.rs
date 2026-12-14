@@ -22,6 +22,22 @@ impl App {
 
         self
     }
+
+    /// Adds a window that shows what `root` makes, which is a function of the app: it is called when
+    /// the window is made, and again when the code is patched while the app runs, in a build with the
+    /// `hotreload` feature that `dx serve --hot-patch` runs. What the views kept is made again by the
+    /// new code, and what the app keeps outside them stays. `root` must be the name of a function:
+    /// patches reach the code of a function that is named, and not that of a closure that holds
+    /// something.
+    pub fn window_fn<V: IntoView>(
+        &self,
+        desc: WindowDesc,
+        root: impl Fn() -> V + Copy + 'static,
+    ) -> &Self {
+        self.0.window(desc, ViewContent::from_fn(root));
+
+        self
+    }
 }
 
 impl Deref for App {

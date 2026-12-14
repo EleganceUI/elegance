@@ -8,6 +8,8 @@ mod error;
 mod facts;
 mod fonts;
 mod fullscreen;
+#[cfg(feature = "hotreload")]
+mod hotreload;
 #[cfg(feature = "inspector")]
 mod inspector;
 #[cfg(not(feature = "inspector"))]

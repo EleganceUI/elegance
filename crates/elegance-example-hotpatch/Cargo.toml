@@ -1,0 +1,17 @@
+[package]
+name = "elegance-example-hotpatch"
+description = "An app whose root is patched while it runs, by dx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elegance.workspace = true
+
+[features]
+# Patched by `dx serve --hot-patch --features hotreload`.
+hotreload = ["elegance/hotreload"]
+
+[lints]
+workspace = true
