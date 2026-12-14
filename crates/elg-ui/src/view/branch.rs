@@ -1,9 +1,9 @@
 //! A view that is one of two, by a condition: switching ends the views of the one that was, with
 //! what they made, and makes the other.
 
+use crate::environment::prop::{IntoProp, Prop};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Prop};
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Transition, current_animation};

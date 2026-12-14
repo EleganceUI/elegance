@@ -76,7 +76,7 @@ impl ElementKind for ContainerElement {
         "Container"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.name = self.layout.inspect_name();
     }
 

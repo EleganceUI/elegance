@@ -1,14 +1,16 @@
 //! The check box: a box that is checked, empty or mixed. A style draws it; the default is a box.
 
-use crate::button::{IntoLabel, over};
-use crate::control::{ControlState, IntoBinding, label_color, length_here, lower_control};
+use crate::controls::button::{IntoLabel, over};
+use crate::controls::control::{
+    ControlState, IntoBinding, label_color, length_here, lower_control,
+};
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
 use crate::layout::modifiers::ViewExt;
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::HStack;
 use crate::text::font::FontExt;

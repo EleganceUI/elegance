@@ -1,13 +1,13 @@
 //! The picker: one of several options. A style draws it and chooses with it; the default shows every
 //! option as a segment in a rounded track, the chosen one raised.
 
-use crate::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
-use crate::control::{IntoBinding, length_here};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::controls::control::{IntoBinding, length_here};
 use crate::decoration::DecorationExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::prop::Prop;
 use crate::shapes::Shape;
 use crate::stacks::HStack;
 use crate::text::Text;

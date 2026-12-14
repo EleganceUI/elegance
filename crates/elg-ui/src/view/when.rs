@@ -1,9 +1,9 @@
 //! A view that is there while a condition holds: it takes no room, draws nothing and is not hit while
 //! it is not.
 
+use crate::environment::prop::{IntoProp, Prop};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Prop};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};

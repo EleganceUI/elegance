@@ -1,25 +1,25 @@
 //! The text field and the text area: a line of text, or several, that the person using the app edits.
 //! A style draws the box around the text; the text and the editing are the field's own.
 
-use crate::callback;
-use crate::clipboard::ClipboardKey;
-use crate::control::IntoBinding;
+use crate::controls::control::IntoBinding;
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::clipboard::ClipboardKey;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
-use crate::event_element::DisabledKey;
+use crate::events::callback;
+use crate::events::event_element::DisabledKey;
+use crate::events::focus::{FocusKey, FocusManager};
+use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, PointerEvent, PointerKind, PointerStyle,
     ScrollEvent, TextInputEvent, contains,
 };
-use crate::focus::{FocusKey, FocusManager};
 use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
-use crate::target::{EventBinding, HandlerRef};
 use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Shared, Styler};
 use crate::text::font::{FontKey, FontsKey};
 use crate::text::run_style::TextSpan;
@@ -851,7 +851,7 @@ pub struct RoundedBorderTextFieldStyle;
 
 impl TextFieldStyle for RoundedBorderTextFieldStyle {
     fn make_body(&self, field: TextFieldConfiguration) -> View {
-        let tokens = crate::control::length_here;
+        let tokens = crate::controls::control::length_here;
         let radius = tokens("classic.radius.text_field");
         let padding = EdgeInsets::symmetric(
             tokens("classic.padding.text_field.x"),

@@ -82,7 +82,7 @@ see, in Rust that reads like Rust.
 
 Most work happens in `elg-ui`. The things below are easy to break and are not obvious from one file.
 
-- **Elements.** Elements live in an arena (`tree.rs`) and are addressed by `ElementId`. An
+- **Elements.** Elements live in an arena (`tree/mod.rs`) and are addressed by `ElementId`. An
   `ElementKind` gets taken out of its slot while one of its methods runs, so a method that needs the
   tree goes through the `Layout` or the `TreeRef` it is given. A view is lowered into elements by
   `ViewNode::lower`, inside the scope of its mount.
@@ -114,7 +114,7 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   as long as the `Scope` that was current when they were made; do not `.clone()` them. A stale handle errors
   when read and ignores writes. State that views share but none owns (a cached image, a window's own flags)
   is made with `without_scope` and ended with `dispose` in a `Drop`. App actions are `FnMut` and go through
-  `callback.rs`, which skips a call made while the action runs.
+  `events/callback.rs`, which skips a call made while the action runs.
 - **Accessibility.** Elements describe themselves with `accessibility`; settings from the
   `accessibility_*` modifiers travel down to the element they describe. Controls that take presses
   are lowered with `lower_control_with` and get the button role and click action.

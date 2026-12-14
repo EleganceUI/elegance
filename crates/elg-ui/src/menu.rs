@@ -3,14 +3,16 @@
 //! Escape closes, Left leaves a submenu and Right enters one.
 
 use crate::accessibility::AccessibilityExt;
-use crate::button::{ButtonConfiguration, ButtonStyleKey};
-use crate::callback;
-use crate::control::{ControlOptions, lower_control_with};
+use crate::controls::button::{ButtonConfiguration, ButtonStyleKey};
+use crate::controls::control::{ControlOptions, lower_control_with};
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
-use crate::event_element::{DisabledKey, handled, handled_then, handler_ref};
+use crate::events::callback;
+use crate::events::event_element::{DisabledKey, handled, handled_then, handler_ref};
+use crate::events::focus::FocusKey;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
 };
@@ -20,11 +22,9 @@ use crate::floating::{
 };
 use crate::floating_layer::MenuLevelKey;
 use crate::floating_view::{FloatingKind, floating_view};
-use crate::focus::FocusKey;
 use crate::icon::{Icon, icon};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::popover::panel_shadow;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::text::Text;
@@ -582,7 +582,10 @@ pub struct MenuButton {
 }
 
 impl MenuButton {
-    pub fn new(label: impl crate::button::IntoLabel, menu: impl Fn() -> View + 'static) -> Self {
+    pub fn new(
+        label: impl crate::controls::button::IntoLabel,
+        menu: impl Fn() -> View + 'static,
+    ) -> Self {
         Self {
             label: label.into_label(),
             menu: Rc::new(menu),

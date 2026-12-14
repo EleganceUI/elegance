@@ -1,8 +1,8 @@
 //! Colours by what they are for, in a light and a dark scheme, and the environment values that
 //! choose among them.
 
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::prop::{IntoProp, Prop};
 use crate::tokens::Tokens;
 use crate::view::{IntoView, View};
 use elg_paint::{Color, ShapeStyle};
@@ -328,7 +328,7 @@ impl IntoProp<f32> for ThemeBlur {
 pub trait TintExt: IntoView + Sized {
     /// The accent colour of the controls inside, which is the accent of the theme unless set.
     fn tint(self, color: impl IntoProp<Color>) -> View {
-        use crate::environment_ext::EnvironmentExt;
+        use crate::environment::environment_ext::EnvironmentExt;
 
         self.environment::<TintKey>(color)
     }

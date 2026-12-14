@@ -7,12 +7,12 @@
 //! fraction on a track in the outline colour. The sizes are the tokens
 //! `classic.size.progress.*` and `classic.stroke.progress.ring_line`.
 
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::stroke_command;
 use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};

@@ -1,7 +1,7 @@
 //! How the tracks of a grid take their sizes.
 
+use crate::environment::prop::Number;
 use crate::layout::DEFAULT_STACK_SPACING;
-use crate::prop::Number;
 use elg_core::clamped_cast;
 use elg_geometry::Alignment;
 

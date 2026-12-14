@@ -2,9 +2,10 @@
 
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
-use crate::event_element::handled;
+use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
@@ -13,7 +14,6 @@ use crate::floating::{
 use crate::floating_view::{FloatingKind, floating_view};
 use crate::layout::modifiers::ViewExt;
 use crate::popover::panel_shadow;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
@@ -199,7 +199,7 @@ impl ViewNode for TooltipNode {
         let delay = self.options.delay;
 
         handled(anchor, move |_| {
-            crate::event_element::handler_ref(TooltipHandler { shown, delay })
+            crate::events::event_element::handler_ref(TooltipHandler { shown, delay })
         })
         .lower(context)
     }

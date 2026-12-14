@@ -1,10 +1,10 @@
 //! Decoration: a second view drawn behind, in front of, or as a mask of a view, without changing
 //! its layout.
 
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::layout::{Layout, aligned_position};
 use crate::paint::{DisplayList, draw_bounds};
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::{IntoShape, Shape};
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -43,7 +43,7 @@ impl ElementKind for DecorationElement {
         "Decoration"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.detail = match self.placement {
             Placement::Behind => "Background",
             Placement::InFront => "Overlay",

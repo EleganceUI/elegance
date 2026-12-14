@@ -1,9 +1,9 @@
 //! A picture that is fetched from a URL: a view of the phase it is in, loading, shown or failed.
 
+use crate::controls::progress::Progress;
+use crate::environment::prop::Prop;
 use crate::image::Image;
 use crate::layout::modifiers::{ContentMode, ViewExt};
-use crate::progress::Progress;
-use crate::prop::Prop;
 use crate::raster::{ImageLimits, probe_image};
 use crate::text::font::FontExt;
 use crate::theme::ThemeColor;

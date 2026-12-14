@@ -2,7 +2,7 @@
 //! method, and the history. It knows no pixels; where the caret can stop, and on which line, is told to
 //! it as a [`Geometry`].
 
-use crate::clipboard::ClipboardHandle;
+use crate::environment::clipboard::ClipboardHandle;
 use crate::events::{KeyEvent, KeyKind, TextInputEvent};
 use crate::text::wipe::{wipe, wipe_in_place};
 use elg_platform::{Key, Modifiers, primary_modifier, word_modifier};

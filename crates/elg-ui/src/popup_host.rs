@@ -68,15 +68,17 @@ impl EnvironmentValues {
     pub fn for_popup(&self) -> EnvironmentValues {
         let mut environment = self.clone();
 
-        environment.set::<crate::focus::FocusKey>(None);
+        environment.set::<crate::events::focus::FocusKey>(None);
         environment.set::<crate::floating_layer::FloatingLayerKey>(None);
         environment.set::<crate::floating_layer::ContainerLayerKey>(None);
         environment.set::<crate::floating_layer::MenuLevelKey>(-1);
         environment.set::<crate::scroll::ScrollInfoKey>(None);
-        environment.set::<crate::event_element::InControlKey>(false);
-        environment.set::<crate::event_element::PointerStyleGivenKey>(false);
+        environment.set::<crate::events::event_element::InControlKey>(false);
+        environment.set::<crate::events::event_element::PointerStyleGivenKey>(false);
         environment.set::<crate::popup_host::PopupHostKey>(None);
-        environment.set::<crate::window_host::WindowKey>(crate::window_host::WindowRef::none());
+        environment.set::<crate::window::window_host::WindowKey>(
+            crate::window::window_host::WindowRef::none(),
+        );
 
         environment
     }

@@ -5,8 +5,8 @@
 
 use crate::decoration::DecorationExt;
 use crate::effects::{Effects, effected};
-use crate::event_element::{handled, handler_ref};
 use crate::events::EventHandler;
+use crate::events::event_element::{handled, handler_ref};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::Alignment;
@@ -89,7 +89,7 @@ pub trait EffectModifier: 'static {
 }
 
 /// The handler that an [`EventModifier`] makes for one mounted view.
-pub struct Handler(crate::target::HandlerRef);
+pub struct Handler(crate::events::target::HandlerRef);
 
 impl Handler {
     pub fn new(handler: impl EventHandler + 'static) -> Self {

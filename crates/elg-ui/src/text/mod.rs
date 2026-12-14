@@ -11,13 +11,13 @@ pub(crate) mod text_field;
 pub(crate) mod wipe;
 
 use crate::environment::EnvironmentValues;
-use crate::event_element::{DisabledKey, InControlKey, PointerStyleGivenKey};
+use crate::environment::prop::{IntoProp, Prop};
+use crate::events::event_element::{DisabledKey, InControlKey, PointerStyleGivenKey};
+use crate::events::focus::FocusKey;
+use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, PointerStyle, contains};
-use crate::focus::FocusKey;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Prop};
-use crate::target::EventBinding;
 use crate::text::font::{Font, FontKey, Fonts, FontsKey, Weight};
 use crate::text::selection::{Selectable, SelectionSlot, selection_color};
 use crate::theme::ForegroundKey;
@@ -230,10 +230,10 @@ impl ElementKind for TextElement {
         "Text"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         let data = self.data.borrow();
 
-        out.detail = crate::inspect::detail_of(&data.content);
+        out.detail = crate::accessibility::inspect::detail_of(&data.content);
         out.property(
             "line limit",
             if data.line_limit == 0 {
@@ -489,7 +489,7 @@ impl ViewNode for Text {
             id: None,
             slot,
         }));
-        let handler: crate::target::HandlerRef =
+        let handler: crate::events::target::HandlerRef =
             Rc::new(RefCell::new(TextSelector { data: data.clone() }));
         let id = context.tree().insert(TextElement {
             data: data.clone(),

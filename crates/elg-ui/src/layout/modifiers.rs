@@ -1,10 +1,10 @@
 //! Modifiers that take part in layout: they wrap one view and decide what it is offered, what size
 //! the whole has, and where the view goes.
 
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::layout::{Layout, aligned_position};
 use crate::paint::DisplayList;
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code, throw_usage};
@@ -112,7 +112,7 @@ impl ElementKind for LayoutModifierElement {
         "LayoutModifier"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.name = self.modifier.inspect_name();
     }
 
@@ -315,7 +315,7 @@ impl ElementKind for PaddingElement {
         "Padding"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         let insets = self.insets;
 
         out.property(

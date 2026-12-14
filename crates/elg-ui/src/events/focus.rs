@@ -2,8 +2,8 @@
 //! the views that follow whether focus is inside them.
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::events::target::EventTarget;
 use crate::events::{EventHandler, FocusRole};
-use crate::target::EventTarget;
 use crate::text::selection::SelectionSlot;
 use crate::tree::{ElementId, TreeRef, WeakTreeRef};
 use std::cell::RefCell;

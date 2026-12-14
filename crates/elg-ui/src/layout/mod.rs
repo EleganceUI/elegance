@@ -212,7 +212,7 @@ impl<'a> Layout<'a> {
     }
 
     /// How far what is drawn inside the element is from where it was laid out: the offsets of the
-    /// elements above it, as [`TreeRef::drawn_shift`] gives them.
+    /// elements above it, as [`TreeRef::drawn_shift`](crate::tree::TreeRef::drawn_shift) gives them.
     pub fn drawn_shift(&self, id: ElementId) -> Point {
         let mut shift = Point::default();
         let mut above = self.tree.get(id).and_then(|content| content.parent);
@@ -323,7 +323,7 @@ impl<'a> Layout<'a> {
         if priority.is_nan() { 0.0 } else { priority }
     }
 
-    /// What a grid reads of the view in `id`'s place; see [`ElementKind::grid_cell`].
+    /// What a grid reads of the view in `id`'s place; see [`ElementKind::grid_cell`](crate::tree::ElementKind::grid_cell).
     pub fn grid_cell(&mut self, id: ElementId) -> crate::stacks::grid_view::GridCell {
         self.tree
             .with_taken(id, |tree, kind| kind.grid_cell(&mut Layout::new(tree), id))

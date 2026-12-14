@@ -1,6 +1,10 @@
 //! Values inherited down the view tree: set with a modifier, read by the views below.
 
-use crate::prop::{IntoProp, Prop};
+pub(crate) mod clipboard;
+pub(crate) mod environment_ext;
+pub(crate) mod prop;
+
+use crate::environment::prop::{IntoProp, Prop};
 use elg_core::throw_usage;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;

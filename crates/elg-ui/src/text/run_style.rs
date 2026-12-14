@@ -224,7 +224,7 @@ impl TextRun {
     /// What a tap on the run does: the pointer is pressed on it with the left button and let go on
     /// it. A press on another run, or on none, and a release elsewhere, are not a tap.
     pub fn on_tap(mut self, action: impl FnMut() + 'static) -> Self {
-        self.on_tap = Some(crate::callback::action(action));
+        self.on_tap = Some(crate::events::callback::action(action));
 
         self
     }

@@ -1,15 +1,15 @@
 //! The scroll view: content that is larger than the room it has, shown through it and moved by the
 //! wheel, the keys, the scroll bars, and what takes focus.
 
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
     ScrollEvent, contains,
 };
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Prop};
-use crate::target::{EventBinding, HandlerRef};
 use crate::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
 use crate::view::foreach::{IntoItemKey, ItemKey};

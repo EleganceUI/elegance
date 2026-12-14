@@ -1,7 +1,7 @@
 //! Telling a view how big it is in device pixels: after it is laid out, and when its size or the
 //! scale of the display changes.
 
-use crate::callback;
+use crate::events::callback;
 use crate::tree::{ElementId, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::PixelSize;

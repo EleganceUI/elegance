@@ -4,12 +4,12 @@
 //! and not the elements: what it holds can go from the tree at any time, and is let go of, with a
 //! cancel for what had begun, the next time the dispatcher is used.
 
+use crate::events::focus::{FocusManager, is_stop};
+use crate::events::target::EventTarget;
 use crate::events::{
     EventPhase, EventResult, FocusRole, GesturePriority, KeyEvent, KeyKind, MagnifyEvent,
     PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
-use crate::focus::{FocusManager, is_stop};
-use crate::target::EventTarget;
 use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
@@ -86,7 +86,7 @@ struct DropSession {
     files: Vec<std::path::PathBuf>,
     text: Option<String>,
     location: Point,
-    target: Option<(ElementId, crate::drop::DropBinding)>,
+    target: Option<(ElementId, crate::events::drop::DropBinding)>,
 }
 
 /// Tells the gesture that watched a press, whether the view is disabled or not, that it is over.
@@ -510,7 +510,7 @@ impl EventDispatcher {
     }
 
     /// Makes `found` the target, and tells the one that was and the one that is.
-    fn retarget(&mut self, found: Option<(ElementId, crate::drop::DropBinding)>) {
+    fn retarget(&mut self, found: Option<(ElementId, crate::events::drop::DropBinding)>) {
         let same = match (&self.dropping.target, &found) {
             (Some((before, _)), Some((now, _))) => before == now,
             (None, None) => true,
@@ -537,7 +537,7 @@ impl EventDispatcher {
         );
     }
 
-    fn tell_targeted(&self, binding: Option<&crate::drop::DropBinding>, targeted: bool) {
+    fn tell_targeted(&self, binding: Option<&crate::events::drop::DropBinding>, targeted: bool) {
         if let Some(action) = binding.and_then(|binding| binding.targeted.clone()) {
             run_app_code(AppCode::EventHandler, || action(targeted));
         }
@@ -545,9 +545,12 @@ impl EventDispatcher {
 
     /// The view under `location` that takes what is dragged: the innermost that takes files if
     /// there are files and one does, else the innermost that takes text.
-    fn drop_target_at(&self, location: Point) -> Option<(ElementId, crate::drop::DropBinding)> {
+    fn drop_target_at(
+        &self,
+        location: Point,
+    ) -> Option<(ElementId, crate::events::drop::DropBinding)> {
         let ids = self.tree.hit_test(self.root, location);
-        let takes = |wants: fn(&crate::drop::DropBinding) -> bool| {
+        let takes = |wants: fn(&crate::events::drop::DropBinding) -> bool| {
             ids.iter().rev().find_map(|id| {
                 let binding = self.tree.event_target(*id)?.drop_binding()?;
 

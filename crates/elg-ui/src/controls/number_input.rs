@@ -1,24 +1,24 @@
 //! The number input: a number that is typed, stepped with arrows or the keys, or scrubbed by
 //! dragging. A style draws the box around the field and the arrows.
 
-use crate::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
-use crate::control::{IntoBinding, length_here};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
+use crate::controls::control::{IntoBinding, length_here};
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
-use crate::event_element::DisabledKey;
+use crate::events::event_element::DisabledKey;
+use crate::events::handlers::EventExt;
+use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, PointerStyle,
 };
-use crate::handlers::EventExt;
 use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Number, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, VStack};
-use crate::target::{EventBinding, HandlerRef};
 use crate::text::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
 use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{ElementId, ElementKind};

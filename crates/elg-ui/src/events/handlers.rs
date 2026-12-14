@@ -1,23 +1,23 @@
 //! The handlers that views are given with modifiers, and the modifiers.
 
-use crate::callback;
 use crate::environment::EnvironmentValues;
-use crate::environment_ext::EnvironmentExt;
-use crate::event_element::{
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::{IntoProp, Prop};
+use crate::events::callback;
+use crate::events::event_element::{
     DisabledKey, HoverDelayKey, InControlKey, PointerStyleGivenKey, handled, handled_marking,
     handled_then, handler_ref,
+};
+use crate::events::focus::{FocusKey, FocusScopeHandler};
+use crate::events::gestures::{
+    DragEvent, DragGesture, Gesture, LongPressGesture, MagnifyGesture, RotateGesture,
+    TwoFingerDoubleTapGesture,
 };
 use crate::events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
     HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent, PointerKind, PointerStyle,
     RotateEvent, ScrollEvent, TextInputEvent, contains,
 };
-use crate::focus::{FocusKey, FocusScopeHandler};
-use crate::gestures::{
-    DragEvent, DragGesture, Gesture, LongPressGesture, MagnifyGesture, RotateGesture,
-    TwoFingerDoubleTapGesture,
-};
-use crate::prop::{IntoProp, Prop};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View};
 use elg_geometry::{Point, Rect};

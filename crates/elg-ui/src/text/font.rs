@@ -1,9 +1,9 @@
 //! Fonts as views ask for them: a family, a size, a weight and a slant, and the registered fonts
 //! that they are drawn with.
 
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::theme::ForegroundKey;
 use crate::view::{IntoView, View};
 use elg_paint::Color;
@@ -259,14 +259,14 @@ impl EnvironmentKey for FontsKey {
 pub trait FontExt: IntoView + Sized {
     /// The font of the text inside, unless it is given another.
     fn font(self, font: impl IntoProp<Font>) -> View {
-        use crate::environment_ext::EnvironmentExt;
+        use crate::environment::environment_ext::EnvironmentExt;
 
         self.environment::<FontKey>(font)
     }
 
     /// The weight of the font inside, which keeps its size and family.
     fn font_weight(self, weight: impl IntoProp<Weight>) -> View {
-        use crate::environment_ext::EnvironmentExt;
+        use crate::environment::environment_ext::EnvironmentExt;
 
         let weight: Prop<Weight> = weight.into_prop();
 
@@ -277,7 +277,7 @@ pub trait FontExt: IntoView + Sized {
 
     /// The colour of the text and the shapes that are not filled in another.
     fn foreground_style(self, color: impl IntoProp<Color>) -> View {
-        use crate::environment_ext::EnvironmentExt;
+        use crate::environment::environment_ext::EnvironmentExt;
 
         self.environment::<ForegroundKey>(color)
     }

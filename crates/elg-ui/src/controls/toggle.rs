@@ -1,16 +1,16 @@
 //! The toggle: an on and off control. A style draws it; the default is a switch.
 
-use crate::button::{IntoLabel, over};
-use crate::control::{
+use crate::controls::button::{IntoLabel, over};
+use crate::controls::control::{
     ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
 };
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
 use crate::layout::modifiers::ViewExt;
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::{HStack, Spacer};
 use crate::text::font::FontExt;

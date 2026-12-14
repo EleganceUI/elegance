@@ -1,9 +1,9 @@
 //! Shapes, which fill what they are offered, and where they are hit.
 
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::layout::Layout;
 use crate::paint::{DisplayList, is_clear};
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::theme::ForegroundKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -730,7 +730,7 @@ impl ElementKind for ShapeElement {
         "Shape"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.detail = match &self.kind {
             ShapeKind::Rectangle => "Rectangle".to_owned(),
             ShapeKind::RoundedRectangle(radii) => format!("RoundedRectangle {}", radii.top_left),

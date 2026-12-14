@@ -1,10 +1,12 @@
 //! What a screen reader is told: a tree of nodes with a role, a name, a value and what can be done
 //! to them, built from the elements of a window, and the modifiers that say what a view is.
 
-use crate::callback;
+pub(crate) mod inspect;
+
 use crate::environment::EnvironmentValues;
-use crate::event_element::DisabledKey;
-use crate::prop::{IntoProp, Prop};
+use crate::environment::prop::{IntoProp, Prop};
+use crate::events::callback;
+use crate::events::event_element::DisabledKey;
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{ProposedSize, Rect, Size};
@@ -723,7 +725,7 @@ impl<V: IntoView> AccessibilityExt for V {}
 pub fn perform_access_request(
     elements: &TreeRef,
     root: ElementId,
-    focus: &crate::focus::FocusManager,
+    focus: &crate::events::focus::FocusManager,
     tree: &AccessTree,
     target: u64,
     action: &AccessibilityAction,

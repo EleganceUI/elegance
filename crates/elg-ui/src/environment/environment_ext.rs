@@ -1,7 +1,7 @@
 //! Setting a value of the environment for a view and what is inside it.
 
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::prop::{IntoProp, Prop};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use std::rc::Rc;

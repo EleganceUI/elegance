@@ -7,8 +7,8 @@
 #[rustfmt::skip]
 mod default_tokens;
 
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::prop::{IntoProp, Prop};
 use crate::theme::{ColorScheme, ColorSchemeKey, Theme};
 use crate::tree::ElementId;
 use crate::view::{IntoView, LowerContext, View, ViewNode};

@@ -2,11 +2,11 @@
 //! own, laid out and wrapped as one text.
 
 use crate::environment::EnvironmentValues;
+use crate::environment::prop::Prop;
+use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, contains};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::Prop;
-use crate::target::EventBinding;
 use crate::text::font::{Font, FontKey, Fonts, FontsKey};
 use crate::text::run_style::TextRun;
 use crate::theme::ForegroundKey;
@@ -196,10 +196,10 @@ impl ElementKind for StyledElement {
         "StyledText"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         let data = self.data.borrow();
 
-        out.detail = crate::inspect::detail_of(&data.text);
+        out.detail = crate::accessibility::inspect::detail_of(&data.text);
         out.property("runs", data.runs.len().to_string());
     }
 
@@ -353,7 +353,7 @@ impl ViewNode for StyledText {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let fonts = untrack(|| context.environment().get::<FontsKey>());
         let data = Rc::new(RefCell::new(StyledData::new(self.runs.clone(), fonts)));
-        let handler: crate::target::HandlerRef =
+        let handler: crate::events::target::HandlerRef =
             Rc::new(RefCell::new(Tapper { data: data.clone() }));
         let id = context.tree().insert(StyledElement {
             data,

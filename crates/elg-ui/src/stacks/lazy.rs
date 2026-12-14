@@ -2,11 +2,11 @@
 //! visible part of the scroll view around are made. The sizes of the others are estimated from the
 //! sizes seen so far.
 
-use crate::control::length_here;
+use crate::controls::control::length_here;
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};

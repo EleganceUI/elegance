@@ -1,9 +1,9 @@
 //! The ring around the view that has keyboard focus.
 
 use crate::environment::EnvironmentValues;
-use crate::focus::{FocusKey, FocusManager};
+use crate::environment::prop::Prop;
+use crate::events::focus::{FocusKey, FocusManager};
 use crate::paint::DisplayList;
-use crate::prop::Prop;
 use crate::theme::TintKey;
 use crate::tree::ElementId;
 use elg_geometry::{CornerRadii, Rect};

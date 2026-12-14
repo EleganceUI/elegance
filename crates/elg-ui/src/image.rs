@@ -2,12 +2,12 @@
 //! one.
 
 use crate::effects::EffectsExt;
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::events::contains;
 use crate::icons::resolve;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::raster::{ImageAsset, ImageLimits, ImageSource, load_asset};
 use crate::stacks::{HStack, ZStack};
 use crate::text::font::{Font, FontKey};
@@ -284,7 +284,7 @@ impl ViewNode for RasterNode {
 
 /// A title with an icon in front of it.
 pub struct Label {
-    title: crate::prop::Prop<String>,
+    title: crate::environment::prop::Prop<String>,
     icon: Image,
 }
 

@@ -9,9 +9,9 @@
 
 pub(crate) mod frame;
 
+use crate::events::target::{EventBinding, EventTarget};
 use crate::layout::{Layout, LayoutState};
 use crate::paint::DisplayList;
-use crate::target::{EventBinding, EventTarget};
 use elg_core::throw_usage;
 use elg_geometry::{Point, ProposedSize, Size};
 use elg_reactive::DeferEffects;
@@ -156,7 +156,7 @@ pub trait ElementKind: Any {
     /// What a tool that shows the tree is told of the element, besides its name: a detail, and
     /// properties. Runs inside a borrow of the tree, so it must only read what the element keeps,
     /// without tracking.
-    fn inspect(&self, _out: &mut crate::inspect::Inspection) {}
+    fn inspect(&self, _out: &mut crate::accessibility::inspect::Inspection) {}
 
     /// How far what is inside the element is drawn, and hit, from where it was laid out.
     fn content_offset(&self) -> Point {
@@ -514,7 +514,7 @@ impl TreeRef {
     /// Every element under `root`, `root` included, an element before what is in it, with its
     /// frame in the window and what its layout was last asked. What is leaving comes after what
     /// stays, and says so.
-    pub fn inspect_rows(&self, root: ElementId) -> Vec<crate::inspect::InspectRow> {
+    pub fn inspect_rows(&self, root: ElementId) -> Vec<crate::accessibility::inspect::InspectRow> {
         let tree = self.borrow();
         let mut rows = Vec::new();
         // What is still to be read: the element, how deep, how far its parent shifts what is in it,
@@ -530,7 +530,7 @@ impl TreeRef {
                 .as_ref()
                 .map(|kind| kind.exiting_children())
                 .unwrap_or_default();
-            let mut info = crate::inspect::Inspection::default();
+            let mut info = crate::accessibility::inspect::Inspection::default();
 
             if let Some(kind) = &content.kind {
                 info.name = kind.name().to_owned();
@@ -563,7 +563,7 @@ impl TreeRef {
                 );
             }
 
-            rows.push(crate::inspect::InspectRow {
+            rows.push(crate::accessibility::inspect::InspectRow {
                 id,
                 key: id.number(),
                 depth,

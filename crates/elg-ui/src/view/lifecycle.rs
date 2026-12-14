@@ -78,7 +78,7 @@ pub trait LifecycleExt: IntoView + Sized {
     fn on_appear(self, action: impl FnMut() + 'static) -> View {
         View::new(Lifecycle {
             content: self.into_view(),
-            appear: Some(crate::callback::action(action)),
+            appear: Some(crate::events::callback::action(action)),
             disappear: None,
         })
     }
@@ -89,7 +89,7 @@ pub trait LifecycleExt: IntoView + Sized {
         View::new(Lifecycle {
             content: self.into_view(),
             appear: None,
-            disappear: Some(crate::callback::action(action)),
+            disappear: Some(crate::events::callback::action(action)),
         })
     }
 }

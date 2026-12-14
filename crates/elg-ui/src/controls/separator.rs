@@ -1,9 +1,9 @@
 //! The separator: a thin line between groups, along either axis.
 
 use crate::environment::EnvironmentValues;
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::theme::ThemeColor;
 use crate::tree::ElementId;
@@ -75,11 +75,13 @@ impl ViewNode for Separator {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let thickness = self
             .thickness
-            .unwrap_or_else(|| crate::control::length_here("classic.size.separator.thickness"))
+            .unwrap_or_else(|| {
+                crate::controls::control::length_here("classic.size.separator.thickness")
+            })
             .max(0.0);
         let inset = self
             .inset
-            .unwrap_or_else(|| crate::control::length_here("classic.inset.separator"));
+            .unwrap_or_else(|| crate::controls::control::length_here("classic.inset.separator"));
         let color = self
             .color
             .clone()

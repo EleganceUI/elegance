@@ -1,14 +1,14 @@
 //! The menu bar of an app: the menus it gives, as items with titles, shortcuts and actions; what
 //! the platform shows of them; and the bar that is drawn in a window where the system has none.
 
-use crate::button::{ButtonExt, PlainButtonStyle};
-use crate::callback;
+use crate::controls::button::{ButtonExt, PlainButtonStyle};
+use crate::controls::separator::Separator;
 use crate::decoration::DecorationExt;
-use crate::handlers::EventExt;
+use crate::environment::prop::{IntoProp, Prop};
+use crate::events::callback;
+use crate::events::handlers::EventExt;
 use crate::layout::modifiers::ViewExt;
 use crate::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
-use crate::prop::{IntoProp, Prop};
-use crate::separator::Separator;
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::text::Text;
 use crate::text::font::Font;

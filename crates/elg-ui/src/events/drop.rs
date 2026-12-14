@@ -1,10 +1,10 @@
 //! Drops from outside the app: files dragged over a window and let go on a view that takes them.
 
-use crate::callback;
 use crate::environment::EnvironmentValues;
-use crate::event_element::{DisabledKey, handled};
 use crate::events::EventHandler;
-use crate::target::HandlerRef;
+use crate::events::callback;
+use crate::events::event_element::{DisabledKey, handled};
+use crate::events::target::HandlerRef;
 use crate::view::{IntoView, View};
 use elg_core::throw_usage;
 use elg_geometry::Point;

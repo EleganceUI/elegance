@@ -1,25 +1,25 @@
 //! The slider: a value in a range picked by dragging a thumb along a track, or with the keys. A
 //! style draws its three parts, which the slider places itself.
 
-use crate::callback;
-use crate::control::{IntoBinding, length_here, shadow_here};
+use crate::controls::control::{IntoBinding, length_here, shadow_here};
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
-use crate::event_element::{DisabledKey, InControlKey};
+use crate::events::callback;
+use crate::events::event_element::{DisabledKey, InControlKey};
+use crate::events::focus_ring::Ring;
+use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
-use crate::focus_ring::Ring;
 use crate::layout::Layout;
 use crate::layout::modifiers::{FrameOptions, ViewExt};
 use crate::paint::DisplayList;
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Shape;
 use crate::stacks::ZStack;
-use crate::target::{EventBinding, HandlerRef};
 use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -514,7 +514,7 @@ impl Default for Shared {
 
 struct SliderElement {
     binding: EventBinding,
-    focus: Option<(crate::focus::FocusManager, Ring)>,
+    focus: Option<(crate::events::focus::FocusManager, Ring)>,
     shared: Rc<Shared>,
     /// What a screen reader is told of it.
     access: Option<crate::accessibility::AccessibilitySpec>,

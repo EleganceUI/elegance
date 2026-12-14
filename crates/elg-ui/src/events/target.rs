@@ -1,7 +1,7 @@
 //! An element's handler as the dispatcher uses it, with what a disabled view still hears.
 
 use crate::environment::EnvironmentValues;
-use crate::event_element::HoverDelayKey;
+use crate::events::event_element::HoverDelayKey;
 use crate::events::{
     EventHandler, EventPhase, EventResult, FocusRole, GestureRecognizer, HoverDelay, KeyEvent,
     MagnifyEvent, PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent,
@@ -189,7 +189,7 @@ impl EventTarget {
         self.with(|handler| handler.drags_window())
     }
 
-    pub(crate) fn drop_binding(&self) -> Option<crate::drop::DropBinding> {
+    pub(crate) fn drop_binding(&self) -> Option<crate::events::drop::DropBinding> {
         self.with(|handler| handler.drop_binding())
     }
 

@@ -3,15 +3,15 @@
 
 use crate::decoration::DecorationExt;
 use crate::environment::EnvironmentValues;
-use crate::event_element::handler_ref;
+use crate::environment::prop::{IntoProp, Prop};
+use crate::events::event_element::handler_ref;
+use crate::events::target::EventBinding;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind, PointerStyle, contains,
 };
 use crate::layout::Layout;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::paint::DisplayList;
-use crate::prop::{IntoProp, Prop};
-use crate::target::EventBinding;
 use crate::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::transition::TransitionExt;

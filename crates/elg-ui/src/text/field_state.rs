@@ -2,8 +2,8 @@
 //! far it is scrolled, and the caret that blinks. The element that draws it and the handler of its
 //! events share it.
 
-use crate::clipboard::ClipboardHandle;
-use crate::focus::FocusManager;
+use crate::environment::clipboard::ClipboardHandle;
+use crate::events::focus::FocusManager;
 use crate::paint::DisplayList;
 use crate::text::editor::{Editor, Geometry, Stop};
 use crate::text::font::{Font, Fonts};

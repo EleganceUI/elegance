@@ -1,14 +1,14 @@
 //! How a navigation stack looks around its pages: the style it is given, and the two that come
 //! with it.
 
-use crate::button::{Button, ButtonExt, PlainButtonStyle};
+use crate::controls::button::{Button, ButtonExt, PlainButtonStyle};
+use crate::controls::separator::Separator;
 use crate::decoration::DecorationExt;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::environment_ext::EnvironmentExt;
 use crate::icon::{Icon, icon};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
-use crate::prop::{IntoProp, Prop};
-use crate::separator::Separator;
 use crate::stacks::{HStack, Spacer, VStack, ZStack};
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};

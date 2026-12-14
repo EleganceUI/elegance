@@ -1,12 +1,12 @@
 //! Effects: how a view's content is hit, clipped and moved, without changing its layout.
 
+use crate::environment::prop::Number;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::layout::Layout;
 use crate::paint::{
     DisplayList, contains_scroll, draw_bounds, filtered, is_clear, scaled, translate, with_opacity,
 };
-use crate::prop::Number;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -423,7 +423,7 @@ impl ElementKind for EffectElement {
         "Effect"
     }
 
-    fn inspect(&self, out: &mut crate::inspect::Inspection) {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         if self.clip_shape.is_some() {
             out.property("clip", "yes");
         }

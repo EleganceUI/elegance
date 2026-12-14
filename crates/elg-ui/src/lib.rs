@@ -3,64 +3,42 @@
 
 mod accessibility;
 mod async_image;
-mod button;
-mod callback;
 mod canvas;
-mod checkbox;
-mod clipboard;
-mod control;
+mod controls;
 mod decoration;
-mod dispatcher;
-mod drop;
 mod effects;
 mod environment;
-mod environment_ext;
-mod event_element;
 mod events;
 mod floating;
 mod floating_layer;
 mod floating_view;
-mod focus;
-mod focus_ring;
-mod gestures;
-mod handlers;
 mod icon;
 mod icons;
 mod image;
-mod inspect;
 mod layout;
 mod menu;
 mod menu_bar;
 mod menu_picker;
 mod navigation;
 mod navigation_style;
-mod number_input;
 mod paint;
-mod picker;
 mod popover;
 mod popup_host;
-mod progress;
-mod prop;
 mod raster;
-mod row_selection;
 mod scroll;
-mod separator;
 mod shapes;
-mod slider;
 mod split;
 mod stacks;
-mod target;
 mod text;
 mod theme;
-mod toggle;
 mod tokens;
 mod tooltip;
 mod tree;
 mod video;
 mod view;
-mod window_controls;
-mod window_host;
+mod window;
 
+pub use accessibility::inspect::{DETAIL_LIMIT, InspectRow, InspectedTree, Inspection, detail_of};
 pub use accessibility::{
     AccessNode, AccessRole, AccessTarget, AccessTree, AccessibilityAction, AccessibilityActionKind,
     AccessibilityExt, AccessibilityInfo, AccessibilitySpec, ToggleState, access_id,
@@ -70,27 +48,61 @@ pub use async_image::{
     AsyncImageOptions, AsyncImagePhase, ImageCacheOptions, async_image, async_image_with,
     clear_image_cache, set_image_cache,
 };
-pub use button::{
+pub use canvas::{GraphicsContext, canvas};
+pub use controls::button::{
     AnyButtonStyle, BorderedButtonStyle, Button, ButtonConfiguration, ButtonExt, ButtonStyle,
     ButtonStyleKey, IntoLabel, PlainButtonStyle, ProminentButtonStyle,
 };
-pub use canvas::{GraphicsContext, canvas};
-pub use checkbox::{
+pub use controls::checkbox::{
     AnyCheckboxStyle, BoxCheckboxStyle, Checkbox, CheckboxConfiguration, CheckboxExt,
     CheckboxStyle, CheckboxStyleKey,
 };
-pub use clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
-pub use control::IntoBinding;
+pub use controls::control::IntoBinding;
+pub use controls::number_input::{
+    AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
+    NumberInputExt, NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format,
+    default_parse,
+};
+pub use controls::picker::{
+    AnyPickerStyle, Picker, PickerConfiguration, PickerExt, PickerStyle, PickerStyleKey,
+    SegmentedPickerStyle,
+};
+pub use controls::progress::{
+    AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
+    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
+};
+pub use controls::row_selection::{
+    AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
+    RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
+};
+pub use controls::separator::Separator;
+pub use controls::slider::{
+    AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
+    SliderStyleKey,
+};
+pub use controls::toggle::{
+    AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle,
+    ToggleStyleKey,
+};
 pub use decoration::{BackdropExt, BackdropOptions, DecorationExt, DecorationOptions};
-pub use dispatcher::EventDispatcher;
-pub use drop::{DropExt, DropOptions};
 pub use effects::{
     AnchorOptions, BlurOptions, ColorFilter, Effects, EffectsExt, FewerEffectsKey, ShadowOptions,
 };
 pub use elg_media::{FeedSender, VideoFeed};
+pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
+pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
+pub use environment::prop::{IntoProp, Number, Prop};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
-pub use environment_ext::{EnvironmentExt, EnvironmentModifier};
-pub use event_element::{DisabledKey, HoverDelayKey};
+pub use events::dispatcher::EventDispatcher;
+pub use events::drop::{DropExt, DropOptions};
+pub use events::event_element::{DisabledKey, HoverDelayKey};
+pub use events::focus::{FocusKey, FocusManager, TextInputState};
+pub use events::gestures::{
+    DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
+    MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
+};
+pub use events::handlers::EventExt;
+pub use events::target::{EventBinding, EventTarget};
 pub use events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
@@ -105,19 +117,12 @@ pub use floating_layer::{
     window_layer,
 };
 pub use floating_view::FloatingExt;
-pub use focus::{FocusKey, FocusManager, TextInputState};
-pub use gestures::{
-    DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
-    MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
-};
-pub use handlers::EventExt;
 pub use icon::{Icon, icon};
 pub use icons::{
     IconFont, IconNames, IconSetOptions, IconVariant, register_icon_fonts, register_icon_set,
     set_default_icon_set,
 };
 pub use image::{Image, Label};
-pub use inspect::{DETAIL_LIMIT, InspectRow, InspectedTree, Inspection, detail_of};
 pub use layout::container::{ContainerLayout, container};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
 pub use layout::modifiers::{
@@ -143,41 +148,18 @@ pub use navigation_style::{
     NavigationStackConfiguration, NavigationStackStyle, NavigationStackStyleExt,
     NavigationStackStyleKey, PlainNavigationStackStyle,
 };
-pub use number_input::{
-    AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
-    NumberInputExt, NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format,
-    default_parse,
-};
 pub use paint::DisplayList;
-pub use picker::{
-    AnyPickerStyle, Picker, PickerConfiguration, PickerExt, PickerStyle, PickerStyleKey,
-    SegmentedPickerStyle,
-};
 pub use popover::{
     AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverExt,
     PopoverOptions, PopoverStyle, PopoverStyleKey,
 };
 pub use popup_host::{PopupHost, PopupHostKey, PopupRequest};
-pub use progress::{
-    AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
-    ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
-};
-pub use prop::{IntoProp, Number, Prop};
 pub use raster::{
     ImageInfo, ImageLimits, ImageSource, decode_image, max_texture_side, probe_image,
     set_max_texture_side,
 };
-pub use row_selection::{
-    AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
-    RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
-};
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
-pub use separator::Separator;
 pub use shapes::{Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt};
-pub use slider::{
-    AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
-    SliderStyleKey,
-};
 pub use split::{
     ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions,
     VSplitView,
@@ -186,7 +168,6 @@ pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolv
 pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
 pub use stacks::{HStack, HStackLayout, Spacer, VStack, VStackLayout, ZStack, ZStackLayout};
-pub use target::{EventBinding, EventTarget};
 pub use text::font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
 pub use text::run_style::{RunStyle, TextRun, TextSpan};
 pub use text::selection::SelectionSlot;
@@ -199,10 +180,6 @@ pub use text::{Text, TextAlignment};
 pub use theme::{
     BlurTokens, ColorScheme, ColorSchemeKey, ForegroundKey, Theme, ThemeBlur, ThemeColor,
     ThemeColors, ThemeKey, TintExt, TintKey,
-};
-pub use toggle::{
-    AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle,
-    ToggleStyleKey,
 };
 pub use tokens::{
     FillLayer, ShadowToken, Token, TokenKind, TokenSet, TokenValue, Tokens, TokensExt, TokensKey,
@@ -226,5 +203,5 @@ pub use view::view_modifier::{
 };
 pub use view::when::when;
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
-pub use window_controls::{WindowControls, WindowControlsStyle};
-pub use window_host::{WindowHost, WindowKey, WindowRef};
+pub use window::window_controls::{WindowControls, WindowControlsStyle};
+pub use window::window_host::{WindowHost, WindowKey, WindowRef};

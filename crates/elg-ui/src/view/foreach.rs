@@ -2,9 +2,9 @@
 //! while its key and its value stay, and it ends, with what it made, when the item goes.
 
 use crate::environment::EnvironmentValues;
+use crate::environment::prop::IntoProp;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::IntoProp;
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Transition, current_animation};

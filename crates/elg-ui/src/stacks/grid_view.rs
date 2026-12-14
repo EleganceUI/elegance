@@ -4,10 +4,10 @@
 //! [`GridRow`]s whose columns are as wide as their widest cell. None of them makes only what is in
 //! sight: every child is made.
 
+use crate::environment::prop::{Number, Prop};
 use crate::layout::container::{ContainerLayout, container};
 use crate::layout::modifiers::{LayoutChild, LayoutModifier};
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
-use crate::prop::{Number, Prop};
 use crate::stacks::grid::{GridItem, GridTrack, grid_tracks_length, resolve_grid_tracks};
 use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};

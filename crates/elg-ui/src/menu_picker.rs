@@ -1,9 +1,9 @@
 //! A picker as a button that opens a menu of its options.
 
-use crate::button::{BorderedButtonStyle, ButtonExt};
+use crate::controls::button::{BorderedButtonStyle, ButtonExt};
+use crate::controls::picker::{PickerConfiguration, PickerStyle};
+use crate::environment::prop::Prop;
 use crate::menu::{Menu, MenuButton, MenuItem};
-use crate::picker::{PickerConfiguration, PickerStyle};
-use crate::prop::Prop;
 use crate::text::Text;
 use crate::view::{IntoView, View};
 

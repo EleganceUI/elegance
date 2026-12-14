@@ -3,15 +3,15 @@
 //! something in it closes on a press outside, and closes that on Escape.
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::event_element::handler_ref;
+use crate::events::event_element::handler_ref;
+use crate::events::focus::{FocusKey, FocusManager};
+use crate::events::target::EventBinding;
 use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
 use crate::floating::{FloatingDismiss, FloatingPlacement, PopupMotion, place_floating};
-use crate::focus::{FocusKey, FocusManager};
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::target::EventBinding;
 use crate::tree::{ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};

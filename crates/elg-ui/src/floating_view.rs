@@ -1,6 +1,6 @@
 //! A view that opens content near itself, in the layer of the window, while a binding says so.
 
-use crate::control::IntoBinding;
+use crate::controls::control::IntoBinding;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::floating::FloatingBoundary;
 use crate::floating::{FloatingOptions, PopupMotion};

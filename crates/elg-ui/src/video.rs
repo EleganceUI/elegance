@@ -7,15 +7,15 @@
 //! shown by the same element.
 
 use crate::accessibility::AccessibilityExt;
-use crate::button::{Button, ButtonExt, PlainButtonStyle};
+use crate::controls::button::{Button, ButtonExt, PlainButtonStyle};
+use crate::controls::slider::Slider;
 use crate::decoration::DecorationExt;
 use crate::effects::EffectsExt;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::image::Image;
 use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
-use crate::prop::{IntoProp, Prop};
 use crate::shapes::Capsule;
-use crate::slider::Slider;
 use crate::stacks::{HStack, ZStack};
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};

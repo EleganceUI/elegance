@@ -1,5 +1,15 @@
 //! What views hear of the user: the events, and the handler that receives them for one element.
 
+pub(crate) mod callback;
+pub(crate) mod dispatcher;
+pub(crate) mod drop;
+pub(crate) mod event_element;
+pub(crate) mod focus;
+pub(crate) mod focus_ring;
+pub(crate) mod gestures;
+pub(crate) mod handlers;
+pub(crate) mod target;
+
 use elg_geometry::{Point, Rect};
 use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
 
@@ -422,7 +432,7 @@ pub trait EventHandler {
     }
 
     /// What the view does with a drop, if it takes any.
-    fn drop_binding(&self) -> Option<crate::drop::DropBinding> {
+    fn drop_binding(&self) -> Option<crate::events::drop::DropBinding> {
         None
     }
 

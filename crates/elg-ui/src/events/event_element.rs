@@ -1,14 +1,14 @@
 //! The element of a view that has a handler of events, and the environment values that say how
 //! handlers behave.
 
+use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::events::focus::FocusManager;
+use crate::events::focus_ring::Ring;
+use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{EventHandler, HoverDelay, contains};
-use crate::focus::FocusManager;
-use crate::focus_ring::Ring;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::Prop;
-use crate::target::{EventBinding, HandlerRef};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};

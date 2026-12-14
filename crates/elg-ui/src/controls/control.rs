@@ -2,16 +2,16 @@
 //! activated with Space or Enter, show whether they are pressed, hovered and focused, and take the
 //! presses on what is inside them.
 
+use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentValues};
-use crate::event_element::{DisabledKey, InControlKey};
+use crate::events::event_element::{DisabledKey, InControlKey};
+use crate::events::focus_ring::Ring;
+use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
-use crate::focus_ring::Ring;
 use crate::layout::Layout;
 use crate::paint::DisplayList;
-use crate::prop::Prop;
-use crate::target::{EventBinding, HandlerRef};
 use crate::theme::{ColorSchemeKey, ThemeColor};
 use crate::tokens::TokensKey;
 use crate::tree::{Change, ElementId, ElementKind};
@@ -211,7 +211,7 @@ pub(crate) struct ControlElement {
     name: &'static str,
     action: Rc<dyn Fn()>,
     binding: EventBinding,
-    focus: Option<(crate::focus::FocusManager, Ring)>,
+    focus: Option<(crate::events::focus::FocusManager, Ring)>,
 }
 
 impl ControlElement {

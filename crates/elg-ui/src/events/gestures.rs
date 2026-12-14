@@ -1,12 +1,12 @@
 //! Gestures that views recognize: dragging, holding, and what the trackpad does with two fingers.
 
-use crate::callback;
-use crate::event_element::handler_ref;
+use crate::events::callback;
+use crate::events::event_element::handler_ref;
+use crate::events::target::HandlerRef;
 use crate::events::{
     EventHandler, EventResult, GestureOptions, GestureRecognizer, MagnifyEvent, PointerEvent,
     PointerKind, RotateEvent,
 };
-use crate::target::HandlerRef;
 use elg_core::seconds_now;
 use elg_geometry::{Point, Rect};
 use elg_platform::{GesturePhase, Modifiers, PointerButton};

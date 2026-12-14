@@ -7,10 +7,10 @@ pub(crate) mod transition;
 pub(crate) mod view_modifier;
 pub(crate) mod when;
 
+use crate::controls::row_selection::RowSelection;
+use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::layout::container::container;
-use crate::prop::Prop;
-use crate::row_selection::RowSelection;
 use crate::stacks::VStackLayout;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef};
 use elg_animation::{Animation, current_animation};

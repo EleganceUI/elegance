@@ -2,16 +2,16 @@
 //! one of which shows at a time. The page below stays alive, with its state and scroll position,
 //! until its route is taken off the path.
 
+use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{Environment, EnvironmentScope, EnvironmentValues};
-use crate::event_element::handler_ref;
+use crate::events::event_element::handler_ref;
+use crate::events::focus::FocusKey;
+use crate::events::handlers::EventExt;
+use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, FocusRole, KeyEvent, KeyKind, ScrollEvent};
-use crate::focus::FocusKey;
-use crate::handlers::EventExt;
 use crate::layout::Layout;
 use crate::navigation_style::{NavigationStackConfiguration, NavigationStackStyleKey};
 use crate::paint::{DisplayList, append_faded, translate};
-use crate::prop::{IntoProp, Prop};
-use crate::target::EventBinding;
 use crate::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -639,7 +639,7 @@ struct StackContext {
     tree: TreeRef,
     context: LowerContext,
     stack: ElementId,
-    focus: Option<crate::focus::FocusManager>,
+    focus: Option<crate::events::focus::FocusManager>,
 }
 
 impl StackContext {
@@ -1017,7 +1017,7 @@ pub struct NavigationStack<Route: 'static> {
 
 impl<Route: Clone + PartialEq + 'static> NavigationStack<Route> {
     pub fn new(
-        path: impl crate::control::IntoBinding<Vec<Route>>,
+        path: impl crate::controls::control::IntoBinding<Vec<Route>>,
         root: impl IntoView,
         destination: impl Fn(&Route) -> View + 'static,
     ) -> Self {

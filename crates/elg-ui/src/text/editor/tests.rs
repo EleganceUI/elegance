@@ -2,7 +2,7 @@
 //! do, with a stop on each character.
 
 use super::*;
-use crate::clipboard::ClipboardBackend;
+use crate::environment::clipboard::ClipboardBackend;
 use std::cell::RefCell;
 use std::rc::Rc;
 
