@@ -141,3 +141,31 @@ fn the_library_says_its_version() {
     assert_eq!(version.split('.').count(), 3, "{version}");
     assert!(version.split('.').all(|part| part.parse::<u32>().is_ok()));
 }
+
+/// The app of the README of the bindings, as it is written there: what it names must be in the prelude.
+#[component]
+fn Counter() -> impl IntoView {
+    let mut count = State::new(0);
+
+    elg! {
+        VStack(spacing: 16) {
+            Text("{count}").font(Font::system(56.0, .bold))
+            HStack {
+                Button("−", move || count -= 1)
+                Button("+", move || count += 1)
+            }
+        }
+    }
+}
+
+fn readme_main() -> Result<std::process::ExitCode, Error> {
+    App::new()
+        .window(WindowDesc::new("Counter").size(360, 280), Counter)
+        .run()
+}
+
+#[test]
+fn the_app_of_the_readme_of_the_bindings_is_accepted_as_it_is_written() {
+    // Not run: it would open a window. That it is a function of the type `main` has is the test.
+    let _: fn() -> Result<std::process::ExitCode, Error> = readme_main;
+}
