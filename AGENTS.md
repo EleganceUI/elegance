@@ -125,6 +125,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - Space the code by its steps. A blank line separates one phase of a function from the next, and in a
   test the setup, the action and the check. Keep functions short and give long ones named helpers.
   Prefer a few clear `let` bindings to one long chain; one statement to a line.
+- A module that has child modules is a folder with a `mod.rs`: `foo/mod.rs` and `foo/bar.rs`, never `foo.rs` beside
+  a `foo/` folder. Clippy enforces it (`self_named_module_files`).
 - Fields of a struct and variants of an enum stay together, with no blank lines between them in a
   small one.
 - Comment what the name and type do not say: a unit, a coordinate space, an invariant, why something
