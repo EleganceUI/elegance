@@ -42,8 +42,8 @@ cycle or an upward dependency is a design error to fix, not to work around.
 
 Beside them, `elegance-dylib` is the framework as a dynamic library, which hot reload needs so that an
 app and its modules share one copy of it (they name it with `extern crate elegance_dylib;`),
-`elegance-preview` is the app that shows a module, and `elegance-example-views` is a module for it and for
-its tests.
+`elegance-preview` is the app that shows a module, and `examples/` is a package of apps and of a module of
+views (`counter`, `hotpatch`, `views`) for the tests and the tools; nothing depends on it, which `dx` needs.
 
 Anything that is specific to an operating system lives in `elg-platform`, except `elg_core::Os`,
 which says which system this is for the crates below the platform (menu words and shortcuts,

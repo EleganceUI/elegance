@@ -18,8 +18,7 @@ members = [
     "crates/elegance",
     "crates/elegance-dylib",
     "crates/elegance-preview",
-    "crates/elegance-example-views",
-    "crates/elegance-example-hotpatch",
+    "examples",
     "xtask",
 ]
 

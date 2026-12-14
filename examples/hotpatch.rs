@@ -3,11 +3,13 @@
 //!
 //! ```text
 //! cargo install dioxus-cli --version =0.7.12
-//! dx serve --hot-patch --package elegance-example-hotpatch --features hotreload
+//! dx serve --hot-patch --package elegance-examples --example hotpatch --features hotreload
 //! ```
 //!
-//! `dx` patches the crate that is run and what it changes of the workspace crates below it. An app is a
-//! crate of its own, so that no other crate of the workspace depends on what is edited.
+//! `dx` patches the crate that is run and what it changes of the workspace crates below it, and carries a
+//! patch to every workspace crate that depends on the crate that was edited. That is why the examples are a
+//! package of their own, which nothing depends on: an example of the `elegance` crate made `dx` ask for
+//! crates that it had not built.
 
 use elegance::prelude::*;
 use std::process::ExitCode;

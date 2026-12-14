@@ -1,0 +1,38 @@
+[package]
+name = "elegance-examples"
+description = "Apps and a module of views that show how Elegance is used, and that its tests and tools run"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+# The sources are in this folder, as `examples/` of the repository, and not in `examples/examples/`.
+autoexamples = false
+
+[dependencies]
+elegance.workspace = true
+elegance-dylib.workspace = true
+elg-hot-reload.workspace = true
+
+[features]
+# For the example that is patched while it runs, which `dx` builds: `--features hotreload`.
+hotreload = ["elegance/hotreload"]
+
+# A counter, the smallest app.
+[[example]]
+name = "counter"
+path = "counter.rs"
+
+# A window whose root is patched while the app runs, by `dx` (see the file).
+[[example]]
+name = "hotpatch"
+path = "hotpatch.rs"
+
+# A module of views, which `elegance-preview` loads and shows, and which its tests load.
+[[example]]
+name = "views"
+path = "views.rs"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true

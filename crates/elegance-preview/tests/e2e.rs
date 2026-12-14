@@ -13,13 +13,14 @@ use std::process::Command;
 fn example_module() -> PathBuf {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let status = Command::new(cargo)
-        .args(["build", "-p", "elegance-example-views"])
+        .args(["build", "-p", "elegance-examples", "--example", "views"])
         .status()
         .expect("cargo runs");
 
     assert!(status.success(), "the example module did not build");
 
-    // The test is in `target/<profile>/deps`, and the library is in `target/<profile>`.
+    // The test is in `target/<profile>/deps`, and the library of an example is in
+    // `target/<profile>/examples`.
     let profile = std::env::current_exe()
         .expect("the test's own path")
         .parent()
@@ -27,8 +28,8 @@ fn example_module() -> PathBuf {
         .expect("the folder of the profile")
         .to_owned();
 
-    profile.join(format!(
-        "{}elegance_example_views{}",
+    profile.join("examples").join(format!(
+        "{}views{}",
         std::env::consts::DLL_PREFIX,
         std::env::consts::DLL_SUFFIX
     ))

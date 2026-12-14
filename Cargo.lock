@@ -1126,14 +1126,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "elegance-example-hotpatch"
-version = "0.1.0"
-dependencies = [
- "elegance",
-]
-
-[[package]]
-name = "elegance-example-views"
+name = "elegance-examples"
 version = "0.1.0"
 dependencies = [
  "elegance",

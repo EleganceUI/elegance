@@ -3,8 +3,8 @@
 //!
 //! ```text
 //! cargo build -p elegance-preview
-//! target/debug/elegance-preview --module target/debug/libelegance_example_views.so \
-//!     --build "cargo build -p elegance-example-views" --watch crates/elegance-example-views/src
+//! target/debug/elegance-preview --module target/debug/examples/libviews.so \
+//!     --build "cargo build -p elegance-examples --example views" --watch examples/views.rs
 //! ```
 
 // The framework is the library that the app that loads this module links, and not a copy of it.

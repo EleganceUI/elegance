@@ -1,4 +1,4 @@
-//! A counter, in a window: `cargo run -p elegance --example counter`.
+//! A counter, in a window: `cargo run -p elegance-examples --example counter`.
 
 use elegance::prelude::*;
 
@@ -18,7 +18,7 @@ fn Counter() -> impl IntoView {
     }
 }
 
-fn main() -> Result<std::process::ExitCode, elg_core::Error> {
+fn main() -> Result<std::process::ExitCode, Error> {
     let app = App::new();
 
     app.window(WindowDesc::new("Counter").size(360, 280), Counter);
