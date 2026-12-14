@@ -1,0 +1,560 @@
+//! A press, the handlers that watch it, and how it ends.
+
+use super::*;
+
+impl EventDispatcher {
+    pub(super) fn moved(&mut self, location: Point, modifiers: Modifiers) -> bool {
+        // Moving the mouse ends a wheel gesture, but not right after the wheel, when a hand on the
+        // wheel moves it a little.
+        let from = self.last_wheel_location;
+        let apart = (location.x - from.x).hypot(location.y - from.y);
+
+        if self.wheel_latched.is_some()
+            && !self.wheel_phased
+            && seconds_now() - self.last_wheel > WHEEL_MOVE_GRACE
+            && apart > WHEEL_MOVE_SLOP
+        {
+            self.wheel_latched = None;
+        }
+
+        self.last_location = location;
+        self.pointer_inside = true;
+
+        let path = self.path_at(location);
+        let mut redraw = self.update_hover(&path);
+
+        if self.press_dead {
+            // A press a handler threw in: the rest of it goes to no handler.
+            return redraw;
+        }
+
+        redraw |= self.expire_watchers();
+
+        let mut moved = PointerEvent::new(PointerKind::Move, location);
+
+        moved.modifiers = modifiers;
+
+        match self.captured.clone() {
+            Some(captor) => {
+                let result = self.deliver(&moved, &self.fresh(&captor));
+
+                redraw |= result.redraw;
+                self.consumed |= result.consumed;
+            }
+            None => {
+                let mut hover = PointerEvent::new(PointerKind::Hover, location);
+
+                hover.modifiers = modifiers;
+
+                redraw |= self.bubble(&path, &hover);
+            }
+        }
+
+        redraw | self.watch(&moved)
+    }
+
+    pub(super) fn button(&mut self, event: PointerEvent) -> bool {
+        self.last_location = event.location;
+        self.pointer_inside = true;
+
+        if event.kind == PointerKind::Down {
+            self.press_dead = false;
+        }
+
+        let path = self.path_at(event.location);
+        let mut redraw = self.update_hover(&path);
+
+        // A press that a handler threw in: the rest of it goes to no handler.
+        if event.kind == PointerKind::Up && std::mem::take(&mut self.press_dead) {
+            return redraw;
+        }
+
+        if event.kind == PointerKind::Up {
+            // A long press that came due before the release takes it.
+            redraw |= self.expire_watchers();
+            redraw |= self.release(&path, &event);
+            redraw |= self.watch(&event);
+
+            self.watchers.clear();
+
+            return redraw;
+        }
+
+        // A handler of hover that panicked has ended the press this one began.
+        if self.press_dead {
+            return redraw;
+        }
+
+        redraw |= self.clear_selection_outside(&path, &event);
+        redraw |= self.focus_press(&path);
+        redraw |= self.bubble(&path, &event);
+
+        if event.kind == PointerKind::Down {
+            redraw |= self.attach_gestures(&path, &event);
+        }
+
+        redraw
+    }
+
+    /// Offers the event to the handlers of the path: first those of the capture phase from the
+    /// outermost in, then those of the bubble phase from the innermost out. The first to take it
+    /// ends it, and a press that is taken is captured by that handler.
+    pub(super) fn bubble(&mut self, path: &[EventTarget], event: &PointerEvent) -> bool {
+        let mut redraw = false;
+
+        for phase in [EventPhase::Capture, EventPhase::Bubble] {
+            let order: Vec<&EventTarget> = match phase {
+                EventPhase::Capture => path.iter().collect(),
+                EventPhase::Bubble => path.iter().rev().collect(),
+            };
+
+            for target in order {
+                if target.phase() != phase {
+                    continue;
+                }
+
+                let result = self.deliver(event, target);
+
+                redraw |= result.redraw;
+
+                if !result.consumed {
+                    continue;
+                }
+
+                self.consumed = true;
+
+                if event.kind == PointerKind::Down {
+                    // A press taken while another view holds the pointer: that one hears that
+                    // its press is over first.
+                    let previous = self.captured.take().filter(|p| p.id() != target.id());
+
+                    if let Some(previous) = previous {
+                        let cancel = PointerEvent::new(PointerKind::Cancel, event.location);
+
+                        redraw |= self.deliver(&cancel, &previous).redraw;
+                    }
+
+                    self.captured = Some(target.clone());
+                    self.captured_cancellable = result.cancellable;
+                }
+
+                return redraw;
+            }
+        }
+
+        redraw
+    }
+
+    /// A press anywhere but in the window's selected text, with any button, ends its selection
+    /// before the press is dispatched.
+    pub(super) fn clear_selection_outside(
+        &mut self,
+        path: &[EventTarget],
+        event: &PointerEvent,
+    ) -> bool {
+        if event.kind != PointerKind::Down {
+            return false;
+        }
+
+        let slot = self.focus.selection();
+
+        match slot.selected() {
+            Some(selected) if path.iter().any(|target| target.id() == selected) => false,
+            _ => slot.clear(),
+        }
+    }
+
+    /// The gestures under a press watch it: those inside the handler that took it, and those
+    /// around it if it lets them. Gestures of high priority go first, and may take the press from
+    /// any handler; those that go along with the press only watch.
+    pub(super) fn attach_gestures(&mut self, path: &[EventTarget], event: &PointerEvent) -> bool {
+        for watcher in std::mem::take(&mut self.watchers) {
+            reset(&watcher);
+        }
+
+        for companion in std::mem::take(&mut self.companions) {
+            self.end_companion(&companion);
+        }
+
+        let captor = self.captured.as_ref().map(EventTarget::id);
+        let mut high = Vec::new();
+        // Innermost first: the views inside the captor come before it.
+        let mut inside_captor = true;
+
+        for target in path.iter().rev() {
+            if Some(target.id()) == captor {
+                inside_captor = false;
+            }
+
+            let Some(options) = target.with_recognizer(|recognizer| recognizer.options()) else {
+                continue;
+            };
+
+            if options.simultaneous {
+                self.companions.push(Companion {
+                    target: target.clone(),
+                    active: false,
+                });
+            } else if options.priority == GesturePriority::High {
+                high.push(target.clone());
+            } else if inside_captor || self.captured_cancellable {
+                self.watchers.push(target.clone());
+            }
+        }
+
+        high.append(&mut self.watchers);
+        self.watchers = high;
+
+        self.watch(event)
+    }
+
+    /// Shows the event of a press to the gestures that watch it. The first to recognize it takes
+    /// it over, and those that go along with it see it too.
+    pub(super) fn watch(&mut self, event: &PointerEvent) -> bool {
+        let mut redraw = false;
+
+        for index in 0..self.companions.len() {
+            let target = self.fresh(&self.companions[index].target);
+
+            if self.companions[index].active {
+                redraw |= self.deliver(event, &target).redraw;
+            } else if self.observe(&target, event) {
+                self.companions[index].active = true;
+                redraw = true;
+            }
+        }
+
+        if matches!(event.kind, PointerKind::Up | PointerKind::Cancel) {
+            // The press is over; those that were still watching it reset with it.
+            self.companions.clear();
+        }
+
+        for watcher in self.watchers.clone() {
+            let target = self.fresh(&watcher);
+
+            if self.observe(&target, event) {
+                return self.take_press(&target);
+            }
+        }
+
+        redraw
+    }
+
+    pub(super) fn observe(&self, target: &EventTarget, event: &PointerEvent) -> bool {
+        let local = self.local(event, target);
+        let frame = self.frame_of(target);
+
+        target
+            .with_recognizer(|recognizer| recognizer.observe(&local, frame))
+            .unwrap_or(false)
+    }
+
+    /// Lets the gestures whose time came take the press they were waiting for.
+    pub(super) fn expire_watchers(&mut self) -> bool {
+        let now = seconds_now();
+        let mut redraw = false;
+        let due = |target: &EventTarget| {
+            target
+                .with_recognizer(|recognizer| recognizer.deadline())
+                .flatten()
+                .is_some_and(|deadline| deadline <= now)
+        };
+
+        for index in 0..self.companions.len() {
+            let target = self.fresh(&self.companions[index].target);
+
+            if !self.companions[index].active
+                && due(&target)
+                && target
+                    .with_recognizer(|recognizer| recognizer.expire())
+                    .unwrap_or(false)
+            {
+                self.companions[index].active = true;
+                redraw = true;
+            }
+        }
+
+        for watcher in self.watchers.clone() {
+            let target = self.fresh(&watcher);
+
+            if due(&target)
+                && target
+                    .with_recognizer(|recognizer| recognizer.expire())
+                    .unwrap_or(false)
+            {
+                return self.take_press(&target);
+            }
+        }
+
+        redraw
+    }
+
+    /// The gesture takes the press: whoever had it hears it ended, and the others that watched
+    /// it start over.
+    pub(super) fn take_press(&mut self, winner: &EventTarget) -> bool {
+        let previous = self
+            .captured
+            .replace(winner.clone())
+            .filter(|previous| previous.id() != winner.id());
+
+        if let Some(previous) = previous {
+            self.deliver(&self.cancel_event(), &self.fresh(&previous));
+        }
+
+        for watcher in std::mem::take(&mut self.watchers) {
+            if watcher.id() != winner.id() {
+                reset(&watcher);
+            }
+        }
+
+        self.captured_cancellable = false;
+
+        true
+    }
+
+    pub(super) fn take_gone_watchers(&mut self) -> Vec<EventTarget> {
+        let (gone, kept) = std::mem::take(&mut self.watchers)
+            .into_iter()
+            .partition(|watcher| !self.tree.contains(watcher.id()));
+
+        self.watchers = kept;
+
+        gone
+    }
+
+    pub(super) fn take_gone_companions(&mut self) -> Vec<Companion> {
+        let (gone, kept) = std::mem::take(&mut self.companions)
+            .into_iter()
+            .partition(|companion| !self.tree.contains(companion.target.id()));
+
+        self.companions = kept;
+
+        gone
+    }
+
+    /// A gesture that went along with a press stops: one that was recognizing hears it was
+    /// cancelled, one that was still watching starts over.
+    pub(super) fn end_companion(&self, companion: &Companion) -> bool {
+        if companion.active {
+            self.deliver(&self.cancel_event(), &companion.target).redraw
+        } else {
+            reset(&companion.target);
+
+            false
+        }
+    }
+
+    /// The release goes to the captor, wherever the pointer is, or else along the path.
+    pub(super) fn release(&mut self, path: &[EventTarget], event: &PointerEvent) -> bool {
+        self.captured_cancellable = false;
+
+        match self.captured.take() {
+            Some(captor) => {
+                let result = self.deliver(event, &self.fresh(&captor));
+
+                self.consumed |= result.consumed;
+
+                result.redraw
+            }
+            None => self.bubble(path, event),
+        }
+    }
+
+    /// Pressing focuses the innermost view under the pointer that can take it, without the ring,
+    /// or, where there is none, takes focus away. Inside a view that is not focusable, focus stays.
+    pub(super) fn focus_press(&mut self, path: &[EventTarget]) -> bool {
+        if path
+            .iter()
+            .any(|target| target.focus_role() == FocusRole::Blocks)
+        {
+            return false;
+        }
+
+        let target = path
+            .iter()
+            .rev()
+            .find(|target| is_stop(&self.tree, target.id(), target))
+            .map(EventTarget::id);
+
+        self.focus.focus(target, false, false)
+    }
+
+    pub(super) fn release_disabled_now(&mut self) -> bool {
+        let mut redraw = false;
+
+        // The target is looked at as it is now, and a disabled one hears that its press is over.
+        if let Some(captor) = self.captured.clone()
+            && !self.fresh(&captor).enabled()
+        {
+            self.captured = None;
+
+            redraw |= self
+                .deliver(&self.cancel_event(), &self.fresh(&captor))
+                .redraw;
+        }
+
+        let (disabled, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.watchers)
+            .into_iter()
+            .partition(|watcher| !self.fresh(watcher).enabled());
+
+        self.watchers = kept;
+
+        for watcher in disabled {
+            reset(&self.fresh(&watcher));
+        }
+
+        let (disabled, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.companions)
+            .into_iter()
+            .partition(|companion| !self.fresh(&companion.target).enabled());
+
+        self.companions = kept;
+
+        for companion in disabled {
+            let target = self.fresh(&companion.target);
+
+            redraw |= self.end_companion(&Companion {
+                target,
+                active: companion.active,
+            });
+        }
+
+        for kind in [GestureKind::Magnify, GestureKind::Rotate] {
+            let disabled = self
+                .latched(kind)
+                .clone()
+                .filter(|latched| !self.fresh(latched).enabled());
+
+            if let Some(latched) = disabled {
+                *self.latched(kind) = None;
+
+                redraw |= match kind {
+                    GestureKind::Magnify => self.cancel_magnify(&latched),
+                    GestureKind::Rotate => self.cancel_rotate(&latched),
+                };
+            }
+        }
+
+        // Focus leaves a view that cannot have it any more.
+        if let Some(focused) = self.focus.focused()
+            && !self
+                .tree
+                .event_target(focused)
+                .is_some_and(|target| is_stop(&self.tree, focused, &target))
+        {
+            redraw |= self.focus.focus(None, false, false);
+        }
+
+        redraw
+    }
+
+    /// Lets go of what has gone from the tree, with the end that the handlers that are still
+    /// there can be told of.
+    pub(super) fn end_gone(&mut self) -> bool {
+        let mut redraw = false;
+
+        if let Some(captor) = self
+            .captured
+            .take_if(|captor| !self.tree.contains(captor.id()))
+        {
+            redraw |= self.deliver(&self.cancel_event(), &captor).redraw;
+        }
+
+        for watcher in self.take_gone_watchers() {
+            reset(&watcher);
+        }
+
+        for companion in self.take_gone_companions() {
+            redraw |= self.end_companion(&companion);
+        }
+
+        let hovers = std::mem::take(&mut self.hovers);
+
+        for hover in hovers {
+            if self.tree.contains(hover.target.id()) {
+                self.hovers.push(hover);
+            } else if hover.reported {
+                redraw |= hover.target.hover(false).redraw;
+            }
+        }
+
+        let gone = |held: &Option<EventTarget>, tree: &TreeRef| {
+            held.as_ref().is_some_and(|held| !tree.contains(held.id()))
+        };
+
+        if gone(&self.wheel_latched, &self.tree) {
+            self.wheel_latched = None;
+        }
+
+        if gone(&self.magnify_latched, &self.tree)
+            && let Some(latched) = self.magnify_latched.take()
+        {
+            redraw |= self.cancel_magnify(&latched);
+        }
+
+        if gone(&self.rotate_latched, &self.tree)
+            && let Some(latched) = self.rotate_latched.take()
+        {
+            redraw |= self.cancel_rotate(&latched);
+        }
+
+        self.focus.release_gone();
+
+        redraw
+    }
+
+    /// Tells the handler, as it is, that its pinch was cancelled.
+    pub(super) fn cancel_magnify(&self, target: &EventTarget) -> bool {
+        let event = MagnifyEvent {
+            location: self.last_location,
+            scale: self.magnify_scale,
+            delta: 1.0,
+            phase: GesturePhase::Cancelled,
+        };
+        let result = target.with_real(|handler| handler.magnify(&event));
+
+        self.drawn(target, result).redraw
+    }
+
+    pub(super) fn cancel_rotate(&self, target: &EventTarget) -> bool {
+        let event = RotateEvent {
+            location: self.last_location,
+            degrees: self.rotate_degrees,
+            delta: 0.0,
+            phase: GesturePhase::Cancelled,
+        };
+        let result = target.with_real(|handler| handler.rotate(&event));
+
+        self.drawn(target, result).redraw
+    }
+
+    pub(super) fn in_press(&self) -> bool {
+        self.captured.is_some() || !self.watchers.is_empty() || !self.companions.is_empty()
+    }
+
+    /// The rest of the press goes to no handler: its captor hears that it ended.
+    pub(super) fn end_press(&mut self) {
+        self.press_dead = true;
+
+        if let Some(captor) = self.captured.take() {
+            let cancel = self.cancel_event();
+
+            run_app_code(AppCode::EventHandler, || {
+                self.deliver(&cancel, &captor);
+            });
+        }
+
+        for watcher in std::mem::take(&mut self.watchers) {
+            run_app_code(AppCode::EventHandler, || reset(&watcher));
+        }
+
+        for companion in std::mem::take(&mut self.companions) {
+            run_app_code(AppCode::EventHandler, || {
+                self.end_companion(&companion);
+            });
+        }
+    }
+
+    pub(super) fn cancel_event(&self) -> PointerEvent {
+        PointerEvent::new(PointerKind::Cancel, self.last_location)
+    }
+}
