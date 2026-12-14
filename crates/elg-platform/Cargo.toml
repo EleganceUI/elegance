@@ -32,6 +32,15 @@ gstreamer-video = { workspace = true, optional = true }
 wgpu = { workspace = true, optional = true }
 ash = { workspace = true, optional = true }
 
+# The window system's own objects, reached through the handle that winit gives, to put the controls of
+# a window that the system draws over its content where they are asked to go (winit has no call for it).
+# The versions are those that accesskit_macos and arboard already use.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSUserDefaults"] }
+block2 = { version = "0.6", optional = true }
+
 [features]
 # What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and
 # the media (`media`). Without it this is the interface only, which the layers above build on.
@@ -49,6 +58,10 @@ system = [
     "dep:gstreamer-video",
     "dep:wgpu",
     "dep:ash",
+    "dep:objc2",
+    "dep:objc2-app-kit",
+    "dep:objc2-foundation",
+    "dep:block2",
 ]
 
 [dev-dependencies]

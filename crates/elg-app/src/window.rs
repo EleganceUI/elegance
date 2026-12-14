@@ -37,6 +37,11 @@ pub struct WindowDesc {
     /// see-through; where the window system composes no alpha, it is drawn over black instead. A
     /// value that is not a number counts as 1, and one outside 0 to 1 is brought into it.
     pub opacity: f32,
+    /// With [`TitleBar::Integrated`]: where the controls that the window system draws over the content
+    /// go, as the first one's top left corner in points from the top left corner of the content (the
+    /// others follow it). None: where the system puts them. Only macOS draws its controls over the
+    /// content, so only macOS uses it.
+    pub system_controls_position: Option<elg_geometry::Point>,
 }
 
 impl Default for WindowDesc {
@@ -53,6 +58,7 @@ impl Default for WindowDesc {
             material: WindowMaterial::None,
             background: None,
             opacity: 1.0,
+            system_controls_position: None,
         }
     }
 }
@@ -63,6 +69,15 @@ impl WindowDesc {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    /// Where the controls that the window system draws over the content go, with
+    /// [`TitleBar::Integrated`]: the first one's top left corner, in points from the top left corner of
+    /// the content.
+    pub fn system_controls_position(mut self, x: f32, y: f32) -> Self {
+        self.system_controls_position = Some(elg_geometry::Point::new(x, y));
+
+        self
     }
 
     /// How opaque the whole window is, from 0 to 1.
@@ -144,6 +159,9 @@ impl WindowDesc {
             title_bar: self.title_bar,
             transparent: self.transparent || self.fades(),
             material: self.material,
+            system_controls_position: self
+                .system_controls_position
+                .map(|position| (position.x, position.y)),
         }
     }
 }
@@ -388,14 +406,17 @@ impl WindowHandle {
             .is_some_and(|state| state.fullscreen.read())
     }
 
-    /// Where the window system draws its own controls over the content of the window, in points
-    /// from its top left corner, for content to leave room for. An empty rectangle where it draws
-    /// none over the content: with the system's title bar the controls are the title bar's, and
-    /// with [`TitleBar::Integrated`] the controls are the app's own (see `WindowControls`). The
-    /// traffic lights that macOS draws over an integrated title bar are not placed or measured: this
-    /// is empty there too.
+    /// Where the controls that the window system draws over the content of the window are, in points
+    /// from its top left corner, for views to leave room for them: with [`TitleBar::Integrated`] on
+    /// macOS the traffic lights, where the window was asked to have them or where the system puts
+    /// them. Empty where the system draws none over the content (with its own title bar they are the
+    /// title bar's, and elsewhere an integrated title bar has the app's own, see `WindowControls`), and
+    /// while the window is fullscreen. A read that effects and computed values depend on: it is
+    /// looked at again each turn of the app.
     pub fn system_controls_frame(&self) -> elg_geometry::Rect {
-        elg_geometry::Rect::default()
+        self.state
+            .as_ref()
+            .map_or_else(elg_geometry::Rect::default, |state| state.facts.controls())
     }
 
     /// Whether the window is maximized, as the platform reports it. False for a handle to no window

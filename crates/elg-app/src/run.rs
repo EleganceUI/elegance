@@ -734,6 +734,24 @@ impl Run<'_> {
         }
     }
 
+    /// Asks each window whose content covers its title bar where the controls of the system over it
+    /// are, and tells the views that read it if that is not where they were.
+    fn refresh_system_controls(&self) {
+        for live in &self.live {
+            if live.closed || live.state.facts.title_bar() != elg_platform::TitleBar::Integrated {
+                continue;
+            }
+
+            let platform = self.platform.as_deref();
+
+            if let Some(window) = platform.and_then(|platform| platform.window(live.id)) {
+                live.state
+                    .facts
+                    .set_controls(window.system_controls_frame());
+            }
+        }
+    }
+
     fn live_index(&self, window: WindowId) -> Option<usize> {
         self.live.iter().position(|w| w.id == window && !w.closed)
     }
@@ -991,7 +1009,14 @@ impl Run<'_> {
             match action {
                 PressAction::Resize(edge) => window.request_drag_resize(edge),
                 PressAction::Move => window.request_drag_move(),
-                PressAction::ToggleMaximized => window.request_toggle_maximize(),
+                // What the person set for a double press of a title bar, where the system has a setting.
+                PressAction::ToggleMaximized => match window.title_bar_double_click() {
+                    elg_platform::controls::DoubleClick::Maximize => {
+                        window.request_toggle_maximize()
+                    }
+                    elg_platform::controls::DoubleClick::Minimize => window.request_minimize(),
+                    elg_platform::controls::DoubleClick::Nothing => {}
+                },
             }
         }
 
@@ -1917,6 +1942,10 @@ impl Run<'_> {
         #[cfg(feature = "inspector")]
         self.process_inspector();
         self.inspector.tick(seconds_now());
+
+        // Where the controls of the window system over the content are, which the system may have
+        // moved, for the views that leave room for them.
+        self.refresh_system_controls();
 
         // What effects changed since the turn began is in this turn's frames.
         self.poll_changes();

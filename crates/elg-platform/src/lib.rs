@@ -10,6 +10,7 @@
 //! - `media`: cameras and video.
 
 mod access;
+pub mod controls;
 pub mod desktop;
 mod edges;
 mod fonts;
@@ -131,6 +132,11 @@ pub struct WindowDesc {
     /// What the window system draws behind the content, for a window that is see-through. Not every
     /// platform draws one: it is as `None` where it does not.
     pub material: WindowMaterial,
+    /// With [`TitleBar::Integrated`]: where the controls that the window system draws over the content
+    /// go, as the first one's top left corner in points from the top left corner of the content (the
+    /// others follow it). None: where the system puts them. Only macOS draws its controls over the
+    /// content, so only macOS uses it.
+    pub system_controls_position: Option<(f32, f32)>,
 }
 
 impl Default for WindowDesc {
@@ -145,6 +151,7 @@ impl Default for WindowDesc {
             title_bar: TitleBar::System,
             transparent: false,
             material: WindowMaterial::None,
+            system_controls_position: None,
         }
     }
 }
@@ -262,6 +269,20 @@ pub trait Window {
     /// Whether the window is maximized now, which is what [`Event::MaximizedChanged`] says changed.
     fn is_maximized(&self) -> bool {
         false
+    }
+
+    /// What a double press on the title bar of a window does, as the person set it where the system
+    /// has a setting for it. Where it has none a double press maximizes.
+    fn title_bar_double_click(&self) -> controls::DoubleClick {
+        controls::DoubleClick::Maximize
+    }
+
+    /// Where the controls that the window system draws over the content are, in points from the top
+    /// left corner of the content, for views to leave room for them. Empty where it draws none over
+    /// the content, and while the window is fullscreen. It is as the window system has them now, and
+    /// is looked at again when asked.
+    fn system_controls_frame(&self) -> elg_geometry::Rect {
+        elg_geometry::Rect::default()
     }
 
     /// Asks the window system to bring the person's attention to the app, which is in the

@@ -163,8 +163,122 @@ fn a_view_reads_whether_its_window_is_maximized_and_active_and_follows_the_platf
 }
 
 #[test]
+fn a_view_reads_where_the_controls_of_the_system_are_and_follows_them_and_a_window_that_asked_for_a_place_says_so()
+ {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let reads = Rc::new(RefCell::new(Vec::new()));
+    let record = reads.clone();
+    let scope = Rc::new(Scope::new());
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let traffic_lights = elg_geometry::Rect::new(20.0, 12.0, 54.0, 14.0);
+    let moved = elg_geometry::Rect::new(30.0, 30.0, 54.0, 14.0);
+
+    h.app.window(
+        WindowDesc::new("Controls")
+            .size(60, 40)
+            .title_bar(TitleBar::Integrated)
+            .system_controls_position(20.0, 12.0),
+        Counting::new(Rc::default(), move |number, request| {
+            let window = request.window.clone();
+
+            match number {
+                1 => {
+                    let record = record.clone();
+                    let reading = window.clone();
+
+                    scope.run(|| {
+                        elg_reactive::effect(move || {
+                            record.borrow_mut().push(reading.system_controls_frame());
+                        });
+                    });
+
+                    control.log(WindowId(1)).system_controls.set(traffic_lights);
+                    window.request_frame();
+                }
+                2 => {
+                    control.log(WindowId(1)).system_controls.set(moved);
+                    window.request_frame();
+                }
+                3 => {
+                    // The same again is not a change.
+                    control.log(WindowId(1)).system_controls.set(moved);
+                    window.request_frame();
+                }
+                _ => handle.quit(),
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+
+    // Empty at first, then where they are, then where they moved: each change is one run, and the
+    // same again is none. The window going is one more, which leaves them empty.
+    assert_eq!(
+        *reads.borrow(),
+        vec![
+            elg_geometry::Rect::default(),
+            traffic_lights,
+            moved,
+            elg_geometry::Rect::default()
+        ]
+    );
+    assert_eq!(
+        h.control.descs.borrow()[0].system_controls_position,
+        Some((20.0, 12.0))
+    );
+}
+
+#[test]
+fn a_window_that_did_not_ask_for_integrated_controls_asks_the_platform_for_no_place_and_is_not_asked_about_them()
+ {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let seen = Rc::new(RefCell::new(None));
+    let noted = seen.clone();
+
+    h.app.window(
+        WindowDesc::new("System").size(60, 40),
+        Counting::new(Rc::default(), move |number, request| {
+            if number == 1 {
+                // The platform says there are controls, which this window has no say in.
+                control
+                    .log(WindowId(1))
+                    .system_controls
+                    .set(elg_geometry::Rect::new(1.0, 1.0, 1.0, 1.0));
+                request.window.request_frame();
+            } else {
+                *noted.borrow_mut() = Some(request.window.system_controls_frame());
+                handle.quit();
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(*seen.borrow(), Some(elg_geometry::Rect::default()));
+    assert_eq!(h.control.descs.borrow()[0].system_controls_position, None);
+}
+
+#[test]
 fn a_handle_to_no_window_is_not_maximized_nor_active_and_has_the_system_frame() {
     let none = WindowHandle::none();
+
+    assert_eq!(none.system_controls_frame(), elg_geometry::Rect::default());
 
     assert!(!none.is_maximized());
     assert!(!none.is_active());
@@ -359,6 +473,42 @@ fn run_framed(title_bar: TitleBar, steps: Vec<Step>) -> Left {
     let heard = pressed.borrow().clone();
 
     (drags, heard, cursors, chrome)
+}
+
+#[test]
+fn a_double_press_on_a_drag_area_does_what_the_person_set_for_a_title_bar() {
+    use elg_platform::controls::DoubleClick;
+
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let double = |setting: DoubleClick| -> Left {
+        let steps: Vec<Step> = vec![
+            Box::new(move |c| c.log(WindowId(1)).double_click.set(setting)),
+            Box::new(|c| press(c, 30.0, 12.0, 2, true)),
+        ];
+
+        run_framed(TitleBar::Hidden, steps)
+    };
+
+    let (drags, _, _, chrome) = double(DoubleClick::Minimize);
+
+    assert_eq!(chrome, ["minimize"]);
+    assert!(drags.is_empty(), "it is not a move: {drags:?}");
+
+    let (drags, heard, _, chrome) = double(DoubleClick::Nothing);
+
+    assert!(
+        chrome.is_empty() && drags.is_empty(),
+        "{chrome:?} {drags:?}"
+    );
+    assert!(heard.is_empty(), "the press is still not the content's");
+
+    let (_, _, _, chrome) = double(DoubleClick::Maximize);
+
+    assert_eq!(chrome, ["toggle maximize"]);
 }
 
 #[test]

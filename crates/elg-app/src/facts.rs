@@ -1,6 +1,7 @@
 //! What views can read of the state of a window: whether it is maximized, and whether it is the
 //! window that has the focus.
 
+use elg_geometry::Rect;
 use elg_platform::TitleBar;
 use elg_reactive::{State, without_scope};
 
@@ -9,6 +10,9 @@ use elg_reactive::{State, without_scope};
 pub(crate) struct WindowFacts {
     maximized: State<bool>,
     active: State<bool>,
+    /// Where the controls that the window system draws over the content are, in points from the top
+    /// left corner of the content. Empty where there are none.
+    controls: State<Rect>,
     title_bar: TitleBar,
 }
 
@@ -16,6 +20,7 @@ impl Drop for WindowFacts {
     fn drop(&mut self) {
         self.maximized.dispose();
         self.active.dispose();
+        self.controls.dispose();
     }
 }
 
@@ -24,6 +29,7 @@ impl WindowFacts {
         Self {
             maximized: without_scope(|| State::new(false)),
             active: without_scope(|| State::new(false)),
+            controls: without_scope(|| State::new(Rect::default())),
             title_bar,
         }
     }
@@ -43,10 +49,21 @@ impl WindowFacts {
         self.title_bar
     }
 
+    /// Where the controls of the window system over the content are. A tracked read.
+    pub fn controls(&self) -> Rect {
+        self.controls.get()
+    }
+
+    /// Says where they are now. A state that is set to what it is is not a change.
+    pub fn set_controls(&self, frame: Rect) {
+        self.controls.set(frame);
+    }
+
     /// The window is gone: it is not maximized, and has no focus. Handles that outlive it read that.
     pub fn gone(&self) {
         self.maximized.set(false);
         self.active.set(false);
+        self.controls.set(Rect::default());
     }
 
     pub fn set_maximized(&self, maximized: bool) {

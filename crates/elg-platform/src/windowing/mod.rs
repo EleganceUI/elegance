@@ -8,7 +8,7 @@
 
 use crate::{
     Clipboard, Cursor, DropEvent, Event, Handles, InputEvent, Platform, PopupSpec, ResizeEdge,
-    Waker, Window, WindowDesc, WindowId,
+    TitleBar, Waker, Window, WindowDesc, WindowId,
 };
 use elg_core::Error;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 mod access;
 mod chrome;
 mod input;
+mod system_controls;
 
 use input::{Translator, key_events, key_of};
 use winit::application::ApplicationHandler;
@@ -50,6 +51,11 @@ impl From<accesskit_winit::Event> for Wake {
 }
 
 struct WinitWindow {
+    /// The controls that the window system draws over the content, for a window whose content
+    /// covers its title bar. None for a window that has none, which is any window but a macOS one with
+    /// an integrated title bar. Declared first, so that it is dropped (and stops watching the window)
+    /// before the window is closed.
+    controls: Option<system_controls::SystemControls>,
     id: WindowId,
     window: winit::window::Window,
     /// Whether the program has shown the window, as winit cannot always say.
@@ -213,6 +219,17 @@ impl Window for WinitWindow {
         );
     }
 
+    fn title_bar_double_click(&self) -> crate::controls::DoubleClick {
+        system_controls::double_click()
+    }
+
+    fn system_controls_frame(&self) -> elg_geometry::Rect {
+        self.controls.as_ref().map_or_else(
+            elg_geometry::Rect::default,
+            system_controls::SystemControls::frame,
+        )
+    }
+
     fn request_close(&self) {
         // winit has no call for this: the program is told, as it is when the user asks.
         self.closes.borrow_mut().push(self.id);
@@ -351,6 +368,17 @@ impl State {
                             )
                         });
 
+                    // The content of this window covers its title bar, and the system's controls are
+                    // over it: they are put where they were asked to go.
+                    let controls = (desc.title_bar == TitleBar::Integrated && desc.popup.is_none())
+                        .then(|| {
+                            system_controls::SystemControls::new(
+                                &window,
+                                desc.system_controls_position,
+                            )
+                        })
+                        .flatten();
+
                     self.by_winit.insert(window.id(), id);
                     self.windows.insert(
                         id,
@@ -366,6 +394,7 @@ impl State {
                             text_input: Cell::new(false),
                             access: access.map(RefCell::new),
                             popup_parent: desc.popup.map(|popup| popup.parent),
+                            controls,
                         },
                     );
 
@@ -381,6 +410,18 @@ impl State {
         self.tell_maximized_changes();
         self.tell_minimized_changes();
         self.tell_drops_complete();
+        self.place_system_controls();
+    }
+
+    /// The window system lays its title bar out again when it chooses, and puts its controls where it
+    /// likes: they are put back where they were asked to be, at every turn. A control that is
+    /// where it should be is not touched.
+    fn place_system_controls(&self) {
+        for window in self.windows.values() {
+            if let Some(controls) = &window.controls {
+                controls.place();
+            }
+        }
     }
 
     /// The end of a drop of files: winit tells each file, and not that there are no more, so it

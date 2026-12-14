@@ -62,6 +62,10 @@ pub struct WindowLog {
     pub cursors: RefCell<Vec<elg_platform::Cursor>>,
     /// What the window was asked to move or resize by with the pointer, as text.
     pub drags: RefCell<Vec<String>>,
+    /// Where the controls that the system draws over the content are, which the window reports.
+    pub system_controls: Cell<elg_geometry::Rect>,
+    /// What the person has set a double press on a title bar to do, which the window reports.
+    pub double_click: Cell<elg_platform::controls::DoubleClick>,
 }
 
 pub struct FakeWindow {
@@ -109,6 +113,14 @@ impl Window for FakeWindow {
 
     fn request_fullscreen(&self, fullscreen: bool) {
         self.log.fullscreen_requests.borrow_mut().push(fullscreen);
+    }
+
+    fn title_bar_double_click(&self) -> elg_platform::controls::DoubleClick {
+        self.log.double_click.get()
+    }
+
+    fn system_controls_frame(&self) -> elg_geometry::Rect {
+        self.log.system_controls.get()
     }
 
     fn request_drag_move(&self) {
