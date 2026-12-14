@@ -17,6 +17,7 @@ pub mod gpu_image;
 mod input;
 #[cfg(feature = "system")]
 pub mod media;
+pub mod process;
 #[cfg(feature = "system")]
 pub mod windowing;
 

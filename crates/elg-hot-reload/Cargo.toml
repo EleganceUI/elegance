@@ -8,6 +8,7 @@ build = "build.rs"
 
 [dependencies]
 elg-core.workspace = true
+elg-platform.workspace = true
 elg-ui.workspace = true
 libloading.workspace = true
 

@@ -14,10 +14,14 @@ pub mod abi;
 mod hash;
 mod loader;
 mod refusal;
+mod runner;
+mod watch;
 
 pub use hash::layout_hash;
 pub use loader::{LoadError, Loader, Module, ModulePreview};
 pub use refusal::{Refusal, check_header};
+pub use runner::{Build, BuildResult};
+pub use watch::{Change, WatchOptions, Watcher};
 
 /// The build of the framework and of the compiler that this code is from: a module is only loaded
 /// by an app that has the same.
