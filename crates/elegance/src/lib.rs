@@ -78,7 +78,7 @@ pub mod __private {
             NumberInputExt as _, PickerExt as _, PopoverExt as _, ProgressExt as _,
             RowStyleExt as _, SelectionExt as _, ShapeExt as _, SliderExt as _, TextFieldExt as _,
             TintExt as _, ToggleExt as _, TokensExt as _, TooltipExt as _, TransitionExt as _,
-            ViewExt as _,
+            ViewExt as _, ViewModifierExt as _,
         };
     }
 

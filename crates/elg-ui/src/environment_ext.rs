@@ -21,7 +21,23 @@ impl ViewNode for EnvironmentSet {
     }
 }
 
+/// A modifier of an app's own that changes what the view and everything inside it inherit: the font,
+/// the foreground and the like.
+pub trait EnvironmentModifier: 'static {
+    /// Sets values for everything inside, in `values`, a copy of the environment from outside the
+    /// view. Called when the view is mounted.
+    fn apply(&self, values: &mut EnvironmentValues);
+}
+
 pub trait EnvironmentExt: IntoView + Sized {
+    /// Applies a modifier of the app's own that changes the environment of this view.
+    fn environment_modifier(self, modifier: impl EnvironmentModifier) -> View {
+        View::new(EnvironmentSet {
+            content: self.into_view(),
+            set: Rc::new(move |environment| modifier.apply(environment)),
+        })
+    }
+
     /// Sets `K` for this view and everything inside it.
     fn environment<K: EnvironmentKey>(self, value: impl IntoProp<K::Value>) -> View {
         let value: Prop<K::Value> = value.into_prop();

@@ -77,6 +77,7 @@ mod transition;
 mod tree;
 mod video;
 mod view;
+mod view_modifier;
 mod when;
 mod window_controls;
 mod window_host;
@@ -113,7 +114,7 @@ pub use effects::{
 };
 pub use elg_media::{FeedSender, VideoFeed};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
-pub use environment_ext::EnvironmentExt;
+pub use environment_ext::{EnvironmentExt, EnvironmentModifier};
 pub use event_element::{DisabledKey, HoverDelayKey};
 pub use events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
@@ -243,6 +244,7 @@ pub use transition::{
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
+pub use view_modifier::{ViewModifier, ViewModifierExt};
 pub use when::when;
 pub use window_controls::{WindowControls, WindowControlsStyle};
 pub use window_host::{WindowHost, WindowKey, WindowRef};
