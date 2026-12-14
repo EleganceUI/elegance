@@ -102,6 +102,11 @@ all = { level = "warn", priority = -1 }
 
 # Glyph fields are generated on the fly; unoptimised, the generator makes the text tests take
 # minutes.
+# Line tables are what a backtrace and a panic location need; the rest of the debug information is what
+# makes every test binary large and slow to link.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package.fdsm]
 opt-level = 3
 

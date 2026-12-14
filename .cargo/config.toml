@@ -1,2 +1,7 @@
 [alias]
 xtask = "run --package xtask --"
+
+# Linking is most of what a test build costs (131 test binaries, each of 100 MB or more): lld does
+# it in a fraction of the time that GNU ld takes.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]
