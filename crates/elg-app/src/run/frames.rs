@@ -1,0 +1,188 @@
+//! Posting frames to the render thread, and what comes back of them.
+
+use super::*;
+
+impl Run<'_> {
+    /// Builds the frame of a window and posts it.
+    pub(super) fn post_frame(&mut self, index: usize) {
+        let id = self.live[index].id;
+
+        // What a frame is asked for is cleared first, so that building it can ask again.
+        self.live[index].dirty = false;
+        self.live[index].state.frame_requested.set(false);
+
+        if self.live[index].popup.is_some() {
+            self.fit_popup(index);
+        }
+
+        let Some(request) = self.request_for(index, id) else {
+            return;
+        };
+
+        let mut built: Option<Built> = None;
+        let started = std::time::Instant::now();
+
+        {
+            // Effects written to while a frame is built wait until it is built.
+            let _defer = DeferEffects::new();
+            let live = &mut self.live[index];
+
+            run_app_code(AppCode::Body, || {
+                built = Some(live.content.build(&request));
+            });
+        }
+
+        let build_seconds = started.elapsed().as_secs_f64();
+
+        let Some(mut built) = built else {
+            // The content threw: no frame this time, and it is asked again when it is next needed.
+            return;
+        };
+
+        // What the inspector says of the frame, and what it marks in it.
+        self.inspector
+            .on_target_frame(id, &mut built.scene, build_seconds, seconds_now());
+
+        let live = &mut self.live[index];
+
+        live.animating = built.animating;
+
+        let mut frame = WindowFrame::new(
+            render_id(id),
+            request.pixel_size,
+            request.scale,
+            Arc::new(built.scene),
+        );
+
+        frame.show_again = std::mem::take(&mut live.exposed);
+
+        live.last_frame = self.mailbox.post_frame(frame);
+
+        live.state.presentation.borrow_mut().posted(live.last_frame);
+    }
+
+    pub(super) fn request_for(&mut self, index: usize, id: WindowId) -> Option<FrameRequest> {
+        let (pixel_size, scale) = {
+            let window = self.platform().window(id)?;
+
+            (window.pixel_size(), window.scale())
+        };
+
+        let scale = if scale > 0.0 { scale } else { 1.0 };
+
+        // A popup is drawn at the size it was put at, whether the window system has made it that
+        // size yet or not.
+        let pixel_size = match &self.live[index].popup {
+            Some(popup) => (
+                (popup.frame.2 * scale - 0.01).ceil().max(1.0) as u32,
+                (popup.frame.3 * scale - 0.01).ceil().max(1.0) as u32,
+            ),
+            None => pixel_size,
+        };
+
+        Some(FrameRequest {
+            window: self.live[index].handle.clone(),
+            size: Size::new(pixel_size.0 as f32 / scale, pixel_size.1 as f32 / scale),
+            scale,
+            pixel_size,
+            time: seconds_now(),
+            fonts: self.app.fonts.borrow().clone(),
+            fewer_effects: self
+                .thread
+                .as_ref()
+                .and_then(RenderThread::effects)
+                .is_some_and(|effects| effects == elg_render::gpu::Effects::Fewer),
+            max_texture_side: self
+                .thread
+                .as_ref()
+                .and_then(RenderThread::max_texture_side),
+            see_through: self.live[index].draws_clear,
+            background: self.live[index].background,
+            opacity: self.live[index].opacity,
+        })
+    }
+
+    /// Hands what the render thread reported to the windows' callbacks.
+    pub(super) fn collect_results(&mut self) {
+        let waiting = self
+            .live
+            .iter()
+            .any(|w| w.state.presentation.borrow().waiting());
+
+        let mut results = Vec::new();
+
+        self.mailbox.take_results(&mut results, waiting);
+
+        for result in results {
+            let window = self.live.iter().find(|w| render_id(w.id) == result.window);
+
+            if let Some(window) = window {
+                window
+                    .state
+                    .presentation
+                    .borrow_mut()
+                    .resulted(result.sequence, result.outcome);
+            }
+        }
+    }
+
+    /// Whether a callback can be called, or one asked from a callback waits for a turn of its own.
+    pub(super) fn presented_pending(&self) -> bool {
+        !self.closed_calls.is_empty()
+            || self.live.iter().any(|w| {
+                let presentation = w.state.presentation.borrow();
+
+                presentation.ready() || presentation.deferred()
+            })
+    }
+
+    /// Calls the callbacks that have an answer, those of closed windows first. `closed_only`: only
+    /// those, as the run ends.
+    pub(super) fn run_presented(&mut self, closed_only: bool) -> bool {
+        let mut calls = std::mem::take(&mut self.closed_calls);
+
+        if !closed_only {
+            for window in &self.live {
+                window
+                    .state
+                    .presentation
+                    .borrow_mut()
+                    .take_ready(&mut calls);
+            }
+        }
+
+        let any = !calls.is_empty();
+
+        call_presented(&mut calls);
+
+        any
+    }
+
+    pub(super) fn handle_errors(&mut self) {
+        let slot = self.app.error_handler.clone();
+
+        let ended = handle_app_errors(&mut |exception, code| {
+            // Taken out while it runs, so that it can set another handler.
+            let Some(mut handler) = slot.borrow_mut().take() else {
+                return ErrorAction::Resume;
+            };
+
+            let answer = handler(&AppError::of(exception, code));
+
+            let replaced = slot.borrow().is_some();
+
+            if !replaced {
+                *slot.borrow_mut() = Some(handler);
+            }
+
+            answer
+        });
+
+        if let Some(error) = ended
+            && self.exit_error.is_none()
+        {
+            self.exit_error = Some(error);
+            self.quit = true;
+        }
+    }
+}

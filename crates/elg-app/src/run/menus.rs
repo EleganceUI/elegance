@@ -1,0 +1,131 @@
+//! The stack of modal menus.
+
+use super::*;
+
+impl Run<'_> {
+    /// The menus at `from_level` and deeper close, deepest first, as the user closing them does.
+    pub(super) fn close_menus_from(&mut self, from_level: i32) {
+        let mut menus: Vec<(i32, WindowId, OnClose)> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref().map(|popup| (w.id, popup)))
+            .filter(|(_, popup)| popup.menu && popup.level >= from_level)
+            .map(|(id, popup)| (popup.level, id, popup.on_close.clone()))
+            .collect();
+
+        menus.sort_by_key(|(level, _, _)| std::cmp::Reverse(*level));
+
+        for (_, id, on_close) in menus {
+            run_app_code(AppCode::EventHandler, || on_close());
+
+            if let Some(index) = self.live.iter().position(|w| w.id == id && !w.closed) {
+                self.destroy_popup(index);
+            }
+        }
+    }
+
+    /// The menu that has the keys: the deepest one.
+    pub(super) fn top_menu(&self) -> Option<usize> {
+        self.live
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| !w.closed)
+            .filter_map(|(index, w)| {
+                w.popup
+                    .as_ref()
+                    .filter(|p| p.menu || p.dismiss.outside_click)
+                    .map(|p| (index, p.level))
+            })
+            .max_by_key(|(_, level)| *level)
+            .map(|(index, _)| index)
+    }
+
+    /// What the user types and does while a menu is open belongs to the menus: keys and text go
+    /// to the deepest one, Escape closes it, and Left closes a submenu, and what the pointer does
+    /// in a window that is not a popup is not for what is under it. Returns whether it was taken.
+    pub(super) fn menus_take(&mut self, window: WindowId, event: &InputEvent) -> bool {
+        let Some(top) = self.top_menu() else {
+            return false;
+        };
+        let in_popup = self
+            .live
+            .iter()
+            .any(|w| w.id == window && w.popup.is_some());
+
+        match event {
+            InputEvent::Key {
+                pressed: true,
+                key: elg_platform::Key::Escape,
+                ..
+            } => {
+                let Some(popup) = self.live[top].popup.as_ref() else {
+                    return false;
+                };
+
+                if popup.menu {
+                    let level = popup.level;
+
+                    self.close_menus_from(level);
+                } else if popup.dismiss.escape {
+                    let on_close = popup.on_close.clone();
+
+                    run_app_code(AppCode::EventHandler, || on_close());
+                }
+
+                true
+            }
+            InputEvent::Key {
+                pressed: true,
+                key: elg_platform::Key::Left,
+                ..
+            } if self.live[top]
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.menu && popup.level > 0) =>
+            {
+                let level = self.live[top].popup.as_ref().map_or(0, |popup| popup.level);
+
+                self.close_menus_from(level);
+
+                true
+            }
+            InputEvent::Key { .. }
+            | InputEvent::TextCommit(_)
+            | InputEvent::TextComposition { .. } => {
+                self.deliver_to(top, event);
+
+                true
+            }
+            InputEvent::PointerMoved { .. }
+            | InputEvent::PointerLeft
+            | InputEvent::Scroll { .. }
+            | InputEvent::Magnify { .. }
+            | InputEvent::Rotate { .. } => !in_popup,
+            InputEvent::PointerButton { .. } | InputEvent::Drop(_) => false,
+        }
+    }
+
+    /// Gives an event to the content of a window, as it is given what the user does.
+    pub(super) fn deliver_to(&mut self, index: usize, event: &InputEvent) {
+        set_frame_time(seconds_now());
+
+        let mut needs_frame = false;
+
+        {
+            let _defer = DeferEffects::new();
+            let live = &mut self.live[index];
+            let handle = live.handle.clone();
+
+            run_app_code(AppCode::EventHandler, || {
+                needs_frame = live.content.input(&handle, event);
+            });
+        }
+
+        flush_effects();
+
+        if needs_frame {
+            self.live[index].dirty = true;
+        }
+    }
+}

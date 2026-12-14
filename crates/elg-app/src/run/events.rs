@@ -1,0 +1,165 @@
+//! Events of the window system: focus, closing and the system controls.
+
+use super::*;
+
+impl Run<'_> {
+    pub(super) fn deliver(&mut self, event: Event) {
+        match event {
+            Event::Quit => self.quit = true,
+            Event::Wake => {}
+            Event::Exposed(window) => {
+                self.mark_dirty(window);
+                self.mark_exposed(window);
+            }
+            Event::Resized { window, .. } | Event::ScaleChanged { window, .. } => {
+                self.mark_dirty(window);
+                self.replace_popups_of(window);
+            }
+            Event::FocusChanged { window, focused } => self.focus_changed(window, focused),
+            // What is placed relative to a window is put again where it is.
+            Event::Moved(window) => self.replace_popups_of(window),
+            Event::VisibilityChanged { window, visible } => {
+                self.mailbox.post_command(RenderCommand::SetVisible {
+                    window: render_id(window),
+                    visible,
+                });
+
+                if visible {
+                    self.mark_dirty(window);
+                } else {
+                    self.close_popups_near(window);
+                }
+            }
+            Event::FullscreenChanged { window, fullscreen } => {
+                if let Some(live) = self.live.iter().find(|w| w.id == window && !w.closed) {
+                    live.state.fullscreen.reported(fullscreen);
+                }
+            }
+            Event::MaximizedChanged { window, maximized } => {
+                if let Some(live) = self.live.iter().find(|w| w.id == window && !w.closed) {
+                    live.state.facts.set_maximized(maximized);
+                }
+            }
+            Event::Input { window, event } => self.deliver_input(window, event),
+            Event::CloseRequested(window) => {
+                // What the system asks of a popup is what the user closing it is.
+                match self.popup_close_of(window) {
+                    Some(on_close) => {
+                        run_app_code(AppCode::EventHandler, || on_close());
+                    }
+                    None => self.close_window(window),
+                }
+            }
+            Event::AccessibilityRequested(window) => {
+                if let Some(index) = self
+                    .live_index(window)
+                    .filter(|i| self.live[*i].popup.is_none())
+                {
+                    self.live[index].access_active = true;
+                    self.live[index].access_given = None;
+                    self.give_accessibility(index);
+                }
+            }
+            Event::AccessibilityEnded(window) => {
+                if let Some(index) = self.live_index(window) {
+                    self.live[index].access_active = false;
+                    self.live[index].access_given = None;
+                }
+            }
+            Event::AccessRequested {
+                window,
+                target,
+                action,
+            } => self.perform_accessibility(window, target, &action),
+        }
+    }
+
+    /// What the views that asked for a window do when it is closed, if it is a popup.
+    pub(super) fn popup_close_of(&self, window: WindowId) -> Option<Rc<dyn Fn()>> {
+        self.live
+            .iter()
+            .find(|w| w.id == window && !w.closed)
+            .and_then(|w| w.popup.as_ref())
+            .map(|popup| popup.on_close.clone())
+    }
+
+    /// A window of the app gained or lost the keyboard focus, which is looked at once the events of
+    /// the turn have all been heard: one window losing it as another gains it is no loss.
+    pub(super) fn focus_changed(&mut self, window: WindowId, focused: bool) {
+        if let Some(live) = self.live.iter_mut().find(|w| w.id == window && !w.closed) {
+            // Only a window that had the focus can lose it: some systems say that one that never
+            // had it does not.
+            if live.focused && !focused {
+                self.focus_lost = true;
+            }
+
+            live.focused = focused;
+            live.state.facts.set_active(focused);
+        }
+    }
+
+    /// When none of the windows of the app has the keyboard focus after one lost it, the popups that
+    /// a press outside closes go, as the user's going elsewhere is a press outside.
+    pub(super) fn check_focus(&mut self) {
+        if !std::mem::take(&mut self.focus_lost) || self.live.iter().any(|w| !w.closed && w.focused)
+        {
+            return;
+        }
+
+        let closing: Vec<Rc<dyn Fn()>> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref())
+            .filter(|popup| popup.dismiss.outside_click || popup.tooltip)
+            .map(|popup| popup.on_close.clone())
+            .collect();
+
+        for on_close in closing {
+            run_app_code(AppCode::EventHandler, || on_close());
+        }
+    }
+
+    /// What floats near a window that cannot be seen is closed, as the user's: it would stay over
+    /// whatever is there.
+    pub(super) fn close_popups_near(&mut self, window: WindowId) {
+        if self
+            .live
+            .iter()
+            .any(|w| w.id == window && w.popup.is_some())
+        {
+            return;
+        }
+
+        let closing: Vec<Rc<dyn Fn()>> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref())
+            .filter(|popup| popup.parent == window)
+            .map(|popup| popup.on_close.clone())
+            .collect();
+
+        for on_close in closing {
+            run_app_code(AppCode::EventHandler, || on_close());
+        }
+    }
+
+    /// Asks each window whose content covers its title bar where the controls of the system over it
+    /// are, and tells the views that read it if that is not where they were.
+    pub(super) fn refresh_system_controls(&self) {
+        for live in &self.live {
+            if live.closed || live.state.facts.title_bar() != elg_platform::TitleBar::Integrated {
+                continue;
+            }
+
+            let platform = self.platform.as_deref();
+
+            if let Some(window) = platform.and_then(|platform| platform.window(live.id)) {
+                live.state
+                    .facts
+                    .set_controls(window.system_controls_frame());
+            }
+        }
+    }
+}

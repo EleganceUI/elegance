@@ -1,0 +1,155 @@
+//! Starting the windows of the app.
+
+use super::*;
+
+impl Run<'_> {
+    /// Makes a window and its place in the run, as the platform makes it hidden.
+    pub(super) fn make_live(
+        &mut self,
+        desc: &elg_platform::WindowDesc,
+        content: Box<dyn WindowContent>,
+        popup: Option<PopupLive>,
+    ) -> Result<usize, Error> {
+        let id = self.platform().create_window(desc)?;
+        let popup_made = popup.is_some();
+        let state = Rc::new(WindowState {
+            presentation: RefCell::default(),
+            frame_requested: Default::default(),
+            close_requested: Default::default(),
+            open: Default::default(),
+            fullscreen: WindowFullscreen::new(),
+            facts: WindowFacts::new(desc.title_bar),
+            chrome: RefCell::default(),
+            popups: Default::default(),
+            text_input: TextInputRequests::default(),
+            clipboard: self.platform().clipboard(),
+        });
+
+        // What floats in a popup is a popup of it, as with a submenu.
+        state
+            .popups
+            .set_supported(self.platform().supports_popups());
+        state.open.set(true);
+
+        self.live.push(Live {
+            id,
+            content,
+            handle: WindowHandle::of(state.clone()),
+            state,
+            dirty: true,
+            exposed: false,
+            animating: false,
+            last_frame: 0,
+            closed: false,
+            title: desc.title.clone(),
+            access_active: false,
+            access_next: 0.0,
+            access_stale: false,
+            access_given: None,
+            popup,
+            swallowing_press: false,
+            focused: false,
+            see_through: desc.transparent || popup_made,
+            draws_clear: desc.transparent || popup_made,
+            background: None,
+            opacity: 1.0,
+            frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
+            pointer: None,
+        });
+
+        Ok(self.live.len() - 1)
+    }
+
+    /// Opens the windows, starts the render thread, and draws and shows the first frames.
+    pub(super) fn start(&mut self, pending: Vec<PendingWindow>) -> Result<(), Error> {
+        for PendingWindow { desc, mut content } in pending {
+            content.attach_menu_bar(&self.app.menu_bar, &self.app.handle());
+
+            let index = self.make_live(&desc.for_platform(), content, None)?;
+
+            self.live[index].background = desc.background;
+            self.live[index].draws_clear = desc.transparent;
+            self.live[index].opacity = desc.opacity;
+        }
+
+        let first = self.live[0].id;
+        let mailbox = self.mailbox.clone();
+
+        let thread = {
+            let platform = self.platform.as_deref().expect("there");
+            let window = platform
+                .window(first)
+                .ok_or_else(|| Error::new(ErrorKind::Platform, "the first window is not there"))?;
+            let see_through = self.live[0].see_through;
+
+            self.backend.as_mut().expect("the backend is there").start(
+                mailbox,
+                (render_id(first), window),
+                see_through,
+            )?
+        };
+
+        self.thread = Some(thread);
+
+        // What the renderer draws glyphs with is what text was laid out with.
+        if let Some(fonts) = self.app.fonts.borrow().as_ref() {
+            self.mailbox
+                .post_command(RenderCommand::SetFonts(fonts.library().clone()));
+        }
+
+        for index in 1..self.live.len() {
+            let id = self.live[index].id;
+            let command = {
+                let platform = self.platform.as_deref().expect("there");
+                let window = platform
+                    .window(id)
+                    .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))?;
+
+                self.backend
+                    .as_mut()
+                    .expect("the backend is there")
+                    .add_window(render_id(id), window, self.live[index].see_through)?
+            };
+
+            self.mailbox.post_command(command);
+        }
+
+        // A window that has no surface to draw in until it is shown is shown first.
+        if self.platform().shows_before_first_frame() {
+            self.show_all();
+        }
+
+        set_frame_time(seconds_now());
+
+        {
+            // What moved in the layout of these frames moves in the animation of the last change.
+            let _animated = LayoutAnimationScope::new(take_flush_animation());
+
+            for index in 0..self.live.len() {
+                self.post_frame(index);
+            }
+        }
+
+        // Windows are shown once their first frame is ready, so that none appears blank.
+        let last = self.live.iter().map(|w| w.last_frame).max().unwrap_or(0);
+
+        self.mailbox.wait_until_done(last, FIRST_FRAME_TIMEOUT);
+        self.collect_results();
+        self.show_all();
+
+        // Starting is a turn of its own: what the first frames' content asked is settled.
+        self.settle();
+
+        Ok(())
+    }
+
+    pub(super) fn show_all(&mut self) {
+        let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
+
+        for id in ids {
+            if let Some(window) = self.platform().window(id) {
+                window.show();
+            }
+        }
+    }
+}

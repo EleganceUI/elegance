@@ -1,0 +1,556 @@
+//! The loop of a run: what happens in a turn, and in what order, and how a run starts and ends.
+//!
+//! A turn takes what the render thread reported, waits for something to happen unless something
+//! already needs doing, handles events, runs queued work, calls the callbacks that have an answer,
+//! posts a frame for each window that needs one, and settles what the app asked of its windows.
+
+use crate::app::PendingWindow;
+use crate::custom_frame::{CustomFrame, FrameNow, PressAction};
+use crate::facts::WindowFacts;
+use crate::fullscreen::WindowFullscreen;
+use crate::popup::{POPUP_MARGIN, PopupLive, PopupOp};
+use crate::text_input::{TextInputRequest, TextInputRequests};
+use crate::window::{ChromeRequest, WindowState};
+use crate::{
+    App, AppError, Backend, Built, FrameRequest, ViewContent, WindowContent, WindowHandle,
+};
+use elg_animation::{LayoutAnimationScope, set_frame_time, take_flush_animation};
+use elg_core::ui_tasks::{begin_ui_tasks, end_ui_tasks, run_ui_tasks, set_ui_task_waker};
+use elg_core::{
+    AppCode, AppException, Error, ErrorAction, ErrorKind, app_frame_ended, begin_app_errors,
+    end_app_errors, handle_app_errors, run_app_code, seconds_now, set_ui_thread,
+};
+use elg_geometry::{Rect, Size};
+use elg_platform::{
+    AccessibilityAction, Event, InputEvent, Platform, PointerButton, PopupSpec, WindowId,
+};
+use elg_reactive::{
+    DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
+    has_lifecycle_actions, has_scheduled_effects, next_timer_due, run_due_timers,
+    run_lifecycle_actions,
+};
+use elg_render::{
+    Call, FrameMailbox, RenderCommand, RenderThread, WindowFrame, WindowId as RenderId,
+    call_presented,
+};
+use elg_ui::{PopupRequest, ViewExt, place_floating};
+use std::cell::RefCell;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+mod accessibility;
+mod events;
+mod frames;
+mod input;
+mod menus;
+mod popups;
+mod render_thread;
+mod requests;
+mod start;
+#[cfg(feature = "inspector")]
+mod tools;
+mod windows;
+
+/// Whether an app is running: the UI thread and the queue of its tasks are the process's.
+static RUNNING: AtomicBool = AtomicBool::new(false);
+
+/// How long the first frames are waited for, in seconds, before the windows are shown anyway.
+const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// How long a window that closes is waited for to be removed from the render thread.
+const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// How long a turn that is animating waits for its last frame to be drawn, which paces it.
+const ANIMATION_FRAME_TIMEOUT: Duration = Duration::from_millis(50);
+
+/// What a run changes in the process, and puts back when it ends however it ends.
+struct Session;
+
+impl Session {
+    fn begin(
+        platform: &dyn Platform,
+        desktop: Arc<dyn elg_platform::desktop::DesktopBackend>,
+    ) -> Result<Self, Error> {
+        if RUNNING.swap(true, Ordering::SeqCst) {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "App::run(): an app is already running in this process",
+            ));
+        }
+
+        set_ui_thread(Some(std::thread::current().id()));
+        begin_ui_tasks();
+        set_ui_task_waker(Some(platform.waker()));
+        begin_app_errors();
+        elg_platform::desktop::begin_session(desktop);
+
+        Ok(Self)
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        // First, while the tasks that answer its callbacks can still be posted and dropped.
+        elg_platform::desktop::end_session();
+        let _ = crate::attention::take();
+        cancel_all_timers();
+        clear_lifecycle_actions();
+        end_ui_tasks();
+        set_ui_task_waker(None);
+        end_app_errors();
+        set_ui_thread(None);
+
+        RUNNING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// What a window shows once the run has ended it.
+struct Gone;
+
+impl WindowContent for Gone {
+    fn build(&mut self, request: &FrameRequest) -> Built {
+        Built {
+            scene: elg_render::display::Scene {
+                size: request.size,
+                scale: request.scale,
+                background: elg_paint::Color::CLEAR,
+                commands: Vec::new(),
+            },
+            animating: false,
+        }
+    }
+}
+
+/// How long a screen reader's tree is left alone between two gifts, in seconds.
+const ACCESSIBILITY_INTERVAL: f64 = 0.1;
+
+/// One open window.
+struct Live {
+    id: WindowId,
+    content: Box<dyn WindowContent>,
+    state: Rc<WindowState>,
+    handle: WindowHandle,
+    /// Needs a frame.
+    dirty: bool,
+    /// The window system said the window was exposed, and nothing has been shown since: the next
+    /// frame is shown again even if it has nothing new to draw. What it showed before may be gone
+    /// (a window that is not yet on the screen keeps nothing), and the image that the renderer kept
+    /// is what to put back.
+    exposed: bool,
+    /// The last frame built said something animates.
+    animating: bool,
+    /// The sequence of the last frame posted.
+    last_frame: u64,
+    /// Its close has been dealt with, and what is left is the teardown at the end of the run.
+    closed: bool,
+    title: String,
+    /// A screen reader wants the tree, and is given it as it changes, not oftener than each tenth of
+    /// a second: what is left over is given when the time is up.
+    access_active: bool,
+    access_next: f64,
+    access_stale: bool,
+    /// The tree that was last given.
+    access_given: Option<elg_platform::AccessSnapshot>,
+    /// Set for a window made for content that floats, which is not an app window.
+    popup: Option<PopupLive>,
+    /// A press closed a popup: it and its release are not for what is in the window.
+    swallowing_press: bool,
+    /// The system gave the window the keyboard focus, and has not taken it.
+    focused: bool,
+    /// What is behind the window shows through where nothing is drawn: the surface is made to blend
+    /// with it, for a window that was asked to, or is faded, or is a popup.
+    see_through: bool,
+    /// Content draws no background of its own: the window was asked to be transparent, or is a popup.
+    /// A window that is only faded draws its background, in the faded layer.
+    draws_clear: bool,
+    /// The colour the window was asked to have where no view draws.
+    background: Option<elg_paint::Color>,
+    /// How opaque the whole window is.
+    opacity: f32,
+    /// What presses in the window do before they are the content's, where the app gives it a frame.
+    frame: CustomFrame,
+    /// Where the pointer was last in the window, in points; none once it has left.
+    pointer: Option<(f32, f32)>,
+}
+
+/// What the views that asked for a popup do when it closes.
+type OnClose = Rc<dyn Fn()>;
+
+fn render_id(id: WindowId) -> RenderId {
+    RenderId(id.0)
+}
+
+struct Run<'a> {
+    app: &'a App,
+    platform: Option<Box<dyn Platform>>,
+    /// What adds windows to the render thread, which windows opened during the run need.
+    backend: Option<Box<dyn Backend>>,
+    mailbox: Arc<FrameMailbox<RenderCommand>>,
+    thread: Option<RenderThread>,
+    live: Vec<Live>,
+    /// The callbacks of windows that have closed, waiting to be called.
+    closed_calls: Vec<Call>,
+    quit: bool,
+    /// What ends the run with an error, when the error handler said to.
+    exit_error: Option<AppException>,
+    /// What the render thread ended with, when it ended before the run did.
+    render_error: Option<Error>,
+    /// A window lost the keyboard focus since the events of the turn were looked at.
+    focus_lost: bool,
+    /// The inspector, which F12 opens.
+    inspector: crate::inspector::Host,
+    /// The window that last had its cursor set and what it was set to, so that it is set when that
+    /// changes and not each turn.
+    cursor: Option<(WindowId, elg_platform::Cursor)>,
+}
+
+impl Drop for Run<'_> {
+    /// A run that ends by a panic is still taken down in order, as the render thread holds the
+    /// windows' handles.
+    fn drop(&mut self) {
+        self.teardown();
+    }
+}
+
+/// Whether an app is running in this process.
+pub(crate) fn running() -> bool {
+    RUNNING.load(Ordering::SeqCst)
+}
+
+pub(crate) fn run(
+    app: &App,
+    platform: Box<dyn Platform>,
+    backend: Box<dyn Backend>,
+) -> Result<ExitCode, Error> {
+    let desktop = app
+        .desktop
+        .borrow()
+        .clone()
+        .unwrap_or_else(|| Arc::new(elg_platform::desktop::NoDesktop));
+    let _session = Session::begin(platform.as_ref(), desktop)?;
+
+    app.quit.store(false, Ordering::SeqCst);
+
+    let pending = std::mem::take(&mut *app.windows.borrow_mut());
+
+    if pending.is_empty() {
+        return Err(Error::new(
+            ErrorKind::Usage,
+            "App::run(): the app has no windows",
+        ));
+    }
+
+    let mailbox = Arc::new(FrameMailbox::new());
+
+    // Before the render thread starts, as the mailbox asks.
+    mailbox.set_results_waker(platform.waker());
+
+    let mut run = Run {
+        app,
+        platform: Some(platform),
+        backend: Some(backend),
+        mailbox,
+        thread: None,
+        live: Vec::new(),
+        closed_calls: Vec::new(),
+        quit: false,
+        exit_error: None,
+        render_error: None,
+        focus_lost: false,
+        cursor: None,
+        inspector: crate::inspector::Host::new(app.inspector.get()),
+    };
+
+    let started = run.start(pending);
+
+    if let Err(error) = started {
+        run.teardown();
+
+        return Err(error);
+    }
+
+    run.turns();
+    run.finish()
+}
+
+impl Run<'_> {
+    fn platform(&mut self) -> &mut dyn Platform {
+        self.platform
+            .as_deref_mut()
+            .expect("the platform is there until the run ends")
+    }
+
+    fn live_index(&self, window: WindowId) -> Option<usize> {
+        self.live.iter().position(|w| w.id == window && !w.closed)
+    }
+
+    fn turn(&mut self) {
+        // What the render thread reported is known before the turn; callbacks asked while callbacks
+        // were called join it.
+        self.collect_results();
+        self.check_render_thread();
+
+        let presented_due = self.presented_pending();
+
+        for window in &self.live {
+            window.state.presentation.borrow_mut().begin_turn();
+        }
+
+        // Errors reported since the last turn, before the loop decides whether to wait: one that
+        // ends the run must not wait for an event.
+        self.handle_errors();
+
+        if self.app.quit.load(Ordering::SeqCst) {
+            self.quit = true;
+        }
+
+        self.poll_changes();
+
+        // A window that has closed and is kept until the end of the run asks for nothing.
+        let animating = self.live.iter().any(|w| !w.closed && w.animating);
+        let wanted = self.live.iter().any(|w| {
+            !w.closed
+                && (w.dirty
+                    || w.state.frame_requested.get()
+                    || w.state.close_requested.get()
+                    || w.state.fullscreen.has_requests()
+                    || !w.state.chrome.borrow().is_empty()
+                    || !w.state.popups.is_empty()
+                    || !w.state.text_input.is_empty()
+                    || (w.access_stale && seconds_now() >= w.access_next))
+        });
+        let busy = animating
+            || wanted
+            || presented_due
+            || self.quit
+            || has_lifecycle_actions()
+            || has_scheduled_effects();
+
+        if !busy {
+            // The next timer, or the next time a window has something to do.
+            let wakes = self
+                .live
+                .iter()
+                .filter(|w| !w.closed)
+                .filter_map(|w| w.content.next_deadline());
+            let access = self
+                .live
+                .iter()
+                .filter(|w| !w.closed && w.access_stale)
+                .map(|w| w.access_next);
+            let timeout = next_timer_due()
+                .into_iter()
+                .chain(wakes)
+                .chain(access)
+                .chain(self.inspector.next_deadline())
+                .min_by(f64::total_cmp)
+                .map(|due| Duration::from_secs_f64((due - seconds_now()).max(0.0)));
+
+            if let Some(event) = self.platform().wait_event(timeout) {
+                self.deliver(event);
+            }
+        }
+
+        while let Some(event) = self.platform().poll_event() {
+            self.deliver(event);
+        }
+
+        flush_effects();
+        run_ui_tasks();
+        flush_effects();
+
+        if self.run_presented(false) {
+            flush_effects();
+        }
+
+        self.handle_errors();
+
+        if run_due_timers(seconds_now()) {
+            flush_effects();
+        }
+
+        if run_lifecycle_actions() {
+            flush_effects();
+        }
+
+        if self.app.quit.load(Ordering::SeqCst) {
+            self.quit = true;
+        }
+
+        let closing: Vec<WindowId> = self
+            .live
+            .iter()
+            .filter(|w| w.state.close_requested.replace(false) && !w.closed)
+            .map(|w| w.id)
+            .collect();
+
+        for window in closing {
+            self.close_window(window);
+        }
+
+        // After everything that can change state in the turn, so that what that disabled lets
+        // go, and what follows focus reaches the platform, in this turn.
+        self.update_contents();
+
+        self.give_fullscreen_requests();
+        self.give_text_input_requests();
+
+        // What views asked of the host of popups, once effects have run and before the frames.
+        self.process_popups();
+
+        // What F12 asked, here and not where the key came: a window is made between events.
+        #[cfg(feature = "inspector")]
+        self.process_inspector();
+        self.inspector.tick(seconds_now());
+
+        // Where the controls of the window system over the content are, which the system may have
+        // moved, for the views that leave room for them.
+        self.refresh_system_controls();
+
+        // What effects changed since the turn began is in this turn's frames.
+        self.poll_changes();
+
+        set_frame_time(seconds_now());
+
+        {
+            // The same animation lays out the frames of every window of the turn.
+            let _animated = LayoutAnimationScope::new(take_flush_animation());
+
+            for index in 0..self.live.len() {
+                let live = &self.live[index];
+
+                if !live.closed
+                    && (live.dirty || live.animating || live.state.frame_requested.get())
+                {
+                    self.post_frame(index);
+                }
+            }
+        }
+        self.give_accessibility_after_frames();
+        self.follow_pointer_style();
+
+        end_update();
+        app_frame_ended();
+
+        self.settle();
+
+        // A turn that animates waits for its last frame to be drawn, which paces it.
+        let last = self
+            .live
+            .iter()
+            .filter(|w| w.animating)
+            .map(|w| w.last_frame)
+            .max();
+
+        if let Some(last) = last {
+            self.mailbox.wait_until_done(last, ANIMATION_FRAME_TIMEOUT);
+        }
+    }
+
+    /// The turn is over: what was asked in it is about the frame that is scheduled, or the last one
+    /// drawn.
+    fn settle(&mut self) {
+        for window in &self.live {
+            let scheduled = window.dirty || window.animating || window.state.frame_requested.get();
+
+            window.state.presentation.borrow_mut().settle(scheduled);
+        }
+    }
+
+    /// Ends the run: the callbacks of windows that closed are called once more, errors are handled,
+    /// and everything is taken down in the order that keeps the windows' handles valid.
+    fn finish(mut self) -> Result<ExitCode, Error> {
+        self.run_presented(true);
+
+        // A run can end in a turn that still builds frames, which ask for things as every frame does.
+        self.give_fullscreen_requests();
+
+        // Windows still open when the run ends are gone with it: their callbacks are dropped
+        // uncalled, and handles that outlive the run read them as not fullscreen.
+        for window in &self.live {
+            window.state.open.set(false);
+            window.state.fullscreen.gone();
+            window.state.facts.gone();
+            window.state.presentation.borrow_mut().end();
+        }
+
+        // What the ending of the windows changed is seen by the effects that read it.
+        flush_effects();
+
+        // What the windows showed ends with them, while the platform and the render thread are
+        // still there and the run's errors can still be handled: the scopes of their views end, and
+        // what they cleaned up is seen by whatever else reads it.
+        for window in &mut self.live {
+            window.content = Box::new(Gone);
+        }
+
+        flush_effects();
+
+        self.handle_errors();
+
+        self.teardown();
+
+        if let Some(error) = self.render_error.take()
+            && self.exit_error.is_none()
+        {
+            return Err(error);
+        }
+
+        match self.exit_error.take() {
+            None => Ok(ExitCode::SUCCESS),
+            Some(exception) => match exception.as_error() {
+                Some(error) => Err(error.clone()),
+                None => std::panic::resume_unwind(exception.into_payload()),
+            },
+        }
+    }
+
+    /// The render thread stops, then the windows are destroyed, then the platform goes. When the
+    /// render thread did not stop it may still hold surfaces made from the windows, which are left
+    /// alone, and so is the platform.
+    fn teardown(&mut self) {
+        // Done once: a run that ends in order is dropped after, and a run that panics is dropped.
+        if self.platform.is_none() {
+            return;
+        }
+
+        let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
+
+        // With no render thread, as when starting failed, nothing would take the windows away.
+        if self.thread.is_some() {
+            let mut last = 0;
+
+            for id in &ids {
+                last = self
+                    .mailbox
+                    .post_command(RenderCommand::RemoveWindow(render_id(*id)));
+            }
+
+            if last > 0 {
+                self.mailbox.wait_until_done(last, REMOVE_TIMEOUT);
+            }
+        }
+
+        let stopped = self.thread.take().is_none_or(RenderThread::stop);
+
+        let Some(mut platform) = self.platform.take() else {
+            return;
+        };
+
+        if !stopped {
+            // The render thread may still use them: nothing of the windows or the platform is freed.
+            std::mem::forget(platform);
+
+            return;
+        }
+
+        for id in ids {
+            platform.destroy_window(id);
+        }
+
+        drop(platform);
+    }
+}

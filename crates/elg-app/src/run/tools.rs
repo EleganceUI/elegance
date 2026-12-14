@@ -1,0 +1,142 @@
+//! The inspector and the windows of tools.
+
+use super::*;
+
+impl Run<'_> {
+    /// A window closes: its callbacks are handed over, and it goes. The last window closing ends the
+    /// app, and is taken down with the rest at the end of the run.
+    /// Does what F12 asked of the inspector.
+    pub(super) fn process_inspector(&mut self) {
+        let Some(toggle) = self.inspector.take_pending() else {
+            return;
+        };
+
+        match toggle {
+            crate::inspector::Toggle::Close => self.close_inspector(),
+            crate::inspector::Toggle::Open(target) => {
+                // One at a time: it moves to the window that asked.
+                self.close_inspector();
+                self.open_inspector(target);
+            }
+        }
+    }
+
+    pub(super) fn open_inspector(&mut self, target: WindowId) {
+        let Some(index) = self.live_index(target) else {
+            return;
+        };
+        let name = match self.live[index].title.as_str() {
+            "" => "Window".to_owned(),
+            title => title.to_owned(),
+        };
+        let desc = elg_platform::WindowDesc {
+            title: format!("Inspector — {name}"),
+            size: (480.0, 720.0),
+            ..elg_platform::WindowDesc::default()
+        };
+        let Some(tree) = self.live[index].content.inspected() else {
+            return;
+        };
+        let (view, model) = crate::inspector::make(&name, tree);
+
+        model.set_target(self.live[index].handle.clone());
+        let content = ViewContent::new(view);
+
+        match self.open_tool_window(&desc, Box::new(content)) {
+            Ok(tool) => self.inspector.opened(tool, target, model),
+            Err(error) => elg_core::log_warning(&format!("the inspector can't open: {error}")),
+        }
+    }
+
+    pub(super) fn close_inspector(&mut self) {
+        let Some(tool) = self.inspector.tool() else {
+            return;
+        };
+
+        self.inspector.closed();
+        self.close_tool_window(tool);
+    }
+
+    /// Opens a window of the app's own, which is not one of its windows, during the run.
+    pub(super) fn open_tool_window(
+        &mut self,
+        desc: &elg_platform::WindowDesc,
+        content: Box<dyn WindowContent>,
+    ) -> Result<WindowId, Error> {
+        let index = self.make_live(desc, content, None)?;
+        let id = self.live[index].id;
+
+        let added = {
+            let platform = self.platform.as_deref().expect("there");
+
+            platform
+                .window(id)
+                .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))
+                .and_then(|window| {
+                    self.backend
+                        .as_mut()
+                        .expect("the backend is there")
+                        .add_window(render_id(id), window, self.live[index].see_through)
+                })
+        };
+
+        match added {
+            Ok(command) => {
+                self.mailbox.post_command(command);
+            }
+            Err(error) => {
+                self.live.remove(index);
+                self.platform().destroy_window(id);
+
+                return Err(error);
+            }
+        }
+
+        set_frame_time(seconds_now());
+
+        self.post_frame(index);
+
+        // Shown once its first frame is drawn, so that it does not appear blank.
+        let last = self.live[index].last_frame;
+
+        self.mailbox.wait_until_done(last, FIRST_FRAME_TIMEOUT);
+
+        if let Some(window) = self.platform().window(id) {
+            window.show();
+        }
+
+        Ok(id)
+    }
+
+    /// Closes a window of the app's own. What it shows is let go of before the window is, so that
+    /// nothing reads what it showed.
+    pub(super) fn close_tool_window(&mut self, window: WindowId) {
+        self.destroy_popups_of(window);
+
+        let Some(index) = self.live.iter().position(|w| w.id == window && !w.closed) else {
+            return;
+        };
+
+        self.live[index].content = Box::new(Gone);
+
+        flush_effects();
+
+        self.live[index].closed = true;
+        self.live[index].state.open.set(false);
+
+        if !self.remove_from_render_thread(window) {
+            // The render thread may still draw in it: it is hidden, and left to the end of the run.
+            if let Some(platform_window) = self.platform().window(window) {
+                platform_window.hide();
+            }
+
+            return;
+        }
+
+        let gone = self.live.remove(index);
+
+        drop(gone);
+
+        self.platform().destroy_window(window);
+    }
+}

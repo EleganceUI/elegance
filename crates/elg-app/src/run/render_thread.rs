@@ -1,0 +1,46 @@
+//! The render thread: what it reports and when it ends a window.
+
+use super::*;
+
+impl Run<'_> {
+    /// Whether the render thread has removed the window, which it is waited for.
+    pub(super) fn remove_from_render_thread(&mut self, window: WindowId) -> bool {
+        let sequence = self
+            .mailbox
+            .post_command(RenderCommand::RemoveWindow(render_id(window)));
+
+        self.mailbox.wait_until_done(sequence, REMOVE_TIMEOUT)
+    }
+
+    /// Turns until the app quits.
+    pub(super) fn turns(&mut self) {
+        while !self.quit {
+            self.turn();
+        }
+    }
+
+    /// Windows whose content says something changed need a frame.
+    pub(super) fn poll_changes(&mut self) {
+        for live in &mut self.live {
+            if !live.closed && live.content.changed() {
+                live.dirty = true;
+            }
+        }
+    }
+
+    /// A render thread that has ended while the run goes on ends the run: nothing more is drawn.
+    pub(super) fn check_render_thread(&mut self) {
+        let ended = self.thread.as_ref().is_some_and(RenderThread::is_finished);
+
+        if ended && self.render_error.is_none() {
+            let error = self
+                .thread
+                .as_ref()
+                .and_then(RenderThread::error)
+                .unwrap_or_else(|| Error::gpu("the render thread ended"));
+
+            self.render_error = Some(error);
+            self.quit = true;
+        }
+    }
+}
