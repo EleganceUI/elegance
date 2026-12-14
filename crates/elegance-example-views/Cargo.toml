@@ -1,0 +1,18 @@
+[package]
+name = "elegance-example-views"
+description = "A module of views for `elegance-preview`, and for its tests"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+elegance.workspace = true
+elegance-dylib.workspace = true
+elg-hot-reload.workspace = true
+
+[lints]
+workspace = true

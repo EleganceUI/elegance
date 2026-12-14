@@ -968,12 +968,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "elegance-dylib"
+version = "0.1.0"
+dependencies = [
+ "elegance",
+ "elg-hot-reload",
+]
+
+[[package]]
+name = "elegance-example-views"
+version = "0.1.0"
+dependencies = [
+ "elegance",
+ "elegance-dylib",
+ "elg-hot-reload",
+]
+
+[[package]]
 name = "elegance-macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "elegance-preview"
+version = "0.1.0"
+dependencies = [
+ "elegance",
+ "elegance-dylib",
+ "elg-hot-reload",
+ "elg-reactive",
 ]
 
 [[package]]

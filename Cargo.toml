@@ -16,6 +16,9 @@ members = [
     "crates/elg-app",
     "crates/elegance-macros",
     "crates/elegance",
+    "crates/elegance-dylib",
+    "crates/elegance-preview",
+    "crates/elegance-example-views",
     "xtask",
 ]
 
@@ -45,6 +48,7 @@ elg-hot-reload = { path = "crates/elg-hot-reload" }
 elg-app = { path = "crates/elg-app", default-features = false }
 elegance-macros = { path = "crates/elegance-macros" }
 elegance = { path = "crates/elegance" }
+elegance-dylib = { path = "crates/elegance-dylib" }
 
 # The system clipboard, as text only: no images, and the Wayland data-control protocol for sessions
 # that have no X server.

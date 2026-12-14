@@ -1,0 +1,17 @@
+[package]
+name = "elegance-dylib"
+description = "The framework as a dynamic library, which an app that loads modules and the modules share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+elegance.workspace = true
+elg-hot-reload.workspace = true
+
+[lints]
+workspace = true
