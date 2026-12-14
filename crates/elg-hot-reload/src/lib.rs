@@ -12,12 +12,17 @@
 
 pub mod abi;
 mod hash;
+mod host;
 mod loader;
 mod refusal;
 mod runner;
 mod watch;
 
 pub use hash::layout_hash;
+pub use host::{
+    HotReload, HotReloadOptions, HotReloadShow, HotReloadStatus, LoadFn, ModuleViews, PreviewViews,
+    load_from_files,
+};
 pub use loader::{LoadError, Loader, Module, ModulePreview};
 pub use refusal::{Refusal, check_header};
 pub use runner::{Build, BuildResult};

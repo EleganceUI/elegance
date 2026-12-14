@@ -1017,7 +1017,10 @@ name = "elg-hot-reload"
 version = "0.1.0"
 dependencies = [
  "elg-core",
+ "elg-geometry",
+ "elg-paint",
  "elg-platform",
+ "elg-reactive",
  "elg-ui",
  "libloading",
 ]
