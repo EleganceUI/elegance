@@ -74,11 +74,11 @@ pub mod __private {
             ContextMenuExt as _, DecorationExt as _, EffectsExt as _, EnvironmentExt as _,
             EventExt as _, FloatingContainerExt as _, FloatingExt as _, FontExt as _, GridExt as _,
             ImplicitAnimationExt as _, LayoutAnimationExt as _, LayoutValueExt as _,
-            LifecycleExt as _, MenuStyleExt as _, NavigationStackStyleExt as _,
-            NumberInputExt as _, PickerExt as _, PopoverExt as _, ProgressExt as _,
-            RowStyleExt as _, SelectionExt as _, ShapeExt as _, SliderExt as _, TextFieldExt as _,
-            TintExt as _, ToggleExt as _, TokensExt as _, TooltipExt as _, TransitionExt as _,
-            ViewExt as _, ViewModifierExt as _,
+            LifecycleExt as _, MenuStyleExt as _, ModifierProtocolsExt as _,
+            NavigationStackStyleExt as _, NumberInputExt as _, PickerExt as _, PopoverExt as _,
+            ProgressExt as _, RowStyleExt as _, SelectionExt as _, ShapeExt as _, SliderExt as _,
+            TextFieldExt as _, TintExt as _, ToggleExt as _, TokensExt as _, TooltipExt as _,
+            TransitionExt as _, ViewExt as _, ViewModifierExt as _,
         };
     }
 

@@ -110,7 +110,7 @@ pub use decoration::{BackdropExt, BackdropOptions, DecorationExt, DecorationOpti
 pub use dispatcher::EventDispatcher;
 pub use drop::{DropExt, DropOptions};
 pub use effects::{
-    AnchorOptions, BlurOptions, ColorFilter, EffectsExt, FewerEffectsKey, ShadowOptions,
+    AnchorOptions, BlurOptions, ColorFilter, Effects, EffectsExt, FewerEffectsKey, ShadowOptions,
 };
 pub use elg_media::{FeedSender, VideoFeed};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
@@ -244,7 +244,10 @@ pub use transition::{
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use view::{Component, Group, IntoView, LowerContext, Mount, View, ViewNode};
-pub use view_modifier::{ViewModifier, ViewModifierExt};
+pub use view_modifier::{
+    DecorationModifier, DecorationPlacement, EffectModifier, EventModifier, Handler,
+    ModifierProtocolsExt, ViewModifier, ViewModifierExt,
+};
 pub use when::when;
 pub use window_controls::{WindowControls, WindowControlsStyle};
 pub use window_host::{WindowHost, WindowKey, WindowRef};

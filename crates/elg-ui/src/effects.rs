@@ -33,23 +33,26 @@ impl EnvironmentKey for FewerEffectsKey {
 /// What one effect modifier asks for. Each modifier is an element of its own, so chained ones
 /// apply one after the other.
 #[derive(Default)]
-struct Effects {
-    clip_shape: Option<Shape>,
-    content_shape: Option<Shape>,
+pub struct Effects {
+    pub clip_shape: Option<Shape>,
+    pub content_shape: Option<Shape>,
     /// False: the view and everything in it ignore the pointer.
-    ignores_hits: bool,
-    offset: Option<(Prop<f32>, Prop<f32>)>,
-    z_index: Option<Prop<f32>>,
-    opacity: Option<Prop<f32>>,
-    shadow: Option<Shadow>,
-    inner_shadow: Option<Shadow>,
-    blur: Option<(Prop<f32>, bool)>,
-    color_filter: Option<ColorFilter>,
-    blend_mode: Option<BlendMode>,
-    compositing_group: bool,
-    rotation: Option<Prop<f32>>,
-    scale: Option<(Prop<f32>, Prop<f32>)>,
-    anchor: UnitPoint,
+    pub ignores_hits: bool,
+    /// Moves what is drawn, and where it is hit, right and down, without affecting layout.
+    pub offset: Option<(Prop<f32>, Prop<f32>)>,
+    pub z_index: Option<Prop<f32>>,
+    pub opacity: Option<Prop<f32>>,
+    pub shadow: Option<Shadow>,
+    pub inner_shadow: Option<Shadow>,
+    /// The radius in points, and whether the content fills its bounds, so that blurred edges stay sharp.
+    pub blur: Option<(Prop<f32>, bool)>,
+    pub color_filter: Option<ColorFilter>,
+    pub blend_mode: Option<BlendMode>,
+    pub compositing_group: bool,
+    pub rotation: Option<Prop<f32>>,
+    pub scale: Option<(Prop<f32>, Prop<f32>)>,
+    /// What rotation and scale turn about.
+    pub anchor: UnitPoint,
 }
 
 /// A colour adjustment of what a view draws, on straight sRGB values as CSS filter functions are.
@@ -817,7 +820,7 @@ impl FilterKind {
     }
 }
 
-fn effected(content: impl IntoView, effects: Effects) -> View {
+pub(crate) fn effected(content: impl IntoView, effects: Effects) -> View {
     View::new(Effected {
         content: content.into_view(),
         effects,
