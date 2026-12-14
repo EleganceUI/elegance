@@ -5,6 +5,11 @@ pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
 pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
 pub use elg_app::{ViewContent, request_attention};
+// What a window description takes, which an app names to ask for a frame or a material.
+pub use elg_app::{TitleBar, WindowMaterial};
+// The thread of the UI and the version of the library.
+pub use crate::version;
+pub use elg_core::post_to_ui_thread;
 // The errors of a run, which `main` returns and the handler of an app is given.
 pub use elg_app::AppError;
 pub use elg_core::{AppCode, Error, ErrorAction, ErrorKind};

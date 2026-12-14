@@ -169,3 +169,16 @@ fn the_app_of_the_readme_of_the_bindings_is_accepted_as_it_is_written() {
     // Not run: it would open a window. That it is a function of the type `main` has is the test.
     let _: fn() -> Result<std::process::ExitCode, Error> = readme_main;
 }
+
+#[test]
+fn what_a_window_description_takes_is_named_from_the_prelude() {
+    let desc = WindowDesc::new("Framed")
+        .title_bar(TitleBar::Integrated)
+        .material(WindowMaterial::None);
+
+    assert_eq!(desc.title_bar, TitleBar::Integrated);
+    assert!(!version().is_empty());
+
+    // Not run here: it is a function that queues a task for the thread of the UI.
+    let _: fn(fn()) = |task| post_to_ui_thread(task);
+}
