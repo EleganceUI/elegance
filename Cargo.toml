@@ -12,12 +12,9 @@ members = [
     "crates/elg-render",
     "crates/elg-platform",
     "crates/elg-ui",
-    "crates/elg-hot-reload",
     "crates/elg-app",
     "crates/elegance-macros",
     "crates/elegance",
-    "crates/elegance-dylib",
-    "crates/elegance-preview",
     "examples",
     "xtask",
 ]
@@ -44,7 +41,6 @@ elg-media = { path = "crates/elg-media" }
 elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-ui = { path = "crates/elg-ui" }
-elg-hot-reload = { path = "crates/elg-hot-reload" }
 elg-app = { path = "crates/elg-app", default-features = false }
 elegance-macros = { path = "crates/elegance-macros" }
 
@@ -54,7 +50,6 @@ elegance-macros = { path = "crates/elegance-macros" }
 subsecond = "=0.7.10"
 dioxus-devtools = { version = "=0.7.10", default-features = false }
 elegance = { path = "crates/elegance" }
-elegance-dylib = { path = "crates/elegance-dylib" }
 
 # The system clipboard, as text only: no images, and the Wayland data-control protocol for sessions
 # that have no X server.
@@ -92,9 +87,6 @@ ash = "0.38"
 # The tray icon of Linux: StatusNotifierItem and its menu over D-Bus. Without the tokio runtime that
 # it has by default: it runs on the async-io one that the accessibility bridge and zbus use.
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
-
-# Loading the libraries of modules of views, for hot reload (a tool for development).
-libloading = "0.8"
 
 # HTTP: a blocking client, which runs on threads of its own; redirects, limits and the cache are
 # done by elg-net, not by the client.

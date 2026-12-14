@@ -52,7 +52,7 @@ pub struct ViewContent {
 /// What content that is patched while it runs keeps of it.
 #[cfg(feature = "hotreload")]
 struct Patching {
-    status: State<elg_hot_reload::HotReloadStatus>,
+    status: State<crate::hotreload::PatchStatus>,
     patches_seen: u64,
     status_seen: u64,
     /// Takes "Reloaded" from the badge after a moment.
@@ -167,14 +167,14 @@ impl ViewContent {
         {
             crate::hotreload::connect();
 
-            let status = without_scope(|| State::new(elg_hot_reload::HotReloadStatus::Idle));
+            let status = without_scope(|| State::new(crate::hotreload::PatchStatus::Idle));
             let make: Rc<dyn Fn() -> View> = Rc::new(move || {
                 let view = subsecond::call(root).into_view();
 
                 elg_ui::ZStack::new()
                     .alignment(elg_geometry::Alignment::TOP_TRAILING)
                     .child(view)
-                    .child(elg_hot_reload::status_badge(status))
+                    .child(crate::hotreload::status_badge(status))
                     .into_view()
             });
             let mut content = Self::new(make());
@@ -227,7 +227,7 @@ impl ViewContent {
         let mut redraw = false;
 
         if let Some(status) = crate::hotreload::status_since(&mut patching.status_seen) {
-            let reloaded = matches!(status, elg_hot_reload::HotReloadStatus::Reloaded(_));
+            let reloaded = matches!(status, crate::hotreload::PatchStatus::Reloaded(_));
             let badge = patching.status;
 
             badge.set(status);
@@ -236,8 +236,8 @@ impl ViewContent {
             // As the host of modules does: "Reloaded" goes after 2.5 seconds, and an error stays.
             patching.clear = reloaded.then(|| {
                 elg_reactive::after(2.5, move || {
-                    if matches!(badge.get(), elg_hot_reload::HotReloadStatus::Reloaded(_)) {
-                        badge.set(elg_hot_reload::HotReloadStatus::Idle);
+                    if matches!(badge.get(), crate::hotreload::PatchStatus::Reloaded(_)) {
+                        badge.set(crate::hotreload::PatchStatus::Idle);
                     }
                 })
             });
@@ -668,8 +668,8 @@ mod tests {
     #[cfg(feature = "hotreload")]
     #[test]
     fn reloaded_leaves_the_badge_after_a_moment_and_an_error_does_not() {
+        use crate::hotreload::PatchStatus;
         use dioxus_devtools::{DevserverMsg, HotReloadMsg};
-        use elg_hot_reload::HotReloadStatus;
 
         let _turn = crate::hotreload::TEST_LOCK
             .lock()
@@ -691,22 +691,22 @@ mod tests {
         crate::hotreload::handle(patch(1), 1, &mut |_| Ok(()));
         content.follow_patches();
 
-        assert_eq!(status.get(), HotReloadStatus::Reloaded(9));
+        assert_eq!(status.get(), PatchStatus::Reloaded(9));
 
         elg_reactive::run_due_timers(101.0);
 
-        assert_eq!(status.get(), HotReloadStatus::Reloaded(9));
+        assert_eq!(status.get(), PatchStatus::Reloaded(9));
 
         elg_reactive::run_due_timers(103.0);
 
-        assert_eq!(status.get(), HotReloadStatus::Idle);
+        assert_eq!(status.get(), PatchStatus::Idle);
 
         // An error stays until something else is said.
         crate::hotreload::handle(DevserverMsg::FullReloadFailed, 1, &mut |_| Ok(()));
         content.follow_patches();
         elg_reactive::run_due_timers(200.0);
 
-        assert!(matches!(status.get(), HotReloadStatus::Failed(_)));
+        assert!(matches!(status.get(), PatchStatus::Failed(_)));
 
         elg_core::set_time_override(None);
     }

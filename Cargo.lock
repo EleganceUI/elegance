@@ -1118,20 +1118,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "elegance-dylib"
-version = "0.1.0"
-dependencies = [
- "elegance",
- "elg-hot-reload",
-]
-
-[[package]]
 name = "elegance-examples"
 version = "0.1.0"
 dependencies = [
  "elegance",
- "elegance-dylib",
- "elg-hot-reload",
 ]
 
 [[package]]
@@ -1141,16 +1131,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "elegance-preview"
-version = "0.1.0"
-dependencies = [
- "elegance",
- "elegance-dylib",
- "elg-hot-reload",
- "elg-reactive",
 ]
 
 [[package]]
@@ -1170,7 +1150,6 @@ dependencies = [
  "elg-animation",
  "elg-core",
  "elg-geometry",
- "elg-hot-reload",
  "elg-media",
  "elg-paint",
  "elg-platform",
@@ -1190,19 +1169,6 @@ name = "elg-geometry"
 version = "0.1.0"
 dependencies = [
  "elg-core",
-]
-
-[[package]]
-name = "elg-hot-reload"
-version = "0.1.0"
-dependencies = [
- "elg-core",
- "elg-geometry",
- "elg-paint",
- "elg-platform",
- "elg-reactive",
- "elg-ui",
- "libloading",
 ]
 
 [[package]]

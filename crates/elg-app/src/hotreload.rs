@@ -7,15 +7,58 @@
 //! The messages of the server are not versioned: this and `dx` are of one minor version.
 
 use dioxus_devtools::DevserverMsg;
-use elg_hot_reload::HotReloadStatus;
+use elg_paint::{Color, ShapeStyle};
+use elg_reactive::State;
+use elg_ui::{DecorationExt, If, IntoView, Prop, Text, View, ViewExt};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, Once};
+
+/// How the last patch went.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PatchStatus {
+    /// A build is running.
+    Building,
+    /// The build or the patch failed: the first line of what it said.
+    Failed(String),
+    /// A patch was applied, in this many milliseconds.
+    Reloaded(u64),
+    /// Nothing is going on.
+    Idle,
+}
+
+/// The badge of a status: Building in blue, the error in red, "Reloaded (N ms)" in green, and nothing
+/// for Idle. A window puts it over its content.
+pub(crate) fn status_badge(status: State<PatchStatus>) -> View {
+    let text = Prop::from_fn(move || match status.get() {
+        PatchStatus::Building => "Building…".to_owned(),
+        PatchStatus::Failed(line) => line,
+        PatchStatus::Reloaded(ms) => format!("Reloaded ({ms} ms)"),
+        PatchStatus::Idle => String::new(),
+    });
+    let color = Prop::from_fn(move || {
+        ShapeStyle::Color(match status.get() {
+            PatchStatus::Building => Color::new(0.1, 0.4, 0.9, 1.0),
+            PatchStatus::Failed(_) => Color::new(0.85, 0.15, 0.15, 1.0),
+            _ => Color::new(0.1, 0.6, 0.3, 1.0),
+        })
+    });
+    let shown = Prop::from_fn(move || !matches!(status.get(), PatchStatus::Idle));
+
+    If::new(
+        shown,
+        Text::new(text)
+            .foreground_style(Color::WHITE)
+            .padding(6.0)
+            .background(color),
+    )
+    .into_view()
+}
 
 /// How many patches were applied: a window that has seen fewer makes its root again.
 static PATCHES: AtomicU64 = AtomicU64::new(0);
 
 /// The last thing the server said, with a number that grows when it says something.
-static STATUS: Mutex<(u64, HotReloadStatus)> = Mutex::new((0, HotReloadStatus::Idle));
+static STATUS: Mutex<(u64, PatchStatus)> = Mutex::new((0, PatchStatus::Idle));
 
 /// The number of patches applied.
 pub(crate) fn patches() -> u64 {
@@ -28,7 +71,7 @@ pub(crate) fn status_version() -> u64 {
 }
 
 /// What the server said last, if it said something since `seen`; `seen` is then its number.
-pub(crate) fn status_since(seen: &mut u64) -> Option<HotReloadStatus> {
+pub(crate) fn status_since(seen: &mut u64) -> Option<PatchStatus> {
     let guard = STATUS.lock().unwrap_or_else(|e| e.into_inner());
 
     if guard.0 == *seen {
@@ -40,7 +83,7 @@ pub(crate) fn status_since(seen: &mut u64) -> Option<HotReloadStatus> {
     Some(guard.1.clone())
 }
 
-fn say(status: HotReloadStatus) {
+fn say(status: PatchStatus) {
     let mut guard = STATUS.lock().unwrap_or_else(|e| e.into_inner());
 
     *guard = (guard.0 + 1, status);
@@ -55,12 +98,12 @@ pub(crate) fn handle(
 ) -> bool {
     match message {
         DevserverMsg::HotPatchStart | DevserverMsg::FullReloadStart => {
-            say(HotReloadStatus::Building);
+            say(PatchStatus::Building);
 
             false
         }
         DevserverMsg::FullReloadFailed => {
-            say(HotReloadStatus::Failed("the build failed".to_owned()));
+            say(PatchStatus::Failed("the build failed".to_owned()));
 
             false
         }
@@ -73,12 +116,12 @@ pub(crate) fn handle(
             match apply(table) {
                 Ok(()) => {
                     PATCHES.fetch_add(1, Ordering::AcqRel);
-                    say(HotReloadStatus::Reloaded(patch.ms_elapsed));
+                    say(PatchStatus::Reloaded(patch.ms_elapsed));
 
                     true
                 }
                 Err(problem) => {
-                    say(HotReloadStatus::Failed(problem));
+                    say(PatchStatus::Failed(problem));
 
                     false
                 }
@@ -155,7 +198,7 @@ mod tests {
         assert!(patched);
         assert_eq!(applied, 1);
         assert_eq!(patches(), before + 1);
-        assert_eq!(status_since(&mut seen), Some(HotReloadStatus::Reloaded(42)));
+        assert_eq!(status_since(&mut seen), Some(PatchStatus::Reloaded(42)));
         assert_eq!(status_since(&mut seen), None, "said once");
     }
 
@@ -192,7 +235,7 @@ mod tests {
         assert_eq!(patches(), before);
         assert_eq!(
             status_since(&mut seen),
-            Some(HotReloadStatus::Failed("a layout changed".into()))
+            Some(PatchStatus::Failed("a layout changed".into()))
         );
     }
 
@@ -204,13 +247,13 @@ mod tests {
 
         handle(DevserverMsg::HotPatchStart, 7, &mut |_| Ok(()));
 
-        assert_eq!(status_since(&mut seen), Some(HotReloadStatus::Building));
+        assert_eq!(status_since(&mut seen), Some(PatchStatus::Building));
 
         handle(DevserverMsg::FullReloadFailed, 7, &mut |_| Ok(()));
 
         assert_eq!(
             status_since(&mut seen),
-            Some(HotReloadStatus::Failed("the build failed".into()))
+            Some(PatchStatus::Failed("the build failed".into()))
         );
     }
 }

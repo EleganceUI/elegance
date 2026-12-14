@@ -6,7 +6,6 @@ mod derive;
 mod dot;
 mod dsl;
 mod methods;
-mod preview;
 mod rewrite;
 
 use proc_macro::TokenStream;
@@ -72,21 +71,4 @@ pub fn elg(input: TokenStream) -> TokenStream {
 #[proc_macro_attribute]
 pub fn component(attr: TokenStream, item: TokenStream) -> TokenStream {
     component::expand(attr.into(), item.into()).into()
-}
-
-/// Registers a preview for the preview host (`cargo elegance preview`), named by the argument or
-/// the function; `#[preview(root)]` marks the app's root view instead (`--root`), and
-/// `#[preview(root, app_hash = EXPR)]` gives the hash of the types the module shares with its host
-/// (`elegance::layout_hash!`). The function takes nothing and returns a view. Only preview builds
-/// register previews.
-///
-/// ```ignore
-/// #[preview("Counter at 5")]
-/// fn counter_five() -> impl IntoView {
-///     elg! { Counter() }
-/// }
-/// ```
-#[proc_macro_attribute]
-pub fn preview(attr: TokenStream, item: TokenStream) -> TokenStream {
-    preview::expand(attr.into(), item.into()).into()
 }

@@ -37,13 +37,12 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-media` | sound: decoding, mixing, players, streams, recording; the feeds that frames of video are pushed to |
 | `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
-| `elg-hot-reload` | views in a module that is built and loaded again while the app runs: the interface between a module and an app, the loader, the watcher and the build runner, and `HotReload`, the view that shows a module and how its build went |
 | `elg-app` | the app, windows and the run loop |
 
-Beside them, `elegance-dylib` is the framework as a dynamic library, which hot reload needs so that an
-app and its modules share one copy of it (they name it with `extern crate elegance_dylib;`),
-`elegance-preview` is the app that shows a module, and `examples/` is a package of apps and of a module of
-views (`counter`, `hotpatch`, `views`) for the tests and the tools; nothing depends on it, which `dx` needs.
+Beside them, `elegance` is the facade that apps use, `elegance-macros` holds its macros, and `examples/` is a
+package of apps (`counter`, `hotpatch`) for the tests and the tools; nothing depends on it, which `dx` needs.
+Hot reload is hot patching: an app built with the `hotreload` feature of `elg-app` is patched while it runs
+by `dx serve --hot-patch` (`subsecond`), and there is no module that is loaded again.
 
 Anything that is specific to an operating system lives in `elg-platform`, except `elg_core::Os`,
 which says which system this is for the crates below the platform (menu words and shortcuts,

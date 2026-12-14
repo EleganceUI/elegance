@@ -48,7 +48,6 @@ pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
 
-// `preview` is not here until there is a host to register previews with.
 pub use elegance_macros::{DotValues, component, dots, elg, elg_builder};
 pub use elg_core::Os;
 pub use elg_ui::{IntoProp, IntoView, Prop, View};
