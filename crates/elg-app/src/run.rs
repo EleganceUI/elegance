@@ -122,6 +122,11 @@ struct Live {
     handle: WindowHandle,
     /// Needs a frame.
     dirty: bool,
+    /// The window system said the window was exposed, and nothing has been shown since: the next
+    /// frame is shown again even if it has nothing new to draw. What it showed before may be gone
+    /// (a window that is not yet on the screen keeps nothing), and the image that the renderer kept
+    /// is what to put back.
+    exposed: bool,
     /// The last frame built said something animates.
     animating: bool,
     /// The sequence of the last frame posted.
@@ -299,6 +304,7 @@ impl Run<'_> {
             handle: WindowHandle::of(state.clone()),
             state,
             dirty: true,
+            exposed: false,
             animating: false,
             last_frame: 0,
             closed: false,
@@ -458,12 +464,14 @@ impl Run<'_> {
 
         live.animating = built.animating;
 
-        let frame = WindowFrame::new(
+        let mut frame = WindowFrame::new(
             render_id(id),
             request.pixel_size,
             request.scale,
             Arc::new(built.scene),
         );
+
+        frame.show_again = std::mem::take(&mut live.exposed);
 
         live.last_frame = self.mailbox.post_frame(frame);
 
@@ -599,7 +607,10 @@ impl Run<'_> {
         match event {
             Event::Quit => self.quit = true,
             Event::Wake => {}
-            Event::Exposed(window) => self.mark_dirty(window),
+            Event::Exposed(window) => {
+                self.mark_dirty(window);
+                self.mark_exposed(window);
+            }
             Event::Resized { window, .. } | Event::ScaleChanged { window, .. } => {
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
@@ -1065,6 +1076,13 @@ impl Run<'_> {
             if needs_frame {
                 self.live[index].dirty = true;
             }
+        }
+    }
+
+    /// Has the next frame of the window shown again: what the window system had of it is gone.
+    fn mark_exposed(&mut self, window: WindowId) {
+        if let Some(live) = self.live.iter_mut().find(|w| w.id == window && !w.closed) {
+            live.exposed = true;
         }
     }
 

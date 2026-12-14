@@ -640,3 +640,108 @@ fn a_render_thread_that_dies_ends_the_run_with_its_error_even_when_the_loop_is_i
     assert_eq!(error.kind(), ErrorKind::Gpu);
     assert!(took < Duration::from_secs(3), "{took:?}");
 }
+
+/// A window that draws the same thing each time, so that no frame has anything new to draw.
+struct Still {
+    on_build: Box<dyn FnMut(&elg_app::FrameRequest)>,
+}
+
+impl elg_app::WindowContent for Still {
+    fn build(&mut self, request: &elg_app::FrameRequest) -> elg_app::Built {
+        (self.on_build)(request);
+
+        let bar = elg_render::display::Command::Rect(elg_render::display::RectCommand {
+            rect: elg_geometry::Rect::new(2.0, 2.0, 10.0, 10.0),
+            radii: elg_geometry::CornerRadii::default(),
+            fill: elg_paint::ShapeStyle::Color(elg_paint::Color::new(0.9, 0.2, 0.2, 1.0)),
+            border: elg_paint::Color::CLEAR,
+            border_width: 0.0,
+        });
+
+        elg_app::Built {
+            scene: elg_render::display::Scene {
+                size: request.size,
+                scale: request.scale,
+                background: elg_paint::Color::BLACK,
+                commands: vec![bar],
+            },
+            animating: false,
+        }
+    }
+}
+
+/// Runs a window of a still picture until its first image is shown, then sends `after` and keeps
+/// asking for frames of the same picture for 3 seconds, and says how many images were shown in all
+/// and when the first was.
+fn run_still(after: impl Fn(&Control) + 'static) -> (u64, u64) {
+    let mut h = Harness::new();
+    let shown = h.shown.clone();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let images = move || {
+        shown
+            .lock()
+            .unwrap()
+            .get(&elg_render::WindowId(1))
+            .map_or(0, |record| record.lock().unwrap().count)
+    };
+    let first = Rc::new(Cell::new(None::<(u64, std::time::Instant)>));
+    let end = Rc::new(Cell::new((0, 0)));
+    let (marked, ended) = (first.clone(), end.clone());
+
+    h.app.window(
+        desc(),
+        Still {
+            on_build: Box::new(move |request| {
+                let now = images();
+
+                match marked.get() {
+                    None if now >= 1 => {
+                        marked.set(Some((now, std::time::Instant::now())));
+                        after(&control);
+                    }
+                    Some((before, at)) if at.elapsed() > Duration::from_secs(3) => {
+                        ended.set((before, now));
+                        handle.quit();
+                    }
+                    _ => {}
+                }
+
+                request.window.request_frame();
+            }),
+        },
+    );
+
+    assert!(h.run().is_ok());
+
+    end.get()
+}
+
+#[test]
+fn a_window_that_is_asked_for_the_same_picture_again_shows_no_new_image() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let (before, after) = run_still(|_| {});
+
+    assert!(before >= 1);
+    assert_eq!(after, before, "a frame with nothing new was shown");
+}
+
+#[test]
+fn an_expose_shows_the_window_again_though_nothing_in_it_changed() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let (before, after) = run_still(|control| control.send(Event::Exposed(WindowId(1))));
+
+    assert!(before >= 1);
+    assert!(
+        after > before,
+        "an exposed window was not shown again: {before} images, then {after}"
+    );
+}
