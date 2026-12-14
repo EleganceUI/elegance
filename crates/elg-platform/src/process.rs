@@ -1,5 +1,31 @@
 //! Child processes: what a program that starts a build needs to end it, with what the build started.
 
+/// Whether this system has a POSIX shell and process groups, which the tests of what runs a build need.
+pub const POSIX: bool = cfg!(unix);
+
+/// A command that runs `command` in the shell of the system. On the systems that have process groups
+/// it leads one of its own, which [`kill_process_group`] ends with what the command started.
+pub fn shell_command(command: &str) -> std::process::Command {
+    #[cfg(unix)]
+    {
+        let mut shell = std::process::Command::new("sh");
+
+        shell.arg("-c").arg(command);
+        std::os::unix::process::CommandExt::process_group(&mut shell, 0);
+
+        shell
+    }
+
+    #[cfg(not(unix))]
+    {
+        let mut shell = std::process::Command::new("cmd");
+
+        shell.arg("/C").arg(command);
+
+        shell
+    }
+}
+
 /// Ends the process `pid` and all that it started, if it was started as the leader of a group of its
 /// own (`CommandExt::process_group(0)`). A build tool starts other processes, and ending only the
 /// first would leave them running. Where processes have no groups only `pid` itself is meant, which
@@ -56,8 +82,17 @@ mod tests {
 
         let sleeper: u32 = line.trim().parse().expect("a number");
         let alive = |pid: u32| {
-            std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .is_ok_and(|stat| !stat.contains(") Z"))
+            // `ps` says nothing of a process that is gone, and Z of one that is dead and not yet waited for.
+            std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .map(|output| {
+                    let state = String::from_utf8_lossy(&output.stdout);
+                    let state = state.trim();
+
+                    !state.is_empty() && !state.starts_with('Z')
+                })
+                .unwrap_or(false)
         };
 
         assert!(alive(sleeper));

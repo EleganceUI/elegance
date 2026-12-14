@@ -3,7 +3,7 @@
 //! shell leads is ended, with the tools the build started.
 
 use std::io::{BufRead, BufReader};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
@@ -28,7 +28,7 @@ impl Build {
     /// started.
     pub fn start(command: &str, folder: Option<&std::path::Path>) -> Option<Self> {
         let (reader, writer) = std::io::pipe().ok()?;
-        let mut shell = shell(command);
+        let mut shell = elg_platform::process::shell_command(command);
 
         shell
             .stdin(Stdio::null())
@@ -38,9 +38,6 @@ impl Build {
         if let Some(folder) = folder {
             shell.current_dir(folder);
         }
-
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut shell, 0);
 
         let child = shell.spawn().ok()?;
 
@@ -118,25 +115,7 @@ impl Drop for Build {
     }
 }
 
-#[cfg(unix)]
-fn shell(command: &str) -> Command {
-    let mut shell = Command::new("sh");
-
-    shell.arg("-c").arg(command);
-
-    shell
-}
-
-#[cfg(not(unix))]
-fn shell(command: &str) -> Command {
-    let mut shell = Command::new("cmd");
-
-    shell.arg("/C").arg(command);
-
-    shell
-}
-
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
@@ -156,6 +135,10 @@ mod tests {
 
     #[test]
     fn a_build_that_succeeds_says_so_with_its_output() {
+        if !elg_platform::process::POSIX {
+            return;
+        }
+
         let build = Build::start("echo compiling; echo done", None).expect("a shell");
 
         assert_eq!(
@@ -169,6 +152,10 @@ mod tests {
 
     #[test]
     fn a_build_that_fails_says_so_and_its_errors_are_with_the_rest_of_its_output() {
+        if !elg_platform::process::POSIX {
+            return;
+        }
+
         let build = Build::start("echo one; echo oops >&2; exit 3", None).expect("a shell");
         let result = finish(build);
 
@@ -177,7 +164,25 @@ mod tests {
     }
 
     #[test]
+    fn all_the_output_of_a_build_that_says_much_just_before_it_ends_is_kept() {
+        if !elg_platform::process::POSIX {
+            return;
+        }
+
+        let build = Build::start("seq 1 20000; exit 1", None).expect("a shell");
+        let result = finish(build);
+
+        assert!(!result.success);
+        assert_eq!(result.output.len(), 20000);
+        assert_eq!(result.output.last().map(String::as_str), Some("20000"));
+    }
+
+    #[test]
     fn a_build_that_is_dropped_ends_with_what_it_started() {
+        if !elg_platform::process::POSIX {
+            return;
+        }
+
         let build = Build::start("sleep 60 & echo $!; wait", None).expect("a shell");
         let limit = Instant::now() + Duration::from_secs(10);
 
@@ -187,13 +192,27 @@ mod tests {
 
         let sleeper: u32 = build.output()[0].parse().expect("a pid");
         let alive = |pid: u32| {
-            std::fs::read_to_string(format!("/proc/{pid}/stat"))
-                .is_ok_and(|stat| !stat.contains(") Z"))
+            // `ps` says nothing of a process that is gone, and Z of one that is dead and not yet waited for.
+            std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .map(|output| {
+                    let state = String::from_utf8_lossy(&output.stdout);
+                    let state = state.trim();
+
+                    !state.is_empty() && !state.starts_with('Z')
+                })
+                .unwrap_or(false)
         };
 
         assert!(alive(sleeper));
 
+        let started = Instant::now();
+
         drop(build);
+
+        // The reader is let go of at once: nothing that the build started holds its pipe.
+        assert!(started.elapsed() < Duration::from_secs(10));
 
         let limit = Instant::now() + Duration::from_secs(5);
 
@@ -206,6 +225,10 @@ mod tests {
 
     #[test]
     fn a_build_runs_in_the_folder_it_is_given() {
+        if !elg_platform::process::POSIX {
+            return;
+        }
+
         let folder = std::env::temp_dir();
         let build = Build::start("pwd", Some(&folder)).expect("a shell");
         let result = finish(build);

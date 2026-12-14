@@ -221,6 +221,11 @@ impl HotReload {
         self.inner.output.get()
     }
 
+    /// Picks the preview at `index` of the list, as a press on its name does.
+    pub fn pick_preview(&self, index: usize) {
+        self.inner.selected.set(index);
+    }
+
     /// Says that `change` was found, as the watcher does: it is acted on at the next tick.
     pub fn found(&self, change: Change) {
         self.inner

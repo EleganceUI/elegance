@@ -192,9 +192,42 @@ fn the_previews_of_a_load_are_its_own_and_the_one_that_is_picked_stays_picked() 
     // The first of the previews is the one that is picked.
     assert_eq!(taken(&log), ["+a"]);
 
+    host.pick_preview(1);
+    settle();
+
+    assert_eq!(taken(&log), ["+b", "-a"]);
+
+    // The next load has previews of its own, and the second is still the one that is picked.
     load(&host);
 
-    assert_eq!(taken(&log), ["+c", "-a"]);
+    assert_eq!(taken(&log), ["+d", "-b"]);
+}
+
+#[test]
+fn reloaded_leaves_the_badge_after_a_moment() {
+    elg_core::set_time_override(Some(100.0));
+
+    let log = Log::default();
+    let host = HotReload::with(
+        options(HotReloadShow::Root),
+        loads(vec![Ok(views(&log, Some("first"), &[]))]),
+        false,
+    );
+    let _shown = show(&host);
+
+    load(&host);
+
+    assert!(matches!(host.status(), HotReloadStatus::Reloaded(_)));
+
+    elg_reactive::run_due_timers(101.0);
+
+    assert!(matches!(host.status(), HotReloadStatus::Reloaded(_)));
+
+    elg_reactive::run_due_timers(103.0);
+
+    assert_eq!(host.status(), HotReloadStatus::Idle);
+
+    elg_core::set_time_override(None);
 }
 
 #[test]
@@ -238,9 +271,12 @@ fn what_a_module_keeps_is_made_again_by_a_load_and_what_the_host_keeps_is_not() 
     assert_eq!(hosted.get(), 5);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_build_that_fails_keeps_the_views_and_says_what_it_said_until_a_load_succeeds() {
+    if !elg_platform::process::POSIX {
+        return;
+    }
+
     let log = Log::default();
     let host = HotReload::with(
         HotReloadOptions {
@@ -281,9 +317,12 @@ fn a_build_that_fails_keeps_the_views_and_says_what_it_said_until_a_load_succeed
     assert_eq!(taken(&log), ["+second", "-first"]);
 }
 
-#[cfg(unix)]
 #[test]
 fn a_host_that_is_dropped_while_it_builds_ends_the_build_and_what_it_started() {
+    if !elg_platform::process::POSIX {
+        return;
+    }
+
     let folder = std::env::temp_dir().join(format!("elg-host-drop-{}", std::process::id()));
 
     std::fs::create_dir_all(&folder).unwrap();
@@ -314,7 +353,17 @@ fn a_host_that_is_dropped_while_it_builds_ends_the_build_and_what_it_started() {
         .parse()
         .unwrap();
     let alive = |pid: u32| {
-        std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| !stat.contains(") Z"))
+        // `ps` says nothing of a process that is gone, and Z of one that is dead and not yet waited for.
+        std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", &pid.to_string()])
+            .output()
+            .map(|output| {
+                let state = String::from_utf8_lossy(&output.stdout);
+                let state = state.trim();
+
+                !state.is_empty() && !state.starts_with('Z')
+            })
+            .unwrap_or(false)
     };
 
     assert!(alive(sleeper));
