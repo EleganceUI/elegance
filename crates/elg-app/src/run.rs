@@ -142,8 +142,12 @@ struct Live {
     swallowing_press: bool,
     /// The system gave the window the keyboard focus, and has not taken it.
     focused: bool,
-    /// What is behind the window shows through where nothing is drawn.
+    /// What is behind the window shows through where nothing is drawn: the surface is made to blend
+    /// with it, for a window that was asked to, or is faded, or is a popup.
     see_through: bool,
+    /// Content draws no background of its own: the window was asked to be transparent, or is a popup.
+    /// A window that is only faded draws its background, in the faded layer.
+    draws_clear: bool,
     /// The colour the window was asked to have where no view draws.
     background: Option<elg_paint::Color>,
     /// How opaque the whole window is.
@@ -307,6 +311,7 @@ impl Run<'_> {
             swallowing_press: false,
             focused: false,
             see_through: desc.transparent || popup_made,
+            draws_clear: desc.transparent || popup_made,
             background: None,
             opacity: 1.0,
             frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
@@ -324,6 +329,7 @@ impl Run<'_> {
             let index = self.make_live(&desc.for_platform(), content, None)?;
 
             self.live[index].background = desc.background;
+            self.live[index].draws_clear = desc.transparent;
             self.live[index].opacity = desc.opacity;
         }
 
@@ -499,7 +505,7 @@ impl Run<'_> {
                 .thread
                 .as_ref()
                 .and_then(RenderThread::max_texture_side),
-            see_through: self.live[index].see_through,
+            see_through: self.live[index].draws_clear,
             background: self.live[index].background,
             opacity: self.live[index].opacity,
         })

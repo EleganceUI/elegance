@@ -818,6 +818,9 @@ impl Gate {
 
 impl Drop for Gate {
     fn drop(&mut self) {
+        // A gate that nobody opened is opened, so that a test that fails does not wait for ever.
+        self.open();
+
         // SAFETY: the work is finished before what it uses is destroyed.
         unsafe {
             let _ = self.raw.device_wait_idle();

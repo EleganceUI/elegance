@@ -167,8 +167,9 @@ pub struct FrameRequest {
     pub fewer_effects: bool,
     /// The largest side of an image that the device takes, once there is a device.
     pub max_texture_side: Option<u32>,
-    /// Whether the window is see-through: it was asked for, or it is a popup. Content that draws
-    /// its own background draws none then, so that what is behind the window shows.
+    /// Whether the window shows what is behind it where nothing is drawn: it was asked to be
+    /// transparent, or it is a popup. Content that draws its own background draws none then, so that
+    /// what is behind the window shows. A window that is only faded is not: it has its background.
     pub see_through: bool,
     /// The colour the window was asked to have where no view draws, if it was.
     pub background: Option<elg_paint::Color>,

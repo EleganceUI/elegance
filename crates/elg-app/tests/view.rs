@@ -594,7 +594,7 @@ fn a_window_asked_for_a_background_is_drawn_on_it_whether_it_shows_through_or_no
 }
 
 #[test]
-fn a_window_with_an_opacity_below_1_is_drawn_in_a_faded_layer_on_nothing() {
+fn a_window_with_an_opacity_below_1_is_drawn_in_a_faded_layer_with_its_background() {
     if !have_gpu() {
         return;
     }
@@ -625,4 +625,46 @@ fn a_window_with_an_opacity_below_1_is_drawn_in_a_faded_layer_on_nothing() {
     };
 
     assert_eq!(layer.opacity, 0.4);
+
+    // The window has its background, which fades with the rest: only the surface is see-through.
+    let Some(elg_render::display::Command::Rect(background)) = layer.children.first() else {
+        panic!("the background first: {:?}", layer.children);
+    };
+
+    assert_eq!(
+        background.fill,
+        elg_paint::ShapeStyle::Color(Color::hex(0xF5F5F7))
+    );
+}
+
+#[test]
+fn a_window_that_is_transparent_and_faded_has_no_background_in_its_layer() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+
+    h.app.window(
+        desc().transparent(true).opacity(0.4),
+        Spy {
+            inner: ViewContent::new(Rectangle.fill(Color::hex(0xFF3B30)).frame(40.0, 20.0)),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |_, _| handle.quit()),
+            on_input: Box::new(|| {}),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+    let [elg_render::display::Command::Layer(layer)] = &scenes[0].commands[..] else {
+        panic!("one layer");
+    };
+
+    // What the view draws, and no rectangle of a background behind it.
+    assert_eq!(layer.children.len(), 1, "{:?}", layer.children);
 }

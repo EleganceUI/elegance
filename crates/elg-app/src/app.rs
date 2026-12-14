@@ -81,7 +81,8 @@ impl App {
     }
 
     /// Sets whether the inspector, the developer tool that F12 opens, may open in the windows of this
-    /// app. It may, unless this says it may not: F12 is then the app's, and its key handlers and menu
+    /// app. In a build without the `inspector` feature it never opens, whatever this says.
+    /// It may, unless this says it may not: F12 is then the app's, and its key handlers and menu
     /// shortcuts get it like any key. The setting holds for every run of the app.
     ///
     /// Panics with a usage error while the app runs: it can't change then.
