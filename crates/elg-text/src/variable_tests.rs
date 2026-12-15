@@ -168,3 +168,22 @@ fn a_face_with_no_weight_axis_is_not_set_to_anything() {
 
     assert!(shaping.is_empty() && drawing.is_empty());
 }
+
+#[test]
+fn a_report_of_a_face_names_its_tables_axes_and_the_box_of_a_glyph() {
+    let (library, regular, _, _) = library_with_weights();
+
+    let report = library.describe_face(regular, 1);
+
+    assert!(report.contains("\"gvar\""), "{report}");
+    assert!(report.contains("wght"), "{report}");
+    assert!(report.contains("variable true"), "{report}");
+    assert!(report.contains("in the file Some(Rect"), "{report}");
+    assert!(report.contains("at the weight Some(Rect"), "{report}");
+    assert_eq!(library.describe_face(FontId(99), 1), "no such font");
+    assert!(
+        library
+            .describe_face(regular, 70_000)
+            .contains("out of the range"),
+    );
+}

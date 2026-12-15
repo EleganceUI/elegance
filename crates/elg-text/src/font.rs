@@ -267,6 +267,62 @@ impl FontLibrary {
         .unwrap_or(false)
     }
 
+    /// What is known of the face of `font`, as text for a message about a font that does not draw: which
+    /// of the tables `glyf`, `loca`, `gvar`, `CFF `, `CFF2`, `fvar`, `avar`, `HVAR`, `MVAR`, `sbix` and
+    /// `COLR` it has, its glyph count, whether it is variable, its axes, how many coordinates it has at
+    /// the weight of the font, and whether the box of the glyph `glyph` is found in the face as the file
+    /// has it and at that weight. For diagnostics: the wording is not an interface.
+    pub fn describe_face(&self, font: FontId, glyph: u32) -> String {
+        let Some(entry) = self.fonts.get(font.0 as usize) else {
+            return "no such font".to_owned();
+        };
+        let Some(loaded) = entry.loaded() else {
+            return "the file cannot be read, or is not a font".to_owned();
+        };
+        let Ok(plain) = ttf_parser::Face::parse(&loaded.data, entry.index) else {
+            return "the file is not a face that ttf-parser reads".to_owned();
+        };
+        let Ok(id) = u16::try_from(glyph).map(ttf_parser::GlyphId) else {
+            return format!("the glyph {glyph} is out of the range of a face");
+        };
+        let tables: Vec<&str> = [
+            "glyf", "loca", "gvar", "CFF ", "CFF2", "fvar", "avar", "HVAR", "MVAR", "sbix", "COLR",
+        ]
+        .into_iter()
+        .filter(|name| {
+            plain
+                .raw_face()
+                .table(ttf_parser::Tag::from_bytes(&[
+                    name.as_bytes()[0],
+                    name.as_bytes()[1],
+                    name.as_bytes()[2],
+                    name.as_bytes()[3],
+                ]))
+                .is_some()
+        })
+        .collect();
+        let axes: Vec<_> = plain
+            .variation_axes()
+            .into_iter()
+            .map(|a| (a.tag.to_string(), a.min_value, a.def_value, a.max_value))
+            .collect();
+        let weighted = entry.face();
+
+        format!(
+            "tables {tables:?}, {} glyphs, variable {}, axes {axes:?}, coordinates at the weight {:?}; \
+             the box of glyph {glyph}: in the file {:?}, at the weight {:?}",
+            plain.number_of_glyphs(),
+            plain.is_variable(),
+            weighted
+                .as_ref()
+                .map(|face| face.variation_coordinates().len()),
+            plain.glyph_bounding_box(id),
+            weighted
+                .as_ref()
+                .and_then(|face| face.glyph_bounding_box(id)),
+        )
+    }
+
     /// Runs `f` on the parsed face of `font`; `None` for an unknown font or one that cannot be read.
     fn with_face<R>(&self, font: FontId, f: impl FnOnce(&ttf_parser::Face<'_>) -> R) -> Option<R> {
         let face = self.fonts.get(font.0 as usize)?.face()?;

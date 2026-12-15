@@ -239,11 +239,12 @@ mod tests {
 
         format!(
             "face {id:?} is {:?} with {:?}, draws H: {}, shaped to {} (glyph, advance, ink): {glyphs:?}; \
-             the layout of the view has (lines, glyphs, size): {laid_out:?}",
+             the layout of the view has (lines, glyphs, size): {laid_out:?}; the face: {}",
             library.description(id),
             library.metrics(id),
             library.draws(id, 'H'),
             if shaped.is_some() { "a run" } else { "nothing" },
+            library.describe_face(id, glyphs.first().map_or(0, |glyph| glyph.0)),
         )
     }
 
