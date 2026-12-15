@@ -143,10 +143,16 @@ fn the_automatic_style_shows_only_where_the_window_has_no_controls_of_the_system
     let host = Host::new(TitleBar::Hidden);
     let mut window = in_window(WindowControls::new(), &host);
 
-    // Caption buttons on this system, which is not macOS.
+    // Caption buttons, at the right, where the system has none of its own for a window with no title
+    // bar. macOS draws its traffic lights at the left in the automatic style, so nothing is at this
+    // place and a click there is told to no one.
     click_along(&mut window, &[115.0], 32.0);
 
-    assert_eq!(*host.log.borrow(), ["close"]);
+    if elg_core::Os::current() == elg_core::Os::MacOs {
+        assert!(host.log.borrow().is_empty());
+    } else {
+        assert_eq!(*host.log.borrow(), ["close"]);
+    }
 }
 
 #[test]

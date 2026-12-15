@@ -117,6 +117,7 @@ fn read_font(read: &mut HashMap<PathBuf, Arc<[u8]>>, path: &Path) -> Option<Arc<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elg_core::Os;
     use elg_platform::system_font_file;
     use elg_ui::Font;
 
@@ -134,8 +135,9 @@ mod tests {
 
         assert!(body.is_some() && bold.is_some());
 
-        // Where the system has a bold face of its own, it is another file.
-        if let Some(heavy) = system_font_file(700, false) {
+        // Where the system has a bold face of its own, it is another file; macOS has one variable
+        // file for all the weights.
+        if let Some(heavy) = system_font_file(700, false).filter(|_| Os::current() != Os::MacOs) {
             assert_ne!(
                 heavy, file,
                 "a bold face was asked for and the regular one came"
@@ -191,7 +193,12 @@ mod tests {
             _ => false,
         });
 
-        assert!(drawn, "{commands:?}");
+        assert!(
+            drawn,
+            "no glyphs: the file is {:?}, and the body font resolves to {}; commands {commands:?}",
+            system_font_file(400, false),
+            system_fonts().is_some_and(|fonts| fonts.resolve(&Font::body()).is_some()),
+        );
     }
 
     #[test]
@@ -322,10 +329,14 @@ mod tests {
         use elg_render::display::Command;
         use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
 
-        let Some(path) = emoji_font_candidates()
-            .into_iter()
-            .find(|path| path.is_file())
-        else {
+        // Only Noto Color Emoji is a picture for each emoji; the emoji fonts of other systems are
+        // drawn in layers of colour.
+        let Some(path) = emoji_font_candidates().into_iter().find(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains("NotoColorEmoji"))
+        }) else {
             return;
         };
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../elg-text/tests/data");

@@ -59,6 +59,15 @@ fn ids_are_positions_in_the_walk_and_a_found_item_is_the_one_that_had_the_id() {
     );
 }
 
+/// What the menu says for leaving the app: Windows says Exit, and the other systems say Quit.
+fn quit_title() -> &'static str {
+    if elg_core::Os::current() == elg_core::Os::Windows {
+        "Exit"
+    } else {
+        "Quit"
+    }
+}
+
 #[test]
 fn roles_have_titles_and_shortcuts_and_what_is_for_macos_only_is_left_out_elsewhere() {
     let menus = source(vec![MenuBarItem::new("File").submenu([
@@ -78,9 +87,13 @@ fn roles_have_titles_and_shortcuts_and_what_is_for_macos_only_is_left_out_elsewh
             .iter()
             .map(|item| item.title.as_str())
             .collect::<Vec<_>>(),
-        ["Settings", "Quit"]
+        ["Settings", quit_title()]
     );
-    assert!(items[1].shortcut.is_some());
+    // Windows has no shortcut for leaving; the other systems do.
+    assert_eq!(
+        items[1].shortcut.is_some(),
+        elg_core::Os::current() != elg_core::Os::Windows
+    );
 
     // The ids still count what was left out.
     assert_eq!(items[0].id, 5);
@@ -103,7 +116,7 @@ fn the_items_of_the_app_menu_join_the_first_menu_ahead_of_its_own() {
             .iter()
             .map(|item| (item.title.as_str(), item.separator))
             .collect::<Vec<_>>(),
-        [("Quit", false), ("", true), ("Open", false)]
+        [(quit_title(), false), ("", true), ("Open", false)]
     );
 
     let only = source(vec![

@@ -64,11 +64,9 @@ fn point(x: f32, y: f32) -> elg_geometry::Point {
     elg_geometry::Point::new(x, y)
 }
 
-fn control() -> Modifiers {
-    Modifiers {
-        control: true,
-        ..Modifiers::default()
-    }
+/// The modifier of the shortcuts of the system the test runs on: Command on macOS, Control elsewhere.
+fn primary() -> Modifiers {
+    elg_platform::primary_modifier()
 }
 
 fn shift() -> Modifiers {
@@ -123,7 +121,7 @@ fn a_click_selects_a_row_and_the_style_sees_which() {
     assert_eq!(selected(&made), [false, true, false, false]);
 
     // The key of the primary modifier clears the row that is the selection.
-    click(&mut window, 1, control(), 1);
+    click(&mut window, 1, primary(), 1);
     assert_eq!(chosen.get(), None);
 
     click(&mut window, 3, Modifiers::default(), 1);
@@ -207,14 +205,14 @@ fn many_rows_are_selected_by_the_primary_key_a_range_and_select_all() {
     click(&mut window, 0, shift(), 1);
     assert_eq!(chosen.get(), set(&[10, 20]));
 
-    click(&mut window, 3, control(), 1);
+    click(&mut window, 3, primary(), 1);
     assert_eq!(chosen.get(), set(&[10, 20, 40]));
 
-    click(&mut window, 0, control(), 1);
+    click(&mut window, 0, primary(), 1);
     assert_eq!(chosen.get(), set(&[20, 40]));
 
     // Select all is a key of the stack, which has the keys once a click gave it focus.
-    press(&mut window, Key::Letter('A'), control());
+    press(&mut window, Key::Letter('A'), primary());
     assert_eq!(chosen.get(), set(&[10, 20, 30, 40]));
 
     click(&mut window, 2, Modifiers::default(), 1);
