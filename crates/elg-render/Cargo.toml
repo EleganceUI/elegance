@@ -14,6 +14,11 @@ wgpu.workspace = true
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 
+# The browser's WebGPU objects are not `Send` or `Sync`, and the renderer is built for threads that
+# it shares them between. On the web there is one thread, and wgpu's feature says so.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
+
 [dev-dependencies]
 # `gvar-alloc`: a glyph with more than 32 variation tuples, as those of San Francisco have, is read
 # with the heap; without it such a glyph has no outline.

@@ -10,7 +10,7 @@ elg-animation.workspace = true
 elg-core.workspace = true
 elg-geometry.workspace = true
 elg-paint.workspace = true
-elg-platform = { workspace = true, features = ["system"] }
+elg-platform.workspace = true
 elg-media.workspace = true
 elg-reactive.workspace = true
 elg-ui.workspace = true
@@ -18,6 +18,10 @@ elg-render.workspace = true
 elg-text.workspace = true
 subsecond = { workspace = true, optional = true }
 dioxus-devtools = { workspace = true, optional = true }
+
+# The native windows and services; on the web the page is the window system and the browser the services.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+elg-platform = { workspace = true, features = ["system"] }
 
 [features]
 default = ["inspector"]

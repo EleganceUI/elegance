@@ -1,5 +1,11 @@
 //! Fetching over HTTP: a request on a thread of its own, with limits on what it reads, redirects
 //! that it follows itself, a time it may take, and a way to cancel it.
+//!
+//! On the web there are no threads to wait on and no `ureq`: a request is the `fetch` of the
+//! browser, which is not written yet, so a request there says that it cannot be made.
+
+// What only the requests of other systems use is not used when they are not made.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 
 mod cache;
 mod sha256;
@@ -65,7 +71,13 @@ struct Validators {
     last_modified: String,
 }
 
+/// What a request says on the web, where none is made yet.
+fn unavailable() -> Error {
+    Error::platform("the web build cannot make requests yet: the fetch of the browser is not used")
+}
+
 /// All the fields of a name, joined as one.
+#[cfg(not(target_arch = "wasm32"))]
 fn joined(response: &ureq::http::Response<ureq::Body>, name: &str) -> String {
     response
         .headers()
@@ -76,6 +88,7 @@ fn joined(response: &ureq::http::Response<ureq::Body>, name: &str) -> String {
         .join(", ")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn first(response: &ureq::http::Response<ureq::Body>, name: &str) -> String {
     response
         .headers()
@@ -85,7 +98,19 @@ fn first(response: &ureq::http::Response<ureq::Body>, name: &str) -> String {
         .to_owned()
 }
 
+/// One request, without redirects. On the web it is not made.
+#[cfg(target_arch = "wasm32")]
+fn attempt(
+    _url: &str,
+    _options: &FetchOptions,
+    _remaining: Duration,
+    _validators: Option<&Validators>,
+) -> Result<Reply, Error> {
+    Err(unavailable())
+}
+
 /// One request, without redirects. The body is read for a success.
+#[cfg(not(target_arch = "wasm32"))]
 fn attempt(
     url: &str,
     options: &FetchOptions,
@@ -149,6 +174,11 @@ fn attempt(
 /// unless the server said not to. A redirect is kept under the URL that returned it and the
 /// response under the URL that returned that.
 pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Error> {
+    // `Instant::now` panics on the web, and nothing is made there to wait for.
+    if cfg!(target_arch = "wasm32") {
+        return Err(unavailable());
+    }
+
     let deadline = Instant::now() + options.timeout;
     let mut current = url.to_owned();
     let generation = options.cache.as_ref().map_or(0, |cache| cache.generation());
@@ -319,6 +349,7 @@ fn resolve(base: &str, location: &str) -> Result<String, Error> {
     Ok(format!("{}/{location}", &base[..directory_end]))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn describe(error: ureq::Error) -> Error {
     match error {
         ureq::Error::LargeResponseHeader(..) => {
@@ -360,6 +391,7 @@ impl FetchTask {
 type Job = Box<dyn FnOnce() + Send>;
 
 /// A few threads run requests, so that a slow one does not hold up the others.
+#[cfg(not(target_arch = "wasm32"))]
 fn threads() -> &'static Mutex<Sender<Job>> {
     static QUEUE: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
 
@@ -394,6 +426,27 @@ pub fn fetch(
     let task = FetchTask {
         state: state.clone(),
     };
+    // The web has no threads to run it on: the answer, that it cannot be made, comes as a task of the
+    // UI thread, as one from a thread would.
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (url, options);
+        elg_core::ui_tasks::post_ui_task(move || done(Err(unavailable())));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    start(url, options, state, done);
+
+    task
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn start(
+    url: &str,
+    options: FetchOptions,
+    state: Arc<AtomicU8>,
+    done: impl FnOnce(Result<Response, Error>) + Send + 'static,
+) {
     let url = url.to_owned();
     let job: Job = Box::new(move || {
         if state.load(Ordering::Acquire) == CANCELLED {
@@ -415,6 +468,4 @@ pub fn fetch(
     if let Ok(sender) = threads().lock() {
         let _ = sender.send(job);
     }
-
-    task
 }

@@ -3,7 +3,6 @@
 use crate::{AppError, Backend, SurfaceBackend, WindowContent, WindowDesc};
 use elg_core::{Error, ErrorAction, ErrorKind};
 use elg_platform::Platform;
-use elg_platform::windowing::WinitPlatform;
 use elg_render::gpu::GpuOptions;
 use elg_ui::Fonts;
 use std::cell::RefCell;
@@ -59,7 +58,7 @@ impl AppHandle {
 impl App {
     pub fn new() -> Self {
         // Cameras and players are made before `run`, so the media of this system is there from now.
-        if let Some(backend) = elg_platform::media::backend() {
+        if let Some(backend) = elg_platform::system_media_backend() {
             elg_media::set_media_backend(backend);
         }
 
@@ -74,7 +73,7 @@ impl App {
             quit: Arc::new(AtomicBool::new(false)),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
-            desktop: RefCell::new(elg_platform::desktop::native::backend()),
+            desktop: RefCell::new(elg_platform::system_desktop_backend()),
             inspector: std::cell::Cell::new(true),
             running: std::cell::Cell::new(false),
         }
@@ -175,12 +174,12 @@ impl App {
             *self.fonts.borrow_mut() = crate::fonts::system_fonts();
         }
 
-        let platform = on_main_thread(WinitPlatform::new)?;
+        let platform = on_main_thread(elg_platform::system_platform)?;
         let backend = SurfaceBackend {
             options: GpuOptions::from_env(),
         };
 
-        self.run_with(Box::new(platform), Box::new(backend))
+        self.run_with(platform, Box::new(backend))
     }
 
     /// Like [`run`](Self::run), on the platform and graphics backend it is given, which is how tests

@@ -7,6 +7,10 @@ rust-version.workspace = true
 
 [dependencies]
 elg-core.workspace = true
+
+# `ureq` brings `rustls` and `aws-lc-sys`, which have no build for WebAssembly: there, a request is
+# the browser's `fetch`, and until that is written it says it cannot be made.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 ureq.workspace = true
 
 [lints]

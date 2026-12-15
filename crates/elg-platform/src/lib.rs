@@ -18,6 +18,7 @@ pub mod gpu_image;
 mod input;
 #[cfg(feature = "system")]
 pub mod media;
+mod system;
 #[cfg(feature = "system")]
 pub mod windowing;
 
@@ -32,6 +33,8 @@ pub use fonts::{
     emoji_font_candidates, fallback_font_candidates, system_font_candidates, system_font_file,
     warn_no_system_font,
 };
+
+pub use system::{system_desktop_backend, system_media_backend, system_platform};
 
 pub use input::{
     DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier,
