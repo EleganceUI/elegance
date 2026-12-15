@@ -271,7 +271,6 @@ impl PathMasks {
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
     ) -> Option<wgpu::BindGroup> {
-        use wgpu::util::DeviceExt;
         let key = mask.key(samples);
         if let Some(found) = self.masks.get_mut(&key) {
             found.stamp.touch(self.frame, self.now);
@@ -321,16 +320,22 @@ impl PathMasks {
         let stencil_view = stencil_texture.create_view(&Default::default());
 
         let viewport = Viewport([width as f32, height as f32, 0.0, 0.0]);
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("path viewport"),
-            contents: bytemuck::bytes_of(&viewport),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
-        let vertices = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("path fan"),
-            contents: bytemuck::cast_slice(&triangles),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+        let uniform = super::buffer_with_contents(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("path viewport"),
+                contents: bytemuck::bytes_of(&viewport),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        let vertices = super::buffer_with_contents(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("path fan"),
+                contents: bytemuck::cast_slice(&triangles),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        );
         let even_odd = mask.rule == FillRule::EvenOdd;
         self.pipeline(context, Step::Stencil { even_odd, samples });
         self.pipeline(context, Step::Cover { samples });

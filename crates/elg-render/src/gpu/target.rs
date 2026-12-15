@@ -17,6 +17,9 @@ pub struct Target {
     pub height: u32,
 }
 
+/// How long a readback waits for the GPU before it gives up.
+const READBACK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 impl Target {
     /// A transparent offscreen image of the given size in pixels.
     pub fn offscreen(context: &GpuContext, width: u32, height: u32) -> Self {
@@ -46,7 +49,8 @@ impl Target {
         }
     }
 
-    /// The pixels as sRGB-encoded RGBA bytes, rows from the top, blocking until the GPU is done.
+    /// The pixels as sRGB-encoded RGBA bytes, rows from the top, blocking until the GPU is done. All
+    /// zeros when it cannot be read: the device is lost, or does not answer in ten seconds.
     pub fn read_pixels(&self, context: &GpuContext) -> Vec<u8> {
         let row_bytes = self.width as usize * 4;
         let padded = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize);
@@ -82,14 +86,39 @@ impl Target {
         );
         context.queue.submit([encoder.finish()]);
         let slice = buffer.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |result| {
-            result.expect("mapping the readback buffer")
+        let (sender, receiver) = std::sync::mpsc::channel();
+
+        slice.map_async(wgpu::MapMode::Read, move |result| {
+            let _ = sender.send(result.is_ok());
         });
-        context
-            .device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("waiting for the GPU");
-        let mapped = slice.get_mapped_range().expect("reading the mapped range");
+
+        // The answer comes from whichever poll of the device takes it, which may be one of another
+        // thread, so it is waited for until it is here. A device that is lost, or that does not
+        // answer in `READBACK_TIMEOUT`, gives a black picture, and the context has counted the loss.
+        let deadline = std::time::Instant::now() + READBACK_TIMEOUT;
+        let blank = || vec![0; row_bytes * self.height as usize];
+
+        let mapped_ok = loop {
+            let _ = context.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_millis(100)),
+            });
+
+            match receiver.try_recv() {
+                Ok(answer) => break answer,
+                Err(std::sync::mpsc::TryRecvError::Empty)
+                    if !context.errors().device_lost() && std::time::Instant::now() < deadline => {}
+                Err(_) => break false,
+            }
+        };
+
+        if !mapped_ok {
+            return blank();
+        }
+
+        let Ok(mapped) = slice.get_mapped_range() else {
+            return blank();
+        };
         let mut pixels = Vec::with_capacity(row_bytes * self.height as usize);
         for row in mapped.chunks(padded).take(self.height as usize) {
             pixels.extend_from_slice(&row[..row_bytes]);

@@ -181,7 +181,6 @@ impl Blur {
         downsample: bool,
         params: Params,
     ) {
-        use wgpu::util::DeviceExt;
         let pipeline = self.pipeline(context, format, downsample);
         let shared = self.shared.as_ref().expect("created by the caller");
         let device = &context.device;
@@ -199,11 +198,14 @@ impl Blur {
                 },
             ],
         });
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("blur params"),
-            contents: bytemuck::bytes_of(&params),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let uniform = super::buffer_with_contents(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("blur params"),
+                contents: bytemuck::bytes_of(&params),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
         let params_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("blur params"),
             layout: &shared.params_layout,

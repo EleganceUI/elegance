@@ -19,6 +19,44 @@ mod target;
 mod tiles;
 mod video;
 
+/// A buffer that holds `contents`: the size is rounded up to the copy alignment and the contents are
+/// copied while it is mapped, as wgpu's `create_buffer_init` does it. A buffer that cannot be mapped is
+/// not a panic: when the device is lost, or a validation error made the buffer invalid, it keeps
+/// the zeros it was made with, and what uses it fails on the same lost device. wgpu has told the
+/// context of the error that made it invalid, which counts it.
+fn buffer_with_contents(
+    device: &wgpu::Device,
+    descriptor: &wgpu::util::BufferInitDescriptor,
+) -> wgpu::Buffer {
+    if descriptor.contents.is_empty() {
+        return device.create_buffer(&wgpu::BufferDescriptor {
+            label: descriptor.label,
+            size: 0,
+            usage: descriptor.usage,
+            mapped_at_creation: false,
+        });
+    }
+
+    let unpadded = descriptor.contents.len() as wgpu::BufferAddress;
+    let alignment = wgpu::COPY_BUFFER_ALIGNMENT;
+    let size = unpadded.next_multiple_of(alignment).max(alignment);
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: descriptor.label,
+        size,
+        usage: descriptor.usage,
+        mapped_at_creation: true,
+    });
+
+    if let Ok(mut view) = buffer.get_mapped_range_mut(..) {
+        view.slice(..descriptor.contents.len())
+            .copy_from_slice(descriptor.contents);
+    }
+
+    buffer.unmap();
+
+    buffer
+}
+
 pub use blit::Blit;
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};

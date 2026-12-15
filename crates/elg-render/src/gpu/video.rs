@@ -344,8 +344,6 @@ impl VideoTextures {
 
     /// Draws the uploaded planes of the source into its image.
     fn run(&mut self, context: &GpuContext, frame: &VideoFrame) {
-        use wgpu::util::DeviceExt;
-
         let shared = self.shared.as_ref().expect("made by convert");
         let Some(entry) = self.entries.get_mut(&frame.source) else {
             return;
@@ -368,13 +366,14 @@ impl VideoTextures {
             padding: [0; 3],
         };
 
-        let buffer = context
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        let buffer = super::buffer_with_contents(
+            &context.device,
+            &wgpu::util::BufferInitDescriptor {
                 label: Some("video convert"),
                 contents: bytemuck::bytes_of(&params),
                 usage: wgpu::BufferUsages::UNIFORM,
-            });
+            },
+        );
 
         let plane = |index: usize| entry.views.get(index).unwrap_or(&shared.unused);
 

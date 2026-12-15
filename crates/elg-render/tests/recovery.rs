@@ -5,8 +5,8 @@ mod common;
 use common::*;
 use elg_geometry::{CornerRadii, FillRule, Point, Rect, Size};
 use elg_paint::Color;
-use elg_render::display::{Command, Image, ImageCommand, Scene};
-use elg_render::gpu::{FrameOutcome, FrameRenderer, Renderer, Target};
+use elg_render::display::{Command, Image, ImageCommand, Layer, Scene};
+use elg_render::gpu::{EffectsSetting, FrameOutcome, FrameRenderer, Renderer, Target};
 
 /// A scene that makes something of every kind on the device: glyph fields on the atlas, a path
 /// mask, an image texture, and a layer.
@@ -180,4 +180,61 @@ fn losing_the_device_twice_is_recovered_twice() {
         "{:?}",
         context.errors().first()
     );
+}
+
+/// Drawing on a device that is lost makes errors that the context counts, and not a panic: a frame
+/// that has a blur, quads and a path is asked for on it, and the one after recovery is right.
+#[test]
+fn a_frame_drawn_on_a_lost_device_is_not_a_panic_and_the_next_one_is_right() {
+    let Some(mut context) = context_with(EffectsSetting::Full) else {
+        return;
+    };
+    let (fonts, ids) = fonts(1);
+    let mut scene = busy_scene(&fonts, ids[0]);
+
+    scene.commands.push(Command::Layer(Box::new(Layer {
+        bounds: Rect::new(70.0, 40.0, 40.0, 20.0),
+        opacity: 1.0,
+        shadow: None,
+        inner_shadow: None,
+        blur: 6.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: None,
+        mask: None,
+        children: vec![rect(
+            Rect::new(70.0, 40.0, 40.0, 20.0),
+            CornerRadii::default(),
+            Color::rgb(1.0, 0.0, 0.0),
+        )],
+    })));
+
+    let mut renderer = Renderer::new();
+    renderer.set_fonts(fonts);
+
+    let target = Target::offscreen(&context, 140, 70);
+    renderer.render(&context, &scene, &target);
+    let expected = target.read_pixels(&context);
+
+    context.lose_device();
+
+    // The device is gone: nothing here can be drawn, and nothing is a panic.
+    let lost = Target::offscreen(&context, 140, 70);
+    renderer.render(&context, &scene, &lost);
+
+    assert!(context.errors().device_lost());
+
+    // What cannot be read is black, and not a wait that does not end or a panic.
+    let blank = lost.read_pixels(&context);
+
+    assert_eq!(blank.len(), 140 * 70 * 4);
+    assert!(blank.iter().all(|byte| *byte == 0));
+
+    assert!(context.recover().unwrap());
+
+    let after = Target::offscreen(&context, 140, 70);
+    renderer.render(&context, &scene, &after);
+
+    assert_eq!(after.read_pixels(&context), expected);
 }

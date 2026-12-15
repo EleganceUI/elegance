@@ -315,7 +315,6 @@ impl QuadPipeline {
         clear: Option<[f32; 4]>,
         draw: &Draw<'_>,
     ) {
-        use wgpu::util::DeviceExt;
         let Draw {
             instances,
             stops,
@@ -330,17 +329,23 @@ impl QuadPipeline {
         } else {
             stops
         };
-        let stops_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("stops"),
-            contents: bytemuck::cast_slice(stop_data),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
+        let stops_buffer = super::buffer_with_contents(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("stops"),
+                contents: bytemuck::cast_slice(stop_data),
+                usage: wgpu::BufferUsages::STORAGE,
+            },
+        );
         let frame = [size.0 as f32, size.1 as f32, 0.0, 0.0];
-        let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("frame"),
-            contents: bytemuck::bytes_of(&frame),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
+        let frame_buffer = super::buffer_with_contents(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("frame"),
+                contents: bytemuck::bytes_of(&frame),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
         let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("quad frame"),
             layout: &self.frame_layout,
@@ -356,11 +361,14 @@ impl QuadPipeline {
             ],
         });
         let instance_buffer = (!instances.is_empty()).then(|| {
-            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("quads"),
-                contents: bytemuck::cast_slice(instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            })
+            super::buffer_with_contents(
+                device,
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("quads"),
+                    contents: bytemuck::cast_slice(instances),
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            )
         });
         let load = match clear {
             Some([r, g, b, a]) => wgpu::LoadOp::Clear(wgpu::Color {
