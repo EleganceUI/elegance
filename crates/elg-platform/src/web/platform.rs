@@ -1,0 +1,108 @@
+//! The platform of a page: one window, which is a canvas in an element of it.
+
+use super::shared::{Shared, request_turn};
+use super::window::WebWindow;
+use crate::{Event, Platform, Waker, Window, WindowDesc, WindowId};
+use elg_core::{Error, ErrorKind};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The platform of a page. It makes its window as a canvas inside `mount`, the element that the page
+/// has for the app, which has the size that the window is to have.
+pub struct WebPlatform {
+    mount: web_sys::Element,
+    shared: Rc<Shared>,
+    window: Option<WebWindow>,
+    next_id: u32,
+}
+
+impl WebPlatform {
+    /// A platform whose window goes in the element with the id `mount`.
+    pub fn new(mount: &str) -> Result<Self, Error> {
+        let element = super::dom::document()?
+            .get_element_by_id(mount)
+            .ok_or_else(|| {
+                Error::new(
+                    ErrorKind::Platform,
+                    format!("the page has no element with the id \"{mount}\""),
+                )
+            })?;
+
+        Ok(Self {
+            mount: element,
+            shared: Rc::new(Shared::default()),
+            window: None,
+            next_id: 1,
+        })
+    }
+}
+
+impl Platform for WebPlatform {
+    fn create_window(&mut self, desc: &WindowDesc) -> Result<WindowId, Error> {
+        if desc.popup.is_some() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "a page has no popups that are windows of their own",
+            ));
+        }
+
+        if self.window.is_some() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "a page has one window: the app has made it already",
+            ));
+        }
+
+        let id = WindowId(self.next_id);
+
+        self.next_id += 1;
+        self.window = Some(WebWindow::create(
+            id,
+            desc,
+            &self.mount,
+            self.shared.clone(),
+        )?);
+
+        Ok(id)
+    }
+
+    fn destroy_window(&mut self, window: WindowId) {
+        if self.window.as_ref().is_some_and(|w| w.id() == window) {
+            self.window = None;
+        }
+    }
+
+    fn window(&self, window: WindowId) -> Option<&dyn Window> {
+        self.window
+            .as_ref()
+            .filter(|w| w.id() == window)
+            .map(|w| w as &dyn Window)
+    }
+
+    // A page cannot wait: it runs the turns of the app itself, and a wait would be the end of it.
+    fn wait_event(&mut self, _timeout: Option<Duration>) -> Option<Event> {
+        self.poll_event()
+    }
+
+    fn poll_event(&mut self) -> Option<Event> {
+        // The display can change its scale without a word of it to the canvas.
+        if let Some(window) = &self.window {
+            window.refresh();
+        }
+
+        self.shared.pop()
+    }
+
+    fn waker(&self) -> Waker {
+        Arc::new(request_turn)
+    }
+
+    fn shows_before_first_frame(&self) -> bool {
+        false
+    }
+
+    fn can_wait(&self) -> bool {
+        false
+    }
+}

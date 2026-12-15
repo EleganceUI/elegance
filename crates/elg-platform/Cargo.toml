@@ -18,6 +18,32 @@ winit = { version = "0.30", optional = true }
 accesskit = { version = "0.25", optional = true }
 accesskit_winit = { version = "0.34", optional = true }
 
+# The web: a page is the window system (`web`), with no thread to wait on.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = [
+    "AddEventListenerOptions",
+    "console",
+    "CssStyleDeclaration",
+    "Document",
+    "DomRect",
+    "Element",
+    "Event",
+    "EventTarget",
+    "FocusEvent",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "KeyboardEvent",
+    "MouseEvent",
+    "Node",
+    "Performance",
+    "PointerEvent",
+    "ResizeObserver",
+    "Window",
+    "WheelEvent",
+] }
+
 # Dialogs, notifications, tray icon and the bus of the desktop (desktop::native).
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { workspace = true, optional = true }

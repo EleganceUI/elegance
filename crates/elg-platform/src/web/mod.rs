@@ -8,3 +8,26 @@
 pub mod plan;
 pub mod queue;
 pub mod translate;
+
+// What talks to the browser, which only a page has.
+#[cfg(target_arch = "wasm32")]
+mod dom;
+#[cfg(target_arch = "wasm32")]
+mod init;
+#[cfg(target_arch = "wasm32")]
+mod listen;
+#[cfg(target_arch = "wasm32")]
+mod platform;
+#[cfg(target_arch = "wasm32")]
+mod schedule;
+#[cfg(target_arch = "wasm32")]
+mod shared;
+#[cfg(target_arch = "wasm32")]
+mod window;
+
+#[cfg(target_arch = "wasm32")]
+pub use init::{init, mark_state, show_failure};
+#[cfg(target_arch = "wasm32")]
+pub use platform::WebPlatform;
+#[cfg(target_arch = "wasm32")]
+pub use schedule::Scheduler;

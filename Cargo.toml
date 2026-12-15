@@ -95,6 +95,13 @@ ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] 
 # The window handle types wgpu uses; one version for the whole workspace.
 raw-window-handle = "0.6"
 
+# What a page needs, for the web target (wasm32-unknown-unknown) only. The pins are those that
+# wgpu's own use of them decides in Cargo.lock; each crate says which web-sys features it uses.
+wasm-bindgen = "=0.2.130"
+wasm-bindgen-futures = "=0.4.80"
+js-sys = "=0.3.107"
+web-sys = "=0.3.107"
+
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "allow"

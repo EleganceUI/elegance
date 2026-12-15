@@ -1,0 +1,500 @@
+//! A window of a page: a canvas that fills what is given it, and what the user does over it.
+
+use super::dom::{self, js_error};
+use super::listen::Listener;
+use super::shared::Shared;
+use super::translate::{
+    button_from_dom, keeps_key_from_browser, key_from_dom, modifiers_from, text_of_key,
+    wheel_points,
+};
+use crate::translate::{Clicks, key_events};
+use crate::{
+    Cursor, Event, GesturePhase, Handles, InputEvent, Modifiers, Window, WindowDesc, WindowId,
+};
+use elg_core::{Error, ErrorKind, seconds_now};
+use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WebDisplayHandle, WebWindowHandle};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use wasm_bindgen::JsCast;
+use wasm_bindgen::closure::Closure;
+use web_sys::{
+    EventTarget, FocusEvent, HtmlCanvasElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent,
+};
+
+/// The look of a canvas that is a window: as large as the element it is in, kept from scrolling the
+/// page by touch, and with no outline when it has the keyboard.
+const CANVAS_STYLE: &str = "display:block;width:100%;height:100%;touch-action:none;outline:none;";
+
+/// What the listeners and the window both know, which is all of what a window is.
+struct State {
+    id: WindowId,
+    canvas: HtmlCanvasElement,
+    shared: Rc<Shared>,
+    /// The size of what is drawn on, in device pixels; the canvas has this size as its own.
+    pixel_size: Cell<(u32, u32)>,
+    scale: Cell<f32>,
+    /// Whether the tab is shown to the user.
+    tab_visible: Cell<bool>,
+    /// Whether the app has the window shown (it is hidden with `display: none`).
+    shown: Cell<bool>,
+    /// Whether keys make text, which is when something that takes text has the focus.
+    text_input: Cell<bool>,
+    clicks: RefCell<Clicks>,
+}
+
+pub(super) struct WebWindow {
+    state: Rc<State>,
+    _listeners: Vec<Listener>,
+    _observer: Observer,
+}
+
+/// Tells when the canvas changes size, until it is dropped.
+struct Observer {
+    observer: web_sys::ResizeObserver,
+    _closure: Closure<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>,
+}
+
+impl Drop for Observer {
+    fn drop(&mut self) {
+        self.observer.disconnect();
+    }
+}
+
+impl WebWindow {
+    /// Makes the canvas, puts it in `mount`, and starts to listen. The canvas is in the document
+    /// when this returns, which the graphics library needs to find it by its handle.
+    pub(super) fn create(
+        id: WindowId,
+        desc: &WindowDesc,
+        mount: &web_sys::Element,
+        shared: Rc<Shared>,
+    ) -> Result<Self, Error> {
+        let document = dom::document()?;
+        let canvas: HtmlCanvasElement = document
+            .create_element("canvas")
+            .map_err(|error| js_error("the canvas was not made", error))?
+            .dyn_into()
+            .map_err(|_| Error::new(ErrorKind::Platform, "a canvas is not a canvas"))?;
+
+        // The handle that wgpu finds the canvas by, and the keyboard.
+        for (name, value) in [
+            ("data-raw-handle", id.0.to_string()),
+            ("tabindex", "0".into()),
+        ] {
+            canvas
+                .set_attribute(name, &value)
+                .map_err(|error| js_error("the canvas was refused an attribute", error))?;
+        }
+
+        canvas.style().set_css_text(CANVAS_STYLE);
+        mount
+            .append_child(&canvas)
+            .map_err(|error| js_error("the canvas was not put in the page", error))?;
+
+        let state = Rc::new(State::new(id, canvas, shared, desc.size));
+        let listeners = state.listen(&document)?;
+        let observer = state.observe()?;
+
+        Ok(Self {
+            state,
+            _listeners: listeners,
+            _observer: observer,
+        })
+    }
+
+    /// Looks for a change of the size of the canvas or the scale of the display, which tells of it
+    /// when there is one. The browser says of the first itself; the second it does not say.
+    pub(super) fn refresh(&self) {
+        self.state.refresh();
+    }
+}
+
+impl Drop for WebWindow {
+    fn drop(&mut self) {
+        self.state.clicks.borrow_mut().forget(self.state.id);
+        self.state.canvas.remove();
+    }
+}
+
+impl State {
+    fn new(
+        id: WindowId,
+        canvas: HtmlCanvasElement,
+        shared: Rc<Shared>,
+        wanted: (f32, f32),
+    ) -> Self {
+        let scale = dom::device_pixel_ratio();
+        let rect = canvas.get_bounding_client_rect();
+
+        // A canvas that is not laid out yet, or has no room, is the size that was asked for.
+        let (width, height) = if rect.width() >= 1.0 && rect.height() >= 1.0 {
+            (rect.width() as f32, rect.height() as f32)
+        } else {
+            wanted
+        };
+
+        let pixels = pixels_of((width, height), scale);
+
+        canvas.set_width(pixels.0);
+        canvas.set_height(pixels.1);
+
+        Self {
+            id,
+            canvas,
+            shared,
+            pixel_size: Cell::new(pixels),
+            scale: Cell::new(scale),
+            tab_visible: Cell::new(!dom::tab_hidden()),
+            shown: Cell::new(true),
+            text_input: Cell::new(false),
+            clicks: RefCell::new(Clicks::default()),
+        }
+    }
+
+    fn push(&self, event: InputEvent) {
+        self.shared.push(Event::Input {
+            window: self.id,
+            event,
+        });
+    }
+
+    /// Brings the size and the scale in line with the page, and tells of what changed.
+    fn refresh(&self) {
+        let rect = self.canvas.get_bounding_client_rect();
+
+        // A canvas that is hidden or has no room keeps the size it had.
+        if rect.width() < 1.0 || rect.height() < 1.0 {
+            return;
+        }
+
+        let scale = dom::device_pixel_ratio();
+        let pixels = pixels_of((rect.width() as f32, rect.height() as f32), scale);
+        let scale_changed = scale != self.scale.get();
+        let size_changed = pixels != self.pixel_size.get();
+
+        if !scale_changed && !size_changed {
+            return;
+        }
+
+        self.scale.set(scale);
+        self.pixel_size.set(pixels);
+        self.canvas.set_width(pixels.0);
+        self.canvas.set_height(pixels.1);
+
+        if scale_changed {
+            self.shared.push(Event::ScaleChanged {
+                window: self.id,
+                scale,
+            });
+        }
+
+        if size_changed {
+            self.shared.push(Event::Resized {
+                window: self.id,
+                pixel_size: pixels,
+            });
+        }
+    }
+
+    /// Where `event` was, in points from the top left corner of the canvas.
+    fn position(&self, event: &MouseEvent) -> (f32, f32) {
+        let rect = self.canvas.get_bounding_client_rect();
+
+        (
+            (f64::from(event.client_x()) - rect.left()) as f32,
+            (f64::from(event.client_y()) - rect.top()) as f32,
+        )
+    }
+
+    fn pointer_moved(&self, event: &PointerEvent) {
+        self.push(InputEvent::PointerMoved {
+            position: self.position(event),
+            modifiers: modifiers_of_mouse(event),
+        });
+    }
+
+    fn pointer_button(&self, event: &PointerEvent, pressed: bool) {
+        let position = self.position(event);
+        let button = button_from_dom(event.button());
+        let touch = event.pointer_type() != "mouse";
+
+        if pressed {
+            // The keyboard goes where the user pressed, and the pointer is the canvas's until the
+            // release, wherever it goes.
+            let _ = self.canvas.focus();
+            let _ = self.canvas.set_pointer_capture(event.pointer_id());
+        }
+
+        // A finger is not seen before it presses: the app is told where it is.
+        if pressed && touch {
+            self.push(InputEvent::PointerMoved {
+                position,
+                modifiers: modifiers_of_mouse(event),
+            });
+        }
+
+        let clicks = if pressed {
+            self.clicks
+                .borrow_mut()
+                .press(self.id, button, position, seconds_now())
+        } else {
+            self.clicks.borrow_mut().release(self.id, button)
+        };
+
+        self.push(InputEvent::PointerButton {
+            pressed,
+            position,
+            button,
+            clicks,
+            modifiers: modifiers_of_mouse(event),
+        });
+
+        // A finger that is lifted is not over anything.
+        if !pressed && touch {
+            self.push(InputEvent::PointerLeft);
+        }
+    }
+
+    fn wheel(&self, event: &WheelEvent) {
+        // The browser's own, where Control is held: zooming the page by a pinch.
+        if event.ctrl_key() {
+            return;
+        }
+
+        event.prevent_default();
+
+        let (dx, dy, precise) = wheel_points(event.delta_x(), event.delta_y(), event.delta_mode());
+
+        self.push(InputEvent::Scroll {
+            position: self.position(event),
+            dx,
+            dy,
+            precise,
+            phase: GesturePhase::None,
+            momentum: false,
+            time: seconds_now(),
+            modifiers: modifiers_of_mouse(event),
+        });
+    }
+
+    fn key(&self, event: &KeyboardEvent, pressed: bool) {
+        let modifiers = modifiers_from(
+            event.shift_key(),
+            event.ctrl_key(),
+            event.alt_key(),
+            event.meta_key(),
+        );
+        let key = key_from_dom(&event.code(), &event.key());
+
+        if keeps_key_from_browser(key, modifiers) {
+            event.prevent_default();
+        }
+
+        let key_text = event.key();
+        let events = key_events(
+            pressed,
+            key,
+            event.repeat(),
+            text_of_key(&key_text),
+            self.text_input.get(),
+            modifiers,
+        );
+
+        for event in events {
+            self.push(event);
+        }
+    }
+
+    fn listen(self: &Rc<Self>, document: &web_sys::Document) -> Result<Vec<Listener>, Error> {
+        let canvas: &EventTarget = self.canvas.as_ref();
+        let page: &EventTarget = document.as_ref();
+        let mut listeners = Vec::new();
+
+        macro_rules! on {
+            ($target:expr, $name:literal, $passive:expr, |$s:ident, $e:ident: $ty:ty| $body:expr) => {{
+                let $s = self.clone();
+
+                listeners.push(Listener::new($target, $name, $passive, move |$e: $ty| {
+                    $body
+                })?);
+            }};
+        }
+
+        on!(canvas, "pointermove", true, |s, e: PointerEvent| s
+            .pointer_moved(&e));
+        on!(canvas, "pointerdown", true, |s, e: PointerEvent| s
+            .pointer_button(&e, true));
+        on!(canvas, "pointerup", true, |s, e: PointerEvent| s
+            .pointer_button(&e, false));
+        on!(canvas, "pointercancel", true, |s, e: PointerEvent| s
+            .pointer_button(&e, false));
+        on!(canvas, "pointerleave", true, |s, e: PointerEvent| {
+            if e.pointer_type() == "mouse" && e.buttons() == 0 {
+                s.push(InputEvent::PointerLeft);
+            }
+        });
+        on!(canvas, "wheel", false, |s, e: WheelEvent| s.wheel(&e));
+        // The menu of the browser is not what a right press is for.
+        on!(canvas, "contextmenu", false, |_s, e: web_sys::Event| e
+            .prevent_default());
+        on!(canvas, "keydown", false, |s, e: KeyboardEvent| s
+            .key(&e, true));
+        on!(canvas, "keyup", false, |s, e: KeyboardEvent| s
+            .key(&e, false));
+        on!(canvas, "focus", true, |s, _e: FocusEvent| {
+            s.shared.push(Event::FocusChanged {
+                window: s.id,
+                focused: true,
+            });
+        });
+        on!(canvas, "blur", true, |s, _e: FocusEvent| {
+            s.shared.push(Event::FocusChanged {
+                window: s.id,
+                focused: false,
+            });
+        });
+        on!(page, "visibilitychange", true, |s, _e: web_sys::Event| {
+            let visible = !dom::tab_hidden();
+
+            s.tab_visible.set(visible);
+            s.shared.push(Event::VisibilityChanged {
+                window: s.id,
+                visible,
+            });
+        });
+        on!(page, "fullscreenchange", true, |s, _e: web_sys::Event| {
+            let fullscreen =
+                dom::document().is_ok_and(|document| document.fullscreen_element().is_some());
+
+            s.shared.push(Event::FullscreenChanged {
+                window: s.id,
+                fullscreen,
+            });
+        });
+
+        Ok(listeners)
+    }
+
+    fn observe(self: &Rc<Self>) -> Result<Observer, Error> {
+        let state = self.clone();
+        let closure = Closure::<dyn FnMut(js_sys::Array, web_sys::ResizeObserver)>::new(
+            move |_entries, _observer| state.refresh(),
+        );
+        let observer = web_sys::ResizeObserver::new(closure.as_ref().unchecked_ref())
+            .map_err(|error| js_error("the size of the canvas cannot be watched", error))?;
+
+        observer.observe(&self.canvas);
+
+        Ok(Observer {
+            observer,
+            _closure: closure,
+        })
+    }
+}
+
+fn modifiers_of_mouse(event: &MouseEvent) -> Modifiers {
+    modifiers_from(
+        event.shift_key(),
+        event.ctrl_key(),
+        event.alt_key(),
+        event.meta_key(),
+    )
+}
+
+/// The size in device pixels of something `size` points large: at least one pixel each way.
+fn pixels_of(size: (f32, f32), scale: f32) -> (u32, u32) {
+    let pixels = |points: f32| (points * scale).round().clamp(1.0, 16384.0) as u32;
+
+    (pixels(size.0), pixels(size.1))
+}
+
+fn css_cursor(cursor: Cursor) -> &'static str {
+    match cursor {
+        Cursor::Default => "default",
+        Cursor::Pointer => "pointer",
+        Cursor::Text => "text",
+        Cursor::Crosshair => "crosshair",
+        Cursor::Move => "move",
+        Cursor::Wait => "wait",
+        Cursor::Progress => "progress",
+        Cursor::ResizeHorizontal => "ew-resize",
+        Cursor::ResizeVertical => "ns-resize",
+        Cursor::ResizeNwse => "nwse-resize",
+        Cursor::ResizeNesw => "nesw-resize",
+        Cursor::NotAllowed => "not-allowed",
+    }
+}
+
+impl Window for WebWindow {
+    fn id(&self) -> WindowId {
+        self.state.id
+    }
+
+    fn pixel_size(&self) -> (u32, u32) {
+        self.state.pixel_size.get()
+    }
+
+    fn scale(&self) -> f32 {
+        self.state.scale.get()
+    }
+
+    fn visible(&self) -> bool {
+        self.state.shown.get() && self.state.tab_visible.get()
+    }
+
+    // The title of a page is the page's own.
+    fn set_title(&self, _title: &str) {}
+
+    fn show(&self) {
+        self.state.shown.set(true);
+
+        let _ = self.state.canvas.style().remove_property("display");
+        let _ = self.state.canvas.style().set_property("display", "block");
+    }
+
+    fn hide(&self) {
+        self.state.shown.set(false);
+
+        let _ = self.state.canvas.style().set_property("display", "none");
+    }
+
+    // The page lays the canvas out, so the size is not the app's to ask for.
+    fn request_size(&self, _size: (f32, f32)) {}
+
+    fn request_fullscreen(&self, fullscreen: bool) {
+        if fullscreen {
+            let _ = self.state.canvas.request_fullscreen();
+        } else if let Ok(document) = dom::document() {
+            document.exit_fullscreen();
+        }
+    }
+
+    fn set_cursor(&self, cursor: Cursor) {
+        let _ = self
+            .state
+            .canvas
+            .style()
+            .set_property("cursor", css_cursor(cursor));
+    }
+
+    fn start_text_input(&self, _secure: bool) {
+        self.state.text_input.set(true);
+    }
+
+    fn stop_text_input(&self) {
+        self.state.text_input.set(false);
+    }
+
+    fn set_text_input_area(&self, _area: (f32, f32, f32, f32), _cursor: f32) {}
+
+    fn request_close(&self) {
+        self.state.shared.push(Event::CloseRequested(self.state.id));
+    }
+
+    fn handles(&self) -> Result<Handles, Error> {
+        Ok(Handles {
+            display: RawDisplayHandle::Web(WebDisplayHandle::new()),
+            window: RawWindowHandle::Web(WebWindowHandle::new(self.state.id.0)),
+        })
+    }
+}

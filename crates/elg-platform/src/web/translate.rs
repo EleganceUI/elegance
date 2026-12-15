@@ -2,10 +2,12 @@
 //! platform tells them. Positions need nothing: they are in the points of the page, which are CSS
 //! pixels, as they come.
 
+use crate::translate::POINTS_PER_NOTCH;
 use crate::{Key, Modifiers, PointerButton};
 
-/// How far a line of a wheel that scrolls by lines goes, in points.
-const POINTS_PER_LINE: f64 = 16.0;
+/// How far a line of a wheel that scrolls by lines goes, in points: browsers that scroll by lines
+/// go three of them for a notch.
+const POINTS_PER_LINE: f64 = POINTS_PER_NOTCH as f64 / 3.0;
 
 /// How far a page of a wheel that scrolls by pages goes, in points.
 const POINTS_PER_PAGE: f64 = 400.0;
