@@ -1,23 +1,16 @@
 //! Turns what winit says the user did into [`InputEvent`]s.
 //!
 //! Where the C++ or winit leave something open, these are choices of this port: a click is counted
-//! as the second of two when it comes within [`CLICK_TIME`] of the press before it and
-//! [`CLICK_DISTANCE`] points of where that was; a notch of a wheel is [`POINTS_PER_NOTCH`] points;
-//! and what winit gives no time for is timed when it is translated.
+//! as the second of two when it comes within `CLICK_TIME` of the press before it and
+//! `CLICK_DISTANCE` points of where that was; a notch of a wheel is `POINTS_PER_NOTCH` points (all
+//! three are in `crate::translate`, which the web platform shares); and what winit gives no time for
+//! is timed when it is translated.
 
+use crate::translate::{Clicks, POINTS_PER_NOTCH};
 use crate::{DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, WindowId};
 use std::collections::HashMap;
 use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::{Key as WinitKey, KeyLocation, ModifiersState, NamedKey};
-
-/// How long after a press another press of the same button still counts toward the same click.
-const CLICK_TIME: f64 = 0.5;
-
-/// How far, in points, the pointer may be from the first press for that.
-const CLICK_DISTANCE: f32 = 4.0;
-
-/// How far a notch of a wheel scrolls, in points.
-pub(crate) const POINTS_PER_NOTCH: f32 = 48.0;
 
 /// What is kept of one window between its events.
 #[derive(Default)]
@@ -31,24 +24,13 @@ struct PerWindow {
     dropped: bool,
 }
 
-/// The press that the next one may be the second of.
-struct LastPress {
-    window: WindowId,
-    button: PointerButton,
-    position: (f32, f32),
-    time: f64,
-    clicks: u32,
-}
-
 /// Turns events, remembering what the next ones need: the modifiers, where the pointer is, and the
 /// press that came before.
 #[derive(Default)]
 pub(crate) struct Translator {
     modifiers: Modifiers,
     windows: HashMap<WindowId, PerWindow>,
-    last_press: Option<LastPress>,
-    /// How many clicks each button that is held was pressed as, for its release to say.
-    held: HashMap<(WindowId, PointerButton), u32>,
+    clicks: Clicks,
 }
 
 /// A number that goes on to be rounded or compared: not a number is none, and infinity is as far as
@@ -135,37 +117,6 @@ pub(crate) fn key_of(key: &WinitKey, location: KeyLocation) -> Key {
     }
 }
 
-/// What a key press or release is told as: the key, and the text it made if text is being taken. A
-/// key held with Control or the Super key makes no text, and nor does one that made control
-/// characters.
-pub(crate) fn key_events(
-    pressed: bool,
-    key: Key,
-    repeat: bool,
-    text: Option<&str>,
-    text_input: bool,
-    modifiers: Modifiers,
-) -> Vec<InputEvent> {
-    let mut events = vec![InputEvent::Key {
-        pressed,
-        key,
-        modifiers,
-        repeat,
-    }];
-
-    let makes_text = pressed
-        && text_input
-        && !modifiers.control
-        && !modifiers.super_key
-        && text.is_some_and(|t| !t.is_empty() && !t.chars().any(char::is_control));
-
-    if makes_text && let Some(text) = text {
-        events.push(InputEvent::TextCommit(text.to_owned()));
-    }
-
-    events
-}
-
 impl Translator {
     /// The windows that files were dropped on since this was last asked, which the end of the drop
     /// is told of, in the order they were first dropped on.
@@ -182,7 +133,7 @@ impl Translator {
     }
 
     /// What the window's event is told as, if it is the user's. `scale` is the pixels to a point of
-    /// the window and `now` the time in seconds. Keys are told by [`key_events`].
+    /// the window and `now` the time in seconds. Keys are told by `key_events`.
     pub(crate) fn translate(
         &mut self,
         window: WindowId,
@@ -308,32 +259,9 @@ impl Translator {
         let position = self.windows.entry(window).or_default().position;
 
         let clicks = if pressed {
-            let continues = self.last_press.as_ref().is_some_and(|last| {
-                last.window == window
-                    && last.button == button
-                    && now - last.time <= CLICK_TIME
-                    && (last.position.0 - position.0).hypot(last.position.1 - position.1)
-                        <= CLICK_DISTANCE
-            });
-
-            let clicks = match (&self.last_press, continues) {
-                (Some(last), true) => last.clicks + 1,
-                _ => 1,
-            };
-
-            self.last_press = Some(LastPress {
-                window,
-                button,
-                position,
-                time: now,
-                clicks,
-            });
-
-            self.held.insert((window, button), clicks);
-
-            clicks
+            self.clicks.press(window, button, position, now)
         } else {
-            self.held.remove(&(window, button)).unwrap_or(1)
+            self.clicks.release(window, button)
         };
 
         vec![InputEvent::PointerButton {
@@ -404,11 +332,7 @@ impl Translator {
     /// The window is gone: nothing is kept of it.
     pub(crate) fn forget(&mut self, window: WindowId) {
         self.windows.remove(&window);
-        self.held.retain(|(held_in, _), _| *held_in != window);
-
-        if self.last_press.as_ref().is_some_and(|p| p.window == window) {
-            self.last_press = None;
-        }
+        self.clicks.forget(window);
     }
 
     pub(crate) fn modifiers(&self) -> Modifiers {
@@ -419,6 +343,7 @@ impl Translator {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::translate::key_events;
     use winit::dpi::PhysicalPosition;
     use winit::event::{DeviceId, Modifiers as WinitModifiers};
 

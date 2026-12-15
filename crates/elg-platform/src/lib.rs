@@ -19,6 +19,9 @@ mod input;
 #[cfg(feature = "system")]
 pub mod media;
 mod system;
+// What the window system and the web platform share of how input is told.
+mod translate;
+pub mod web;
 #[cfg(feature = "system")]
 pub mod windowing;
 

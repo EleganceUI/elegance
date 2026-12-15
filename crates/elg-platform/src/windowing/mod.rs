@@ -22,7 +22,8 @@ mod chrome;
 mod input;
 mod system_controls;
 
-use input::{Translator, key_events, key_of};
+use crate::translate::key_events;
+use input::{Translator, key_of};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, WindowEvent};

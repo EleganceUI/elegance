@@ -1,0 +1,242 @@
+//! What a browser says of the keyboard, the buttons of the pointer and the wheel, told as the
+//! platform tells them. Positions need nothing: they are in the points of the page, which are CSS
+//! pixels, as they come.
+
+use crate::{Key, Modifiers, PointerButton};
+
+/// How far a line of a wheel that scrolls by lines goes, in points.
+const POINTS_PER_LINE: f64 = 16.0;
+
+/// How far a page of a wheel that scrolls by pages goes, in points.
+const POINTS_PER_PAGE: f64 = 400.0;
+
+/// The modifiers that a `KeyboardEvent` or a `MouseEvent` says are held.
+pub fn modifiers_from(shift: bool, control: bool, alt: bool, meta: bool) -> Modifiers {
+    Modifiers {
+        shift,
+        control,
+        alt,
+        super_key: meta,
+    }
+}
+
+/// The key that `KeyboardEvent.key` (what it means in the layout of the user) and `.code` (where it
+/// is on the keyboard) say. A letter is told by what it means, so that it is the letter that is
+/// typed in any layout that has one; a digit by where it is, so that Shift+1 is still the 1 of the row
+/// of digits. The keys of the keypad, but Enter, and the modifier keys, are `Unknown`.
+pub fn key_from_dom(code: &str, key: &str) -> Key {
+    if let Some(digit) = code
+        .strip_prefix("Digit")
+        .and_then(|d| d.parse::<u8>().ok())
+        && digit <= 9
+    {
+        return Key::Digit(digit);
+    }
+
+    let mut chars = key.chars();
+
+    if let (Some(only), None) = (chars.next(), chars.next()) {
+        if only == ' ' {
+            return Key::Space;
+        }
+
+        if only.is_ascii_alphabetic() {
+            return Key::Letter(only.to_ascii_uppercase());
+        }
+    }
+
+    // In a layout with no Latin letters the key is where the letter would be.
+    if let Some(letter) = code
+        .strip_prefix("Key")
+        .and_then(|rest| rest.chars().next())
+        .filter(char::is_ascii_uppercase)
+        && key.chars().count() == 1
+    {
+        return Key::Letter(letter);
+    }
+
+    if let Some(number) = key.strip_prefix('F').and_then(|n| n.parse::<u8>().ok())
+        && (1..=12).contains(&number)
+    {
+        return Key::Function(number);
+    }
+
+    match key {
+        "Enter" => Key::Enter,
+        "Escape" => Key::Escape,
+        "Backspace" => Key::Backspace,
+        "Tab" => Key::Tab,
+        "Delete" => Key::Delete,
+        "Insert" => Key::Insert,
+        "Home" => Key::Home,
+        "End" => Key::End,
+        "PageUp" => Key::PageUp,
+        "PageDown" => Key::PageDown,
+        "ArrowLeft" => Key::Left,
+        "ArrowRight" => Key::Right,
+        "ArrowUp" => Key::Up,
+        "ArrowDown" => Key::Down,
+        "ContextMenu" => Key::Menu,
+        _ => Key::Unknown,
+    }
+}
+
+/// The text that a key makes, which is what `KeyboardEvent.key` is when it is one character, and
+/// none for the names of keys (`"Enter"`, `"ArrowLeft"`).
+pub fn text_of_key(key: &str) -> Option<&str> {
+    let mut chars = key.chars();
+
+    chars.next().filter(|_| chars.next().is_none()).map(|_| key)
+}
+
+/// The button that `MouseEvent.button` says.
+pub fn button_from_dom(button: i16) -> PointerButton {
+    match button {
+        0 => PointerButton::Left,
+        1 => PointerButton::Middle,
+        2 => PointerButton::Right,
+        _ => PointerButton::Other,
+    }
+}
+
+/// How far the wheel went, as `(dx, dy, precise)`: the distances are in points and positive toward
+/// the end of the content, as the DOM has them. `mode` is `WheelEvent.deltaMode`: pixels (0), which
+/// the browser has converted for the device and so are fine ones, lines (1) and pages (2).
+pub fn wheel_points(delta_x: f64, delta_y: f64, mode: u32) -> (f32, f32, bool) {
+    let (scale, precise) = match mode {
+        0 => (1.0, true),
+        1 => (POINTS_PER_LINE, false),
+        _ => (POINTS_PER_PAGE, false),
+    };
+
+    let points = |delta: f64| {
+        let value = (delta * scale) as f32;
+
+        if value.is_finite() { value } else { 0.0 }
+    };
+
+    (points(delta_x), points(delta_y), precise)
+}
+
+/// Whether the page keeps what the browser would do with a key: scrolling by it, moving the focus
+/// with Tab. It does for the keys that an app uses for itself, and never for a shortcut of the
+/// browser (those with Control or Command held) or a function key.
+pub fn keeps_key_from_browser(key: Key, modifiers: Modifiers) -> bool {
+    if modifiers.control || modifiers.super_key || modifiers.alt {
+        return false;
+    }
+
+    matches!(
+        key,
+        Key::Tab
+            | Key::Space
+            | Key::Backspace
+            | Key::Left
+            | Key::Right
+            | Key::Up
+            | Key::Down
+            | Key::PageUp
+            | Key::PageDown
+            | Key::Home
+            | Key::End
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_letter_is_told_by_what_it_means_and_a_digit_by_where_it_is() {
+        assert_eq!(key_from_dom("KeyA", "a"), Key::Letter('A'));
+        assert_eq!(key_from_dom("KeyA", "A"), Key::Letter('A'));
+        // In a layout where that key makes another letter, the letter it makes is told.
+        assert_eq!(key_from_dom("KeyQ", "a"), Key::Letter('A'));
+        // With no Latin letter on the key, where it is says which it is.
+        assert_eq!(key_from_dom("KeyF", "\u{430}"), Key::Letter('F'));
+
+        // Shift+1 makes "!" and is still the digit of the row.
+        assert_eq!(key_from_dom("Digit1", "!"), Key::Digit(1));
+        assert_eq!(key_from_dom("Digit0", "0"), Key::Digit(0));
+
+        // The keys of the keypad but Enter are not told.
+        assert_eq!(key_from_dom("Numpad5", "5"), Key::Unknown);
+        assert_eq!(key_from_dom("NumpadEnter", "Enter"), Key::Enter);
+    }
+
+    #[test]
+    fn named_and_function_keys_are_told_and_the_rest_are_not() {
+        for (key, expected) in [
+            ("Enter", Key::Enter),
+            ("Escape", Key::Escape),
+            ("Backspace", Key::Backspace),
+            ("Tab", Key::Tab),
+            (" ", Key::Space),
+            ("Delete", Key::Delete),
+            ("ArrowLeft", Key::Left),
+            ("ArrowUp", Key::Up),
+            ("PageDown", Key::PageDown),
+            ("ContextMenu", Key::Menu),
+            ("F1", Key::Function(1)),
+            ("F12", Key::Function(12)),
+        ] {
+            assert_eq!(key_from_dom("", key), expected, "{key}");
+        }
+
+        for key in ["F13", "F0", "Shift", "Control", "Dead", "Unidentified", ""] {
+            assert_eq!(key_from_dom("", key), Key::Unknown, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_key_of_one_character_makes_text_and_the_name_of_a_key_does_not() {
+        assert_eq!(text_of_key("a"), Some("a"));
+        assert_eq!(text_of_key(" "), Some(" "));
+        assert_eq!(text_of_key("\u{e9}"), Some("\u{e9}"));
+        assert_eq!(text_of_key("Enter"), None);
+        assert_eq!(text_of_key("ArrowLeft"), None);
+        assert_eq!(text_of_key(""), None);
+    }
+
+    #[test]
+    fn buttons_are_told_by_their_number() {
+        assert_eq!(button_from_dom(0), PointerButton::Left);
+        assert_eq!(button_from_dom(1), PointerButton::Middle);
+        assert_eq!(button_from_dom(2), PointerButton::Right);
+        assert_eq!(button_from_dom(3), PointerButton::Other);
+        assert_eq!(button_from_dom(-1), PointerButton::Other);
+    }
+
+    #[test]
+    fn the_wheel_is_in_points_toward_the_end_and_fine_only_where_the_browser_gave_pixels() {
+        assert_eq!(wheel_points(0.0, 100.0, 0), (0.0, 100.0, true));
+        assert_eq!(wheel_points(-3.0, 0.0, 0), (-3.0, 0.0, true));
+        assert_eq!(wheel_points(0.0, 3.0, 1), (0.0, 48.0, false));
+        assert_eq!(wheel_points(0.0, 1.0, 2), (0.0, 400.0, false));
+        assert_eq!(wheel_points(f64::NAN, f64::INFINITY, 0), (0.0, 0.0, true));
+    }
+
+    #[test]
+    fn the_page_keeps_the_keys_an_app_uses_and_never_a_shortcut_of_the_browser() {
+        let none = Modifiers::default();
+        let control = modifiers_from(false, true, false, false);
+        let command = modifiers_from(false, false, false, true);
+
+        for key in [
+            Key::Tab,
+            Key::Space,
+            Key::Left,
+            Key::PageDown,
+            Key::Backspace,
+        ] {
+            assert!(keeps_key_from_browser(key, none), "{key:?}");
+            assert!(!keeps_key_from_browser(key, control), "{key:?}");
+            assert!(!keeps_key_from_browser(key, command), "{key:?}");
+        }
+
+        // Letters, and the function keys, stay the browser's: reload, the tools, the address bar.
+        assert!(!keeps_key_from_browser(Key::Letter('R'), none));
+        assert!(!keeps_key_from_browser(Key::Function(5), none));
+        assert!(!keeps_key_from_browser(Key::Function(12), none));
+    }
+}
