@@ -205,17 +205,32 @@ fn a_hidden_window_draws_and_shows_nothing_and_says_so() {
     );
     assert_eq!(count(&record), 1, "nothing was shown while hidden");
 
-    // Shown again, the window shows the newest frame.
+    // Shown again, the window shows the newest frame it was given while it was hidden, and that
+    // answers for no frame: it is waited for before the next one is posted, as the thread would show
+    // that frame instead if both were in one batch.
     h.mailbox.post_command(RenderCommand::SetVisible {
         window: WindowId(1),
         visible: true,
     });
 
+    let deadline = Instant::now() + LONG;
+
+    while count(&record) < 2 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert_eq!(
+        count(&record),
+        2,
+        "the frame it kept was not shown after SetVisible"
+    );
+    assert!(h.results().is_empty());
+
     let back = h.post(1, &b, false);
     h.wait(back);
 
     assert_eq!(h.results(), vec![result(1, back, FrameOutcome::Presented)]);
-    assert_eq!(count(&record), 2);
+    assert_eq!(count(&record), 3);
     // A device error would be logged and nothing more; tests count them.
     assert_eq!(h.thread.device_errors(), 0);
 }
