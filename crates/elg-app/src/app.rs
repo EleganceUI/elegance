@@ -200,6 +200,14 @@ impl App {
 
         let _running = Running(&self.running, self.running.replace(true));
 
+        // A turn of this loop waits for an event: a host that does the waiting runs the turns itself.
+        if !platform.can_wait() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "App::run_with(): the platform cannot wait for events; the host runs the turns, with start_stepped()",
+            ));
+        }
+
         crate::run::run(self, platform, backend)
     }
 }

@@ -22,7 +22,7 @@ use elg_core::{
 };
 use elg_geometry::{Rect, Size};
 use elg_platform::{
-    AccessibilityAction, Event, InputEvent, Platform, PointerButton, PopupSpec, WindowId,
+    AccessibilityAction, Event, InputEvent, NextTurn, Platform, PointerButton, PopupSpec, WindowId,
 };
 use elg_reactive::{
     DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
@@ -30,7 +30,7 @@ use elg_reactive::{
     run_lifecycle_actions,
 };
 use elg_render::{
-    Call, FrameMailbox, RenderCommand, RenderThread, WindowFrame, WindowId as RenderId,
+    Call, FrameMailbox, RenderCommand, RenderThread, RenderWake, WindowFrame, WindowId as RenderId,
     call_presented,
 };
 use elg_ui::{PopupRequest, ViewExt, place_floating};
@@ -50,6 +50,7 @@ mod popups;
 mod render_thread;
 mod requests;
 mod start;
+mod stepped;
 #[cfg(feature = "inspector")]
 mod tools;
 mod windows;
@@ -65,6 +66,18 @@ const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How long a turn that is animating waits for its last frame to be drawn, which paces it.
 const ANIMATION_FRAME_TIMEOUT: Duration = Duration::from_millis(50);
+
+pub use stepped::{Step, SteppedRun};
+
+/// Whether a turn may wait for something to happen, or is run by a host that does the waiting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pacing {
+    /// The loop of `App::run`: a turn waits for an event when nothing needs doing, and waits for the
+    /// frame it animates to be drawn.
+    Blocking,
+    /// A host runs the turns, when the turn before said to: nothing in a turn waits.
+    Hosted,
+}
 
 /// What a run changes in the process, and puts back when it ends however it ends.
 struct Session;
@@ -205,6 +218,8 @@ struct Run<'a> {
     /// The window that last had its cursor set and what it was set to, so that it is set when that
     /// changes and not each turn.
     cursor: Option<(WindowId, elg_platform::Cursor)>,
+    /// What an inline renderer said, when it was last driven, of when it wants to be driven again.
+    render_wake: RenderWake,
 }
 
 impl Drop for Run<'_> {
@@ -225,12 +240,26 @@ pub(crate) fn run(
     platform: Box<dyn Platform>,
     backend: Box<dyn Backend>,
 ) -> Result<ExitCode, Error> {
+    // The session is declared first, so it is let go of last.
+    let (_session, mut run) = begin(app, platform, backend)?;
+
+    run.turns();
+    run.finish()
+}
+
+/// What a run needs before its first turn: what it changes in the process, and the run with its
+/// windows open and their first frames drawn. When it fails, everything it made is taken down.
+fn begin<'a>(
+    app: &'a App,
+    platform: Box<dyn Platform>,
+    backend: Box<dyn Backend>,
+) -> Result<(Session, Run<'a>), Error> {
     let desktop = app
         .desktop
         .borrow()
         .clone()
         .unwrap_or_else(|| Arc::new(elg_platform::desktop::NoDesktop));
-    let _session = Session::begin(platform.as_ref(), desktop)?;
+    let session = Session::begin(platform.as_ref(), desktop)?;
 
     app.quit.store(false, Ordering::SeqCst);
 
@@ -261,6 +290,7 @@ pub(crate) fn run(
         render_error: None,
         focus_lost: false,
         cursor: None,
+        render_wake: RenderWake::Idle,
         inspector: crate::inspector::Host::new(app.inspector.get()),
     };
 
@@ -272,8 +302,7 @@ pub(crate) fn run(
         return Err(error);
     }
 
-    run.turns();
-    run.finish()
+    Ok((session, run))
 }
 
 impl Run<'_> {
@@ -287,7 +316,7 @@ impl Run<'_> {
         self.live.iter().position(|w| w.id == window && !w.closed)
     }
 
-    fn turn(&mut self) {
+    fn turn(&mut self, pacing: Pacing) -> NextTurn {
         // What the render thread reported is known before the turn; callbacks asked while callbacks
         // were called join it.
         self.collect_results();
@@ -309,44 +338,12 @@ impl Run<'_> {
 
         self.poll_changes();
 
-        // A window that has closed and is kept until the end of the run asks for nothing.
-        let animating = self.live.iter().any(|w| !w.closed && w.animating);
-        let wanted = self.live.iter().any(|w| {
-            !w.closed
-                && (w.dirty
-                    || w.state.frame_requested.get()
-                    || w.state.close_requested.get()
-                    || w.state.fullscreen.has_requests()
-                    || !w.state.chrome.borrow().is_empty()
-                    || !w.state.popups.is_empty()
-                    || !w.state.text_input.is_empty()
-                    || (w.access_stale && seconds_now() >= w.access_next))
-        });
-        let busy = animating
-            || wanted
-            || presented_due
-            || self.quit
-            || has_lifecycle_actions()
-            || has_scheduled_effects();
+        let busy = self.busy(presented_due);
 
-        if !busy {
+        if !busy && pacing == Pacing::Blocking {
             // The next timer, or the next time a window has something to do.
-            let wakes = self
-                .live
-                .iter()
-                .filter(|w| !w.closed)
-                .filter_map(|w| w.content.next_deadline());
-            let access = self
-                .live
-                .iter()
-                .filter(|w| !w.closed && w.access_stale)
-                .map(|w| w.access_next);
-            let timeout = next_timer_due()
-                .into_iter()
-                .chain(wakes)
-                .chain(access)
-                .chain(self.inspector.next_deadline())
-                .min_by(f64::total_cmp)
+            let timeout = self
+                .next_deadline()
                 .map(|due| Duration::from_secs_f64((due - seconds_now()).max(0.0)));
 
             if let Some(event) = self.platform().wait_event(timeout) {
@@ -437,17 +434,116 @@ impl Run<'_> {
 
         self.settle();
 
-        // A turn that animates waits for its last frame to be drawn, which paces it.
-        let last = self
+        // An inline renderer draws what the turn posted now, and what it reported is known at once.
+        self.pump_render();
+
+        // A turn that animates waits for its last frame to be drawn, which paces it. A host that runs
+        // the turns at the pace of its display does not wait.
+        if pacing == Pacing::Blocking {
+            let last = self
+                .live
+                .iter()
+                .filter(|w| w.animating)
+                .map(|w| w.last_frame)
+                .max();
+
+            if let Some(last) = last {
+                self.wait_render(last, ANIMATION_FRAME_TIMEOUT);
+            }
+        }
+
+        self.next_turn()
+    }
+
+    /// Whether something needs doing at once, so that a turn does not wait for an event.
+    fn busy(&self, presented_due: bool) -> bool {
+        // A window that has closed and is kept until the end of the run asks for nothing.
+        let animating = self.live.iter().any(|w| !w.closed && w.animating);
+        let wanted = self.live.iter().any(|w| {
+            !w.closed
+                && (w.dirty
+                    || w.state.frame_requested.get()
+                    || w.state.close_requested.get()
+                    || w.state.fullscreen.has_requests()
+                    || !w.state.chrome.borrow().is_empty()
+                    || !w.state.popups.is_empty()
+                    || !w.state.text_input.is_empty()
+                    || (w.access_stale && seconds_now() >= w.access_next))
+        });
+
+        animating
+            || wanted
+            || presented_due
+            || self.quit
+            || has_lifecycle_actions()
+            || has_scheduled_effects()
+    }
+
+    /// The next time, on the clock of `seconds_now`, that something is due: a timer, or a window that
+    /// has something to do then.
+    fn next_deadline(&self) -> Option<f64> {
+        let wakes = self
             .live
             .iter()
-            .filter(|w| w.animating)
-            .map(|w| w.last_frame)
-            .max();
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.content.next_deadline());
+        let access = self
+            .live
+            .iter()
+            .filter(|w| !w.closed && w.access_stale)
+            .map(|w| w.access_next);
 
-        if let Some(last) = last {
-            self.mailbox.wait_until_done(last, ANIMATION_FRAME_TIMEOUT);
+        next_timer_due()
+            .into_iter()
+            .chain(wakes)
+            .chain(access)
+            .chain(self.inspector.next_deadline())
+            .min_by(f64::total_cmp)
+    }
+
+    /// When the host should run the next turn, from the state this one left.
+    fn next_turn(&mut self) -> NextTurn {
+        if self.busy(self.presented_pending()) || self.render_wake == RenderWake::Now {
+            return NextTurn::Now;
         }
+
+        let render_due = match self.render_wake {
+            RenderWake::After(after) => Some(seconds_now() + after.as_secs_f64()),
+            _ => None,
+        };
+
+        match self
+            .next_deadline()
+            .into_iter()
+            .chain(render_due)
+            .min_by(f64::total_cmp)
+        {
+            Some(due) => NextTurn::At(due),
+            None => NextTurn::OnEvent,
+        }
+    }
+
+    /// Draws what was posted, when the renderer has no thread, and takes what it reported.
+    fn pump_render(&mut self) {
+        let Some(thread) = self.thread.as_ref().filter(|thread| thread.is_inline()) else {
+            return;
+        };
+
+        self.render_wake = thread.drive();
+        self.collect_results();
+    }
+
+    /// Waits until the renderer has finished everything up to `sequence`, for at most `timeout`;
+    /// whether it has. A renderer with no thread is driven instead of waited for: what was posted is
+    /// drawn now, which is what the waiting would have come to.
+    fn wait_render(&mut self, sequence: u64, timeout: Duration) -> bool {
+        if let Some(thread) = self.thread.as_ref().filter(|thread| thread.is_inline()) {
+            self.render_wake = thread.drive();
+
+            return self.mailbox.is_done(sequence);
+        }
+
+        self.mailbox.wait_until_done(sequence, timeout)
     }
 
     /// The turn is over: what was asked in it is about the frame that is scheduled, or the last one
@@ -530,7 +626,7 @@ impl Run<'_> {
             }
 
             if last > 0 {
-                self.mailbox.wait_until_done(last, REMOVE_TIMEOUT);
+                self.wait_render(last, REMOVE_TIMEOUT);
             }
         }
 

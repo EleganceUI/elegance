@@ -132,7 +132,7 @@ impl Run<'_> {
         // Shown once its first frame is drawn, so that it does not appear blank.
         let last = self.live[index].last_frame;
 
-        self.mailbox.wait_until_done(last, FIRST_FRAME_TIMEOUT);
+        self.wait_render(last, FIRST_FRAME_TIMEOUT);
 
         if let Some(window) = self.platform().window(id) {
             window.show();

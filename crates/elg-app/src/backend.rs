@@ -2,7 +2,7 @@
 
 use elg_core::Error;
 use elg_platform::Window;
-use elg_render::gpu::{GpuOptions, RawWindow};
+use elg_render::gpu::{GpuContext, GpuOptions, RawWindow, SurfacePresenter};
 use elg_render::{
     FrameMailbox, OffscreenPresenter, Prepared, Record, RenderCommand, RenderThread, WindowId,
 };
@@ -71,6 +71,71 @@ impl Backend for SurfaceBackend {
     }
 }
 
+/// Draws in the system's windows on the thread that drives it, with a context that was made before:
+/// awaited, where the thread cannot wait for it. No thread is started, and nothing waits.
+pub struct InlineBackend {
+    context: Option<GpuContext>,
+    recover_lost_device: bool,
+}
+
+impl InlineBackend {
+    /// A backend that draws on `context`, and does not replace a device that is lost: that waits for
+    /// an adapter, and the run ends with an error instead.
+    pub fn new(context: GpuContext) -> Self {
+        Self {
+            context: Some(context),
+            recover_lost_device: false,
+        }
+    }
+
+    /// Says whether a lost device is replaced, which waits for an adapter.
+    pub fn recover_lost_device(mut self, recover: bool) -> Self {
+        self.recover_lost_device = recover;
+
+        self
+    }
+}
+
+impl Backend for InlineBackend {
+    fn start(
+        &mut self,
+        mailbox: Arc<FrameMailbox<RenderCommand>>,
+        first: (WindowId, &dyn Window),
+        see_through: bool,
+    ) -> Result<RenderThread, Error> {
+        let raw = raw_window(first.1)?;
+        let context = self.context.take().ok_or_else(|| {
+            Error::new(
+                elg_core::ErrorKind::Usage,
+                "the graphics context of this backend was used already",
+            )
+        })?;
+        let presenter = SurfacePresenter::new(&context, raw, None)?.transparent(see_through);
+
+        RenderThread::start_inline(
+            mailbox,
+            Prepared {
+                context,
+                first: Some((first.0, Box::new(presenter))),
+            },
+            self.recover_lost_device,
+        )
+    }
+
+    fn add_window(
+        &mut self,
+        id: WindowId,
+        window: &dyn Window,
+        see_through: bool,
+    ) -> Result<RenderCommand, Error> {
+        Ok(RenderCommand::add_raw_window(
+            id,
+            raw_window(window)?,
+            see_through,
+        ))
+    }
+}
+
 /// What an [`OffscreenBackend`] has shown in each window.
 pub type Shown = Arc<Mutex<HashMap<WindowId, Arc<Mutex<Record>>>>>;
 
@@ -78,6 +143,7 @@ pub type Shown = Arc<Mutex<HashMap<WindowId, Arc<Mutex<Record>>>>>;
 pub struct OffscreenBackend {
     pub options: GpuOptions,
     shown: Shown,
+    inline: bool,
 }
 
 impl OffscreenBackend {
@@ -89,9 +155,17 @@ impl OffscreenBackend {
             Self {
                 options,
                 shown: shown.clone(),
+                inline: false,
             },
             shown,
         )
+    }
+
+    /// Draws on the thread that drives the run instead of one of its own, as the web does.
+    pub fn inline(mut self) -> Self {
+        self.inline = true;
+
+        self
     }
 
     fn presenter(&self, id: WindowId) -> OffscreenPresenter {
@@ -116,6 +190,15 @@ impl Backend for OffscreenBackend {
         let id = first.0;
         let presenter = self.presenter(id);
         let options = self.options;
+
+        if self.inline {
+            let prepared = Prepared {
+                context: elg_render::gpu::GpuContext::new(options)?,
+                first: Some((id, Box::new(presenter))),
+            };
+
+            return RenderThread::start_inline(mailbox, prepared, true);
+        }
 
         RenderThread::start_with_context(mailbox, move || {
             Ok(Prepared {

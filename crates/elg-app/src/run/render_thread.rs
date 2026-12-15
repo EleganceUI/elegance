@@ -9,13 +9,13 @@ impl Run<'_> {
             .mailbox
             .post_command(RenderCommand::RemoveWindow(render_id(window)));
 
-        self.mailbox.wait_until_done(sequence, REMOVE_TIMEOUT)
+        self.wait_render(sequence, REMOVE_TIMEOUT)
     }
 
     /// Turns until the app quits.
     pub(super) fn turns(&mut self) {
         while !self.quit {
-            self.turn();
+            self.turn(Pacing::Blocking);
         }
     }
 

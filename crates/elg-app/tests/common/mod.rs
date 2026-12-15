@@ -206,6 +206,8 @@ pub struct Control {
     pub clipboard_fails: Cell<bool>,
     /// Whether the platform can make popups of windows.
     pub popups_supported: Cell<bool>,
+    /// Whether the host runs the turns, so that the platform cannot wait for events.
+    pub hosted: Cell<bool>,
     /// The popups that were made, with the window that each is a popup of.
     pub popup_windows: RefCell<Vec<(WindowId, elg_platform::PopupSpec)>>,
     /// Where popups were put, in order: `(x, y, width, height)` in the points of the parent.
@@ -310,6 +312,10 @@ impl FakePlatform {
 }
 
 impl Platform for FakePlatform {
+    fn can_wait(&self) -> bool {
+        !self.control.hosted.get()
+    }
+
     fn supports_popups(&self) -> bool {
         self.control.popups_supported.get()
     }
@@ -418,6 +424,12 @@ impl Platform for FakePlatform {
 
     fn wait_event(&mut self, timeout: Option<Duration>) -> Option<Event> {
         self.control.waits.set(self.control.waits.get() + 1);
+
+        // A host that runs the turns would be stopped by a wait: it is an error, not a delay.
+        assert!(
+            !self.control.hosted.get(),
+            "a platform that cannot wait was waited on"
+        );
 
         let (queue, signal) = &*self.control.events;
         let mut events = queue.lock().unwrap();
@@ -578,6 +590,11 @@ impl Harness {
             platform: Some(platform),
             backend: Some(backend),
         }
+    }
+
+    /// Makes the offscreen backend draw on the thread that runs the app, as the web does.
+    pub fn inline_renderer(&mut self) {
+        self.backend = self.backend.take().map(OffscreenBackend::inline);
     }
 
     pub fn run(&mut self) -> Result<ExitCode, Error> {

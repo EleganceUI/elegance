@@ -379,4 +379,23 @@ pub trait Platform {
     /// Whether a window must be shown before its first frame is drawn, as on window systems that
     /// give a window no surface to draw in before it is.
     fn shows_before_first_frame(&self) -> bool;
+
+    /// Whether [`wait_event`](Self::wait_event) can wait. It cannot where the host runs the loop of
+    /// the program itself and calls it a turn at a time, as a page does: a thread that waited there
+    /// would stop the page.
+    fn can_wait(&self) -> bool {
+        true
+    }
+}
+
+/// When a host that runs the turns of an app one at a time should run the next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum NextTurn {
+    /// At once: something animates, or waits to be drawn or answered. A host with a display runs it
+    /// at the pace of the display.
+    Now,
+    /// At this time on the clock of `elg_core::seconds_now`, or sooner if something happens.
+    At(f64),
+    /// When something happens: an event, or a call of the waker of the platform.
+    OnEvent,
 }
