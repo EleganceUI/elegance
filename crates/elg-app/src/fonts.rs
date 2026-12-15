@@ -195,10 +195,56 @@ mod tests {
 
         assert!(
             drawn,
-            "no glyphs: the file is {:?}, and the body font resolves to {}; commands {commands:?}",
+            "no glyphs: the file is {:?}; {}; commands {commands:?}",
             system_font_file(400, false),
-            system_fonts().is_some_and(|fonts| fonts.resolve(&Font::body()).is_some()),
+            system_fonts()
+                .map_or_else(|| "no fonts".to_owned(), |fonts| describe_body_font(&fonts)),
         );
+    }
+
+    /// What the library knows of the body font, for the message of a test that finds text drawn
+    /// with nothing: whether the face can be shaped, what its glyphs are and whether they have ink.
+    fn describe_body_font(fonts: &Fonts) -> String {
+        let Some(id) = fonts.resolve(&Font::body()) else {
+            return "the body font resolves to no face".to_owned();
+        };
+        let library = fonts.library();
+        let shaped = library.shape(id, "Hello", 40.0);
+        let glyphs: Vec<_> = shaped
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .map(|glyph| {
+                (
+                    glyph.glyph,
+                    glyph.advance,
+                    library.ink_bounds(id, glyph.glyph, 40.0),
+                )
+            })
+            .collect();
+
+        // The layout the Text view asks for, at its size and in 200 points of width.
+        let mut options = elg_text::LayoutOptions::new(id, Font::body().size());
+
+        options.max_width = Some(200.0);
+
+        let laid_out = library.layout("Hello", &options).map(|layout| {
+            let lines = layout.lines();
+
+            (
+                lines.len(),
+                lines.iter().map(|line| line.glyphs.len()).sum::<usize>(),
+                layout.size(),
+            )
+        });
+
+        format!(
+            "face {id:?} is {:?} with {:?}, draws H: {}, shaped to {} (glyph, advance, ink): {glyphs:?}; \
+             the layout of the view has (lines, glyphs, size): {laid_out:?}",
+            library.description(id),
+            library.metrics(id),
+            library.draws(id, 'H'),
+            if shaped.is_some() { "a run" } else { "nothing" },
+        )
     }
 
     #[test]
