@@ -1,0 +1,130 @@
+# The checks of the repository on each system the framework runs on.
+#
+# Linux runs `cargo xtask ci`, the one gate of AGENTS.md: formatting, clippy, every test, and the
+# checks of the generated files, with the window tests under Xvfb on the software adapter. macOS and
+# Windows build everything, run clippy, and run the tests that open no window: the rest of what
+# `cargo xtask ci` does is made for Linux (Xvfb, `xdotool`, Vulkan on the CPU adapter).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer run of the same branch makes an older one not worth finishing.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # A fresh checkout builds everything once; incremental data would only fill the disk.
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      # The packages of the development environment: the linker, the windows and the software
+      # Vulkan adapter that the window tests run on, and what the audio, video, desktop and
+      # windowing crates link against.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            lld xvfb xdotool pkg-config libclang-dev \
+            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev \
+            libasound2-dev libdbus-1-dev libudev-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libvulkan1 mesa-vulkan-drivers
+
+      # The test binaries are many and large: the build goes on the big disk of the runner, which
+      # the root volume is not.
+      - name: Build on the large disk
+        run: |
+          sudo mkdir -p /mnt/target
+          sudo chown "$USER" /mnt/target
+          echo "CARGO_TARGET_DIR=/mnt/target" >> "$GITHUB_ENV"
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
+
+      - name: cargo xtask ci
+        run: cargo xtask ci
+
+  macos:
+    name: macOS
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
+
+      - name: Clippy, every target
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      # Not the window tests, which `cargo xtask ci` runs under Xvfb on Linux: a window of its own
+      # is for a person to look at on these systems.
+      - name: Tests that open no window
+        run: |
+          cargo test --workspace --exclude elg-platform --exclude elg-app
+          cargo test -p elg-platform -p elg-app --lib
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cargo-registry-${{ runner.os }}-
+
+      - name: Clippy, every target
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests that open no window
+        run: |
+          cargo test --workspace --exclude elg-platform --exclude elg-app
+          cargo test -p elg-platform -p elg-app --lib

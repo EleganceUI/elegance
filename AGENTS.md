@@ -13,6 +13,9 @@ change; they say what is settled, how the code is built, and how work gets check
 - `cargo xtask ci` is the one gate: formatting, `clippy -D warnings`, every test, and the checks of
   the generated files. Run `cargo fmt && cargo xtask ci` before every commit, and commit only when it
   exits 0. Read the exit code itself; do not trust the tail of the log.
+- `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request. Linux runs
+  `cargo xtask ci`; macOS and Windows run clippy on every target and the tests that open no window. A
+  change that breaks one of them is not done, whatever passes here.
 - On Linux the build links with `ld.lld` (the Debian package `lld`), as `.cargo/config.toml` says, and
   debug builds keep only line tables, which is what keeps a test binary small and its link fast.
 - `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token
