@@ -632,7 +632,8 @@ impl RenderThread {
         });
 
         if let Some(batch) = batch {
-            // As the thread does: a panic ends the renderer, not the program that calls it.
+            // As the thread does: a panic ends the renderer, not the program that calls it. Where
+            // panics abort, as on the web, nothing is caught and the page ends.
             let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 worker.round(batch);
             }));
@@ -873,8 +874,10 @@ impl RenderThread {
                 .ok()
                 .and_then(|mut slot| slot.take());
 
-            if let Some(mut worker) = worker {
-                worker.end();
+            if let Some(mut worker) = worker
+                && let Some(error) = worker.end()
+            {
+                elg_core::log_error(&format!("the renderer ended with an error: {error}"));
             }
 
             self.mailbox.close();

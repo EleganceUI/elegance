@@ -11,6 +11,9 @@ use std::rc::{Rc, Weak};
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 
+/// How long to wait before asking again, in milliseconds, when the browser refused a frame.
+const HIDDEN_RETRY_MS: f64 = 50.0;
+
 /// What was asked of the browser for the next turn, which is to be undone when another is asked.
 #[derive(Clone, Copy, PartialEq)]
 enum Pending {
@@ -169,11 +172,13 @@ impl Inner {
             return;
         };
 
-        if let Ok(handle) = self
+        match self
             .window
             .request_animation_frame(closure.as_ref().unchecked_ref())
         {
-            self.pending.set(Pending::Frame(handle));
+            Ok(handle) => self.pending.set(Pending::Frame(handle)),
+            // A page that stopped would stay stopped: try again by a timer.
+            Err(_) => self.ask_timer(HIDDEN_RETRY_MS),
         }
     }
 
@@ -184,14 +189,16 @@ impl Inner {
 
         let wait = milliseconds.ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
 
-        if let Ok(handle) = self
+        let asked = self
             .window
             .set_timeout_with_callback_and_timeout_and_arguments_0(
                 closure.as_ref().unchecked_ref(),
                 wait,
-            )
-        {
-            self.pending.set(Pending::Timer(handle));
+            );
+
+        match asked {
+            Ok(handle) => self.pending.set(Pending::Timer(handle)),
+            Err(_) => elg_core::log_error("the browser refused to run the next turn"),
         }
     }
 

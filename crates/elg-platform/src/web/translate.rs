@@ -83,6 +83,17 @@ pub fn key_from_dom(code: &str, key: &str) -> Key {
     }
 }
 
+/// The text of a key that is held with Control and Alt together and not with the Super key, which a
+/// browser reports for AltGr on a layout that has it (it is how `@` and `€` are typed there). The
+/// key itself is still told with its modifiers.
+pub fn altgr_text(modifiers: Modifiers, text: Option<&str>) -> Option<&str> {
+    if modifiers.control && modifiers.alt && !modifiers.super_key {
+        text.filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+    } else {
+        None
+    }
+}
+
 /// The text that a key makes, which is what `KeyboardEvent.key` is when it is one character, and
 /// none for the names of keys (`"Enter"`, `"ArrowLeft"`).
 pub fn text_of_key(key: &str) -> Option<&str> {
@@ -198,6 +209,21 @@ mod tests {
         assert_eq!(text_of_key("Enter"), None);
         assert_eq!(text_of_key("ArrowLeft"), None);
         assert_eq!(text_of_key(""), None);
+    }
+
+    #[test]
+    fn altgr_makes_text_and_a_shortcut_with_control_alone_does_not() {
+        let altgr = modifiers_from(false, true, true, false);
+        let control = modifiers_from(false, true, false, false);
+        let command = modifiers_from(false, true, true, true);
+
+        assert_eq!(altgr_text(altgr, Some("@")), Some("@"));
+        assert_eq!(altgr_text(altgr, Some("\u{20ac}")), Some("\u{20ac}"));
+        assert_eq!(altgr_text(altgr, None), None);
+        assert_eq!(altgr_text(altgr, Some("\u{8}")), None);
+        assert_eq!(altgr_text(control, Some("a")), None);
+        assert_eq!(altgr_text(command, Some("a")), None);
+        assert_eq!(altgr_text(Modifiers::default(), Some("a")), None);
     }
 
     #[test]

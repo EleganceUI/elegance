@@ -62,7 +62,8 @@ which says which system this is for the crates below the platform (menu words an
 where files are kept). Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]` anywhere else.
 The web is the one other case, and `target_arch = "wasm32"` is written only where the web differs and
 nothing else can say so: in `elg-platform` (the `web` module and the seam of `system`), in the clock and log
-seams of `elg-core`, in the async start of the GPU context, and in `elg-app`'s `web.rs`.
+seams of `elg-core` (and its check that unwinding is on, which the web has not), in `elg-net` (which has no
+`ureq` there), in the async start of the GPU context, and in `elg-app`'s `web.rs`.
 
 ## Decisions that are settled
 

@@ -161,7 +161,9 @@ impl OffscreenBackend {
         )
     }
 
-    /// Draws on the thread that drives the run instead of one of its own, as the web does.
+    /// Draws on the thread that drives the run instead of one of its own, as the web does. For a
+    /// host that has threads to wait on (tests): it makes its graphics context by waiting, and reads
+    /// pixels back by waiting, which a page cannot do (`InlineBackend` is the one for a page).
     pub fn inline(mut self) -> Self {
         self.inline = true;
 

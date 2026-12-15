@@ -1,11 +1,12 @@
 //! `cargo xtask web`: an example built for the browser, and a small server to try it on.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
+use std::time::Duration;
 
 const TARGET: &str = "wasm32-unknown-unknown";
 
@@ -13,6 +14,9 @@ const TARGET: &str = "wasm32-unknown-unknown";
 const DEFAULT_EXAMPLE: &str = "counter_web";
 
 const DEFAULT_PORT: u16 = 8080;
+
+/// The most of a request that is read, in bytes: its first line says what is asked.
+const MAX_REQUEST_LINE: u64 = 8192;
 
 struct Options {
     example: String,
@@ -197,7 +201,10 @@ fn serve(folder: &Path, port: u16) -> bool {
 fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
     let mut request = String::new();
 
-    BufReader::new(stream.try_clone()?).read_line(&mut request)?;
+    // A client that is slow or says nothing holds only its own thread, and not for long; the request
+    // line is limited.
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    BufReader::new(stream.try_clone()?.take(MAX_REQUEST_LINE)).read_line(&mut request)?;
 
     let target = request.split_whitespace().nth(1).unwrap_or("/");
     let path = target.split(['?', '#']).next().unwrap_or("/");
@@ -223,7 +230,8 @@ fn file_for(folder: &Path, path: &str) -> Option<PathBuf> {
     let mut file = folder.to_owned();
 
     for part in relative.split('/') {
-        if part.is_empty() || part == "." || part == ".." || part.contains('\\') {
+        // A colon is a drive on Windows, and a path that has one is not inside the folder.
+        if part.is_empty() || part == "." || part == ".." || part.contains(['\\', ':']) {
             return None;
         }
 
@@ -276,6 +284,9 @@ mod tests {
             Some(folder.join("etc").join("passwd"))
         );
         assert_eq!(file_for(folder, "/a\\b"), None);
+        // A drive of Windows: a part with a colon is no name of a file.
+        assert_eq!(file_for(folder, "/C:/Windows/win.ini"), None);
+        assert_eq!(file_for(folder, "/pkg/C:"), None);
     }
 
     #[test]

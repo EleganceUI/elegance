@@ -2,9 +2,9 @@
 
 use super::dom::{self, js_error};
 use super::listen::Listener;
-use super::shared::Shared;
+use super::shared::{Shared, request_turn};
 use super::translate::{
-    button_from_dom, keeps_key_from_browser, key_from_dom, modifiers_from, text_of_key,
+    altgr_text, button_from_dom, keeps_key_from_browser, key_from_dom, modifiers_from, text_of_key,
     wheel_points,
 };
 use crate::translate::{Clicks, key_events};
@@ -249,8 +249,9 @@ impl State {
             modifiers: modifiers_of_mouse(event),
         });
 
-        // A finger that is lifted is not over anything.
-        if !pressed && touch {
+        // A finger that is lifted is not over anything, unless another is still on the canvas: only
+        // the first finger is the pointer.
+        if !pressed && touch && event.is_primary() {
             self.push(InputEvent::PointerLeft);
         }
     }
@@ -291,17 +292,26 @@ impl State {
         }
 
         let key_text = event.key();
+        let text = text_of_key(&key_text);
         let events = key_events(
             pressed,
             key,
             event.repeat(),
-            text_of_key(&key_text),
+            text,
             self.text_input.get(),
             modifiers,
         );
 
         for event in events {
             self.push(event);
+        }
+
+        // AltGr comes as Control and Alt, which make no text; what it types is told here.
+        if pressed
+            && self.text_input.get()
+            && let Some(text) = altgr_text(modifiers, text)
+        {
+            self.push(InputEvent::TextCommit(text.to_owned()));
         }
     }
 
@@ -352,6 +362,13 @@ impl State {
                 window: s.id,
                 focused: false,
             });
+        });
+        // Zooming the page changes the scale of the display and no element is resized by it.
+        let window = dom::window()?;
+        let window: &EventTarget = window.as_ref();
+
+        on!(window, "resize", true, |_s, _e: web_sys::Event| {
+            request_turn()
         });
         on!(page, "visibilitychange", true, |s, _e: web_sys::Event| {
             let visible = !dom::tab_hidden();

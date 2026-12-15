@@ -45,19 +45,21 @@ static NEXT_ASSET: AtomicU32 = AtomicU32::new(1);
 
 type Job = Box<dyn FnOnce() + Send>;
 
-/// A few threads decode, so that the UI thread never does.
-fn decoder_threads() -> &'static Mutex<Sender<Job>> {
-    static QUEUE: OnceLock<Mutex<Sender<Job>>> = OnceLock::new();
+/// A few threads decode, so that the UI thread never does. None where no thread can be started, as
+/// on the web, and then the UI thread decodes, which is slow but shows the image.
+fn decoder_threads() -> &'static Option<Mutex<Sender<Job>>> {
+    static QUEUE: OnceLock<Option<Mutex<Sender<Job>>>> = OnceLock::new();
 
     QUEUE.get_or_init(|| {
         let (sender, receiver) = channel::<Job>();
         let receiver = Arc::new(Mutex::new(receiver));
+        let mut running = 0;
         let count = (std::thread::available_parallelism().map_or(1, usize::from) / 4).clamp(1, 3);
 
         for index in 0..count {
             let receiver = receiver.clone();
 
-            let _ = std::thread::Builder::new()
+            let started = std::thread::Builder::new()
                 .name(format!("elg-image-decoder-{index}"))
                 .spawn(move || {
                     loop {
@@ -69,9 +71,11 @@ fn decoder_threads() -> &'static Mutex<Sender<Job>> {
                         }
                     }
                 });
+
+            running += usize::from(started.is_ok());
         }
 
-        Mutex::new(sender)
+        (running > 0).then(|| Mutex::new(sender))
     })
 }
 
@@ -189,8 +193,13 @@ pub(crate) fn load_asset(source: &ImageSource, limits: ImageLimits) -> Rc<ImageA
         }
     });
 
-    if let Ok(sender) = decoder_threads().lock() {
-        let _ = sender.send(job);
+    match decoder_threads() {
+        Some(queue) => {
+            if let Ok(sender) = queue.lock() {
+                let _ = sender.send(job);
+            }
+        }
+        None => job(),
     }
 
     asset
