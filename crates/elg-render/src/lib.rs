@@ -20,5 +20,5 @@ pub use mailbox::{FrameMailbox, RenderBatch};
 pub use presentation::{Call, Callback, WindowPresentation, call_presented};
 pub use presenter::{OffscreenPresenter, Presenter, Record};
 pub use thread::{
-    Prepared, PresenterMaker, RenderCommand, RenderThread, START_TIMEOUT, STOP_TIMEOUT,
+    Prepared, PresenterMaker, RenderCommand, RenderThread, RenderWake, START_TIMEOUT, STOP_TIMEOUT,
 };

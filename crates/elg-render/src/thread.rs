@@ -7,10 +7,12 @@ use crate::gpu::{
     Shown, SurfacePresenter,
 };
 use crate::{
-    FrameMailbox, FrameOutcome, FrameResult, Presenter, WindowFrame, WindowId, was_presented,
+    FrameMailbox, FrameOutcome, FrameResult, Presenter, RenderBatch, WindowFrame, WindowId,
+    was_presented,
 };
 use elg_core::{Error, log_error};
 use elg_text::FontLibrary;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -108,6 +110,9 @@ struct Worker {
     failure: Option<Error>,
     /// What imports frames in GPU memory into this device, while this thread is the renderer.
     importer: Option<Arc<dyn crate::display::ExternalImporter>>,
+    /// Whether a device that is lost is replaced by a new one. Replacing waits for the adapter, which
+    /// a thread that must not wait cannot; there the run ends, with the loss as its error.
+    recover: bool,
     context: GpuContext,
 }
 
@@ -140,6 +145,7 @@ impl Worker {
             effects,
             failure: None,
             importer: None,
+            recover: true,
         }
     }
 
@@ -342,6 +348,12 @@ impl Worker {
             return answers;
         }
 
+        if !self.recover {
+            self.failure = Some(Error::gpu("the graphics device was lost"));
+
+            return answers;
+        }
+
         let surface = self
             .windows
             .values()
@@ -428,45 +440,95 @@ impl Worker {
 
             let Some(batch) = batch else { break };
 
-            self.turns.fetch_add(1, Ordering::Relaxed);
-
-            let mut results = Vec::new();
-
-            // A device lost since the last turn is replaced before anything is drawn on it.
-            results.extend(self.maintain());
-            self.apply(batch.commands);
-
-            for frame in batch.frames {
-                let id = frame.window;
-                let outcome = self.draw(id, &frame);
-
-                if let Some(window) = self.windows.get_mut(&id) {
-                    window.last = Some(frame.clone());
-                    window.unanswered = outcome.is_none().then_some(frame.sequence);
-                }
-
-                if let Some(outcome) = outcome {
-                    results.push(FrameResult {
-                        window: id,
-                        sequence: frame.sequence,
-                        outcome,
-                    });
-                }
-            }
-
-            results.extend(self.maintain());
-            results.extend(self.redraw_unasked());
-
-            self.device_errors
-                .store(self.context.errors().count(), Ordering::Relaxed);
-
-            self.mailbox.mark_done(batch.sequence, &results);
+            self.round(batch);
 
             if self.failure.is_some() {
                 break;
             }
         }
     }
+
+    /// What the thread does with one batch: the commands, then the frames, then what the device and
+    /// the windows ask for of their own, and the report of how far it got.
+    fn round(&mut self, batch: RenderBatch<RenderCommand>) {
+        self.turns.fetch_add(1, Ordering::Relaxed);
+
+        let mut results = Vec::new();
+
+        // A device lost since the last turn is replaced before anything is drawn on it.
+        results.extend(self.maintain());
+        self.apply(batch.commands);
+
+        for frame in batch.frames {
+            let id = frame.window;
+            let outcome = self.draw(id, &frame);
+
+            if let Some(window) = self.windows.get_mut(&id) {
+                window.last = Some(frame.clone());
+                window.unanswered = outcome.is_none().then_some(frame.sequence);
+            }
+
+            if let Some(outcome) = outcome {
+                results.push(FrameResult {
+                    window: id,
+                    sequence: frame.sequence,
+                    outcome,
+                });
+            }
+        }
+
+        results.extend(self.maintain());
+        results.extend(self.redraw_unasked());
+
+        self.device_errors
+            .store(self.context.errors().count(), Ordering::Relaxed);
+
+        self.mailbox.mark_done(batch.sequence, &results);
+    }
+
+    /// When the renderer next has something to do of its own, which a host that has no thread of its
+    /// own for it must be told: tiles to draw ahead, an image to show again, glyphs on their way.
+    fn wake(&self) -> RenderWake {
+        let glyphs = self
+            .windows
+            .values()
+            .any(|w| w.visible && (w.renderer.glyphs_in_flight() || w.renderer.glyphs_arrived()));
+
+        if self.rest_pending() || glyphs {
+            RenderWake::Now
+        } else if self.retry_pending() {
+            RenderWake::After(RETRY_AFTER)
+        } else {
+            RenderWake::Idle
+        }
+    }
+
+    /// Takes the renderer down in the order that keeps the handles of its windows valid: what imports
+    /// frames, then the presenters with their surfaces, before the device. Returns the error it
+    /// ended with, if any.
+    fn end(&mut self) -> Option<Error> {
+        let failure = self.failure.take();
+
+        if let Some(own) = self.importer.take() {
+            crate::gpu::withdraw_importer(&own);
+        }
+
+        // Presenters, with their surfaces, go before the device.
+        self.windows.clear();
+
+        failure
+    }
+}
+
+/// When a renderer that runs on the thread of the app next needs to be driven.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderWake {
+    /// Not until something is posted.
+    Idle,
+    /// At once: there is more to draw.
+    Now,
+    /// After this long: what could not be shown is tried again.
+    After(Duration),
 }
 
 /// Shows the window's image, and what that came to.
@@ -496,9 +558,109 @@ pub struct RenderThread {
     turns: Arc<AtomicU64>,
     device_errors: Arc<AtomicUsize>,
     effects: Arc<DeviceFacts>,
+    /// The renderer of one that has no thread: it is driven by the one that posts to it. None while
+    /// the renderer runs on a thread of its own, and once an inline one has ended.
+    inline: Option<RefCell<Option<Worker>>>,
 }
 
 impl RenderThread {
+    /// A renderer with no thread, for where none can be started or none may wait: the web. It takes
+    /// what is posted when [`drive`](Self::drive) is called, on the caller's thread, and is otherwise
+    /// as a thread is: the same mailbox, frames and answers. `recover_lost_device` says whether a
+    /// lost device is replaced (which waits for an adapter, and so is not for a thread that cannot);
+    /// where it is not, the loss ends the renderer, with an error.
+    pub fn start_inline(
+        mailbox: Arc<FrameMailbox<RenderCommand>>,
+        prepared: Prepared,
+        recover_lost_device: bool,
+    ) -> Result<Self, Error> {
+        let turns = Arc::new(AtomicU64::new(0));
+        let device_errors = Arc::new(AtomicUsize::new(0));
+        let effects = Arc::new(DeviceFacts::default());
+        let mut worker = Worker::new(
+            prepared.context,
+            mailbox.clone(),
+            turns.clone(),
+            device_errors.clone(),
+            effects.clone(),
+        );
+
+        worker.recover = recover_lost_device;
+
+        if let Some((id, presenter)) = prepared.first {
+            worker.add_window(id, presenter);
+        }
+
+        worker.importer = crate::gpu::announce_importer(&worker.context);
+
+        Ok(Self {
+            mailbox,
+            handle: None,
+            finished: Arc::new((Mutex::new(false), Condvar::new())),
+            failure: Arc::new(Mutex::new(None)),
+            turns,
+            device_errors,
+            effects,
+            inline: Some(RefCell::new(Some(worker))),
+        })
+    }
+
+    /// Whether this renderer has no thread, and is driven.
+    pub fn is_inline(&self) -> bool {
+        self.inline.is_some()
+    }
+
+    /// Draws what was posted, on this thread, and says when it next needs to be driven. Nothing
+    /// waits: it takes what is there. A renderer that has a thread of its own does nothing here.
+    pub fn drive(&self) -> RenderWake {
+        let Some(inline) = &self.inline else {
+            return RenderWake::Idle;
+        };
+
+        // Driven from inside a drive: the outer one will find what was posted.
+        let Ok(mut slot) = inline.try_borrow_mut() else {
+            return RenderWake::Now;
+        };
+
+        let Some(worker) = slot.as_mut() else {
+            return RenderWake::Idle;
+        };
+
+        let batch = self.mailbox.take_now().or_else(|| {
+            // Nothing posted, and still something that the renderer wanted of itself.
+            (worker.wake() != RenderWake::Idle).then(RenderBatch::default)
+        });
+
+        if let Some(batch) = batch {
+            // As the thread does: a panic ends the renderer, not the program that calls it.
+            let drawn = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                worker.round(batch);
+            }));
+
+            if drawn.is_err() {
+                worker.failure = Some(Error::gpu("the renderer panicked"));
+            }
+        }
+
+        if worker.failure.is_some() {
+            let error = worker.end();
+
+            if let Some(error) = &error {
+                log_error(&format!("the renderer ended: {error}"));
+            }
+
+            *self.failure.lock().unwrap_or_else(|e| e.into_inner()) = error;
+            *slot = None;
+
+            // Nothing is waited for any more.
+            self.mailbox.close();
+
+            return RenderWake::Idle;
+        }
+
+        worker.wake()
+    }
+
     /// Starts the thread, which makes the GPU context itself with `make_context`, and waits until
     /// the context exists. The mailbox is the one the UI thread posts to.
     pub fn start_with_context(
@@ -573,6 +735,7 @@ impl RenderThread {
                 turns,
                 device_errors,
                 effects,
+                inline: None,
             }),
             Ok(Err(error)) => {
                 let _ = handle.join();
@@ -685,6 +848,10 @@ impl RenderThread {
 
     /// Whether the thread has finished.
     pub fn is_finished(&self) -> bool {
+        if let Some(inline) = &self.inline {
+            return inline.try_borrow().is_ok_and(|slot| slot.is_none());
+        }
+
         *self.finished.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -698,6 +865,23 @@ impl RenderThread {
     }
 
     fn stop_in_place(&mut self) -> bool {
+        if let Some(inline) = &self.inline {
+            self.mailbox.request_stop();
+
+            let worker = inline
+                .try_borrow_mut()
+                .ok()
+                .and_then(|mut slot| slot.take());
+
+            if let Some(mut worker) = worker {
+                worker.end();
+            }
+
+            self.mailbox.close();
+
+            return true;
+        }
+
         let Some(handle) = self.handle.take() else {
             return true;
         };
@@ -797,14 +981,5 @@ fn run_thread(
 
     worker.run();
 
-    let failure = worker.failure.take();
-
-    if let Some(own) = worker.importer.take() {
-        crate::gpu::withdraw_importer(&own);
-    }
-
-    // Presenters, with their surfaces, go before the device.
-    worker.windows.clear();
-
-    failure
+    worker.end()
 }

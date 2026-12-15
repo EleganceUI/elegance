@@ -6,6 +6,7 @@
 //! made, under one lock.
 
 use crate::{FrameResult, WindowFrame};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -57,6 +58,8 @@ pub struct FrameMailbox<C> {
     state: Mutex<State<C>>,
     work_ready: Condvar,
     work_done: Condvar,
+    /// How many times a call waited, or could have: see [`blocked_waits`](Self::blocked_waits).
+    blocked: AtomicU64,
 }
 
 impl<C> Default for FrameMailbox<C> {
@@ -82,6 +85,7 @@ impl<C> FrameMailbox<C> {
             }),
             work_ready: Condvar::new(),
             work_done: Condvar::new(),
+            blocked: AtomicU64::new(0),
         }
     }
 
@@ -141,6 +145,8 @@ impl<C> FrameMailbox<C> {
     /// Waits until the render thread has finished everything up to `sequence`, or the mailbox is
     /// closed. Returns false when `timeout` passes first.
     pub fn wait_until_done(&self, sequence: u64, timeout: Duration) -> bool {
+        self.blocked.fetch_add(1, Ordering::Relaxed);
+
         let state = self.lock();
 
         let (state, _) = self
@@ -210,6 +216,8 @@ impl<C> FrameMailbox<C> {
     /// Waits for work or a wake, and takes it all; the batch is empty after a wake alone. `None`
     /// once a stop was requested, whatever is pending.
     pub fn take(&self) -> Option<RenderBatch<C>> {
+        self.blocked.fetch_add(1, Ordering::Relaxed);
+
         let mut state = self.lock();
 
         while Self::nothing_to_take(&state) {
@@ -224,6 +232,8 @@ impl<C> FrameMailbox<C> {
 
     /// Like [`take`](Self::take), but gives up after `timeout` with an empty batch.
     pub fn take_for(&self, timeout: Duration) -> Option<RenderBatch<C>> {
+        self.blocked.fetch_add(1, Ordering::Relaxed);
+
         let state = self.lock();
 
         let (state, _) = self
@@ -244,6 +254,34 @@ impl<C> FrameMailbox<C> {
         }
 
         Self::drain(state)
+    }
+
+    /// Takes what was posted, or what a wake asked to look at (an empty batch), without waiting.
+    /// `None` when there is neither, or a stop was requested. It is how a renderer that runs on the
+    /// thread of the app takes its work, where no call may wait.
+    pub fn take_now(&self) -> Option<RenderBatch<C>> {
+        let state = self.lock();
+
+        if Self::nothing_to_take(&state) {
+            return None;
+        }
+
+        Self::drain(state)
+    }
+
+    /// Whether the render thread has finished everything up to `sequence`, or the mailbox is closed.
+    /// The same as [`wait_until_done`](Self::wait_until_done) with no time to wait.
+    pub fn is_done(&self, sequence: u64) -> bool {
+        let state = self.lock();
+
+        state.closed || state.done >= sequence
+    }
+
+    /// How many calls of [`wait_until_done`](Self::wait_until_done), [`take`](Self::take) and
+    /// [`take_for`](Self::take_for) there have been, which are the calls that can wait. Where nothing
+    /// may wait, as on the web, tests expect it to stay as it was.
+    pub fn blocked_waits(&self) -> u64 {
+        self.blocked.load(Ordering::Relaxed)
     }
 
     /// Marks everything up to `sequence` done, with the results of the frames drawn for it, queued
