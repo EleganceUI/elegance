@@ -16,6 +16,9 @@ change; they say what is settled, how the code is built, and how work gets check
 - `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request. Linux runs
   `cargo xtask ci`; macOS and Windows run clippy on every target and the tests that open no window. A
   change that breaks one of them is not done, whatever passes here.
+- `cargo xtask wasm-check` builds the layers an app is made of for the browser (`wasm32-unknown-unknown`, which
+  `rustup target add` installs). It is not in `ci`: run it when a change could bring in what the web has not
+  (a thread to wait on, `Instant`, a library of the desktop). The web build has no unwinding: a panic ends it.
 - On Linux the build links with `ld.lld` (the Debian package `lld`), as `.cargo/config.toml` says, and
   debug builds keep only line tables, which is what keeps a test binary small and its link fast.
 - `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token

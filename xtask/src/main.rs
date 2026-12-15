@@ -16,6 +16,34 @@ fn run_with(program: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
+/// The layers that an app is made of, built for the browser (`wasm32-unknown-unknown`): the check that
+/// what is written stays free of what the web does not have, such as threads to wait on, the clock of
+/// `Instant` and the libraries of the desktop. It is not part of `ci`: it needs that target, which
+/// `rustup target add wasm32-unknown-unknown` installs.
+fn wasm_check() -> bool {
+    let target = "wasm32-unknown-unknown";
+    let built = run(
+        "cargo",
+        &[
+            "check",
+            "--target",
+            target,
+            "-p",
+            "elegance",
+            "-p",
+            "elegance-examples",
+        ],
+    );
+
+    if !built {
+        eprintln!(
+            "xtask: the build for {target} failed; is the target installed (`rustup target add {target}`)?"
+        );
+    }
+
+    built
+}
+
 /// Whether a program can be started.
 fn have(program: &str) -> bool {
     Command::new(program).arg("--help").output().is_ok()
@@ -174,12 +202,13 @@ fn main() -> ExitCode {
                 )
                 && window_smoke()
         }
+        "wasm-check" => wasm_check(),
         "design-tokens" => {
             tokens::design_tokens(std::env::args().nth(2).as_deref() == Some("--check"))
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|wasm-check|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }
