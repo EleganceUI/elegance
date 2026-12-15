@@ -149,6 +149,33 @@ jobs:
       # The software adapter of Windows removed its device while it made the pipeline of the blur,
       # and what the tests did after that is what failed. Alone, one test at a time, the first
       # message is the cause.
+      # A test that finds no adapter skips and passes, so these ask for one: a compiler that cannot
+      # be loaded must fail the step, not read as a blur that works.
+      - name: The stages of drawing on the software adapter
+        if: ${{ failure() }}
+        env:
+          ELG_GPU_REQUIRED: "1"
+        run: cargo test -p elg-render --test device_stages -- --test-threads=1
+
+      # `WGPU_DX12_COMPILER` chooses the compiler of the shaders: Fxc is the one wgpu falls back to,
+      # and Dxc one that has to be in the PATH. If the two differ, the shader is what the adapter
+      # does not take.
       - name: The blur on the software adapter, one test at a time
         if: ${{ failure() }}
+        env:
+          ELG_GPU_REQUIRED: "1"
+        run: cargo test -p elg-render --test gaussian -- --test-threads=1
+
+      - name: The blur with the Fxc compiler
+        if: ${{ failure() }}
+        env:
+          ELG_GPU_REQUIRED: "1"
+          WGPU_DX12_COMPILER: fxc
+        run: cargo test -p elg-render --test gaussian -- --test-threads=1
+
+      - name: The blur with the Dxc compiler
+        if: ${{ failure() }}
+        env:
+          ELG_GPU_REQUIRED: "1"
+          WGPU_DX12_COMPILER: dxc
         run: cargo test -p elg-render --test gaussian -- --test-threads=1
