@@ -43,6 +43,10 @@ fn probe(fragment: &str, entry: &str, format: wgpu::TextureFormat, whole: bool) 
 
     run(&context, fragment, entry, format, whole);
 
+    assert_not_lost(&context);
+}
+
+fn assert_not_lost(context: &GpuContext) {
     assert!(
         !context.errors().device_lost() && context.errors().count() == 0,
         "the device is lost: {}, {} errors, the first: {:?}",
@@ -52,25 +56,15 @@ fn probe(fragment: &str, entry: &str, format: wgpu::TextureFormat, whole: bool) 
     );
 }
 
-/// Makes the pipeline of `fragment` (`entry`) from the header and the fragment, or from `fragment`
-/// alone when `whole`, and draws once into a target of `format`.
-fn run(
-    context: &GpuContext,
-    fragment: &str,
-    entry: &str,
-    format: wgpu::TextureFormat,
-    whole: bool,
-) {
-    let device = &context.device;
-    let text = if whole {
-        fragment.to_owned()
-    } else {
-        format!("{HEADER}{fragment}")
-    };
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("probe"),
-        source: wgpu::ShaderSource::Wgsl(text.into()),
-    });
+/// The layouts of the blur and a sampler, which every probe draws with.
+struct Kit {
+    image_layout: wgpu::BindGroupLayout,
+    params_layout: wgpu::BindGroupLayout,
+    layout: wgpu::PipelineLayout,
+    sampler: wgpu::Sampler,
+}
+
+fn kit(device: &wgpu::Device) -> Kit {
     let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("probe image"),
         entries: &[
@@ -110,9 +104,35 @@ fn run(
         bind_group_layouts: &[Some(&image_layout), Some(&params_layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        ..Default::default()
+    });
+
+    Kit {
+        image_layout,
+        params_layout,
+        layout,
+        sampler,
+    }
+}
+
+fn pipeline(
+    device: &wgpu::Device,
+    kit: &Kit,
+    text: &str,
+    entry: &str,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("probe"),
-        layout: Some(&layout),
+        source: wgpu::ShaderSource::Wgsl(text.to_owned().into()),
+    });
+
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("probe"),
+        layout: Some(&kit.layout),
         vertex: wgpu::VertexState {
             module: &module,
             entry_point: Some("vs_main"),
@@ -134,10 +154,12 @@ fn run(
         multisample: wgpu::MultisampleState::default(),
         multiview_mask: None,
         cache: None,
-    });
+    })
+}
 
-    let make = |format| {
-        device.create_texture(&wgpu::TextureDescriptor {
+fn texture(device: &wgpu::Device, format: wgpu::TextureFormat) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
             label: Some("probe"),
             size: wgpu::Extent3d {
                 width: 8,
@@ -152,16 +174,19 @@ fn run(
             view_formats: &[],
             texture_binding_view_dimension: None,
         })
-    };
-    let source = make(wgpu::TextureFormat::Rgba16Float);
-    let target = make(format);
-    let source_view = source.create_view(&wgpu::TextureViewDescriptor::default());
-    let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
-    let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        ..Default::default()
-    });
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// Records one pass that reads `source` and writes `target` with `pipeline`.
+fn step(
+    context: &GpuContext,
+    kit: &Kit,
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::RenderPipeline,
+    source: &wgpu::TextureView,
+    target: &wgpu::TextureView,
+) {
+    let device = &context.device;
     let bytes: Vec<u8> = PARAMS
         .iter()
         .flat_map(|value| value.to_le_bytes())
@@ -177,55 +202,131 @@ fn run(
 
     let image_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("probe image"),
-        layout: &image_layout,
+        layout: &kit.image_layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(&source_view),
+                resource: wgpu::BindingResource::TextureView(source),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::Sampler(&sampler),
+                resource: wgpu::BindingResource::Sampler(&kit.sampler),
             },
         ],
     });
     let params_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("probe params"),
-        layout: &params_layout,
+        layout: &kit.params_layout,
         entries: &[wgpu::BindGroupEntry {
             binding: 0,
             resource: uniform.as_entire_binding(),
         }],
     });
+    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("probe"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: target,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, &image_group, &[]);
+    pass.set_bind_group(1, &params_group, &[]);
+    pass.draw(0..3, 0..1);
+}
+
+/// Makes the pipeline of `fragment` (`entry`) from the header and the fragment, or from `fragment`
+/// alone when `whole`, and draws once into a target of `format`.
+fn run(
+    context: &GpuContext,
+    fragment: &str,
+    entry: &str,
+    format: wgpu::TextureFormat,
+    whole: bool,
+) {
+    let device = &context.device;
+    let text = if whole {
+        fragment.to_owned()
+    } else {
+        format!("{HEADER}{fragment}")
+    };
+    let kit = kit(device);
+    let pipeline = pipeline(device, &kit, &text, entry, format);
+    let source = texture(device, wgpu::TextureFormat::Rgba16Float);
+    let target = texture(device, format);
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("probe"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &target_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-
-        pass.set_pipeline(&pipeline);
-        pass.set_bind_group(0, &image_group, &[]);
-        pass.set_bind_group(1, &params_group, &[]);
-        pass.draw(0..3, 0..1);
-    }
+    step(context, &kit, &mut encoder, &pipeline, &source, &target);
 
     context.queue.submit([encoder.finish()]);
 
-    let _ = context.device.poll(wgpu::PollType::wait_indefinitely());
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+}
+
+/// How the two steps of a blur are given to the GPU.
+#[derive(Clone, Copy)]
+enum Submits {
+    /// Each in a command buffer of its own, submitted at once, as the renderer does.
+    Separate,
+    /// Both passes in one command buffer.
+    One,
+    /// Each submitted, and the GPU waited for between them.
+    WaitBetween,
+}
+
+/// The two steps of a blur as the renderer makes them: the first reads a texture that was not drawn
+/// to and writes `middle`, the second reads `middle`, which was just drawn to, and writes another.
+fn two_steps(submits: Submits, middle: wgpu::TextureFormat) {
+    let Some(context) = context() else { return };
+    let device = &context.device;
+    let kit = kit(device);
+    let first = pipeline(device, &kit, BLUR, "fs_main", middle);
+    let second = pipeline(device, &kit, BLUR, "fs_main", middle);
+    let source = texture(device, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mid = texture(device, middle);
+    let result = texture(device, middle);
+
+    match submits {
+        Submits::One => {
+            let mut encoder = device.create_command_encoder(&Default::default());
+
+            step(&context, &kit, &mut encoder, &first, &source, &mid);
+            step(&context, &kit, &mut encoder, &second, &mid, &result);
+
+            context.queue.submit([encoder.finish()]);
+        }
+        Submits::Separate | Submits::WaitBetween => {
+            let mut encoder = device.create_command_encoder(&Default::default());
+
+            step(&context, &kit, &mut encoder, &first, &source, &mid);
+
+            context.queue.submit([encoder.finish()]);
+
+            if matches!(submits, Submits::WaitBetween) {
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+            }
+
+            let mut encoder = device.create_command_encoder(&Default::default());
+
+            step(&context, &kit, &mut encoder, &second, &mid, &result);
+
+            context.queue.submit([encoder.finish()]);
+        }
+    }
+
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+    assert_not_lost(&context);
 }
 
 const COLOR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -350,4 +451,24 @@ fn a_probe_that_goes_wrong_fails() {
         wgpu::TextureFormat::Rgba8UnormSrgb,
         false,
     );
+}
+
+#[test]
+fn two_blur_steps_in_separate_submits() {
+    two_steps(Submits::Separate, COLOR);
+}
+
+#[test]
+fn two_blur_steps_in_one_command_buffer() {
+    two_steps(Submits::One, COLOR);
+}
+
+#[test]
+fn two_blur_steps_with_a_wait_between() {
+    two_steps(Submits::WaitBetween, COLOR);
+}
+
+#[test]
+fn two_blur_steps_through_an_rgba8_middle() {
+    two_steps(Submits::Separate, wgpu::TextureFormat::Rgba8UnormSrgb);
 }

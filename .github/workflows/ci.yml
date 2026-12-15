@@ -173,7 +173,9 @@ jobs:
             a_texel_load_from_rgba16float a_filtered_sample_from_rgba16float \
             a_loop_whose_bound_is_a_uniform the_erf_of_the_blur \
             a_sample_in_a_branch_that_depends_on_the_data the_blur_into_rgba8 \
-            the_blur_into_rgba16float the_downsample_into_rgba16float; do
+            the_blur_into_rgba16float the_downsample_into_rgba16float \
+            two_blur_steps_in_separate_submits two_blur_steps_in_one_command_buffer \
+            two_blur_steps_with_a_wait_between two_blur_steps_through_an_rgba8_middle; do
             cargo test -p elg-render --test shader_probes -- "$probe" --exact || failed=1
           done
           exit $failed
