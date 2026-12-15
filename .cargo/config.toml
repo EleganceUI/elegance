@@ -5,3 +5,8 @@ xtask = "run --package xtask --"
 # it in a fraction of the time that GNU ld takes.
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=lld"]
+
+# The web has the stack that the module says: 8 MiB, which is what a thread of the desktop has, and not
+# the 1 MiB that is the default.
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=8388608"]

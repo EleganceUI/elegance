@@ -2,7 +2,7 @@
 //! the turns of the loop itself, so the app is started and handed to it.
 
 use crate::{App, InlineBackend, Step};
-use elg_core::{Error, LogLevel, log_error, log_message};
+use elg_core::{Error, ErrorKind, LogLevel, log_error, log_message};
 use elg_platform::web::{Scheduler, WebPlatform, init, mark_state, show_failure};
 use elg_render::gpu::{GpuContext, GpuOptions};
 
@@ -32,7 +32,15 @@ impl App {
     }
 
     async fn start_web(self, mount: &str) -> Result<(), Error> {
-        let context = GpuContext::new_async(GpuOptions::default()).await?;
+        // WebGPU is the one way a page draws, and many browsers have none yet.
+        let context = GpuContext::new_async(GpuOptions::default())
+            .await
+            .map_err(|error| {
+                Error::new(
+                    ErrorKind::Gpu,
+                    format!("this page needs WebGPU, and the browser has none it can use: {error}"),
+                )
+            })?;
 
         log_message(
             LogLevel::Info,
