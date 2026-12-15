@@ -19,6 +19,9 @@ mod popup;
 mod run;
 mod text_input;
 mod view_content;
+// The app in a page, which is the one thing here that is for the web alone.
+#[cfg(target_arch = "wasm32")]
+mod web;
 mod window;
 
 pub use app::{App, AppHandle};

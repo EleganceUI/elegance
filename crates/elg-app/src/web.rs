@@ -1,0 +1,79 @@
+//! Running an app in a page: the one place of this crate that is for the web alone. The page runs
+//! the turns of the loop itself, so the app is started and handed to it.
+
+use crate::{App, InlineBackend, Step};
+use elg_core::{Error, LogLevel, log_error, log_message};
+use elg_platform::web::{Scheduler, WebPlatform, init, mark_state, show_failure};
+use elg_render::gpu::{GpuContext, GpuOptions};
+
+impl App {
+    /// Runs the app in the element of the page with the id `mount`, which has the size of the
+    /// window, and which the canvas of the app fills. It returns when the app is started: the page
+    /// runs it from then on, a turn at a time, until the app ends. The word `ready` is in the
+    /// attribute `data-elegance` of the root element of the page when it has started and `failed` when it could not or
+    /// when something went wrong that ended it.
+    ///
+    /// The app makes one window, with no popups of their own, as there are none on a page.
+    pub async fn run_web(self, mount: &str) -> Result<(), Error> {
+        init(mount);
+
+        match self.start_web(mount).await {
+            Ok(()) => {
+                mark_state("ready");
+
+                Ok(())
+            }
+            Err(error) => {
+                show_failure(mount, &error.to_string());
+
+                Err(error)
+            }
+        }
+    }
+
+    async fn start_web(self, mount: &str) -> Result<(), Error> {
+        let context = GpuContext::new_async(GpuOptions::default()).await?;
+
+        log_message(
+            LogLevel::Info,
+            &format!(
+                "the graphics adapter is {} ({:?})",
+                context.info().name,
+                context.kind()
+            ),
+        );
+
+        let platform = WebPlatform::new(mount)?;
+        let backend = InlineBackend::new(context);
+        let mut run = self.start_stepped(Box::new(platform), Box::new(backend))?;
+        let mount = mount.to_owned();
+
+        let mut told = false;
+
+        Scheduler::start(move || match run.step() {
+            Step::Next(next) => {
+                // The loop must never wait for the renderer here: a wait would stop the page.
+                if !told && run.blocked_waits() > 0 {
+                    told = true;
+
+                    log_error("the loop waited for the renderer, which a page cannot do");
+                }
+
+                Some(next)
+            }
+            Step::Finished(result) => {
+                match result {
+                    Ok(_) => mark_state("finished"),
+                    Err(error) => {
+                        log_error(&error.to_string());
+                        show_failure(&mount, &error.to_string());
+                    }
+                }
+
+                None
+            }
+        })?;
+
+        Ok(())
+    }
+}

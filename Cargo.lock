@@ -1122,6 +1122,9 @@ name = "elegance-examples"
 version = "0.1.0"
 dependencies = [
  "elegance",
+ "elg-text",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
