@@ -165,20 +165,32 @@ fn pick_adapter(
     options: GpuOptions,
     surface: Option<&wgpu::Surface<'_>>,
 ) -> Result<wgpu::Adapter, Error> {
+    pollster::block_on(pick_adapter_async(instance, options, surface))
+}
+
+/// [`pick_adapter`] for a thread that cannot wait: in a browser the adapter is a promise that the page
+/// keeps only while its one thread is free to run it.
+async fn pick_adapter_async(
+    instance: &wgpu::Instance,
+    options: GpuOptions,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<wgpu::Adapter, Error> {
     let presents =
         |adapter: &wgpu::Adapter| surface.is_none_or(|s| adapter.is_surface_supported(s));
 
     // A software adapter is asked for by type: the fallback flag alone does not reliably pick one.
-    let software = options.prefer_software.then(|| {
-        pollster::block_on(instance.enumerate_adapters(wgpu::Backends::all()))
+    if options.prefer_software {
+        let found = instance
+            .enumerate_adapters(wgpu::Backends::all())
+            .await
             .into_iter()
             .find(|adapter| {
                 adapter.get_info().device_type == wgpu::DeviceType::Cpu && presents(adapter)
-            })
-    });
+            });
 
-    if let Some(adapter) = software.flatten() {
-        return Ok(adapter);
+        if let Some(adapter) = found {
+            return Ok(adapter);
+        }
     }
 
     let request = wgpu::RequestAdapterOptions {
@@ -187,12 +199,22 @@ fn pick_adapter(
         ..Default::default()
     };
 
-    pollster::block_on(instance.request_adapter(&request))
+    instance
+        .request_adapter(&request)
+        .await
         .map_err(|e| Error::gpu(format!("no graphics adapter: {e}")))
 }
 
 /// Opens a device on `adapter` whose errors and loss are recorded in `errors`.
 fn open_device(
+    adapter: &wgpu::Adapter,
+    errors: &Arc<ErrorLog>,
+) -> Result<(wgpu::Device, wgpu::Queue), Error> {
+    pollster::block_on(open_device_async(adapter, errors))
+}
+
+/// [`open_device`] for a thread that cannot wait.
+async fn open_device_async(
     adapter: &wgpu::Adapter,
     errors: &Arc<ErrorLog>,
 ) -> Result<(wgpu::Device, wgpu::Queue), Error> {
@@ -208,7 +230,9 @@ fn open_device(
     // The backend of the platform may open the device, to enable what it imports frames with.
     let (device, queue) = match super::external::open_device(adapter, &descriptor) {
         Some(opened) => opened,
-        None => pollster::block_on(adapter.request_device(&descriptor))
+        None => adapter
+            .request_device(&descriptor)
+            .await
             .map_err(|e| Error::gpu(format!("could not create a graphics device: {e}")))?,
     };
 
@@ -260,15 +284,31 @@ impl GpuContext {
         options: GpuOptions,
         make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
     ) -> Result<(Self, Option<wgpu::Surface<'static>>), Error> {
+        pollster::block_on(Self::new_for_surface_async(options, make_surface))
+    }
+
+    /// [`new`](Self::new) for a thread that cannot wait, which is the one thread of a page: the
+    /// adapter and the device are awaited, and the page's event loop runs them meanwhile.
+    pub async fn new_async(options: GpuOptions) -> Result<Self, Error> {
+        Self::new_for_surface_async(options, |_| None)
+            .await
+            .map(|(context, _)| context)
+    }
+
+    /// [`new_for_surface`](Self::new_for_surface) for a thread that cannot wait.
+    pub async fn new_for_surface_async(
+        options: GpuOptions,
+        make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
+    ) -> Result<(Self, Option<wgpu::Surface<'static>>), Error> {
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
 
         let surface = make_surface(&instance);
-        let adapter = pick_adapter(&instance, options, surface.as_ref())?;
+        let adapter = pick_adapter_async(&instance, options, surface.as_ref()).await?;
         let info = adapter.get_info();
 
         let errors = Arc::new(ErrorLog::default());
-        let (device, queue) = open_device(&adapter, &errors)?;
+        let (device, queue) = open_device_async(&adapter, &errors).await?;
 
         let effects = resolve_effects(options.effects, kind_of(&info));
 
