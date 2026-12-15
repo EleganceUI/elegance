@@ -65,7 +65,7 @@ fn start_engine() -> Option<Engine> {
 }
 
 fn open_output(mixer: SharedMixer) -> Option<(cpal::Stream, u32, u16)> {
-    let device = cpal::default_host().default_output_device()?;
+    let device = crate::devices::default_host().default_output_device()?;
     let supported = device
         .supported_output_configs()
         .ok()?
