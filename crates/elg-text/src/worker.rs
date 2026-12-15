@@ -1,7 +1,8 @@
 //! Making glyph fields on worker threads, with the disk cache in front.
 //!
 //! Nothing here touches a cache file or reads a font's whole data on the thread that asks: the
-//! requester only queues keys and later collects what is done.
+//! requester only queues keys and later collects what is done. Where no thread can be started, as on
+//! the web, the worker is inline: the fields are made on the thread that collects them.
 
 use crate::{CacheKey, FontId, FontLibrary, GlyphCache, GlyphField, GlyphKey};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -34,7 +35,7 @@ struct Shared {
     loaded: AtomicUsize,
 }
 
-/// A pool of threads that make glyph fields.
+/// A pool of threads that make glyph fields, or, with none, a queue that is made when it is collected.
 pub struct GlyphWorker {
     shared: Arc<Shared>,
     threads: Vec<JoinHandle<()>>,
@@ -42,14 +43,47 @@ pub struct GlyphWorker {
 
 impl GlyphWorker {
     /// Starts `threads` workers (at least one) that make fields from `fonts`, trying `cache` first
-    /// and storing what they make there.
+    /// and storing what they make there. Where no thread starts, the worker is inline, as made by
+    /// [`inline`](Self::inline).
     pub fn new(
         fonts: Arc<FontLibrary>,
         cache: Option<GlyphCache>,
         threads: usize,
         waker: Option<Waker>,
     ) -> Self {
-        let shared = Arc::new(Shared {
+        let shared = Self::shared(fonts, cache, waker);
+
+        let threads = (0..threads.max(1))
+            .filter_map(|index| {
+                let shared = shared.clone();
+
+                std::thread::Builder::new()
+                    .name(format!("elg-glyphs-{index}"))
+                    .spawn(move || run(&shared))
+                    .ok()
+            })
+            .collect();
+
+        Self { shared, threads }
+    }
+
+    /// A worker with no threads: what is asked for is made, on the calling thread, when the fields
+    /// that are done are taken or the worker is waited for. It is for a thread that cannot start
+    /// others, and for tests. The waker is not called: the thread that takes the fields is the one
+    /// that made them.
+    pub fn inline(fonts: Arc<FontLibrary>, cache: Option<GlyphCache>) -> Self {
+        Self {
+            shared: Self::shared(fonts, cache, None),
+            threads: Vec::new(),
+        }
+    }
+
+    fn shared(
+        fonts: Arc<FontLibrary>,
+        cache: Option<GlyphCache>,
+        waker: Option<Waker>,
+    ) -> Arc<Shared> {
+        Arc::new(Shared {
             state: Mutex::new(State::default()),
             work: Condvar::new(),
             idle: Condvar::new(),
@@ -59,20 +93,7 @@ impl GlyphWorker {
             hashes: Mutex::new(HashMap::new()),
             generated: AtomicUsize::new(0),
             loaded: AtomicUsize::new(0),
-        });
-
-        let threads = (0..threads.max(1))
-            .map(|index| {
-                let shared = shared.clone();
-
-                std::thread::Builder::new()
-                    .name(format!("elg-glyphs-{index}"))
-                    .spawn(move || run(&shared))
-                    .expect("a thread for glyphs starts")
-            })
-            .collect();
-
-        Self { shared, threads }
+        })
     }
 
     /// Queues `key`, unless it is already queued, being made or waiting to be collected.
@@ -90,9 +111,34 @@ impl GlyphWorker {
     }
 
     /// Takes the fields that are done: each key with its field, or `None` for a glyph that has no
-    /// outline or could not be made.
+    /// outline or could not be made. An inline worker makes what is queued first.
     pub fn take_done(&self) -> Vec<(GlyphKey, Option<GlyphField>)> {
+        self.make_queued();
+
         std::mem::take(&mut lock(&self.shared.state).done)
+    }
+
+    /// Whether this worker has no threads, and so makes fields when they are taken.
+    pub fn is_inline(&self) -> bool {
+        self.threads.is_empty()
+    }
+
+    /// Makes what is queued, on this thread, when this worker has no threads of its own.
+    fn make_queued(&self) {
+        if !self.is_inline() {
+            return;
+        }
+
+        loop {
+            let Some(key) = lock(&self.shared.state).pending.pop_front() else {
+                return;
+            };
+
+            // As a thread would: a panic leaves the glyph without a field.
+            let field = catch_unwind(AssertUnwindSafe(|| make(&self.shared, key))).unwrap_or(None);
+
+            lock(&self.shared.state).done.push((key, field));
+        }
     }
 
     /// Whether anything is queued or being made.
@@ -103,8 +149,15 @@ impl GlyphWorker {
     }
 
     /// Waits until nothing is queued or being made, or `limit` has passed. Returns whether it is
-    /// idle.
+    /// idle. An inline worker makes what is queued, which takes as long as it takes: it has no clock
+    /// to hold it to `limit`, and none to read where `Instant` cannot be.
     pub fn wait_idle(&self, limit: Duration) -> bool {
+        if self.is_inline() {
+            self.make_queued();
+
+            return true;
+        }
+
         let deadline = Instant::now() + limit;
         let mut state = lock(&self.shared.state);
 
@@ -296,6 +349,45 @@ mod tests {
         assert!(done.iter().all(|(_, field)| field.is_some()));
         assert_eq!(worker.generated(), ids.len());
         assert_eq!(worker.loaded(), 0);
+    }
+
+    #[test]
+    fn an_inline_worker_makes_the_fields_when_they_are_taken() {
+        let (library, regular, _) = library();
+        let ids = glyphs_of(&library, regular, "Hel");
+        let fonts = Arc::new(library);
+        let worker = GlyphWorker::inline(fonts.clone(), None);
+
+        for id in &ids {
+            worker.request(key(regular, *id));
+        }
+
+        assert!(worker.is_inline());
+        assert!(worker.is_busy(), "nothing is made until it is taken");
+
+        let done = worker.take_done();
+
+        assert_eq!(done.len(), ids.len());
+        assert!(!worker.is_busy());
+        assert_eq!(worker.generated(), ids.len());
+
+        for (key, field) in &done {
+            let made = fonts.glyph_field(key.font, key.glyph, key.kind);
+
+            assert_eq!(field.is_some(), made.is_some());
+        }
+    }
+
+    #[test]
+    fn waiting_for_an_inline_worker_makes_what_is_queued_and_does_not_wait_for_a_clock() {
+        let (library, regular, _) = library();
+        let id = glyphs_of(&library, regular, "H")[0];
+        let worker = GlyphWorker::inline(Arc::new(library), None);
+
+        worker.request(key(regular, id));
+
+        assert!(worker.wait_idle(Duration::ZERO));
+        assert_eq!(worker.take_done().len(), 1);
     }
 
     #[test]
