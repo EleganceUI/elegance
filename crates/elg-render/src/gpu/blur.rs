@@ -132,10 +132,16 @@ impl Blur {
             return found.clone();
         }
         let shared = self.shared.as_ref().expect("created by the caller");
+        // The label names the pass and the format, so that an error of the device says which
+        // pipeline it was.
+        let label = format!(
+            "blur {} to {format:?}",
+            if downsample { "downsample" } else { "gaussian" }
+        );
         let pipeline = context
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("blur"),
+                label: Some(&label),
                 layout: Some(&shared.layout),
                 vertex: wgpu::VertexState {
                     module: &shared.module,
