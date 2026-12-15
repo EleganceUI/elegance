@@ -1,7 +1,9 @@
 //! Foundations shared by every Elegance crate: errors, logging, numeric helpers, UTF-8, and the
 //! UI-thread plumbing (task queue and app-error reporting).
 
-#[cfg(panic = "abort")]
+// Where a panic can be caught, errors from app code are reported by catching it. WebAssembly has no
+// unwinding on stable Rust: there a panic ends the program, and the web platform logs it first.
+#[cfg(all(panic = "abort", not(target_arch = "wasm32")))]
 compile_error!(
     "Elegance reports errors from app code by catching panics; build with panic = \"unwind\""
 );
@@ -34,6 +36,6 @@ pub use numeric::{ClampedInt, clamped_cast, clamped_cast_full};
 pub use os::Os;
 pub use process::process_token;
 pub use threads::{StackThread, ThreadSetup, set_thread_setup_hooks};
-pub use time::{seconds_now, set_time_override};
+pub use time::{seconds_now, set_clock_source, set_time_override};
 pub use ui_tasks::post_to_ui_thread;
 pub use ui_thread::{check_ui_thread, is_ui_thread, set_ui_thread};
