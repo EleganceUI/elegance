@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Elegance</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #1c1c1e; }
+      /* The window of the app is the canvas in this element, and fills it. */
+      #app { position: fixed; inset: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module">
+      // `pkg/` is what `cargo xtask web` makes, and it writes the name of the example in the import below.
+      import init, { start } from "./pkg/{{example}}.js";
+
+      try {
+        await init();
+        await start("app");
+      } catch (error) {
+        console.error(error);
+        document.documentElement.dataset.elegance = "failed";
+        document.getElementById("app").textContent = String(error);
+      }
+    </script>
+  </body>
+</html>

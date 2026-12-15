@@ -19,6 +19,13 @@ change; they say what is settled, how the code is built, and how work gets check
 - `cargo xtask wasm-check` builds the layers an app is made of for the browser (`wasm32-unknown-unknown`, which
   `rustup target add` installs). It is not in `ci`: run it when a change could bring in what the web has not
   (a thread to wait on, `Instant`, a library of the desktop). The web build has no unwinding: a panic ends it.
+  Lint it too: `cargo clippy --target wasm32-unknown-unknown -p elg-platform -p elg-app -- -D warnings`.
+- `cargo xtask web [EXAMPLE] [--release] [--serve [PORT]]` builds an example (default `counter_web`) for the
+  browser, makes its module with `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library),
+  and with `--serve` serves it on `localhost`. The web target is WebGPU only, drawn on a canvas by the one
+  renderer; there is no thread, so the page runs the loop a turn at a time (`SteppedRun`, `NextTurn`).
+  To try a change in a browser without a GUI, drive headless Chromium over its debugging port and
+  take a screenshot.
 - On Linux the build links with `ld.lld` (the Debian package `lld`), as `.cargo/config.toml` says, and
   debug builds keep only line tables, which is what keeps a test binary small and its link fast.
 - `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token
@@ -53,6 +60,9 @@ by `dx serve --hot-patch` (`subsecond`), and there is no module that is loaded a
 Anything that is specific to an operating system lives in `elg-platform`, except `elg_core::Os`,
 which says which system this is for the crates below the platform (menu words and shortcuts,
 where files are kept). Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]` anywhere else.
+The web is the one other case, and `target_arch = "wasm32"` is written only where the web differs and
+nothing else can say so: in `elg-platform` (the `web` module and the seam of `system`), in the clock and log
+seams of `elg-core`, in the async start of the GPU context, and in `elg-app`'s `web.rs`.
 
 ## Decisions that are settled
 

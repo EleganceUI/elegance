@@ -1,6 +1,7 @@
 //! Developer tasks: `cargo xtask <command>`.
 
 mod tokens;
+mod web;
 
 use std::process::{Command, ExitCode};
 
@@ -203,12 +204,13 @@ fn main() -> ExitCode {
                 && window_smoke()
         }
         "wasm-check" => wasm_check(),
+        "web" => web::web(&std::env::args().skip(2).collect::<Vec<_>>()),
         "design-tokens" => {
             tokens::design_tokens(std::env::args().nth(2).as_deref() == Some("--check"))
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|wasm-check|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|wasm-check|web [EXAMPLE] [--release] [--serve [PORT]]|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }
