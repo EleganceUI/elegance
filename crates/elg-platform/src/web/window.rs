@@ -306,10 +306,12 @@ impl State {
             self.push(event);
         }
 
-        // AltGr comes as Control and Alt, which make no text; what it types is told here.
+        // AltGr can come as Control and Alt, which make no text; what it types is told here.
+        let altgr = event.get_modifier_state("AltGraph");
+
         if pressed
             && self.text_input.get()
-            && let Some(text) = altgr_text(modifiers, text)
+            && let Some(text) = altgr_text(altgr, modifiers, text)
         {
             self.push(InputEvent::TextCommit(text.to_owned()));
         }
