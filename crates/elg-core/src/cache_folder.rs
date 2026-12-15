@@ -46,7 +46,8 @@ pub fn switch(name: &str, lookup: Lookup) -> Switch {
 }
 
 /// The folder the system keeps a user's caches in, or `None` when the variables that name it are
-/// missing. `XDG_CACHE_HOME` counts only when it is an absolute path.
+/// missing. `XDG_CACHE_HOME` counts only when it is an absolute path: on Linux, one that starts at the
+/// root, whichever system the program runs on.
 pub fn user_cache_root(os: Os, lookup: Lookup) -> Option<PathBuf> {
     let present = |name: &str| lookup(name).filter(|value| !value.is_empty());
 
@@ -55,7 +56,7 @@ pub fn user_cache_root(os: Os, lookup: Lookup) -> Option<PathBuf> {
             let xdg = present("XDG_CACHE_HOME").map(PathBuf::from);
 
             match xdg {
-                Some(path) if path.is_absolute() => Some(path),
+                Some(path) if path.has_root() => Some(path),
                 _ => present("HOME").map(|home| PathBuf::from(home).join(".cache")),
             }
         }
