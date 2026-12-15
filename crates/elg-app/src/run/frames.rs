@@ -20,7 +20,7 @@ impl Run<'_> {
         };
 
         let mut built: Option<Built> = None;
-        let started = std::time::Instant::now();
+        let started = seconds_now();
 
         {
             // Effects written to while a frame is built wait until it is built.
@@ -32,7 +32,7 @@ impl Run<'_> {
             });
         }
 
-        let build_seconds = started.elapsed().as_secs_f64();
+        let build_seconds = seconds_now() - started;
 
         let Some(mut built) = built else {
             // The content threw: no frame this time, and it is asked again when it is next needed.

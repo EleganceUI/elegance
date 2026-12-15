@@ -30,7 +30,7 @@ pub use app_errors::{
 pub use error::{AppCode, Error, ErrorAction, ErrorKind, Result, throw_usage};
 pub use log::{
     LogLevel, internal_error, log_error, log_internal_error, log_message, log_warning,
-    recent_log_lines, set_internal_error_observer,
+    recent_log_lines, set_internal_error_observer, set_log_sink,
 };
 pub use numeric::{ClampedInt, clamped_cast, clamped_cast_full};
 pub use os::Os;

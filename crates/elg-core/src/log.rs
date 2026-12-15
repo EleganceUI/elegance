@@ -1,7 +1,7 @@
 //! Logging to stderr with a short in-memory history for crash reports.
 
 use std::collections::VecDeque;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 /// How many lines [`recent_log_lines`] keeps.
 const HISTORY_SIZE: usize = 200;
@@ -31,20 +31,39 @@ impl LogLevel {
 }
 
 static HISTORY: Mutex<VecDeque<String>> = Mutex::new(VecDeque::new());
+static SINK: OnceLock<fn(LogLevel, &str)> = OnceLock::new();
 static INTERNAL_ERROR_OBSERVER: Mutex<Option<fn(&str)>> = Mutex::new(None);
 
-/// Writes `message` to stderr as `[elg:<level>] <message>` and remembers it.
+/// Says where log lines go instead of stderr, for a host that has no stderr to read: the console of
+/// a browser. The function is given the level and the message, and the history keeps the line as
+/// before. It is for the process, once; false when a sink was set before.
+pub fn set_log_sink(sink: fn(LogLevel, &str)) -> bool {
+    SINK.set(sink).is_ok()
+}
+
+/// Writes `message` to stderr as `[elg:<level>] <message>` (or to the sink, if there is one) and
+/// remembers it.
 pub fn log_message(level: LogLevel, message: &str) {
     if level == LogLevel::Debug && !cfg!(debug_assertions) {
         return;
     }
     let line = format!("[elg:{}] {message}", level.name());
-    let mut history = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
-    eprintln!("{line}");
-    if history.len() == HISTORY_SIZE {
-        history.pop_front();
+
+    {
+        let mut history = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+
+        if history.len() == HISTORY_SIZE {
+            history.pop_front();
+        }
+
+        history.push_back(line.clone());
     }
-    history.push_back(line);
+
+    // Outside the lock: a sink may log, and must not wait for itself.
+    match SINK.get() {
+        Some(sink) => sink(level, &line),
+        None => eprintln!("{line}"),
+    }
 }
 
 /// Logs at [`LogLevel::Warning`].
