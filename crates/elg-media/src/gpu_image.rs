@@ -502,15 +502,36 @@ mod tests {
             let posted = Arc::new(AtomicUsize::new(0));
             let counted = posted.clone();
 
+            // The waker is called by every thread that posts a task, and threads that are not
+            // this test's post them too (the ticker thread of the audio players sets values through
+            // the same queue, and takes no lock of the tests): only the posts of the threads that
+            // publish here are counted.
+            let publishers = Arc::new(Mutex::new(Vec::new()));
+            let known = publishers.clone();
+
             elg_core::ui_tasks::set_ui_task_waker(Some(Arc::new(move || {
-                counted.fetch_add(1, Ordering::SeqCst);
+                let me = std::thread::current().id();
+
+                if known
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .contains(&me)
+                {
+                    counted.fetch_add(1, Ordering::SeqCst);
+                }
             })));
 
             for (token, (width, height)) in [(32, 24), (48, 40), (64, 48)].into_iter().enumerate() {
                 let sender = sender.clone();
                 let told = told.clone();
+                let publishers = publishers.clone();
 
                 std::thread::spawn(move || {
+                    publishers
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(std::thread::current().id());
+
                     sender
                         .publish(frame(&told, width, height, token as u64 + 1, true))
                         .unwrap();
