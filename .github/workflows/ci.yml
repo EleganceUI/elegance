@@ -157,25 +157,19 @@ jobs:
           ELG_GPU_REQUIRED: "1"
         run: cargo test -p elg-render --test device_stages -- --test-threads=1
 
-      # `WGPU_DX12_COMPILER` chooses the compiler of the shaders: Fxc is the one wgpu falls back to,
-      # and Dxc one that has to be in the PATH. If the two differ, the shader is what the adapter
-      # does not take.
-      - name: The blur on the software adapter, one test at a time
+      # The software adapter is gone for the rest of a process once it has lost its device, so each
+      # construct of the blur shader runs in a process of its own: the probes that fail name it.
+      - name: Each construct of the blur shader on the software adapter, one process each
         if: ${{ failure() }}
         env:
           ELG_GPU_REQUIRED: "1"
-        run: cargo test -p elg-render --test gaussian -- --test-threads=1
-
-      - name: The blur with the Fxc compiler
-        if: ${{ failure() }}
-        env:
-          ELG_GPU_REQUIRED: "1"
-          WGPU_DX12_COMPILER: fxc
-        run: cargo test -p elg-render --test gaussian -- --test-threads=1
-
-      - name: The blur with the Dxc compiler
-        if: ${{ failure() }}
-        env:
-          ELG_GPU_REQUIRED: "1"
-          WGPU_DX12_COMPILER: dxc
-        run: cargo test -p elg-render --test gaussian -- --test-threads=1
+        run: |
+          failed=0
+          for probe in a_constant_into_rgba8 a_constant_into_rgba16float a_constant_into_r16float \
+            a_texel_load_from_rgba16float a_filtered_sample_from_rgba16float \
+            a_loop_whose_bound_is_a_uniform the_erf_of_the_blur \
+            a_sample_in_a_branch_that_depends_on_the_data the_blur_into_rgba8 \
+            the_blur_into_rgba16float the_downsample_into_rgba16float; do
+            cargo test -p elg-render --test shader_probes -- "$probe" --exact || failed=1
+          done
+          exit $failed
