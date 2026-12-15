@@ -138,3 +138,17 @@ jobs:
       - name: Unit tests of the platform and the app
         if: ${{ !cancelled() }}
         run: cargo test -p elg-platform -p elg-app --lib --no-fail-fast
+
+      # The tests of elg-media crashed the program with an access violation, and a program that is
+      # gone says nothing of which test it was. One thread at a time, the last test named before the
+      # crash is the one.
+      - name: Which test of elg-media crashes
+        if: ${{ failure() }}
+        run: cargo test -p elg-media --lib -- --test-threads=1
+
+      # The software adapter of Windows removed its device while it made the pipeline of the blur,
+      # and what the tests did after that is what failed. Alone, one test at a time, the first
+      # message is the cause.
+      - name: The blur on the software adapter, one test at a time
+        if: ${{ failure() }}
+        run: cargo test -p elg-render --test gaussian -- --test-threads=1
