@@ -187,3 +187,45 @@ fn a_report_of_a_face_names_its_tables_axes_and_the_box_of_a_glyph() {
             .contains("out of the range"),
     );
 }
+
+const MANY_TUPLES: &[u8] = include_bytes!("../tests/data/VariableManyTuples.ttf");
+
+#[test]
+fn a_glyph_with_more_than_32_variation_tuples_has_an_outline_and_is_drawn() {
+    // A font with several axes and many masters has glyphs with that many, and without the
+    // `gvar-alloc` feature of `ttf-parser` such a glyph has no outline at all, so no text is drawn.
+    let mut library = FontLibrary::new();
+    let font = library
+        .register(
+            MANY_TUPLES,
+            0,
+            FontDescription {
+                family: "Many".into(),
+                weight: Weight(400),
+                italic: false,
+            },
+        )
+        .unwrap();
+
+    assert!(library.draws(font, 'a'));
+
+    let (_, _, width, _) = library.ink_bounds(font, 1, 1000.0).expect("an ink box");
+
+    assert_eq!(width, 300.0, "the square of a at the default weight");
+
+    // At the heavy end the first tuple grows it by 200 units and the others change nothing.
+    let mut heavy = FontLibrary::new();
+    let font = heavy
+        .register(
+            MANY_TUPLES,
+            0,
+            FontDescription {
+                family: "Many".into(),
+                weight: Weight(900),
+                italic: false,
+            },
+        )
+        .unwrap();
+
+    assert_eq!(heavy.ink_bounds(font, 1, 1000.0).unwrap().2, 500.0);
+}

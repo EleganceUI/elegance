@@ -9,7 +9,9 @@ rust-version.workspace = true
 elg-core.workspace = true
 elg-geometry.workspace = true
 rustybuzz = "0.20"
-ttf-parser = "0.25"
+# `gvar-alloc`: a glyph with more than 32 variation tuples, as those of San Francisco have, is read
+# with the heap; without it such a glyph has no outline.
+ttf-parser = { version = "0.25", features = ["gvar-alloc"] }
 fdsm = "0.8"
 fdsm-ttf-parser = "0.2"
 nalgebra = "0.34"

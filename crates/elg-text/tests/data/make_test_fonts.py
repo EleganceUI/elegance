@@ -35,9 +35,11 @@ def square(size):
     return out + b"\0" * (-len(out) % 4)
 
 
-def variable_tables(glyph_count):
+def variable_tables(glyph_count, extra_tuples=0):
     """fvar and gvar for a weight axis, 100 to 900 with 400 as the default, that grows glyph 1 (the
-    square of 300 units) by 200 units at 900 and shrinks it by 100 at 100."""
+    square of 300 units) by 200 units at 900 and shrinks it by 100 at 100. `extra_tuples` more tuple
+    variation tables, of no change, are in the data of glyph 1: with more than 32 tuples a glyph needs
+    the heap to be read, as the glyphs of San Francisco do."""
     def fixed(value):
         return struct.pack(">i", value * 65536)
 
@@ -55,7 +57,11 @@ def variable_tables(glyph_count):
     shrink = tuple_data([0, -100, -100, 0], [0, 0, -100, -100])
     headers = struct.pack(">HHH", len(grow), 0xA000, 0x4000)
     headers += struct.pack(">HHH", len(shrink), 0xA000, 0xC000)
-    variation = struct.pack(">HH", 2, 4 + len(headers)) + headers + grow + shrink
+    nothing = tuple_data([0, 0, 0, 0], [0, 0, 0, 0])
+    for _ in range(extra_tuples):
+        headers += struct.pack(">HHH", len(nothing), 0xA000, 0x4000)
+    variation = struct.pack(">HH", 2 + extra_tuples, 4 + len(headers)) + headers + grow + shrink
+    variation += nothing * extra_tuples
     variation += b"\0" * (len(variation) % 2)
 
     # Short offsets, in units of two bytes: only glyph 1 has data.
@@ -217,7 +223,7 @@ def build(glyph_names, cmap, colour=None, notdef_size=500, variable=False, colr1
     ]
 
     if variable:
-        tables.extend(variable_tables(count))
+        tables.extend(variable_tables(count, 0 if variable is True else variable))
 
     if colr1:
         tables.extend(colr_v1(*colr1))
@@ -311,6 +317,9 @@ def main():
         ),
         # The square of `a` grows with the weight: 300 units at 400, 500 at 900, 200 at 100.
         "Variable.ttf": build(["a", "b"], {0x61: 1, 0x62: 2}, variable=True),
+        # The same with 40 tuple variation tables for `a`, which `ttf-parser` reads only with its
+        # `gvar-alloc` feature, since it keeps up to 32 tuples on the stack.
+        "VariableManyTuples.ttf": build(["a", "b"], {0x61: 1, 0x62: 2}, variable=38),
     }
     for name, data in fonts.items():
         with open(os.path.join(here, name), "wb") as out:

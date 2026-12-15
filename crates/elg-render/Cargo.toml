@@ -15,7 +15,9 @@ pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-ttf-parser = "0.25"
+# `gvar-alloc`: a glyph with more than 32 variation tuples, as those of San Francisco have, is read
+# with the heap; without it such a glyph has no outline.
+ttf-parser = { version = "0.25", features = ["gvar-alloc"] }
 
 [lints]
 workspace = true
