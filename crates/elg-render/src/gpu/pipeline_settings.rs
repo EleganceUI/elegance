@@ -150,21 +150,36 @@ mod tests {
         let settings = PipelineCacheSettings::resolve(None, Path::new(EXE), Os::Linux, &env);
         let folder = settings.folder.unwrap();
 
-        let text = folder.to_string_lossy();
+        // `Path` compares by component, so this holds with either separator.
+        let program = folder.parent().unwrap();
 
-        assert!(text.starts_with("/cache/elegance/notes-"), "{folder:?}");
+        assert_eq!(program.parent(), Some(Path::new("/cache/elegance")));
+        assert!(
+            program
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("notes-")
+        );
         assert!(folder.ends_with("pipelines"));
         assert_eq!(settings.limit, DEFAULT_CAP);
 
         let env = lookup(&[("HOME", "/Users/a")]);
         let mac = PipelineCacheSettings::resolve(None, Path::new(EXE), Os::MacOs, &env);
 
-        let mac_folder = mac.folder.unwrap();
+        let mac_program = mac.folder.unwrap();
+        let mac_program = mac_program.parent().unwrap();
 
+        assert_eq!(
+            mac_program.parent(),
+            Some(Path::new("/Users/a/Library/Caches/Elegance"))
+        );
         assert!(
-            mac_folder
+            mac_program
+                .file_name()
+                .unwrap()
                 .to_string_lossy()
-                .starts_with("/Users/a/Library/Caches/Elegance/notes-")
+                .starts_with("notes-")
         );
     }
 
