@@ -396,6 +396,31 @@ impl GpuContext {
         self.pipelines.cache.as_ref()
     }
 
+    /// With `ELG_GPU_CHECKPOINTS` set, waits for the GPU and says on stderr whether the device is lost,
+    /// under the name of the work that was just submitted: a device that is lost with nothing said
+    /// of where is found by the last checkpoint before the one that says it. Nothing is done
+    /// otherwise. The variable is read once for the process, and the loss of a device can be told by
+    /// the driver a little after the wait, so a loss can show at the checkpoint after the work that
+    /// took it. `work` is formatted only when the checkpoints are on.
+    pub fn checkpoint(&self, work: std::fmt::Arguments<'_>) {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+        if !*ON.get_or_init(|| std::env::var_os("ELG_GPU_CHECKPOINTS").is_some()) {
+            return;
+        }
+
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: Some(std::time::Duration::from_secs(5)),
+        });
+
+        eprintln!(
+            "checkpoint: after {work}: device lost: {}, errors counted: {}",
+            self.errors().device_lost(),
+            self.errors().count()
+        );
+    }
+
     /// Notes that a pipeline was made, so the cache is worth saving.
     pub fn note_pipeline_made(&self) {
         self.pipelines.dirty.store(true, Ordering::Relaxed);

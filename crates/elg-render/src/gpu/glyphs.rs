@@ -239,6 +239,7 @@ impl GlyphAtlas {
         );
 
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!("glyphs"));
 
         self.view = bigger.create_view(&Default::default());
         self.texture = bigger;

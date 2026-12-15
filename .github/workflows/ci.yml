@@ -151,11 +151,15 @@ jobs:
       # message is the cause.
       # A test that finds no adapter skips and passes, so these ask for one: a compiler that cannot
       # be loaded must fail the step, not read as a blur that works.
+      # With the checkpoints the renderer waits for the GPU after each piece of work and says whether
+      # the device is lost: the last piece that says no, before the one that says yes, is the work
+      # that took the device.
       - name: The stages of drawing on the software adapter
         if: ${{ failure() }}
         env:
           ELG_GPU_REQUIRED: "1"
-        run: cargo test -p elg-render --test device_stages -- --test-threads=1
+          ELG_GPU_CHECKPOINTS: "1"
+        run: cargo test -p elg-render --test device_stages -- --test-threads=1 --nocapture
 
       # The software adapter is gone for the rest of a process once it has lost its device, so each
       # construct of the blur shader runs in a process of its own: the probes that fail name it.

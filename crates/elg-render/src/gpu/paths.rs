@@ -391,6 +391,7 @@ impl PathMasks {
             pass.draw(0..3, 0..1);
         }
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!("a path mask"));
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("path mask"),
             layout,

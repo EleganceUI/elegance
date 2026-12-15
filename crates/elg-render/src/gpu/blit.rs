@@ -161,5 +161,6 @@ impl Blit {
         }
 
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!("a blit"));
     }
 }

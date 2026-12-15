@@ -146,6 +146,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - GPU tests skip when there is no adapter; set `ELG_GPU_REQUIRED=1` to make that a failure. Real
   window tests run under `xvfb-run` on the software adapter, at scales 1 and 1.5; `cargo xtask ci`
   does that when `xvfb-run` is installed.
+- `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on
+  stderr whether the device is lost, to find the work that loses it (run the test with `--nocapture`).
 - Some state is shared between tests. The UI task queue is global to the process, so a test that
   waits for pixels or a fetch takes the mutex of its file. Frame time and the reactive runtime belong
   to the thread; a test that moves the clock puts it back (`set_frame_time(0.0)` at its end).

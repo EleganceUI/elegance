@@ -166,6 +166,7 @@ impl MipPipeline {
             pass.draw(0..3, 0..1);
         }
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!("the mips of an image"));
     }
 }
 

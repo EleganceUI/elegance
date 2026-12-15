@@ -246,6 +246,9 @@ impl Blur {
             pass.draw(0..3, 0..1);
         }
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!(
+            "a blur step into {format:?}, downsample {downsample}"
+        ));
     }
 
     /// Blurs `source` (a texture of `size` texels) by a Gaussian of `sigma` texels, and returns

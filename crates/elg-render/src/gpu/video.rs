@@ -432,6 +432,7 @@ impl VideoTextures {
         }
 
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!("a video conversion"));
 
         entry.frame_id = Some(frame.frame_id);
     }

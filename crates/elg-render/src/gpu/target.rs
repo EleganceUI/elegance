@@ -85,6 +85,7 @@ impl Target {
             },
         );
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!("a readback of a target"));
         let slice = buffer.slice(..);
         let (sender, receiver) = std::sync::mpsc::channel();
 

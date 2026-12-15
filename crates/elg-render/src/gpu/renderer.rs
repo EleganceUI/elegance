@@ -355,6 +355,7 @@ impl Renderer {
             },
         );
         context.queue.submit([encoder.finish()]);
+        context.checkpoint(format_args!("a snapshot of the target"));
         let view = copy.create_view(&Default::default());
         if spec.sigma <= 0.0 {
             return self.bind(context, &view);
