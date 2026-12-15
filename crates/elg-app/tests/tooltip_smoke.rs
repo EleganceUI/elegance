@@ -3,7 +3,8 @@
 //! the app where the tooltip overlaps the view.
 //!
 //! One program, as winit makes one event loop to a process and wants it on the main thread. With no
-//! display, no `xdotool` or no popups it says so and ends well. Run it with `ELG_GPU_SOFTWARE=1`.
+//! display, no `xdotool` or no popups it says so and ends well; with no `xwininfo` (the package
+//! `x11-utils`), which counts the windows, it fails and says so. Run it with `ELG_GPU_SOFTWARE=1`.
 
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;
@@ -49,18 +50,25 @@ fn xdotool(args: &[&str]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// How many windows the root has: the app's and, while a tooltip shows, the tooltip's.
-fn windows_on_screen() -> usize {
-    Command::new("xwininfo")
+/// How many windows the root has: the app's and, while a tooltip shows, the tooltip's. An error
+/// where `xwininfo` is not there or fails, which is not the same as no window.
+fn windows_on_screen() -> Result<usize, String> {
+    let output = Command::new("xwininfo")
         .args(["-root", "-children"])
         .output()
-        .map(|output| {
-            String::from_utf8_lossy(&output.stdout)
-                .lines()
-                .filter(|line| line.trim_start().starts_with("0x"))
-                .count()
-        })
-        .unwrap_or(0)
+        .map_err(|error| format!("xwininfo cannot be run (package x11-utils): {error}"))?;
+
+    if !output.status.success() {
+        return Err(format!(
+            "xwininfo failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter(|line| line.trim_start().starts_with("0x"))
+        .count())
 }
 
 fn drive() -> Result<(), String> {
@@ -85,15 +93,20 @@ fn drive() -> Result<(), String> {
 
     std::thread::sleep(Duration::from_millis(800));
 
-    let before = windows_on_screen();
+    let before = windows_on_screen()?;
 
     // On the lower edge of the view, which is 40 high in the middle of 160: the tooltip is below it
     // and reaches a little over it, with the room around its panel.
     xdotool(&["mousemove", "--window", &id, "120", "98"])?;
     xdotool(&["mousemove_relative", "--", "1", "0"])?;
 
+    let mut seen;
     let shown = loop {
-        if windows_on_screen() > before {
+        // A run of `xwininfo` that fails here is one more look that finds nothing new: that it is
+        // not there at all was found by the count before.
+        seen = windows_on_screen().unwrap_or(before);
+
+        if seen > before {
             break true;
         }
 
@@ -105,7 +118,12 @@ fn drive() -> Result<(), String> {
     };
 
     if !shown {
-        return Err("the tooltip did not show".into());
+        let pointer = xdotool(&["getmouselocation", "--shell"]).unwrap_or_default();
+        let geometry = xdotool(&["getwindowgeometry", "--shell", &id]).unwrap_or_default();
+
+        return Err(format!(
+            "the tooltip did not show: {before} windows before the pointer rested and {seen} after; the pointer {pointer:?}; the window {geometry:?}"
+        ));
     }
 
     std::thread::sleep(Duration::from_millis(300));
@@ -117,7 +135,7 @@ fn drive() -> Result<(), String> {
         .find_map(|line| line.strip_prefix("WINDOW="))
         .unwrap_or_default();
 
-    if windows_on_screen() <= before {
+    if windows_on_screen()? <= before {
         return Err("the tooltip went when the pointer moved a little".into());
     }
 
