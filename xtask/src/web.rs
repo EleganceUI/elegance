@@ -74,14 +74,15 @@ fn parse(args: &[String]) -> Option<Options> {
 /// Builds the example, makes the module of it that a page loads, and puts the page beside it. The
 /// folder that has them, which is served as it is.
 fn build(options: &Options) -> Option<PathBuf> {
-    let profile = if options.release { "release" } else { "debug" };
+    // A build for the page is the one tuned for size (`[profile.web]`), not the one for speed.
+    let profile = if options.release { "web" } else { "debug" };
     let mut cargo = Command::new("cargo");
 
     cargo.args(["build", "--target", TARGET, "-p", "elegance-examples"]);
     cargo.args(["--example", &options.example]);
 
     if options.release {
-        cargo.arg("--release");
+        cargo.args(["--profile", "web"]);
     }
 
     if !cargo.status().is_ok_and(|status| status.success()) {
@@ -107,14 +108,18 @@ fn build(options: &Options) -> Option<PathBuf> {
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).ok()?;
 
-    let bindgen = Command::new("wasm-bindgen")
-        .args([
-            "--target",
-            "web",
-            "--out-name",
-            &options.example,
-            "--out-dir",
-        ])
+    let mut bindgen = Command::new("wasm-bindgen");
+
+    bindgen.args(["--target", "web", "--out-name", &options.example]);
+
+    // The names of functions are a tenth of the module, and only a backtrace reads them (a panic of
+    // a page says where it was and has no backtrace).
+    if options.release {
+        bindgen.args(["--remove-name-section", "--remove-producers-section"]);
+    }
+
+    let bindgen = bindgen
+        .arg("--out-dir")
         .arg(folder.join("pkg"))
         .arg(&wasm)
         .status();

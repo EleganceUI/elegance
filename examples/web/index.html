@@ -5,31 +5,55 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
     <title>Elegance</title>
+    <!-- Both start at once, in parallel, and the module is compiled while it comes in. `cargo xtask web`
+         writes the name of the example in place of {{example}}. -->
+    <link rel="modulepreload" href="./pkg/{{example}}.js" />
+    <link rel="preload" href="./pkg/{{example}}_bg.wasm" as="fetch" type="application/wasm" crossorigin />
     <style>
-      html, body { margin: 0; height: 100%; background: #1c1c1e; }
+      html, body { margin: 0; height: 100%; background: #f4f4f6; }
+      @media (prefers-color-scheme: dark) { html, body { background: #1c1c1e; } }
       /* The window of the app is the canvas in this element, and fills it. */
       #app { position: fixed; inset: 0; }
+      /* Painted at once, before any of the program is there, and taken away when it has drawn. */
+      #splash { position: fixed; inset: 0; display: grid; place-items: center; background: inherit; }
+      #splash::after {
+        content: ""; width: 28px; height: 28px; border-radius: 50%;
+        border: 3px solid rgba(128, 128, 128, 0.3); border-top-color: rgba(128, 128, 128, 0.9);
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
     </style>
   </head>
   <body>
     <div id="app"></div>
+    <div id="splash"></div>
     <script type="module">
-      // `pkg/` is what `cargo xtask web` makes, and it writes the name of the example in the import below.
+      // `pkg/` is what `cargo xtask web` makes.
       import init, { start } from "./pkg/{{example}}.js";
+
+      performance.mark("elegance:page-script");
+
+      // Gone once the app has drawn its first frame, which is the turn after `start` returns.
+      const dropSplash = () =>
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => document.getElementById("splash")?.remove()));
 
       try {
         await init();
+        performance.mark("elegance:module-ready");
         await start("app");
+        dropSplash();
       } catch (error) {
         console.error(error);
         document.documentElement.dataset.elegance = "failed";
+        document.getElementById("splash")?.remove();
 
         // The program writes its own failure in the element, in a readable way; this is for a
         // failure that came before it could.
         const app = document.getElementById("app");
 
         if (!app.firstChild) {
-          app.style.cssText = "padding:16px;color:#fdd;font:14px monospace;white-space:pre-wrap";
+          app.style.cssText = "padding:16px;color:#c00;font:14px monospace;white-space:pre-wrap";
           app.textContent = String(error);
         }
       }

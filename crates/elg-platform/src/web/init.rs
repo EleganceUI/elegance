@@ -199,3 +199,12 @@ fn describe_adapter(adapter: &JsValue) -> String {
         parts.join(", ")
     }
 }
+
+/// Puts a mark of this name on the timeline of the page (`performance.mark`), which the tools of the
+/// browser show and `performance.getEntriesByType("mark")` lists: when the program began, when the
+/// graphics were ready, when the first turn was done.
+pub fn mark(name: &str) {
+    if let Some(performance) = web_sys::window().and_then(|window| window.performance()) {
+        let _ = performance.mark(name);
+    }
+}

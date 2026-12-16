@@ -4,7 +4,7 @@
 use crate::{App, InlineBackend, Step};
 use elg_core::{Error, ErrorKind, LogLevel, log_error, log_message};
 use elg_platform::web::{
-    Scheduler, WebPlatform, explain_missing_webgpu, init, mark_state, show_failure,
+    Scheduler, WebPlatform, explain_missing_webgpu, init, mark, mark_state, show_failure,
 };
 use elg_render::gpu::{GpuContext, GpuOptions};
 
@@ -18,6 +18,7 @@ impl App {
     /// The app makes one window, with no popups of their own, as there are none on a page.
     pub async fn run_web(self, mount: &str) -> Result<(), Error> {
         init(mount);
+        mark("elegance:program-started");
 
         match self.start_web(mount).await {
             Ok(()) => {
@@ -49,6 +50,8 @@ impl App {
             }
         };
 
+        mark("elegance:gpu-ready");
+
         log_message(
             LogLevel::Info,
             &format!(
@@ -64,9 +67,17 @@ impl App {
         let mount = mount.to_owned();
 
         let mut told = false;
+        let mut first = true;
 
         Scheduler::start(move || match run.step() {
             Step::Next(next) => {
+                // The first turn makes the first frame.
+                if first {
+                    first = false;
+
+                    mark("elegance:first-turn-done");
+                }
+
                 // The loop must never wait for the renderer here: a wait would stop the page.
                 if !told && run.blocked_waits() > 0 {
                     told = true;
