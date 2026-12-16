@@ -208,12 +208,13 @@ fn main() -> ExitCode {
         }
         "wasm-check" => wasm_check(),
         "web" => web::web(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "web-perf" => web::perf(&std::env::args().skip(2).collect::<Vec<_>>()),
         "design-tokens" => {
             tokens::design_tokens(std::env::args().nth(2).as_deref() == Some("--check"))
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }

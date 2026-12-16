@@ -68,6 +68,8 @@ pub struct MipPipeline {
 impl MipPipeline {
     /// Creates the pipeline.
     pub fn new(context: &GpuContext, layout: &wgpu::BindGroupLayout) -> Self {
+        elg_core::elg_zone!("pipeline mipmap");
+
         let device = &context.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mipmap"),

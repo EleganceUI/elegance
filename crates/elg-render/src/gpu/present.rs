@@ -242,6 +242,8 @@ impl SurfacePresenter {
     /// Shows `image`, the window's whole image, in the window. `damage` is the part of it that
     /// changed since the last image shown, as a hint to the window system; empty for all of it.
     pub fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
+        elg_core::elg_zone!("present");
+
         let size = (image.width, image.height);
 
         if !self.prepare(context, size) {

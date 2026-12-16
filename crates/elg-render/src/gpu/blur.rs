@@ -131,6 +131,8 @@ impl Blur {
         if let Some(found) = self.pipelines.get(&(format, downsample)) {
             return found.clone();
         }
+        elg_core::elg_zone!("pipeline blur");
+
         let shared = self.shared.as_ref().expect("created by the caller");
         // The label names the pass and the format, so that an error of the device says which
         // pipeline it was.

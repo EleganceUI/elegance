@@ -437,7 +437,11 @@ impl WindowContent for ViewContent {
         }
 
         // Mounted here, inside the run, so that what its bodies and effects throw is the app's.
-        let root = self.mount(request.fonts.clone(), &request.window);
+        let root = {
+            elg_core::elg_zone!("mount");
+
+            self.mount(request.fonts.clone(), &request.window)
+        };
         let background = if let Some(own) = request.background {
             own
         } else if self.transparent || request.see_through {

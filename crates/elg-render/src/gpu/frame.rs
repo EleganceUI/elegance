@@ -266,6 +266,8 @@ impl FrameRenderer {
         scene: &Scene,
         pixels: (u32, u32),
     ) -> FrameOutcome {
+        elg_core::elg_zone!("render frame");
+
         let outcome = self.render_frame(context, scene, (pixels.0.max(1), pixels.1.max(1)));
 
         // The frames of the video sources are for this frame only.

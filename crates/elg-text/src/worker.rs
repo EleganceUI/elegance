@@ -129,6 +129,8 @@ impl GlyphWorker {
             return;
         }
 
+        elg_core::elg_zone!("glyph fields");
+
         loop {
             let Some(key) = lock(&self.shared.state).pending.pop_front() else {
                 return;

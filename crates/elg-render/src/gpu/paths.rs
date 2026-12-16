@@ -216,6 +216,8 @@ impl PathMasks {
                     shader_location: 0,
                 }],
             })];
+            elg_core::elg_zone!("pipeline path");
+
             let pipeline = context
                 .device
                 .create_render_pipeline(&wgpu::RenderPipelineDescriptor {

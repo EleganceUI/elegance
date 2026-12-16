@@ -66,6 +66,8 @@ impl Blit {
             return found.clone();
         }
 
+        elg_core::elg_zone!("pipeline blit");
+
         let shared = self.shared(context);
 
         let pipeline = context

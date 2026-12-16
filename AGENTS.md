@@ -30,7 +30,10 @@ change; they say what is settled, how the code is built, and how work gets check
   for browsers with neither is not written). There is no thread, so the page runs the loop a turn at a time
   (`SteppedRun`, `NextTurn`).
   To try a change in a browser without a GUI, drive headless Chromium over its debugging port and
-  take a screenshot.
+  take a screenshot. `cargo xtask web-perf [EXAMPLE] [--webgl] [--cpu 4] [--kbps 1600] [--rtt 150]
+  [--scheme dark]` loads the page cold and warm on a slowed network and CPU and prints the marks of the page, the
+  time of each zone of work of the first frame (`elg_zone!`) and what came over the wire; it needs Node and a
+  Chromium, is not in `ci`, and its numbers compare one change with the next, they are not a phone's.
 - On Linux the build links with `ld.lld` (the Debian package `lld`), as `.cargo/config.toml` says, and
   debug builds keep only line tables, which is what keeps a test binary small and its link fast.
 - `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token

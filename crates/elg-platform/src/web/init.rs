@@ -15,6 +15,7 @@ pub fn init(mount: &str) {
     }
 
     set_log_sink(log);
+    elg_core::profile::set_profiler(&ZoneTimes);
 
     let mount = mount.to_owned();
 
@@ -242,4 +243,69 @@ pub fn default_mount() -> String {
     }
 
     ID.to_owned()
+}
+
+/// How many zones of work the page keeps the times of (the start of the program is what is looked at).
+const ZONE_LIMIT: usize = 128;
+
+/// Keeps the time of each zone of work (`elg_zone!`: layout, paint, pipelines, glyph fields, present) in
+/// the array `window.elegance_zones` as `[name, start, end]` in milliseconds on the clock of the page,
+/// for the first `ZONE_LIMIT` of them; a tool that drives the page reads it.
+struct ZoneTimes;
+
+thread_local! {
+    /// The zones that are open: their names and when they began, none for one that is not kept.
+    static OPEN: std::cell::RefCell<Vec<Option<(&'static str, f64)>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    static KEPT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn now_ms() -> f64 {
+    web_sys::window()
+        .and_then(|window| window.performance())
+        .map_or(0.0, |performance| performance.now())
+}
+
+impl elg_core::profile::Profiler for ZoneTimes {
+    fn zone_begin(&self, name: &'static str) {
+        let keep = KEPT.get() < ZONE_LIMIT;
+
+        OPEN.with(|open| {
+            open.borrow_mut().push(keep.then(|| (name, now_ms())));
+        });
+    }
+
+    fn zone_end(&self) {
+        let Some(Some((name, start))) = OPEN.with(|open| open.borrow_mut().pop()) else {
+            return;
+        };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let key = JsValue::from_str("elegance_zones");
+        let zones = match js_sys::Reflect::get(&window, &key) {
+            Ok(existing) if existing.is_object() => existing.unchecked_into::<js_sys::Array>(),
+            _ => {
+                let made = js_sys::Array::new();
+
+                let _ = js_sys::Reflect::set(&window, &key, &made);
+
+                made
+            }
+        };
+        let entry = js_sys::Array::of3(
+            &JsValue::from_str(name),
+            &JsValue::from_f64(start),
+            &JsValue::from_f64(now_ms()),
+        );
+
+        zones.push(&entry);
+        KEPT.set(KEPT.get() + 1);
+    }
+
+    fn plot(&self, _name: &'static str, _value: i64) {}
+
+    fn frame_mark(&self) {}
+
+    fn message(&self, _text: &str) {}
 }

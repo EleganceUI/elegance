@@ -49,6 +49,36 @@ pub fn web(args: &[String]) -> bool {
     }
 }
 
+/// `cargo xtask web-perf [EXAMPLE] [flags of tools/web-perf/perf.mjs]`: builds the example for release and
+/// has `perf.mjs` load it, cold and warm, on a slowed network and CPU. Needs Node and a Chromium.
+pub fn perf(args: &[String]) -> bool {
+    let example = args
+        .first()
+        .filter(|arg| !arg.starts_with("--"))
+        .cloned()
+        .unwrap_or_else(|| DEFAULT_EXAMPLE.to_owned());
+    let flags: Vec<String> = args
+        .iter()
+        .filter(|arg| **arg != example)
+        .cloned()
+        .collect();
+
+    if !web(&[example.clone(), "--release".to_owned()]) {
+        return false;
+    }
+
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), Into::into);
+    let folder = target.join("web").join(&example);
+
+    Command::new("node")
+        .arg("tools/web-perf/perf.mjs")
+        .arg(&folder)
+        .args(&flags)
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
 fn parse(args: &[String]) -> Option<Options> {
     let mut options = Options {
         example: DEFAULT_EXAMPLE.into(),

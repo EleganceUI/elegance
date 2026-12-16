@@ -27,17 +27,26 @@ pub fn build_frame(
         width: Some(size.width),
         height: Some(size.height),
     };
-    let fitted = tree.size_that_fits(root, proposal);
     let window = Rect::new(0.0, 0.0, size.width, size.height);
 
-    // Laid out again while elements that make their children as they are laid out ask to.
-    tree.place_settled(
-        root,
-        aligned_position(window, fitted, Alignment::CENTER),
-        proposal,
-    );
+    {
+        elg_core::elg_zone!("layout");
 
-    let list = tree.paint(root, scale);
+        let fitted = tree.size_that_fits(root, proposal);
+
+        // Laid out again while elements that make their children as they are laid out ask to.
+        tree.place_settled(
+            root,
+            aligned_position(window, fitted, Alignment::CENTER),
+            proposal,
+        );
+    }
+
+    let list = {
+        elg_core::elg_zone!("paint");
+
+        tree.paint(root, scale)
+    };
 
     Frame {
         scene: Scene {

@@ -193,6 +193,8 @@ fn image_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
 
 impl QuadPipeline {
     fn new(context: &GpuContext) -> Self {
+        elg_core::elg_zone!("pipeline quad");
+
         let device = &context.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("quad"),
