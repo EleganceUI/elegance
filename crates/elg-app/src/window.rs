@@ -183,6 +183,9 @@ pub struct FrameRequest {
     pub fonts: Option<Fonts>,
     /// Whether the window is drawn with fewer effects, as on a CPU adapter.
     pub fewer_effects: bool,
+    /// Whether the system is set to its dark colour scheme, where it says (content that follows the
+    /// system is drawn in it).
+    pub dark_mode: Option<bool>,
     /// The largest side of an image that the device takes, once there is a device.
     pub max_texture_side: Option<u32>,
     /// Whether the window shows what is behind it where nothing is drawn: it was asked to be
@@ -310,6 +313,8 @@ pub(crate) struct WindowState {
     pub facts: WindowFacts,
     /// What the window was asked to do that its title bar does, until the platform is given it.
     pub chrome: RefCell<Vec<ChromeRequest>>,
+    /// The title the app asked for, until the platform is given it.
+    pub title: RefCell<Option<String>>,
     /// What its views asked of the host of popups.
     pub popups: PopupRequests,
     pub text_input: TextInputRequests,
@@ -380,6 +385,14 @@ impl WindowHandle {
 
     pub fn is_none(&self) -> bool {
         self.state.is_none()
+    }
+
+    /// Sets the title of the window: the name in its title bar, in the list of windows and, on the web,
+    /// in the tab of the page. A window is made with the title of its [`WindowDesc`].
+    pub fn set_title(&self, title: impl Into<String>) {
+        if let Some(state) = &self.state {
+            *state.title.borrow_mut() = Some(title.into());
+        }
     }
 
     /// Asks for the window to be drawn again.

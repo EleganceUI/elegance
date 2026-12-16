@@ -36,6 +36,9 @@ pub struct ViewContent {
     clipboard: ClipboardHandle,
     /// Whether the window is drawn with fewer effects, which views read.
     fewer_effects: State<bool>,
+    /// The colour scheme of the window: the system's where it says, which views read as
+    /// `ColorSchemeKey` unless they are given another.
+    color_scheme: State<elg_ui::ColorScheme>,
     /// The menu bar of the app, and what ends its run.
     menu_bar: Option<(MenuBar, AppHandle)>,
     /// The tree a screen reader was last given: what the actions it asks for are done by.
@@ -124,6 +127,7 @@ impl ClipboardBackend for WindowClipboard {
 impl Drop for ViewContent {
     fn drop(&mut self) {
         self.fewer_effects.dispose();
+        self.color_scheme.dispose();
 
         #[cfg(feature = "hotreload")]
         if let Some(patching) = &self.patching {
@@ -137,7 +141,9 @@ impl ViewContent {
     pub fn new(view: View) -> Self {
         let mut environment = EnvironmentValues::new();
 
-        environment.set::<ColorSchemeKey>(elg_ui::ColorScheme::Light);
+        let color_scheme = without_scope(|| State::new(elg_ui::ColorScheme::Light));
+
+        environment.set::<ColorSchemeKey>(color_scheme);
 
         Self {
             view,
@@ -150,6 +156,7 @@ impl ViewContent {
             fonts: None,
             clipboard: ClipboardHandle::new(),
             fewer_effects: without_scope(|| State::new(false)),
+            color_scheme,
             menu_bar: None,
             access: None,
             transparent: false,
@@ -409,6 +416,18 @@ impl WindowContent for ViewContent {
         // What the device draws, which views read; effects that read it run before the next frame.
         if self.fewer_effects.peek() != request.fewer_effects {
             self.fewer_effects.set(request.fewer_effects);
+            flush_effects();
+        }
+
+        // The scheme of the system, where it says; light where it does not.
+        let scheme = if request.dark_mode == Some(true) {
+            elg_ui::ColorScheme::Dark
+        } else {
+            elg_ui::ColorScheme::Light
+        };
+
+        if self.color_scheme.peek() != scheme {
+            self.color_scheme.set(scheme);
             flush_effects();
         }
 

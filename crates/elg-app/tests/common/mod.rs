@@ -66,6 +66,10 @@ pub struct WindowLog {
     pub system_controls: Cell<elg_geometry::Rect>,
     /// What the person has set a double press on a title bar to do, which the window reports.
     pub double_click: Cell<elg_platform::controls::DoubleClick>,
+    /// Whether the system is set to its dark scheme, which the window reports, where it says.
+    pub dark_mode: Cell<Option<bool>>,
+    /// The titles the app set after the window was made, in order.
+    pub titles: RefCell<Vec<String>>,
 }
 
 pub struct FakeWindow {
@@ -94,7 +98,13 @@ impl Window for FakeWindow {
         self.log.shown.get()
     }
 
-    fn set_title(&self, _title: &str) {}
+    fn dark_mode(&self) -> Option<bool> {
+        self.log.dark_mode.get()
+    }
+
+    fn set_title(&self, title: &str) {
+        self.log.titles.borrow_mut().push(title.to_owned());
+    }
 
     fn show(&self) {
         self.log.shown.set(true);
@@ -196,6 +206,8 @@ pub struct Control {
     /// What each of those windows was asked for, in the same order.
     pub descs: RefCell<Vec<WindowDesc>>,
     pub waits: Cell<u64>,
+    /// What a window made from now on reports of the system's colour scheme.
+    pub initial_dark_mode: Cell<Option<bool>>,
     /// How many windows can be made before making one fails.
     pub window_limit: Cell<Option<usize>>,
     /// What was put on the clipboard, in order.
@@ -242,6 +254,12 @@ impl Control {
             queue.lock().unwrap().push_back(event);
             signal.notify_all();
         }
+    }
+
+    /// Makes the system dark or light for a window, and tells the app.
+    pub fn set_dark_mode(&self, window: WindowId, dark: bool) {
+        self.log(window).dark_mode.set(Some(dark));
+        self.send(Event::DarkModeChanged { window, dark });
     }
 
     /// Makes a window another size, and tells the app.
@@ -365,6 +383,7 @@ impl Platform for FakePlatform {
         let log = Rc::new(WindowLog::default());
 
         log.made_fullscreen.set(desc.fullscreen);
+        log.dark_mode.set(self.control.initial_dark_mode.get());
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let shared = Rc::new(FakeWindowShared {

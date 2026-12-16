@@ -135,6 +135,12 @@ impl Window for WinitWindow {
         self.shown.get() && !self.occluded.get() && !self.window.is_minimized().unwrap_or(false)
     }
 
+    fn dark_mode(&self) -> Option<bool> {
+        self.window
+            .theme()
+            .map(|theme| theme == winit::window::Theme::Dark)
+    }
+
     fn set_title(&self, title: &str) {
         self.window.set_title(title);
     }
@@ -575,6 +581,10 @@ impl ApplicationHandler<Wake> for State {
                 })
             }
             WindowEvent::RedrawRequested => Some(Event::Exposed(window)),
+            WindowEvent::ThemeChanged(theme) => Some(Event::DarkModeChanged {
+                window,
+                dark: theme == winit::window::Theme::Dark,
+            }),
             _ => None,
         };
 
@@ -602,6 +612,7 @@ fn event_window(event: &Event) -> Option<WindowId> {
         | Event::ScaleChanged { window, .. }
         | Event::FocusChanged { window, .. }
         | Event::VisibilityChanged { window, .. }
+        | Event::DarkModeChanged { window, .. }
         | Event::FullscreenChanged { window, .. }
         | Event::MaximizedChanged { window, .. }
         | Event::Input { window, .. }

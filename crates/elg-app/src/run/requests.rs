@@ -24,6 +24,7 @@ impl Run<'_> {
             }
         }
 
+        self.give_titles();
         self.give_chrome_requests();
     }
 
@@ -52,6 +53,22 @@ impl Run<'_> {
 
         if let Some(window) = self.platform().window(window) {
             window.set_cursor(cursor);
+        }
+    }
+
+    /// Gives the platform the titles that the app set.
+    pub(super) fn give_titles(&mut self) {
+        let titles: Vec<(WindowId, String)> = self
+            .live
+            .iter()
+            .filter(|w| !w.closed && w.popup.is_none())
+            .filter_map(|w| Some((w.id, w.state.title.borrow_mut().take()?)))
+            .collect();
+
+        for (id, title) in titles {
+            if let Some(window) = self.platform().window(id) {
+                window.set_title(&title);
+            }
         }
     }
 

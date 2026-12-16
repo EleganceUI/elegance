@@ -185,6 +185,9 @@ pub enum Event {
     FocusChanged { window: WindowId, focused: bool },
     /// The window can be seen, or is hidden or minimized.
     VisibilityChanged { window: WindowId, visible: bool },
+    /// The person changed the colour scheme of the system for the window: dark is whether it is the dark
+    /// one now.
+    DarkModeChanged { window: WindowId, dark: bool },
     /// The window is fullscreen now, or is no longer, whoever changed it: the program, the user or
     /// the system. It is told when the platform says so, and only when that differs from what it
     /// last said, so a request that is refused is not answered.
@@ -228,6 +231,12 @@ pub trait Window {
 
     /// Whether the window can be seen: it is shown, and not minimized.
     fn visible(&self) -> bool;
+
+    /// Whether the system is set to its dark colour scheme for this window, where the system has one
+    /// and says: None where it does not (the content is light then).
+    fn dark_mode(&self) -> Option<bool> {
+        None
+    }
 
     fn set_title(&self, title: &str);
 

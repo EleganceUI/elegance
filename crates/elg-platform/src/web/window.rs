@@ -70,6 +70,9 @@ impl WebWindow {
         shared: Rc<Shared>,
     ) -> Result<Self, Error> {
         let document = dom::document()?;
+
+        document.set_title(&desc.title);
+
         let state = Rc::new(State::new(id, canvas, shared, desc.size));
         let listeners = state.listen(&document)?;
         let observer = state.observe()?;
@@ -409,6 +412,18 @@ impl State {
             });
         });
 
+        // The scheme of the system changes while the page is open.
+        if let Some(query) = prefers_dark() {
+            let target: &EventTarget = query.as_ref();
+
+            on!(target, "change", true, |s, _e: web_sys::Event| {
+                s.shared.push(Event::DarkModeChanged {
+                    window: s.id,
+                    dark: prefers_dark().is_some_and(|query| query.matches()),
+                });
+            });
+        }
+
         Ok(listeners)
     }
 
@@ -445,6 +460,14 @@ fn pixels_of(size: (f32, f32), scale: f32) -> (u32, u32) {
     (pixels(size.0), pixels(size.1))
 }
 
+/// The media query that says whether the person has set the dark scheme.
+fn prefers_dark() -> Option<web_sys::MediaQueryList> {
+    web_sys::window()?
+        .match_media("(prefers-color-scheme: dark)")
+        .ok()
+        .flatten()
+}
+
 fn css_cursor(cursor: Cursor) -> &'static str {
     match cursor {
         Cursor::Default => "default",
@@ -479,8 +502,16 @@ impl Window for WebWindow {
         self.state.shown.get() && self.state.tab_visible.get()
     }
 
-    // The title of a page is the page's own.
-    fn set_title(&self, _title: &str) {}
+    fn dark_mode(&self) -> Option<bool> {
+        prefers_dark().map(|query| query.matches())
+    }
+
+    // The title of the page is the title of its window: a page has one.
+    fn set_title(&self, title: &str) {
+        if let Ok(document) = dom::document() {
+            document.set_title(title);
+        }
+    }
 
     fn show(&self) {
         self.state.shown.set(true);

@@ -15,6 +15,7 @@ impl Run<'_> {
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
             }
+            Event::DarkModeChanged { window, .. } => self.mark_dirty(window),
             Event::FocusChanged { window, focused } => self.focus_changed(window, focused),
             // What is placed relative to a window is put again where it is.
             Event::Moved(window) => self.replace_popups_of(window),

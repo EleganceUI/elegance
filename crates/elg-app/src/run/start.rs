@@ -20,6 +20,7 @@ impl Run<'_> {
             fullscreen: WindowFullscreen::new(),
             facts: WindowFacts::new(desc.title_bar),
             chrome: RefCell::default(),
+            title: RefCell::default(),
             popups: Default::default(),
             text_input: TextInputRequests::default(),
             clipboard: self.platform().clipboard(),

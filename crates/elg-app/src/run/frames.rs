@@ -62,10 +62,10 @@ impl Run<'_> {
     }
 
     pub(super) fn request_for(&mut self, index: usize, id: WindowId) -> Option<FrameRequest> {
-        let (pixel_size, scale) = {
+        let (pixel_size, scale, dark_mode) = {
             let window = self.platform().window(id)?;
 
-            (window.pixel_size(), window.scale())
+            (window.pixel_size(), window.scale(), window.dark_mode())
         };
 
         let scale = if scale > 0.0 { scale } else { 1.0 };
@@ -87,6 +87,7 @@ impl Run<'_> {
             pixel_size,
             time: seconds_now(),
             fonts: self.app.fonts.borrow().clone(),
+            dark_mode,
             fewer_effects: self
                 .thread
                 .as_ref()
