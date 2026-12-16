@@ -4,7 +4,7 @@
 //! target encodes it, so white over black is 255, and 50% white over black is 188 (linear 0.5).
 
 use elg_geometry::{CornerRadii, Rect, Size};
-use elg_paint::{Color, LinearGradient, ShapeStyle, Stops, UnitPoint};
+use elg_paint::{Color, GradientStop, LinearGradient, ShapeStyle, Stops, UnitPoint};
 use elg_render::display::{BoxShadowCommand, Clip, Command, RectCommand, Scene};
 use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
 
@@ -201,6 +201,44 @@ fn a_gradient_mixes_stops_in_srgb() {
     assert!(near(frame.at(49, 1)[0], 128, 3), "{:?}", frame.at(49, 1));
     assert!(frame.at(10, 1)[0] < frame.at(50, 1)[0] && frame.at(50, 1)[0] < frame.at(90, 1)[0]);
     assert!(frame.at(0, 1)[0] < 8 && frame.at(99, 1)[0] > 247);
+}
+
+#[test]
+fn a_gradient_with_more_stops_than_a_row_of_the_table_holds_is_read_from_the_next_row() {
+    let Some(context) = context() else { return };
+
+    // 600 stops are 1200 entries of the table, which has 1024 to a row: the last stops are on the
+    // second row. Red up to stop 550, then blue.
+    let stops: Vec<GradientStop> = (0..600)
+        .map(|i| {
+            let color = if i < 550 {
+                Color::new(1.0, 0.0, 0.0, 1.0)
+            } else {
+                Color::new(0.0, 0.0, 1.0, 1.0)
+            };
+
+            GradientStop::new(color, i as f32 / 599.0)
+        })
+        .collect();
+    let gradient = ShapeStyle::Linear(LinearGradient {
+        stops: Stops(stops),
+        start: UnitPoint::LEADING,
+        end: UnitPoint::TRAILING,
+    });
+    let s = scene(
+        100,
+        4,
+        vec![rect(
+            Rect::new(0.0, 0.0, 100.0, 4.0),
+            CornerRadii::default(),
+            gradient,
+        )],
+    );
+    let frame = draw(&context, &s);
+
+    assert_eq!(frame.at(20, 1)[..3], [255, 0, 0], "{:?}", frame.at(20, 1));
+    assert_eq!(frame.at(80, 1)[..3], [255, 0, 0], "{:?}", frame.at(80, 1));
+    assert_eq!(frame.at(97, 1)[..3], [0, 0, 255], "{:?}", frame.at(97, 1));
 }
 
 #[test]

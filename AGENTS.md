@@ -22,8 +22,11 @@ change; they say what is settled, how the code is built, and how work gets check
   Lint it too: `cargo clippy --target wasm32-unknown-unknown -p elg-platform -p elg-app -- -D warnings`.
 - `cargo xtask web [EXAMPLE] [--release] [--serve [PORT]]` builds an example (default `counter_web`) for the
   browser, makes its module with `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library),
-  and with `--serve` serves it on `localhost`. The web target is WebGPU only, drawn on a canvas by the one
-  renderer; there is no thread, so the page runs the loop a turn at a time (`SteppedRun`, `NextTurn`).
+  and with `--serve` serves it on `localhost`. It builds each page twice: `pkg/` draws with the browser's
+  WebGPU alone, and `pkg-webgl/` (the `webgl` feature, about 0.8 MB more gzipped) adds WebGL; the page loads
+  the second only where WebGPU gives no adapter. Both draw on a canvas with the one renderer (a CPU renderer
+  for browsers with neither is not written). There is no thread, so the page runs the loop a turn at a time
+  (`SteppedRun`, `NextTurn`).
   To try a change in a browser without a GUI, drive headless Chromium over its debugging port and
   take a screenshot.
 - On Linux the build links with `ld.lld` (the Debian package `lld`), as `.cargo/config.toml` says, and

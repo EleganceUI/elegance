@@ -281,6 +281,30 @@ fn kind_of(info: &wgpu::AdapterInfo) -> AdapterKind {
     }
 }
 
+/// Whether an adapter can draw the full effects: the blurs are drawn into `Rgba16Float` and
+/// `R16Float` (blended, as a layer is), and the masks of paths into `R8Unorm` with four samples. A
+/// phone in a browser, on WebGL, often cannot render to float textures; without them the cheaper
+/// effects, which draw none of these, are what it gets.
+fn can_draw_full_effects(
+    features: impl Fn(wgpu::TextureFormat) -> wgpu::TextureFormatFeatures,
+) -> bool {
+    use wgpu::TextureFormatFeatureFlags as Flags;
+    use wgpu::TextureUsages as Usages;
+
+    let renders = |format: wgpu::TextureFormat| {
+        let features = features(format);
+
+        features.allowed_usages.contains(Usages::RENDER_ATTACHMENT)
+            && features.flags.contains(Flags::BLENDABLE)
+    };
+    let mask = features(super::MASK_FORMAT);
+
+    renders(wgpu::TextureFormat::Rgba16Float)
+        && renders(wgpu::TextureFormat::R16Float)
+        && mask.allowed_usages.contains(Usages::RENDER_ATTACHMENT)
+        && mask.flags.sample_count_supported(super::MASK_SAMPLES)
+}
+
 fn resolve_effects(setting: EffectsSetting, kind: AdapterKind) -> Effects {
     match (setting, kind) {
         (EffectsSetting::Full, _) | (EffectsSetting::Auto, AdapterKind::Gpu) => Effects::Full,
@@ -327,7 +351,17 @@ impl GpuContext {
         let errors = Arc::new(ErrorLog::default());
         let (device, queue) = open_device_async(&adapter, &errors).await?;
 
-        let effects = resolve_effects(options.effects, kind_of(&info));
+        let mut effects = resolve_effects(options.effects, kind_of(&info));
+
+        if effects == Effects::Full
+            && !can_draw_full_effects(|f| adapter.get_texture_format_features(f))
+        {
+            elg_core::log_warning(
+                "the adapter cannot draw into float textures: blurs and shadows are left out",
+            );
+
+            effects = Effects::Fewer;
+        }
 
         let context = Self {
             instance,
@@ -564,5 +598,62 @@ impl GpuContext {
     /// The device's error log.
     pub fn errors(&self) -> &ErrorLog {
         &self.errors
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wgpu::{
+        TextureFormatFeatureFlags as Flags, TextureFormatFeatures, TextureUsages as Usages,
+    };
+
+    fn features(usages: Usages, flags: Flags) -> TextureFormatFeatures {
+        TextureFormatFeatures {
+            allowed_usages: usages,
+            flags,
+        }
+    }
+
+    /// What a full desktop adapter says of the formats the effects draw into.
+    fn everything(format: wgpu::TextureFormat) -> TextureFormatFeatures {
+        let flags = if format == crate::gpu::MASK_FORMAT {
+            Flags::MULTISAMPLE_X4
+        } else {
+            Flags::BLENDABLE
+        };
+
+        features(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING, flags)
+    }
+
+    #[test]
+    fn an_adapter_that_cannot_render_to_float_textures_gets_the_cheaper_effects() {
+        assert!(can_draw_full_effects(everything));
+
+        // No float render target, as on many phones in WebGL.
+        let no_float = |format| match format {
+            wgpu::TextureFormat::Rgba16Float | wgpu::TextureFormat::R16Float => {
+                features(Usages::TEXTURE_BINDING, Flags::empty())
+            }
+            other => everything(other),
+        };
+
+        assert!(!can_draw_full_effects(no_float));
+
+        // Float targets that cannot blend.
+        let no_blend = |format| match format {
+            wgpu::TextureFormat::R16Float => features(Usages::RENDER_ATTACHMENT, Flags::empty()),
+            other => everything(other),
+        };
+
+        assert!(!can_draw_full_effects(no_blend));
+
+        // No four samples for the masks of paths.
+        let no_samples = |format| match format {
+            crate::gpu::MASK_FORMAT => features(Usages::RENDER_ATTACHMENT, Flags::empty()),
+            other => everything(other),
+        };
+
+        assert!(!can_draw_full_effects(no_samples));
     }
 }

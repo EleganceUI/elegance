@@ -116,10 +116,11 @@ impl InlineBackend {
         elg_core::log_message(
             elg_core::LogLevel::Info,
             &format!(
-                "the graphics adapter is {} ({:?}, {:?})",
+                "the graphics adapter is {} ({:?}, {:?}), effects: {:?}",
                 context.info().name,
                 context.info().backend,
-                context.kind()
+                context.kind(),
+                context.effects()
             ),
         );
 
