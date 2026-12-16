@@ -2,7 +2,7 @@
 //! says. A panic ends the program on the web, so it must be told where it can be read.
 
 use elg_core::{LogLevel, set_clock_source, set_log_sink};
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue};
 
 /// Sets up the page for the program, once: seconds are `performance.now()`, log lines go to the
 /// console of the browser, and a panic is written there and in the page, in the element with the id
@@ -80,4 +80,63 @@ pub fn mark_state(state: &str) {
     {
         let _ = root.set_attribute("data-elegance", state);
     }
+}
+
+/// Why a page has no WebGPU, in words for the person who sees the page: what the browser has
+/// (`navigator.gpu`), whether the page is a secure context, and whether the browser gave an adapter
+/// when asked. The graphics library only says that it found none; this says which of the causes it is.
+pub async fn explain_missing_webgpu() -> String {
+    let Some(window) = web_sys::window() else {
+        return "there is no window of a page".into();
+    };
+
+    let address = window.location().href().unwrap_or_default();
+    let secure = window.is_secure_context();
+    let gpu = js_sys::Reflect::get(window.navigator().as_ref(), &JsValue::from_str("gpu"))
+        .ok()
+        .filter(|gpu| !gpu.is_undefined() && !gpu.is_null());
+
+    let Some(gpu) = gpu else {
+        return if secure {
+            format!("this browser has no WebGPU (`navigator.gpu` is missing) at {address}")
+        } else {
+            format!(
+                "WebGPU is only there for a secure page, and {address} is not one: open the page as \
+                 http://localhost:PORT/ or over https"
+            )
+        };
+    };
+
+    match request_adapter(&gpu).await {
+        Ok(true) => {
+            "the browser gave an adapter when asked, but the graphics library did not find it"
+                .into()
+        }
+        Ok(false) => "the browser has WebGPU but gave no adapter: the graphics card or its driver \
+                      is on its list of those it does not use, or hardware acceleration is off \
+                      (in Chrome: Settings, System, \"Use graphics acceleration when available\"; \
+                      chrome://gpu says what it found)"
+            .into(),
+        Err(error) => format!("the browser has WebGPU but refused to give an adapter: {error}"),
+    }
+}
+
+/// Asks `gpu.requestAdapter()`; true when it gave one.
+async fn request_adapter(gpu: &JsValue) -> Result<bool, String> {
+    let request = js_sys::Reflect::get(gpu, &JsValue::from_str("requestAdapter"))
+        .ok()
+        .and_then(|function| function.dyn_into::<js_sys::Function>().ok())
+        .ok_or("`requestAdapter` is missing")?;
+
+    let promise = request
+        .call0(gpu)
+        .map_err(|error| format!("{error:?}"))?
+        .dyn_into::<js_sys::Promise>()
+        .map_err(|_| "`requestAdapter` gave no promise")?;
+
+    let adapter = wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map_err(|error| format!("{error:?}"))?;
+
+    Ok(!adapter.is_null() && !adapter.is_undefined())
 }

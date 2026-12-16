@@ -1232,6 +1232,7 @@ dependencies = [
  "rfd",
  "v4l",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
  "web-sys",
  "wgpu",
  "winit",

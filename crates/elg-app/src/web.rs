@@ -3,7 +3,9 @@
 
 use crate::{App, InlineBackend, Step};
 use elg_core::{Error, ErrorKind, LogLevel, log_error, log_message};
-use elg_platform::web::{Scheduler, WebPlatform, init, mark_state, show_failure};
+use elg_platform::web::{
+    Scheduler, WebPlatform, explain_missing_webgpu, init, mark_state, show_failure,
+};
 use elg_render::gpu::{GpuContext, GpuOptions};
 
 impl App {
@@ -33,14 +35,19 @@ impl App {
 
     async fn start_web(self, mount: &str) -> Result<(), Error> {
         // WebGPU is the one way a page draws, and many browsers have none yet.
-        let context = GpuContext::new_async(GpuOptions::default())
-            .await
-            .map_err(|error| {
-                Error::new(
+        let context = GpuContext::new_async(GpuOptions::default()).await;
+
+        let context = match context {
+            Ok(context) => context,
+            Err(error) => {
+                let why = explain_missing_webgpu().await;
+
+                return Err(Error::new(
                     ErrorKind::Gpu,
-                    format!("this page needs WebGPU, and the browser has none it can use: {error}"),
-                )
-            })?;
+                    format!("this page needs WebGPU: {why}\n\n({error})"),
+                ));
+            }
+        };
 
         log_message(
             LogLevel::Info,
