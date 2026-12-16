@@ -1192,7 +1192,11 @@ name = "elg-net"
 version = "0.1.0"
 dependencies = [
  "elg-core",
+ "js-sys",
  "ureq",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
 ]
 
 [[package]]

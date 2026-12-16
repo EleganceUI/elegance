@@ -2,13 +2,17 @@
 //! that it follows itself, a time it may take, and a way to cancel it.
 //!
 //! On the web there are no threads to wait on and no `ureq`: a request is the `fetch` of the
-//! browser, which is not written yet, so a request there says that it cannot be made.
+//! browser, run as a task of the page (`web`). The browser follows redirects and keeps its own cache,
+//! so on the web `max_redirects`, `max_header_bytes` and `cache` of the options are not used; the
+//! limit of the body and the time are.
 
 // What only the requests of other systems use is not used when they are not made.
 #![cfg_attr(target_arch = "wasm32", allow(dead_code, unused_imports))]
 
 mod cache;
 mod sha256;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 pub use cache::{
     CacheEntry, CacheHeaders, HttpCache, forbids_storing, format_http_date, is_redirect_status,
@@ -426,13 +430,9 @@ pub fn fetch(
     let task = FetchTask {
         state: state.clone(),
     };
-    // The web has no threads to run it on: the answer, that it cannot be made, comes as a task of the
-    // UI thread, as one from a thread would.
+    // The web has no threads to run it on: the request is a task of the page.
     #[cfg(target_arch = "wasm32")]
-    {
-        let _ = (url, options);
-        elg_core::ui_tasks::post_ui_task(move || done(Err(unavailable())));
-    }
+    web::start(url, options, state, done);
 
     #[cfg(not(target_arch = "wasm32"))]
     start(url, options, state, done);
