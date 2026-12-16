@@ -1,0 +1,242 @@
+//! What `cargo xtask web` puts in the folder that a host serves (`dist`): the builds with a hash of
+//! their content in their names, a gzipped copy of each file, a manifest, the headers a host should send
+//! (`_headers`, in the format of Netlify and Cloudflare Pages) and a Caddy configuration with the same.
+//!
+//! A hashed file never changes, so it is kept for a year; what the page names are those files, and the
+//! page itself is revalidated each time.
+
+use crate::sha256::sha256_hex;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// How long a file with a hash in its name is kept, in seconds.
+const YEAR: u64 = 31_536_000;
+
+/// How long the files that the program asks for by their plain names (fonts) are kept.
+const DAY: u64 = 86_400;
+
+/// A file of the folder.
+pub struct Entry {
+    /// From the folder, with `/`.
+    pub path: String,
+    pub bytes: u64,
+    pub gzip_bytes: Option<u64>,
+}
+
+/// A file with a hash of its content in its name: the name is the stem, the hash and the rest.
+pub fn hashed_name(stem: &str, rest: &str, content: &[u8]) -> String {
+    format!("{stem}.{}{rest}", &sha256_hex(content)[..10])
+}
+
+/// Copies `from` to `folder/subfolder/<stem>.<hash><rest>` and gives the path from the folder.
+pub fn put_hashed(
+    folder: &Path,
+    subfolder: &str,
+    from: &Path,
+    stem: &str,
+    rest: &str,
+) -> Option<String> {
+    let content = fs::read(from).ok()?;
+    let name = hashed_name(stem, rest, &content);
+    let target = folder.join(subfolder);
+
+    fs::create_dir_all(&target).ok()?;
+    fs::write(target.join(&name), content).ok()?;
+
+    Some(format!("{subfolder}/{name}"))
+}
+
+/// Writes a gzipped copy (`file.gz`) of each file of the folder that is worth it, with the `gzip`
+/// program of the system, and lists what is in the folder. Without that program the folder has
+/// no copies, and says so.
+pub fn finish(folder: &Path) -> Vec<Entry> {
+    let mut files = Vec::new();
+
+    list(folder, folder, &mut files);
+    files.sort();
+
+    let gzip = Command::new("gzip").arg("--version").output().is_ok();
+
+    if !gzip {
+        eprintln!("xtask: no `gzip` program, so the files have no gzipped copy");
+    }
+
+    files
+        .into_iter()
+        .filter(|path| !path.ends_with(".gz"))
+        .map(|path| {
+            let full = folder.join(&path);
+            let bytes = fs::metadata(&full).map_or(0, |m| m.len());
+            let gzip_bytes = (gzip && compressible(&path))
+                .then(|| gzip_copy(&full))
+                .flatten();
+
+            Entry {
+                path,
+                bytes,
+                gzip_bytes,
+            }
+        })
+        .collect()
+}
+
+/// Whether a file gets a gzipped copy: text, code, wasm and fonts do.
+fn compressible(path: &str) -> bool {
+    [".html", ".js", ".wasm", ".json", ".ttf", ".svg", ".css"]
+        .iter()
+        .any(|extension| path.ends_with(extension))
+}
+
+/// `file.gz` next to `file`, and its size.
+fn gzip_copy(file: &Path) -> Option<u64> {
+    let copy = PathBuf::from(format!("{}.gz", file.display()));
+    let output = Command::new("gzip")
+        .args(["-9", "-n", "-c"])
+        .arg(file)
+        .output()
+        .ok()?;
+
+    if !output.status.success() {
+        return None;
+    }
+
+    fs::write(&copy, &output.stdout).ok()?;
+
+    Some(output.stdout.len() as u64)
+}
+
+fn list(root: &Path, folder: &Path, files: &mut Vec<String>) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+
+        if path.is_dir() {
+            list(root, &path, files);
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            files.push(relative.to_string_lossy().replace('\\', "/"));
+        }
+    }
+}
+
+/// `manifest.json`: every file with its size and the size of its gzipped copy.
+pub fn manifest(entries: &[Entry]) -> String {
+    let mut text = String::from("{\n  \"files\": [\n");
+
+    for (index, entry) in entries.iter().enumerate() {
+        let gzip = entry
+            .gzip_bytes
+            .map_or_else(|| "null".to_owned(), |bytes| bytes.to_string());
+        let comma = if index + 1 < entries.len() { "," } else { "" };
+
+        let _ = writeln!(
+            text,
+            "    {{ \"path\": \"{}\", \"bytes\": {}, \"gzip_bytes\": {gzip} }}{comma}",
+            entry.path, entry.bytes
+        );
+    }
+
+    text.push_str("  ]\n}\n");
+
+    text
+}
+
+/// `_headers`: what a host should send. The page is revalidated each time, the hashed builds are kept
+/// for a year, the files that the program asks for by their plain names for a day.
+pub fn headers(builds: &[&str]) -> String {
+    let mut text =
+        String::from("/\n  Cache-Control: no-cache\n/index.html\n  Cache-Control: no-cache\n");
+
+    for build in builds {
+        let _ = write!(
+            text,
+            "/{build}/*\n  Cache-Control: public, max-age={YEAR}, immutable\n"
+        );
+    }
+
+    let _ = write!(
+        text,
+        "/assets/*\n  Cache-Control: public, max-age={DAY}\n/*.wasm\n  Content-Type: application/wasm\n"
+    );
+
+    text
+}
+
+/// A Caddy configuration with the same headers, with the compressed copies served as they are and
+/// the rest compressed. Not tried here: Caddy is not part of the build.
+pub fn caddyfile(builds: &[&str]) -> String {
+    let hashed = builds
+        .iter()
+        .map(|build| format!("/{build}/*"))
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    format!(
+        "# Serves this folder with the headers of `_headers`, HTTP/2 and HTTP/3, and automatic TLS where\n\
+         # the address is a domain: `caddy run --config Caddyfile`, or `caddy file-server --listen :8080`.\n\
+         {{$SITE_ADDRESS::8080}} {{\n\
+         \troot * .\n\
+         \tencode zstd gzip\n\
+         \t@hashed path {hashed}\n\
+         \theader @hashed Cache-Control \"public, max-age={YEAR}, immutable\"\n\
+         \t@assets path /assets/*\n\
+         \theader @assets Cache-Control \"public, max-age={DAY}\"\n\
+         \t@page path / /index.html\n\
+         \theader @page Cache-Control \"no-cache\"\n\
+         \tfile_server {{\n\
+         \t\tprecompressed gzip\n\
+         \t}}\n\
+         }}\n"
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_has_the_hash_of_the_content_and_changes_with_it() {
+        let a = hashed_name("app", "_bg.wasm", b"one");
+        let b = hashed_name("app", "_bg.wasm", b"two");
+
+        assert!(a.starts_with("app.") && a.ends_with("_bg.wasm"));
+        assert_eq!(a.len(), "app.".len() + 10 + "_bg.wasm".len());
+        assert_ne!(a, b);
+        assert_eq!(a, hashed_name("app", "_bg.wasm", b"one"));
+    }
+
+    #[test]
+    fn the_headers_keep_the_hashed_builds_for_a_year_and_the_page_not_at_all() {
+        let text = headers(&["gpu", "webgl"]);
+
+        assert!(text.contains("/index.html\n  Cache-Control: no-cache"));
+        assert!(text.contains("/gpu/*\n  Cache-Control: public, max-age=31536000, immutable"));
+        assert!(text.contains("/webgl/*\n  Cache-Control: public, max-age=31536000, immutable"));
+        assert!(text.contains("/*.wasm\n  Content-Type: application/wasm"));
+    }
+
+    #[test]
+    fn the_manifest_lists_each_file_once_with_its_sizes() {
+        let text = manifest(&[
+            Entry {
+                path: "index.html".into(),
+                bytes: 10,
+                gzip_bytes: Some(8),
+            },
+            Entry {
+                path: "gpu/a.wasm".into(),
+                bytes: 100,
+                gzip_bytes: None,
+            },
+        ]);
+
+        assert!(text.contains("\"path\": \"index.html\", \"bytes\": 10, \"gzip_bytes\": 8 },"));
+        assert!(
+            text.contains("\"path\": \"gpu/a.wasm\", \"bytes\": 100, \"gzip_bytes\": null }\n")
+        );
+    }
+}

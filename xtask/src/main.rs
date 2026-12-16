@@ -1,5 +1,8 @@
 //! Developer tasks: `cargo xtask <command>`.
 
+mod json;
+#[path = "../../crates/elg-net/src/sha256.rs"]
+mod sha256;
 mod tokens;
 mod web;
 

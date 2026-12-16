@@ -1,0 +1,92 @@
+//! What an example says of its page, in the `[package.metadata.web.<example>]` table of its
+//! `Cargo.toml` (`title`, `lang`, `icon`, `background-light`, `background-dark`), read from what
+//! `cargo metadata` prints. What it does not say is taken from the example's name and from the
+//! design tokens, which are the colours of the app.
+
+use super::page::Meta;
+use crate::json::{Json, parse};
+use std::process::Command;
+
+/// The page of `example`.
+pub fn meta_of(example: &str) -> Result<Meta, String> {
+    let (light, dark) = crate::tokens::background_colours()?;
+    let table = web_table(example).unwrap_or_default();
+    let text = |key: &str| {
+        table
+            .get(key)
+            .and_then(|v| v.text().ok())
+            .map(str::to_owned)
+    };
+
+    Ok(Meta {
+        title: text("title").unwrap_or_else(|| capitalised(example)),
+        lang: text("lang").unwrap_or_else(|| "en".to_owned()),
+        icon: text("icon"),
+        background_light: text("background-light").unwrap_or(light),
+        background_dark: text("background-dark").unwrap_or(dark),
+    })
+}
+
+/// The members of `metadata.web.<example>` of the package that has them, if any.
+fn web_table(example: &str) -> Option<std::collections::BTreeMap<String, Json>> {
+    let output = Command::new("cargo")
+        .args(["metadata", "--no-deps", "--format-version", "1"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8(output.stdout).ok()?;
+
+    table_in(&text, example)
+}
+
+/// The table in the JSON that `cargo metadata` printed.
+fn table_in(text: &str, example: &str) -> Option<std::collections::BTreeMap<String, Json>> {
+    let Json::Object(root) = parse(text).ok()? else {
+        return None;
+    };
+    let Some(Json::Array(packages)) = root.get("packages") else {
+        return None;
+    };
+
+    packages.iter().find_map(
+        |package| match package.get("metadata")?.get("web")?.get(example)? {
+            Json::Object(members) => Some(members.clone()),
+            _ => None,
+        },
+    )
+}
+
+fn capitalised(name: &str) -> String {
+    let mut chars = name.chars();
+
+    chars.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(chars).collect()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const METADATA: &str = r##"{"packages": [
+        {"name": "other", "metadata": null},
+        {"name": "examples", "metadata": {"web": {"counter": {"title": "The counter", "background-dark": "#000000"}}}}
+    ]}"##;
+
+    #[test]
+    fn the_table_of_an_example_is_found_among_the_packages() {
+        let table = table_in(METADATA, "counter").expect("a table");
+
+        assert_eq!(
+            table.get("title").and_then(|t| t.text().ok()),
+            Some("The counter")
+        );
+        assert!(table_in(METADATA, "icons").is_none());
+        assert!(table_in("not json", "counter").is_none());
+    }
+
+    #[test]
+    fn a_name_is_capitalised_for_a_title() {
+        assert_eq!(capitalised("counter"), "Counter");
+        assert_eq!(capitalised(""), "");
+    }
+}

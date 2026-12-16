@@ -47,3 +47,16 @@ path = "icons.rs"
 
 [lints]
 workspace = true
+
+# What the page of each example says of itself (`cargo xtask web`); the colours are those of the theme.
+[package.metadata.web.counter]
+title = "Counter"
+
+[package.metadata.web.icons]
+title = "Icons"
+
+[package.metadata.web.effects]
+title = "Effects"
+
+[package.metadata.web.text]
+title = "Text"
