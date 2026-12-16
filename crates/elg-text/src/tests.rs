@@ -460,3 +460,93 @@ fn a_pending_font_has_no_glyphs_until_its_data_is_given_and_takes_it_once() {
     assert!(plain.0.provide(plain.1, PRIMARY).is_err());
     assert_eq!(library.epoch(), 1);
 }
+
+#[test]
+fn a_font_says_what_it_is_and_the_library_registers_it_by_that() {
+    const NOTO: &[u8] = include_bytes!("../tests/data/NotoSans-Regular-golden.ttf");
+    const BOLD: &[u8] = include_bytes!("../tests/data/NotoSans-Bold-golden.ttf");
+    const SLANTED: &[u8] = include_bytes!("../tests/data/Slanted.ttf");
+
+    let regular = describe_font(NOTO, 0).unwrap();
+    let bold = describe_font(BOLD, 0).unwrap();
+    let slanted = describe_font(SLANTED, 0).unwrap();
+
+    assert_eq!(
+        (
+            regular.family.as_str(),
+            regular.italic,
+            regular.weights.as_slice()
+        ),
+        ("Noto Sans", false, &[400][..])
+    );
+    assert_eq!(bold.weights, [700]);
+    assert_eq!(
+        (
+            slanted.family.as_str(),
+            slanted.italic,
+            slanted.weights.as_slice()
+        ),
+        ("Test Slanted", true, &[300][..])
+    );
+    assert!(describe_font(b"not a font", 0).is_err());
+
+    // Registered with no description of the caller's, the faces are found by what they say.
+    let mut library = FontLibrary::new();
+
+    library.register_described(NOTO, 0).unwrap();
+    library.register_described(BOLD, 0).unwrap();
+    library.register_described(SLANTED, 0).unwrap();
+
+    let found = |family, weight, italic| library.find(family, Weight(weight), italic);
+
+    assert_ne!(
+        found("Noto Sans", 400, false),
+        found("Noto Sans", 700, false)
+    );
+    assert_eq!(
+        found("Noto Sans", 650, false),
+        found("Noto Sans", 700, false)
+    );
+    assert!(found("Test Slanted", 300, true).is_some());
+    assert!(
+        found("noto sans", 400, false).is_some(),
+        "families are matched without case"
+    );
+}
+
+#[test]
+fn slots_for_a_font_that_is_not_here_yet_are_found_once_it_says_what_it_is() {
+    const NOTO: &[u8] = include_bytes!("../tests/data/NotoSans-Regular-golden.ttf");
+
+    let mut library = FontLibrary::new();
+    let slots = library.register_pending_slots(MOST_WEIGHTS);
+
+    assert_eq!(slots.len(), MOST_WEIGHTS);
+    assert_eq!(library.find("Noto Sans", Weight::REGULAR, false), None);
+    assert_eq!(library.description(slots[0]), None);
+
+    // Data that is not a font leaves the slots as they were.
+    assert!(
+        library
+            .provide_described(&slots, &b"not a font"[..])
+            .is_err()
+    );
+    assert_eq!(library.epoch(), 0);
+
+    library.provide_described(&slots, NOTO).unwrap();
+
+    assert_eq!(
+        library.find("Noto Sans", Weight(700), false),
+        Some(slots[0])
+    );
+    assert!(library.draws(slots[0], 'a'));
+    assert_eq!(
+        library.description(slots[1]),
+        None,
+        "a font of one weight takes one slot"
+    );
+    assert_eq!(library.epoch(), 1);
+
+    // Once: the slots have their font.
+    assert!(library.provide_described(&slots, NOTO).is_err());
+}

@@ -165,6 +165,7 @@ pub use styles::tokens::{
 pub use text::font::{Font, FontExt, FontKey, Fonts, FontsKey, Weight};
 pub use text::run_style::{RunStyle, TextRun, TextSpan};
 pub use text::selection::SelectionSlot;
+pub use text::sources::{register_font_data, register_font_file, register_font_url};
 pub use text::styled_text::StyledText;
 pub use text::text_field::{
     AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextField,

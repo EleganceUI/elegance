@@ -6,6 +6,7 @@ pub(crate) mod field_state;
 pub(crate) mod font;
 pub(crate) mod run_style;
 pub(crate) mod selection;
+pub(crate) mod sources;
 pub(crate) mod styled_text;
 pub(crate) mod text_field;
 #[allow(dead_code)]

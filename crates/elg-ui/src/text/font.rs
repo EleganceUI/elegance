@@ -222,6 +222,7 @@ impl Fonts {
     pub fn bundled(mut library: FontLibrary, platform_family: Option<&str>) -> Self {
         super::bundled::register_bundled(&mut library);
 
+        let downloads = super::sources::register_sources(&mut library);
         let family = platform_family
             .filter(|family| {
                 library
@@ -230,16 +231,29 @@ impl Fonts {
             })
             .unwrap_or(super::bundled::INTER);
 
-        Self::with_icons(library, family)
+        Self::assemble(library, family.to_owned(), Some(downloads))
     }
 
     /// The same, with the fonts of the icon sets that are registered now added to `library`: icons
     /// are drawn with them.
-    pub fn with_icons(mut library: FontLibrary, platform_family: impl Into<String>) -> Self {
-        let downloads = crate::graphics::icons::register_icon_fonts(&mut library);
+    pub fn with_icons(library: FontLibrary, platform_family: impl Into<String>) -> Self {
+        Self::assemble(library, platform_family.into(), None)
+    }
+
+    /// Adds the icon fonts to `library`, shares it, and starts the fetches that are waiting.
+    fn assemble(
+        mut library: FontLibrary,
+        platform_family: String,
+        fonts: Option<super::sources::FontDownloads>,
+    ) -> Self {
+        let icons = crate::graphics::icons::register_icon_fonts(&mut library);
         let library = Arc::new(library);
 
-        downloads.attach(&library);
+        icons.attach(&library);
+
+        if let Some(fonts) = fonts {
+            fonts.attach(&library);
+        }
 
         Self::new(library, platform_family)
     }

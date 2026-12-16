@@ -1,0 +1,101 @@
+//! The fonts an app brings: a font file at an address, in a file, or in the program. A font says by
+//! itself what it is (its family, whether it is slanted, its weight, the weights of its axis), so an
+//! app says no more than where it is and then asks for it by its family: `Font::custom("Family",
+//! size, weight)`.
+//!
+//! A font at an address is fetched when the app starts, and text uses the platform font until it
+//! has come; the windows are laid out again then. Register fonts before the app runs.
+
+use elg_text::{FontId, FontLibrary, MOST_WEIGHTS};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock};
+
+enum Source {
+    Url(String),
+    File(PathBuf),
+    Data(Arc<[u8]>),
+}
+
+fn sources() -> &'static Mutex<Vec<Source>> {
+    static SOURCES: OnceLock<Mutex<Vec<Source>>> = OnceLock::new();
+
+    SOURCES.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+fn add(source: Source) {
+    sources().lock().expect("the fonts of the app").push(source);
+}
+
+/// Has the app use the font at `url`: it is fetched (on the web by the browser, so the address is
+/// subject to its rules of origin), and what the file says it is names its family.
+pub fn register_font_url(url: impl Into<String>) {
+    add(Source::Url(url.into()));
+}
+
+/// Has the app use the font in `path`. Not on the web, which has no files.
+pub fn register_font_file(path: impl Into<PathBuf>) {
+    add(Source::File(path.into()));
+}
+
+/// Has the app use the font in `data`, such as one that the program includes.
+pub fn register_font_data(data: impl Into<Arc<[u8]>>) {
+    add(Source::Data(data.into()));
+}
+
+/// The fonts that are to be fetched, and the entries of the library that wait for them.
+pub struct FontDownloads {
+    waiting: Vec<(Vec<FontId>, String)>,
+}
+
+/// Registers the fonts of the app in `library`: those in the program and in files now, and room for
+/// those at an address, which [`attach`](FontDownloads::attach) fetches.
+pub(crate) fn register_sources(library: &mut FontLibrary) -> FontDownloads {
+    let sources = sources().lock().expect("the fonts of the app");
+    let mut waiting = Vec::new();
+
+    for source in sources.iter() {
+        match source {
+            Source::Data(data) => add_font(library, data.clone(), "the font data"),
+            Source::File(path) => match std::fs::read(path) {
+                Ok(bytes) => add_font(library, Arc::from(bytes), &path.display().to_string()),
+                Err(error) => elg_core::log_warning(&format!(
+                    "the font {} cannot be read: {error}",
+                    path.display()
+                )),
+            },
+            Source::Url(url) => {
+                waiting.push((library.register_pending_slots(MOST_WEIGHTS), url.clone()));
+            }
+        }
+    }
+
+    FontDownloads { waiting }
+}
+
+fn add_font(library: &mut FontLibrary, data: Arc<[u8]>, what: &str) {
+    if let Err(error) = library.register_described(data, 0) {
+        elg_core::log_warning(&format!("{what}: {error}"));
+    }
+}
+
+impl FontDownloads {
+    /// Starts to fetch the fonts, now that the library is shared. Each is given to its entries from
+    /// a UI task when it has come, which also wakes the loop to show it.
+    pub(crate) fn attach(self, library: &Arc<FontLibrary>) {
+        for (slots, url) in self.waiting {
+            let library = library.clone();
+            let address = url.clone();
+
+            let _ = elg_net::fetch(&url, elg_net::FetchOptions::default(), move |result| {
+                elg_core::ui_tasks::post_ui_task(move || {
+                    let given = result
+                        .and_then(|response| library.provide_described(&slots, response.body));
+
+                    if let Err(error) = given {
+                        elg_core::log_warning(&format!("the font {address}: {error}"));
+                    }
+                });
+            });
+        }
+    }
+}

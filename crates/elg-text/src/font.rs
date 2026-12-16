@@ -81,12 +81,26 @@ pub(crate) struct FontEntry {
     /// A font whose data comes later, from [`FontLibrary::provide`], and is not read from anywhere:
     /// until it comes it has no glyphs.
     pending: bool,
+    /// An entry of a group that is given a font file that says what it is (family, slant, weight):
+    /// until then it has no description and is not found.
+    slot: bool,
+    /// What a slot was told it is when its data came.
+    late: OnceLock<FontDescription>,
 }
 
 /// The tag of the weight axis of a variable font.
 const WEIGHT_AXIS: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"wght");
 
 impl FontEntry {
+    /// What the entry is: none for a slot that has not been told.
+    pub(crate) fn description(&self) -> Option<&FontDescription> {
+        if self.slot {
+            self.late.get()
+        } else {
+            Some(&self.description)
+        }
+    }
+
     /// The face, at the weight this font is registered for when it has a weight axis. Everything
     /// that reads outlines or advances goes through this, so that what is shaped, measured and
     /// drawn is the same weight.
@@ -121,7 +135,7 @@ impl FontEntry {
             .variation_axes()
             .into_iter()
             .find(|a| a.tag == WEIGHT_AXIS)?;
-        let wanted = f32::from(self.description.weight.0);
+        let wanted = f32::from(self.description()?.weight.0);
 
         Some(wanted.clamp(axis.min_value, axis.max_value))
     }
@@ -223,9 +237,121 @@ impl FontLibrary {
             path: None,
             loaded: OnceLock::from(Some(loaded)),
             pending: false,
+            slot: false,
+            late: OnceLock::new(),
         });
 
         Ok(id)
+    }
+
+    /// Registers a font file that says what it is: its family, whether it is slanted and its weight
+    /// are read from it, and a font with a weight axis is registered for each hundred of the axis,
+    /// over the same data. Returns the entries made. A resource error when it is not a font or has
+    /// no family name.
+    pub fn register_described(
+        &mut self,
+        data: impl Into<Arc<[u8]>>,
+        index: u32,
+    ) -> Result<Vec<FontId>, Error> {
+        let data: Arc<[u8]> = data.into();
+        let face = crate::describe::describe_font(&data, index)?;
+
+        face.weights
+            .iter()
+            .map(|weight| {
+                self.register(
+                    data.clone(),
+                    index,
+                    FontDescription {
+                        family: face.family.clone(),
+                        weight: Weight(*weight),
+                        italic: face.italic,
+                    },
+                )
+            })
+            .collect()
+    }
+
+    /// Makes room for a font file that is not here yet, as when it is being fetched: `slots` entries
+    /// (at most [`MOST_WEIGHTS`](crate::MOST_WEIGHTS) are used) that are told what the font is by
+    /// [`provide_described`](Self::provide_described). Until then they have no glyphs and are not
+    /// found by `find`.
+    pub fn register_pending_slots(&mut self, slots: usize) -> Vec<FontId> {
+        (0..slots)
+            .map(|_| {
+                let id = FontId(self.fonts.len() as u64);
+
+                self.fonts.push(FontEntry {
+                    description: FontDescription {
+                        family: String::new(),
+                        weight: Weight::REGULAR,
+                        italic: false,
+                    },
+                    index: 0,
+                    path: None,
+                    loaded: OnceLock::new(),
+                    pending: true,
+                    slot: true,
+                    late: OnceLock::new(),
+                });
+
+                id
+            })
+            .collect()
+    }
+
+    /// Gives the font file to the slots that [`register_pending_slots`](Self::register_pending_slots)
+    /// made, once: it says what it is, and takes as many of the slots as it has weights. An error,
+    /// and the slots as they were, when the data is not a font, the slots were not made so or were
+    /// given a font already.
+    pub fn provide_described(
+        &self,
+        slots: &[FontId],
+        data: impl Into<Arc<[u8]>>,
+    ) -> Result<(), Error> {
+        let data: Arc<[u8]> = data.into();
+        let face = crate::describe::describe_font(&data, 0)?;
+        let entries: Vec<&FontEntry> = slots
+            .iter()
+            .map(|id| {
+                self.fonts
+                    .get(id.0 as usize)
+                    .filter(|entry| entry.slot && entry.late.get().is_none())
+                    .ok_or_else(|| {
+                        Error::usage("provide_described(): not an empty slot of this library")
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+
+        // Everything is made before anything is kept, so that a font that fails leaves the slots.
+        let loaded: Vec<Loaded> = face
+            .weights
+            .iter()
+            .take(entries.len())
+            .map(|_| {
+                load(data.clone(), 0).map_err(|e| {
+                    Error::resource(format!(
+                        "the font data for \"{}\" cannot be read: {e}",
+                        face.family
+                    ))
+                })
+            })
+            .collect::<Result<_, _>>()?;
+
+        for ((entry, weight), loaded) in entries.iter().zip(&face.weights).zip(loaded) {
+            let _ = entry.late.set(FontDescription {
+                family: face.family.clone(),
+                weight: Weight(*weight),
+                italic: face.italic,
+            });
+            let _ = entry.loaded.set(Some(loaded));
+        }
+
+        self.forget_found();
+        self.epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+
+        Ok(())
     }
 
     /// Registers a face whose data is not there yet, as when it is being fetched: it has no glyphs
@@ -239,6 +365,8 @@ impl FontLibrary {
             path: None,
             loaded: OnceLock::new(),
             pending: true,
+            slot: false,
+            late: OnceLock::new(),
         });
 
         id
@@ -297,6 +425,8 @@ impl FontLibrary {
             path: Some(path.into()),
             loaded: OnceLock::new(),
             pending: false,
+            slot: false,
+            late: OnceLock::new(),
         });
 
         id
@@ -304,7 +434,9 @@ impl FontLibrary {
 
     /// The face registered as `id`.
     pub fn description(&self, id: FontId) -> Option<&FontDescription> {
-        self.fonts.get(id.0 as usize).map(|f| &f.description)
+        self.fonts
+            .get(id.0 as usize)
+            .and_then(FontEntry::description)
     }
 
     /// Whether `font` has colour glyphs: layers of colours to draw some of its glyphs with.
@@ -414,19 +546,24 @@ impl FontLibrary {
             .fonts
             .iter()
             .enumerate()
-            .filter(|(_, f)| f.description.family.eq_ignore_ascii_case(family))
+            .filter(|(_, f)| {
+                f.description()
+                    .is_some_and(|d| d.family.eq_ignore_ascii_case(family))
+            })
             .collect();
-        let slant = if faces.iter().any(|(_, f)| f.description.italic == italic) {
+        let italic_of = |f: &FontEntry| f.description().is_some_and(|d| d.italic);
+        let weight_of = |f: &FontEntry| f.description().map_or(0, |d| d.weight.0);
+        let slant = if faces.iter().any(|(_, f)| italic_of(f) == italic) {
             italic
         } else {
             !italic
         };
         faces
             .into_iter()
-            .filter(|(_, f)| f.description.italic == slant)
+            .filter(|(_, f)| italic_of(f) == slant)
             .min_by_key(|(_, f)| {
-                let distance = i32::from(f.description.weight.0).abs_diff(i32::from(weight.0));
-                (distance, std::cmp::Reverse(f.description.weight))
+                let distance = i32::from(weight_of(f)).abs_diff(i32::from(weight.0));
+                (distance, std::cmp::Reverse(weight_of(f)))
             })
             .map(|(i, _)| FontId(i as u64))
     }

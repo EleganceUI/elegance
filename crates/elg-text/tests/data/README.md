@@ -13,3 +13,5 @@ to make them again.
 `VariableManyTuples.ttf` is `Variable.ttf` with 40 tuple variation tables in the data of `a` (the 38 that are added change nothing): `ttf-parser` reads a glyph with more than 32 only with its `gvar-alloc` feature.
 `Colour1.ttf` has COLR version 1: a glyph for each kind of paint (alpha, the colour of the text, a moved fill, linear, radial and sweep gradients, a list of layers).
 `Bitmap.ttf` has an `sbix` picture (16 by 8 pixels, red then blue) for U+1F600; `Bitmaps.ttf` has 300 glyphs of pictures, for the limit on what is kept of them.
+
+`Slanted.ttf` is `NotoSans-Regular-golden.ttf` with its names changed to "Test Slanted" and its OS/2 weight class set to 300, and marked italic (post `italicAngle`, OS/2 `fsSelection`, head `macStyle`), made with fonttools. It tests that a font says what it is: family, slant, weight.
