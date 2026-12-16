@@ -25,6 +25,21 @@ pub struct Entry {
     pub gzip_bytes: Option<u64>,
 }
 
+/// The `Cache-Control` of a file, by its path from the folder: the hashed builds are kept for a year, the
+/// files that the program asks for by their plain names for a day, and the page and the rest are
+/// revalidated.
+pub fn cache_control(path: &str) -> &'static str {
+    let path = path.trim_start_matches('/');
+
+    if path.starts_with("gpu/") || path.starts_with("webgl/") {
+        "public, max-age=31536000, immutable"
+    } else if path.starts_with("assets/") {
+        "public, max-age=86400"
+    } else {
+        "no-cache"
+    }
+}
+
 /// A file with a hash of its content in its name: the name is the stem, the hash and the rest.
 pub fn hashed_name(stem: &str, rest: &str, content: &[u8]) -> String {
     format!("{stem}.{}{rest}", &sha256_hex(content)[..10])
@@ -217,6 +232,21 @@ mod tests {
         assert!(text.contains("/gpu/*\n  Cache-Control: public, max-age=31536000, immutable"));
         assert!(text.contains("/webgl/*\n  Cache-Control: public, max-age=31536000, immutable"));
         assert!(text.contains("/*.wasm\n  Content-Type: application/wasm"));
+    }
+
+    #[test]
+    fn the_cache_control_of_a_path_is_the_one_of_the_headers_file() {
+        assert_eq!(cache_control("index.html"), "no-cache");
+        assert_eq!(cache_control("/"), "no-cache");
+        assert_eq!(
+            cache_control("gpu/app.0123456789.js"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(
+            cache_control("/webgl/x.wasm"),
+            "public, max-age=31536000, immutable"
+        );
+        assert_eq!(cache_control("assets/fonts/a.ttf"), "public, max-age=86400");
     }
 
     #[test]

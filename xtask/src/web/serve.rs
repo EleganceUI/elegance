@@ -1,4 +1,5 @@
-//! The server of `cargo xtask web --serve`: files of the folder, on `localhost`.
+//! The server of `cargo xtask web --serve`: the files of the folder, on `localhost`, with what a host
+//! sends (compressed copies, cache headers, tags), so that what is tried here is what is deployed.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -7,8 +8,8 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-/// The most of a request that is read, in bytes: its first line says what is asked.
-const MAX_REQUEST_LINE: u64 = 8192;
+/// The most of a request that is read, in bytes: the request line and the headers.
+const MAX_REQUEST: u64 = 16_384;
 
 /// Serves `folder` on the port, for as long as the task runs. WebGPU is for pages that are on
 /// `localhost` or on `https`, which the address is.
@@ -35,26 +36,169 @@ pub fn serve(folder: &Path, port: u16) -> bool {
     true
 }
 
-/// Answers one request for a file of the folder.
-fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
-    let mut request = String::new();
+/// What a request says that the answer depends on.
+struct Request {
+    method: String,
+    path: String,
+    accept_encoding: String,
+    if_none_match: Option<String>,
+}
 
-    // A client that is slow or says nothing holds only its own thread, and not for long; the request
-    // line is limited.
+/// Reads the request line and the headers, up to a limit, with a time limit.
+fn read_request(stream: &TcpStream) -> std::io::Result<Request> {
+    // A client that is slow or says nothing holds only its own thread, and not for long; what is read
+    // is limited.
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    BufReader::new(stream.try_clone()?.take(MAX_REQUEST_LINE)).read_line(&mut request)?;
 
-    let target = request.split_whitespace().nth(1).unwrap_or("/");
-    let path = target.split(['?', '#']).next().unwrap_or("/");
+    let mut reader = BufReader::new(stream.try_clone()?.take(MAX_REQUEST));
+    let mut line = String::new();
 
-    let Some(file) = file_for(folder, path) else {
-        return respond(&mut stream, "404 Not Found", "text/plain", b"not found");
+    reader.read_line(&mut line)?;
+
+    let mut words = line.split_whitespace();
+    let method = words.next().unwrap_or("GET").to_owned();
+    let target = words.next().unwrap_or("/");
+    let path = target.split(['?', '#']).next().unwrap_or("/").to_owned();
+    let mut request = Request {
+        method,
+        path,
+        accept_encoding: String::new(),
+        if_none_match: None,
     };
 
-    match fs::read(&file) {
-        Ok(bytes) => respond(&mut stream, "200 OK", content_type(&file), &bytes),
-        Err(_) => respond(&mut stream, "404 Not Found", "text/plain", b"not found"),
+    loop {
+        let mut header = String::new();
+
+        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+            return Ok(request);
+        }
+
+        if let Some((name, value)) = header.split_once(':') {
+            let value = value.trim().to_owned();
+
+            match name.trim().to_ascii_lowercase().as_str() {
+                "accept-encoding" => request.accept_encoding = value,
+                "if-none-match" => request.if_none_match = Some(value),
+                _ => {}
+            }
+        }
     }
+}
+
+/// How a file is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Encoding {
+    Brotli,
+    Gzip,
+    Plain,
+}
+
+impl Encoding {
+    /// The compressed copy that the client takes, when there is one: brotli before gzip.
+    fn negotiate(accept: &str, has_brotli: bool, has_gzip: bool) -> Self {
+        let takes = |name: &str| {
+            accept
+                .split(',')
+                .map(|part| part.split(';').next().unwrap_or("").trim())
+                .any(|word| word.eq_ignore_ascii_case(name))
+        };
+
+        if has_brotli && takes("br") {
+            Self::Brotli
+        } else if has_gzip && takes("gzip") {
+            Self::Gzip
+        } else {
+            Self::Plain
+        }
+    }
+
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Brotli => ".br",
+            Self::Gzip => ".gz",
+            Self::Plain => "",
+        }
+    }
+
+    fn header(self) -> Option<&'static str> {
+        match self {
+            Self::Brotli => Some("br"),
+            Self::Gzip => Some("gzip"),
+            Self::Plain => None,
+        }
+    }
+}
+
+/// A copy of `file` with `suffix` added to its name.
+fn with_suffix(file: &Path, suffix: &str) -> PathBuf {
+    PathBuf::from(format!("{}{suffix}", file.display()))
+}
+
+/// Answers one request for a file of the folder, as a host would: the compressed copy that the
+/// client takes, the cache headers of `dist`, a tag that makes a second request a 304.
+fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
+    let request = read_request(&stream)?;
+    let head_only = request.method.eq_ignore_ascii_case("HEAD");
+
+    if !head_only && !request.method.eq_ignore_ascii_case("GET") {
+        return respond(&mut stream, "405 Method Not Allowed", &[], &[], false);
+    }
+
+    let Some(file) = file_for(folder, &request.path) else {
+        return respond(&mut stream, "404 Not Found", &[], b"not found", head_only);
+    };
+
+    let encoding = Encoding::negotiate(
+        &request.accept_encoding,
+        with_suffix(&file, ".br").is_file(),
+        with_suffix(&file, ".gz").is_file(),
+    );
+    let served = with_suffix(&file, encoding.suffix());
+    let Ok(metadata) = fs::metadata(&served) else {
+        return respond(&mut stream, "404 Not Found", &[], b"not found", head_only);
+    };
+    let tag = etag(&metadata);
+    let relative = served.strip_prefix(folder).map_or_else(
+        |_| request.path.clone(),
+        |p| p.to_string_lossy().replace('\\', "/"),
+    );
+    let relative = relative
+        .trim_end_matches(".br")
+        .trim_end_matches(".gz")
+        .to_owned();
+    let mut headers = vec![
+        ("Content-Type", content_type(&file).to_owned()),
+        (
+            "Cache-Control",
+            super::dist::cache_control(&relative).to_owned(),
+        ),
+        ("ETag", tag.clone()),
+        ("Vary", "Accept-Encoding".to_owned()),
+    ];
+
+    if let Some(name) = encoding.header() {
+        headers.push(("Content-Encoding", name.to_owned()));
+    }
+
+    if request.if_none_match.as_deref() == Some(tag.as_str()) {
+        return respond(&mut stream, "304 Not Modified", &headers, &[], true);
+    }
+
+    match fs::read(&served) {
+        Ok(bytes) => respond(&mut stream, "200 OK", &headers, &bytes, head_only),
+        Err(_) => respond(&mut stream, "404 Not Found", &[], b"not found", head_only),
+    }
+}
+
+/// A tag for the file as it is now: its size and the time it was changed.
+fn etag(metadata: &fs::Metadata) -> String {
+    let modified = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_secs());
+
+    format!("\"{:x}-{modified:x}\"", metadata.len())
 }
 
 /// The file that `path` asks for, which is inside `folder`: a path that goes out of it is none.
@@ -85,25 +229,172 @@ fn content_type(file: &Path) -> &'static str {
         Some("js") => "text/javascript",
         Some("wasm") => "application/wasm",
         Some("css") => "text/css",
+        Some("json") => "application/json",
+        Some("ttf") => "font/ttf",
         Some("png") => "image/png",
         Some("svg") => "image/svg+xml",
         _ => "application/octet-stream",
     }
 }
 
-fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> std::io::Result<()> {
-    // Not kept: what is served is what the last build made.
-    write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        body.len()
-    )?;
-    stream.write_all(body)
+/// Writes the answer: the status, the headers, and the body unless it is for a HEAD request or empty.
+fn respond(
+    stream: &mut TcpStream,
+    status: &str,
+    headers: &[(&str, String)],
+    body: &[u8],
+    without_body: bool,
+) -> std::io::Result<()> {
+    let mut head = format!("HTTP/1.1 {status}\r\n");
+
+    if !headers.iter().any(|(name, _)| *name == "Content-Type") {
+        head.push_str("Content-Type: text/plain\r\n");
+    }
+
+    for (name, value) in headers {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+
+    head.push_str(&format!(
+        "Content-Length: {}\r\nConnection: close\r\n\r\n",
+        if status.starts_with("304") {
+            0
+        } else {
+            body.len()
+        }
+    ));
+    stream.write_all(head.as_bytes())?;
+
+    if !without_body {
+        stream.write_all(body)?;
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::net::TcpListener;
+
+    /// A folder with a page (and its gzipped copy) and a hashed file, served on a port of its own.
+    fn served() -> (std::net::SocketAddr, PathBuf) {
+        let folder = std::env::temp_dir().join(format!("elg-serve-{}", std::process::id()));
+
+        fs::create_dir_all(folder.join("gpu")).unwrap();
+        fs::write(folder.join("index.html"), b"<html>plain</html>").unwrap();
+        fs::write(folder.join("index.html.gz"), b"gzipped bytes").unwrap();
+        fs::write(folder.join("gpu").join("a.0123456789.js"), b"code").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let root = folder.clone();
+
+        thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let root = root.clone();
+
+                thread::spawn(move || {
+                    let _ = answer(stream, &root);
+                });
+            }
+        });
+
+        (address, folder)
+    }
+
+    /// What the server says to a request: the head, lower-cased, and the body.
+    fn ask(address: std::net::SocketAddr, request: &str) -> (String, Vec<u8>) {
+        let mut stream = TcpStream::connect(address).unwrap();
+
+        stream.write_all(request.as_bytes()).unwrap();
+
+        let mut reply = Vec::new();
+
+        stream.read_to_end(&mut reply).unwrap();
+
+        let split = reply.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+
+        (
+            String::from_utf8_lossy(&reply[..split]).to_lowercase(),
+            reply[split + 4..].to_vec(),
+        )
+    }
+
+    #[test]
+    fn the_server_sends_what_a_host_does_the_copy_the_client_takes_the_cache_headers_and_a_304() {
+        let (address, folder) = served();
+        let get =
+            |path: &str, extra: &str| format!("GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+
+        // A client that takes gzip gets the copy, marked as such, and the page is not cached.
+        let (head, body) = ask(address, &get("/", "Accept-Encoding: gzip, br\r\n"));
+
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("content-encoding: gzip"), "{head}");
+        assert!(head.contains("cache-control: no-cache"), "{head}");
+        assert!(head.contains("vary: accept-encoding"), "{head}");
+        assert_eq!(body, b"gzipped bytes");
+
+        // One that does not gets the file as it is.
+        let (head, body) = ask(address, &get("/index.html", ""));
+
+        assert!(!head.contains("content-encoding"), "{head}");
+        assert_eq!(body, b"<html>plain</html>");
+
+        // The tag of the first answer makes the second a 304 with no body.
+        let tag = head
+            .lines()
+            .find_map(|line| line.strip_prefix("etag: "))
+            .unwrap()
+            .to_owned();
+        let (head, body) = ask(
+            address,
+            &get("/index.html", &format!("If-None-Match: {tag}\r\n")),
+        );
+
+        assert!(head.starts_with("http/1.1 304"), "{head}");
+        assert!(body.is_empty());
+
+        // A hashed build is kept for a year.
+        let (head, _) = ask(address, &get("/gpu/a.0123456789.js", ""));
+
+        assert!(
+            head.contains("cache-control: public, max-age=31536000, immutable"),
+            "{head}"
+        );
+        assert!(head.contains("content-type: text/javascript"), "{head}");
+
+        // HEAD has the headers and no body; what is not asked for is refused or missing.
+        let (head, body) = ask(address, "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n");
+
+        assert!(head.starts_with("http/1.1 200") && body.is_empty());
+
+        let (head, _) = ask(address, "POST / HTTP/1.1\r\nHost: x\r\n\r\n");
+
+        assert!(head.starts_with("http/1.1 405"), "{head}");
+
+        let (head, _) = ask(address, &get("/missing.js", ""));
+
+        assert!(head.starts_with("http/1.1 404"), "{head}");
+
+        let _ = fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn brotli_is_taken_before_gzip_and_only_when_there_is_a_copy() {
+        use Encoding::{Brotli, Gzip, Plain};
+
+        assert_eq!(Encoding::negotiate("gzip, br", true, true), Brotli);
+        assert_eq!(Encoding::negotiate("gzip, deflate", true, true), Gzip);
+        assert_eq!(
+            Encoding::negotiate("br;q=1.0, gzip;q=0.8", false, true),
+            Gzip
+        );
+        assert_eq!(Encoding::negotiate("br", false, false), Plain);
+        assert_eq!(Encoding::negotiate("", true, true), Plain);
+    }
 
     #[test]
     fn a_path_that_goes_out_of_the_folder_is_not_served() {
