@@ -78,6 +78,9 @@ pub(crate) struct FontEntry {
     /// The data, read when it is first needed; `None` after a file that cannot be read or is not
     /// a font.
     loaded: OnceLock<Option<Loaded>>,
+    /// A font whose data comes later, from [`FontLibrary::provide`], and is not read from anywhere:
+    /// until it comes it has no glyphs.
+    pending: bool,
 }
 
 /// The tag of the weight axis of a variable font.
@@ -125,6 +128,11 @@ impl FontEntry {
 
     /// The data and metrics, reading the file the first time. `None` when it could not be read.
     pub(crate) fn loaded(&self) -> Option<&Loaded> {
+        // Not read from anywhere: what has been given, if anything has.
+        if self.pending {
+            return self.loaded.get().and_then(Option::as_ref);
+        }
+
         self.loaded
             .get_or_init(|| {
                 let path = self.path.as_ref()?;
@@ -182,6 +190,8 @@ pub struct FontLibrary {
     pub(crate) colour: crate::colour::ColourCache,
     /// The same for glyphs drawn as pictures.
     pub(crate) bitmaps: crate::bitmap::BitmapCache,
+    /// Counts the pending faces that got their data (see [`FontLibrary::epoch`]).
+    epoch: std::sync::atomic::AtomicU64,
 }
 
 impl FontLibrary {
@@ -212,9 +222,62 @@ impl FontLibrary {
             index,
             path: None,
             loaded: OnceLock::from(Some(loaded)),
+            pending: false,
         });
 
         Ok(id)
+    }
+
+    /// Registers a face whose data is not there yet, as when it is being fetched: it has no glyphs
+    /// until [`provide`](Self::provide) gives it the data, and [`epoch`](Self::epoch) counts that.
+    pub fn register_pending(&mut self, description: FontDescription) -> FontId {
+        let id = FontId(self.fonts.len() as u64);
+
+        self.fonts.push(FontEntry {
+            description,
+            index: 0,
+            path: None,
+            loaded: OnceLock::new(),
+            pending: true,
+        });
+
+        id
+    }
+
+    /// Gives the data of a face that was registered with [`register_pending`](Self::register_pending),
+    /// once. Returns an error, and leaves the face with no glyphs, when it is not such a face, was
+    /// given its data already, or the data is not a font.
+    pub fn provide(&self, id: FontId, data: impl Into<Arc<[u8]>>) -> Result<(), Error> {
+        let entry = self
+            .fonts
+            .get(id.0 as usize)
+            .filter(|entry| entry.pending)
+            .ok_or_else(|| Error::usage("provide(): the font was not registered as pending"))?;
+
+        let loaded = load(data.into(), 0).map_err(|e| {
+            Error::resource(format!(
+                "the font data for \"{}\" cannot be read: {e}",
+                entry.description.family
+            ))
+        })?;
+
+        entry
+            .loaded
+            .set(Some(loaded))
+            .map_err(|_| Error::usage("provide(): the font has its data already"))?;
+
+        // A character that no font had may have one now, if this face is a fallback.
+        self.forget_found();
+        self.epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+
+        Ok(())
+    }
+
+    /// How many pending faces have been given their data. What is laid out or drawn with a library
+    /// is out of date when this has grown since.
+    pub fn epoch(&self) -> u64 {
+        self.epoch.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Registers the face `index` of the font file at `path`, without reading it: it is read the
@@ -233,6 +296,7 @@ impl FontLibrary {
             index,
             path: Some(path.into()),
             loaded: OnceLock::new(),
+            pending: false,
         });
 
         id

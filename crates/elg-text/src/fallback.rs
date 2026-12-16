@@ -43,7 +43,9 @@ impl FontLibrary {
         self.fallbacks.icons.push(font);
     }
 
-    fn forget_found(&mut self) {
+    /// Forgets which font was found for each character: a font was added, or one that was pending
+    /// has its data now, and what had no font may have one.
+    pub(crate) fn forget_found(&self) {
         if let Ok(mut found) = self.fallbacks.found.lock() {
             found.clear();
         }

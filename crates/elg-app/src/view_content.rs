@@ -29,6 +29,9 @@ pub struct ViewContent {
     text_input: Option<TextInputState>,
     /// When a frame is needed next though nothing else changes, from the last one.
     wake_at: Option<f64>,
+    /// The fonts of the window, once it is mounted, and how many faces had their data then: when
+    /// more have, the text of the window is measured and drawn again.
+    fonts: Option<(Fonts, u64)>,
     /// What views read the clipboard of the window through, once the window is known.
     clipboard: ClipboardHandle,
     /// Whether the window is drawn with fewer effects, which views read.
@@ -144,6 +147,7 @@ impl ViewContent {
             events: None,
             text_input: None,
             wake_at: None,
+            fonts: None,
             clipboard: ClipboardHandle::new(),
             fewer_effects: without_scope(|| State::new(false)),
             menu_bar: None,
@@ -297,6 +301,10 @@ impl ViewContent {
         if let Some(fonts) = fonts.filter(|_| environment.get::<FontsKey>().is_none()) {
             environment.set::<FontsKey>(Some(fonts));
         }
+
+        self.fonts = environment
+            .get::<FontsKey>()
+            .map(|fonts| (fonts.clone(), fonts.library().epoch()));
 
         // What floats, such as a popover, is shown in a layer above the view.
         // The menus of the app are a bar in the window where the system has none.
@@ -606,7 +614,22 @@ impl WindowContent for ViewContent {
     }
 
     fn changed(&mut self) -> bool {
-        self.mount.is_some() && self.tree.take_changed()
+        if self.mount.is_none() {
+            return false;
+        }
+
+        // A font whose data came later: what was measured and drawn without its glyphs is not right.
+        if let Some((fonts, seen)) = &mut self.fonts {
+            let epoch = fonts.library().epoch();
+
+            if epoch != *seen {
+                *seen = epoch;
+
+                self.tree.invalidate_all_layout();
+            }
+        }
+
+        self.tree.take_changed()
     }
 }
 

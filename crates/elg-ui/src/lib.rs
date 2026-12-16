@@ -108,8 +108,8 @@ pub use graphics::effects::{
 };
 pub use graphics::icon::{Icon, icon};
 pub use graphics::icons::{
-    IconFont, IconNames, IconSetOptions, IconVariant, register_icon_fonts, register_icon_set,
-    set_default_icon_set,
+    IconFont, IconFontDownloads, IconNames, IconSetOptions, IconVariant, register_icon_fonts,
+    register_icon_set, set_default_icon_set,
 };
 pub use graphics::image::{Image, Label};
 pub use graphics::paint::DisplayList;

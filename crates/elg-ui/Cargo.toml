@@ -21,6 +21,10 @@ image.workspace = true
 [features]
 # Also embeds the thin, light and duotone faces of the Phosphor icons.
 phosphor-extra = []
+# On the web, embeds the fonts of the built-in icons in the program. Without it they are fetched from
+# `assets/phosphor/` of the page when the first icon is made, which keeps them out of the download of
+# a page that has none. Everywhere else they are always embedded.
+embedded-icons = []
 
 [lints]
 workspace = true

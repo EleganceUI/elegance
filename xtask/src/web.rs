@@ -130,6 +130,8 @@ fn build(options: &Options) -> Option<PathBuf> {
         return None;
     }
 
+    copy_icon_fonts(&folder)?;
+
     let page = fs::read_to_string("examples/web/index.html").ok()?;
 
     fs::write(
@@ -139,6 +141,25 @@ fn build(options: &Options) -> Option<PathBuf> {
     .ok()?;
 
     Some(folder)
+}
+
+/// Where the page looks for the fonts of the built-in icons (`assets/phosphor/` beside it), which are
+/// not in the module: they are fetched when the first icon is made.
+fn copy_icon_fonts(folder: &Path) -> Option<()> {
+    let from = Path::new("crates/elg-ui/assets/phosphor");
+    let to = folder.join("assets").join("phosphor");
+
+    fs::create_dir_all(&to).ok()?;
+
+    for entry in fs::read_dir(from).ok()?.flatten() {
+        let path = entry.path();
+
+        if path.extension().is_some_and(|extension| extension == "ttf") {
+            fs::copy(&path, to.join(path.file_name()?)).ok()?;
+        }
+    }
+
+    Some(())
 }
 
 /// The tool and the library it makes the module for must be of one version.

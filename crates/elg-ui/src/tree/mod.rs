@@ -416,6 +416,25 @@ impl Tree {
         }
     }
 
+    /// Drops what is kept of the sizes of every element, and has the next layout visit all of them:
+    /// something that all of them may have measured with changed, such as a font that arrived.
+    pub(crate) fn invalidate_all_layout(&mut self) {
+        self.changed = true;
+
+        for content in self
+            .slots
+            .iter_mut()
+            .filter_map(|slot| slot.content.as_mut())
+        {
+            content.layout.needs_arrange = true;
+            content.layout.size_cache.clear();
+
+            if let Some(kind) = content.kind.as_mut() {
+                kind.layout_invalidated();
+            }
+        }
+    }
+
     /// Drops what is kept of the sizes of the element and of everything above it, and has the next
     /// layout visit them.
     pub(crate) fn invalidate_layout(&mut self, id: ElementId) {
@@ -948,6 +967,12 @@ impl TreeRef {
         if tree.get(id).is_some() {
             tree.changed = true;
         }
+    }
+
+    /// Something that affects the size of every element may have changed (a font that arrived): all
+    /// the sizes that are kept are dropped, and the next layout visits every element.
+    pub fn invalidate_all_layout(&self) {
+        self.borrow_mut().invalidate_all_layout();
     }
 
     /// Something that affects the size of the element changed: sizes kept for it and what is above

@@ -380,3 +380,83 @@ fn the_ellipsis_never_cuts_between_a_base_and_its_mark() {
     assert!(line.glyphs.iter().all(|glyph| glyph.cluster < end));
     assert!(text.is_char_boundary(end));
 }
+
+#[test]
+fn a_pending_fallback_is_found_for_a_character_once_it_has_its_data_and_not_before() {
+    const PRIMARY: &[u8] = include_bytes!("../tests/data/Primary.ttf");
+    const FALLBACK: &[u8] = include_bytes!("../tests/data/Fallback.ttf");
+
+    let description = |family: &str| FontDescription {
+        family: family.to_owned(),
+        weight: Weight::REGULAR,
+        italic: false,
+    };
+    let mut library = FontLibrary::new();
+
+    library
+        .register(PRIMARY, 0, description("Primary"))
+        .unwrap();
+
+    let late = library.register_pending(description("Late"));
+
+    library.add_fallback(late);
+
+    // The fallback has the "c" that the primary font has not, but has no data yet: no font draws it,
+    // and that answer is kept for the character.
+    assert_eq!(library.font_for('c', false), None);
+
+    library.provide(late, FALLBACK).unwrap();
+
+    assert_eq!(library.font_for('c', false), Some(late));
+}
+
+#[test]
+fn a_pending_font_has_no_glyphs_until_its_data_is_given_and_takes_it_once() {
+    const PRIMARY: &[u8] = include_bytes!("../tests/data/Primary.ttf");
+
+    let mut library = FontLibrary::new();
+    let font = library.register_pending(FontDescription {
+        family: "Late".to_owned(),
+        weight: Weight::REGULAR,
+        italic: false,
+    });
+
+    // Not there yet: nothing is drawn.
+    assert!(!library.draws(font, 'a'));
+    assert_eq!(library.data_hash(font), None);
+    assert_eq!(library.epoch(), 0);
+
+    // Data that is not a font is refused, and the face stays as it was.
+    assert!(library.provide(font, &b"not a font"[..]).is_err());
+    assert!(!library.draws(font, 'a'));
+    assert_eq!(library.epoch(), 0);
+
+    library.provide(font, PRIMARY).unwrap();
+
+    assert!(library.draws(font, 'a'));
+    assert!(library.data_hash(font).is_some());
+    assert_eq!(library.epoch(), 1);
+
+    // Once: a second give, or a give to a font that was not pending, is an error.
+    assert!(library.provide(font, PRIMARY).is_err());
+
+    let plain = {
+        let mut other = FontLibrary::new();
+        let id = other
+            .register(
+                PRIMARY,
+                0,
+                FontDescription {
+                    family: "Plain".to_owned(),
+                    weight: Weight::REGULAR,
+                    italic: false,
+                },
+            )
+            .unwrap();
+
+        (other, id)
+    };
+
+    assert!(plain.0.provide(plain.1, PRIMARY).is_err());
+    assert_eq!(library.epoch(), 1);
+}

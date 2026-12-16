@@ -2,28 +2,42 @@
 //! `phosphor` is built in; others are registered by the app.
 
 use elg_core::Error;
-use elg_text::{FontDescription, FontLibrary, Weight};
+use elg_text::{FontDescription, FontId, FontLibrary, Weight};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-/// A font file for an icon set: the file, or the bytes.
+/// A font file for an icon set: the file, the bytes, or where to fetch them from.
 #[derive(Clone)]
 pub enum IconFont {
     File(PathBuf),
     Data(Arc<[u8]>),
+    /// Fetched the first time an icon of the font is made, and drawn once it has come: a relative
+    /// address is the page's own on the web. Until then its icons draw nothing and take no room; the
+    /// windows are laid out again when it comes.
+    Url(String),
+}
+
+/// What a face of a registered set is: bytes that are there, or an address to fetch them from.
+#[derive(Clone)]
+enum FaceData {
+    Data(Arc<[u8]>),
+    Url(String),
 }
 
 impl IconFont {
-    fn bytes(&self) -> Result<Arc<[u8]>, Error> {
+    fn face(&self) -> Result<FaceData, Error> {
         match self {
-            Self::File(path) => std::fs::read(path).map(Arc::from).map_err(|error| {
-                Error::resource(format!(
-                    "the icon font {} can't be read: {error}",
-                    path.display()
-                ))
-            }),
-            Self::Data(data) => Ok(data.clone()),
+            Self::File(path) => std::fs::read(path)
+                .map(|bytes| FaceData::Data(Arc::from(bytes)))
+                .map_err(|error| {
+                    Error::resource(format!(
+                        "the icon font {} can't be read: {error}",
+                        path.display()
+                    ))
+                }),
+            Self::Data(data) => Ok(FaceData::Data(data.clone())),
+            Self::Url(url) => Ok(FaceData::Url(url.clone())),
         }
     }
 
@@ -31,6 +45,7 @@ impl IconFont {
         match self {
             Self::File(path) => path.as_os_str().is_empty(),
             Self::Data(data) => data.is_empty(),
+            Self::Url(url) => url.is_empty(),
         }
     }
 }
@@ -112,7 +127,7 @@ type Glyphs = BTreeMap<String, Vec<Layer>>;
 
 struct Family {
     name: String,
-    faces: Vec<(Weight, Arc<[u8]>)>,
+    faces: Vec<(Weight, FaceData)>,
 }
 
 struct VariantSet {
@@ -153,23 +168,43 @@ fn registry() -> &'static Mutex<Registry> {
     })
 }
 
+#[cfg(any(not(target_arch = "wasm32"), feature = "embedded-icons"))]
 fn bytes(data: &'static [u8]) -> IconFont {
     IconFont::Data(Arc::from(data))
 }
 
-/// The icon set that is built in.
+/// Where the fonts of the built-in set are fetched from where they are not embedded, relative to the
+/// page: `cargo xtask web` puts them there.
+#[cfg(not(any(not(target_arch = "wasm32"), feature = "embedded-icons")))]
+const FONT_URL: &str = "assets/phosphor/";
+
+/// A font of the built-in set: the bytes of its file, or where to fetch them from.
+macro_rules! phosphor_font {
+    ($file:literal) => {{
+        #[cfg(any(not(target_arch = "wasm32"), feature = "embedded-icons"))]
+        {
+            bytes(include_bytes!(concat!("../../assets/phosphor/", $file)))
+        }
+
+        #[cfg(not(any(not(target_arch = "wasm32"), feature = "embedded-icons")))]
+        {
+            IconFont::Url(format!("{FONT_URL}{}", $file))
+        }
+    }};
+}
+
+/// The icon set that is built in. Its fonts are in the program, except on the web, where they are
+/// fetched (unless the `embedded-icons` feature says to embed them): a page that has no icons does
+/// not pay for them, and one that has pays when the first is made.
 fn phosphor() -> IconSetOptions {
     let css = IconNames::Text(include_str!("../../assets/phosphor/phosphor.css").to_owned());
     #[allow(unused_mut)]
     let mut options = IconSetOptions {
-        font: Some(bytes(include_bytes!("../../assets/phosphor/Phosphor.ttf"))),
-        weights: vec![(
-            Weight(700),
-            bytes(include_bytes!("../../assets/phosphor/Phosphor-Bold.ttf")),
-        )],
+        font: Some(phosphor_font!("Phosphor.ttf")),
+        weights: vec![(Weight(700), phosphor_font!("Phosphor-Bold.ttf"))],
         variants: vec![IconVariant {
             name: "fill".to_owned(),
-            font: bytes(include_bytes!("../../assets/phosphor/Phosphor-Fill.ttf")),
+            font: phosphor_font!("Phosphor-Fill.ttf"),
             names: IconNames::None,
         }],
         names: css,
@@ -178,17 +213,15 @@ fn phosphor() -> IconSetOptions {
 
     #[cfg(feature = "phosphor-extra")]
     {
-        options.weights.push((
-            Weight(200),
-            bytes(include_bytes!("../../assets/phosphor/Phosphor-Thin.ttf")),
-        ));
-        options.weights.push((
-            Weight(300),
-            bytes(include_bytes!("../../assets/phosphor/Phosphor-Light.ttf")),
-        ));
+        options
+            .weights
+            .push((Weight(200), phosphor_font!("Phosphor-Thin.ttf")));
+        options
+            .weights
+            .push((Weight(300), phosphor_font!("Phosphor-Light.ttf")));
         options.variants.push(IconVariant {
             name: "duotone".to_owned(),
-            font: bytes(include_bytes!("../../assets/phosphor/Phosphor-Duotone.ttf")),
+            font: phosphor_font!("Phosphor-Duotone.ttf"),
             names: IconNames::Text(
                 include_str!("../../assets/phosphor/phosphor-duotone.css").to_owned(),
             ),
@@ -203,7 +236,7 @@ impl Registry {
         &mut self,
         set: &str,
         variant: Option<&str>,
-        faces: Vec<(Weight, Arc<[u8]>)>,
+        faces: Vec<(Weight, FaceData)>,
     ) -> String {
         self.counter += 1;
 
@@ -262,10 +295,10 @@ impl Registry {
             )));
         }
 
-        let mut faces = vec![(Weight(400), font.bytes()?)];
+        let mut faces = vec![(Weight(400), font.face()?)];
 
         for (weight, font) in &options.weights {
-            faces.push((*weight, font.bytes()?));
+            faces.push((*weight, font.face()?));
         }
 
         let mut variants = Vec::new();
@@ -276,7 +309,7 @@ impl Registry {
                 None => Glyphs::new(),
             };
 
-            variants.push((variant.name.clone(), variant.font.bytes()?, own));
+            variants.push((variant.name.clone(), variant.font.face()?, own));
         }
 
         let family = self.family(name, None, faces);
@@ -315,12 +348,58 @@ pub fn set_default_icon_set(name: &str) {
         .default = name.to_owned();
 }
 
-/// Registers the fonts of the icon sets in `library`, so that text in them is drawn.
-pub fn register_icon_fonts(library: &mut FontLibrary) {
+/// The faces of icon fonts that were registered in a library with no data, to be fetched when an icon
+/// of their family is first made. [`attach`](Self::attach) them once the library is shared: without
+/// that they never come.
+#[must_use = "the icon fonts are not fetched until this is attached to the shared library"]
+pub struct IconFontDownloads {
+    faces: Vec<(FontId, String, String)>,
+}
+
+/// A face that waits to be fetched, in a library that is shared.
+struct PendingFace {
+    library: Weak<FontLibrary>,
+    font: FontId,
+    family: String,
+    url: String,
+    started: bool,
+}
+
+fn pending_faces() -> &'static Mutex<Vec<PendingFace>> {
+    static PENDING: OnceLock<Mutex<Vec<PendingFace>>> = OnceLock::new();
+
+    PENDING.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+impl IconFontDownloads {
+    /// Says which library the pending faces are in, now that it is shared. Nothing is fetched yet.
+    pub fn attach(self, library: &Arc<FontLibrary>) {
+        let mut pending = pending_faces().lock().expect("the pending icon fonts");
+
+        // The libraries that are gone have no use for their faces.
+        pending.retain(|face| face.library.strong_count() > 0);
+
+        for (font, family, url) in self.faces {
+            pending.push(PendingFace {
+                library: Arc::downgrade(library),
+                font,
+                family,
+                url,
+                started: false,
+            });
+        }
+    }
+}
+
+/// Registers the fonts of the icon sets in `library`, so that text in them is drawn. A face that is
+/// an address ([`IconFont::Url`]) is registered with no data: it is fetched when an icon of its family
+/// is first made, once the result is attached to the shared library.
+pub fn register_icon_fonts(library: &mut FontLibrary) -> IconFontDownloads {
     let registry = registry().lock().expect("the registry of icon sets");
+    let mut downloads = Vec::new();
 
     for family in &registry.families {
-        for (weight, data) in &family.faces {
+        for (weight, face) in &family.faces {
             let description = FontDescription {
                 family: family.name.clone(),
                 weight: *weight,
@@ -329,10 +408,56 @@ pub fn register_icon_fonts(library: &mut FontLibrary) {
 
             // A face that is not a font is left out; the registration checked nothing of it. The
             // glyphs of an icon font are icons, so text in it does not fall back to other fonts.
-            if let Ok(id) = library.register(data.clone(), 0, description) {
-                library.mark_icon_font(id);
+            match face {
+                FaceData::Data(data) => {
+                    if let Ok(id) = library.register(data.clone(), 0, description) {
+                        library.mark_icon_font(id);
+                    }
+                }
+                FaceData::Url(url) => {
+                    let id = library.register_pending(description);
+
+                    library.mark_icon_font(id);
+                    downloads.push((id, family.name.clone(), url.clone()));
+                }
             }
         }
+    }
+
+    IconFontDownloads { faces: downloads }
+}
+
+/// Starts to fetch the faces of `family` that are not there, once: the first icon made in it is what
+/// asks for them.
+fn fetch_family(family: &str) {
+    let wanted: Vec<(Arc<FontLibrary>, FontId, String)> = {
+        let mut pending = pending_faces().lock().expect("the pending icon fonts");
+
+        pending
+            .iter_mut()
+            .filter(|face| !face.started && face.family == family)
+            .filter_map(|face| {
+                face.started = true;
+
+                Some((face.library.upgrade()?, face.font, face.url.clone()))
+            })
+            .collect()
+    };
+
+    for (library, font, url) in wanted {
+        let address = url.clone();
+
+        // The answer comes on the thread of a pool, or of the page: the UI thread gets the font,
+        // which is also what wakes the loop to show it.
+        let _ = elg_net::fetch(&url, elg_net::FetchOptions::default(), move |result| {
+            elg_core::ui_tasks::post_ui_task(move || {
+                let given = result.and_then(|response| library.provide(font, response.body));
+
+                if let Err(error) = given {
+                    elg_core::log_warning(&format!("the icon font {address}: {error}"));
+                }
+            });
+        });
     }
 }
 
@@ -343,8 +468,17 @@ pub(crate) struct ResolvedIcon {
     pub layers: Vec<(String, f32)>,
 }
 
-/// The icon a name is of: `set.name`, or `name` in the default set, and `.variant` after it.
+/// The icon a name is of: `set.name`, or `name` in the default set, and `.variant` after it. The
+/// first icon of a family whose fonts are to be fetched starts the fetch.
 pub(crate) fn resolve(system_name: &str) -> Result<ResolvedIcon, Error> {
+    let icon = lookup(system_name)?;
+
+    fetch_family(&icon.family);
+
+    Ok(icon)
+}
+
+fn lookup(system_name: &str) -> Result<ResolvedIcon, Error> {
     let registry = registry().lock().expect("the registry of icon sets");
     let parts: Vec<&str> = system_name.split('.').collect();
     let mut set_name = registry.default.as_str();

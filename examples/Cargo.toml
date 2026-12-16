@@ -32,6 +32,12 @@ path = "counter.rs"
 name = "hotpatch"
 path = "hotpatch.rs"
 
+# The icons in a page: their fonts are fetched when the first is made (`cargo xtask web icons_web`).
+[[example]]
+name = "icons_web"
+path = "icons_web.rs"
+crate-type = ["cdylib"]
+
 # The counter in a page: `cargo xtask web counter_web`. A library for the browser (see the file).
 [[example]]
 name = "counter_web"
