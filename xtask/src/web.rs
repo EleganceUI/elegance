@@ -99,6 +99,7 @@ fn build(options: &Options) -> Option<PathBuf> {
     }
 
     copy_icon_fonts(&folder)?;
+    copy_extended_fonts(&folder)?;
 
     let page = fs::read_to_string("examples/web/index.html").ok()?;
     let page = page.replace("{{example}}", &options.example);
@@ -164,6 +165,26 @@ fn build_variant(options: &Options, target: &Path, out: &Path, webgl: bool) -> O
 fn copy_icon_fonts(folder: &Path) -> Option<()> {
     let from = Path::new("crates/elg-ui/assets/phosphor");
     let to = folder.join("assets").join("phosphor");
+
+    fs::create_dir_all(&to).ok()?;
+
+    for entry in fs::read_dir(from).ok()?.flatten() {
+        let path = entry.path();
+
+        if path.extension().is_some_and(|extension| extension == "ttf") {
+            fs::copy(&path, to.join(path.file_name()?)).ok()?;
+        }
+    }
+
+    Some(())
+}
+
+/// Where the page looks for the extended Inter and JetBrains Mono (`assets/fonts/` beside it): the
+/// Greek, Cyrillic and other characters that the bundled Latin fonts lack, fetched when the first
+/// text has one.
+fn copy_extended_fonts(folder: &Path) -> Option<()> {
+    let from = Path::new("crates/elg-ui/assets/fonts/extended");
+    let to = folder.join("assets").join("fonts");
 
     fs::create_dir_all(&to).ok()?;
 

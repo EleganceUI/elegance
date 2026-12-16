@@ -219,9 +219,25 @@ impl Fonts {
     /// `platform_family`, if it has one), the fonts of the icon sets, and the bundled Inter and
     /// JetBrains Mono, which text falls back to for the glyphs and the fonts that are not there. With
     /// no `platform_family`, or one that `library` has no face of, the platform font is Inter.
-    pub fn bundled(mut library: FontLibrary, platform_family: Option<&str>) -> Self {
-        super::bundled::register_bundled(&mut library);
+    pub fn bundled(library: FontLibrary, platform_family: Option<&str>) -> Self {
+        Self::bundled_at(
+            library,
+            platform_family,
+            super::bundled::default_extended_base(),
+        )
+    }
 
+    /// [`bundled`](Self::bundled), with the address of the extended Inter and JetBrains Mono (the
+    /// files of `assets/fonts/extended/`, which have Greek, Cyrillic and the rest of what the bundled
+    /// Latin fonts lack) given: `extended_base` is where the first text with a character of theirs
+    /// fetches them from, as `https://example.com/fonts/`. None: there are none to fetch, which is
+    /// so on a desktop, where the system has fonts for those characters.
+    pub fn bundled_at(
+        mut library: FontLibrary,
+        platform_family: Option<&str>,
+        extended_base: Option<&str>,
+    ) -> Self {
+        let extended = super::bundled::register_bundled(&mut library, extended_base);
         let downloads = super::sources::register_sources(&mut library);
         let family = platform_family
             .filter(|family| {
@@ -231,7 +247,7 @@ impl Fonts {
             })
             .unwrap_or(super::bundled::INTER);
 
-        Self::assemble(library, family.to_owned(), Some(downloads))
+        Self::assemble(library, family.to_owned(), Some((downloads, extended)))
     }
 
     /// The same, with the fonts of the icon sets that are registered now added to `library`: icons
@@ -244,15 +260,22 @@ impl Fonts {
     fn assemble(
         mut library: FontLibrary,
         platform_family: String,
-        fonts: Option<super::sources::FontDownloads>,
+        fonts: Option<(
+            super::sources::FontDownloads,
+            Option<super::bundled::ExtendedFonts>,
+        )>,
     ) -> Self {
         let icons = crate::graphics::icons::register_icon_fonts(&mut library);
         let library = Arc::new(library);
 
         icons.attach(&library);
 
-        if let Some(fonts) = fonts {
+        if let Some((fonts, extended)) = fonts {
             fonts.attach(&library);
+
+            if let Some(extended) = extended {
+                extended.attach(&library);
+            }
         }
 
         Self::new(library, platform_family)

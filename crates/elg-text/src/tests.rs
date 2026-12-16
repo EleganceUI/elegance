@@ -555,3 +555,48 @@ fn slots_for_a_font_that_is_not_here_yet_are_found_once_it_says_what_it_is() {
     // Once: the slots have their font.
     assert!(library.provide_described(&slots, NOTO).is_err());
 }
+
+#[test]
+fn a_lazy_fallback_is_asked_for_once_by_the_first_character_it_has_and_found_when_it_comes() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    const PRIMARY: &[u8] = include_bytes!("../tests/data/Primary.ttf");
+    const NOTO: &[u8] = include_bytes!("../tests/data/NotoSans-Regular-golden.ttf");
+
+    let description = FontDescription {
+        family: "Primary".to_owned(),
+        weight: Weight::REGULAR,
+        italic: false,
+    };
+    let mut library = FontLibrary::new();
+
+    library.register(PRIMARY, 0, description).unwrap();
+
+    let slots = library.register_pending_slots(MOST_WEIGHTS);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let tags = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (counter, seen) = (asked.clone(), tags.clone());
+
+    // Capital letters are in the font that is to come; the primary font has only "a" and "b".
+    library.add_lazy_fallback(slots[0], vec![0x41..=0x5A], 7);
+    library.set_lazy_hook(Arc::new(move |tag| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        seen.lock().unwrap().push(tag);
+    }));
+
+    // A character of the range that nothing draws asks for the font, and only the first does.
+    assert_eq!(library.font_for('T', false), None);
+    assert_eq!(library.font_for('Q', false), None);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert_eq!(*tags.lock().unwrap(), [7]);
+
+    // One outside every range asks for nothing.
+    assert_eq!(library.font_for('\u{4e2d}', false), None);
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+    library.provide_described(&slots, NOTO).unwrap();
+
+    assert_eq!(library.font_for('T', false), Some(slots[0]));
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "it was asked for once");
+}

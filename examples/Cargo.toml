@@ -35,6 +35,11 @@ path = "hotpatch.rs"
 name = "effects"
 path = "effects.rs"
 
+# The bundled fonts: Inter, its italic, JetBrains Mono, Greek and Cyrillic.
+[[example]]
+name = "text"
+path = "text.rs"
+
 # Icons, whose fonts are fetched when the first is made where they are not in the program (the web).
 [[example]]
 name = "icons"

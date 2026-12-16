@@ -42,6 +42,20 @@ fn with_no_font_of_its_own_the_platform_font_is_inter_at_every_weight() {
 }
 
 #[test]
+fn inter_has_an_italic_that_is_found_for_italic_text() {
+    let fonts = inter_only();
+    let upright = fonts.resolve(&Font::inter(15.0, 400_u16)).unwrap();
+    let slanted = fonts
+        .resolve(&Font::inter(15.0, 400_u16).italic(true))
+        .unwrap();
+    let library = fonts.library();
+
+    assert_ne!(upright, slanted);
+    assert!(library.description(slanted).unwrap().italic);
+    assert!(!library.description(upright).unwrap().italic);
+}
+
+#[test]
 fn the_mono_font_gives_every_character_the_same_room() {
     let fonts = inter_only();
     let narrow = width_of(&fonts, Font::mono(15.0, 400_u16), "iiiiiiii");
@@ -74,10 +88,10 @@ fn a_glyph_the_font_has_not_is_drawn_from_inter_and_a_family_that_is_not_there_i
     let fonts = Fonts::bundled(library, Some("Noto"));
     let inter = fonts.resolve(&Font::inter(15.0, 400_u16)).unwrap();
 
-    // The test font has no Greek; Inter has.
+    // The test font has no accented letters; Inter has.
     let run = fonts
         .library()
-        .shape_with_fallback(noto, "\u{3a9}", 15.0)
+        .shape_with_fallback(noto, "\u{e9}", 15.0)
         .expect("a run");
 
     assert!(

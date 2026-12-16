@@ -22,6 +22,7 @@ pub use bitmap::BitmapGlyph;
 pub use boundaries::{character_boundary, paragraph_around, word_around};
 pub use colour::{ColourColour, ColourFill, ColourGlyph, ColourPaint, ColourStop};
 pub use describe::{FontFace, MOST_WEIGHTS, describe_font};
+pub use fallback::LazyHook;
 pub use field::{FIELD_EM_PIXELS, FIELD_PADDING, FIELD_RANGE, FieldKind, GlyphField};
 pub use font::{FontDescription, FontId, FontLibrary, Metrics, Weight};
 pub use glyph_cache::{CacheKey, GlyphCache, stable_hash};

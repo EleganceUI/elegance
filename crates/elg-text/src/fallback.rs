@@ -22,6 +22,19 @@ pub(crate) struct Fallbacks {
     pub(crate) icons: Vec<FontId>,
     /// The font for a character and whether it is wanted as emoji, once it was looked for.
     pub(crate) found: std::sync::Mutex<std::collections::HashMap<(char, bool), Option<FontId>>>,
+    /// Fonts of the chain that are fetched when a glyph that nothing has is one they have.
+    lazy: Vec<LazyFallback>,
+    /// What is told when one of them is wanted.
+    lazy_hook: Option<LazyHook>,
+}
+
+/// What is told of a lazy fallback that a character asked for: the `tag` it was added with.
+pub type LazyHook = std::sync::Arc<dyn Fn(usize) + Send + Sync>;
+
+struct LazyFallback {
+    ranges: Vec<std::ops::RangeInclusive<u32>>,
+    tag: usize,
+    asked: std::sync::atomic::AtomicBool,
 }
 
 impl FontLibrary {
@@ -36,6 +49,52 @@ impl FontLibrary {
     pub fn add_emoji_font(&mut self, font: FontId) {
         self.fallbacks.emoji.push(font);
         self.forget_found();
+    }
+
+    /// Adds a font of the chain that is not here yet: `font` (a slot of a font being fetched, the one
+    /// for the regular weight) is tried like any other, and has nothing until its data comes. The
+    /// first time a character in `ranges` is wanted that no font before it has, the hook set with
+    /// [`set_lazy_hook`](Self::set_lazy_hook) is told `tag`, once, so that it can be fetched.
+    pub fn add_lazy_fallback(
+        &mut self,
+        font: FontId,
+        ranges: Vec<std::ops::RangeInclusive<u32>>,
+        tag: usize,
+    ) {
+        self.fallbacks.chain.push(font);
+        self.fallbacks.lazy.push(LazyFallback {
+            ranges,
+            tag,
+            asked: std::sync::atomic::AtomicBool::new(false),
+        });
+        self.forget_found();
+    }
+
+    /// Sets what is told when a lazy fallback is wanted (see
+    /// [`add_lazy_fallback`](Self::add_lazy_fallback)). It may be called from any thread that lays
+    /// text out, and must not wait.
+    pub fn set_lazy_hook(&mut self, hook: LazyHook) {
+        self.fallbacks.lazy_hook = Some(hook);
+    }
+
+    /// Asks for the first lazy fallback that has `c` and has not been asked for yet.
+    fn ask_lazy(&self, c: char) {
+        use std::sync::atomic::Ordering;
+
+        let Some(hook) = &self.fallbacks.lazy_hook else {
+            return;
+        };
+
+        let wanted = self.fallbacks.lazy.iter().find(|lazy| {
+            lazy.ranges.iter().any(|range| range.contains(&(c as u32)))
+                && !lazy.asked.load(Ordering::Acquire)
+        });
+
+        if let Some(lazy) = wanted
+            && !lazy.asked.swap(true, Ordering::AcqRel)
+        {
+            hook(lazy.tag);
+        }
     }
 
     /// Says that the glyphs of `font` are icons: text in it never falls back to another font.
@@ -259,6 +318,10 @@ impl FontLibrary {
         }
 
         let found = self.search(c, emoji);
+
+        if found.is_none() && !emoji {
+            self.ask_lazy(c);
+        }
 
         if let Ok(mut cache) = self.fallbacks.found.lock() {
             cache.insert((c, emoji), found);

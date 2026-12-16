@@ -69,7 +69,8 @@ The web is the one other case, and `target_arch = "wasm32"` is written only wher
 nothing else can say so: in `elg-platform` (the `web` module and the seam of `system`), in the clock and log
 seams of `elg-core` (and its check that unwinding is on, which the web has not), in `elg-net` (which has no
 `ureq` there), in the async start of the GPU context, in the source of the built-in icon fonts in `elg-ui`'s
-`graphics/icons.rs` (embedded everywhere but the web, where they are fetched unless `embedded-icons` is on), and in
+`graphics/icons.rs` (embedded everywhere but the web, where they are fetched unless `embedded-icons` is on) and of the
+extended Inter and JetBrains Mono in `text/bundled.rs` (fetched on the web, where the system has no fonts for them), and in
 `elg-app`, where `lib.rs` leaves out the modules of the desktop (`native`, `fonts`) and `web.rs` is the page's.
 
 ## Decisions that are settled
@@ -81,8 +82,10 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.
-- Every app bundles Inter and JetBrains Mono (subsets of the variable fonts, `crates/elg-ui/assets/fonts/`): they
-  are what text falls back to for a glyph or a font that is not there. `Font::platform` is the default font, Inter
+- Every app bundles the Latin part of Inter (upright and italic) and JetBrains Mono (subsets of the variable fonts,
+  `crates/elg-ui/assets/fonts/`): they are what text falls back to for a glyph or a font that is not there. Greek,
+  Cyrillic and the rest are two more files that are not in the program, fetched on the web when a text first has such
+  a character. `Font::platform` is the default font, Inter
   on the web and the system's on a desktop; there is no `Font::system`.
 - Rendering is wgpu, pinned to exactly `=31.0.1`: GPU image interop uses wgpu-hal hooks that semver
   does not cover.
