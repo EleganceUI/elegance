@@ -107,7 +107,7 @@ impl TooltipStyle for DefaultTooltipStyle {
     fn make_body(&self, tooltip: TooltipConfiguration) -> View {
         tooltip
             .content()
-            .font(Font::system(12.0, Weight::Regular))
+            .font(Font::platform(12.0, Weight::Regular))
             .foreground_style(ThemeColor::Primary)
             .padding_insets(EdgeInsets::symmetric(8.0, 5.0))
             .background_in(ThemeColor::Surface, Shape::rounded_rectangle(5.0))

@@ -21,9 +21,10 @@ const WEIGHTS: [u16; 4] = [300, 400, 600, 700];
 /// never set in it by name: they are in the chain of fallbacks.
 const FALLBACK_FAMILY: &str = "Fallback";
 
-/// The system font at each weight, and the fonts of the icon sets. None where the system has no
-/// font that can be read.
-pub(crate) fn system_fonts() -> Option<Fonts> {
+/// The system font at each weight where the system has one that can be read, its fallbacks, the
+/// fonts of the icon sets and the bundled Inter and JetBrains Mono. Where the system has no font
+/// the platform font is Inter.
+pub(crate) fn platform_fonts() -> Fonts {
     let mut library = FontLibrary::new();
 
     register_faces(&mut library, |weight| system_font_candidates(weight, false));
@@ -31,13 +32,13 @@ pub(crate) fn system_fonts() -> Option<Fonts> {
     if library.is_empty() {
         warn_no_system_font();
 
-        return None;
+        return Fonts::bundled(library, None);
     }
 
     register_fallbacks(&mut library, emoji_font_candidates(), true);
     register_fallbacks(&mut library, fallback_font_candidates(), false);
 
-    Some(Fonts::with_icons(library, SYSTEM_FAMILY))
+    Fonts::bundled(library, Some(SYSTEM_FAMILY))
 }
 
 /// Adds the fonts that exist among `candidates`, in order, as the fallbacks of the library, or as
@@ -129,7 +130,7 @@ mod tests {
 
         assert!(file.is_file());
 
-        let fonts = system_fonts().expect("a system with a font file has fonts");
+        let fonts = platform_fonts();
         let body = fonts.resolve(&Font::body());
         let bold = fonts.resolve(&Font::headline());
 
@@ -171,9 +172,12 @@ mod tests {
         use elg_render::display::Command;
         use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
 
-        let Some(fonts) = system_fonts() else {
+        // Inter would draw it where the system has no font; this is about the system's.
+        if system_font_file(400, false).is_none() {
             return;
-        };
+        }
+
+        let fonts = platform_fonts();
         let mut environment = EnvironmentValues::new();
 
         environment.set::<FontsKey>(Some(fonts));
@@ -197,8 +201,7 @@ mod tests {
             drawn,
             "no glyphs: the file is {:?}; {}; commands {commands:?}",
             system_font_file(400, false),
-            system_fonts()
-                .map_or_else(|| "no fonts".to_owned(), |fonts| describe_body_font(&fonts)),
+            describe_body_font(&platform_fonts()),
         );
     }
 
@@ -408,7 +411,7 @@ mod tests {
         environment.set::<FontsKey>(Some(Fonts::new(Arc::new(library), SYSTEM_FAMILY)));
 
         let tree = TreeRef::new();
-        let text = Text::new("a\u{1F600}").font(elg_ui::Font::system(40.0, 400_u16));
+        let text = Text::new("a\u{1F600}").font(elg_ui::Font::platform(40.0, 400_u16));
         let mount = Mount::new(&tree, &text.into_view(), environment);
         let proposal = ProposedSize {
             width: Some(300.0),

@@ -8,6 +8,7 @@ use elg_platform::web::{
     show_failure,
 };
 use elg_render::gpu::{EffectsSetting, GpuOptions};
+use elg_ui::Fonts;
 
 impl App {
     /// Runs the app in the element of the page with the id `mount`, which has the size of the
@@ -36,6 +37,11 @@ impl App {
     }
 
     async fn start_web(self, mount: &str) -> Result<(), Error> {
+        // An app that brought no fonts has Inter, which is in the program.
+        if self.fonts.borrow().is_none() {
+            *self.fonts.borrow_mut() = Some(Fonts::bundled(elg_text::FontLibrary::new(), None));
+        }
+
         // The canvas is made first: the graphics are chosen for it.
         let platform = WebPlatform::new(mount)?;
         let handles = platform.first_window_handles().ok_or_else(|| {

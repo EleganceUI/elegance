@@ -417,7 +417,7 @@ impl IntoView for VideoControls {
                 String::from("Can't play this video")
             }
         })
-        .font(Font::system(12.0, Weight::Regular))
+        .font(Font::platform(12.0, Weight::Regular))
         .into_view()
         .fixed_size(true, true);
         let for_value = player.clone();

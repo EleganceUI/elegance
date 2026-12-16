@@ -79,6 +79,9 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.
+- Every app bundles Inter and JetBrains Mono (subsets of the variable fonts, `crates/elg-ui/assets/fonts/`): they
+  are what text falls back to for a glyph or a font that is not there. `Font::platform` is the default font, Inter
+  on the web and the system's on a desktop; there is no `Font::system`.
 - Rendering is wgpu, pinned to exactly `=31.0.1`: GPU image interop uses wgpu-hal hooks that semver
   does not cover.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.

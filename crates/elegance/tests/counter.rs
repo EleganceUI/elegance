@@ -149,7 +149,7 @@ fn Counter() -> impl IntoView {
 
     elg! {
         VStack(spacing: 16) {
-            Text("{count}").font(Font::system(56.0, .bold))
+            Text("{count}").font(Font::platform(56.0, .bold))
             HStack {
                 Button("−", move || count -= 1)
                 Button("+", move || count += 1)

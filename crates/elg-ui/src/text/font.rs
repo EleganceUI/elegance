@@ -55,7 +55,7 @@ impl From<u16> for Weight {
     }
 }
 
-/// A font: a family, where an empty one is the system font, a size in points, a weight and
+/// A font: a family, where an empty one is the platform font, a size in points, a weight and
 /// whether it is slanted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Font {
@@ -72,9 +72,20 @@ impl Default for Font {
 }
 
 impl Font {
-    /// The system font.
-    pub fn system(size: f32, weight: impl Into<Weight>) -> Self {
+    /// The font of the platform: Inter on the web, and on a desktop the font of the system. It is
+    /// what text is drawn with unless it is given another, and what [`Font::default`] is.
+    pub fn platform(size: f32, weight: impl Into<Weight>) -> Self {
         Self::custom("", size, weight)
+    }
+
+    /// Inter, which is in every app.
+    pub fn inter(size: f32, weight: impl Into<Weight>) -> Self {
+        Self::custom(super::bundled::INTER, size, weight)
+    }
+
+    /// JetBrains Mono, which is in every app.
+    pub fn mono(size: f32, weight: impl Into<Weight>) -> Self {
+        Self::custom(super::bundled::MONO, size, weight)
     }
 
     /// A font of a family that was registered.
@@ -127,47 +138,47 @@ impl Font {
     }
 
     pub fn large_title() -> Self {
-        Self::system(30.0, Weight::Bold)
+        Self::platform(30.0, Weight::Bold)
     }
 
     pub fn title() -> Self {
-        Self::system(24.0, Weight::Semibold)
+        Self::platform(24.0, Weight::Semibold)
     }
 
     pub fn title2() -> Self {
-        Self::system(20.0, Weight::Semibold)
+        Self::platform(20.0, Weight::Semibold)
     }
 
     pub fn title3() -> Self {
-        Self::system(17.0, Weight::Semibold)
+        Self::platform(17.0, Weight::Semibold)
     }
 
     pub fn headline() -> Self {
-        Self::system(15.0, Weight::Semibold)
+        Self::platform(15.0, Weight::Semibold)
     }
 
     pub fn body() -> Self {
-        Self::system(15.0, Weight::Regular)
+        Self::platform(15.0, Weight::Regular)
     }
 
     pub fn callout() -> Self {
-        Self::system(14.0, Weight::Regular)
+        Self::platform(14.0, Weight::Regular)
     }
 
     pub fn subheadline() -> Self {
-        Self::system(13.0, Weight::Regular)
+        Self::platform(13.0, Weight::Regular)
     }
 
     pub fn footnote() -> Self {
-        Self::system(12.0, Weight::Regular)
+        Self::platform(12.0, Weight::Regular)
     }
 
     pub fn caption() -> Self {
-        Self::system(12.0, Weight::Regular)
+        Self::platform(12.0, Weight::Regular)
     }
 
     pub fn caption2() -> Self {
-        Self::system(11.0, Weight::Regular)
+        Self::platform(11.0, Weight::Regular)
     }
 }
 
@@ -181,57 +192,76 @@ impl EnvironmentKey for FontKey {
     const NAME: &'static str = "elg.font";
 
     fn default_value(environment: &EnvironmentValues) -> Font {
-        Font::system(
+        Font::platform(
             environment.token_font_size("classic.font.default.size"),
             Weight::new(environment.token_font_weight("classic.font.default.weight")),
         )
     }
 }
 
-/// The fonts that are registered and the family that the system font is drawn with.
+/// The fonts that are registered and the family that the platform font is drawn with.
 #[derive(Clone)]
 pub struct Fonts {
     library: Arc<FontLibrary>,
-    system_family: String,
+    platform_family: String,
 }
 
 impl Fonts {
-    /// `library` has the fonts, and the faces of `system_family` are the system font.
-    pub fn new(library: Arc<FontLibrary>, system_family: impl Into<String>) -> Self {
+    /// `library` has the fonts, and the faces of `platform_family` are the platform font.
+    pub fn new(library: Arc<FontLibrary>, platform_family: impl Into<String>) -> Self {
         Self {
             library,
-            system_family: system_family.into(),
+            platform_family: platform_family.into(),
         }
+    }
+
+    /// The fonts of an app: those of `library` (the platform font among them, as the faces of
+    /// `platform_family`, if it has one), the fonts of the icon sets, and the bundled Inter and
+    /// JetBrains Mono, which text falls back to for the glyphs and the fonts that are not there. With
+    /// no `platform_family`, or one that `library` has no face of, the platform font is Inter.
+    pub fn bundled(mut library: FontLibrary, platform_family: Option<&str>) -> Self {
+        super::bundled::register_bundled(&mut library);
+
+        let family = platform_family
+            .filter(|family| {
+                library
+                    .find(family, elg_text::Weight::REGULAR, false)
+                    .is_some()
+            })
+            .unwrap_or(super::bundled::INTER);
+
+        Self::with_icons(library, family)
     }
 
     /// The same, with the fonts of the icon sets that are registered now added to `library`: icons
     /// are drawn with them.
-    pub fn with_icons(mut library: FontLibrary, system_family: impl Into<String>) -> Self {
+    pub fn with_icons(mut library: FontLibrary, platform_family: impl Into<String>) -> Self {
         let downloads = crate::graphics::icons::register_icon_fonts(&mut library);
         let library = Arc::new(library);
 
         downloads.attach(&library);
 
-        Self::new(library, system_family)
+        Self::new(library, platform_family)
     }
 
     pub fn library(&self) -> &Arc<FontLibrary> {
         &self.library
     }
 
-    /// The registered face that draws `font`: of its family, or the system font's when the family
-    /// is empty or has no face, with the nearest weight.
+    /// The registered face that draws `font`: of its family, or the platform font's when the family
+    /// is empty or has no face (a font that has not come yet), with the nearest weight.
     pub fn resolve(&self, font: &Font) -> Option<FontId> {
         let weight = elg_text::Weight(font.weight.value());
         let family = if font.family.is_empty() {
-            &self.system_family
+            &self.platform_family
         } else {
             &font.family
         };
 
-        self.library
-            .find(family, weight, font.italic)
-            .or_else(|| self.library.find(&self.system_family, weight, font.italic))
+        self.library.find(family, weight, font.italic).or_else(|| {
+            self.library
+                .find(&self.platform_family, weight, font.italic)
+        })
     }
 }
 
@@ -239,7 +269,7 @@ impl std::fmt::Debug for Fonts {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Fonts")
             .field("fonts", &self.library.len())
-            .field("system_family", &self.system_family)
+            .field("platform_family", &self.platform_family)
             .finish()
     }
 }

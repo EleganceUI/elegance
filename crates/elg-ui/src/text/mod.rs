@@ -1,5 +1,6 @@
 //! The text view: a string in a font and a colour, laid out in the room it is given.
 
+pub(crate) mod bundled;
 pub(crate) mod editor;
 pub(crate) mod field_state;
 pub(crate) mod font;

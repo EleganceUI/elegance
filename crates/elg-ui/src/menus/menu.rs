@@ -401,7 +401,7 @@ impl IntoView for MenuItem {
         let picture = self.image.map(|image| {
             image
                 .into_view()
-                .font(Font::system(15.0, Weight::Regular))
+                .font(Font::platform(15.0, Weight::Regular))
                 .frame(16.0, 16.0)
         });
         let leading = match (check, picture) {
@@ -414,7 +414,7 @@ impl IntoView for MenuItem {
                 .into_view(),
         };
         let hint = Text::new(self.shortcut.clone())
-            .font(Font::system(12.0, Weight::Regular))
+            .font(Font::platform(12.0, Weight::Regular))
             .foreground_style(ThemeColor::Tertiary)
             .into_view();
         let trailing = match self.shortcut.static_value() {

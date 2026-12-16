@@ -98,15 +98,15 @@ fn the_font_comes_from_the_environment_and_a_text_can_have_its_own() {
     let big = Shown::new(
         &Text::new("Save")
             .into_view()
-            .font(Font::system(30.0, Weight::Regular)),
+            .font(Font::platform(30.0, Weight::Regular)),
         environment.clone(),
     )
     .size(None);
     let own = Shown::new(
         &Text::new("Save")
-            .font(Font::system(30.0, Weight::Regular))
+            .font(Font::platform(30.0, Weight::Regular))
             .into_view()
-            .font(Font::system(8.0, Weight::Regular)),
+            .font(Font::platform(8.0, Weight::Regular)),
         environment,
     )
     .size(None);

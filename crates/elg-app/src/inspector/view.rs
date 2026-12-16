@@ -13,7 +13,7 @@ use std::rc::Rc;
 
 /// The font of the inspector: small, as it is a tool.
 fn small() -> Font {
-    Font::system(12.0, Weight::Regular)
+    Font::platform(12.0, Weight::Regular)
 }
 
 pub(crate) fn view(model: &Rc<Model>) -> View {
@@ -41,7 +41,7 @@ pub(crate) fn view(model: &Rc<Model>) -> View {
         .spacing(8)
         .child(
             Text::new(model.title.clone())
-                .font(Font::system(12.0, Weight::Semibold))
+                .font(Font::platform(12.0, Weight::Semibold))
                 .line_limit(1),
         )
         .child(Spacer::new())
@@ -129,7 +129,7 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
     let content = HStack::new()
         .spacing(6)
         .child(fold.frame(12, 14))
-        .child(Text::new(row.info.name.clone()).font(Font::system(12.0, Weight::Semibold)))
+        .child(Text::new(row.info.name.clone()).font(Font::platform(12.0, Weight::Semibold)))
         .child(
             Text::new(row.info.detail.clone())
                 .line_limit(1)

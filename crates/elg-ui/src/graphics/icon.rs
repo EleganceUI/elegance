@@ -40,5 +40,5 @@ impl Icon {
 pub fn icon(icon: Icon, size: f32, weight: Weight) -> View {
     Image::system(icon.name())
         .into_view()
-        .font(Font::system(size, weight))
+        .font(Font::platform(size, weight))
 }

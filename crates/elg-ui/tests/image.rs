@@ -255,8 +255,8 @@ fn an_icon_is_a_glyph_that_takes_the_size_of_the_font_and_a_label_has_a_gap_and_
 
         window.tree.frame(window.root).expect("placed").size()
     };
-    let small = size(Font::system(15.0, 400u16));
-    let large = size(Font::system(30.0, 400u16));
+    let small = size(Font::platform(15.0, 400u16));
+    let large = size(Font::platform(30.0, 400u16));
 
     assert!(small.width > 5.0 && small.height > 10.0, "{small:?}");
     assert!(

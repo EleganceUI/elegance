@@ -168,7 +168,7 @@ struct SegmentStyle {
 impl ButtonStyle for SegmentStyle {
     fn make_body(&self, button: ButtonConfiguration) -> View {
         let font = Prop::from_environment(|environment: &EnvironmentValues| {
-            Font::system(
+            Font::platform(
                 environment.token_font_size("classic.font.picker.segment.size"),
                 crate::text::font::Weight::new(
                     environment.token_font_weight("classic.font.picker.segment.weight"),

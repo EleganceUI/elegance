@@ -481,7 +481,7 @@ fn text_is_drawn_in_the_foreground_colour_where_its_glyphs_are() {
     environment.set::<elg_ui::FontsKey>(Some(fonts.clone()));
 
     let view = elg_ui::Text::new("MMMM")
-        .font(elg_ui::Font::system(30.0, elg_ui::Weight::Bold))
+        .font(elg_ui::Font::platform(30.0, elg_ui::Weight::Bold))
         .foreground_style(red())
         .into_view();
     let pixels = render_with(&context, &view, environment, Some(fonts));

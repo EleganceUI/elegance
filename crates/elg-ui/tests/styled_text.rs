@@ -223,7 +223,7 @@ fn the_font_and_the_colour_come_from_the_environment_of_the_view() {
     let plain = StyledText::new(["Save"]).into_view();
     let bigger = StyledText::new(["Save"])
         .into_view()
-        .font(Font::system(30.0, Weight::Regular));
+        .font(Font::platform(30.0, Weight::Regular));
     let coloured = StyledText::new(["Save"])
         .into_view()
         .foreground_style(green);
@@ -240,13 +240,13 @@ fn the_font_and_the_colour_come_from_the_environment_of_the_view() {
 
 #[test]
 fn a_change_of_the_font_makes_the_text_lay_out_again() {
-    let font = State::new(Font::system(15.0, Weight::Regular));
+    let font = State::new(Font::platform(15.0, Weight::Regular));
     let view = StyledText::new(["Save"]).into_view().font(font);
     let shown = Shown::new(&view, environment_with_fonts());
 
     assert!(near(shown.size(None).height, 20.43));
 
-    font.set(Font::system(30.0, Weight::Regular));
+    font.set(Font::platform(30.0, Weight::Regular));
     flush_effects();
 
     assert!(near(shown.size(None).height, 40.86));
@@ -413,7 +413,7 @@ fn an_attachment_is_a_square_of_its_size_in_the_middle_of_the_line_where_its_tex
     let red = reds(&commands);
     let library = test_fonts().library().clone();
     let font = test_fonts()
-        .resolve(&Font::system(15.0, Weight::Regular))
+        .resolve(&Font::platform(15.0, Weight::Regular))
         .unwrap();
     let before = library.shape(font, "ab ", 15.0).unwrap().width();
     let side = 1.25 * 15.0;

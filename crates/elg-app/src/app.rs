@@ -169,9 +169,9 @@ impl App {
             ));
         }
 
-        // An app that brought no fonts draws text with the system's.
+        // An app that brought no fonts draws text with the platform's, and Inter where that has no glyph.
         if self.fonts.borrow().is_none() {
-            *self.fonts.borrow_mut() = crate::fonts::system_fonts();
+            *self.fonts.borrow_mut() = Some(crate::fonts::platform_fonts());
         }
 
         let platform = on_main_thread(elg_platform::system_platform)?;

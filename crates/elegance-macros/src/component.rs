@@ -49,7 +49,7 @@ fn option_inner(ty: &Type) -> bool {
 }
 
 // `#[prop(default)]` or `#[prop(default = expr)]`, where `expr` may use the DSL's leading-dot
-// names: `#[prop(default = .compact)]`, `#[prop(default = Font::system(12.0, .bold))]`.
+// names: `#[prop(default = .compact)]`, `#[prop(default = Font::platform(12.0, .bold))]`.
 fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Option<TokenStream>> {
     let mut default = None;
     let mut error = None;
