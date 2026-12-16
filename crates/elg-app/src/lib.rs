@@ -6,6 +6,7 @@ mod backend;
 mod custom_frame;
 mod error;
 mod facts;
+#[cfg(not(target_arch = "wasm32"))]
 mod fonts;
 mod fullscreen;
 #[cfg(feature = "hotreload")]
@@ -15,6 +16,8 @@ mod inspector;
 #[cfg(not(feature = "inspector"))]
 #[path = "inspector_off.rs"]
 mod inspector;
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
 mod popup;
 mod run;
 mod text_input;

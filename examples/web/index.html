@@ -45,18 +45,25 @@
       // address that is not a secure page (WebGL has no such rule).
       const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
       const folder = adapter ? "pkg" : "pkg-webgl";
-      let init, start;
+      let init;
 
-      // Gone once the app has drawn its first frame, which is the turn after `start` returns.
+      // The program starts itself (its `main` runs when the module is made) and says in `data-elegance`
+      // of this element how it went: `ready` once it has started, and `failed` when it could not. The
+      // splash is gone two frames after, when the first frame is on the canvas.
+      const started = () => new Promise((resolve) => {
+        const look = () => document.documentElement.dataset.elegance ? resolve() : requestAnimationFrame(look);
+
+        look();
+      });
       const dropSplash = () =>
         requestAnimationFrame(() =>
           requestAnimationFrame(() => document.getElementById("splash")?.remove()));
 
       try {
-        ({ default: init, start } = await import(`./${folder}/{{example}}.js`));
+        ({ default: init } = await import(`./${folder}/{{example}}.js`));
         await init();
         performance.mark("elegance:module-ready");
-        await start("app");
+        await started();
         dropSplash();
       } catch (error) {
         console.error(error);

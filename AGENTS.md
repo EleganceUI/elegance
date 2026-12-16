@@ -20,8 +20,10 @@ change; they say what is settled, how the code is built, and how work gets check
   `rustup target add` installs). It is not in `ci`: run it when a change could bring in what the web has not
   (a thread to wait on, `Instant`, a library of the desktop). The web build has no unwinding: a panic ends it.
   Lint it too: `cargo clippy --target wasm32-unknown-unknown -p elg-platform -p elg-app -- -D warnings`.
-- `cargo xtask web [EXAMPLE] [--release] [--serve [PORT]]` builds an example (default `counter_web`) for the
-  browser, makes its module with `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library),
+- `cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]` builds an example (default
+  `counter`) for the browser. It is the same program as on a desktop: an app is written once, `App::run()`
+  starts it on every platform (in a page it goes to the element `app`, which is made where there is none,
+  and the call returns), and no example is written for the web. The task makes its module with `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library),
   and with `--serve` serves it on `localhost`. It builds each page twice: `pkg/` draws with the browser's
   WebGPU alone, and `pkg-webgl/` (the `webgl` feature, about 0.8 MB more gzipped) adds WebGL; the page loads
   the second only where WebGPU gives no adapter. Both draw on a canvas with the one renderer (a CPU renderer
@@ -68,7 +70,7 @@ nothing else can say so: in `elg-platform` (the `web` module and the seam of `sy
 seams of `elg-core` (and its check that unwinding is on, which the web has not), in `elg-net` (which has no
 `ureq` there), in the async start of the GPU context, in the source of the built-in icon fonts in `elg-ui`'s
 `graphics/icons.rs` (embedded everywhere but the web, where they are fetched unless `embedded-icons` is on), and in
-`elg-app`'s `web.rs`.
+`elg-app`, where `lib.rs` leaves out the modules of the desktop (`native`, `fonts`) and `web.rs` is the page's.
 
 ## Decisions that are settled
 

@@ -10,8 +10,9 @@ use std::time::Duration;
 
 const TARGET: &str = "wasm32-unknown-unknown";
 
-/// The example that the page of `examples/web/` loads, unless another is named.
-const DEFAULT_EXAMPLE: &str = "counter_web";
+/// The example that the page of `examples/web/` loads, unless another is named: an ordinary example
+/// of `examples/`, which is the same program as on a desktop.
+const DEFAULT_EXAMPLE: &str = "counter";
 
 const DEFAULT_PORT: u16 = 8080;
 

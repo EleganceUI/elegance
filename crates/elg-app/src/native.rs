@@ -1,0 +1,45 @@
+//! Running an app on a desktop: in the windows of the system, on the thread that is the process's
+//! main thread. (In a page the same call is in `web.rs`.)
+
+use crate::{App, SurfaceBackend};
+use elg_core::{Error, ErrorKind};
+use elg_render::gpu::GpuOptions;
+use std::process::ExitCode;
+
+impl App {
+    pub(crate) fn run_here(&self) -> Result<ExitCode, Error> {
+        // Before the platform is made, which only one can be.
+        if crate::run::running() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "App::run(): an app is already running in this process",
+            ));
+        }
+
+        // An app that brought no fonts draws text with the platform's, and Inter where that has no glyph.
+        if self.fonts.borrow().is_none() {
+            *self.fonts.borrow_mut() = Some(crate::fonts::platform_fonts());
+        }
+
+        let platform = on_main_thread(elg_platform::system_platform)?;
+        let backend = SurfaceBackend {
+            options: GpuOptions::from_env(),
+        };
+
+        self.run_with(platform, Box::new(backend))
+    }
+}
+
+/// Makes the platform, which the window system only lets the main thread do. A refusal is reported
+/// as the misuse it is, not as a panic.
+fn on_main_thread<P>(make: impl FnOnce() -> Result<P, Error>) -> Result<P, Error> {
+    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
+
+    match made {
+        Ok(platform) => platform,
+        Err(_) => Err(Error::new(
+            ErrorKind::Usage,
+            "App::run() must be called on the process's main thread",
+        )),
+    }
+}

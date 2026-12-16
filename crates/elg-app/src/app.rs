@@ -1,9 +1,8 @@
 //! The app: windows, an error handler, and a run.
 
-use crate::{AppError, Backend, SurfaceBackend, WindowContent, WindowDesc};
+use crate::{AppError, Backend, WindowContent, WindowDesc};
 use elg_core::{Error, ErrorAction, ErrorKind};
 use elg_platform::Platform;
-use elg_render::gpu::GpuOptions;
 use elg_ui::Fonts;
 use std::cell::RefCell;
 use std::process::ExitCode;
@@ -160,28 +159,14 @@ impl App {
     /// with one; a panic the handler ends it with is raised again here.
     ///
     /// This must be called on the process's main thread. Only one app runs in a process at a time.
+    ///
+    /// In a page the same call starts the app in the element with the id `app` (which is made where
+    /// the page has none) and returns at once, with success: the page runs the app from then on, and
+    /// says in the attribute `data-elegance` of its root element how it went. The program is the same
+    /// on every platform.
     pub fn run(&self) -> Result<ExitCode, Error> {
-        // Before the platform is made, which only one can be.
-        if crate::run::running() {
-            return Err(Error::new(
-                ErrorKind::Usage,
-                "App::run(): an app is already running in this process",
-            ));
-        }
-
-        // An app that brought no fonts draws text with the platform's, and Inter where that has no glyph.
-        if self.fonts.borrow().is_none() {
-            *self.fonts.borrow_mut() = Some(crate::fonts::platform_fonts());
-        }
-
-        let platform = on_main_thread(elg_platform::system_platform)?;
-        let backend = SurfaceBackend {
-            options: GpuOptions::from_env(),
-        };
-
-        self.run_with(platform, Box::new(backend))
+        self.run_here()
     }
-
     /// Like [`run`](Self::run), on the platform and graphics backend it is given, which is how tests
     /// and embedding run an app. It does not check which thread it is on.
     pub fn run_with(
@@ -209,19 +194,5 @@ impl App {
         }
 
         crate::run::run(self, platform, backend)
-    }
-}
-
-/// Makes the platform, which the window system only lets the main thread do. A refusal is reported
-/// as the misuse it is, not as a panic.
-fn on_main_thread<P>(make: impl FnOnce() -> Result<P, Error>) -> Result<P, Error> {
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
-
-    match made {
-        Ok(platform) => platform,
-        Err(_) => Err(Error::new(
-            ErrorKind::Usage,
-            "App::run() must be called on the process's main thread",
-        )),
     }
 }

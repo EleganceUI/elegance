@@ -4,13 +4,43 @@
 use crate::{App, InlineBackend, Step};
 use elg_core::{Error, ErrorKind, log_error};
 use elg_platform::web::{
-    Scheduler, WebPlatform, explain_missing_webgpu, init, mark, mark_state, query_param,
-    show_failure,
+    Scheduler, WebPlatform, default_mount, explain_missing_webgpu, init, mark, mark_state,
+    query_param, show_failure,
 };
 use elg_render::gpu::{EffectsSetting, GpuOptions};
 use elg_ui::Fonts;
+use std::cell::RefCell;
 
 impl App {
+    /// Moves what the app has to a new app, leaving this one empty: for a run that outlives the call
+    /// that starts it, as one in a page does.
+    pub(crate) fn detach(&self) -> App {
+        App {
+            windows: RefCell::new(self.windows.take()),
+            error_handler: self.error_handler.clone(),
+            quit: self.quit.clone(),
+            fonts: RefCell::new(self.fonts.take()),
+            menu_bar: self.menu_bar.clone(),
+            desktop: RefCell::new(self.desktop.take()),
+            inspector: std::cell::Cell::new(self.inspector.get()),
+            running: std::cell::Cell::new(false),
+        }
+    }
+
+    /// What [`run`](Self::run) does in a page: the app goes to the element with the id `app` and
+    /// is started there, and the call returns.
+    pub(crate) fn run_here(&self) -> Result<std::process::ExitCode, Error> {
+        let app = self.detach();
+        let mount = default_mount();
+
+        wasm_bindgen_futures::spawn_local(async move {
+            // The failure is in the page, and in the console; there is no one to return it to.
+            let _ = app.run_web(&mount).await;
+        });
+
+        Ok(std::process::ExitCode::SUCCESS)
+    }
+
     /// Runs the app in the element of the page with the id `mount`, which has the size of the
     /// window, and which the canvas of the app fills. It returns when the app is started: the page
     /// runs it from then on, a turn at a time, until the app ends. The word `ready` is in the

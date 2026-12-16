@@ -11,20 +11,14 @@ autoexamples = false
 
 [dependencies]
 elegance.workspace = true
+elg-geometry.workspace = true
+elg-paint.workspace = true
 
 [features]
 # For the example that is patched while it runs, which `dx` builds: `--features hotreload`.
 hotreload = ["elegance/hotreload"]
 # For the pages of the web: WebGL where the browser has no WebGPU (`cargo xtask web` builds both).
 webgl = ["elegance/webgl"]
-
-# What a page needs: the counter of the web, which a page loads as a module.
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen.workspace = true
-wasm-bindgen-futures.workspace = true
-elg-text.workspace = true
-elg-paint.workspace = true
-elg-geometry.workspace = true
 
 # A counter, the smallest app.
 [[example]]
@@ -36,23 +30,15 @@ path = "counter.rs"
 name = "hotpatch"
 path = "hotpatch.rs"
 
-# Gradients, shadows, blur, a path and a rotation in a page, to compare WebGPU with WebGL.
+# Gradients, shadows, blur, a path and a rotation: what the renderer has beyond rectangles and text.
 [[example]]
-name = "effects_web"
-path = "effects_web.rs"
-crate-type = ["cdylib"]
+name = "effects"
+path = "effects.rs"
 
-# The icons in a page: their fonts are fetched when the first is made (`cargo xtask web icons_web`).
+# Icons, whose fonts are fetched when the first is made where they are not in the program (the web).
 [[example]]
-name = "icons_web"
-path = "icons_web.rs"
-crate-type = ["cdylib"]
-
-# The counter in a page: `cargo xtask web counter_web`. A library for the browser (see the file).
-[[example]]
-name = "counter_web"
-path = "counter_web.rs"
-crate-type = ["cdylib"]
+name = "icons"
+path = "icons.rs"
 
 [lints]
 workspace = true

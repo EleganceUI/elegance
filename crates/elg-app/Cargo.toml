@@ -23,6 +23,9 @@ dioxus-devtools = { workspace = true, optional = true }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 elg-platform = { workspace = true, features = ["system"] }
 
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures.workspace = true
+
 [features]
 default = ["inspector"]
 # The inspector, the developer tool that F12 opens. Without it its code is left out, and F12 is

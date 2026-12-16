@@ -1124,9 +1124,6 @@ dependencies = [
  "elegance",
  "elg-geometry",
  "elg-paint",
- "elg-text",
- "wasm-bindgen",
- "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -1163,6 +1160,7 @@ dependencies = [
  "elg-text",
  "elg-ui",
  "subsecond",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

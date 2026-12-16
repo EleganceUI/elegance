@@ -221,3 +221,25 @@ pub fn query_param(name: &str) -> Option<String> {
         .find(|(key, _)| *key == name)
         .map(|(_, value)| value.to_owned())
 }
+
+/// The id of the element that a page's app goes in unless it says another: the one with the id `app`,
+/// which is made (filling the page, in its body) where the page has none.
+pub fn default_mount() -> String {
+    const ID: &str = "app";
+
+    let Some(document) = web_sys::window().and_then(|window| window.document()) else {
+        return ID.to_owned();
+    };
+
+    if document.get_element_by_id(ID).is_none()
+        && let Some(body) = document.body()
+        && let Ok(element) = document.create_element("div")
+    {
+        element.set_id(ID);
+
+        let _ = element.set_attribute("style", "position:fixed;inset:0");
+        let _ = body.append_child(&element);
+    }
+
+    ID.to_owned()
+}

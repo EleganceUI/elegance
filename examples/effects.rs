@@ -1,12 +1,10 @@
-//! Gradients, shadows, blur, a path and a rotation, for the browser: `cargo xtask web effects_web
-//! --serve`. It is what the renderer has beyond rectangles and text, to be compared between WebGPU
-//! and WebGL. On other targets this file is empty.
-#![cfg(target_arch = "wasm32")]
+//! Gradients, shadows, blur, a path and a rotation: what the renderer has beyond rectangles and text,
+//! to see on a desktop (`cargo run -p elegance-examples --example effects`) and in a page
+//! (`cargo xtask web effects --serve`, with `?effects=full` in the address for all of them).
 
 use elegance::prelude::*;
 use elg_geometry::{FillRule, Path, Point};
 use elg_paint::{Color, GradientStop, LinearGradient, RadialGradient, Shadow, ShapeStyle, Stops};
-use wasm_bindgen::prelude::*;
 
 fn color(r: f32, g: f32, b: f32) -> Color {
     Color::new(r, g, b, 1.0)
@@ -116,15 +114,9 @@ fn gallery() -> View {
         .into_view()
 }
 
-/// Runs the page in the element of the page with the id `mount`.
-#[wasm_bindgen]
-pub async fn start(mount: String) -> Result<(), JsValue> {
+fn main() -> Result<std::process::ExitCode, Error> {
     let app = App::new();
 
     app.window(WindowDesc::new("Effects").size(420, 260), Gallery);
-
-    app.into_inner()
-        .run_web(&mount)
-        .await
-        .map_err(|error| JsValue::from_str(&error.to_string()))
+    app.run()
 }
