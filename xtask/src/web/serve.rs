@@ -402,11 +402,11 @@ mod tests {
 
         assert_eq!(file_for(folder, "/"), Some(folder.join("index.html")));
         assert_eq!(
-            file_for(folder, "/pkg/a.wasm"),
-            Some(folder.join("pkg").join("a.wasm"))
+            file_for(folder, "/gpu/a.wasm"),
+            Some(folder.join("gpu").join("a.wasm"))
         );
         assert_eq!(file_for(folder, "/../secret"), None);
-        assert_eq!(file_for(folder, "/pkg/../../secret"), None);
+        assert_eq!(file_for(folder, "/gpu/../../secret"), None);
         // An absolute path is read as one inside the folder, which is not where the system has it.
         assert_eq!(
             file_for(folder, "//etc/passwd"),
@@ -415,6 +415,6 @@ mod tests {
         assert_eq!(file_for(folder, "/a\\b"), None);
         // A drive of Windows: a part with a colon is no name of a file.
         assert_eq!(file_for(folder, "/C:/Windows/win.ini"), None);
-        assert_eq!(file_for(folder, "/pkg/C:"), None);
+        assert_eq!(file_for(folder, "/gpu/C:"), None);
     }
 }

@@ -23,12 +23,20 @@ change; they say what is settled, how the code is built, and how work gets check
 - `cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]` builds an example (default
   `counter`) for the browser. It is the same program as on a desktop: an app is written once, `App::run()`
   starts it on every platform (in a page it goes to the element `app`, which is made where there is none,
-  and the call returns), and no example is written for the web. The task makes its module with `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library),
-  and with `--serve` serves it on `localhost`. It builds each page twice: `pkg/` draws with the browser's
-  WebGPU alone, and `pkg-webgl/` (the `webgl` feature, about 0.8 MB more gzipped) adds WebGL; the page loads
-  the second only where WebGPU gives no adapter. Both draw on a canvas with the one renderer (a CPU renderer
-  for browsers with neither is not written). There is no thread, so the page runs the loop a turn at a time
-  (`SteppedRun`, `NextTurn`).
+  and the call returns), and no example is written for the web. The task makes the modules with
+  `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library) and writes the folder that a host
+  serves, `target/web/<example>/` (`dist`): `gpu/` (WebGPU alone) and `webgl/` (the `webgl` feature, about 0.8 MB
+  more gzipped; `--no-webgl` leaves it out) with a hash of their content in their file names, `assets/` (fonts
+  that the program fetches), `file.gz` copies (the `gzip` program), `manifest.json`, `_headers` and a `Caddyfile`
+  (the cache headers a host should send), and **`index.html`, which the build writes** (`xtask/src/web/page.rs`
+  and `loader.js`; there is no template to edit): the title and language come from `[package.metadata.web.<example>]`
+  in `examples/Cargo.toml`, the colours from `classic.color.background` of the token files, and the loader, inlined,
+  loads the build that the browser can run (WebGL only where WebGPU gives no adapter). `--serve` serves that folder
+  on `localhost` as a host would (compressed copies, cache headers, ETags). Both builds draw on a canvas with the
+  one renderer (a CPU renderer for browsers with neither is not written). There is no thread, so the page runs the
+  loop a turn at a time (`SteppedRun`, `NextTurn`). The window follows the system's colour scheme
+  (`Window::dark_mode`, `Event::DarkModeChanged`) on every platform, and `WindowHandle::set_title` sets its title
+  (the tab of the page on the web).
   To try a change in a browser without a GUI, drive headless Chromium over its debugging port and
   take a screenshot. `cargo xtask web-perf [EXAMPLE] [--webgl] [--cpu 4] [--kbps 1600] [--rtt 150]
   [--scheme dark]` loads the page cold and warm on a slowed network and CPU and prints the marks of the page, the
