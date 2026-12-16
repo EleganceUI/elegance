@@ -1,8 +1,8 @@
 //! The platform of a page: one window, which is a canvas in an element of it.
 
 use super::shared::{Shared, request_turn};
-use super::window::WebWindow;
-use crate::{Event, Platform, Waker, Window, WindowDesc, WindowId};
+use super::window::{WebWindow, canvas_handles, make_canvas};
+use crate::{Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
 use elg_core::{Error, ErrorKind};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -14,6 +14,9 @@ pub struct WebPlatform {
     mount: web_sys::Element,
     shared: Rc<Shared>,
     window: Option<WebWindow>,
+    /// The canvas of the first window, made with the platform so that the graphics can be made for
+    /// it before the window is.
+    spare: Option<(WindowId, web_sys::HtmlCanvasElement)>,
     next_id: u32,
 }
 
@@ -29,12 +32,22 @@ impl WebPlatform {
                 )
             })?;
 
+        let first = WindowId(1);
+        let canvas = make_canvas(first, &element)?;
+
         Ok(Self {
             mount: element,
             shared: Rc::new(Shared::default()),
             window: None,
-            next_id: 1,
+            spare: Some((first, canvas)),
+            next_id: first.0,
         })
+    }
+
+    /// The handles of the canvas that the first window will be, which is there already: what the
+    /// graphics are made for. None once the window is made.
+    pub fn first_window_handles(&self) -> Option<Handles> {
+        self.spare.as_ref().map(|(id, _)| canvas_handles(*id))
     }
 }
 
@@ -57,12 +70,14 @@ impl Platform for WebPlatform {
         let id = WindowId(self.next_id);
 
         self.next_id += 1;
-        self.window = Some(WebWindow::create(
-            id,
-            desc,
-            &self.mount,
-            self.shared.clone(),
-        )?);
+
+        // The first window is on the canvas that was made for it; one made after is on its own.
+        let canvas = match self.spare.take() {
+            Some((spare, canvas)) if spare == id => canvas,
+            _ => make_canvas(id, &self.mount)?,
+        };
+
+        self.window = Some(WebWindow::create(id, desc, canvas, self.shared.clone())?);
 
         Ok(id)
     }

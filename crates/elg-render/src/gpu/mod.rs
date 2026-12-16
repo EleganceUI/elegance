@@ -57,6 +57,9 @@ fn buffer_with_contents(
     buffer
 }
 
+/// The surface of a window, as [`GpuContext::new_for_surface`] makes it.
+pub type WindowSurface = wgpu::Surface<'static>;
+
 pub use blit::Blit;
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};

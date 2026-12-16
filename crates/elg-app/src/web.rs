@@ -2,11 +2,12 @@
 //! the turns of the loop itself, so the app is started and handed to it.
 
 use crate::{App, InlineBackend, Step};
-use elg_core::{Error, ErrorKind, LogLevel, log_error, log_message};
+use elg_core::{Error, ErrorKind, log_error};
 use elg_platform::web::{
-    Scheduler, WebPlatform, explain_missing_webgpu, init, mark, mark_state, show_failure,
+    Scheduler, WebPlatform, explain_missing_webgpu, init, mark, mark_state, query_param,
+    show_failure,
 };
-use elg_render::gpu::{GpuContext, GpuOptions};
+use elg_render::gpu::{EffectsSetting, GpuOptions};
 
 impl App {
     /// Runs the app in the element of the page with the id `mount`, which has the size of the
@@ -35,34 +36,27 @@ impl App {
     }
 
     async fn start_web(self, mount: &str) -> Result<(), Error> {
-        // WebGPU is the one way a page draws, and many browsers have none yet.
-        let context = GpuContext::new_async(GpuOptions::default()).await;
+        // The canvas is made first: the graphics are chosen for it.
+        let platform = WebPlatform::new(mount)?;
+        let handles = platform.first_window_handles().ok_or_else(|| {
+            Error::new(ErrorKind::Platform, "the page has no canvas for the window")
+        })?;
 
-        let context = match context {
-            Ok(context) => context,
+        // WebGPU where the browser has it, and WebGL where it has not (an old browser, a phone).
+        let backend = match InlineBackend::for_window(gpu_options(), handles).await {
+            Ok(backend) => backend,
             Err(error) => {
                 let why = explain_missing_webgpu().await;
 
                 return Err(Error::new(
                     ErrorKind::Gpu,
-                    format!("this page needs WebGPU: {why}\n\n({error})"),
+                    format!("this page needs WebGPU or WebGL: {why}\n\n({error})"),
                 ));
             }
         };
 
         mark("elegance:gpu-ready");
 
-        log_message(
-            LogLevel::Info,
-            &format!(
-                "the graphics adapter is {} ({:?})",
-                context.info().name,
-                context.kind()
-            ),
-        );
-
-        let platform = WebPlatform::new(mount)?;
-        let backend = InlineBackend::new(context);
         let mut run = self.start_stepped(Box::new(platform), Box::new(backend))?;
         let mount = mount.to_owned();
 
@@ -101,5 +95,20 @@ impl App {
         })?;
 
         Ok(())
+    }
+}
+
+/// The options of the graphics: `?effects=full` or `?effects=fewer` in the address of the page says
+/// which effects to draw, as `ELG_GPU_EFFECTS` does on the desktop; by default the adapter decides.
+fn gpu_options() -> GpuOptions {
+    let effects = match query_param("effects").as_deref() {
+        Some("full") => EffectsSetting::Full,
+        Some("fewer") => EffectsSetting::Fewer,
+        _ => EffectsSetting::Auto,
+    };
+
+    GpuOptions {
+        effects,
+        ..GpuOptions::default()
     }
 }

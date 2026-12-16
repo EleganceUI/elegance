@@ -2,7 +2,7 @@
 
 use elg_core::Error;
 use elg_platform::Window;
-use elg_render::gpu::{GpuContext, GpuOptions, RawWindow, SurfacePresenter};
+use elg_render::gpu::{GpuContext, GpuOptions, RawWindow, SurfacePresenter, WindowSurface};
 use elg_render::{
     FrameMailbox, OffscreenPresenter, Prepared, Record, RenderCommand, RenderThread, WindowId,
 };
@@ -75,6 +75,8 @@ impl Backend for SurfaceBackend {
 /// awaited, where the thread cannot wait for it. No thread is started, and nothing waits.
 pub struct InlineBackend {
     context: Option<GpuContext>,
+    /// The surface that the context was chosen for, which the first window is shown on.
+    surface: Option<WindowSurface>,
     recover_lost_device: bool,
 }
 
@@ -84,8 +86,48 @@ impl InlineBackend {
     pub fn new(context: GpuContext) -> Self {
         Self {
             context: Some(context),
+            surface: None,
             recover_lost_device: false,
         }
+    }
+
+    /// A backend whose graphics are chosen for the window that `handles` name, which must be there
+    /// already and stay until the run has ended: the adapter is one that can show on it, which on
+    /// the web is how the choice between WebGPU and WebGL is made (a canvas has one kind of
+    /// context, and WebGL has no adapter without a canvas).
+    pub async fn for_window(
+        options: GpuOptions,
+        handles: elg_platform::Handles,
+    ) -> Result<Self, Error> {
+        // SAFETY: the caller keeps the window, which the platform made, until the run has ended.
+        let raw = unsafe { RawWindow::new(handles.display, handles.window) };
+        let (context, surface) = GpuContext::new_for_surface_async(options, |instance| {
+            match raw.make_surface(instance) {
+                Ok(surface) => Some(surface),
+                Err(error) => {
+                    elg_core::log_warning(&format!("no surface for the window: {error}"));
+
+                    None
+                }
+            }
+        })
+        .await?;
+
+        elg_core::log_message(
+            elg_core::LogLevel::Info,
+            &format!(
+                "the graphics adapter is {} ({:?}, {:?})",
+                context.info().name,
+                context.info().backend,
+                context.kind()
+            ),
+        );
+
+        Ok(Self {
+            context: Some(context),
+            surface,
+            recover_lost_device: false,
+        })
     }
 
     /// Says whether a lost device is replaced, which waits for an adapter.
@@ -110,7 +152,8 @@ impl Backend for InlineBackend {
                 "the graphics context of this backend was used already",
             )
         })?;
-        let presenter = SurfacePresenter::new(&context, raw, None)?.transparent(see_through);
+        let presenter =
+            SurfacePresenter::new(&context, raw, self.surface.take())?.transparent(see_through);
 
         RenderThread::start_inline(
             mailbox,

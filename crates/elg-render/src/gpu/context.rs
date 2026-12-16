@@ -170,6 +170,21 @@ fn pick_adapter(
 
 /// [`pick_adapter`] for a thread that cannot wait: in a browser the adapter is a promise that the page
 /// keeps only while its one thread is free to run it.
+/// The instance. On a page it is one that has the browser's WebGPU when it gives adapters, and WebGL
+/// when it does not (a canvas gets one kind of context, so this is decided before it has either).
+#[cfg(target_arch = "wasm32")]
+async fn new_instance() -> wgpu::Instance {
+    wgpu::util::new_instance_with_webgpu_detection(
+        wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
+    )
+    .await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn new_instance() -> wgpu::Instance {
+    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+}
+
 async fn pick_adapter_async(
     instance: &wgpu::Instance,
     options: GpuOptions,
@@ -224,6 +239,9 @@ async fn open_device_async(
     let descriptor = wgpu::DeviceDescriptor {
         label: Some("elegance"),
         required_features: adapter.features() & wanted,
+        // What WebGPU promises, held down to what the adapter can do: WebGL has no compute shaders and
+        // smaller limits, and asking for more than an adapter has is an error.
+        required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
         ..Default::default()
     };
 
@@ -300,8 +318,7 @@ impl GpuContext {
         options: GpuOptions,
         make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
     ) -> Result<(Self, Option<wgpu::Surface<'static>>), Error> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance = new_instance().await;
 
         let surface = make_surface(&instance);
         let adapter = pick_adapter_async(&instance, options, surface.as_ref()).await?;

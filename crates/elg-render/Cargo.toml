@@ -19,6 +19,12 @@ bytemuck = { version = "1", features = ["derive"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
 
+[features]
+# For `wasm32` only: adds WebGL to the browser's WebGPU, for the browsers that have no WebGPU. The
+# translation of the shaders it needs is about 2 MB of code (0.8 MB compressed), so a page that
+# can do without it has a build without.
+webgl = ["wgpu/webgl"]
+
 [dev-dependencies]
 # `gvar-alloc`: a glyph with more than 32 variation tuples, as those of San Francisco have, is read
 # with the heap; without it such a glyph has no outline.

@@ -30,6 +30,8 @@ default = ["inspector"]
 inspector = []
 # On the web, embeds the built-in icon fonts (see the feature of `elg-ui`).
 embedded-icons = ["elg-ui/embedded-icons"]
+# On the web, draws with WebGL where the browser has no WebGPU (see the feature of `elg-render`).
+webgl = ["elg-render/webgl"]
 # Hot patching: `window_fn` calls the root of a window through `subsecond`, and the app connects to the
 # server of `dx serve --hot-patch`, which sends the patches. Debug builds only, and run by `dx`.
 hotreload = ["dep:subsecond", "dep:dioxus-devtools"]

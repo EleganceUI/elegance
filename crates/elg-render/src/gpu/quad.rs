@@ -112,6 +112,48 @@ pub struct Run {
     pub second: Option<wgpu::BindGroup>,
 }
 
+/// How many entries of the stop table are in a row of its texture (`STOPS_WIDTH` of the shader).
+const STOPS_WIDTH: u32 = 1024;
+
+/// The stop table as a texture of `STOPS_WIDTH` entries to a row, the rows after the last entry
+/// zero. A texture and not a storage buffer, so that the adapters that have none (WebGL) draw too.
+fn stops_texture(context: &GpuContext, stops: &[[f32; 4]]) -> wgpu::TextureView {
+    let rows = (stops.len() as u32).div_ceil(STOPS_WIDTH).max(1);
+    let mut data = stops.to_vec();
+
+    data.resize((rows * STOPS_WIDTH) as usize, [0.0; 4]);
+
+    let size = wgpu::Extent3d {
+        width: STOPS_WIDTH,
+        height: rows,
+        depth_or_array_layers: 1,
+    };
+    let texture = context.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("stops"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+
+    context.queue.write_texture(
+        texture.as_image_copy(),
+        bytemuck::cast_slice(&data),
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(STOPS_WIDTH * 16),
+            rows_per_image: Some(rows),
+        },
+        size,
+    );
+
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
 /// The pipeline, created when the first frame needs it.
 pub struct QuadPipeline {
     pipeline: wgpu::RenderPipeline,
@@ -163,10 +205,10 @@ impl QuadPipeline {
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
                     visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
                     },
                     count: None,
                 },
@@ -329,14 +371,7 @@ impl QuadPipeline {
         } else {
             stops
         };
-        let stops_buffer = super::buffer_with_contents(
-            device,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("stops"),
-                contents: bytemuck::cast_slice(stop_data),
-                usage: wgpu::BufferUsages::STORAGE,
-            },
-        );
+        let stops_view = stops_texture(context, stop_data);
         let frame = [size.0 as f32, size.1 as f32, 0.0, 0.0];
         let frame_buffer = super::buffer_with_contents(
             device,
@@ -352,7 +387,7 @@ impl QuadPipeline {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: stops_buffer.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(&stops_view),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,

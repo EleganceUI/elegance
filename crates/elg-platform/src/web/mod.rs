@@ -26,7 +26,7 @@ mod shared;
 mod window;
 
 #[cfg(target_arch = "wasm32")]
-pub use init::{explain_missing_webgpu, init, mark, mark_state, show_failure};
+pub use init::{explain_missing_webgpu, init, mark, mark_state, query_param, show_failure};
 #[cfg(target_arch = "wasm32")]
 pub use platform::WebPlatform;
 #[cfg(target_arch = "wasm32")]

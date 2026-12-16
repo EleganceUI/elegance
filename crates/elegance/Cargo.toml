@@ -25,6 +25,8 @@ inspector = ["elg-app/inspector"]
 # Hot patching of the running app, by `dx serve --hot-patch --features hotreload`: see `App::window_fn`.
 # Debug builds only.
 hotreload = ["elg-app/hotreload"]
+# On the web, draws with WebGL where the browser has no WebGPU.
+webgl = ["elg-app/webgl"]
 # On the web, embeds the built-in icon fonts: without it they are fetched when the first icon is made.
 embedded-icons = ["elg-app/embedded-icons"]
 

@@ -12,7 +12,15 @@
 // Gradient stops, two entries each: sRGB color with straight alpha, then (location, 0, 0, 0).
 // Color matrices, six entries each: the rows for red, green, blue and alpha (coefficients of r,
 // g, b, a in sRGB with straight alpha), then the offsets, then padding.
-@group(1) @binding(0) var<storage, read> stops: array<vec4f>;
+@group(1) @binding(0) var stops_table: texture_2d<f32>;
+
+// The table is a texture and not a storage buffer, which WebGL has none of: the entries are laid in
+// rows of `STOPS_WIDTH`, and read without filtering.
+const STOPS_WIDTH: i32 = 1024;
+
+fn stops_at(index: i32) -> vec4f {
+    return textureLoad(stops_table, vec2i(index % STOPS_WIDTH, index / STOPS_WIDTH), 0);
+}
 
 // A second image: a snapshot of what the pass drew before (materials, blend modes), or a layer's
 // content beside its inner shadow. Unused otherwise (a transparent texel).
@@ -187,13 +195,13 @@ fn from_straight_srgb(c: vec4f) -> vec4f {
 // linear color in sRGB with straight alpha, as CSS filters are.
 fn apply_matrix(c: vec4f, index: i32) -> vec4f {
     let v = to_straight_srgb(c);
-    let out = vec4f(dot(stops[index], v), dot(stops[index + 1], v), dot(stops[index + 2], v),
-                    dot(stops[index + 3], v)) + stops[index + 4];
+    let out = vec4f(dot(stops_at(index), v), dot(stops_at(index + 1), v), dot(stops_at(index + 2), v),
+                    dot(stops_at(index + 3), v)) + stops_at(index + 4);
     return from_straight_srgb(out);
 }
 
 fn stop_color(index: i32) -> vec4f {
-    let c = stops[2 * index];
+    let c = stops_at(2 * index);
     return vec4f(c.rgb * c.a, c.a);
 }
 
@@ -203,13 +211,13 @@ fn gradient_color(in: Varyings, position: f32) -> vec4f {
     let count = i32(in.extra.x);
     let t = clamp(position, 0.0, 1.0);
     var previous = stop_color(first);
-    var previous_location = stops[2 * first + 1].x;
+    var previous_location = stops_at(2 * first + 1).x;
     if (t <= previous_location) {
         return to_linear(previous);
     }
     for (var i = 1; i < count; i++) {
         let color = stop_color(first + i);
-        let location = stops[2 * (first + i) + 1].x;
+        let location = stops_at(2 * (first + i) + 1).x;
         if (t <= location) {
             let f = (t - previous_location) / max(location - previous_location, 1e-6);
             return to_linear(mix(previous, color, f));

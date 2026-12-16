@@ -66,31 +66,10 @@ impl WebWindow {
     pub(super) fn create(
         id: WindowId,
         desc: &WindowDesc,
-        mount: &web_sys::Element,
+        canvas: HtmlCanvasElement,
         shared: Rc<Shared>,
     ) -> Result<Self, Error> {
         let document = dom::document()?;
-        let canvas: HtmlCanvasElement = document
-            .create_element("canvas")
-            .map_err(|error| js_error("the canvas was not made", error))?
-            .dyn_into()
-            .map_err(|_| Error::new(ErrorKind::Platform, "a canvas is not a canvas"))?;
-
-        // The handle that wgpu finds the canvas by, and the keyboard.
-        for (name, value) in [
-            ("data-raw-handle", id.0.to_string()),
-            ("tabindex", "0".into()),
-        ] {
-            canvas
-                .set_attribute(name, &value)
-                .map_err(|error| js_error("the canvas was refused an attribute", error))?;
-        }
-
-        canvas.style().set_css_text(CANVAS_STYLE);
-        mount
-            .append_child(&canvas)
-            .map_err(|error| js_error("the canvas was not put in the page", error))?;
-
         let state = Rc::new(State::new(id, canvas, shared, desc.size));
         let listeners = state.listen(&document)?;
         let observer = state.observe()?;
@@ -106,6 +85,45 @@ impl WebWindow {
     /// when there is one. The browser says of the first itself; the second it does not say.
     pub(super) fn refresh(&self) {
         self.state.refresh();
+    }
+}
+
+/// Makes the canvas of the window `id` and puts it in `mount`. It is in the document when this
+/// returns, which the graphics library needs to find it by its handle, and which is before the
+/// window is made: the graphics are chosen for a canvas, so it must be there first.
+pub(super) fn make_canvas(
+    id: WindowId,
+    mount: &web_sys::Element,
+) -> Result<HtmlCanvasElement, Error> {
+    let canvas: HtmlCanvasElement = dom::document()?
+        .create_element("canvas")
+        .map_err(|error| js_error("the canvas was not made", error))?
+        .dyn_into()
+        .map_err(|_| Error::new(ErrorKind::Platform, "a canvas is not a canvas"))?;
+
+    // The handle that wgpu finds the canvas by, and the keyboard.
+    for (name, value) in [
+        ("data-raw-handle", id.0.to_string()),
+        ("tabindex", "0".into()),
+    ] {
+        canvas
+            .set_attribute(name, &value)
+            .map_err(|error| js_error("the canvas was refused an attribute", error))?;
+    }
+
+    canvas.style().set_css_text(CANVAS_STYLE);
+    mount
+        .append_child(&canvas)
+        .map_err(|error| js_error("the canvas was not put in the page", error))?;
+
+    Ok(canvas)
+}
+
+/// The handles that name the canvas of the window `id`, which `make_canvas` made.
+pub(super) fn canvas_handles(id: WindowId) -> Handles {
+    Handles {
+        display: RawDisplayHandle::Web(WebDisplayHandle::new()),
+        window: RawWindowHandle::Web(WebWindowHandle::new(id.0)),
     }
 }
 
@@ -511,9 +529,6 @@ impl Window for WebWindow {
     }
 
     fn handles(&self) -> Result<Handles, Error> {
-        Ok(Handles {
-            display: RawDisplayHandle::Web(WebDisplayHandle::new()),
-            window: RawWindowHandle::Web(WebWindowHandle::new(self.state.id.0)),
-        })
+        Ok(canvas_handles(self.state.id))
     }
 }

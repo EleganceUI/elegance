@@ -208,3 +208,16 @@ pub fn mark(name: &str) {
         let _ = performance.mark(name);
     }
 }
+
+/// The value of `name` in the query string of the page (`?name=value`), if it has one. Nothing is
+/// decoded: it is for words such as `full`.
+pub fn query_param(name: &str) -> Option<String> {
+    let search = web_sys::window()?.location().search().ok()?;
+
+    search
+        .trim_start_matches('?')
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.to_owned())
+}
