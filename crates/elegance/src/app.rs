@@ -40,14 +40,6 @@ impl App {
     }
 }
 
-impl App {
-    /// The app of the layer below, for what takes the app itself and not a reference to it, as
-    /// running it in a page does (`run_web`).
-    pub fn into_inner(self) -> elg_app::App {
-        self.0
-    }
-}
-
 impl Deref for App {
     type Target = elg_app::App;
 

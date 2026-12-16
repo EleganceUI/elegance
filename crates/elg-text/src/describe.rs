@@ -25,6 +25,13 @@ pub struct FontFace {
 /// Reads what the font at `index` of `data` says of itself. An error when it is not a font or has
 /// no family name.
 pub fn describe_font(data: &[u8], index: u32) -> Result<FontFace, Error> {
+    // The files that web fonts come in, which this does not read: say so, and not "not a font".
+    if matches!(data.get(..4), Some(b"wOFF" | b"wOF2")) {
+        return Err(Error::resource(
+            "the font is a WOFF or WOFF2 file, which cannot be read: give a TrueType or OpenType file (.ttf, .otf)",
+        ));
+    }
+
     let face = ttf_parser::Face::parse(data, index)
         .map_err(|e| Error::resource(format!("the font data cannot be read: {e}")))?;
 

@@ -48,7 +48,7 @@ impl App {
     /// when something went wrong that ended it.
     ///
     /// The app makes one window, with no popups of their own, as there are none on a page.
-    pub async fn run_web(self, mount: &str) -> Result<(), Error> {
+    pub(crate) async fn run_web(self, mount: &str) -> Result<(), Error> {
         init(mount);
         mark("elegance:program-started");
 

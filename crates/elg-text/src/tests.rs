@@ -490,6 +490,11 @@ fn a_font_says_what_it_is_and_the_library_registers_it_by_that() {
     );
     assert!(describe_font(b"not a font", 0).is_err());
 
+    // The files of web fonts are refused, and the error says why.
+    let woff2 = describe_font(b"wOF2\0\0\0\0", 0).unwrap_err();
+
+    assert!(woff2.message().contains("WOFF"), "{}", woff2.message());
+
     // Registered with no description of the caller's, the faces are found by what they say.
     let mut library = FontLibrary::new();
 

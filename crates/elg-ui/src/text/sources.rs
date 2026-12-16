@@ -27,7 +27,9 @@ fn add(source: Source) {
 }
 
 /// Has the app use the font at `url`: it is fetched (on the web by the browser, so the address is
-/// subject to its rules of origin), and what the file says it is names its family.
+/// subject to its rules of origin), and what the file says it is names its family. TrueType and
+/// OpenType files (`.ttf`, `.otf`) are read; WOFF and WOFF2, which most hosts of web fonts serve, are
+/// not, and a file that is one is refused with a message that says so.
 pub fn register_font_url(url: impl Into<String>) {
     add(Source::Url(url.into()));
 }

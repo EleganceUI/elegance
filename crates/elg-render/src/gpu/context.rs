@@ -305,11 +305,46 @@ fn can_draw_full_effects(
         && mask.flags.sample_count_supported(super::MASK_SAMPLES)
 }
 
-fn resolve_effects(setting: EffectsSetting, kind: AdapterKind) -> Effects {
-    match (setting, kind) {
+/// The effects to draw, and whether to say that the adapter cannot do the full ones: what the
+/// setting says, and for `Auto` what the adapter can do (a CPU one, or one that cannot draw into float
+/// textures, gets the cheaper ones). `Full` is always full: where the adapter cannot do it, that is
+/// said and the failures are for the caller to see.
+fn choose_effects(
+    setting: EffectsSetting,
+    kind: AdapterKind,
+    can_draw_full: bool,
+) -> (Effects, bool) {
+    let resolved = match (setting, kind) {
         (EffectsSetting::Full, _) | (EffectsSetting::Auto, AdapterKind::Gpu) => Effects::Full,
         (EffectsSetting::Fewer, _) | (EffectsSetting::Auto, AdapterKind::Cpu) => Effects::Fewer,
+    };
+
+    if resolved == Effects::Full && !can_draw_full {
+        return match setting {
+            EffectsSetting::Auto => (Effects::Fewer, true),
+            _ => (Effects::Full, true),
+        };
     }
+
+    (resolved, false)
+}
+
+fn resolve_effects(setting: EffectsSetting, adapter: &wgpu::Adapter) -> Effects {
+    let can_draw_full = can_draw_full_effects(|f| adapter.get_texture_format_features(f));
+    let (effects, say) = choose_effects(setting, kind_of(&adapter.get_info()), can_draw_full);
+
+    if say {
+        elg_core::log_warning(match effects {
+            Effects::Fewer => {
+                "the adapter cannot draw into float textures: blurs and shadows are left out"
+            }
+            Effects::Full => {
+                "full effects were asked for, but the adapter cannot draw into float textures"
+            }
+        });
+    }
+
+    effects
 }
 
 impl GpuContext {
@@ -351,17 +386,7 @@ impl GpuContext {
         let errors = Arc::new(ErrorLog::default());
         let (device, queue) = open_device_async(&adapter, &errors).await?;
 
-        let mut effects = resolve_effects(options.effects, kind_of(&info));
-
-        if effects == Effects::Full
-            && !can_draw_full_effects(|f| adapter.get_texture_format_features(f))
-        {
-            elg_core::log_warning(
-                "the adapter cannot draw into float textures: blurs and shadows are left out",
-            );
-
-            effects = Effects::Fewer;
-        }
+        let effects = resolve_effects(options.effects, &adapter);
 
         let context = Self {
             instance,
@@ -414,7 +439,7 @@ impl GpuContext {
         self.queue = queue;
 
         // A different kind of adapter changes how many effects are drawn.
-        self.effects = resolve_effects(self.options.effects, kind_of(&self.info));
+        self.effects = resolve_effects(self.options.effects, &self.adapter);
         self.errors.lost.store(false, Ordering::Relaxed);
         self.generation += 1;
 
@@ -624,6 +649,22 @@ mod tests {
         };
 
         features(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING, flags)
+    }
+
+    #[test]
+    fn full_effects_that_were_asked_for_are_kept_and_those_left_to_the_adapter_are_not() {
+        use AdapterKind::{Cpu, Gpu};
+        use EffectsSetting::{Auto, Fewer, Full};
+
+        // Left to the adapter: a GPU that cannot draw them gets the cheaper ones, and says so.
+        assert_eq!(choose_effects(Auto, Gpu, true), (Effects::Full, false));
+        assert_eq!(choose_effects(Auto, Gpu, false), (Effects::Fewer, true));
+        assert_eq!(choose_effects(Auto, Cpu, true), (Effects::Fewer, false));
+
+        // Asked for: kept, whatever the adapter can do (a test of the full effects must test them).
+        assert_eq!(choose_effects(Full, Cpu, true), (Effects::Full, false));
+        assert_eq!(choose_effects(Full, Gpu, false), (Effects::Full, true));
+        assert_eq!(choose_effects(Fewer, Gpu, false), (Effects::Fewer, false));
     }
 
     #[test]

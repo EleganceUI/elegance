@@ -262,8 +262,9 @@ impl Fonts {
         &self.library
     }
 
-    /// The registered face that draws `font`: of its family, or the platform font's when the family
-    /// is empty or has no face (a font that has not come yet), with the nearest weight.
+    /// The registered face that draws `font`: of its family, with the nearest weight. An empty family
+    /// is the platform font's. A family that has no face (a font that has not come yet) is Inter's,
+    /// which every app has, and the platform font's where it has none.
     pub fn resolve(&self, font: &Font) -> Option<FontId> {
         let weight = elg_text::Weight(font.weight.value());
         let family = if font.family.is_empty() {
@@ -272,10 +273,16 @@ impl Fonts {
             &font.family
         };
 
-        self.library.find(family, weight, font.italic).or_else(|| {
-            self.library
-                .find(&self.platform_family, weight, font.italic)
-        })
+        self.library
+            .find(family, weight, font.italic)
+            .or_else(|| {
+                self.library
+                    .find(super::bundled::INTER, weight, font.italic)
+            })
+            .or_else(|| {
+                self.library
+                    .find(&self.platform_family, weight, font.italic)
+            })
     }
 }
 

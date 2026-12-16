@@ -86,10 +86,11 @@ fn a_glyph_the_font_has_not_is_drawn_from_inter_and_a_family_that_is_not_there_i
         run.glyphs
     );
 
-    // A custom font that has not come: its family is not there, so the platform font draws.
+    // A custom font that has not come: its family is not there, so Inter draws, and what asks for
+    // no family is drawn by the platform font.
     assert_eq!(
         fonts.resolve(&Font::custom("Late", 15.0, 400_u16)),
-        Some(noto)
+        Some(inter)
     );
     assert_eq!(fonts.resolve(&Font::body()), Some(noto));
 }
