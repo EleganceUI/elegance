@@ -5,10 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <link rel="icon" href="data:," />
     <title>Elegance</title>
-    <!-- Both start at once, in parallel, and the module is compiled while it comes in. `cargo xtask web`
-         writes the name of the example in place of {{example}}. -->
-    <link rel="modulepreload" href="./pkg/{{example}}.js" />
-    <link rel="preload" href="./pkg/{{example}}_bg.wasm" as="fetch" type="application/wasm" crossorigin />
+    <script>
+      // A browser with WebGPU takes the build that has no WebGL, which is the smaller: both parts of
+      // it start now, in parallel, and the module is compiled while it comes in. `cargo xtask web`
+      // writes the name of the example in place of {{example}}.
+      if (navigator.gpu) {
+        for (const [rel, href, extra] of [
+          ["modulepreload", "./pkg/{{example}}.js", {}],
+          ["preload", "./pkg/{{example}}_bg.wasm", { as: "fetch", type: "application/wasm", crossOrigin: "" }],
+        ]) {
+          const link = Object.assign(document.createElement("link"), { rel, href }, extra);
+          document.head.append(link);
+        }
+      }
+    </script>
     <style>
       html, body { margin: 0; height: 100%; background: #f4f4f6; }
       @media (prefers-color-scheme: dark) { html, body { background: #1c1c1e; } }
@@ -28,10 +38,14 @@
     <div id="app"></div>
     <div id="splash"></div>
     <script type="module">
-      // `pkg/` is what `cargo xtask web` makes.
-      import init, { start } from "./pkg/{{example}}.js";
-
       performance.mark("elegance:page-script");
+
+      // `cargo xtask web` makes `pkg/`, which draws with WebGPU, and `pkg-webgl/`, which can also draw
+      // with WebGL. The second is for a browser that has no WebGPU or no adapter for it, and an
+      // address that is not a secure page (WebGL has no such rule).
+      const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+      const folder = adapter ? "pkg" : "pkg-webgl";
+      let init, start;
 
       // Gone once the app has drawn its first frame, which is the turn after `start` returns.
       const dropSplash = () =>
@@ -39,6 +53,7 @@
           requestAnimationFrame(() => document.getElementById("splash")?.remove()));
 
       try {
+        ({ default: init, start } = await import(`./${folder}/{{example}}.js`));
         await init();
         performance.mark("elegance:module-ready");
         await start("app");

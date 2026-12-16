@@ -21,13 +21,15 @@ const MAX_REQUEST_LINE: u64 = 8192;
 struct Options {
     example: String,
     release: bool,
+    /// Whether the page also has a build with WebGL, for the browsers that have no WebGPU.
+    webgl: bool,
     serve: Option<u16>,
 }
 
-/// `args` are what follows `web`: `[EXAMPLE] [--release] [--serve [PORT]]`.
+/// `args` are what follows `web`: `[EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]`.
 pub fn web(args: &[String]) -> bool {
     let Some(options) = parse(args) else {
-        eprintln!("usage: cargo xtask web [EXAMPLE] [--release] [--serve [PORT]]");
+        eprintln!("usage: cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]");
 
         return false;
     };
@@ -48,6 +50,7 @@ fn parse(args: &[String]) -> Option<Options> {
     let mut options = Options {
         example: DEFAULT_EXAMPLE.into(),
         release: false,
+        webgl: true,
         serve: None,
     };
     let mut args = args.iter().peekable();
@@ -55,6 +58,7 @@ fn parse(args: &[String]) -> Option<Options> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--release" => options.release = true,
+            "--no-webgl" => options.webgl = false,
             "--serve" => {
                 let port = match args.next_if(|next| !next.starts_with("--")) {
                     Some(port) => port.parse().ok()?,
@@ -71,9 +75,40 @@ fn parse(args: &[String]) -> Option<Options> {
     Some(options)
 }
 
-/// Builds the example, makes the module of it that a page loads, and puts the page beside it. The
+/// Builds the example, makes the modules of it that a page loads, and puts the page beside them. The
 /// folder that has them, which is served as it is.
+///
+/// There are two builds: `pkg/` draws with the browser's WebGPU alone, and `pkg-webgl/` also has
+/// WebGL (about 0.8 MB more to send). The page loads the second only where WebGPU gives no adapter.
 fn build(options: &Options) -> Option<PathBuf> {
+    check_bindgen_version()?;
+
+    let target =
+        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), Into::into);
+    let folder = target.join("web").join(&options.example);
+
+    // What an earlier build left is not what is served.
+    let _ = fs::remove_dir_all(&folder);
+    fs::create_dir_all(&folder).ok()?;
+
+    build_variant(options, &target, &folder.join("pkg"), false)?;
+
+    if options.webgl {
+        build_variant(options, &target, &folder.join("pkg-webgl"), true)?;
+    }
+
+    copy_icon_fonts(&folder)?;
+
+    let page = fs::read_to_string("examples/web/index.html").ok()?;
+    let page = page.replace("{{example}}", &options.example);
+
+    fs::write(folder.join("index.html"), page).ok()?;
+
+    Some(folder)
+}
+
+/// One build of the example, and the module that `wasm-bindgen` makes of it, in `out`.
+fn build_variant(options: &Options, target: &Path, out: &Path, webgl: bool) -> Option<()> {
     // A build for the page is the one tuned for size (`[profile.web]`), not the one for speed.
     let profile = if options.release { "web" } else { "debug" };
     let mut cargo = Command::new("cargo");
@@ -85,6 +120,10 @@ fn build(options: &Options) -> Option<PathBuf> {
         cargo.args(["--profile", "web"]);
     }
 
+    if webgl {
+        cargo.args(["--features", "webgl"]);
+    }
+
     if !cargo.status().is_ok_and(|status| status.success()) {
         eprintln!(
             "xtask: the build for {TARGET} failed; is the target installed (`rustup target add {TARGET}`)?"
@@ -93,21 +132,11 @@ fn build(options: &Options) -> Option<PathBuf> {
         return None;
     }
 
-    check_bindgen_version()?;
-
-    let target =
-        std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| PathBuf::from("target"), Into::into);
     let wasm = target
         .join(TARGET)
         .join(profile)
         .join("examples")
         .join(format!("{}.wasm", options.example));
-    let folder = target.join("web").join(&options.example);
-
-    // What an earlier build left is not what is served.
-    let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder).ok()?;
-
     let mut bindgen = Command::new("wasm-bindgen");
 
     bindgen.args(["--target", "web", "--out-name", &options.example]);
@@ -118,11 +147,7 @@ fn build(options: &Options) -> Option<PathBuf> {
         bindgen.args(["--remove-name-section", "--remove-producers-section"]);
     }
 
-    let bindgen = bindgen
-        .arg("--out-dir")
-        .arg(folder.join("pkg"))
-        .arg(&wasm)
-        .status();
+    let bindgen = bindgen.arg("--out-dir").arg(out).arg(&wasm).status();
 
     if !bindgen.is_ok_and(|status| status.success()) {
         eprintln!("xtask: wasm-bindgen failed on {}", wasm.display());
@@ -130,17 +155,7 @@ fn build(options: &Options) -> Option<PathBuf> {
         return None;
     }
 
-    copy_icon_fonts(&folder)?;
-
-    let page = fs::read_to_string("examples/web/index.html").ok()?;
-
-    fs::write(
-        folder.join("index.html"),
-        page.replace("{{example}}", &options.example),
-    )
-    .ok()?;
-
-    Some(folder)
+    Some(())
 }
 
 /// Where the page looks for the fonts of the built-in icons (`assets/phosphor/` beside it), which are
@@ -322,7 +337,10 @@ mod tests {
 
         assert_eq!(options.example, "other");
         assert!(options.release);
+        assert!(options.webgl, "both builds, unless one is not wanted");
         assert_eq!(options.serve, Some(9000));
+
+        assert!(!parse(&args(&["--no-webgl"])).unwrap().webgl);
 
         let options = parse(&args(&["--serve"])).unwrap();
 

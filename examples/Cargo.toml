@@ -15,12 +15,16 @@ elegance.workspace = true
 [features]
 # For the example that is patched while it runs, which `dx` builds: `--features hotreload`.
 hotreload = ["elegance/hotreload"]
+# For the pages of the web: WebGL where the browser has no WebGPU (`cargo xtask web` builds both).
+webgl = ["elegance/webgl"]
 
 # What a page needs: the counter of the web, which a page loads as a module.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
 wasm-bindgen-futures.workspace = true
 elg-text.workspace = true
+elg-paint.workspace = true
+elg-geometry.workspace = true
 
 # A counter, the smallest app.
 [[example]]
@@ -31,6 +35,12 @@ path = "counter.rs"
 [[example]]
 name = "hotpatch"
 path = "hotpatch.rs"
+
+# Gradients, shadows, blur, a path and a rotation in a page, to compare WebGPU with WebGL.
+[[example]]
+name = "effects_web"
+path = "effects_web.rs"
+crate-type = ["cdylib"]
 
 # The icons in a page: their fonts are fetched when the first is made (`cargo xtask web icons_web`).
 [[example]]
