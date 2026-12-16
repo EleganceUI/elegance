@@ -107,29 +107,53 @@ pub async fn explain_missing_webgpu() -> String {
         };
     };
 
-    match request_adapter(&gpu).await {
-        Ok(true) => {
-            "the browser gave an adapter when asked, but the graphics library did not find it"
+    // What the graphics library asks for is the high-performance adapter; a browser may give one kind
+    // and not the other, which says what to change.
+    let plain = request_adapter(&gpu, None).await;
+    let fast = request_adapter(&gpu, Some("high-performance")).await;
+
+    match (plain, fast) {
+        (Ok(Some(_)), Ok(None)) => {
+            "the browser gives an adapter when asked for any, and none when asked for the \
+             high-performance one that this page asks for"
                 .into()
         }
-        Ok(false) => "the browser has WebGPU but gave no adapter: the graphics card or its driver \
-                      is on its list of those it does not use, or hardware acceleration is off \
-                      (in Chrome: Settings, System, \"Use graphics acceleration when available\"; \
-                      chrome://gpu says what it found)"
+        (Ok(Some(info)), Ok(Some(_))) => format!(
+            "the browser gave an adapter when asked ({info}), but the graphics library did not \
+             find it or could not use it"
+        ),
+        (Ok(None), _) => "the browser has WebGPU but gave no adapter: the graphics card or its \
+                          driver is on its list of those it does not use, or hardware acceleration \
+                          is off (in Chrome: Settings, System, \"Use graphics acceleration when \
+                          available\"; chrome://gpu says what it found)"
             .into(),
-        Err(error) => format!("the browser has WebGPU but refused to give an adapter: {error}"),
+        (Err(error), _) | (_, Err(error)) => {
+            format!("the browser has WebGPU but refused to give an adapter: {error}")
+        }
     }
 }
 
-/// Asks `gpu.requestAdapter()`; true when it gave one.
-async fn request_adapter(gpu: &JsValue) -> Result<bool, String> {
+/// Asks `gpu.requestAdapter()`, with the power preference if one is given: a word for the adapter
+/// when it gave one (its vendor, architecture and whether it is the browser's fallback), None when it
+/// gave none.
+async fn request_adapter(gpu: &JsValue, power: Option<&str>) -> Result<Option<String>, String> {
     let request = js_sys::Reflect::get(gpu, &JsValue::from_str("requestAdapter"))
         .ok()
         .and_then(|function| function.dyn_into::<js_sys::Function>().ok())
         .ok_or("`requestAdapter` is missing")?;
 
+    let options = js_sys::Object::new();
+
+    if let Some(power) = power {
+        let _ = js_sys::Reflect::set(
+            &options,
+            &JsValue::from_str("powerPreference"),
+            &JsValue::from_str(power),
+        );
+    }
+
     let promise = request
-        .call0(gpu)
+        .call1(gpu, &options)
         .map_err(|error| format!("{error:?}"))?
         .dyn_into::<js_sys::Promise>()
         .map_err(|_| "`requestAdapter` gave no promise")?;
@@ -138,5 +162,40 @@ async fn request_adapter(gpu: &JsValue) -> Result<bool, String> {
         .await
         .map_err(|error| format!("{error:?}"))?;
 
-    Ok(!adapter.is_null() && !adapter.is_undefined())
+    if adapter.is_null() || adapter.is_undefined() {
+        return Ok(None);
+    }
+
+    Ok(Some(describe_adapter(&adapter)))
+}
+
+/// The vendor, architecture and kind of an adapter, as far as the browser says.
+fn describe_adapter(adapter: &JsValue) -> String {
+    let info = js_sys::Reflect::get(adapter, &JsValue::from_str("info")).unwrap_or(JsValue::NULL);
+    let text = |name: &str| {
+        js_sys::Reflect::get(&info, &JsValue::from_str(name))
+            .ok()
+            .and_then(|value| value.as_string())
+            .filter(|value| !value.is_empty())
+    };
+
+    let fallback = js_sys::Reflect::get(&info, &JsValue::from_str("isFallbackAdapter"))
+        .ok()
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+
+    let mut parts: Vec<String> = ["vendor", "architecture", "device", "description"]
+        .iter()
+        .filter_map(|name| text(name))
+        .collect();
+
+    if fallback {
+        parts.push("a fallback (software) adapter".into());
+    }
+
+    if parts.is_empty() {
+        "no details given".into()
+    } else {
+        parts.join(", ")
+    }
 }
