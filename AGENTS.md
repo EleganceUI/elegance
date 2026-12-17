@@ -27,8 +27,8 @@ change; they say what is settled, how the code is built, and how work gets check
   `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library) and writes the folder that a host
   serves, `target/web/<example>/` (`dist`): `gpu/` (WebGPU alone) and `webgl/` (the `webgl` feature, about 0.8 MB
   more gzipped; `--no-webgl` leaves it out) with a hash of their content in their file names, `assets/` (fonts
-  that the program fetches), `file.gz` copies (the `gzip` program), `manifest.json`, `_headers` and a `Caddyfile`
-  (the cache headers a host should send), and **`index.html`, which the build writes** (`xtask/src/web/page.rs`
+  that the program fetches), `file.br` and `file.gz` copies (the `brotli` and `gzip` programs; the build says so
+  when one is missing), `manifest.json`, `_headers` and a `Caddyfile` (the cache headers a host should send), and **`index.html`, which the build writes** (`xtask/src/web/page.rs`
   and `loader.js`; there is no template to edit): the title and language come from `[package.metadata.web.<example>]`
   in `examples/Cargo.toml`, the colours from `classic.color.background` of the token files, and the loader, inlined,
   loads the build that the browser can run (WebGL only where WebGPU gives no adapter). `--serve` serves that folder

@@ -280,11 +280,20 @@ mod tests {
 
     /// A folder with a page (and its gzipped copy) and a hashed file, served on a port of its own.
     fn served() -> (std::net::SocketAddr, PathBuf) {
-        let folder = std::env::temp_dir().join(format!("elg-serve-{}", std::process::id()));
+        // One folder for each call: the tests run side by side, and the tag of a file is its size and
+        // time, which another test writing the same file would change.
+        static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+        let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder =
+            std::env::temp_dir().join(format!("elg-serve-{}-{number}", std::process::id()));
 
         fs::create_dir_all(folder.join("gpu")).unwrap();
         fs::write(folder.join("index.html"), b"<html>plain</html>").unwrap();
         fs::write(folder.join("index.html.gz"), b"gzipped bytes").unwrap();
+        fs::write(folder.join("app.js"), b"plain code").unwrap();
+        fs::write(folder.join("app.js.gz"), b"gzipped code").unwrap();
+        fs::write(folder.join("app.js.br"), b"brotli code").unwrap();
         fs::write(folder.join("gpu").join("a.0123456789.js"), b"code").unwrap();
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -320,6 +329,23 @@ mod tests {
             String::from_utf8_lossy(&reply[..split]).to_lowercase(),
             reply[split + 4..].to_vec(),
         )
+    }
+
+    #[test]
+    fn a_client_that_takes_brotli_gets_the_brotli_copy_before_the_gzipped_one() {
+        let (address, _folder) = served();
+        let get = |extra: &str| format!("GET /app.js HTTP/1.1\r\nHost: x\r\n{extra}\r\n");
+
+        let (head, body) = ask(address, &get("Accept-Encoding: gzip, br\r\n"));
+
+        assert!(head.contains("content-encoding: br"), "{head}");
+        assert!(head.contains("vary: accept-encoding"), "{head}");
+        assert_eq!(body, b"brotli code");
+
+        let (head, body) = ask(address, &get("Accept-Encoding: gzip\r\n"));
+
+        assert!(head.contains("content-encoding: gzip"), "{head}");
+        assert_eq!(body, b"gzipped code");
     }
 
     #[test]

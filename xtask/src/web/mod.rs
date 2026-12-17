@@ -165,7 +165,12 @@ fn build(options: &Options) -> Option<PathBuf> {
     fs::write(folder.join("_headers"), dist::headers(&builds)).ok()?;
     fs::write(folder.join("Caddyfile"), dist::caddyfile(&builds)).ok()?;
 
-    let entries = dist::finish(&folder);
+    let quality = if options.release {
+        dist::BROTLI_RELEASE
+    } else {
+        dist::BROTLI_DEBUG
+    };
+    let entries = dist::finish(&folder, quality);
 
     fs::write(folder.join("manifest.json"), dist::manifest(&entries)).ok()?;
     report(&entries);
@@ -179,11 +184,17 @@ fn report(entries: &[dist::Entry]) {
         .iter()
         .filter(|entry| entry.path.ends_with(".wasm") || entry.path.ends_with(".js"))
     {
-        let gzip = entry.gzip_bytes.map_or_else(String::new, |bytes| {
-            format!(" ({} KB gzipped)", bytes / 1024)
-        });
+        let kb = |name: &str, bytes: Option<u64>| {
+            bytes.map_or_else(String::new, |bytes| format!(", {} KB {name}", bytes / 1024))
+        };
+        let gzip = kb("gzipped", entry.gzip_bytes);
+        let brotli = kb("brotli", entry.brotli_bytes);
 
-        println!("xtask:   {} {} KB{gzip}", entry.path, entry.bytes / 1024);
+        println!(
+            "xtask:   {} {} KB{gzip}{brotli}",
+            entry.path,
+            entry.bytes / 1024
+        );
     }
 }
 

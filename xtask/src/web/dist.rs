@@ -1,5 +1,5 @@
 //! What `cargo xtask web` puts in the folder that a host serves (`dist`): the builds with a hash of
-//! their content in their names, a gzipped copy of each file, a manifest, the headers a host should send
+//! their content in their names, a brotli and a gzipped copy of each file, a manifest, the headers a host should send
 //! (`_headers`, in the format of Netlify and Cloudflare Pages) and a Caddy configuration with the same.
 //!
 //! A hashed file never changes, so it is kept for a year; what the page names are those files, and the
@@ -23,6 +23,7 @@ pub struct Entry {
     pub path: String,
     pub bytes: u64,
     pub gzip_bytes: Option<u64>,
+    pub brotli_bytes: Option<u64>,
 }
 
 /// The `Cache-Control` of a file, by its path from the folder: the hashed builds are kept for a year, the
@@ -63,57 +64,80 @@ pub fn put_hashed(
     Some(format!("{subfolder}/{name}"))
 }
 
-/// Writes a gzipped copy (`file.gz`) of each file of the folder that is worth it, with the `gzip`
-/// program of the system, and lists what is in the folder. Without that program the folder has
-/// no copies, and says so.
-pub fn finish(folder: &Path) -> Vec<Entry> {
+/// The quality of the brotli copies of a release build, the highest there is; a build for debugging
+/// takes a quality that is quick, because its modules are tens of megabytes.
+pub const BROTLI_RELEASE: u8 = 11;
+pub const BROTLI_DEBUG: u8 = 4;
+
+/// Writes a brotli copy (`file.br`, at `brotli_quality`) and a gzipped copy (`file.gz`) of each file of
+/// the folder that is worth it, with the `brotli` and `gzip` programs of the system, and lists what is in
+/// the folder. Without a program the folder has no copies of that kind, and says so.
+pub fn finish(folder: &Path, brotli_quality: u8) -> Vec<Entry> {
     let mut files = Vec::new();
 
     list(folder, folder, &mut files);
     files.sort();
 
-    let gzip = Command::new("gzip").arg("--version").output().is_ok();
+    let gzip = has_program("gzip", "--version");
+    let brotli = has_program("brotli", "--version");
 
     if !gzip {
         eprintln!("xtask: no `gzip` program, so the files have no gzipped copy");
     }
 
+    if !brotli {
+        eprintln!("xtask: no `brotli` program, so the files have no brotli copy");
+    }
+
+    let quality = format!("--quality={brotli_quality}");
+
     files
         .into_iter()
-        .filter(|path| !path.ends_with(".gz"))
+        .filter(|path| !path.ends_with(".gz") && !path.ends_with(".br"))
         .map(|path| {
             let full = folder.join(&path);
             let bytes = fs::metadata(&full).map_or(0, |m| m.len());
-            let gzip_bytes = (gzip && compressible(&path))
-                .then(|| gzip_copy(&full))
+            let worth = compressible(&path);
+            let gzip_bytes = (gzip && worth)
+                .then(|| compressed_copy(&full, "gzip", &["-9", "-n", "-c"], "gz"))
+                .flatten();
+            let brotli_bytes = (brotli && worth)
+                .then(|| compressed_copy(&full, "brotli", &[quality.as_str(), "-c"], "br"))
                 .flatten();
 
             Entry {
                 path,
                 bytes,
                 gzip_bytes,
+                brotli_bytes,
             }
         })
         .collect()
 }
 
-/// Whether a file gets a gzipped copy: text, code, wasm and fonts do.
+fn has_program(program: &str, probe: &str) -> bool {
+    Command::new(program).arg(probe).output().is_ok()
+}
+
+/// Whether a file gets compressed copies: text, code, wasm and fonts do.
 fn compressible(path: &str) -> bool {
     [".html", ".js", ".wasm", ".json", ".ttf", ".svg", ".css"]
         .iter()
         .any(|extension| path.ends_with(extension))
 }
 
-/// `file.gz` next to `file`, and its size.
-fn gzip_copy(file: &Path) -> Option<u64> {
-    let copy = PathBuf::from(format!("{}.gz", file.display()));
-    let output = Command::new("gzip")
-        .args(["-9", "-n", "-c"])
-        .arg(file)
-        .output()
-        .ok()?;
+/// `file.<suffix>` next to `file`, made by `program` (which writes the copy to its output), and its size.
+fn compressed_copy(file: &Path, program: &str, args: &[&str], suffix: &str) -> Option<u64> {
+    let copy = PathBuf::from(format!("{}.{suffix}", file.display()));
+    let output = Command::new(program).args(args).arg(file).output().ok()?;
 
     if !output.status.success() {
+        eprintln!(
+            "xtask: `{program}` could not compress {}: {}",
+            file.display(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+
         return None;
     }
 
@@ -138,19 +162,18 @@ fn list(root: &Path, folder: &Path, files: &mut Vec<String>) {
     }
 }
 
-/// `manifest.json`: every file with its size and the size of its gzipped copy.
+/// `manifest.json`: every file with its size and the sizes of its gzipped and brotli copies.
 pub fn manifest(entries: &[Entry]) -> String {
     let mut text = String::from("{\n  \"files\": [\n");
 
     for (index, entry) in entries.iter().enumerate() {
-        let gzip = entry
-            .gzip_bytes
-            .map_or_else(|| "null".to_owned(), |bytes| bytes.to_string());
+        let size = |bytes: Option<u64>| bytes.map_or_else(|| "null".to_owned(), |b| b.to_string());
+        let (gzip, brotli) = (size(entry.gzip_bytes), size(entry.brotli_bytes));
         let comma = if index + 1 < entries.len() { "," } else { "" };
 
         let _ = writeln!(
             text,
-            "    {{ \"path\": \"{}\", \"bytes\": {}, \"gzip_bytes\": {gzip} }}{comma}",
+            "    {{ \"path\": \"{}\", \"bytes\": {}, \"gzip_bytes\": {gzip}, \"brotli_bytes\": {brotli} }}{comma}",
             entry.path, entry.bytes
         );
     }
@@ -203,7 +226,7 @@ pub fn caddyfile(builds: &[&str]) -> String {
          \t@page path / /index.html\n\
          \theader @page Cache-Control \"no-cache\"\n\
          \tfile_server {{\n\
-         \t\tprecompressed gzip\n\
+         \t\tprecompressed br gzip\n\
          \t}}\n\
          }}\n"
     )
@@ -235,6 +258,53 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_gets_a_brotli_and_a_gzipped_copy_of_what_is_worth_it_and_a_second_run_does_not_list_them()
+     {
+        // The programs are the system's: a machine without them has nothing to check.
+        if !has_program("gzip", "--version") || !has_program("brotli", "--version") {
+            return;
+        }
+
+        let folder = std::env::temp_dir().join(format!("elg-dist-{}", std::process::id()));
+        let page = "<html>".repeat(500);
+
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("index.html"), &page).unwrap();
+        fs::write(folder.join("photo.png"), &page).unwrap();
+
+        let entries = finish(&folder, BROTLI_DEBUG);
+        let page_entry = entries.iter().find(|e| e.path == "index.html").unwrap();
+
+        assert!(folder.join("index.html.br").is_file());
+        assert!(folder.join("index.html.gz").is_file());
+        assert!(page_entry.brotli_bytes.unwrap() < page_entry.bytes);
+        assert!(page_entry.gzip_bytes.unwrap() < page_entry.bytes);
+        assert!(
+            !folder.join("photo.png.br").exists(),
+            "a png is not worth it"
+        );
+
+        let again = finish(&folder, BROTLI_DEBUG);
+
+        assert_eq!(
+            again.len(),
+            entries.len(),
+            "the copies are not files of their own"
+        );
+
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_caddyfile_serves_the_brotli_copies_before_the_gzipped_ones() {
+        let text = caddyfile(&["gpu"]);
+
+        assert!(text.contains("precompressed br gzip"));
+        assert!(text.contains("@hashed path /gpu/*"));
+    }
+
+    #[test]
     fn the_cache_control_of_a_path_is_the_one_of_the_headers_file() {
         assert_eq!(cache_control("index.html"), "no-cache");
         assert_eq!(cache_control("/"), "no-cache");
@@ -256,17 +326,23 @@ mod tests {
                 path: "index.html".into(),
                 bytes: 10,
                 gzip_bytes: Some(8),
+                brotli_bytes: Some(7),
             },
             Entry {
                 path: "gpu/a.wasm".into(),
                 bytes: 100,
                 gzip_bytes: None,
+                brotli_bytes: None,
             },
         ]);
 
-        assert!(text.contains("\"path\": \"index.html\", \"bytes\": 10, \"gzip_bytes\": 8 },"));
+        assert!(text.contains(
+            "\"path\": \"index.html\", \"bytes\": 10, \"gzip_bytes\": 8, \"brotli_bytes\": 7 },"
+        ));
         assert!(
-            text.contains("\"path\": \"gpu/a.wasm\", \"bytes\": 100, \"gzip_bytes\": null }\n")
+            text.contains(
+                "\"path\": \"gpu/a.wasm\", \"bytes\": 100, \"gzip_bytes\": null, \"brotli_bytes\": null }\n"
+            )
         );
     }
 }
