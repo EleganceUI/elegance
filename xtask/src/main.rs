@@ -130,6 +130,12 @@ fn main() -> ExitCode {
                     ],
                 )
                 && run("cargo", &["test", "--workspace"])
+                // The decoders of image files are features: with none of them built, a format is an
+                // error that says so, and this path has tests that the build above does not run.
+                && run(
+                    "cargo",
+                    &["test", "-p", "elg-media", "--no-default-features", "--lib"],
+                )
                 // The renderer's tests again on the CPU adapter, where effects are checked at full
                 // strength and fewer effects are checked on the adapter they are meant for.
                 && run_with(
