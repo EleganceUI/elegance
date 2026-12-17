@@ -15,3 +15,5 @@ to make them again.
 `Bitmap.ttf` has an `sbix` picture (16 by 8 pixels, red then blue) for U+1F600; `Bitmaps.ttf` has 300 glyphs of pictures, for the limit on what is kept of them.
 
 `Slanted.ttf` is `NotoSans-Regular-golden.ttf` with its names changed to "Test Slanted" and its OS/2 weight class set to 300, and marked italic (post `italicAngle`, OS/2 `fsSelection`, head `macStyle`), made with fonttools. It tests that a font says what it is: family, slant, weight.
+
+`NotoSans-Regular-metrics.ttf` is `NotoSans-Regular-golden.ttf` without its outlines (the tables `glyf` and `loca` are removed, nothing else), made with fonttools (`TTFont(...)`, `del font["glyf"]`, `del font["loca"]`, `save`). It is a font that is registered before its outlines are there (`register_described_without_outlines`): it has the same glyphs, advances and shaping tables as the file it was made from.

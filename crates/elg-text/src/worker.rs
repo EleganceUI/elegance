@@ -256,6 +256,11 @@ fn run(shared: &Shared) {
 
 /// The cache's version of a field, or a freshly made one that is then stored.
 fn make(shared: &Shared, key: GlyphKey) -> Option<GlyphField> {
+    // A font whose outlines are not here yet has no field to make, and none to keep or look for.
+    if shared.fonts.outlines_pending(key.font) {
+        return None;
+    }
+
     let cache_key = shared.cache.as_ref().and_then(|_| {
         let font = font_hash(shared, key.font)?;
 
@@ -410,6 +415,42 @@ mod tests {
         assert!(worker.wait_idle(Duration::from_secs(20)));
         assert_eq!(worker.generated(), 1);
         assert_eq!(worker.take_done().len(), 1);
+    }
+
+    #[test]
+    fn a_glyph_of_a_font_waiting_for_its_outlines_arrives_as_none_and_is_made_when_they_are_there()
+    {
+        let mut library = FontLibrary::new();
+        let ids = library
+            .register_described_without_outlines(
+                include_bytes!("../tests/data/NotoSans-Regular-metrics.ttf").as_slice(),
+                0,
+            )
+            .unwrap();
+        let glyph = glyphs_of(&library, ids[0], "a")[0];
+        let library = Arc::new(library);
+        let dir = std::env::temp_dir().join(format!("elg-pending-outlines-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let worker = GlyphWorker::new(library.clone(), Some(GlyphCache::new(&dir)), 1, None);
+
+        worker.request(key(ids[0], glyph));
+
+        let done = collect(&worker, 1);
+
+        assert!(done[0].1.is_none());
+        assert_eq!(worker.loaded(), 0);
+        assert_eq!(worker.generated(), 0, "nothing was tried");
+
+        library
+            .provide_outlines(&ids, crate::tests::REGULAR)
+            .unwrap();
+        worker.request(key(ids[0], glyph));
+
+        let done = collect(&worker, 1);
+
+        assert!(done[0].1.is_some(), "made once the outlines are there");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

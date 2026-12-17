@@ -600,3 +600,125 @@ fn a_lazy_fallback_is_asked_for_once_by_the_first_character_it_has_and_found_whe
     assert_eq!(library.font_for('T', false), Some(slots[0]));
     assert_eq!(asked.load(Ordering::SeqCst), 1, "it was asked for once");
 }
+
+const REGULAR_WITHOUT_OUTLINES: &[u8] =
+    include_bytes!("../tests/data/NotoSans-Regular-metrics.ttf");
+
+/// A library with Noto Sans registered without its outlines, and the same font as it is in
+/// `library()`, for comparing.
+fn library_without_outlines() -> (FontLibrary, Vec<FontId>) {
+    let mut library = FontLibrary::new();
+    let ids = library
+        .register_described_without_outlines(REGULAR_WITHOUT_OUTLINES, 0)
+        .unwrap();
+
+    (library, ids)
+}
+
+#[test]
+fn a_font_without_outlines_lays_text_out_as_the_complete_one_and_draws_once_they_come() {
+    let (whole, regular, _) = library();
+    let (library, ids) = library_without_outlines();
+    let font = ids[0];
+
+    // What a layout reads is the same, glyph for glyph, so that nothing moves when the outlines come.
+    let text = "Waffle AV fi";
+    let (a, b) = (
+        whole.shape(regular, text, 20.0).unwrap(),
+        library.shape(font, text, 20.0).unwrap(),
+    );
+
+    assert_eq!(
+        a.glyphs
+            .iter()
+            .map(|g| (g.glyph, g.advance))
+            .collect::<Vec<_>>(),
+        b.glyphs
+            .iter()
+            .map(|g| (g.glyph, g.advance))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(whole.metrics(regular), library.metrics(font));
+
+    // Without the outlines it has the characters and draws no shape.
+    let glyph = b.glyphs[1].glyph;
+
+    assert!(library.outlines_pending(font));
+    assert!(library.draws(font, 'a'), "fallback must not pass over it");
+    assert!(
+        !library.draws(font, '\u{4e00}'),
+        "a character it does not have"
+    );
+    assert!(library.glyph_field(font, glyph, FieldKind::Multi).is_none());
+    assert!(library.ink_bounds(font, glyph, 20.0).is_none());
+    assert_eq!(library.data_hash(font), None, "nothing is cached by it yet");
+    assert_eq!(library.epoch(), 0);
+
+    library.provide_outlines(&ids, REGULAR).unwrap();
+
+    assert!(!library.outlines_pending(font));
+    assert_eq!(library.epoch(), 1);
+    assert!(library.glyph_field(font, glyph, FieldKind::Multi).is_some());
+    assert_eq!(
+        library.ink_bounds(font, glyph, 20.0),
+        whole.ink_bounds(regular, glyph, 20.0)
+    );
+    assert_eq!(library.data_hash(font), whole.data_hash(regular));
+}
+
+#[test]
+fn outlines_are_taken_once_and_only_from_the_font_they_were_made_from() {
+    const PRIMARY: &[u8] = include_bytes!("../tests/data/Primary.ttf");
+
+    let (library, ids) = library_without_outlines();
+
+    // Another font has other glyphs: refused, and the font stays as it was.
+    assert!(library.provide_outlines(&ids, PRIMARY).is_err());
+    assert!(library.provide_outlines(&ids, &b"not a font"[..]).is_err());
+    assert!(library.outlines_pending(ids[0]));
+    assert_eq!(library.epoch(), 0);
+
+    library.provide_outlines(&ids, REGULAR).unwrap();
+
+    assert!(library.provide_outlines(&ids, REGULAR).is_err(), "once");
+    assert_eq!(library.epoch(), 1);
+
+    // A font that was registered whole is not waiting for anything.
+    let (whole, regular, _) = self::library();
+
+    assert!(!whole.outlines_pending(regular));
+    assert!(whole.provide_outlines(&[regular], REGULAR).is_err());
+}
+
+#[test]
+fn a_font_without_outlines_stays_in_the_chain_ahead_of_the_ones_after_it() {
+    const PRIMARY: &[u8] = include_bytes!("../tests/data/Primary.ttf");
+
+    let mut library = FontLibrary::new();
+    let ids = library
+        .register_described_without_outlines(REGULAR_WITHOUT_OUTLINES, 0)
+        .unwrap();
+    let other = library
+        .register(
+            PRIMARY,
+            0,
+            FontDescription {
+                family: "Other".to_owned(),
+                weight: Weight::REGULAR,
+                italic: false,
+            },
+        )
+        .unwrap();
+
+    library.add_fallback(ids[0]);
+    library.add_fallback(other);
+
+    // Both have an "a": the first is not passed over because its outlines are not here yet, which
+    // would lay the text out in the other font and move it when they come.
+    assert!(library.draws(other, 'a'));
+    assert_eq!(library.font_for('a', false), Some(ids[0]));
+
+    library.provide_outlines(&ids, REGULAR).unwrap();
+
+    assert_eq!(library.font_for('a', false), Some(ids[0]));
+}

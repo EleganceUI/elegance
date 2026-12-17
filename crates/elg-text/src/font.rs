@@ -86,6 +86,11 @@ pub(crate) struct FontEntry {
     slot: bool,
     /// What a slot was told it is when its data came.
     late: OnceLock<FontDescription>,
+    /// The data has the metrics, the character map and the shaping tables but no outlines (see
+    /// [`FontLibrary::register_described_without_outlines`]): it draws nothing until `outlines` is set.
+    needs_outlines: bool,
+    /// The complete font file that a font without outlines is given later, with the same glyphs.
+    outlines: OnceLock<Arc<[u8]>>,
 }
 
 /// The tag of the weight axis of a variable font.
@@ -105,7 +110,7 @@ impl FontEntry {
     /// that reads outlines or advances goes through this, so that what is shaped, measured and
     /// drawn is the same weight.
     pub(crate) fn face(&self) -> Option<ttf_parser::Face<'_>> {
-        let mut face = ttf_parser::Face::parse(&self.loaded()?.data, self.index).ok()?;
+        let mut face = ttf_parser::Face::parse(self.data()?, self.index).ok()?;
 
         if let Some(weight) = self.weight_value(&face) {
             face.set_variation(WEIGHT_AXIS, weight);
@@ -116,7 +121,7 @@ impl FontEntry {
 
     /// The same for shaping.
     pub(crate) fn shaping_face(&self) -> Option<rustybuzz::Face<'_>> {
-        let mut face = rustybuzz::Face::from_slice(&self.loaded()?.data, self.index)?;
+        let mut face = rustybuzz::Face::from_slice(self.data()?, self.index)?;
 
         if let Some(value) = self.weight_value(&face) {
             face.set_variations(&[rustybuzz::Variation {
@@ -126,6 +131,20 @@ impl FontEntry {
         }
 
         Some(face)
+    }
+
+    /// The font file that is read: the complete one a font without outlines was given, or what the
+    /// font was registered with.
+    pub(crate) fn data(&self) -> Option<&Arc<[u8]>> {
+        self.outlines
+            .get()
+            .or_else(|| self.loaded().map(|loaded| &loaded.data))
+    }
+
+    /// Whether this font was registered without outlines and has not been given them: its glyphs
+    /// have advances and a place in the character map, and no shape.
+    pub(crate) fn outlines_pending(&self) -> bool {
+        self.needs_outlines && self.outlines.get().is_none()
     }
 
     /// The value of the weight axis for this font: its weight, held to the range of the axis. `None`
@@ -222,7 +241,16 @@ impl FontLibrary {
         index: u32,
         description: FontDescription,
     ) -> Result<FontId, Error> {
-        let data: Arc<[u8]> = data.into();
+        self.register_with(data.into(), index, description, false)
+    }
+
+    fn register_with(
+        &mut self,
+        data: Arc<[u8]>,
+        index: u32,
+        description: FontDescription,
+        needs_outlines: bool,
+    ) -> Result<FontId, Error> {
         let loaded = load(data, index).map_err(|e| {
             Error::resource(format!(
                 "the font data for \"{}\" cannot be read: {e}",
@@ -239,6 +267,8 @@ impl FontLibrary {
             pending: false,
             slot: false,
             late: OnceLock::new(),
+            needs_outlines,
+            outlines: OnceLock::new(),
         });
 
         Ok(id)
@@ -253,13 +283,35 @@ impl FontLibrary {
         data: impl Into<Arc<[u8]>>,
         index: u32,
     ) -> Result<Vec<FontId>, Error> {
-        let data: Arc<[u8]> = data.into();
+        self.register_described_with(data.into(), index, false)
+    }
+
+    /// Registers a font file as [`register_described`](Self::register_described) does, whose outlines
+    /// are not in `data` (its `glyf` and `gvar`, or `CFF `, are left out) and come later from
+    /// [`provide_outlines`](Self::provide_outlines): what has the data's tables works at once (the
+    /// vertical metrics, the character map, the advances and the features of shaping, so text is laid
+    /// out as it will be), and what needs a shape does not until then (no glyph is drawn, and `draws`
+    /// answers from the character map so that fallback does not pick another font meanwhile).
+    pub fn register_described_without_outlines(
+        &mut self,
+        data: impl Into<Arc<[u8]>>,
+        index: u32,
+    ) -> Result<Vec<FontId>, Error> {
+        self.register_described_with(data.into(), index, true)
+    }
+
+    fn register_described_with(
+        &mut self,
+        data: Arc<[u8]>,
+        index: u32,
+        needs_outlines: bool,
+    ) -> Result<Vec<FontId>, Error> {
         let face = crate::describe::describe_font(&data, index)?;
 
         face.weights
             .iter()
             .map(|weight| {
-                self.register(
+                self.register_with(
                     data.clone(),
                     index,
                     FontDescription {
@@ -267,9 +319,67 @@ impl FontLibrary {
                         weight: Weight(*weight),
                         italic: face.italic,
                     },
+                    needs_outlines,
                 )
             })
             .collect()
+    }
+
+    /// Gives the complete font file to fonts that were registered without outlines, once: it must be
+    /// the file they were made from (the same glyphs and units per em). An error, and the fonts as
+    /// they were, when it is not, when one of them was not registered so or has its outlines already.
+    /// [`epoch`](Self::epoch) counts it, as it does the data of a pending face.
+    pub fn provide_outlines(
+        &self,
+        ids: &[FontId],
+        data: impl Into<Arc<[u8]>>,
+    ) -> Result<(), Error> {
+        let data: Arc<[u8]> = data.into();
+        let entries: Vec<&FontEntry> = ids
+            .iter()
+            .map(|id| {
+                self.fonts
+                    .get(id.0 as usize)
+                    .filter(|entry| entry.outlines_pending())
+                    .ok_or_else(|| {
+                        Error::usage(
+                            "provide_outlines(): not a font that is waiting for its outlines",
+                        )
+                    })
+            })
+            .collect::<Result<_, _>>()?;
+
+        for entry in &entries {
+            let wanted = entry.loaded().map(|loaded| &loaded.data);
+            let wanted = wanted
+                .and_then(|data| ttf_parser::Face::parse(data, entry.index).ok())
+                .map(|face| (face.number_of_glyphs(), face.units_per_em()));
+            let given = ttf_parser::Face::parse(&data, entry.index)
+                .map_err(|e| Error::resource(format!("the outlines are not a font: {e}")))?;
+
+            if wanted != Some((given.number_of_glyphs(), given.units_per_em())) {
+                return Err(Error::resource(
+                    "the outlines are not of the font that was registered (its glyphs differ)",
+                ));
+            }
+        }
+
+        for entry in entries {
+            let _ = entry.outlines.set(data.clone());
+        }
+
+        self.forget_found();
+        self.epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Release);
+
+        Ok(())
+    }
+
+    /// Whether `font` was registered without outlines and has not been given them yet.
+    pub fn outlines_pending(&self, font: FontId) -> bool {
+        self.fonts
+            .get(font.0 as usize)
+            .is_some_and(FontEntry::outlines_pending)
     }
 
     /// Makes room for a font file that is not here yet, as when it is being fetched: `slots` entries
@@ -293,6 +403,8 @@ impl FontLibrary {
                     pending: true,
                     slot: true,
                     late: OnceLock::new(),
+                    needs_outlines: false,
+                    outlines: OnceLock::new(),
                 });
 
                 id
@@ -367,6 +479,8 @@ impl FontLibrary {
             pending: true,
             slot: false,
             late: OnceLock::new(),
+            needs_outlines: false,
+            outlines: OnceLock::new(),
         });
 
         id
@@ -427,6 +541,8 @@ impl FontLibrary {
             pending: false,
             slot: false,
             late: OnceLock::new(),
+            needs_outlines: false,
+            outlines: OnceLock::new(),
         });
 
         id
@@ -450,10 +566,18 @@ impl FontLibrary {
     /// Whether `font` has something to draw for `c`: a glyph with an outline, colour layers or a
     /// picture, or one for a space that draws nothing. A glyph with none of them is not drawn there.
     pub fn draws(&self, font: FontId, c: char) -> bool {
+        let pending = self.outlines_pending(font);
+
         self.with_face(font, |face| {
             let Some(glyph) = face.glyph_index(c) else {
                 return false;
             };
+
+            // Without its outlines a font has the glyph if the character map has it: it is the font
+            // that text is laid out in, and it draws once the outlines come.
+            if pending {
+                return true;
+            }
 
             c.is_whitespace()
                 || face.glyph_bounding_box(glyph).is_some()
@@ -535,7 +659,7 @@ impl FontLibrary {
     pub fn data(&self, id: FontId) -> Option<(&Arc<[u8]>, u32)> {
         let entry = self.fonts.get(id.0 as usize)?;
 
-        Some((&entry.loaded()?.data, entry.index))
+        Some((entry.data()?, entry.index))
     }
 
     /// The registered face of `family` that fits `weight` and `italic` best: the same slant when one
@@ -573,7 +697,13 @@ impl FontLibrary {
     /// thread.
     pub fn data_hash(&self, id: FontId) -> Option<u64> {
         let entry = self.fonts.get(id.0 as usize)?;
-        let hash = crate::stable_hash(&entry.loaded()?.data)
+
+        // What is made from the outlines is cached by this hash, so there is none before they are here.
+        if entry.outlines_pending() {
+            return None;
+        }
+
+        let hash = crate::stable_hash(entry.data()?)
             ^ u64::from(entry.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
 
         // A weight of a variable font is drawn differently from another of the same file. A face
