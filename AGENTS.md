@@ -37,6 +37,10 @@ change; they say what is settled, how the code is built, and how work gets check
   loop a turn at a time (`SteppedRun`, `NextTurn`). The window follows the system's colour scheme
   (`Window::dark_mode`, `Event::DarkModeChanged`) on every platform, and `WindowHandle::set_title` sets its title
   (the tab of the page on the web).
+  The decoders of image files are features, because each is code that a page downloads: PNG is always built, and
+  `image-jpeg`, `image-gif`, `image-webp`, `image-bmp`, `image-tiff` and `image-ico` of `elg-media` (forwarded by
+  `elegance`, whose `image-formats` is in its `default`) are the rest. A crate takes `elg-media` without its defaults,
+  or the formats would come back through it; a test that needs one names it in its dev-dependencies.
   To try a change in a browser without a GUI, drive headless Chromium over its debugging port and
   take a screenshot. `cargo xtask web-perf [EXAMPLE] [--webgl] [--cpu 4] [--kbps 1600] [--rtt 150]
   [--scheme dark]` loads the page cold and warm on a slowed network and CPU and prints the marks of the page, the

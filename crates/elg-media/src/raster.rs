@@ -258,6 +258,35 @@ mod tests {
     }
 
     #[test]
+    fn a_format_that_is_not_built_is_an_error_that_says_so_and_not_a_panic() {
+        // PNM is a format that no feature turns on.
+        let pnm = b"P1\n1 1\n1\n";
+        let error = decode_image(pnm, &ImageLimits::default()).err().unwrap();
+
+        assert!(
+            error
+                .to_string()
+                .contains("not an image that can be decoded"),
+            "{error}"
+        );
+    }
+
+    /// The head of a JPEG file: enough for the format to be recognised.
+    #[cfg(not(feature = "image-jpeg"))]
+    #[test]
+    fn without_the_jpeg_feature_a_jpeg_is_an_error_that_says_so() {
+        let head = [0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0];
+        let error = decode_image(&head, &ImageLimits::default()).err().unwrap();
+
+        assert!(
+            error
+                .to_string()
+                .contains("not an image that can be decoded"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn a_source_decodes_from_data_and_from_a_file() {
         let data = ImageSource::data(png(4, 2));
         let path = std::env::temp_dir().join(format!("elg-source-{}.png", std::process::id()));

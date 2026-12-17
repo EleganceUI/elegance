@@ -92,6 +92,8 @@ system = [
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
     "dep:block2",
+    # The frames of a camera are JPEG.
+    "elg-media/image-jpeg",
 ]
 
 [dev-dependencies]

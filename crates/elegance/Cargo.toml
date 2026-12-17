@@ -19,7 +19,16 @@ elg-ui.workspace = true
 elegance-macros.workspace = true
 
 [features]
-default = ["inspector"]
+default = ["inspector", "image-formats"]
+# The formats of the image files that `Image` and `AsyncImage` decode, besides PNG, which is always there. An app
+# that sets `default-features = false` and names the ones it needs has less code to download on the web.
+image-formats = ["image-jpeg", "image-gif", "image-webp", "image-bmp", "image-tiff", "image-ico"]
+image-jpeg = ["elg-media/image-jpeg"]
+image-gif = ["elg-media/image-gif"]
+image-webp = ["elg-media/image-webp"]
+image-bmp = ["elg-media/image-bmp"]
+image-tiff = ["elg-media/image-tiff"]
+image-ico = ["elg-media/image-ico"]
 # The inspector, the developer tool that F12 opens; off leaves its code out of the build.
 inspector = ["elg-app/inspector"]
 # Hot patching of the running app, by `dx serve --hot-patch --features hotreload`: see `App::window_fn`.

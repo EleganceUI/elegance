@@ -37,7 +37,9 @@ elg-animation = { path = "crates/elg-animation" }
 elg-paint = { path = "crates/elg-paint" }
 elg-text = { path = "crates/elg-text" }
 elg-net = { path = "crates/elg-net" }
-elg-media = { path = "crates/elg-media" }
+# Without the default formats: the facade `elegance` is what turns them on, so that an app that leaves
+# them off does not get them through another crate.
+elg-media = { path = "crates/elg-media", default-features = false }
 elg-render = { path = "crates/elg-render" }
 elg-platform = { path = "crates/elg-platform" }
 elg-ui = { path = "crates/elg-ui" }
@@ -55,9 +57,10 @@ elegance = { path = "crates/elegance" }
 # that have no X server.
 arboard = { version = "3", default-features = false, features = ["wayland-data-control"] }
 
-# Decoding of the image files that Image shows: the formats that views take, and no threads of its
-# own. Encoding is used for PNG files only, which snapshots of a camera are.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "tiff", "ico", "webp"] }
+# Decoding of the image files that Image shows, and no threads of its own. PNG is always there (the
+# bitmaps of emoji are PNG); the other formats are the features `image-*` of elg-media, which the
+# facade turns on by default. Encoding is used for PNG files only, which snapshots of a camera are.
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 # Audio: the devices of the system, and the decoding of the files that sounds are made of (WAV, FLAC
 # and MP3), as pure Rust. The mixing and the resampling are done by elg-media.

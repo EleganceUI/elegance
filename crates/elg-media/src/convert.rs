@@ -284,6 +284,7 @@ mod tests {
         assert!(encode_png(&[], 0, 0).is_none());
     }
 
+    #[cfg(feature = "image-jpeg")]
     #[test]
     fn a_jpeg_is_a_picture_of_about_the_colour_it_was_made_from() {
         let mut file = Vec::new();
