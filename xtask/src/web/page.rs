@@ -176,6 +176,13 @@ mod tests {
     }
 
     #[test]
+    fn the_loader_asks_for_the_wasm_with_a_high_priority() {
+        let html = page(&meta(), &build("gpu", 1), None);
+
+        assert!(html.contains("priority: \"high\""));
+    }
+
+    #[test]
     fn a_page_with_no_webgl_build_says_so_to_the_loader() {
         let html = page(&meta(), &build("gpu", 100), None);
 

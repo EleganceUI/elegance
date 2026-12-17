@@ -48,7 +48,9 @@
     var build = config.builds[kind];
     var controller = new AbortController();
     var seen = 0;
-    var response = fetch(build.wasm, { signal: controller.signal }).then(function (reply) {
+    // The wasm is what the first frame waits for: it asks for the high priority that Chromium gives a
+    // fetch of this kind anyway, and that other engines may not.
+    var response = fetch(build.wasm, { signal: controller.signal, priority: "high" }).then(function (reply) {
       if (!reply.ok || !reply.body) return reply;
 
       var counter = new TransformStream({
