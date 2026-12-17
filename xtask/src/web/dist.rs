@@ -32,7 +32,7 @@ pub struct Entry {
 pub fn cache_control(path: &str) -> &'static str {
     let path = path.trim_start_matches('/');
 
-    if path.starts_with("gpu/") || path.starts_with("webgl/") {
+    if path.starts_with("gpu/") || path.starts_with("webgl/") || path.starts_with("fonts/") {
         "public, max-age=31536000, immutable"
     } else if path.starts_with("assets/") {
         "public, max-age=86400"
@@ -249,12 +249,13 @@ mod tests {
 
     #[test]
     fn the_headers_keep_the_hashed_builds_for_a_year_and_the_page_not_at_all() {
-        let text = headers(&["gpu", "webgl"]);
+        let text = headers(&["gpu", "webgl", "fonts"]);
 
         assert!(text.contains("/index.html\n  Cache-Control: no-cache"));
         assert!(text.contains("/gpu/*\n  Cache-Control: public, max-age=31536000, immutable"));
         assert!(text.contains("/webgl/*\n  Cache-Control: public, max-age=31536000, immutable"));
         assert!(text.contains("/*.wasm\n  Content-Type: application/wasm"));
+        assert!(text.contains("/fonts/*\n  Cache-Control: public, max-age=31536000, immutable"));
     }
 
     #[test]
@@ -298,7 +299,7 @@ mod tests {
 
     #[test]
     fn the_caddyfile_serves_the_brotli_copies_before_the_gzipped_ones() {
-        let text = caddyfile(&["gpu"]);
+        let text = caddyfile(&["gpu", "fonts"]);
 
         assert!(text.contains("precompressed br gzip"));
         assert!(text.contains("@hashed path /gpu/*"));
@@ -317,6 +318,14 @@ mod tests {
             "public, max-age=31536000, immutable"
         );
         assert_eq!(cache_control("assets/fonts/a.ttf"), "public, max-age=86400");
+        assert_eq!(
+            cache_control("assets/fonts/Inter-Extended.ttf"),
+            "public, max-age=86400"
+        );
+        assert_eq!(
+            cache_control("fonts/Inter.0123abcdef.ttf"),
+            "public, max-age=31536000, immutable"
+        );
     }
 
     #[test]

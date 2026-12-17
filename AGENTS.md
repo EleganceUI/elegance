@@ -27,7 +27,8 @@ change; they say what is settled, how the code is built, and how work gets check
   `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library) and writes the folder that a host
   serves, `target/web/<example>/` (`dist`): `gpu/` (WebGPU alone) and `webgl/` (the `webgl` feature, about 0.8 MB
   more gzipped; `--no-webgl` leaves it out) with a hash of their content in their file names, `assets/` (fonts
-  that the program fetches), `file.br` and `file.gz` copies (the `brotli` and `gzip` programs; the build says so
+  that the program fetches: the extended fonts), `fonts/` (the complete Latin fonts, with a hash of their content in
+  their names and kept for a year like `gpu/`; the page fetches them at once, see `outlines.rs`), `file.br` and `file.gz` copies (the `brotli` and `gzip` programs; the build says so
   when one is missing), `manifest.json`, `_headers` and a `Caddyfile` (the cache headers a host should send), and **`index.html`, which the build writes** (`xtask/src/web/page.rs`
   and `loader.js`; there is no template to edit): the title and language come from `[package.metadata.web.<example>]`
   in `examples/Cargo.toml`, the colours from `classic.color.background` of the token files, and the loader, inlined,
@@ -85,9 +86,9 @@ where files are kept). Do not write `cfg!(target_os = ...)` or `#[cfg(windows)]`
 The web is the one other case, and `target_arch = "wasm32"` is written only where the web differs and
 nothing else can say so: in `elg-platform` (the `web` module and the seam of `system`), in the clock and log
 seams of `elg-core` (and its check that unwinding is on, which the web has not), in `elg-net` (which has no
-`ureq` there), in the async start of the GPU context, in the source of the built-in icon fonts in `elg-ui`'s
+`ureq` there, and takes what the page fetched first), in the async start of the GPU context, in the source of the built-in icon fonts in `elg-ui`'s
 `graphics/icons.rs` (embedded everywhere but the web, where they are fetched unless `embedded-icons` is on) and of the
-extended Inter and JetBrains Mono in `text/bundled.rs` (fetched on the web, where the system has no fonts for them), and in
+extended Inter and JetBrains Mono in `text/bundled.rs` (fetched on the web, where the system has no fonts for them; the Latin fonts there are the ones without outlines), and in
 `elg-app`, where `lib.rs` leaves out the modules of the desktop (`native`, `fonts`) and `web.rs` is the page's.
 
 ## Decisions that are settled
@@ -102,7 +103,10 @@ Do not reopen these in a change; if one is in the way, say so and ask.
 - Every app bundles the Latin part of Inter (upright and italic) and JetBrains Mono (subsets of the variable fonts,
   `crates/elg-ui/assets/fonts/`): they are what text falls back to for a glyph or a font that is not there. Greek,
   Cyrillic and the rest are two more files that are not in the program, fetched on the web when a text first has such
-  a character. `Font::platform` is the default font, Inter
+  a character. On the web the program has the three Latin fonts without their outlines (`assets/fonts/metrics/`,
+  made by `metrics.sh`: the character map, the advances and the shaping tables, so text is laid out as it will be) and
+  the page fetches the complete files while the program loads (`register_described_without_outlines`,
+  `provide_outlines`); a desktop has the complete fonts in the program. `Font::platform` is the default font, Inter
   on the web and the system's on a desktop; there is no `Font::system`.
 - Rendering is wgpu, pinned to exactly `=31.0.1`: GPU image interop uses wgpu-hal hooks that semver
   does not cover.

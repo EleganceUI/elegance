@@ -102,6 +102,21 @@ fn first(response: &ureq::http::Response<ureq::Body>, name: &str) -> String {
         .to_owned()
 }
 
+/// What the page fetched before the program started, for `url` as the program would ask for it: on the
+/// web the page may have it (a font that the first frame needs), and gives it once; None everywhere else,
+/// and for what it did not fetch or could not.
+pub fn take_early(url: &str) -> Option<Vec<u8>> {
+    #[cfg(target_arch = "wasm32")]
+    return web::take_early(url);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = url;
+
+        None
+    }
+}
+
 /// One request, without redirects. On the web it is not made.
 #[cfg(target_arch = "wasm32")]
 fn attempt(

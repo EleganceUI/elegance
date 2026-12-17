@@ -25,13 +25,15 @@ pub struct Meta {
 }
 
 /// The page that loads `gpu` (WebGPU alone) and, where there is one, `webgl` (WebGPU and WebGL).
-pub fn page(meta: &Meta, gpu: &Build, webgl: Option<&Build>) -> String {
+/// `early` are the files that the program needs for its first frame (fonts): the page fetches them at once, while
+/// the program downloads, and the program takes them from the page (`elg_net::take_early`) before it lays out.
+pub fn page(meta: &Meta, gpu: &Build, webgl: Option<&Build>, early: &[String]) -> String {
     let icon = meta.icon.as_deref().map_or_else(
         || "data:,".to_owned(),
         |icon| escape(&format!("./{}", icon.trim_start_matches("./"))),
     );
-    let loader =
-        strip_comments(include_str!("loader.js")).replace("/*CONFIG*/ null", &config(gpu, webgl));
+    let loader = strip_comments(include_str!("loader.js"))
+        .replace("/*CONFIG*/ null", &config(gpu, webgl, early));
 
     format!(
         r##"<!doctype html>
@@ -89,7 +91,7 @@ fn strip_comments(script: &str) -> String {
 }
 
 /// The object that the loader reads.
-fn config(gpu: &Build, webgl: Option<&Build>) -> String {
+fn config(gpu: &Build, webgl: Option<&Build>, early: &[String]) -> String {
     let build = |build: &Build| {
         format!(
             "{{ js: {}, wasm: {}, bytes: {} }}",
@@ -100,7 +102,16 @@ fn config(gpu: &Build, webgl: Option<&Build>) -> String {
     };
     let webgl = webgl.map_or_else(|| "null".to_owned(), build);
 
-    format!("{{ builds: {{ gpu: {}, webgl: {webgl} }} }}", build(gpu))
+    let early = early
+        .iter()
+        .map(|path| string(path))
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    format!(
+        "{{ builds: {{ gpu: {}, webgl: {webgl} }}, early: [{early}] }}",
+        build(gpu)
+    )
 }
 
 /// A JavaScript string: only what a file name or a path can have needs escaping.
@@ -154,7 +165,7 @@ mod tests {
 
     #[test]
     fn the_page_names_the_files_of_the_build_and_has_no_placeholder_left() {
-        let html = page(&meta(), &build("gpu", 100), Some(&build("webgl", 200)));
+        let html = page(&meta(), &build("gpu", 100), Some(&build("webgl", 200)), &[]);
 
         assert!(html.contains("./gpu/app.0123456789.js"));
         assert!(html.contains("./webgl/app.0123456789_bg.wasm"));
@@ -168,7 +179,7 @@ mod tests {
 
     #[test]
     fn the_comments_of_the_loader_are_not_sent_and_its_code_is() {
-        let html = page(&meta(), &build("gpu", 1), None);
+        let html = page(&meta(), &build("gpu", 1), None, &[]);
 
         assert!(!html.contains("The loader of a page"));
         assert!(html.contains("requestAdapter"));
@@ -177,21 +188,30 @@ mod tests {
 
     #[test]
     fn the_loader_asks_for_the_wasm_with_a_high_priority() {
-        let html = page(&meta(), &build("gpu", 1), None);
+        let html = page(&meta(), &build("gpu", 1), None, &[]);
 
         assert!(html.contains("priority: \"high\""));
     }
 
     #[test]
+    fn the_page_fetches_the_files_the_program_will_ask_for_at_once() {
+        let paths = ["fonts/Inter.0123456789.ttf".to_owned()];
+        let html = page(&meta(), &build("gpu", 1), None, &paths);
+
+        assert!(html.contains(r#"early: ["fonts/Inter.0123456789.ttf"]"#));
+        assert!(page(&meta(), &build("gpu", 1), None, &[]).contains("early: []"));
+    }
+
+    #[test]
     fn a_page_with_no_webgl_build_says_so_to_the_loader() {
-        let html = page(&meta(), &build("gpu", 100), None);
+        let html = page(&meta(), &build("gpu", 100), None, &[]);
 
         assert!(html.contains("webgl: null"));
     }
 
     #[test]
     fn the_page_has_the_colours_of_each_scheme_and_a_title_that_cannot_break_it() {
-        let html = page(&meta(), &build("gpu", 1), None);
+        let html = page(&meta(), &build("gpu", 1), None, &[]);
 
         assert!(html.contains(r##"content="#F5F5F7" media="(prefers-color-scheme: light)""##));
         assert!(html.contains(r##"content="#1C1C1E" media="(prefers-color-scheme: dark)""##));

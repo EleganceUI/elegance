@@ -36,6 +36,29 @@ pub(super) fn start(
     });
 }
 
+/// The file that the page fetched before the program started, once: the page keeps what it fetched at
+/// once in `elegance_early`, by the address it asked for, and the program takes it from there.
+pub(super) fn take_early(url: &str) -> Option<Vec<u8>> {
+    let early =
+        js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("elegance_early")).ok()?;
+
+    if !early.is_object() {
+        return None;
+    }
+
+    let key = JsValue::from_str(url);
+    let value = js_sys::Reflect::get(&early, &key).ok()?;
+
+    if value.is_undefined() || value.is_null() {
+        return None;
+    }
+
+    // Taken: a second request is a request.
+    let _ = js_sys::Reflect::delete_property(early.unchecked_ref::<js_sys::Object>(), &key);
+
+    Some(js_sys::Uint8Array::new(&value).to_vec())
+}
+
 /// What went wrong, in words: what the browser threw, or a word of ours.
 fn failure(what: &str, value: &JsValue) -> Error {
     let detail = value

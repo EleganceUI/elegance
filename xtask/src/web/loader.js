@@ -7,6 +7,8 @@
 //   - starts the download at once from what it can know without asking (no `navigator.gpu`, or what
 //     the last visit found), and only after asking the browser when it cannot, so that it never
 //     downloads a build it does not use;
+//   - fetches the files that the first frame needs (fonts) at the same time, and starts the program when they are
+//     here (a while at most), so that its first frame has its text;
 //   - shows how much of the wasm has come, and takes that away when the program says it has started.
 (function () {
   "use strict";
@@ -109,7 +111,31 @@
     });
   }
 
+  // The files that the program needs for its first frame (the fonts it draws text with): fetched at once, in
+  // `elegance_early` by the address, where the program takes them from before it lays anything out. A file
+  // that does not come is fetched by the program, as any other.
+  function fetchEarly() {
+    var early = {};
+
+    window.elegance_early = early;
+
+    return Promise.all(
+      (config.early || []).map(function (path) {
+        return fetch(path)
+          .then(function (reply) {
+            return reply.ok ? reply.arrayBuffer() : null;
+          })
+          .then(function (bytes) {
+            if (bytes) early[path] = bytes;
+          })
+          .catch(function () {});
+      }),
+    );
+  }
+
   async function run() {
+    var earlyDone = fetchEarly();
+
     var both = !!config.builds.webgl;
     var hasGpu = !!navigator.gpu;
     var hint = remembered();
@@ -151,6 +177,16 @@
     var wasm = await download.response;
 
     mark("downloaded");
+
+    // The program lays out its first frame with them, so they are waited for, for a while: they are the
+    // smaller download and started with the program, and a font that is late draws its text late.
+    await Promise.race([
+      earlyDone,
+      new Promise(function (resolve) {
+        setTimeout(resolve, 2000);
+      }),
+    ]);
+    mark("early-ready");
 
     // The program starts itself: its `main` runs when the module is made.
     await glue.default({ module_or_path: wasm });

@@ -17,3 +17,12 @@ JetBrains Mono 2.304 (`JetBrainsMono[wght].ttf`), made with fonttools by `subset
 axis of Inter is pinned to its default, 14, and the family names are set to "Inter" ("Regular",
 "Italic"), "JetBrains Mono", "Inter Extended" and "JetBrains Mono Extended" (so that an extended font
 is never taken for a font of the Latin family).
+
+## Without outlines, for the web
+
+On the web the program has `metrics/Inter.ttf`, `metrics/InterItalic.ttf` and `metrics/JetBrainsMono.ttf`
+(177 KB in all) instead of the files above: the same fonts without their outlines, made by `metrics.sh`. Text is laid
+out in them exactly as in the complete fonts (the same glyphs and advances, which a test checks), and is drawn
+when the complete files, which `cargo xtask web` puts in `fonts/` beside the page with a hash of their content in
+their names, have been fetched. The page starts that fetch itself, so it runs while the program loads. A desktop has the
+complete fonts in the program and fetches nothing.

@@ -6,6 +6,7 @@
 
 mod dist;
 mod metadata;
+mod outlines;
 mod page;
 mod serve;
 
@@ -123,18 +124,33 @@ fn build(options: &Options) -> Option<PathBuf> {
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).ok()?;
 
-    // Read once: the features the example names for its page, if it names any.
+    // Read once: the features the example names for its page, if it names any, and the names of the
+    // complete fonts that the program fetches (it is built with them).
     let named = metadata::features_of(&options.example);
+    let fonts = outlines::outlines()?;
+    let names = outlines::environment(&fonts);
 
-    build_variant(options, named.as_deref(), &target, &work.join("gpu"), false)?;
+    build_variant(
+        options,
+        &Variant {
+            named: named.as_deref(),
+            names: &names,
+            webgl: false,
+        },
+        &target,
+        &work.join("gpu"),
+    )?;
     let gpu = put_build(&folder, "gpu", &options.example, &work.join("gpu"))?;
     let webgl = if options.webgl {
         build_variant(
             options,
-            named.as_deref(),
+            &Variant {
+                named: named.as_deref(),
+                names: &names,
+                webgl: true,
+            },
             &target,
             &work.join("webgl"),
-            true,
         )?;
 
         Some(put_build(
@@ -150,6 +166,8 @@ fn build(options: &Options) -> Option<PathBuf> {
     copy_icon_fonts(&folder)?;
     copy_extended_fonts(&folder)?;
 
+    outlines::copy(&folder, &fonts)?;
+
     let meta = match metadata::meta_of(&options.example) {
         Ok(meta) => meta,
         Err(error) => {
@@ -161,14 +179,15 @@ fn build(options: &Options) -> Option<PathBuf> {
 
     fs::write(
         folder.join("index.html"),
-        page::page(&meta, &gpu, webgl.as_ref()),
+        page::page(&meta, &gpu, webgl.as_ref(), &outlines::preloaded(&fonts)),
     )
     .ok()?;
 
+    // The folders whose files have a hash of their content in their names: kept for a year.
     let builds: Vec<&str> = if webgl.is_some() {
-        vec!["gpu", "webgl"]
+        vec!["gpu", "webgl", outlines::FONTS]
     } else {
-        vec!["gpu"]
+        vec!["gpu", outlines::FONTS]
     };
 
     fs::write(folder.join("_headers"), dist::headers(&builds)).ok()?;
@@ -248,14 +267,25 @@ fn feature_args(named: Option<&[String]>, webgl: bool) -> Vec<String> {
     args
 }
 
-/// One build of the example, and the module that `wasm-bindgen` makes of it, in `out`.
-fn build_variant(
-    options: &Options,
-    named: Option<&[String]>,
-    target: &Path,
-    out: &Path,
+/// What one build of the example is made with.
+#[derive(Clone, Copy)]
+struct Variant<'a> {
+    /// The features the example names for its page.
+    named: Option<&'a [String]>,
+    /// The names of the files of the complete fonts, for the program to fetch.
+    names: &'a str,
+    /// Whether this is the build with WebGL.
     webgl: bool,
-) -> Option<()> {
+}
+
+/// One build of the example, and the module that `wasm-bindgen` makes of it, in `out`.
+fn build_variant(options: &Options, variant: &Variant, target: &Path, out: &Path) -> Option<()> {
+    let Variant {
+        named,
+        names,
+        webgl,
+    } = *variant;
+
     // A build for the page is the one tuned for size (`[profile.web]`), not the one for speed.
     let profile = if options.release { "web" } else { "debug" };
     let mut cargo = Command::new("cargo");
@@ -268,6 +298,7 @@ fn build_variant(
     }
 
     cargo.args(feature_args(named, webgl));
+    cargo.env("ELG_FONT_OUTLINES", names);
 
     if !cargo.status().is_ok_and(|status| status.success()) {
         eprintln!(
