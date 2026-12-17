@@ -1,5 +1,6 @@
 //! What an example says of its page, in the `[package.metadata.web.<example>]` table of its
-//! `Cargo.toml` (`title`, `lang`, `icon`, `background-light`, `background-dark`), read from what
+//! `Cargo.toml` (`title`, `lang`, `icon`, `background-light`, `background-dark`, and `features`, the
+//! features of `elegance` that the build has instead of its defaults), read from what
 //! `cargo metadata` prints. What it does not say is taken from the example's name and from the
 //! design tokens, which are the colours of the app.
 
@@ -25,6 +26,28 @@ pub fn meta_of(example: &str) -> Result<Meta, String> {
         background_light: text("background-light").unwrap_or(light),
         background_dark: text("background-dark").unwrap_or(dark),
     })
+}
+
+/// The features of `elegance` that `features` of the example names, when it names any: the build then has
+/// these and no others. Without the key the build has the defaults.
+pub fn features_of(example: &str) -> Option<Vec<String>> {
+    let table = web_table(example)?;
+
+    features_in(&table)
+}
+
+fn features_in(table: &std::collections::BTreeMap<String, Json>) -> Option<Vec<String>> {
+    let Some(Json::Array(names)) = table.get("features") else {
+        return None;
+    };
+
+    Some(
+        names
+            .iter()
+            .filter_map(|name| name.text().ok())
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 /// The members of `metadata.web.<example>` of the package that has them, if any.
@@ -82,6 +105,23 @@ mod tests {
         );
         assert!(table_in(METADATA, "icons").is_none());
         assert!(table_in("not json", "counter").is_none());
+    }
+
+    #[test]
+    fn the_features_of_an_example_are_the_ones_it_names_and_none_when_it_names_none() {
+        let named = r#"{"packages": [{"metadata": {"web": {
+            "counter": {"features": ["inspector", "image-jpeg"]},
+            "icons": {"title": "Icons"},
+            "text": {"features": []}
+        }}}]}"#;
+        let features = |example: &str| table_in(named, example).and_then(|t| features_in(&t));
+
+        assert_eq!(
+            features("counter"),
+            Some(vec!["inspector".to_owned(), "image-jpeg".to_owned()])
+        );
+        assert_eq!(features("icons"), None);
+        assert_eq!(features("text"), Some(Vec::new()));
     }
 
     #[test]

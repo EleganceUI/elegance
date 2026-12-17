@@ -123,10 +123,19 @@ fn build(options: &Options) -> Option<PathBuf> {
     let _ = fs::remove_dir_all(&folder);
     fs::create_dir_all(&folder).ok()?;
 
-    build_variant(options, &target, &work.join("gpu"), false)?;
+    // Read once: the features the example names for its page, if it names any.
+    let named = metadata::features_of(&options.example);
+
+    build_variant(options, named.as_deref(), &target, &work.join("gpu"), false)?;
     let gpu = put_build(&folder, "gpu", &options.example, &work.join("gpu"))?;
     let webgl = if options.webgl {
-        build_variant(options, &target, &work.join("webgl"), true)?;
+        build_variant(
+            options,
+            named.as_deref(),
+            &target,
+            &work.join("webgl"),
+            true,
+        )?;
 
         Some(put_build(
             &folder,
@@ -215,8 +224,38 @@ fn put_build(folder: &Path, subfolder: &str, example: &str, from: &Path) -> Opti
     Some(page::Build { js, wasm, bytes })
 }
 
+/// The arguments of cargo that choose the features of a build. An example that names its features has
+/// these and no others (the defaults are off); the build with WebGL adds that one.
+fn feature_args(named: Option<&[String]>, webgl: bool) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut features = Vec::new();
+
+    if let Some(names) = named {
+        args.push("--no-default-features".to_owned());
+
+        features.extend(names.iter().map(|name| format!("elegance/{name}")));
+    }
+
+    if webgl {
+        features.push("webgl".to_owned());
+    }
+
+    if !features.is_empty() {
+        args.push("--features".to_owned());
+        args.push(features.join(","));
+    }
+
+    args
+}
+
 /// One build of the example, and the module that `wasm-bindgen` makes of it, in `out`.
-fn build_variant(options: &Options, target: &Path, out: &Path, webgl: bool) -> Option<()> {
+fn build_variant(
+    options: &Options,
+    named: Option<&[String]>,
+    target: &Path,
+    out: &Path,
+    webgl: bool,
+) -> Option<()> {
     // A build for the page is the one tuned for size (`[profile.web]`), not the one for speed.
     let profile = if options.release { "web" } else { "debug" };
     let mut cargo = Command::new("cargo");
@@ -228,9 +267,7 @@ fn build_variant(options: &Options, target: &Path, out: &Path, webgl: bool) -> O
         cargo.args(["--profile", "web"]);
     }
 
-    if webgl {
-        cargo.args(["--features", "webgl"]);
-    }
+    cargo.args(feature_args(named, webgl));
 
     if !cargo.status().is_ok_and(|status| status.success()) {
         eprintln!(
@@ -344,6 +381,30 @@ fn locked_version(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_example_that_names_its_features_has_those_and_not_the_defaults() {
+        let inspector = ["inspector".to_owned()];
+
+        assert_eq!(
+            feature_args(Some(&inspector), false),
+            ["--no-default-features", "--features", "elegance/inspector"]
+        );
+        assert_eq!(
+            feature_args(Some(&inspector), true),
+            [
+                "--no-default-features",
+                "--features",
+                "elegance/inspector,webgl"
+            ]
+        );
+        assert_eq!(
+            feature_args(Some(&[]), true),
+            ["--no-default-features", "--features", "webgl"]
+        );
+        assert_eq!(feature_args(None, true), ["--features", "webgl"]);
+        assert!(feature_args(None, false).is_empty());
+    }
 
     #[test]
     fn the_options_say_the_example_the_profile_and_the_port() {

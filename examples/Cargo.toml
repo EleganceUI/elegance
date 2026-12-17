@@ -15,6 +15,9 @@ elg-geometry.workspace = true
 elg-paint.workspace = true
 
 [features]
+# What `elegance` has on by default: a build for the web names the features of an example instead (its
+# `features` in `[package.metadata.web.<example>]`) and turns these off.
+default = ["elegance/inspector", "elegance/image-formats"]
 # For the example that is patched while it runs, which `dx` builds: `--features hotreload`.
 hotreload = ["elegance/hotreload"]
 # For the pages of the web: WebGL where the browser has no WebGPU (`cargo xtask web` builds both).
@@ -51,6 +54,9 @@ workspace = true
 # What the page of each example says of itself (`cargo xtask web`); the colours are those of the theme.
 [package.metadata.web.counter]
 title = "Counter"
+# The features of `elegance` that the page has: the counter shows no image, so it has none of the
+# decoders of image files (PNG is always there), and keeps the inspector.
+features = ["inspector"]
 
 [package.metadata.web.icons]
 title = "Icons"

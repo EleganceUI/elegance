@@ -51,7 +51,9 @@ elegance-macros = { path = "crates/elegance-macros" }
 # the patches. The two and `dx` are of one minor version: the messages between them are not versioned.
 subsecond = "=0.7.10"
 dioxus-devtools = { version = "=0.7.10", default-features = false }
-elegance = { path = "crates/elegance" }
+# Without its defaults: `cargo xtask web` builds an example with the features that the example names, and
+# the package of the examples says which are on when nothing does.
+elegance = { path = "crates/elegance", default-features = false }
 
 # The system clipboard, as text only: no images, and the Wayland data-control protocol for sessions
 # that have no X server.
