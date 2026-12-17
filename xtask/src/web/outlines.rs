@@ -1,9 +1,9 @@
 //! The complete Latin fonts that a page fetches: the program has them without their outlines, and
 //! `fonts/` beside the page has the files they came from, named with a hash of their content
 //! (`Inter.0123456789.ttf`) and kept for a year, as `gpu/` and `webgl/` are: no other rule of the headers
-//! covers them. The program is told the names when it is
-//! built (the variable `ELG_FONT_OUTLINES`), and the page starts the fetch of the upright Inter itself,
-//! while the program loads.
+//! covers them. The program is told the names when it is built (the variable `ELG_FONT_OUTLINES`). The page
+//! starts the fetch of the fonts that its example asks for (`early-fonts`; all three without the key) while the
+//! program loads, so that no text in them waits for the network; the program fetches the others when it starts.
 
 use super::dist;
 use std::fs;
@@ -15,20 +15,16 @@ pub const FONTS: &str = "fonts";
 /// Where the fonts of the program are.
 const FOLDER: &str = "crates/elg-ui/assets/fonts";
 
-/// The files, by the name they have in the folder above: the stem and whether the page asks for
-/// the font before the program has started (the font that nearly every text uses).
-const FILES: [(&str, bool); 3] = [
-    ("Inter", true),
-    ("InterItalic", false),
-    ("JetBrainsMono", false),
-];
+/// The files, by the stem of the name they have in the folder above. A font that the page fetches before the
+/// program has started has its text laid out and drawn in the first frame, at the price of its bytes on the link
+/// that the program downloads on (italic and mono together are about 124 KB gzipped).
+const FILES: [&str; 3] = ["Inter", "InterItalic", "JetBrainsMono"];
 
 /// A complete font file and the name it has beside the page.
 pub struct Outline {
     pub file: String,
     pub name: String,
     from: PathBuf,
-    preload: bool,
 }
 
 /// The three files with their names, or `None` when one cannot be read.
@@ -39,7 +35,7 @@ pub fn outlines() -> Option<Vec<Outline>> {
 fn outlines_in(folder: &Path) -> Option<Vec<Outline>> {
     FILES
         .iter()
-        .map(|(stem, preload)| {
+        .map(|stem| {
             let from = folder.join(format!("{stem}.ttf"));
             let content = fs::read(&from).ok()?;
 
@@ -47,7 +43,6 @@ fn outlines_in(folder: &Path) -> Option<Vec<Outline>> {
                 file: format!("{stem}.ttf"),
                 name: dist::hashed_name(stem, ".ttf", &content),
                 from,
-                preload: *preload,
             })
         })
         .collect()
@@ -78,11 +73,25 @@ pub fn copy(folder: &Path, outlines: &[Outline]) -> Option<Vec<String>> {
         .collect()
 }
 
-/// The paths of the files that the page asks for at once.
-pub fn preloaded(outlines: &[Outline]) -> Vec<String> {
+/// The paths of the files that the page fetches at once: those of the fonts `named` (by the stem of the file,
+/// `Inter`), or all of them when the example has no `early-fonts` key (an empty list names none). A name that is
+/// not one of the fonts is said, and ignored.
+pub fn early(outlines: &[Outline], named: Option<&[String]>) -> Vec<String> {
+    if let Some(named) = named {
+        for name in named.iter().filter(|name| !FILES.contains(&name.as_str())) {
+            eprintln!("xtask: `early-fonts` names {name}, which is not one of {FILES:?}");
+        }
+    }
+
     outlines
         .iter()
-        .filter(|outline| outline.preload)
+        .filter(|outline| {
+            named.is_none_or(|named| {
+                named
+                    .iter()
+                    .any(|name| format!("{name}.ttf") == outline.file)
+            })
+        })
         .map(|outline| format!("{FONTS}/{}", outline.name))
         .collect()
 }
@@ -98,7 +107,7 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         fs::create_dir_all(&folder).unwrap();
 
-        for (stem, _) in FILES {
+        for stem in FILES {
             fs::write(folder.join(format!("{stem}.ttf")), stem.as_bytes()).unwrap();
         }
 
@@ -113,14 +122,23 @@ mod tests {
         );
         assert!(names.ends_with(".ttf") && names.split(';').count() == 3);
 
-        // Only the upright Inter is asked for before the program starts.
-        let wanted = preloaded(&found);
+        // The page fetches all three before the program starts.
+        let wanted = early(&found, None);
 
-        assert_eq!(wanted.len(), 1);
+        assert_eq!(wanted.len(), 3);
         assert!(
-            wanted[0].starts_with("fonts/Inter.")
-                && wanted[0].len() == "fonts/Inter.0123456789.ttf".len()
+            wanted
+                .iter()
+                .all(|path| path.starts_with("fonts/") && path.ends_with(".ttf"))
         );
+        assert!(wanted[1].starts_with("fonts/InterItalic."));
+
+        // An example can name the ones it wants at once: the page of the counter has the upright Inter only.
+        let upright = early(&found, Some(&["Inter".to_owned()]));
+
+        assert_eq!(upright.len(), 1);
+        assert!(upright[0].starts_with("fonts/Inter."));
+        assert!(early(&found, Some(&[])).is_empty());
 
         // A file that changes has another name.
         fs::write(folder.join("Inter.ttf"), b"changed").unwrap();

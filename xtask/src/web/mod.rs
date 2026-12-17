@@ -179,7 +179,15 @@ fn build(options: &Options) -> Option<PathBuf> {
 
     fs::write(
         folder.join("index.html"),
-        page::page(&meta, &gpu, webgl.as_ref(), &outlines::preloaded(&fonts)),
+        page::page(
+            &meta,
+            &gpu,
+            webgl.as_ref(),
+            &outlines::early(
+                &fonts,
+                metadata::early_fonts_of(&options.example).as_deref(),
+            ),
+        ),
     )
     .ok()?;
 

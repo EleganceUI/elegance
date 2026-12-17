@@ -1,6 +1,7 @@
 //! What an example says of its page, in the `[package.metadata.web.<example>]` table of its
 //! `Cargo.toml` (`title`, `lang`, `icon`, `background-light`, `background-dark`, and `features`, the
-//! features of `elegance` that the build has instead of its defaults), read from what
+//! features of `elegance` that the build has instead of its defaults, and `early-fonts`, the complete
+//! Latin fonts that the page fetches before the program starts), read from what
 //! `cargo metadata` prints. What it does not say is taken from the example's name and from the
 //! design tokens, which are the colours of the app.
 
@@ -36,8 +37,20 @@ pub fn features_of(example: &str) -> Option<Vec<String>> {
     features_in(&table)
 }
 
+/// The fonts (`Inter`, `InterItalic`, `JetBrainsMono`) that the page of the example fetches before the
+/// program starts, when it names them: the others are fetched by the program. Without the key, all three.
+pub fn early_fonts_of(example: &str) -> Option<Vec<String>> {
+    let table = web_table(example)?;
+
+    strings_in(&table, "early-fonts")
+}
+
 fn features_in(table: &std::collections::BTreeMap<String, Json>) -> Option<Vec<String>> {
-    let Some(Json::Array(names)) = table.get("features") else {
+    strings_in(table, "features")
+}
+
+fn strings_in(table: &std::collections::BTreeMap<String, Json>, key: &str) -> Option<Vec<String>> {
+    let Some(Json::Array(names)) = table.get(key) else {
         return None;
     };
 
@@ -122,6 +135,19 @@ mod tests {
         );
         assert_eq!(features("icons"), None);
         assert_eq!(features("text"), Some(Vec::new()));
+    }
+
+    #[test]
+    fn the_early_fonts_of_an_example_are_the_ones_it_names_and_none_when_it_names_none() {
+        let named = r#"{"packages": [{"metadata": {"web": {
+            "counter": {"early-fonts": ["Inter"]},
+            "text": {"title": "Text"}
+        }}}]}"#;
+        let early =
+            |example: &str| table_in(named, example).and_then(|t| strings_in(&t, "early-fonts"));
+
+        assert_eq!(early("counter"), Some(vec!["Inter".to_owned()]));
+        assert_eq!(early("text"), None);
     }
 
     #[test]

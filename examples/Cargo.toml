@@ -57,12 +57,21 @@ title = "Counter"
 # The features of `elegance` that the page has: the counter shows no image, so it has none of the
 # decoders of image files (PNG is always there), and keeps the inspector.
 features = ["inspector"]
+# The complete fonts that the page fetches before the program starts. The program fetches all three when it
+# starts, so the others are fetched anyway, but a text in them waits for that. Without this key the page fetches
+# all three; `early-fonts = []` names none. The counter has Inter only: it shows no italic or mono text, and the
+# other two cost it about 0.6 s of the first frame on a slow link.
+early-fonts = ["Inter"]
 
 [package.metadata.web.icons]
 title = "Icons"
+# Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
+early-fonts = ["Inter"]
 
 [package.metadata.web.effects]
 title = "Effects"
+# Shows no italic or mono text: the page fetches Inter before the program starts (see the counter).
+early-fonts = ["Inter"]
 
 [package.metadata.web.text]
 title = "Text"
