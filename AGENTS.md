@@ -11,8 +11,10 @@ change; they say what is settled, how the code is built, and how work gets check
   `elg!` macro and ergonomics the public API follows, are separate repositories; check them out
   next to this one when you need them.
 - `cargo xtask ci` is the one gate: formatting, `clippy -D warnings`, every test, and the checks of
-  the generated files. Run `cargo fmt && cargo xtask ci` before every commit, and commit only when it
-  exits 0. Read the exit code itself; do not trust the tail of the log.
+  the generated files. Before every commit run `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
+  (read the exit code of each); before every push run `cargo xtask ci` on the commit that is the tip, and push only
+  when it exits 0. Read the exit code itself; do not trust the tail of the log. A commit in between is not tested
+  on its own. A tip whose changes since the last tip that passed are only comments or markdown needs no new gate.
 - `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request. Linux runs
   `cargo xtask ci`; macOS and Windows run clippy on every target and the tests that open no window. A
   change that breaks one of them is not done, whatever passes here.
@@ -208,7 +210,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 
 ## Commits
 
-- One logical change in a commit, with the tests that show it. Build and tests pass at every commit.
+- One logical change in a commit, with the tests that show it. A commit builds and is clippy-clean; the tests pass at
+  the tip that is pushed (see the gate above).
 - Size is a recommendation: about 1000 changed lines is a good size, and up to about 1400 is fine when
   splitting would make the change harder to review. Do not count blank lines, generated files or lock
   files. A change that is far larger than that usually wants to be two.
