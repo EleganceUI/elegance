@@ -504,12 +504,12 @@ impl Run<'_> {
         self.next_turn()
     }
 
-    /// When a frame may be built for the window next if it has nothing but a change to show: a
+    /// When a frame may be built for the window next, if it is only changed or animating: a
     /// refresh after the last one (a little less, so that one is not missed). A mouse that reports a
     /// thousand times a second would otherwise have a frame built for each report, and only the
     /// newest is ever shown. None when it may be built now.
     fn held_until(&self, window: &Live) -> Option<f64> {
-        if !self.cap_frames || window.animating {
+        if !self.cap_frames {
             return None;
         }
 
@@ -522,7 +522,10 @@ impl Run<'_> {
     /// Whether something needs doing at once, so that a turn does not wait for an event.
     fn busy(&self, presented_due: bool) -> bool {
         // A window that has closed and is kept until the end of the run asks for nothing.
-        let animating = self.live.iter().any(|w| !w.closed && w.animating);
+        let animating = self
+            .live
+            .iter()
+            .any(|w| !w.closed && w.animating && self.held_until(w).is_none());
         let wanted = self.live.iter().any(|w| {
             !w.closed
                 && (((w.dirty || w.state.frame_requested.get()) && self.held_until(w).is_none())
@@ -558,7 +561,7 @@ impl Run<'_> {
         let held = self
             .live
             .iter()
-            .filter(|w| !w.closed && (w.dirty || w.state.frame_requested.get()))
+            .filter(|w| !w.closed && (w.dirty || w.animating || w.state.frame_requested.get()))
             .filter_map(|w| self.held_until(w));
 
         next_timer_due()

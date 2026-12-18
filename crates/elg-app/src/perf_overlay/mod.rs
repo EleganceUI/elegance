@@ -1,4 +1,4 @@
-//! The performance overlay: Ctrl+F12 puts a translucent panel in the corner of every window of the app,
+//! The performance overlay: Ctrl+F12 or Ctrl+Shift+F12 puts a translucent panel in the corner of every window of the app,
 //! with the frame times, the rate, the pacing of the frames, what each stage of a frame took, and what
 //! the process uses.
 

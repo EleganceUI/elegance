@@ -58,3 +58,45 @@ fn a_window_that_is_changed_at_every_turn_is_built_about_once_for_each_refresh()
     assert!(built >= 5, "{built} frames");
     assert!(built <= 45, "{built} frames in 400 ms");
 }
+
+#[test]
+fn a_window_that_animates_with_nothing_to_draw_is_built_about_once_for_each_refresh() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let seen = Rc::new(Seen::default());
+    let started: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+    let marker = started.clone();
+
+    h.app.window(
+        WindowDesc::new("animated").size(60, 40),
+        Counting::new(seen.clone(), move |_, _| {
+            let window = control.created.borrow()[0].0;
+
+            control.log(window).refresh_millihertz.set(Some(60_000));
+
+            let first = marker.get().unwrap_or_else(Instant::now);
+
+            marker.set(Some(first));
+
+            if first.elapsed() > Duration::from_millis(400) {
+                handle.quit();
+            }
+
+            // It says it animates, as a transition that does not end does, at every frame.
+            true
+        }),
+    );
+
+    h.run().expect("the run ends well");
+
+    let built = seen.frames.borrow().len();
+
+    assert!(built >= 5, "{built} frames");
+    assert!(built <= 45, "{built} frames in 400 ms");
+}

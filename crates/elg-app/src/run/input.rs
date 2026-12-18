@@ -11,7 +11,8 @@ impl Run<'_> {
 
         self.note_pointer(index, &event);
 
-        // Ctrl+F12 shows or hides the overlay of frame times, in every window.
+        // Ctrl+F12 or Ctrl+Shift+F12 (the first is the system's on some desktops, which show the desktop
+        // with it) shows or hides the overlay of frame times, in every window.
         if let InputEvent::Key {
             pressed: true,
             key: elg_platform::Key::Function(12),
