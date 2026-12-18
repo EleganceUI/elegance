@@ -168,6 +168,7 @@ pub struct VideoFeedView {
     mirrored: bool,
 }
 
+#[crate::dot_helpers]
 impl VideoFeedView {
     /// A view that fits the whole picture in itself.
     pub fn new(feed: &VideoFeed) -> Self {
@@ -213,6 +214,7 @@ pub struct GpuImageView {
     mode: ContentMode,
 }
 
+#[crate::dot_helpers]
 impl GpuImageView {
     /// A view that fits the whole picture in itself.
     pub fn new(image: &GpuImage) -> Self {
@@ -251,6 +253,7 @@ pub struct CameraView {
     mode: ContentMode,
 }
 
+#[crate::dot_helpers]
 impl CameraView {
     /// A view of `camera` that fills itself.
     pub fn new(camera: &Camera) -> Self {
@@ -290,6 +293,7 @@ pub struct VideoView {
     mode: ContentMode,
 }
 
+#[crate::dot_helpers]
 impl VideoView {
     /// A view that fits the whole picture in itself.
     pub fn new(player: &VideoPlayer) -> Self {

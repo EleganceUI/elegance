@@ -22,6 +22,7 @@ pub struct HoverDelay {
     pub exit: f64,
 }
 
+#[crate::dot_helpers]
 impl HoverDelay {
     /// Seconds the pointer rests before hovering starts.
     pub fn enter(mut self, seconds: f64) -> Self {
@@ -237,6 +238,7 @@ pub struct ClickOptions {
     pub count: u32,
 }
 
+#[crate::dot_helpers]
 impl ClickOptions {
     pub fn button(mut self, button: PointerButton) -> Self {
         self.button = button;
@@ -338,6 +340,7 @@ pub struct GestureOptions {
     pub simultaneous: bool,
 }
 
+#[crate::dot_helpers]
 impl GestureOptions {
     pub fn priority(mut self, priority: impl Into<GesturePriority>) -> Self {
         let priority = priority.into();

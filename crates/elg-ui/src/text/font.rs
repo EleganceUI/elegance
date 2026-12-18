@@ -71,6 +71,7 @@ impl Default for Font {
     }
 }
 
+#[crate::dot_helpers]
 impl Font {
     /// The font of the platform: Inter on the web, and on a desktop the font of the system. It is
     /// what text is drawn with unless it is given another, and what [`Font::default`] is.
@@ -333,6 +334,7 @@ impl EnvironmentKey for FontsKey {
 }
 
 /// The modifiers that set the font and the foreground for what is inside.
+#[crate::dot_helpers]
 pub trait FontExt: IntoView + Sized {
     /// The font of the text inside, unless it is given another.
     fn font(self, font: impl IntoProp<Font>) -> View {

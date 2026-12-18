@@ -68,6 +68,7 @@ impl ViewNode for Observed {
 }
 
 /// The modifier that observes the size of a view in device pixels.
+#[crate::dot_helpers]
 pub trait SizeObserverExt: IntoView + Sized {
     /// Calls `action` with the size of the view in device pixels once it is laid out, and again when
     /// that size changes, as the view is resized or moved to a display of another scale. It is not

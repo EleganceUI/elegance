@@ -145,6 +145,7 @@ impl PopoverStyle for PlainPopoverStyle {
     }
 }
 
+#[crate::dot_helpers]
 impl PopoverOptions {
     /// Where it goes, as `placement` changes the placement it has.
     pub fn placement(
@@ -224,6 +225,7 @@ impl PopoverOptions {
 }
 
 /// Popovers near a view, and the style of the popovers inside it.
+#[crate::dot_helpers]
 pub trait PopoverExt: IntoView + Sized {
     /// Shows what `content` makes in a panel near this view while `is_presented` is true. A press
     /// outside it, or Escape, sets `is_presented` to false.

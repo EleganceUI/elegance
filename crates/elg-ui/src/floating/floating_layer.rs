@@ -909,6 +909,7 @@ impl ViewNode for ContainerLayer {
 }
 
 /// Marks a view as a container for what floats with the boundary `Container`.
+#[crate::dot_helpers]
 pub trait FloatingContainerExt: IntoView + Sized {
     /// What floats inside this view with the boundary `Container` is above what this view holds and
     /// under the views outside it, kept within it and cut to it, and moves with it when it scrolls

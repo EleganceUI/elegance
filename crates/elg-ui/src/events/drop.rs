@@ -26,6 +26,7 @@ pub struct DropOptions {
     targeted: Option<Rc<dyn Fn(bool)>>,
 }
 
+#[crate::dot_helpers]
 impl DropOptions {
     pub fn new() -> Self {
         Self::default()
@@ -95,6 +96,7 @@ impl EventHandler for DropHandler {
 }
 
 /// The modifier that makes a view take drops.
+#[crate::dot_helpers]
 pub trait DropExt: IntoView + Sized {
     /// The same, with the options that `options` sets on the defaults: `.on_drop(files: ..)` in
     /// `elg!`.

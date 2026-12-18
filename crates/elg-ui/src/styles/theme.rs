@@ -325,6 +325,7 @@ impl IntoProp<f32> for ThemeBlur {
 }
 
 /// The modifier that sets the colour of what is active.
+#[crate::dot_helpers]
 pub trait TintExt: IntoView + Sized {
     /// The accent colour of the controls inside, which is the accent of the theme unless set.
     fn tint(self, color: impl IntoProp<Color>) -> View {

@@ -50,6 +50,7 @@ pub struct Text {
     selectable: Option<Prop<bool>>,
 }
 
+#[crate::dot_helpers]
 impl Text {
     pub fn new(content: impl IntoProp<String>) -> Self {
         Self {
@@ -562,6 +563,7 @@ impl ViewNode for Text {
     }
 }
 
+#[crate::dot_helpers]
 impl Text {
     /// Ties what makes the text selectable, and how a selection looks, to the environment.
     fn bind_selection(&self, context: &LowerContext, id: ElementId) {

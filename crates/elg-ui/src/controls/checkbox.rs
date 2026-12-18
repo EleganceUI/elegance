@@ -138,6 +138,7 @@ impl EnvironmentKey for CheckboxStyleKey {
 }
 
 /// The style of the check boxes inside a view.
+#[crate::dot_helpers]
 pub trait CheckboxExt: IntoView + Sized {
     fn checkbox_style(self, style: impl CheckboxStyle) -> View {
         self.environment::<CheckboxStyleKey>(AnyCheckboxStyle::new(style))
@@ -155,6 +156,7 @@ pub struct Checkbox {
     mixed: Prop<bool>,
 }
 
+#[crate::dot_helpers]
 impl Checkbox {
     pub fn new(label: impl IntoLabel, is_checked: impl IntoBinding<bool>) -> Self {
         Self {
@@ -271,6 +273,7 @@ enum Motion {
     Instant,
 }
 
+#[crate::dot_helpers]
 impl BoxCheckboxStyle {
     pub fn new() -> Self {
         Self::default()
@@ -379,6 +382,7 @@ fn check_mark(frame: Rect) -> Path {
     path
 }
 
+#[crate::dot_helpers]
 impl BoxCheckboxStyle {
     /// The colour of a part of the box: dim while disabled.
     fn dimmed(

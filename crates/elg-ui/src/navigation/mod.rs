@@ -1022,6 +1022,7 @@ pub struct NavigationStack<Route: 'static> {
     options: NavigationStackOptions<Route>,
 }
 
+#[crate::dot_helpers]
 impl<Route: Clone + PartialEq + 'static> NavigationStack<Route> {
     pub fn new<V: IntoView>(
         path: impl crate::controls::control::IntoBinding<Vec<Route>>,

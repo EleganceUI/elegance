@@ -312,6 +312,7 @@ impl EventHandler for ActivateHandler {
 /// The modifiers that give a view handlers of events. Each puts one handler around the view, so
 /// the one that is added later is outside the one added earlier, and hears an event only when the
 /// earlier one did not consume it.
+#[crate::dot_helpers]
 pub trait EventExt: IntoView + Sized {
     /// Pointer events, with locations from the top left corner of the view. Return whether the
     /// event is consumed: a consumed press captures the pointer.

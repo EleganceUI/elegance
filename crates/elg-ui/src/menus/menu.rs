@@ -235,6 +235,7 @@ pub struct Menu {
     items: Vec<View>,
 }
 
+#[crate::dot_helpers]
 impl Menu {
     pub fn new() -> Self {
         Self::default()
@@ -349,6 +350,7 @@ pub struct MenuItem {
     image: Option<crate::graphics::image::Image>,
 }
 
+#[crate::dot_helpers]
 impl MenuItem {
     pub fn new(title: impl IntoProp<String>, action: impl FnMut() + 'static) -> Self {
         Self {
@@ -581,6 +583,7 @@ pub struct MenuButton {
     options: MenuButtonOptions,
 }
 
+#[crate::dot_helpers]
 impl MenuButton {
     pub fn new(
         label: impl crate::controls::button::IntoLabel,
@@ -734,6 +737,7 @@ impl EventHandler for ContextMenuHandler {
 }
 
 /// A menu that opens from a view.
+#[crate::dot_helpers]
 pub trait ContextMenuExt: IntoView + Sized {
     /// Shows `menu` at the pointer when the right button is released over this view, or below it
     /// when the Menu key or Shift+F10 is pressed while it has focus.
@@ -787,6 +791,7 @@ pub trait ContextMenuExt: IntoView + Sized {
 impl<V: IntoView> ContextMenuExt for V {}
 
 /// The style of the menus inside a view.
+#[crate::dot_helpers]
 pub trait MenuStyleExt: IntoView + Sized {
     fn menu_style(self, style: impl MenuStyle) -> View {
         self.environment::<MenuStyleKey>(AnyMenuStyle::new(style))

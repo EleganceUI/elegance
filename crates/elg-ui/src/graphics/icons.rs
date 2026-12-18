@@ -371,6 +371,7 @@ fn pending_faces() -> &'static Mutex<Vec<PendingFace>> {
     PENDING.get_or_init(|| Mutex::new(Vec::new()))
 }
 
+#[crate::dot_helpers]
 impl IconFontDownloads {
     /// Says which library the pending faces are in, now that it is shared. Nothing is fetched yet.
     pub fn attach(self, library: &Arc<FontLibrary>) {

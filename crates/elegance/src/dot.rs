@@ -15,10 +15,13 @@
 //! ```
 //!
 //! Where a builder method's parameter type is known (`#[component]` props, `#[elg_builder]`
-//! impls), the name is a field of that type's namespace ([`DotValues`]), which also gives
+//! impls, and the modifiers and builders of the view layer, which `#[dot_helpers]` marks), the
+//! name is a field of that type's namespace ([`DotValues`]), which also gives
 //! rust-analyzer highlighting and completions. Elsewhere it converts through `Into`/`IntoProp`
-//! like any value. In a closure that returns one of several values (`if on { .accent } else
-//! { .secondary }`) write the type out: `ThemeColor::Accent`.
+//! like any value. A builder of your own that has a method of a modifier's name needs
+//! `#[elg_builder]` too, or the name is looked up in the type of the modifier's parameter.
+//! In a closure that returns one of several values (`if on { .accent } else { .secondary }`)
+//! write the type out: `ThemeColor::Accent`.
 
 #![allow(non_camel_case_types)]
 

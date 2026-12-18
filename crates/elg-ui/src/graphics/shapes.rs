@@ -70,6 +70,7 @@ pub struct Shape {
     stroke: Option<ShapeStroke>,
 }
 
+#[crate::dot_helpers]
 impl Shape {
     fn of(kind: ShapeKind) -> Self {
         Self {
@@ -220,6 +221,7 @@ impl IntoShape for Circle {
 }
 
 /// Filling and stroking, for anything that is a shape.
+#[crate::dot_helpers]
 pub trait ShapeExt: IntoShape + Sized {
     fn fill(self, style: impl IntoProp<ShapeStyle>) -> Shape {
         self.into_shape().fill(style)

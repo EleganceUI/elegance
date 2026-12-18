@@ -205,6 +205,7 @@ impl NavigationStackStyle for BarNavigationStackStyle {
 }
 
 /// The style of the navigation stacks inside a view.
+#[crate::dot_helpers]
 pub trait NavigationStackStyleExt: IntoView + Sized {
     fn navigation_stack_style(self, style: impl NavigationStackStyle) -> View {
         self.environment::<NavigationStackStyleKey>(AnyNavigationStackStyle::new(style))

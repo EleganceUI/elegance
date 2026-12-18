@@ -221,6 +221,7 @@ pub struct ScrollView {
     position: Option<ScrollPosition>,
 }
 
+#[crate::dot_helpers]
 impl ScrollView {
     /// A scroll view that scrolls up and down.
     pub fn new(content: impl IntoView) -> Self {

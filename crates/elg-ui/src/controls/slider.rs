@@ -195,6 +195,7 @@ impl EnvironmentKey for SliderStyleKey {
 }
 
 /// The style of the sliders inside a view.
+#[crate::dot_helpers]
 pub trait SliderExt: IntoView + Sized {
     fn slider_style(self, style: impl SliderStyle) -> View {
         self.environment::<SliderStyleKey>(AnySliderStyle::new(style))
@@ -215,6 +216,7 @@ pub struct Slider {
     on_editing_changed: Option<Rc<dyn Fn(bool)>>,
 }
 
+#[crate::dot_helpers]
 impl Slider {
     /// A slider from 0 to 1.
     pub fn new(value: impl IntoBinding<f32>) -> Self {
@@ -815,6 +817,7 @@ pub struct KnobSliderStyle {
     knob_size: Option<f32>,
 }
 
+#[crate::dot_helpers]
 impl KnobSliderStyle {
     pub fn new() -> Self {
         Self::default()

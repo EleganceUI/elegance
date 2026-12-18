@@ -97,6 +97,7 @@ pub struct DragGesture {
     cancelled: Option<Rc<dyn Fn()>>,
 }
 
+#[crate::dot_helpers]
 impl DragGesture {
     pub fn new() -> Self {
         Self::default()
@@ -220,6 +221,7 @@ impl<E> Default for PhasedGesture<E> {
     }
 }
 
+#[crate::dot_helpers]
 impl<E: 'static> PhasedGesture<E> {
     pub fn new() -> Self {
         Self::default()

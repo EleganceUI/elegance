@@ -498,6 +498,8 @@ macro_rules! stack_view {
             children: Vec<View>,
         }
 
+        #[crate::dot_helpers]
+
         impl $name {
             pub fn new() -> Self {
                 Self::default()
@@ -546,6 +548,7 @@ stack_view!(
     "Children on top of each other, the first at the back."
 );
 
+#[crate::dot_helpers]
 impl VStack {
     /// Where narrower children go across the stack.
     pub fn alignment(mut self, alignment: impl Into<HorizontalAlignment>) -> Self {
@@ -564,6 +567,7 @@ impl VStack {
     }
 }
 
+#[crate::dot_helpers]
 impl HStack {
     /// Where shorter children go across the stack.
     pub fn alignment(mut self, alignment: impl Into<VerticalAlignment>) -> Self {
@@ -582,6 +586,7 @@ impl HStack {
     }
 }
 
+#[crate::dot_helpers]
 impl ZStack {
     /// Where each child goes in the stack.
     pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
@@ -625,6 +630,7 @@ pub struct Spacer {
     min_length: f32,
 }
 
+#[crate::dot_helpers]
 impl Spacer {
     /// A spacer of at least the default stack spacing.
     pub fn new() -> Self {

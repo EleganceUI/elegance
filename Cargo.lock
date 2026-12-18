@@ -1283,6 +1283,7 @@ dependencies = [
 name = "elg-ui"
 version = "0.1.0"
 dependencies = [
+ "elegance-macros",
  "elg-animation",
  "elg-core",
  "elg-geometry",

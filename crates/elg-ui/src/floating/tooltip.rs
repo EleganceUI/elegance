@@ -205,6 +205,7 @@ impl ViewNode for TooltipNode {
     }
 }
 
+#[crate::dot_helpers]
 impl TooltipOptions {
     /// Where it goes, as `placement` changes the placement it has.
     pub fn placement(
@@ -284,6 +285,7 @@ impl TooltipOptions {
 }
 
 /// Tooltips for a view, and the style of the tooltips inside it.
+#[crate::dot_helpers]
 pub trait TooltipExt: IntoView + Sized {
     /// Shows a text near this view while the pointer rests on it, static or reactive:
     /// `.tooltip("Settings")`.

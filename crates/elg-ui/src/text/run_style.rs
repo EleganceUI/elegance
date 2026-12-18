@@ -28,6 +28,7 @@ pub struct RunStyle {
     pub keep_together: bool,
 }
 
+#[crate::dot_helpers]
 impl RunStyle {
     pub fn new() -> Self {
         Self::default()
@@ -128,6 +129,7 @@ pub struct TextSpan {
     pub label: Option<String>,
 }
 
+#[crate::dot_helpers]
 impl TextSpan {
     pub fn new(begin: usize, end: usize) -> Self {
         Self {
@@ -183,6 +185,7 @@ impl Default for TextRun {
     }
 }
 
+#[crate::dot_helpers]
 impl TextRun {
     pub fn new(text: impl Into<String>) -> Self {
         Self {

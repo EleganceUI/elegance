@@ -116,6 +116,7 @@ pub struct BlurOptions {
     pub opaque: bool,
 }
 
+#[crate::dot_helpers]
 impl BlurOptions {
     pub fn opaque(mut self, opaque: bool) -> Self {
         self.opaque = opaque;
@@ -130,6 +131,7 @@ pub struct AnchorOptions {
     pub anchor: UnitPoint,
 }
 
+#[crate::dot_helpers]
 impl AnchorOptions {
     pub fn anchor(mut self, anchor: impl Into<UnitPoint>) -> Self {
         self.anchor = anchor.into();
@@ -837,6 +839,7 @@ pub struct ShadowOptions {
     pub shadow: Shadow,
 }
 
+#[crate::dot_helpers]
 impl ShadowOptions {
     pub fn color(mut self, color: impl Into<Color>) -> Self {
         self.shadow.color = color.into();
@@ -872,6 +875,7 @@ impl ShadowOptions {
 }
 
 /// The modifiers that change how a view is hit and moved.
+#[crate::dot_helpers]
 pub trait EffectsExt: IntoView + Sized {
     /// Draws and takes hits only inside `shape`, which fills the view's bounds.
     fn clip_shape(self, shape: impl IntoShape) -> View {

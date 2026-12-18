@@ -112,6 +112,7 @@ pub(crate) struct ResolvedSpec {
     describe: Option<Describe>,
 }
 
+#[crate::dot_helpers]
 impl AccessibilitySpec {
     /// Where the view is: what its settings read comes from the environment there.
     pub fn in_environment(mut self, environment: EnvironmentValues) -> Self {
@@ -638,6 +639,7 @@ pub(crate) fn with_accessibility(content: View, spec: AccessibilitySpec) -> View
 }
 
 /// What a view is to a screen reader.
+#[crate::dot_helpers]
 pub trait AccessibilityExt: IntoView + Sized {
     /// The name of the view, instead of what its text says.
     fn accessibility_label(self, label: impl IntoProp<String>) -> View {

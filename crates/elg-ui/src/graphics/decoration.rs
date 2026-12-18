@@ -227,6 +227,7 @@ pub struct DecorationOptions {
     pub alignment: Alignment,
 }
 
+#[crate::dot_helpers]
 impl DecorationOptions {
     pub fn alignment(mut self, alignment: impl Into<Alignment>) -> Self {
         self.alignment = alignment.into();
@@ -261,6 +262,7 @@ impl<V: IntoView> IntoMask<ViewMask> for V {
 }
 
 /// The modifiers that add a second view.
+#[crate::dot_helpers]
 pub trait DecorationExt: IntoView + Sized {
     /// A view behind this one, sized to it and centred.
     fn background_view(self, view: impl IntoView) -> View {
@@ -383,6 +385,7 @@ impl Default for BackdropOptions {
     }
 }
 
+#[crate::dot_helpers]
 impl BackdropOptions {
     /// 1 leaves the colours as they are, 0 is grey, above 1 is more vivid.
     pub fn saturation(mut self, saturation: impl IntoProp<f32>) -> Self {
@@ -407,6 +410,7 @@ impl BackdropOptions {
 }
 
 /// The modifiers that blur what is behind a view.
+#[crate::dot_helpers]
 pub trait BackdropExt: IntoView + Sized {
     /// A blurred copy of what is behind this view, in its frame and behind it, `radius` points
     /// soft: what a tint behind the view lets through. Where the window is drawn with fewer effects

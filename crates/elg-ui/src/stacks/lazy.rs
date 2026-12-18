@@ -35,6 +35,7 @@ pub struct StackSeparators {
     thickness: Option<f32>,
 }
 
+#[crate::dot_helpers]
 impl StackSeparators {
     pub fn new() -> Self {
         Self::default()
@@ -93,6 +94,8 @@ macro_rules! lazy_stack {
     ($name:ident, $axis:expr, $alignment:ty, $doc:literal) => {
         #[doc = $doc]
         pub struct $name(LazyStack);
+
+        #[crate::dot_helpers]
 
         impl $name {
             /// A stack of the views of the items of `list`.

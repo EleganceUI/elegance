@@ -80,6 +80,7 @@ impl LayoutModifier for GridCellModifier {
 }
 
 /// The modifiers that say what a grid is to do with a view.
+#[crate::dot_helpers]
 pub trait GridExt: IntoView + Sized {
     /// Makes the view a cell of that many columns of a [`Grid`], at least one.
     fn grid_cell_columns(self, count: usize) -> View {
@@ -297,6 +298,8 @@ macro_rules! line_grid {
             layout: LineGridLayout,
             children: Vec<View>,
         }
+
+        #[crate::dot_helpers]
 
         impl $name {
             #[doc = concat!("A grid with ", $tracks, " of the sizes of `items`, and one flexible one with none.")]
@@ -741,6 +744,7 @@ impl Default for Grid {
     }
 }
 
+#[crate::dot_helpers]
 impl Grid {
     pub fn new() -> Self {
         Self {
@@ -805,6 +809,7 @@ pub struct GridRow {
     cells: Vec<View>,
 }
 
+#[crate::dot_helpers]
 impl GridRow {
     pub fn new() -> Self {
         Self::default()

@@ -106,6 +106,7 @@ impl Default for MenuBarItem {
     }
 }
 
+#[crate::dot_helpers]
 impl MenuBarItem {
     pub fn new(title: impl Into<String>) -> Self {
         Self {

@@ -542,6 +542,7 @@ impl EnvironmentKey for RowSelectedKey {
 }
 
 /// The style of the rows inside a view.
+#[crate::dot_helpers]
 pub trait RowStyleExt: IntoView + Sized {
     fn row_style(self, style: impl RowStyle) -> View {
         self.environment::<RowStyleKey>(AnyRowStyle::new(style))
@@ -587,6 +588,7 @@ impl Default for HighlightRowStyle {
     }
 }
 
+#[crate::dot_helpers]
 impl HighlightRowStyle {
     pub fn new() -> Self {
         Self::default()
@@ -982,6 +984,7 @@ impl ViewNode for RowsScope {
 }
 
 /// Makes the rows of a stack over a `ForEach` selectable.
+#[crate::dot_helpers]
 pub trait SelectionExt: IntoView + Sized {
     /// Puts the selection in `selection`, by the keys of the `ForEach`: with an `Option<K>` one row
     /// can be selected, with a `BTreeSet<K>` any number, by Ctrl or Cmd with a click, by Shift with
@@ -1015,6 +1018,7 @@ impl<K> Default for SelectionOptions<K> {
     }
 }
 
+#[crate::dot_helpers]
 impl<K: 'static> SelectionOptions<K> {
     /// Called with the key of the row that Enter or a double click activates.
     pub fn on_activate(mut self, on_activate: impl FnMut(&K) + 'static) -> Self {

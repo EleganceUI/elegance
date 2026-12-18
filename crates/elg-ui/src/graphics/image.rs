@@ -50,6 +50,7 @@ pub struct Image {
     kind: Kind,
 }
 
+#[crate::dot_helpers]
 impl Image {
     /// The icon of the name.
     ///

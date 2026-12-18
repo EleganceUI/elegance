@@ -122,6 +122,7 @@ impl PopupMotion {
     }
 }
 
+#[crate::dot_helpers]
 impl FloatingPlacement {
     /// The side of the view it is on.
     pub fn edge(mut self, edge: impl Into<FloatingEdge>) -> Self {
@@ -169,6 +170,7 @@ pub struct FloatingOptions {
     pub motion: Option<PopupMotion>,
 }
 
+#[crate::dot_helpers]
 impl FloatingOptions {
     /// Where it goes, as `placement` changes the placement it has.
     pub fn placement(

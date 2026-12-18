@@ -78,6 +78,11 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
 
+`elegance-macros` depends on no crate of this workspace, so any crate may use its attributes: `elg-ui` marks its
+extension traits and builders with `#[crate::dot_helpers]`, which makes the typed helpers (`__elg_dot_<method>_<index>`)
+that `elg!` asks for the type of a leading-dot argument; a new extension trait of `elg-ui` needs the attribute and a
+place in `__private::traits` of the facade (`crates/elegance-macros/tests/helper_coverage.rs` checks both).
+
 Beside them, `elegance` is the facade that apps use, `elegance-macros` holds its macros, and `examples/` is a
 package of apps (`counter`, `hotpatch`) for the tests and the tools; nothing depends on it, which `dx` needs.
 Hot reload is hot patching: an app built with the `hotreload` feature of `elg-app` is patched while it runs

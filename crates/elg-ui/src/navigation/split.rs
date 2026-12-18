@@ -53,6 +53,7 @@ impl Default for SplitViewOptions {
     }
 }
 
+#[crate::dot_helpers]
 impl SplitViewOptions {
     /// The colour of the line.
     pub fn divider(mut self, color: impl IntoProp<Color>) -> Self {
@@ -770,6 +771,8 @@ macro_rules! split_view {
             options: SplitViewOptions,
         }
 
+        #[crate::dot_helpers]
+
         impl $name {
             pub fn new() -> Self {
                 Self::default()
@@ -931,6 +934,7 @@ pub struct NavigationSplitView {
     options: NavigationSplitViewOptions,
 }
 
+#[crate::dot_helpers]
 impl NavigationSplitView {
     /// A sidebar and a detail.
     pub fn new(sidebar: impl IntoView, detail: impl IntoView) -> Self {

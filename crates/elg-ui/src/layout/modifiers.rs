@@ -461,6 +461,7 @@ pub struct FrameOptions {
     pub max_height: Option<f32>,
 }
 
+#[crate::dot_helpers]
 impl FrameOptions {
     pub fn width(mut self, width: impl Number) -> Self {
         self.width = Some(width.to_f32());
@@ -772,6 +773,7 @@ pub struct PaddingOptions {
     pub insets: EdgeInsets,
 }
 
+#[crate::dot_helpers]
 impl PaddingOptions {
     pub fn top(mut self, length: impl Number) -> Self {
         self.insets.top = length.to_f32();
@@ -841,6 +843,7 @@ impl Default for AspectRatioOptions {
     }
 }
 
+#[crate::dot_helpers]
 impl AspectRatioOptions {
     /// Width divided by height.
     pub fn ratio(mut self, ratio: impl Number) -> Self {
@@ -978,6 +981,7 @@ impl LayoutModifier for LayoutPriorityModifier {
 }
 
 /// The modifiers every view has.
+#[crate::dot_helpers]
 pub trait ViewExt: IntoView + Sized {
     /// A modifier of your own that takes part in layout.
     fn layout_modifier(self, modifier: impl LayoutModifier) -> View {

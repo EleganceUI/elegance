@@ -49,6 +49,7 @@ impl ViewNode for LayoutValueNode {
 }
 
 /// Saying a value to the layout a view is in.
+#[crate::dot_helpers]
 pub trait LayoutValueExt: IntoView + Sized {
     /// Says `value` for `K` to the layout this view is a child of, which reads it with
     /// [`LayoutChild::value`]. It is said by the view that is the child: a modifier put around it

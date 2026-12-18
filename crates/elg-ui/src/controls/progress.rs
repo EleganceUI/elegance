@@ -84,6 +84,7 @@ impl EnvironmentKey for ProgressStyleKey {
 }
 
 /// The style of the progress indicators inside a view.
+#[crate::dot_helpers]
 pub trait ProgressExt: IntoView + Sized {
     fn progress_style(self, style: impl ProgressStyle) -> View {
         self.environment::<ProgressStyleKey>(AnyProgressStyle::new(style))
@@ -499,6 +500,7 @@ pub struct LinearProgressStyle {
     thickness: Option<f32>,
 }
 
+#[crate::dot_helpers]
 impl LinearProgressStyle {
     pub fn new() -> Self {
         Self::default()
@@ -547,6 +549,7 @@ pub struct CircularProgressStyle {
     line_width: Option<f32>,
 }
 
+#[crate::dot_helpers]
 impl CircularProgressStyle {
     pub fn new() -> Self {
         Self::default()

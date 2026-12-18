@@ -120,6 +120,7 @@ impl EnvironmentKey for NumberInputStyleKey {
 }
 
 /// The style of the number inputs inside a view.
+#[crate::dot_helpers]
 pub trait NumberInputExt: IntoView + Sized {
     fn number_input_style(self, style: impl NumberInputStyle) -> View {
         self.environment::<NumberInputStyleKey>(AnyNumberInputStyle::new(style))
@@ -194,6 +195,7 @@ pub struct NumberInput {
     scrubs: Prop<bool>,
 }
 
+#[crate::dot_helpers]
 impl NumberInput {
     /// A number input of a number of floating point.
     pub fn new(value: impl IntoBinding<f64>) -> Self {
@@ -943,6 +945,7 @@ pub struct BoxNumberInputStyle {
     arrow_size: Option<f32>,
 }
 
+#[crate::dot_helpers]
 impl BoxNumberInputStyle {
     pub fn new() -> Self {
         Self::default()

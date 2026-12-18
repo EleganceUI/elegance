@@ -43,6 +43,7 @@ impl ViewNode for Modified {
 }
 
 /// Applying a modifier of the app's own.
+#[crate::dot_helpers]
 pub trait ViewModifierExt: IntoView + Sized {
     /// Applies `modifier` to this view.
     fn modifier(self, modifier: impl ViewModifier) -> View {
@@ -105,6 +106,7 @@ pub trait EventModifier: 'static {
 }
 
 /// Applying the modifiers of an app's own that are not made of others.
+#[crate::dot_helpers]
 pub trait ModifierProtocolsExt: IntoView + Sized {
     /// Applies a modifier that adds a second view.
     fn decoration_modifier(self, modifier: impl DecorationModifier) -> View {

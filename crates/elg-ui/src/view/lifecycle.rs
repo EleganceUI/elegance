@@ -70,6 +70,7 @@ impl ViewNode for Lifecycle {
 }
 
 /// Actions for when a view appears and when it goes.
+#[crate::dot_helpers]
 pub trait LifecycleExt: IntoView + Sized {
     /// Runs `action` after the update that added the view, before that update is drawn, as the
     /// view's own: timers and effects it starts end with the view. For a view in an `If` or a

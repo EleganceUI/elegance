@@ -520,6 +520,7 @@ pub(crate) fn floating_view(
 }
 
 /// Content that floats near a view.
+#[crate::dot_helpers]
 pub trait FloatingExt: IntoView + Sized {
     /// Shows what `content` makes near this view, above the views of the window, while
     /// `is_presented` is true. A press outside it, or Escape, sets `is_presented` to false. The

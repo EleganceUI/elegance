@@ -119,6 +119,7 @@ impl EnvironmentKey for ToggleStyleKey {
 }
 
 /// The style of the toggles inside a view.
+#[crate::dot_helpers]
 pub trait ToggleExt: IntoView + Sized {
     fn toggle_style(self, style: impl ToggleStyle) -> View {
         self.environment::<ToggleStyleKey>(AnyToggleStyle::new(style))
@@ -233,6 +234,7 @@ enum Motion {
     Instant,
 }
 
+#[crate::dot_helpers]
 impl SwitchToggleStyle {
     pub fn new() -> Self {
         Self::default()
@@ -316,6 +318,7 @@ impl SwitchToggleStyle {
     }
 }
 
+#[crate::dot_helpers]
 impl SwitchToggleStyle {
     /// The fill of the track: the colour for on or off, lighter while hovered, darker while pressed,
     /// and faint while disabled.

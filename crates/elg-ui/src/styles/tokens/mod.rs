@@ -247,6 +247,7 @@ pub struct TokenSet {
     tokens: BTreeMap<String, Token>,
 }
 
+#[crate::dot_helpers]
 impl TokenSet {
     pub fn new() -> Self {
         Self::default()
@@ -593,6 +594,7 @@ impl ViewNode for Replaced {
 }
 
 /// The modifier that replaces tokens.
+#[crate::dot_helpers]
 pub trait TokensExt: IntoView + Sized {
     /// Replaces tokens for this view and what is inside it: each token of `set` has the value it
     /// gives, the others keep theirs, and the nearest replacement applies. A token of your own has

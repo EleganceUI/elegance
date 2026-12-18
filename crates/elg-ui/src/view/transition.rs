@@ -233,6 +233,7 @@ impl ViewNode for TransitionNode {
 }
 
 /// What a view does as it comes in and goes out.
+#[crate::dot_helpers]
 pub trait TransitionExt: IntoView + Sized {
     /// How this view comes in and goes out of a view that changes, inside `with_animation`.
     fn transition(self, transition: impl Into<Transition>) -> View {
@@ -265,6 +266,7 @@ impl ViewNode for LayoutAnimationNode {
 }
 
 /// Whether the layout of a view glides when it is animated.
+#[crate::dot_helpers]
 pub trait LayoutAnimationExt: IntoView + Sized {
     /// With `false`, this view and what is inside it are placed at once when the layout around
     /// them is animated; what they do by themselves, as transitions and offsets, still animates.
@@ -350,6 +352,7 @@ impl ViewNode for ImplicitAnimationNode {
 }
 
 /// Animation of what a change of a value moves.
+#[crate::dot_helpers]
 pub trait ImplicitAnimationExt: IntoView + Sized {
     /// When `watching` (a `State`, a `Binding`, or `Watch(|| value)`) changes, what is placed
     /// somewhere else by that update inside this view moves there with `animation`, and the opacity,

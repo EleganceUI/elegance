@@ -79,6 +79,7 @@ impl EnvironmentKey for PickerStyleKey {
 }
 
 /// The style of the pickers inside a view.
+#[crate::dot_helpers]
 pub trait PickerExt: IntoView + Sized {
     fn picker_style(self, style: impl PickerStyle) -> View {
         self.environment::<PickerStyleKey>(AnyPickerStyle::new(style))

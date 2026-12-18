@@ -93,6 +93,7 @@ impl EnvironmentKey for ButtonStyleKey {
 }
 
 /// The style of the buttons inside a view.
+#[crate::dot_helpers]
 pub trait ButtonExt: IntoView + Sized {
     fn button_style(self, style: impl ButtonStyle) -> View {
         self.environment::<ButtonStyleKey>(AnyButtonStyle::new(style))

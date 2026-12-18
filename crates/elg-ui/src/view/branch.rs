@@ -21,6 +21,7 @@ pub struct If {
     otherwise: View,
 }
 
+#[crate::dot_helpers]
 impl If {
     /// `then` while `condition` is true, and nothing while it is not.
     pub fn new(condition: impl IntoProp<bool>, then: impl IntoView) -> Self {

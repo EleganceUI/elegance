@@ -23,6 +23,7 @@ pub struct Separator {
     inset: Option<f32>,
 }
 
+#[crate::dot_helpers]
 impl Separator {
     pub fn horizontal() -> Self {
         Self::along(Axis::Horizontal)

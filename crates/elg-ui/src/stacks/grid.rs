@@ -34,6 +34,7 @@ pub struct GridItem {
     pub alignment: Option<Alignment>,
 }
 
+#[crate::dot_helpers]
 impl GridItem {
     /// A track of exactly `size` points.
     pub fn fixed(size: impl Number) -> Self {

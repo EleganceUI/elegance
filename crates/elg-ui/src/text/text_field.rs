@@ -102,6 +102,7 @@ impl EnvironmentKey for TextFieldStyleKey {
 }
 
 /// The style of the text fields inside a view.
+#[crate::dot_helpers]
 pub trait TextFieldExt: IntoView + Sized {
     fn text_field_style(self, style: impl TextFieldStyle) -> View {
         self.environment::<TextFieldStyleKey>(AnyTextFieldStyle::new(style))
@@ -130,6 +131,7 @@ pub struct TextField {
     area: bool,
 }
 
+#[crate::dot_helpers]
 impl TextField {
     /// A field that shows `placeholder` while it is empty.
     pub fn new(placeholder: impl IntoProp<String>, text: impl IntoBinding<String>) -> Self {
@@ -194,6 +196,7 @@ pub struct TextArea {
     field: TextField,
 }
 
+#[crate::dot_helpers]
 impl TextArea {
     pub fn new(placeholder: impl IntoProp<String>, text: impl IntoBinding<String>) -> Self {
         let mut field = TextField::new(placeholder, text);

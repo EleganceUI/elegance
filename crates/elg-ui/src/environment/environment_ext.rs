@@ -29,6 +29,8 @@ pub trait EnvironmentModifier: 'static {
     fn apply(&self, values: &mut EnvironmentValues);
 }
 
+#[crate::dot_helpers]
+
 pub trait EnvironmentExt: IntoView + Sized {
     /// Applies a modifier of the app's own that changes the environment of this view.
     fn environment_modifier(self, modifier: impl EnvironmentModifier) -> View {

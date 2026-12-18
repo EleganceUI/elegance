@@ -48,6 +48,7 @@ impl Default for WindowControls {
     }
 }
 
+#[crate::dot_helpers]
 impl WindowControls {
     pub fn new() -> Self {
         Self::default()
