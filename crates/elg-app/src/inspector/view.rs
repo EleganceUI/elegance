@@ -365,4 +365,54 @@ mod tests {
             "no mark as high as a row: {marks:?}"
         );
     }
+
+    #[test]
+    fn every_row_is_there_again_after_the_window_was_made_small_and_large_quickly() {
+        let target = TreeRef::new();
+        let mut stack = VStack::new();
+
+        for n in 0..40 {
+            stack = stack.child(Text::new(format!("row {n}")));
+        }
+
+        let shown = stack.into_view();
+        let target_mount = Mount::new(&target, &shown, EnvironmentValues::new());
+
+        lay_out(&target, target_mount.root());
+
+        let model = Model::new("Notes", InspectedTree::new(&target, target_mount.root()));
+        let tool = TreeRef::new();
+        let content = view(&model);
+        let mount = Mount::new(&tool, &content, EnvironmentValues::new());
+
+        let size_to = |height: f32, width: f32| {
+            tool.place_settled(
+                mount.root(),
+                Point::default(),
+                ProposedSize {
+                    width: Some(width),
+                    height: Some(height),
+                },
+            );
+            flush_effects();
+        };
+
+        size_to(720.0, 480.0);
+
+        let at_first = labels(&tool, mount.root()).len();
+
+        // Up and down, as a hand does, with a turn of effects between and none now and then.
+        for step in 0..400 {
+            let height = 150.0 + ((step * 37) % 11) as f32 * 60.0;
+            let width = 300.0 + ((step * 13) % 7) as f32 * 30.0;
+
+            size_to(height, width);
+        }
+
+        size_to(720.0, 480.0);
+
+        let at_last = labels(&tool, mount.root()).len();
+
+        assert_eq!(at_first, at_last, "rows went and did not come back");
+    }
 }
