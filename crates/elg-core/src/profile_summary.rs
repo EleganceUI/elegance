@@ -125,7 +125,20 @@ impl Profiler for Summary {
         }
     }
 
-    fn plot(&self, _: &'static str, _: i64) {}
+    /// A plot is added up as a zone is, its value in millionths: it says how often, the sum and the
+    /// most.
+    fn plot(&self, name: &'static str, value: i64) {
+        let mine = self.mine();
+
+        if let Ok(mut zones) = mine.zones.lock() {
+            let total = zones.entry(name).or_default();
+            let seconds = value as f64 / 1_000_000.0;
+
+            total.count += 1;
+            total.seconds += seconds;
+            total.longest = total.longest.max(seconds);
+        }
+    }
 
     fn frame_mark(&self) {
         self.frames.fetch_add(1, Ordering::Relaxed);

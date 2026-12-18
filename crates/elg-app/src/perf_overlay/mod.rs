@@ -1,4 +1,4 @@
-//! The performance overlay: Ctrl+F12 or Ctrl+Shift+F12 puts a translucent panel in the corner of every window of the app,
+//! The performance overlay: F7 (or Ctrl+F12) puts a translucent panel in the corner of every window of the app,
 //! with the frame times, the rate, the pacing of the frames, what each stage of a frame took, and what
 //! the process uses.
 
@@ -9,7 +9,7 @@ use stats::summarize;
 
 use elg_platform::{ProcessUsage, process_usage};
 use elg_render::FrameTimings;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 /// How many frame intervals are kept for each window: about 15 s at 75 Hz.
 const KEEP: usize = 1200;
@@ -40,6 +40,8 @@ struct History {
     build_ms: f32,
     /// What the render thread measured of the last image shown.
     last: FrameTimings,
+    /// The time from an event to the image shown for it, in milliseconds, newest last.
+    latencies: VecDeque<f32>,
 }
 
 /// How the UI thread spent a turn of its loop.
@@ -75,6 +77,8 @@ pub(crate) struct PerfOverlay {
     refresh_only: HashSet<u32>,
     /// The frames posted for that reason, by window and sequence.
     refresh_frames: HashSet<(u32, u64)>,
+    /// For each frame posted since an event came, when the oldest of the events came, in seconds.
+    posted_since: BTreeMap<(u32, u64), f64>,
 }
 
 impl PerfOverlay {
@@ -90,6 +94,7 @@ impl PerfOverlay {
         self.turns.clear();
         self.refresh_only.clear();
         self.refresh_frames.clear();
+        self.posted_since.clear();
         self.usage = Usage::default();
         self.next_refresh = now;
     }
@@ -110,7 +115,23 @@ impl PerfOverlay {
     }
 
     /// A frame of `window` was posted with `sequence`; `refresh_only` when it is only for the numbers.
-    pub fn note_posted(&mut self, window: u32, sequence: u64, refresh_only: bool) {
+    pub fn note_posted(
+        &mut self,
+        window: u32,
+        sequence: u64,
+        refresh_only: bool,
+        since: Option<f64>,
+    ) {
+        if self.enabled
+            && let Some(since) = since
+        {
+            if self.posted_since.len() > 256 {
+                self.posted_since.clear();
+            }
+
+            self.posted_since.insert((window, sequence), since);
+        }
+
         if !refresh_only {
             return;
         }
@@ -147,6 +168,29 @@ impl PerfOverlay {
         }
 
         let history = self.windows.entry(window).or_default();
+
+        // The oldest event that is in this image or one before it that was replaced.
+        let later = self.posted_since.split_off(&(window, sequence + 1));
+        let oldest = self
+            .posted_since
+            .range((window, 0)..=(window, sequence))
+            .map(|(_, since)| *since)
+            .fold(f64::INFINITY, f64::min);
+
+        self.posted_since.retain(|(of, _), _| *of != window);
+        self.posted_since.extend(later);
+
+        if oldest.is_finite() {
+            let ms = (timings.shown_at_micros as f64 / 1000.0 - oldest * 1000.0).max(0.0) as f32;
+
+            history.latencies.push_back(ms);
+
+            while history.latencies.len() > 240 {
+                history.latencies.pop_front();
+            }
+
+            elg_core::profile::plot("event to shown (microseconds)", (ms * 1000.0) as i64);
+        }
 
         // A frame for the numbers is not the app's: the next one starts over, as after idleness. The
         // same image shown again is not another frame.
@@ -329,7 +373,7 @@ mod tests {
             (3, 490_000),
             (4, 730_000),
         ] {
-            overlay.note_posted(1, sequence, true);
+            overlay.note_posted(1, sequence, true, None);
             overlay.note_shown(1, sequence, shown_at(at), sequence as f64 * 0.24);
         }
 
@@ -361,5 +405,31 @@ mod tests {
 
         assert!(line.contains("busy 40%"), "{line}");
         assert!(line.contains("waiting for render 20%"), "{line}");
+    }
+
+    #[test]
+    fn the_time_from_an_event_to_the_image_is_from_the_oldest_event_that_no_image_showed_yet() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+
+        // Two frames are posted, the first for an event at 1.000 s, the second for one at 1.010 s: the
+        // mailbox replaced the first, and the image of the second is shown at 1.040 s.
+        overlay.note_posted(1, 5, false, Some(1.000));
+        overlay.note_posted(1, 6, false, Some(1.010));
+        overlay.note_shown(1, 6, shown_at(1_040_000), 1.04);
+
+        let latencies: Vec<f32> = overlay.windows[&1].latencies.iter().copied().collect();
+
+        assert_eq!(latencies.len(), 1);
+        assert!((latencies[0] - 40.0).abs() < 0.5, "{latencies:?}");
+        assert!(overlay.posted_since.is_empty());
+
+        // A frame posted after is not touched by an image of an earlier one.
+        overlay.note_posted(1, 8, false, Some(2.0));
+        overlay.note_shown(1, 7, shown_at(2_005_000), 2.005);
+
+        assert_eq!(overlay.windows[&1].latencies.len(), 1);
+        assert_eq!(overlay.posted_since.len(), 1);
     }
 }

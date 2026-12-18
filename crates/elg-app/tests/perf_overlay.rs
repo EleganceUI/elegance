@@ -1,4 +1,4 @@
-//! Ctrl+F12: a translucent panel of frame times in the corner of every window, and gone again at the
+//! F7: a translucent panel of frame times in the corner of every window, and gone again at the
 //! next press.
 
 mod common;
@@ -9,23 +9,20 @@ use elg_platform::{Event, WindowId};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-fn ctrl_f12(window: u32) -> Event {
+fn f7(window: u32) -> Event {
     Event::Input {
         window: WindowId(window),
         event: InputEvent::Key {
             pressed: true,
-            key: Key::Function(12),
-            modifiers: Modifiers {
-                control: true,
-                ..Modifiers::default()
-            },
+            key: Key::Function(7),
+            modifiers: Modifiers::default(),
             repeat: false,
         },
     }
 }
 
 #[test]
-fn control_f12_puts_a_dark_panel_in_the_corner_of_the_window_and_the_next_press_takes_it_away() {
+fn f7_puts_a_dark_panel_in_the_corner_of_the_window_and_the_next_press_takes_it_away() {
     if !have_gpu() {
         return;
     }
@@ -58,7 +55,7 @@ fn control_f12_puts_a_dark_panel_in_the_corner_of_the_window_and_the_next_press_
             }
 
             match number {
-                2 | 8 => control.send(ctrl_f12(1)),
+                2 | 8 => control.send(f7(1)),
                 16 => handle.quit(),
                 _ => {}
             }

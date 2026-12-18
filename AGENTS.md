@@ -208,7 +208,7 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   window tests run under `xvfb-run` on the software adapter, at scales 1 and 1.5; `cargo xtask ci`
   does that when `xvfb-run` is installed. Popups are windows of their own on X11 only where a compositing
   manager runs, and the virtual display has none: the tests set `ELG_POPUP_WINDOWS=1` (`0` forces panels in the window).
-- Ctrl+F12 or Ctrl+Shift+F12 (some desktops take the first) shows or hides the performance overlay in every window of an app (`elg-app/src/perf_overlay/`): a graph of the
+- F7 (or Ctrl+F12, which some desktops take) shows or hides the performance overlay in every window of an app (`elg-app/src/perf_overlay/`): a graph of the
   last frame times, the rate, the median, 1 % and 0.1 % lows, the worst frame, the jitter and the late frames, frames built
   against shown, what each stage took (the UI build, the render thread's submit and present, the GPU where the adapter
   says), the process's CPU and memory (Linux), and the adapter. The render thread stamps each image it shows with its times
@@ -216,6 +216,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - `ELG_PROFILE=1` makes a desktop app say on stderr, each second and for each thread, how often its zones (`elg_zone!`:
   `turn`, `build frame`, `layout`, `paint`, `render round`, `present`, ...) ran and for how long in all, and the longest.
   Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow.
+- `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
+  drawing to the screen; the overlay's `event to shown` line shows what it comes to.
 - `ELG_RESIZE_PACE=start` counts the wait after a frame of a new size from when the frame began, not from when it was
   shown (see `RESIZE_PACE` in `elg-render/src/thread.rs`); for comparing the two with `ELG_PROFILE=1`.
 - `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on

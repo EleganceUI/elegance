@@ -40,6 +40,7 @@ impl Run<'_> {
     pub(super) fn mark_dirty(&mut self, window: WindowId) {
         if let Some(live) = self.live.iter_mut().find(|w| w.id == window && !w.closed) {
             live.dirty = true;
+            live.event_since.get_or_insert_with(seconds_now);
         }
     }
 

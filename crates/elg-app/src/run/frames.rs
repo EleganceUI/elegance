@@ -52,6 +52,7 @@ impl Run<'_> {
         let now = seconds_now();
 
         let refresh_only = self.perf.take_refresh_only(render_id(id).0);
+        let since = self.live[index].event_since.take();
 
         self.perf.note_built(render_id(id).0, build_seconds, now);
 
@@ -83,7 +84,7 @@ impl Run<'_> {
 
         live.last_frame = self.mailbox.post_frame(frame);
         self.perf
-            .note_posted(render_id(id).0, live.last_frame, refresh_only);
+            .note_posted(render_id(id).0, live.last_frame, refresh_only, since);
 
         live.state.presentation.borrow_mut().posted(live.last_frame);
     }

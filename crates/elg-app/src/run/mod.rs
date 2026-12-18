@@ -161,6 +161,9 @@ struct Live {
     refresh_told: Option<u32>,
     /// When, on the clock of `seconds_now`, a frame of this window was last built (none before the first).
     last_built: Option<f64>,
+    /// When the oldest event that asks for a frame arrived and no frame has been built since, on the
+    /// clock of `seconds_now`: where the time from an event to the image of it begins.
+    event_since: Option<f64>,
     /// Its close has been dealt with, and what is left is the teardown at the end of the run.
     closed: bool,
     title: String,
@@ -219,7 +222,7 @@ struct Run<'a> {
     focus_lost: bool,
     /// The inspector, which F12 opens.
     inspector: crate::inspector::Host,
-    /// The overlay of frame times and the like, which Ctrl+F12 shows in every window.
+    /// The overlay of frame times and the like, which F7 shows in every window.
     perf: crate::perf_overlay::PerfOverlay,
     /// The window that last had its cursor set and what it was set to, so that it is set when that
     /// changes and not each turn.

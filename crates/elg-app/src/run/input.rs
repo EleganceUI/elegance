@@ -9,19 +9,24 @@ impl Run<'_> {
             return;
         };
 
+        self.live[index].event_since.get_or_insert_with(seconds_now);
         self.note_pointer(index, &event);
 
-        // Ctrl+F12 or Ctrl+Shift+F12 (the first is the system's on some desktops, which show the desktop
-        // with it) shows or hides the overlay of frame times, in every window.
+        // F7 (or Ctrl+F12, which some desktops take for themselves) shows or hides the overlay of frame
+        // times, in every window.
         if let InputEvent::Key {
             pressed: true,
-            key: elg_platform::Key::Function(12),
+            key,
             modifiers,
             repeat: false,
         } = &event
-            && modifiers.control
             && !modifiers.alt
             && !modifiers.super_key
+            && match key {
+                elg_platform::Key::Function(7) => !modifiers.control,
+                elg_platform::Key::Function(12) => modifiers.control,
+                _ => false,
+            }
         {
             self.toggle_perf_overlay();
 

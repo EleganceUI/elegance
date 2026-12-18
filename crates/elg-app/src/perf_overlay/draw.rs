@@ -142,6 +142,18 @@ impl PerfOverlay {
             DIM
         };
         let timings = history.last;
+        let latency = if history.latencies.is_empty() {
+            "event to shown n/a".to_owned()
+        } else {
+            let all = &history.latencies;
+            let mean = all.iter().sum::<f32>() / all.len() as f32;
+            let worst = all.iter().copied().fold(0.0_f32, f32::max);
+
+            format!(
+                "event to shown {:.0} ms (avg {mean:.0}, max {worst:.0})",
+                all.back().copied().unwrap_or(0.0)
+            )
+        };
         let gpu = match timings.gpu_micros {
             0 => "gpu n/a".to_owned(),
             micros => format!("gpu {:.2} ms", micros as f32 / 1000.0),
@@ -193,6 +205,7 @@ impl PerfOverlay {
                 TEXT,
             ),
             (self.ui_line(), TEXT),
+            (latency, TEXT),
             (gpu, TEXT),
             (usage, TEXT),
         ];

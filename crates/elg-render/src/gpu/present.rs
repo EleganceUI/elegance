@@ -221,7 +221,7 @@ impl SurfacePresenter {
             width: size.0,
             height: size.1,
             present_mode: wgpu::PresentMode::Fifo,
-            desired_maximum_frame_latency: 2,
+            desired_maximum_frame_latency: frame_latency(),
             alpha_mode: choose_alpha(&capabilities.alpha_modes, self.transparent),
             view_formats,
             // The backend's choice, which for these formats is sRGB.
@@ -340,6 +340,20 @@ fn make_surface(context: &GpuContext, window: &RawWindow) -> Result<wgpu::Surfac
     window
         .make_surface(&context.instance)
         .map_err(|e| Error::gpu(format!("could not make a surface for the window: {e}")))
+}
+
+/// How many frames the window system may hold ahead of the one on the screen: 2, or what
+/// `ELG_FRAME_LATENCY` says (1 to 3). Fewer is less time from drawing to showing, and less room for the
+/// drawing and the showing to overlap.
+fn frame_latency() -> u32 {
+    static LATENCY: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+    *LATENCY.get_or_init(|| {
+        std::env::var("ELG_FRAME_LATENCY")
+            .ok()
+            .and_then(|value| value.parse::<u32>().ok())
+            .map_or(2, |frames| frames.clamp(1, 3))
+    })
 }
 
 #[cfg(test)]
