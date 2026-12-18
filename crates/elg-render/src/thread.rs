@@ -399,7 +399,11 @@ impl Worker {
 
             // Nothing is answered for a redraw that no frame of the UI thread asked for, except a
             // frame that was drawn and could not be shown, once it is.
-            let outcome = self.draw(id, &frame);
+            let outcome = {
+                elg_core::elg_zone!("draw a window");
+
+                self.draw(id, &frame)
+            };
 
             answers.extend(self.answer_unanswered(id, outcome));
         }
@@ -575,7 +579,12 @@ impl Worker {
 
         // A device lost since the last turn is replaced before anything is drawn on it.
         results.extend(self.maintain());
-        self.apply(batch.commands);
+
+        {
+            elg_core::elg_zone!("apply commands");
+
+            self.apply(batch.commands);
+        }
 
         for frame in batch.frames {
             let id = frame.window;

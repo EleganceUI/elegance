@@ -413,6 +413,8 @@ impl ViewContent {
 
 impl WindowContent for ViewContent {
     fn build(&mut self, request: &FrameRequest) -> Built {
+        elg_core::elg_zone!("content build (mount, update, layout, paint)");
+
         // What the device draws, which views read; effects that read it run before the next frame.
         if self.fewer_effects.peek() != request.fewer_effects {
             self.fewer_effects.set(request.fewer_effects);

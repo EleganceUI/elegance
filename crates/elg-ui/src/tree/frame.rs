@@ -32,7 +32,13 @@ pub fn build_frame(
     {
         elg_core::elg_zone!("layout");
 
-        let fitted = tree.size_that_fits(root, proposal);
+        let fitted = {
+            elg_core::elg_zone!("measure");
+
+            tree.size_that_fits(root, proposal)
+        };
+
+        elg_core::elg_zone!("place");
 
         // Laid out again while elements that make their children as they are laid out ask to.
         tree.place_settled(

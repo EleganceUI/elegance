@@ -7,6 +7,8 @@ impl Run<'_> {
     /// disabled lets go, what moved is looked at again, and what was waiting is done, as an event
     /// handler.
     pub(super) fn update_contents(&mut self) {
+        elg_core::elg_zone!("update contents");
+
         set_frame_time(seconds_now());
 
         for index in 0..self.live.len() {

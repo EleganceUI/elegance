@@ -392,7 +392,11 @@ impl PathMasks {
             pass.set_stencil_reference(0);
             pass.draw(0..3, 0..1);
         }
-        context.queue.submit([encoder.finish()]);
+        {
+            elg_core::elg_zone!("gpu submit: path mask");
+
+            context.queue.submit([encoder.finish()]);
+        }
         context.checkpoint(format_args!("a path mask"));
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("path mask"),

@@ -283,7 +283,11 @@ impl FrameRenderer {
         size: (u32, u32),
     ) -> FrameOutcome {
         // Glyph fields finished since the last frame: the text that waited for them is redrawn.
-        let arrived = self.renderer.poll_glyphs(context);
+        let arrived = {
+            elg_core::elg_zone!("poll glyphs");
+
+            self.renderer.poll_glyphs(context)
+        };
 
         // The image and everything in it died with the old device: draw the whole window again.
         if self.generation != context.generation() {
@@ -302,7 +306,11 @@ impl FrameRenderer {
             fresh: &fresh,
         };
 
-        self.release_tiles(scene, &waiting);
+        {
+            elg_core::elg_zone!("release tiles");
+
+            self.release_tiles(scene, &waiting);
+        }
 
         let image_fits = self
             .image
@@ -327,15 +335,23 @@ impl FrameRenderer {
         }
         let image = self.image.as_ref().expect("made above");
         if damage.rects.len() == 1 && damage.area() >= u64::from(size.0) * u64::from(size.1) {
+            elg_core::elg_zone!("draw the whole window");
+
             self.renderer.render(context, scene, image);
         } else {
+            elg_core::elg_zone!("draw the damaged parts");
+
             self.renderer.render_damage(context, scene, image, &damage);
         }
         self.previous = Some(scene.clone());
         self.shown_frames = videos.ids().collect();
         self.frames_drawn += 1;
-        self.start_drawing_ahead(scene);
-        self.draw_tiles_ahead(context, scene, self.ahead_counts.0);
+        {
+            elg_core::elg_zone!("tiles ahead");
+
+            self.start_drawing_ahead(scene);
+            self.draw_tiles_ahead(context, scene, self.ahead_counts.0);
+        }
 
         FrameOutcome::Drawn(damage)
     }

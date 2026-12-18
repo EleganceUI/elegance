@@ -213,6 +213,27 @@ fn main() -> ExitCode {
                     "cargo",
                     &["test", "-p", "elg-app", "--features", "hotreload", "--lib"],
                 )
+                // The profiler of puffin, a feature that is off: the bridge of the zones to it and the server.
+                && run(
+                    "cargo",
+                    &[
+                        "clippy",
+                        "-p",
+                        "elg-core",
+                        "-p",
+                        "elg-app",
+                        "--features",
+                        "puffin",
+                        "--all-targets",
+                        "--",
+                        "-D",
+                        "warnings",
+                    ],
+                )
+                && run(
+                    "cargo",
+                    &["test", "-p", "elg-core", "--features", "puffin", "--lib"],
+                )
                 && window_smoke()
         }
         "wasm-check" => wasm_check(),

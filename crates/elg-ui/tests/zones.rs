@@ -46,8 +46,20 @@ fn a_frame_is_laid_out_and_then_painted_in_zones_of_their_own() {
         Color::BLACK,
     );
 
+    // Layout is measuring and then placing (with the syncs that placing runs), and then the paint.
     assert_eq!(
         *RECORDER.0.lock().unwrap(),
-        ["begin layout", "end", "begin paint", "end"]
+        [
+            "begin layout",
+            "begin measure",
+            "end",
+            "begin place",
+            "begin syncs (elements made or ended in layout)",
+            "end",
+            "end",
+            "end",
+            "begin paint",
+            "end"
+        ]
     );
 }

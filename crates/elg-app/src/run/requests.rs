@@ -6,6 +6,8 @@ impl Run<'_> {
     /// Gives the platform the requests to enter or leave fullscreen that windows were asked for, in
     /// the order they were made, however the windows are.
     pub(super) fn give_fullscreen_requests(&mut self) {
+        elg_core::elg_zone!("fullscreen requests");
+
         let requests: Vec<(WindowId, Vec<bool>)> = self
             .live
             .iter()
@@ -33,6 +35,8 @@ impl Run<'_> {
     /// moved, came or went under a still pointer changes it too. The window that was made last is
     /// over the others, as a popup is over its window, and decides.
     pub(super) fn follow_pointer_style(&mut self) {
+        elg_core::elg_zone!("pointer style");
+
         let wanted = (0..self.live.len())
             .rev()
             .filter(|index| !self.live[*index].closed)
@@ -116,6 +120,8 @@ impl Run<'_> {
 
     /// Gives the platform what windows were asked about text input, in the order it was asked.
     pub(super) fn give_text_input_requests(&mut self) {
+        elg_core::elg_zone!("text input requests");
+
         let requests: Vec<(WindowId, Vec<TextInputRequest>)> = self
             .live
             .iter()

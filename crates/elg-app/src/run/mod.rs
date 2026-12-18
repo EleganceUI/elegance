@@ -601,6 +601,8 @@ impl Run<'_> {
 
     /// Draws what was posted, when the renderer has no thread, and takes what it reported.
     fn pump_render(&mut self) {
+        elg_core::elg_zone!("pump render");
+
         let Some(thread) = self.thread.as_ref().filter(|thread| thread.is_inline()) else {
             return;
         };
@@ -625,6 +627,8 @@ impl Run<'_> {
     /// The turn is over: what was asked in it is about the frame that is scheduled, or the last one
     /// drawn.
     fn settle(&mut self) {
+        elg_core::elg_zone!("settle");
+
         for window in &self.live {
             let scheduled = window.dirty || window.animating || window.state.frame_requested.get();
 

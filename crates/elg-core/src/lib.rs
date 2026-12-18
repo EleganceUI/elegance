@@ -17,6 +17,8 @@ pub mod numeric;
 pub mod os;
 pub mod process;
 pub mod profile;
+#[cfg(feature = "puffin")]
+pub mod profile_puffin;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profile_summary;
 mod sync;

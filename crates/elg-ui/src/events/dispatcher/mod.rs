@@ -202,6 +202,8 @@ impl EventDispatcher {
 
     /// The pointer moved while the keys of `modifiers` were held.
     pub fn pointer_moved_with(&mut self, location: Point, modifiers: Modifiers) -> bool {
+        elg_core::elg_zone!("pointer moved");
+
         self.entry(self.in_press(), |this| this.moved(location, modifiers))
     }
 
@@ -244,6 +246,8 @@ impl EventDispatcher {
     /// it; with no focus, to the root of the window alone. What nothing takes, Tab moves focus
     /// with.
     pub fn key(&mut self, event: KeyEvent) -> bool {
+        elg_core::elg_zone!("key");
+
         self.entry(false, |this| this.key_now(&event))
     }
 
@@ -255,6 +259,8 @@ impl EventDispatcher {
 
     /// The wheel or a touch pad scrolled, with the location in the window.
     pub fn scroll(&mut self, event: ScrollEvent) -> bool {
+        elg_core::elg_zone!("scroll");
+
         self.entry(false, |this| this.scroll_now(event))
     }
 

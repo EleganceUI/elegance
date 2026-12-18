@@ -9,7 +9,7 @@ use std::process::ExitCode;
 impl App {
     pub(crate) fn run_here(&self) -> Result<ExitCode, Error> {
         // ELG_PROFILE=1 says each second where the time went.
-        elg_core::profile_summary::install_from_env();
+        install_profilers();
 
         // Before the platform is made, which only one can be.
         if crate::run::running() {
@@ -44,5 +44,43 @@ fn on_main_thread<P>(make: impl FnOnce() -> Result<P, Error>) -> Result<P, Error
             ErrorKind::Usage,
             "App::run() must be called on the process's main thread",
         )),
+    }
+}
+
+/// `ELG_PROFILE=puffin` (with the `puffin` feature) sends the zones to puffin and serves them to
+/// `puffin_viewer`; `ELG_PROFILE=1` prints a summary each second.
+fn install_profilers() {
+    #[cfg(feature = "puffin")]
+    if elg_core::profile_puffin::install_from_env() {
+        serve_puffin();
+
+        return;
+    }
+
+    elg_core::profile_summary::install_from_env();
+}
+
+/// Where `puffin_viewer` connects to: its own default.
+#[cfg(feature = "puffin")]
+const PUFFIN_ADDRESS: &str = "127.0.0.1:8585";
+
+#[cfg(feature = "puffin")]
+fn serve_puffin() {
+    use std::sync::OnceLock;
+
+    static SERVER: OnceLock<puffin_http::Server> = OnceLock::new();
+
+    match puffin_http::Server::new(PUFFIN_ADDRESS) {
+        Ok(server) => {
+            let _ = SERVER.set(server);
+
+            elg_core::log_message(
+                elg_core::log::LogLevel::Info,
+                &format!("profile: connect puffin_viewer to {PUFFIN_ADDRESS}"),
+            );
+        }
+        Err(error) => {
+            elg_core::log_warning(&format!("the profile server could not start: {error}"));
+        }
     }
 }

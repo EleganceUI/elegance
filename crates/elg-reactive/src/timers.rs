@@ -114,6 +114,8 @@ pub fn cancel_all_timers() {
 /// A repeating timer is rescheduled before its action runs, so it stays scheduled if the action
 /// panics. Timers started by an action wait for the next pass.
 pub fn run_due_timers(now: f64) -> bool {
+    elg_core::elg_zone!("timers");
+
     let (finished, due): (Vec<Rc<TimerState>>, Vec<Rc<TimerState>>) = TIMERS.with(|timers| {
         let (finished, live): (Vec<_>, Vec<_>) = std::mem::take(&mut *timers.borrow_mut())
             .into_iter()

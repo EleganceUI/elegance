@@ -159,6 +159,8 @@ impl Renderer {
     /// Puts the scene's glyphs on the atlas page and returns where they are. A scene with no
     /// glyphs, or a renderer with no fonts, makes no atlas.
     fn prepare_glyphs(&mut self, context: &GpuContext, scene: &Scene) -> GlyphPlacements {
+        elg_core::elg_zone!("prepare glyphs");
+
         let Some(fonts) = self.fonts.clone() else {
             return GlyphPlacements::new();
         };
@@ -354,7 +356,11 @@ impl Renderer {
                 depth_or_array_layers: 1,
             },
         );
-        context.queue.submit([encoder.finish()]);
+        {
+            elg_core::elg_zone!("gpu submit: copy");
+
+            context.queue.submit([encoder.finish()]);
+        }
         context.checkpoint(format_args!("a snapshot of the target"));
         let view = copy.create_view(&Default::default());
         if spec.sigma <= 0.0 {
@@ -561,6 +567,8 @@ impl Renderer {
         pixels: (u32, u32),
         region: Option<Rect>,
     ) -> Plan {
+        elg_core::elg_zone!("plan");
+
         let direct = duplicate_scroll_ids(scene);
         let tiles = (!self.direct_scrolls).then_some(TileOptions {
             lookup: &mut self.tiles,
@@ -709,6 +717,8 @@ impl Renderer {
     }
 
     fn begin_frame(&mut self, context: &GpuContext) {
+        elg_core::elg_zone!("begin frame");
+
         self.follow_device(context);
         self.frame += 1;
         let now = elg_core::seconds_now();
@@ -725,6 +735,8 @@ impl Renderer {
     /// Releases what no frame has used for too long, or that is over budget, leaving what this
     /// frame drew with.
     fn end_frame(&mut self, context: &GpuContext) {
+        elg_core::elg_zone!("end frame (budgets, pipeline cache)");
+
         self.textures.end_frame();
         self.videos.end_frame();
 
@@ -786,6 +798,8 @@ impl Renderer {
         target: &Target,
         region: Option<[u32; 4]>,
     ) -> RenderReport {
+        elg_core::elg_zone!("run plan");
+
         let mut done = Done::default();
 
         // The tiles kept from before are composited as they are.

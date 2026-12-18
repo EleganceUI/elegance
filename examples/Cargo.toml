@@ -24,6 +24,8 @@ pollster = "0.4"
 default = ["elegance/inspector", "elegance/image-formats"]
 # For the example that is patched while it runs, which `dx` builds: `--features hotreload`.
 hotreload = ["elegance/hotreload"]
+# For the profiler: `--features puffin`, then `ELG_PROFILE=puffin` and `puffin_viewer`.
+puffin = ["elegance/puffin"]
 # For the pages of the web: WebGL where the browser has no WebGPU (`cargo xtask web` builds both).
 webgl = ["elegance/webgl"]
 

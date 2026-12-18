@@ -53,6 +53,11 @@ elegance-wgpu = { path = "crates/elegance-wgpu" }
 # the patches. The two and `dx` are of one minor version: the messages between them are not versioned.
 subsecond = "=0.7.10"
 dioxus-devtools = { version = "=0.7.10", default-features = false }
+
+# The profiler of Embark Studios, behind the `puffin` feature: `puffin` takes the zones of `elg_zone!` (elg-core), and
+# `puffin_http` serves them to `puffin_viewer` (elg-app). Neither is built without the feature.
+puffin = "0.20.0"
+puffin_http = "0.17.0"
 # Without its defaults: `cargo xtask web` builds an example with the features that the example names, and
 # the package of the examples says which are on when nothing does.
 elegance = { path = "crates/elegance", default-features = false }
@@ -145,3 +150,9 @@ opt-level = 3
 
 [profile.dev.package.ttf-parser]
 opt-level = 3
+
+# `cargo build --profile profiling`: the speed of a release build with the names of functions and lines in it, for a
+# sampling profiler (`samply record target/profiling/examples/counter`, or `perf record -g`).
+[profile.profiling]
+inherits = "release"
+debug = "line-tables-only"

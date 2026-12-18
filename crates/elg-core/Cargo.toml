@@ -6,6 +6,11 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+puffin = { workspace = true, optional = true }
+
+[features]
+# Sends the zones (`elg_zone!`) to the `puffin` profiler when `ELG_PROFILE=puffin`.
+puffin = ["dep:puffin"]
 
 
 [lints]

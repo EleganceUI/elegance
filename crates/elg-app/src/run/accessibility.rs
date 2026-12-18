@@ -77,6 +77,8 @@ impl Run<'_> {
 
     /// After the frames of a turn: the trees of the windows that screen readers watch.
     pub(super) fn give_accessibility_after_frames(&mut self) {
+        elg_core::elg_zone!("accessibility");
+
         let now = seconds_now();
 
         for index in 0..self.live.len() {

@@ -45,8 +45,12 @@ impl Run<'_> {
         };
 
         // What the inspector says of the frame, and what it marks in it.
-        self.inspector
-            .on_target_frame(id, &mut built.scene, build_seconds, seconds_now());
+        {
+            elg_core::elg_zone!("inspector marks");
+
+            self.inspector
+                .on_target_frame(id, &mut built.scene, build_seconds, seconds_now());
+        }
 
         // The overlay of frame times is drawn over the rest, after the inspector's marks.
         let now = seconds_now();
@@ -82,11 +86,15 @@ impl Run<'_> {
 
         frame.show_again = std::mem::take(&mut live.exposed);
 
+        elg_core::elg_zone!("post the frame");
+
         live.last_frame = self.mailbox.post_frame(frame);
         self.perf
             .note_posted(render_id(id).0, live.last_frame, refresh_only, since);
 
         live.state.presentation.borrow_mut().posted(live.last_frame);
+
+        elg_core::profile::frame_mark();
     }
 
     /// Tells the render thread how often the screen of the window refreshes, when that has changed, so
@@ -159,6 +167,8 @@ impl Run<'_> {
 
     /// Hands what the render thread reported to the windows' callbacks.
     pub(super) fn collect_results(&mut self) {
+        elg_core::elg_zone!("collect render results");
+
         let waiting = self
             .live
             .iter()
@@ -251,6 +261,8 @@ impl Run<'_> {
     }
 
     pub(super) fn handle_errors(&mut self) {
+        elg_core::elg_zone!("handle errors");
+
         let slot = self.app.error_handler.clone();
 
         let ended = handle_app_errors(&mut |exception, code| {

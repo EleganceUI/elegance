@@ -247,7 +247,11 @@ impl Blur {
             pass.set_bind_group(1, &params_group, &[]);
             pass.draw(0..3, 0..1);
         }
-        context.queue.submit([encoder.finish()]);
+        {
+            elg_core::elg_zone!("gpu submit: blur");
+
+            context.queue.submit([encoder.finish()]);
+        }
         context.checkpoint(format_args!(
             "a blur step into {format:?}, downsample {downsample}"
         ));

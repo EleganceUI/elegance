@@ -167,7 +167,11 @@ impl MipPipeline {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
-        context.queue.submit([encoder.finish()]);
+        {
+            elg_core::elg_zone!("gpu submit: image upload");
+
+            context.queue.submit([encoder.finish()]);
+        }
         context.checkpoint(format_args!("the mips of an image"));
     }
 }

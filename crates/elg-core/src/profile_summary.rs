@@ -150,7 +150,9 @@ impl Profiler for Summary {
 /// Installs the summary and the thread that reports it when `ELG_PROFILE` is set to something
 /// other than 0. Zones are inclusive: one inside another counts in both.
 pub fn install_from_env() {
-    let wanted = std::env::var("ELG_PROFILE").is_ok_and(|value| !value.is_empty() && value != "0");
+    // `puffin` is the other profiler's (see `profile_puffin`).
+    let wanted = std::env::var("ELG_PROFILE")
+        .is_ok_and(|value| !value.is_empty() && value != "0" && value != "puffin");
 
     if !wanted {
         return;

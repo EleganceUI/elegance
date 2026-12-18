@@ -721,6 +721,8 @@ impl TreeRef {
     /// Does what the elements that asked in the last layout want done, outside it. Returns whether
     /// any did, in which case the layout is to be done again.
     pub fn run_syncs(&self) -> bool {
+        elg_core::elg_zone!("syncs (elements made or ended in layout)");
+
         let asked: Vec<ElementId> = std::mem::take(&mut self.borrow_mut().pending_syncs);
         let mut done = false;
 
@@ -993,6 +995,8 @@ impl TreeRef {
     /// The elements a point hits, outermost first, or none when it hits nothing. Points are in the
     /// coordinates elements were placed in.
     pub fn hit_test(&self, root: ElementId, point: Point) -> Vec<ElementId> {
+        elg_core::elg_zone!("hit test");
+
         self.layout(|layout| {
             let mut path = Vec::new();
 

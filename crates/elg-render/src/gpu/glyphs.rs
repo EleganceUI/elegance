@@ -243,7 +243,11 @@ impl GlyphAtlas {
             },
         );
 
-        context.queue.submit([encoder.finish()]);
+        {
+            elg_core::elg_zone!("gpu submit: glyph page");
+
+            context.queue.submit([encoder.finish()]);
+        }
         context.checkpoint(format_args!("glyphs"));
 
         self.view = bigger.create_view(&Default::default());

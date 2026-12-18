@@ -246,13 +246,25 @@ impl SurfacePresenter {
 
         let size = (image.width, image.height);
 
-        if !self.prepare(context, size) {
+        let prepared = {
+            elg_core::elg_zone!("swapchain configure");
+
+            self.prepare(context, size)
+        };
+
+        if !prepared {
             return Shown::Skipped;
         }
 
         // A second try, after what the first one's fault asked for.
         for attempt in 0..2 {
-            match self.surface.get_current_texture() {
+            let acquired = {
+                elg_core::elg_zone!("acquire the next image");
+
+                self.surface.get_current_texture()
+            };
+
+            match acquired {
                 wgpu::CurrentSurfaceTexture::Success(texture) => {
                     return self.present(context, texture, image, damage);
                 }
@@ -318,7 +330,11 @@ impl SurfacePresenter {
             ..Default::default()
         });
 
-        self.blit.draw(context, &image.view, &view, view_format);
+        {
+            elg_core::elg_zone!("copy to the surface");
+
+            self.blit.draw(context, &image.view, &view, view_format);
+        }
 
         let rects: Vec<wgpu::Rect<u32>> = damage
             .iter()
@@ -330,7 +346,11 @@ impl SurfacePresenter {
             })
             .collect();
 
-        context.queue.present_with_damage(texture, &rects);
+        {
+            elg_core::elg_zone!("queue present");
+
+            context.queue.present_with_damage(texture, &rects);
+        }
 
         Shown::Presented
     }

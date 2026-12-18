@@ -459,7 +459,11 @@ impl QuadPipeline {
                 }
             }
         }
-        context.queue.submit([encoder.finish()]);
+        {
+            elg_core::elg_zone!("gpu submit: quads");
+
+            context.queue.submit([encoder.finish()]);
+        }
         context.checkpoint(format_args!("a quad pass"));
     }
 }

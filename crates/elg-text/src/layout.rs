@@ -253,6 +253,8 @@ impl FontLibrary {
         runs: &[StyledRun],
         options: &LayoutOptions,
     ) -> Option<TextLayout> {
+        elg_core::elg_zone!("text layout");
+
         let metrics = self.metrics(options.font)?;
         let size = sane_size(options.size);
         let runs = self.usable(styled::clean(text, runs), options.font);
@@ -345,6 +347,8 @@ impl FontLibrary {
                 kept.breaks.clone(),
             ));
         }
+
+        elg_core::elg_zone!("text shaping (not kept)");
 
         let Shaped {
             glyphs,

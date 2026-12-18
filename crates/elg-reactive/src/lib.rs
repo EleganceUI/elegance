@@ -162,6 +162,8 @@ impl Drop for DeferEffects {
 /// Runs the scheduled effects now, unless a batch, a running effect or computed value, or
 /// another flush forbids it, in which case they stay scheduled.
 pub fn flush_effects() {
+    elg_core::elg_zone!("flush effects");
+
     with_runtime(|rt| rt.flush_effects());
 }
 

@@ -21,6 +21,8 @@ impl Run<'_> {
 
     /// Windows whose content says something changed need a frame.
     pub(super) fn poll_changes(&mut self) {
+        elg_core::elg_zone!("poll changes");
+
         for live in &mut self.live {
             if !live.closed && live.content.changed() {
                 live.dirty = true;
@@ -30,6 +32,8 @@ impl Run<'_> {
 
     /// A render thread that has ended while the run goes on ends the run: nothing more is drawn.
     pub(super) fn check_render_thread(&mut self) {
+        elg_core::elg_zone!("check the render thread");
+
         let ended = self.thread.as_ref().is_some_and(RenderThread::is_finished);
 
         if ended && self.render_error.is_none() {

@@ -84,7 +84,11 @@ impl Target {
                 depth_or_array_layers: 1,
             },
         );
-        context.queue.submit([encoder.finish()]);
+        {
+            elg_core::elg_zone!("gpu submit: target");
+
+            context.queue.submit([encoder.finish()]);
+        }
         context.checkpoint(format_args!("a readback of a target"));
         let slice = buffer.slice(..);
         let (sender, receiver) = std::sync::mpsc::channel();

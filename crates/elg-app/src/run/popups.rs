@@ -6,6 +6,8 @@ impl Run<'_> {
     /// Does what views asked of the host of popups: opens the windows, takes them away, and tells
     /// them where what they are near is.
     pub(super) fn process_popups(&mut self) {
+        elg_core::elg_zone!("popups");
+
         self.check_focus();
 
         let parents: Vec<(WindowId, Vec<PopupOp>)> = self

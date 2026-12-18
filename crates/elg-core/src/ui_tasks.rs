@@ -83,6 +83,8 @@ pub fn end_ui_tasks() {
 /// A task that panics is reported as [`AppCode::Task`] and the rest still run. Outside an app
 /// run the rest go back to the front of the queue and the panic propagates.
 pub fn run_ui_tasks() -> bool {
+    crate::elg_zone!("ui tasks");
+
     let mut tasks = std::mem::take(&mut *lock(&QUEUE));
     let ran = !tasks.is_empty();
     while let Some(task) = tasks.pop_front() {
