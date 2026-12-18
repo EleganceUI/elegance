@@ -15,7 +15,10 @@ impl Run<'_> {
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
             }
-            Event::DarkModeChanged { window, .. } => self.mark_dirty(window),
+            Event::DarkModeChanged { window, .. } => {
+                self.mark_dirty(window);
+                self.refresh_accent();
+            }
             Event::FocusChanged { window, focused } => self.focus_changed(window, focused),
             // What is placed relative to a window is put again where it is.
             Event::Moved(window) => self.replace_popups_of(window),
@@ -96,6 +99,18 @@ impl Run<'_> {
 
             live.focused = focused;
             live.state.facts.set_active(focused);
+        }
+
+        // The user may have changed the accent in the settings, and come back.
+        if focused {
+            self.refresh_accent();
+        }
+    }
+
+    /// Asks the system for its accent colour (see [`crate::system_accent_color`]).
+    pub(super) fn refresh_accent(&self) {
+        if let Some(platform) = self.platform.as_deref() {
+            crate::accent::refresh(platform);
         }
     }
 

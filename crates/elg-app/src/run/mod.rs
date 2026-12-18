@@ -294,6 +294,10 @@ fn begin<'a>(
         inspector: crate::inspector::Host::new(app.inspector.get()),
     };
 
+    // Before the windows are made, so that what the system answers at once is what their first frame has.
+    crate::accent::begin_run();
+    run.refresh_accent();
+
     let started = run.start(pending);
 
     if let Err(error) = started {

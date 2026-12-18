@@ -208,6 +208,11 @@ pub struct Control {
     pub waits: Cell<u64>,
     /// What a window made from now on reports of the system's colour scheme.
     pub initial_dark_mode: Cell<Option<bool>>,
+    /// The accent colour that the fake system has, and how many times the app asked for it.
+    pub accent: Cell<Option<Color>>,
+    pub accent_asked: Cell<u32>,
+    /// Whether the fake system answers later, from another thread, as one that has to wait does.
+    pub accent_later: Cell<bool>,
     /// How many windows can be made before making one fails.
     pub window_limit: Cell<Option<usize>>,
     /// What was put on the clipboard, in order.
@@ -330,6 +335,23 @@ impl FakePlatform {
 }
 
 impl Platform for FakePlatform {
+    fn request_accent_color(&self, done: elg_platform::AccentAnswer) {
+        self.control
+            .accent_asked
+            .set(self.control.accent_asked.get() + 1);
+
+        let color = self.control.accent.get();
+
+        if self.control.accent_later.get() {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                done(color);
+            });
+        } else {
+            done(color);
+        }
+    }
+
     fn can_wait(&self) -> bool {
         !self.control.hosted.get()
     }

@@ -1,5 +1,6 @@
 //! The app: its windows, its error handler, and the loop that runs them.
 
+mod accent;
 mod app;
 mod attention;
 mod backend;
@@ -27,6 +28,7 @@ mod view_content;
 mod web;
 mod window;
 
+pub use accent::system_accent_color;
 pub use app::{App, AppHandle};
 pub use attention::request_attention;
 pub use backend::{Backend, InlineBackend, OffscreenBackend, Shown, SurfaceBackend};

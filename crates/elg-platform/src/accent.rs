@@ -75,13 +75,26 @@ mod linux {
     /// Reads the setting on a thread of its own: the call waits for the portal, which may have to
     /// be started, and the answer comes from that thread.
     pub(super) fn request(done: AccentAnswer) {
+        // Kept here as well, for the thread that cannot be made: the caller waits for an answer.
+        let done = std::sync::Arc::new(std::sync::Mutex::new(Some(done)));
+        let for_thread = done.clone();
         let spawned = std::thread::Builder::new()
             .name("Elegance accent colour".to_owned())
-            .spawn(move || done(read()));
+            .spawn(move || answer(&for_thread, read()));
 
-        // A thread that cannot be made gives no answer: the caller waits for one, so it is told.
         if let Err(error) = spawned {
             elg_core::log_warning(&format!("the accent colour cannot be read: {error}"));
+
+            answer(&done, None);
+        }
+    }
+
+    /// Gives the answer to the function that waits for it, the first time.
+    fn answer(done: &std::sync::Mutex<Option<AccentAnswer>>, color: Option<Color>) {
+        let taken = done.lock().unwrap_or_else(|e| e.into_inner()).take();
+
+        if let Some(done) = taken {
+            done(color);
         }
     }
 
