@@ -74,16 +74,69 @@ impl FontLibrary {
     pub fn ink_bounds(&self, font: FontId, glyph: u32, size: f32) -> Option<(f32, f32, f32, f32)> {
         let entry = self.fonts.get(font.0 as usize)?;
         let loaded = entry.loaded()?;
-        let face = entry.face()?;
-        let bbox = face.glyph_bounding_box(ttf_parser::GlyphId(u16::try_from(glyph).ok()?))?;
+        let glyph = u16::try_from(glyph).ok()?;
+        let bbox = self.ink.get(self.epoch(), (font.0, glyph), || {
+            let bbox = entry
+                .face()?
+                .glyph_bounding_box(ttf_parser::GlyphId(glyph))?;
+
+            Some([bbox.x_min, bbox.y_min, bbox.x_max, bbox.y_max])
+        })?;
 
         let scale = size / loaded.metrics.units_per_em;
+        let [x_min, y_min, x_max, y_max] = bbox.map(f32::from);
 
-        let left = f32::from(bbox.x_min) * scale;
-        let top = -f32::from(bbox.y_max) * scale;
-        let width = (f32::from(bbox.x_max) - f32::from(bbox.x_min)) * scale;
-        let height = (f32::from(bbox.y_max) - f32::from(bbox.y_min)) * scale;
+        let left = x_min * scale;
+        let top = -y_max * scale;
+        let width = (x_max - x_min) * scale;
+        let height = (y_max - y_min) * scale;
 
         Some((left, top, width, height))
+    }
+}
+
+/// The boxes around glyphs' outlines in font units (`x_min`, `y_min`, `x_max`, `y_max`), by font and glyph.
+/// Reading one parses the font and its outline, and a frame asks for the box of every glyph it draws, so
+/// they are kept. Glyphs with no outline (spaces) are kept as that.
+///
+/// What the library knows of a font changes when a face gets its data or its outlines, which the
+/// library's epoch counts: the boxes of an older epoch are dropped.
+#[derive(Default)]
+pub(crate) struct InkMemo {
+    kept: std::sync::Mutex<InkKept>,
+}
+
+#[derive(Default)]
+struct InkKept {
+    epoch: u64,
+    boxes: std::collections::HashMap<(u64, u16), Option<[i16; 4]>>,
+}
+
+impl InkMemo {
+    /// The box of `key`, made by `make` when it is not kept for this `epoch`.
+    pub(crate) fn get(
+        &self,
+        epoch: u64,
+        key: (u64, u16),
+        make: impl FnOnce() -> Option<[i16; 4]>,
+    ) -> Option<[i16; 4]> {
+        let Ok(mut kept) = self.kept.lock() else {
+            return make();
+        };
+
+        if kept.epoch != epoch {
+            kept.epoch = epoch;
+            kept.boxes.clear();
+        }
+
+        if let Some(found) = kept.boxes.get(&key) {
+            return *found;
+        }
+
+        let made = make();
+
+        kept.boxes.insert(key, made);
+
+        made
     }
 }

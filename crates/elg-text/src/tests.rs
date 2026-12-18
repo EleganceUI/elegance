@@ -411,6 +411,26 @@ fn a_pending_fallback_is_found_for_a_character_once_it_has_its_data_and_not_befo
 }
 
 #[test]
+fn the_box_around_a_glyph_is_the_same_when_asked_again_and_scales_with_the_size() {
+    let (library, regular, _) = library();
+    let glyph = library.shape(regular, "a", 16.0).unwrap().glyphs[0].glyph;
+    let first = library.ink_bounds(regular, glyph, 16.0).expect("a box");
+
+    // Again, from what was kept: the same box, and at another size the box scales with it.
+    assert_eq!(library.ink_bounds(regular, glyph, 16.0), Some(first));
+
+    let double = library.ink_bounds(regular, glyph, 32.0).unwrap();
+
+    assert!((double.2 - first.2 * 2.0).abs() < 0.01 && (double.3 - first.3 * 2.0).abs() < 0.01);
+
+    // A space has no outline, which is kept too.
+    let space = library.shape(regular, " ", 16.0).unwrap().glyphs[0].glyph;
+
+    assert_eq!(library.ink_bounds(regular, space, 16.0), None);
+    assert_eq!(library.ink_bounds(regular, space, 16.0), None);
+}
+
+#[test]
 fn a_pending_font_has_no_glyphs_until_its_data_is_given_and_takes_it_once() {
     const PRIMARY: &[u8] = include_bytes!("../tests/data/Primary.ttf");
 

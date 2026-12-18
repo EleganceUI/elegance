@@ -225,6 +225,8 @@ pub struct FontLibrary {
     pub(crate) bitmaps: crate::bitmap::BitmapCache,
     /// Paragraphs of plain text that were shaped.
     pub(crate) shaping: crate::layout::ShapeMemo,
+    /// The boxes around glyphs' outlines, which every frame that draws text asks for.
+    pub(crate) ink: crate::shape::InkMemo,
     /// Counts the pending faces that got their data (see [`FontLibrary::epoch`]).
     epoch: std::sync::atomic::AtomicU64,
 }
