@@ -38,6 +38,7 @@ mod controls;
 pub mod dot;
 pub mod dsl;
 mod elements;
+mod layout;
 pub mod prelude;
 
 // What the prelude has is also at the root, as `elegance::Size`.
@@ -64,6 +65,7 @@ pub mod __private {
         ElgChildren, ElgNew, Interpolated, Missing, ReadPlain, ReadReactive, Reader, if_view,
         match_view, single,
     };
+    pub use crate::layout::{ChildrenOfElement, ChildrenOfLayout, LayoutArg};
     pub use elg_ui::{Component, IntoView, View};
 
     /// The modifier methods of every extension trait, so `elg!` can call them as methods.

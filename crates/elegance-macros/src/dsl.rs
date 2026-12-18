@@ -606,7 +606,7 @@ fn expand_node(node: &Node) -> TokenStream {
             block,
             modifiers,
         } => {
-            let expr = expand_block(quote!((#layout)), block);
+            let expr = expand_layout_block(quote!((#layout)), block);
             expand_modifiers(expr, modifiers)
         }
         Node::If {
@@ -632,6 +632,24 @@ fn expand_node(node: &Node) -> TokenStream {
             ))
         }
     }
+}
+
+/// The block after a parenthesised expression: the expression is an element that takes the block, or
+/// a layout of the app's, which arranges its views. Which it is is known by what it implements.
+fn expand_layout_block(expr: TokenStream, block: &Block) -> TokenStream {
+    let Block::Views(children) = block else {
+        return expand_block(expr, block);
+    };
+
+    let children = children.iter().map(expand_node);
+
+    quote!({
+        use ::elegance::__private::{ChildrenOfElement as _, ChildrenOfLayout as _};
+
+        ::elegance::__private::LayoutArg(#expr).elg_layout_children(::std::vec::Vec::from([
+            #(::elegance::__private::IntoView::into_view(#children)),*
+        ]))
+    })
 }
 
 fn expand_block(expr: TokenStream, block: &Block) -> TokenStream {

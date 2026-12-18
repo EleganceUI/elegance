@@ -8,6 +8,11 @@
 //! overload, by tuple), builder methods for its named arguments, and [`ElgChildren`] if it takes a
 //! trailing block. A block that starts with `item in` calls an inherent `elg_content(move |item|
 //! ...)` method instead (`ForEach`, `AsyncImage`).
+//!
+//! A block after a parenthesised expression takes the same trait if the expression is an element. If it is a
+//! [`ContainerLayout`](elg_ui::ContainerLayout) of the app's, `(MyLayout { .. }) { children }` arranges the
+//! views of the block with it; `(Cached(MyLayout { .. })) { children }` does so for a
+//! [`CachedLayout`](elg_ui::CachedLayout) (see `layout.rs`).
 
 use elg_reactive::{Binding, Computed, State};
 use elg_ui::{ForEach, If, IntoLabel, IntoProp, IntoView, Prop, Text, VStack, View};

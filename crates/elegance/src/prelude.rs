@@ -2,6 +2,7 @@
 
 pub use crate::app::{App, AppHandle, WindowDesc, WindowHandle};
 pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
+pub use crate::layout::Cached;
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
 pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
 pub use elg_app::{ViewContent, request_attention};
