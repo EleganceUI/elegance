@@ -23,6 +23,23 @@ pub fn elg_builder(attr: TokenStream, item: TokenStream) -> TokenStream {
     methods::expand(attr.into(), item.into()).into()
 }
 
+/// The same helpers as `#[elg_builder]` for the workspace's own crates, which cannot name
+/// `::elegance`: it names `::elg_core` and `::elg_ui`. For an inherent impl or an extension trait
+/// whose methods take `self` by value, which is what the modifiers and builders of `elg-ui` are.
+#[proc_macro_attribute]
+pub fn dot_helpers(attr: TokenStream, item: TokenStream) -> TokenStream {
+    if !attr.is_empty() {
+        return syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "#[dot_helpers] takes no arguments",
+        )
+        .to_compile_error()
+        .into();
+    }
+
+    methods::expand_workspace(item.into()).into()
+}
+
 /// Makes an enum's unit variants leading-dot names, in snake_case: with
 /// `enum Density { Compact, Comfortable }`, `.compact` works wherever a `Density` (or
 /// `impl Into<Density>`, `impl IntoProp<Density>`) is expected in `elg!`.

@@ -263,8 +263,9 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
     });
 
     let dot_helpers = props.iter().filter_map(|p| {
-        crate::methods::target(&p.ty, &[])
-            .map(|target| crate::methods::helper(&p.name, 0, &target, &vis, &[]))
+        crate::methods::target(&p.ty, &[], crate::methods::Mode::Facade).map(|target| {
+            crate::methods::helper(&p.name, 0, &target, &vis, &[], crate::methods::Mode::Facade)
+        })
     });
 
     let complete = props

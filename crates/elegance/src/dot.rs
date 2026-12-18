@@ -140,30 +140,7 @@ impl<T: DotEnum> DotValues for Prop<T> {
     type Values = T::Values;
 }
 
-/// A zero-sized argument-type witness used to resolve leading-dot namespaces.
-///
-/// Creating a witness does not require `T: DotValues`: types without a namespace
-/// retain global marker lookup instead of acquiring a new bound.
-pub struct DotTarget<T: ?Sized>(std::marker::PhantomData<fn() -> *const T>);
-
-impl<T: ?Sized> DotTarget<T> {
-    pub const fn new() -> Self {
-        Self(std::marker::PhantomData)
-    }
-
-    #[doc(hidden)]
-    pub fn constrain(&self, _: &T) {}
-}
-
-impl<T: ?Sized> Default for DotTarget<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-/// Sentinel for builder arguments without a generated type witness.
-#[doc(hidden)]
-pub enum NoDotValues {}
+pub use elg_core::dot::{DotTarget, NoDotValues};
 
 /// Resolves a type witness to its typed namespace, or to the global fallback.
 ///
