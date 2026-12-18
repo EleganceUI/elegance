@@ -63,6 +63,9 @@ mod layout;
 pub mod prelude;
 mod shapes;
 
+/// The system's dialogs, notifications, badge and tray icon, as `elegance::desktop::TrayMenuItem`.
+pub use elg_platform::desktop;
+
 // What the prelude has is also at the root, as `elegance::Size`.
 pub use prelude::*;
 

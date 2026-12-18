@@ -776,15 +776,10 @@ macro_rules! split_view {
             }
 
             /// Adds a pane after the others.
-            pub fn child(mut self, pane: impl IntoView) -> Self {
+            pub fn pane(mut self, pane: impl IntoView) -> Self {
                 self.panes.push(pane.into_view());
 
                 self
-            }
-
-            /// Adds a pane after the others.
-            pub fn pane(self, pane: impl IntoView) -> Self {
-                self.child(pane)
             }
 
             pub fn options(mut self, options: SplitViewOptions) -> Self {
@@ -969,7 +964,8 @@ impl NavigationSplitView {
         self
     }
 
-    /// Shows and hides the sidebar, and follows the user doing so.
+    /// Shows the sidebar while `visible` is true and hides it, with the other columns taking its width,
+    /// while it is false.
     pub fn sidebar_visible(mut self, visible: impl IntoProp<bool>) -> Self {
         self.options.sidebar_visible = Some(visible.into_prop());
 
@@ -1033,14 +1029,14 @@ impl IntoView for NavigationSplitView {
         ) {
             (Some(sidebar), Some(detail), None, None) => HSplitView::new()
                 .options(options.dividers.clone())
-                .child(sidebar_column(sidebar, &options))
-                .child(detail_column(detail, options.detail_width))
+                .pane(sidebar_column(sidebar, &options))
+                .pane(detail_column(detail, options.detail_width))
                 .into_view(),
             (Some(sidebar), Some(content), Some(detail), None) => HSplitView::new()
                 .options(options.dividers.clone())
-                .child(sidebar_column(sidebar, &options))
-                .child(column(content, options.content_width))
-                .child(detail_column(detail, options.detail_width))
+                .pane(sidebar_column(sidebar, &options))
+                .pane(column(content, options.content_width))
+                .pane(detail_column(detail, options.detail_width))
                 .into_view(),
             (first, second, third, fourth) => {
                 let count = [first, second, third, fourth]

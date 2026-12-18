@@ -61,8 +61,8 @@ fn lines(window: &Window) -> Vec<Rect> {
 fn panes_are_side_by_side_at_their_ideal_size_and_the_last_takes_the_rest() {
     let window = Window::sized(
         HSplitView::new()
-            .child(side("Left"))
-            .child(side("Right"))
+            .pane(side("Left"))
+            .pane(side("Right"))
             .into_view()
             .frame(240.0, 160.0),
         240.0,
@@ -97,8 +97,8 @@ fn panes_are_side_by_side_at_their_ideal_size_and_the_last_takes_the_rest() {
 fn the_line_is_thicker_and_in_the_tint_while_the_pointer_is_on_the_divider() {
     let mut window = Window::sized(
         HSplitView::new()
-            .child(side("Left"))
-            .child(side("Right"))
+            .pane(side("Left"))
+            .pane(side("Right"))
             .into_view()
             .frame(240.0, 160.0),
         240.0,
@@ -130,8 +130,8 @@ fn the_line_is_thicker_and_in_the_tint_while_the_pointer_is_on_the_divider() {
 fn panes_are_one_above_the_other_in_a_vertical_split() {
     let window = Window::sized(
         VSplitView::new()
-            .child(side("Top"))
-            .child(side("Bottom"))
+            .pane(side("Top"))
+            .pane(side("Bottom"))
             .into_view()
             .frame(240.0, 160.0),
         240.0,
@@ -156,9 +156,9 @@ fn panes_are_one_above_the_other_in_a_vertical_split() {
 fn dragging_a_divider_moves_it_and_only_the_two_panes_next_to_it_change() {
     let mut window = Window::sized(
         HSplitView::new()
-            .child(side("A"))
-            .child(side("B"))
-            .child(side("C"))
+            .pane(side("A"))
+            .pane(side("B"))
+            .pane(side("C"))
             .into_view()
             .frame(300.0, 100.0),
         300.0,
@@ -188,12 +188,12 @@ fn dragging_a_divider_moves_it_and_only_the_two_panes_next_to_it_change() {
 fn a_divider_cannot_be_dragged_past_what_the_panes_can_be() {
     let mut window = Window::sized(
         HSplitView::new()
-            .child(square().frame_flexible(FlexibleFrameOptions {
+            .pane(square().frame_flexible(FlexibleFrameOptions {
                 min_width: Some(20.0),
                 max_width: Some(60.0),
                 ..FlexibleFrameOptions::default()
             }))
-            .child(square().frame_flexible(FlexibleFrameOptions {
+            .pane(square().frame_flexible(FlexibleFrameOptions {
                 min_width: Some(20.0),
                 ..FlexibleFrameOptions::default()
             }))
@@ -226,8 +226,8 @@ fn the_line_takes_its_thickness_between_the_panes() {
                     thickness,
                     ..SplitViewOptions::default()
                 })
-                .child(side("A"))
-                .child(side("B").layout_priority(1.0))
+                .pane(side("A"))
+                .pane(side("B").layout_priority(1.0))
                 .into_view()
                 .frame(300.0, 100.0),
             300.0,

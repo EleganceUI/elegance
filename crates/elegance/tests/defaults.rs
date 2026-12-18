@@ -1,5 +1,6 @@
 //! Default values: what an event, a pose and a tray entry are before anything is set.
 
+use elegance::desktop::TrayMenuItem;
 use elegance::prelude::*;
 
 #[test]
@@ -14,6 +15,7 @@ fn tray_menu_items_are_enabled_by_default() {
     );
     assert!(TrayMenuItem::separator().enabled);
     assert!(TrayMenuItem::new("Open", || {}).enabled);
+    assert!(!TrayMenuItem::new("Open", || {}).enabled(false).enabled);
 }
 
 #[test]

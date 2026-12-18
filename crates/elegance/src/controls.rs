@@ -259,7 +259,7 @@ macro_rules! split_views {
             type Out = $split;
 
             fn elg_children(self, children: Vec<View>) -> $split {
-                children.into_iter().fold(self, |split, pane| split.child(pane))
+                children.into_iter().fold(self, |split, pane| split.pane(pane))
             }
         }
     )*};
