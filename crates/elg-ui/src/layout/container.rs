@@ -54,6 +54,14 @@ pub trait ContainerLayout: 'static {
     fn has_rows(&self) -> bool {
         false
     }
+
+    /// A view that arranges `children` with this layout.
+    fn view(self, children: Vec<View>) -> View
+    where
+        Self: Sized,
+    {
+        container(self, children)
+    }
 }
 
 /// What a [`ContainerElement`] asks of a layout: a plain one, or one with a cache of its own.
@@ -348,6 +356,14 @@ pub trait CachedLayout: 'static {
     /// [`ContainerLayout::has_rows`]).
     fn has_rows(&self) -> bool {
         false
+    }
+
+    /// A view that arranges `children` with this layout.
+    fn view(self, children: Vec<View>) -> View
+    where
+        Self: Sized,
+    {
+        cached_container(self, children)
     }
 }
 

@@ -166,3 +166,21 @@ fn a_parenthesised_element_still_takes_its_block_and_a_layout_can_take_modifiers
 
     assert_eq!(size_of(padded.into_view()), Size::new(14.0, 24.0));
 }
+
+#[test]
+fn a_layout_makes_a_view_of_views_in_plain_rust_and_a_size_is_a_proposal() {
+    let children = vec![
+        Rectangle().frame(10, 20).into_view(),
+        Rectangle().frame(30, 5).into_view(),
+    ];
+    let row = Row { gap: 4.0 }.view(children);
+
+    assert_eq!(size_of(row), Size::new(44.0, 20.0));
+    assert_eq!(
+        ProposedSize::from(Size::new(3.0, 4.0)),
+        ProposedSize {
+            width: Some(3.0),
+            height: Some(4.0)
+        }
+    );
+}

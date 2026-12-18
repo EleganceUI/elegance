@@ -347,6 +347,16 @@ pub struct ProposedSize {
     pub height: Option<f32>,
 }
 
+impl From<Size> for ProposedSize {
+    /// Offers exactly this size.
+    fn from(size: Size) -> Self {
+        Self {
+            width: Some(size.width),
+            height: Some(size.height),
+        }
+    }
+}
+
 impl ProposedSize {
     /// Nothing offered: the child takes its ideal size.
     pub const fn unspecified() -> Self {
