@@ -53,6 +53,9 @@ pub struct Record {
     /// Set to a generation of the device to have no image shown until the device is that new: a
     /// surface that is not ready until the device has been replaced.
     pub skip_before_generation: Option<u64>,
+    /// How long showing an image takes, as a screen that is slow to take one does: the presenter waits this
+    /// long after it has kept the image, without the record locked.
+    pub show_delay: std::time::Duration,
 }
 
 /// A presenter that keeps what it is shown instead of showing it, for tests and for embedding.
@@ -106,6 +109,14 @@ impl Presenter for OffscreenPresenter {
         record.size = (image.width, image.height);
         record.damage = damage.to_vec();
         record.count += 1;
+
+        let delay = record.show_delay;
+
+        drop(record);
+
+        if !delay.is_zero() {
+            std::thread::sleep(delay);
+        }
 
         Shown::Presented
     }

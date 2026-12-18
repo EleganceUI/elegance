@@ -88,6 +88,7 @@ impl Run<'_> {
 
         elg_core::elg_zone!("post the frame");
 
+        live.frame_before = live.last_frame;
         live.last_frame = self.mailbox.post_frame(frame);
         self.perf
             .note_posted(render_id(id).0, live.last_frame, refresh_only, since);

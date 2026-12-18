@@ -157,6 +157,9 @@ struct Live {
     animating: bool,
     /// The sequence of the last frame posted.
     last_frame: u64,
+    /// The sequence of the frame posted before it: the one that a turn that animates waits for, so
+    /// that the frame it built is drawn while the next is built.
+    frame_before: u64,
     /// The refresh rate of the screen that the render thread was last told of, thousandths of a hertz.
     refresh_told: Option<u32>,
     /// When, on the clock of `seconds_now`, a frame of this window was last built (none before the first).
@@ -482,14 +485,16 @@ impl Run<'_> {
         // An inline renderer draws what the turn posted now, and what it reported is known at once.
         self.pump_render();
 
-        // A turn that animates waits for its last frame to be drawn, which paces it. A host that runs
-        // the turns at the pace of its display does not wait.
+        // A turn that animates waits for the frame before its last to be drawn, which paces it: the last
+        // frame is being drawn while the next is built, so that the two threads overlap and neither
+        // waits for the other more than a frame. A host that runs the turns at the pace of its display
+        // does not wait.
         if pacing == Pacing::Blocking {
             let last = self
                 .live
                 .iter()
                 .filter(|w| w.animating)
-                .map(|w| w.last_frame)
+                .map(|w| w.frame_before)
                 .max();
 
             if let Some(last) = last {

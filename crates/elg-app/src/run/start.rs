@@ -41,6 +41,7 @@ impl Run<'_> {
             exposed: false,
             animating: false,
             last_frame: 0,
+            frame_before: 0,
             refresh_told: None,
             last_built: None,
             event_since: None,
