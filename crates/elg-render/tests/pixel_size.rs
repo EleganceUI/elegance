@@ -8,8 +8,9 @@ use elg_geometry::{CornerRadii, Rect, Size};
 use elg_paint::Color;
 use elg_render::display::{Command, Scene};
 use elg_render::gpu::{FrameOutcome, FrameRenderer};
+use std::sync::Arc;
 
-fn scene_with(bar: f32) -> Scene {
+fn scene_with(bar: f32) -> Arc<Scene> {
     // 101 by 61 points at a scale of 1.5 is 151.5 by 91.5: 152 by 92 rounded up.
     let commands: Vec<Command> = vec![
         rect(
@@ -24,15 +25,15 @@ fn scene_with(bar: f32) -> Scene {
         ),
     ];
 
-    Scene {
+    Arc::new(Scene {
         size: Size::new(101.0, 61.0),
         scale: 1.5,
         background: Color::BLACK,
         commands,
-    }
+    })
 }
 
-fn whole(context: &elg_render::gpu::GpuContext, scene: &Scene, pixels: (u32, u32)) -> Vec<u8> {
+fn whole(context: &elg_render::gpu::GpuContext, scene: &Arc<Scene>, pixels: (u32, u32)) -> Vec<u8> {
     let mut frames = FrameRenderer::new();
 
     frames.set_full_redraw(true);

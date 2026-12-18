@@ -15,6 +15,7 @@ use elg_paint::{
 };
 use elg_render::display::{BoxShadowCommand, Clip, Command, Layer, Scene, Scroll};
 use elg_render::gpu::{FrameOutcome, FrameRenderer, GpuContext};
+use std::sync::Arc;
 
 const WIDTH: f32 = 200.0;
 const HEIGHT: f32 = 160.0;
@@ -233,6 +234,28 @@ fn frames_drawn_only_where_they_changed_match_them_drawn_whole() {
             context.errors().first()
         );
     }
+}
+
+#[test]
+fn the_renderer_keeps_the_scene_it_was_given_and_not_a_copy_of_it() {
+    let Some(context) = context() else { return };
+    let mut renderer = FrameRenderer::new();
+    let scene = Arc::new(scene_at(0, 1.0));
+    let pixels = (WIDTH as u32, HEIGHT as u32);
+
+    renderer.render_sized(&context, &scene, pixels);
+
+    // The one it compares the next frame with is this one, shared: a copy of every command of every frame
+    // is work that nothing needs.
+    assert_eq!(Arc::strong_count(&scene), 2, "the renderer holds the scene");
+
+    // The next frame replaces it, and the first is let go of.
+    let next = Arc::new(scene_at(1, 1.0));
+
+    renderer.render_sized(&context, &next, pixels);
+
+    assert_eq!(Arc::strong_count(&scene), 1, "the first scene is let go of");
+    assert_eq!(Arc::strong_count(&next), 2);
 }
 
 #[test]

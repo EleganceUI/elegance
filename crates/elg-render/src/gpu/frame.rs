@@ -8,6 +8,7 @@ use crate::gpu::{GpuContext, Renderer, Target};
 use elg_geometry::Rect;
 use elg_text::GlyphKey;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// How many tiles outside what a scroll view shows are drawn in one frame that has nothing else to
 /// draw.
@@ -33,7 +34,8 @@ pub enum FrameOutcome {
 pub struct FrameRenderer {
     renderer: Renderer,
     image: Option<Target>,
-    previous: Option<Scene>,
+    /// The scene of the last frame, shared with the frame that carried it: kept to see what the next one changes.
+    previous: Option<Arc<Scene>>,
     full_redraw: bool,
     frames_drawn: u64,
     generation: u64,
@@ -129,7 +131,7 @@ impl FrameRenderer {
 
         self.full_redraw
             || !fits
-            || !damage_in(self.previous.as_ref(), scene, &[], pixels).is_empty()
+            || !damage_in(self.previous.as_deref(), scene, &[], pixels).is_empty()
     }
 
     /// Chooses whether frames wait for glyph fields. See [`GlyphMode`](crate::gpu::GlyphMode).
@@ -254,16 +256,19 @@ impl FrameRenderer {
             (scene.size.height * scene.scale).ceil().max(1.0) as u32,
         );
 
-        self.render_sized(context, scene, pixels)
+        // One copy, for a caller that has no shared scene: a frame of the render thread has one.
+        self.render_sized(context, &Arc::new(scene.clone()), pixels)
     }
 
     /// Like [`render`](Self::render), for a window that is `pixels` wide and high. That is the
     /// window's own size, which at a scale that is not whole can differ by a pixel from the
     /// scene's size times the scale rounded up; the image, the damage and the drawing all use it.
+    ///
+    /// The renderer keeps `scene` itself, not a copy, to compare the next frame with.
     pub fn render_sized(
         &mut self,
         context: &GpuContext,
-        scene: &Scene,
+        scene: &Arc<Scene>,
         pixels: (u32, u32),
     ) -> FrameOutcome {
         elg_core::elg_zone!("render frame");
@@ -279,7 +284,7 @@ impl FrameRenderer {
     fn render_frame(
         &mut self,
         context: &GpuContext,
-        scene: &Scene,
+        scene: &Arc<Scene>,
         size: (u32, u32),
     ) -> FrameOutcome {
         // Glyph fields finished since the last frame: the text that waited for them is redrawn.
@@ -321,10 +326,10 @@ impl FrameRenderer {
         } else {
             let extra = areas_with(scene, &waiting);
 
-            damage_in(self.previous.as_ref(), scene, &extra, size)
+            damage_in(self.previous.as_deref(), scene, &extra, size)
         };
         if damage.is_empty() {
-            self.previous = Some(scene.clone());
+            self.previous = Some(Arc::clone(scene));
             self.shown_frames = videos.ids().collect();
             self.draw_tiles_ahead(context, scene, self.ahead_counts.1);
 
@@ -343,7 +348,7 @@ impl FrameRenderer {
 
             self.renderer.render_damage(context, scene, image, &damage);
         }
-        self.previous = Some(scene.clone());
+        self.previous = Some(Arc::clone(scene));
         self.shown_frames = videos.ids().collect();
         self.frames_drawn += 1;
         {
