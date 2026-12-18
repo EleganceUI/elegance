@@ -783,6 +783,51 @@ fn a_frame_that_cannot_be_imported_is_given_back_with_the_reason_and_is_never_re
     drop(producer);
 }
 
+#[test]
+fn a_descriptor_that_is_not_memory_is_refused_and_the_process_goes_on() {
+    let Some((context, _reset)) = start() else {
+        return;
+    };
+    let producer = Producer::new(&context);
+    let released = Released::default();
+    let image = GpuImage::new(WIDTH, HEIGHT, GpuImageOrigin::TopLeft).unwrap();
+    let sender = image.sender();
+    let exported = producer.export(&picture(0));
+    // A file that is open, and is not the memory of any image: some drivers close it as they refuse
+    // it, and the importer must not close it again.
+    let file = std::fs::File::open("/dev/null").expect("a file");
+    let payload = VulkanOpaqueFd {
+        memory_fd: file.as_raw_fd(),
+        ..exported.payload()
+    };
+
+    for _ in 0..3 {
+        let (refused, handed) = handed_back(&sender, frame(payload.clone(), 5, &released));
+
+        assert_eq!(refused, GpuImageError::ImportFailed);
+        assert_eq!(handed.token, 5);
+    }
+
+    assert!(told(&released).is_empty());
+
+    // The importer works after that.
+    assert!(
+        sender
+            .publish(frame(exported.payload(), 6, &released))
+            .is_ok()
+    );
+    assert_picture(&drawn(&context, &image), 0);
+
+    sender.clear();
+
+    wait_for("the release of the frame", || told(&released).len() == 1);
+
+    drop(exported);
+    drop(producer);
+    // The file is still open: it was ours.
+    drop(file);
+}
+
 /// The extension that lets a device of the renderer import the semaphore of a producer, as the
 /// importer enabled it.
 fn imports_semaphores(context: &GpuContext) -> bool {

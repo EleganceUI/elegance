@@ -193,13 +193,16 @@ fn import_memory(
         info = info.push_next(&mut dedicated);
     }
 
+    // The copy is not closed here whatever the driver says: the specification leaves a descriptor
+    // that was refused to the caller, but a driver may have closed it (the software one does, for
+    // memory that is not of this device), and closing it again aborts the process. A refused copy
+    // is left open instead, which at worst is one descriptor that stays open for a refused frame.
+    let _kept = copy.into_raw_fd();
+
     // SAFETY: the info points to the copy of a descriptor of memory that the payload says is of
     // this size and type.
     let memory =
         unsafe { raw.allocate_memory(&info, None) }.map_err(|_| GpuImageError::ImportFailed)?;
-
-    // The memory owns the descriptor now. A copy that was refused is closed by `copy` as it drops.
-    let _ = copy.into_raw_fd();
 
     Ok(memory)
 }
