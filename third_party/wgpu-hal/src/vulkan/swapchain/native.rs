@@ -199,13 +199,44 @@ impl Surface for NativeSurface {
         config: &crate::SurfaceConfiguration,
         provided_old_swapchain: Option<Box<dyn Swapchain>>,
     ) -> Result<Box<dyn Swapchain>, crate::SurfaceError> {
-        profiling::scope!("Device::create_swapchain");
-        let functor = khr::swapchain::Device::new(&self.instance.raw, &device.shared.raw);
-
         let old_swapchain = provided_old_swapchain
             .as_ref()
             .map(|osc| osc.as_any().downcast_ref::<NativeSwapchain>().unwrap().raw)
             .unwrap_or(vk::SwapchainKHR::null());
+
+        unsafe { self.create_native_swapchain(device, config, old_swapchain) }
+    }
+
+    unsafe fn create_swapchain_from_retired(
+        &self,
+        device: &crate::vulkan::Device,
+        config: &crate::SurfaceConfiguration,
+        old: vk::SwapchainKHR,
+    ) -> Result<Box<dyn Swapchain>, crate::SurfaceError> {
+        unsafe { self.create_native_swapchain(device, config, old) }
+    }
+
+    #[cfg(windows)]
+    fn display_hdr_info(&self) -> Option<wgt::DisplayHdrInfo> {
+        self.hdr_source.as_ref()?.display_hdr_info()
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl NativeSurface {
+    /// (Elegance) What [`Surface::create_swapchain`] did, with the old swapchain as its handle: one that is
+    /// alive (retired or not) or null.
+    unsafe fn create_native_swapchain(
+        &self,
+        device: &crate::vulkan::Device,
+        config: &crate::SurfaceConfiguration,
+        old_swapchain: vk::SwapchainKHR,
+    ) -> Result<Box<dyn Swapchain>, crate::SurfaceError> {
+        profiling::scope!("Device::create_swapchain");
+        let functor = khr::swapchain::Device::new(&self.instance.raw, &device.shared.raw);
 
         let color_space = conv::map_surface_color_space(config.color_space);
 
@@ -328,15 +359,6 @@ impl Surface for NativeSurface {
             next_present_chain: None,
         }))
     }
-
-    #[cfg(windows)]
-    fn display_hdr_info(&self) -> Option<wgt::DisplayHdrInfo> {
-        self.hdr_source.as_ref()?.display_hdr_info()
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
 }
 
 pub(crate) struct NativeSwapchain {
@@ -408,6 +430,99 @@ impl Drop for NativeSwapchain {
     }
 }
 
+/// (Elegance) Whether a swapchain that is replaced is retired (the default) or waited for, as wgpu-hal did:
+/// `ELG_SWAPCHAIN_RETIRE=0` waits for the device to go idle for each, to compare the two on a driver. Some
+/// drivers have been reported to stop giving images when a swapchain is made from another.
+fn retiring() -> bool {
+    static RETIRING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    *RETIRING.get_or_init(|| std::env::var_os("ELG_SWAPCHAIN_RETIRE").is_none_or(|value| value != "0"))
+}
+
+/// (Elegance) A swapchain that a surface no longer shows with, kept until nothing can use it, as Dawn does
+/// (`SwapChainVk.cpp`: the old swapchain is Vulkan's `oldSwapchain` of the new one, and destroyed through the
+/// fenced deleter). wgpu-hal waited for the whole device to go idle instead (`release_resources`), which on
+/// some drivers also waits out the image on the screen: a refresh for each size of a window being resized.
+///
+/// It is first handed over to the swapchain made next on the surface ([`hand_over`](Self::hand_over)), which
+/// retires it in Vulkan's terms, and then destroyed once the device's fence is past a submission made after
+/// `last_use` ([`is_done`](Self::is_done), [`destroy`](Self::destroy)), or after the device is idle where a
+/// surface goes away or another device takes it.
+pub(crate) struct RetiredSwapchain {
+    raw: vk::SwapchainKHR,
+    functor: khr::swapchain::Device,
+    device: Arc<DeviceShared>,
+    fence: Option<vk::Fence>,
+    acquire_semaphores: Vec<Arc<Mutex<SwapchainAcquireSemaphore>>>,
+    present_semaphores: Vec<Arc<Mutex<SwapchainPresentSemaphores>>>,
+    /// The value of the device's fence after the last submission that drew into one of its images; its present
+    /// was queued after that.
+    last_use: crate::FenceValue,
+    /// Whether a swapchain was made from it, which makes it retired: until then it is the surface's
+    /// swapchain as far as Vulkan knows, and another cannot be made without it.
+    handed_over: bool,
+}
+
+impl RetiredSwapchain {
+    /// Whether it belongs to `device`.
+    pub(crate) fn is_of(&self, device: &DeviceShared) -> bool {
+        core::ptr::eq(Arc::as_ptr(&self.device), device)
+    }
+
+    pub(crate) fn handed_over(&self) -> bool {
+        self.handed_over
+    }
+
+    /// Its handle, for the swapchain made next on its surface, which retires it.
+    pub(crate) fn hand_over(&mut self) -> vk::SwapchainKHR {
+        self.handed_over = true;
+        self.raw
+    }
+
+    /// Whether the device's `fence` is past a submission made after the last one that used it. The last
+    /// image was presented right after that submission, and the present waits for a semaphore of this
+    /// swapchain: the queue has gone past it once a later submission is done, which the queue runs in order.
+    /// An error reading the fence (a lost device) is not done: it is destroyed with the surface, after the
+    /// device is idle.
+    pub(crate) fn is_done(&self, fence: &crate::vulkan::Fence) -> bool {
+        let completed = fence.get_latest(
+            &self.device.raw,
+            self.device.extension_fns.timeline_semaphore.as_ref(),
+        );
+
+        completed.is_ok_and(|completed| completed > self.last_use)
+    }
+
+    /// Waits for its device to be idle, as wgpu-hal did for every swapchain: for a surface that goes away,
+    /// or that another device takes.
+    pub(crate) fn wait_idle(&self) {
+        profiling::scope!("vkDeviceWaitIdle (retired swapchain)");
+        let _ = unsafe { self.device.raw.device_wait_idle() };
+    }
+
+    /// Destroys it.
+    ///
+    /// # Safety
+    ///
+    /// The GPU must be past the work that used it ([`is_done`](Self::is_done), or the device idle), and it must
+    /// have been handed over, or its surface have no other swapchain.
+    pub(crate) unsafe fn destroy(mut self) {
+        profiling::scope!("destroy retired swapchain");
+
+        if let Some(fence) = self.fence.take() {
+            unsafe { self.device.raw.destroy_fence(fence, None) };
+        }
+
+        destroy_swapchain_semaphores(
+            &mut self.acquire_semaphores,
+            &mut self.present_semaphores,
+            &self.device.raw,
+        );
+
+        unsafe { self.functor.destroy_swapchain(self.raw, None) };
+    }
+}
+
 /// Destroy the swapchain semaphores that are no longer referenced by a live
 /// surface texture. A still-referenced semaphore is skipped, as the texture
 /// may still submit work using it.
@@ -416,19 +531,19 @@ impl Drop for NativeSwapchain {
 fn destroy_swapchain_semaphores(
     acquire_semaphores: &mut Vec<Arc<Mutex<SwapchainAcquireSemaphore>>>,
     present_semaphores: &mut Vec<Arc<Mutex<SwapchainPresentSemaphores>>>,
-    device: &crate::vulkan::Device,
+    device: &ash::Device,
 ) {
     for semaphore in acquire_semaphores.drain(..) {
         if let Some(mutex_removed) = Arc::into_inner(semaphore) {
             let semaphore_removed = mutex_removed.into_inner();
-            unsafe { semaphore_removed.destroy(&device.shared.raw) };
+            unsafe { semaphore_removed.destroy(device) };
         }
     }
 
     for semaphore in present_semaphores.drain(..) {
         if let Some(mutex_removed) = Arc::into_inner(semaphore) {
             let semaphore_removed = mutex_removed.into_inner();
-            unsafe { semaphore_removed.destroy(&device.shared.raw) };
+            unsafe { semaphore_removed.destroy(device) };
         }
     }
 }
@@ -456,8 +571,34 @@ impl Swapchain for NativeSwapchain {
         destroy_swapchain_semaphores(
             &mut self.acquire_semaphores,
             &mut self.present_semaphores,
-            device,
+            &device.shared.raw,
         );
+    }
+
+    fn retire(&mut self) -> Option<RetiredSwapchain> {
+        if !retiring() {
+            return None;
+        }
+
+        // The last submission that drew into an image of the swapchain: each one that does sets the value on
+        // the acquire semaphore it waits for.
+        let last_use = self
+            .acquire_semaphores
+            .iter()
+            .map(|semaphore| semaphore.lock().previously_used_submission_index)
+            .max()
+            .unwrap_or(0);
+
+        Some(RetiredSwapchain {
+            raw: core::mem::replace(&mut self.raw, vk::SwapchainKHR::null()),
+            functor: self.functor.clone(),
+            device: Arc::clone(&self.device),
+            fence: self.fence.take(),
+            acquire_semaphores: core::mem::take(&mut self.acquire_semaphores),
+            present_semaphores: core::mem::take(&mut self.present_semaphores),
+            last_use,
+            handed_over: false,
+        })
     }
 
     unsafe fn acquire(

@@ -725,6 +725,7 @@ impl super::Instance {
                 };
                 return Ok(super::Surface {
                     swapchain: RwLock::new(None),
+                    retired: wgpu_sync::Mutex::new(Vec::new()),
                     inner: Box::new(super::swapchain::DxgiSurface::new(
                         Arc::clone(&self.shared),
                         target,
@@ -801,6 +802,7 @@ impl super::Instance {
         super::Surface {
             swapchain: RwLock::new(None),
             inner: Box::new(native_surface),
+            retired: wgpu_sync::Mutex::new(Vec::new()),
         }
     }
 
@@ -1316,12 +1318,28 @@ impl crate::Surface for super::Surface {
         // SAFETY: `configure`'s contract guarantees there are no resources derived from the swapchain in use.
         let mut swap_chain = self.swapchain.write();
 
-        let mut old = swap_chain.take();
-        if let Some(ref mut old) = old {
-            unsafe { old.release_resources(device) };
+        // (Elegance) The swapchain there is retired, not waited for, as `unconfigure` does: wgpu-core
+        // unconfigures first, so it is usually already among the retired ones.
+        if let Some(mut old) = swap_chain.take() {
+            unsafe { self.retire_or_release(old.as_mut(), device) };
         }
 
-        let swapchain = unsafe { self.inner.create_swapchain(device, config, old)? };
+        let mut retired = self.retired.lock();
+
+        // One of another device cannot be handed over: it is waited for and destroyed, as before.
+        unsafe { Self::destroy_retired_of_others(&mut retired, &device.shared) };
+
+        // The one not handed over yet is still the surface's swapchain for Vulkan: the new one is made from it,
+        // which retires it (even when making the new one fails).
+        let swapchain = match retired.iter_mut().find(|old| !old.handed_over()) {
+            Some(old) => {
+                let raw = old.hand_over();
+
+                unsafe { self.inner.create_swapchain_from_retired(device, config, raw)? }
+            }
+            None => unsafe { self.inner.create_swapchain(device, config, None)? },
+        };
+
         *swap_chain = Some(swapchain);
 
         Ok(())
@@ -1330,7 +1348,7 @@ impl crate::Surface for super::Surface {
     unsafe fn unconfigure(&self, device: &super::Device) {
         if let Some(mut sc) = self.swapchain.write().take() {
             // SAFETY: `unconfigure`'s contract guarantees there are no resources derived from the swapchain in use.
-            unsafe { sc.release_resources(device) };
+            unsafe { self.retire_or_release(sc.as_mut(), device) };
         }
     }
 
@@ -1341,6 +1359,9 @@ impl crate::Surface for super::Surface {
     ) -> Result<crate::AcquiredSurfaceTexture<super::Api>, crate::SurfaceError> {
         let mut swapchain = self.swapchain.write();
         let swapchain = swapchain.as_mut().unwrap();
+
+        // (Elegance) What was retired and the GPU is past is destroyed.
+        unsafe { self.destroy_retired_done(fence) };
 
         unsafe { swapchain.acquire(timeout, fence) }
     }
@@ -1354,5 +1375,62 @@ impl crate::Surface for super::Surface {
                 .discard_texture(texture)
                 .unwrap()
         };
+    }
+}
+
+/// (Elegance) Retiring swapchains instead of waiting for the device (see [`super::swapchain::RetiredSwapchain`]).
+impl super::Surface {
+    /// Retires `swapchain`, or releases it as wgpu-hal did where it cannot be retired (DXGI).
+    unsafe fn retire_or_release(
+        &self,
+        swapchain: &mut dyn super::swapchain::Swapchain,
+        device: &super::Device,
+    ) {
+        match swapchain.retire() {
+            Some(retired) => self.retired.lock().push(retired),
+            None => unsafe { swapchain.release_resources(device) },
+        }
+    }
+
+    /// Destroys the retired swapchains of devices other than `device`, once each device is idle: a new device
+    /// does not count the fence of the old one.
+    unsafe fn destroy_retired_of_others(
+        retired: &mut Vec<super::swapchain::RetiredSwapchain>,
+        device: &super::DeviceShared,
+    ) {
+        let mut index = 0;
+
+        while index < retired.len() {
+            if retired[index].is_of(device) {
+                index += 1;
+
+                continue;
+            }
+
+            let other = retired.swap_remove(index);
+
+            other.wait_idle();
+
+            unsafe { other.destroy() };
+        }
+    }
+
+    /// Destroys the retired swapchains that were handed over and that the GPU is past, by `fence`, the fence
+    /// of the device the surface is configured for.
+    unsafe fn destroy_retired_done(&self, fence: &super::Fence) {
+        let mut retired = self.retired.lock();
+        let mut index = 0;
+
+        while index < retired.len() {
+            if !(retired[index].handed_over() && retired[index].is_done(fence)) {
+                index += 1;
+
+                continue;
+            }
+
+            let done = retired.swap_remove(index);
+
+            unsafe { done.destroy() };
+        }
     }
 }

@@ -123,6 +123,8 @@ system = [
 elg-geometry.workspace = true
 elg-reactive.workspace = true
 image.workspace = true
+# What wgpu marks its work with goes to puffin, where `resize_smoke` counts it.
+profiling = { workspace = true, features = ["profile-with-puffin"] }
 
 [lints]
 workspace = true
@@ -137,6 +139,11 @@ required-features = ["system"]
 # Real input into a window needs a virtual X server and `xdotool`: one program like window_smoke.
 [[test]]
 name = "input_smoke"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "resize_smoke"
 harness = false
 required-features = ["system"]
 

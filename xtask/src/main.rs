@@ -67,6 +67,7 @@ fn window_smoke() -> bool {
     let tests = [
         ("elg-platform", "window_smoke"),
         ("elg-platform", "input_smoke"),
+        ("elg-platform", "resize_smoke"),
         ("elg-app", "run_smoke"),
         ("elg-app", "popup_smoke"),
         ("elg-app", "menu_smoke"),

@@ -246,6 +246,22 @@ pub struct Instance {
 pub struct Surface {
     swapchain: RwLock<Option<Box<dyn swapchain::Swapchain>>>,
     inner: Box<dyn swapchain::Surface>,
+    /// (Elegance) The swapchains this surface had, retired instead of waited for, until nothing can use
+    /// them (see [`swapchain::RetiredSwapchain`]): at most one not yet handed over, which a configure
+    /// makes the next swapchain from.
+    retired: Mutex<Vec<swapchain::RetiredSwapchain>>,
+}
+
+impl Drop for Surface {
+    /// (Elegance) What is left of the swapchains goes before the surface, once their devices are idle, as
+    /// wgpu-hal's own `unconfigure` did before a surface was dropped.
+    fn drop(&mut self) {
+        for retired in self.retired.get_mut().drain(..) {
+            retired.wait_idle();
+
+            unsafe { retired.destroy() };
+        }
+    }
 }
 
 impl Surface {

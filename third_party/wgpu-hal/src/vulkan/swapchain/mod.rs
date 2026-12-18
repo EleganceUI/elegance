@@ -45,6 +45,21 @@ pub(super) trait Surface: Send + Sync + 'static {
         provided_old_swapchain: Option<Box<dyn Swapchain>>,
     ) -> Result<Box<dyn Swapchain>, crate::SurfaceError>;
 
+    /// (Elegance) Creates a swapchain for the surface that takes over from `old`, a swapchain of this
+    /// surface and device that was retired ([`Swapchain::retire`]) and not handed over yet: Vulkan's
+    /// `oldSwapchain`. Only a surface whose swapchains retire is given one; the default makes the
+    /// swapchain as [`create_swapchain`](Self::create_swapchain) does with none.
+    unsafe fn create_swapchain_from_retired(
+        &self,
+        device: &super::Device,
+        config: &crate::SurfaceConfiguration,
+        old: ash::vk::SwapchainKHR,
+    ) -> Result<Box<dyn Swapchain>, crate::SurfaceError> {
+        let _ = old;
+
+        unsafe { self.create_swapchain(device, config, None) }
+    }
+
     /// This surface's current display HDR info, if it can report it.
     ///
     /// `Some` only for Win32 surfaces (read through DXGI); `None` otherwise
@@ -64,6 +79,14 @@ pub(super) trait Swapchain: Send + Sync + 'static {
     ///
     /// The swapchain must not be in use when this is called.
     unsafe fn release_resources(&mut self, device: &super::Device);
+
+    /// (Elegance) Takes what the swapchain is made of, without waiting for the device, as a
+    /// [`RetiredSwapchain`] that is destroyed once the GPU is past the work that used its images, and
+    /// leaves the swapchain empty, to be dropped. `None` for a swapchain that cannot be retired so: it is
+    /// released with [`release_resources`](Self::release_resources) as before.
+    fn retire(&mut self) -> Option<RetiredSwapchain> {
+        None
+    }
 
     /// Acquires the next available surface texture for rendering.
     ///
