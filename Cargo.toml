@@ -19,6 +19,9 @@ members = [
     "examples",
     "xtask",
 ]
+# Code of others that the build uses in place of a published crate (see `[patch.crates-io]`): built as a
+# dependency, never formatted, linted or tested as ours.
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.1.0"
@@ -160,3 +163,11 @@ opt-level = 3
 [profile.profiling]
 inherits = "release"
 debug = "line-tables-only"
+
+# wgpu-hal 31.0.1 as published (`third_party/wgpu-hal`, extracted from the crate whose checksum Cargo.lock had,
+# upstream commit in its `.cargo_vcs_info.json`), with the changes of this repository on top, each its own
+# commit: `git log -- third_party/wgpu-hal` lists them. Its version stays 31.0.1, so wgpu's exact pin holds. To
+# take another release of wgpu, extract its wgpu-hal here and make the changes again, or drop them where it has
+# its own.
+[patch.crates-io]
+wgpu-hal = { path = "third_party/wgpu-hal" }
