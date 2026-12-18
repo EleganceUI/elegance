@@ -19,7 +19,7 @@ use crate::view::{LowerContext, View};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, Shadow};
 use elg_platform::{Key, PointerButton};
-use elg_reactive::{Binding, State, untrack};
+use elg_reactive::{Binding, Computed, State, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -392,6 +392,20 @@ impl<T: 'static> IntoBinding<T> for Binding<T> {
 impl<T: Clone + PartialEq + 'static> IntoBinding<T> for State<T> {
     fn into_binding(self) -> Binding<T> {
         self.binding()
+    }
+}
+
+/// A computed value is a binding that ignores writes.
+impl<T: Clone + 'static> IntoBinding<T> for Computed<T> {
+    fn into_binding(self) -> Binding<T> {
+        Binding::read_only(move || self.get())
+    }
+}
+
+/// A closure is a binding that ignores writes: `Toggle("On", move || count.get() > 0)`.
+impl<T: 'static, F: Fn() -> T + 'static> IntoBinding<T> for F {
+    fn into_binding(self) -> Binding<T> {
+        Binding::read_only(self)
     }
 }
 

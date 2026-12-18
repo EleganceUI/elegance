@@ -1,9 +1,15 @@
 //! Reactive arguments: a plain value, or anything that produces one.
 
 use crate::environment::EnvironmentValues;
-use crate::events::PointerStyle;
+use crate::events::{HoverDelay, PointerStyle};
+use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::TokenSet;
-use elg_paint::{Color, ShapeStyle};
+use crate::text::font::{Font, Weight};
+use elg_geometry::{EdgeInsets, Size};
+use elg_paint::{
+    AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
+    ShapeStyle,
+};
 use elg_reactive::{Binding, Computed, Signal, State};
 use std::rc::Rc;
 
@@ -158,12 +164,103 @@ closure_props!(
     i64,
     u32,
     usize,
-    String,
-    Color,
-    ShapeStyle,
+    Size,
+    Font,
+    Weight,
+    EdgeInsets,
+    ColorScheme,
+    Theme,
+    HoverDelay,
     PointerStyle,
     TokenSet,
+    Option<f32>,
 );
+
+/// A closure that returns anything that is text: `Text(move || if on { "on" } else { "off" })`.
+impl<F: Fn() -> R + 'static, R: Into<String>> IntoProp<String> for F {
+    fn into_prop(self) -> Prop<String> {
+        Prop::from_fn(move || self().into())
+    }
+}
+
+/// A value that becomes a colour in an environment: a [`Color`], a [`ThemeColor`], or a marker of
+/// the DSL such as `.accent`.
+pub trait ResolveColor: 'static {
+    fn resolve(self, environment: &EnvironmentValues) -> Color;
+}
+
+impl ResolveColor for Color {
+    fn resolve(self, _: &EnvironmentValues) -> Color {
+        self
+    }
+}
+
+impl ResolveColor for ThemeColor {
+    fn resolve(self, environment: &EnvironmentValues) -> Color {
+        environment.color(self)
+    }
+}
+
+/// A value that becomes a shape style in an environment: a colour, a theme colour, a gradient or
+/// a backdrop.
+pub trait ResolveStyle: 'static {
+    fn resolve_style(self, environment: &EnvironmentValues) -> ShapeStyle;
+}
+
+impl ResolveStyle for ShapeStyle {
+    fn resolve_style(self, _: &EnvironmentValues) -> ShapeStyle {
+        self
+    }
+}
+
+impl ResolveStyle for Color {
+    fn resolve_style(self, _: &EnvironmentValues) -> ShapeStyle {
+        ShapeStyle::Color(self)
+    }
+}
+
+impl ResolveStyle for ThemeColor {
+    fn resolve_style(self, environment: &EnvironmentValues) -> ShapeStyle {
+        ShapeStyle::Color(environment.color(self))
+    }
+}
+
+macro_rules! gradient_styles {
+    ($($type:ty => $variant:ident),* $(,)?) => {$(
+        impl ResolveStyle for $type {
+            fn resolve_style(self, _: &EnvironmentValues) -> ShapeStyle {
+                ShapeStyle::$variant(self)
+            }
+        }
+
+        impl IntoProp<ShapeStyle> for $type {
+            fn into_prop(self) -> Prop<ShapeStyle> {
+                Prop::Value(ShapeStyle::$variant(self))
+            }
+        }
+    )*};
+}
+
+gradient_styles!(
+    LinearGradient => Linear,
+    RadialGradient => Radial,
+    EllipticalGradient => Elliptical,
+    AngularGradient => Angular,
+    BackdropFill => Backdrop,
+);
+
+/// Closures may return theme colours, so those of colours and styles read in the environment.
+impl<F: Fn() -> R + 'static, R: ResolveColor> IntoProp<Color> for F {
+    fn into_prop(self) -> Prop<Color> {
+        Prop::from_environment(move |environment| self().resolve(environment))
+    }
+}
+
+impl<F: Fn() -> R + 'static, R: ResolveStyle> IntoProp<ShapeStyle> for F {
+    fn into_prop(self) -> Prop<ShapeStyle> {
+        Prop::from_environment(move |environment| self().resolve_style(environment))
+    }
+}
 
 impl IntoProp<ShapeStyle> for State<Color> {
     fn into_prop(self) -> Prop<ShapeStyle> {
@@ -183,15 +280,59 @@ impl IntoProp<String> for &str {
     }
 }
 
-impl IntoProp<f32> for f64 {
-    fn into_prop(self) -> Prop<f32> {
-        Prop::Value(self as f32)
+impl IntoProp<String> for &String {
+    fn into_prop(self) -> Prop<String> {
+        Prop::Value(self.clone())
     }
 }
 
-impl IntoProp<f32> for i32 {
-    fn into_prop(self) -> Prop<f32> {
-        Prop::Value(self as f32)
+impl IntoProp<String> for std::borrow::Cow<'_, str> {
+    fn into_prop(self) -> Prop<String> {
+        Prop::Value(self.into_owned())
+    }
+}
+
+// Numbers as lengths and sizes, and bounds and steps of number inputs (f64).
+macro_rules! number_props {
+    ($($t:ty),*) => {$(
+        impl IntoProp<f32> for $t {
+            fn into_prop(self) -> Prop<f32> {
+                Prop::Value(self as f32)
+            }
+        }
+    )*};
+}
+
+number_props!(f64, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+macro_rules! double_props {
+    ($($t:ty),*) => {$(
+        impl IntoProp<f64> for $t {
+            fn into_prop(self) -> Prop<f64> {
+                Prop::Value(self as f64)
+            }
+        }
+    )*};
+}
+
+double_props!(f32, i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
+
+// A known fraction: `Progress(0.4)`.
+macro_rules! fraction_props {
+    ($($t:ty),*) => {$(
+        impl IntoProp<Option<f32>> for $t {
+            fn into_prop(self) -> Prop<Option<f32>> {
+                Prop::Value(Some(self as f32))
+            }
+        }
+    )*};
+}
+
+fraction_props!(f32, f64);
+
+impl IntoProp<EdgeInsets> for f32 {
+    fn into_prop(self) -> Prop<EdgeInsets> {
+        Prop::Value(EdgeInsets::all(self))
     }
 }
 
