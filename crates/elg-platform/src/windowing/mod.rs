@@ -19,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 mod access;
 mod chrome;
+mod compositor;
 mod input;
 mod system_controls;
 
@@ -677,6 +678,8 @@ pub struct WinitPlatform {
     next_id: u32,
     /// Made when it is first asked for.
     clipboard: Option<Rc<WinitClipboard>>,
+    /// Asked of the X server when popups are first asked for.
+    compositor: compositor::Compositor,
     _made: Made,
 }
 
@@ -706,6 +709,7 @@ impl WinitPlatform {
             proxy,
             next_id: 1,
             clipboard: None,
+            compositor: compositor::Compositor::default(),
             _made: made,
         })
     }
@@ -881,11 +885,13 @@ impl Platform for WinitPlatform {
 
     fn supports_popups(&self) -> bool {
         // Only where a window can be put anywhere on the screen: on X11, as is tested. Wayland
-        // places popups by the compositor's rules, which winit has no way to ask for.
+        // places popups by the compositor's rules, which winit has no way to ask for. And on X11 only
+        // where a compositing manager makes the see-through window of a popup what it is: without one the
+        // panels are in the window.
         matches!(
             self.event_loop.display_handle().map(|h| h.as_raw()),
             Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_))
-        )
+        ) && self.compositor.allows_popup_windows()
     }
 
     fn set_popup_frame(&self, popup: WindowId, frame: (f32, f32, f32, f32)) {

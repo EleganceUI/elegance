@@ -62,6 +62,9 @@ gstreamer-video = { workspace = true, optional = true }
 # Frames in GPU memory (gpu_image): the device of the renderer, and Vulkan to import into it.
 wgpu = { workspace = true, optional = true }
 ash = { workspace = true, optional = true }
+# Whether the X server has a compositing manager (windows/compositor.rs), which popups as windows need. The
+# version that winit uses, which is in the lock already.
+x11rb = { version = "0.13", default-features = false, optional = true }
 
 # The window system's own objects, reached through the handle that winit gives, to put the controls of
 # a window that the system draws over its content where they are asked to go (winit has no call for it).
@@ -102,6 +105,7 @@ system = [
     "dep:gstreamer-video",
     "dep:wgpu",
     "dep:ash",
+    "dep:x11rb",
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-foundation",

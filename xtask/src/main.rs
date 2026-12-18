@@ -104,6 +104,9 @@ fn window_smoke() -> bool {
                 &[
                     ("ELG_GPU_SOFTWARE", "1"),
                     ("ELG_GPU_REQUIRED", "1"),
+                    // The virtual display has no compositing manager, and the popups of these tests
+                    // are windows of their own.
+                    ("ELG_POPUP_WINDOWS", "1"),
                     ("WINIT_X11_SCALE_FACTOR", scale),
                     ("ELG_INPUT_REQUIRED", if has_xdotool { "1" } else { "" }),
                 ],
