@@ -70,6 +70,9 @@ pub struct WindowLog {
     pub dark_mode: Cell<Option<bool>>,
     /// The titles the app set after the window was made, in order.
     pub titles: RefCell<Vec<String>>,
+    /// How often the screen of the window refreshes, thousandths of a hertz, where a test says. A fake
+    /// screen is a very fast one, so that frames are not held back for it.
+    pub refresh_millihertz: Cell<Option<u32>>,
 }
 
 pub struct FakeWindow {
@@ -100,6 +103,10 @@ impl Window for FakeWindow {
 
     fn dark_mode(&self) -> Option<bool> {
         self.log.dark_mode.get()
+    }
+
+    fn refresh_millihertz(&self) -> Option<u32> {
+        Some(self.log.refresh_millihertz.get().unwrap_or(1_000_000_000))
     }
 
     fn set_title(&self, title: &str) {

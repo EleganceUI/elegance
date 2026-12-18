@@ -117,19 +117,33 @@ const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
 /// seconds ago, for as long as the queue takes to go.
 const RESIZE_PACE: f64 = 1.15;
 
+/// Whether `ELG_RESIZE_PACE=start` asks for the wait after a frame of a new size to be one refresh
+/// counted from when the frame began, which does not add it to the time that showing the frame
+/// took. It is for trying the two against each other.
+fn pace_from_start() -> bool {
+    static START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    *START.get_or_init(|| std::env::var("ELG_RESIZE_PACE").is_ok_and(|value| value == "start"))
+}
+
 /// The longest the thread waits for a window to be due.
 const LONGEST_PACE: Duration = Duration::from_millis(40);
 
 impl Window {
     /// Notes that an image of `size` was shown, and where it is not the size of the one before, that the
     /// next one is not due until a little over a refresh from now.
-    fn pace_if_resized(&mut self, size: (u32, u32)) {
+    fn pace_if_resized(&mut self, size: (u32, u32), started: f64) {
         let before = self.shown_size.replace(size);
 
         if before.is_some_and(|before| before != size) {
             let interval = RESIZE_PACE * 1000.0 / f64::from(self.refresh_millihertz.max(1));
 
-            self.paced_until = Some(seconds_now() + interval);
+            // Where showing an image already waits for the screen, the wait that follows is the rest of
+            // the refresh, counted from the start of the frame, if asked (`ELG_RESIZE_PACE=start`).
+            self.paced_until = match pace_from_start() {
+                true => Some(started + interval / RESIZE_PACE),
+                false => Some(seconds_now() + interval),
+            };
         }
     }
 }
@@ -319,6 +333,8 @@ impl Worker {
             }
         }
 
+        let started = seconds_now();
+
         match window.renderer.render_sized(context, &frame.scene, pixels) {
             Drew::Drawn(damage) => {
                 let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
@@ -326,7 +342,7 @@ impl Worker {
                 let outcome = show(window, context, rects);
 
                 if outcome == Some(FrameOutcome::Presented) {
-                    window.pace_if_resized(pixels);
+                    window.pace_if_resized(pixels, started);
                 }
 
                 outcome

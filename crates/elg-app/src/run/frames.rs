@@ -20,6 +20,7 @@ impl Run<'_> {
         };
 
         self.tell_refresh_rate(index, id);
+        self.live[index].last_built = Some(seconds_now());
 
         let mut built: Option<Built> = None;
         let started = seconds_now();

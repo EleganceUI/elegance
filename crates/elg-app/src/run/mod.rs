@@ -159,6 +159,8 @@ struct Live {
     last_frame: u64,
     /// The refresh rate of the screen that the render thread was last told of, thousandths of a hertz.
     refresh_told: Option<u32>,
+    /// When, on the clock of `seconds_now`, a frame of this window was last built (none before the first).
+    last_built: Option<f64>,
     /// Its close has been dealt with, and what is left is the teardown at the end of the run.
     closed: bool,
     title: String,
@@ -222,6 +224,9 @@ struct Run<'a> {
     cursor: Option<(WindowId, elg_platform::Cursor)>,
     /// What an inline renderer said, when it was last driven, of when it wants to be driven again.
     render_wake: RenderWake,
+    /// Whether a window that only has a change to show (and is not animating) is built a frame no
+    /// oftener than its screen refreshes: where the loop is the process's own and waits for events.
+    cap_frames: bool,
 }
 
 impl Drop for Run<'_> {
@@ -293,6 +298,7 @@ fn begin<'a>(
         focus_lost: false,
         cursor: None,
         render_wake: RenderWake::Idle,
+        cap_frames: false,
         inspector: crate::inspector::Host::new(app.inspector.get()),
     };
 
@@ -323,6 +329,8 @@ impl Run<'_> {
     }
 
     fn turn(&mut self, pacing: Pacing) -> NextTurn {
+        self.cap_frames = pacing == Pacing::Blocking;
+
         // The work of the turn, not the wait for an event in it.
         let mut _working = elg_core::profile::Zone::new("turn");
 
@@ -434,9 +442,9 @@ impl Run<'_> {
             for index in 0..self.live.len() {
                 let live = &self.live[index];
 
-                if !live.closed
-                    && (live.dirty || live.animating || live.state.frame_requested.get())
-                {
+                let wanted = live.dirty || live.animating || live.state.frame_requested.get();
+
+                if !live.closed && wanted && self.held_until(live).is_none() {
                     self.post_frame(index);
                 }
             }
@@ -470,14 +478,28 @@ impl Run<'_> {
         self.next_turn()
     }
 
+    /// When a frame may be built for the window next if it has nothing but a change to show: a
+    /// refresh after the last one (a little less, so that one is not missed). A mouse that reports a
+    /// thousand times a second would otherwise have a frame built for each report, and only the
+    /// newest is ever shown. None when it may be built now.
+    fn held_until(&self, window: &Live) -> Option<f64> {
+        if !self.cap_frames || window.animating {
+            return None;
+        }
+
+        let hertz = f64::from(window.refresh_told.unwrap_or(60_000)) / 1000.0;
+        let due = window.last_built? + 0.9 / hertz.max(1.0);
+
+        (due > seconds_now()).then_some(due)
+    }
+
     /// Whether something needs doing at once, so that a turn does not wait for an event.
     fn busy(&self, presented_due: bool) -> bool {
         // A window that has closed and is kept until the end of the run asks for nothing.
         let animating = self.live.iter().any(|w| !w.closed && w.animating);
         let wanted = self.live.iter().any(|w| {
             !w.closed
-                && (w.dirty
-                    || w.state.frame_requested.get()
+                && (((w.dirty || w.state.frame_requested.get()) && self.held_until(w).is_none())
                     || w.state.close_requested.get()
                     || w.state.fullscreen.has_requests()
                     || !w.state.chrome.borrow().is_empty()
@@ -507,11 +529,17 @@ impl Run<'_> {
             .iter()
             .filter(|w| !w.closed && w.access_stale)
             .map(|w| w.access_next);
+        let held = self
+            .live
+            .iter()
+            .filter(|w| !w.closed && (w.dirty || w.state.frame_requested.get()))
+            .filter_map(|w| self.held_until(w));
 
         next_timer_due()
             .into_iter()
             .chain(wakes)
             .chain(access)
+            .chain(held)
             .chain(self.inspector.next_deadline())
             .min_by(f64::total_cmp)
     }

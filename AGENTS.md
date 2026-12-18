@@ -211,6 +211,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - `ELG_PROFILE=1` makes a desktop app say on stderr, each second and for each thread, how often its zones (`elg_zone!`:
   `turn`, `build frame`, `layout`, `paint`, `render round`, `present`, ...) ran and for how long in all, and the longest.
   Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow.
+- `ELG_RESIZE_PACE=start` counts the wait after a frame of a new size from when the frame began, not from when it was
+  shown (see `RESIZE_PACE` in `elg-render/src/thread.rs`); for comparing the two with `ELG_PROFILE=1`.
 - `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on
   stderr whether the device is lost, to find the work that loses it (run the test with `--nocapture`).
 - Some state is shared between tests. The UI task queue is global to the process, so a test that
