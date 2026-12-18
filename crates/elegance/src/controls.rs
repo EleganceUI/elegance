@@ -12,10 +12,9 @@ use elg_ui::GraphicsContext;
 use elg_ui::{
     CameraView, Capsule, Checkbox, Circle, Grid, GridItem, GridRow, HGrid, HSplitView, Image,
     IntoBinding, IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack, Menu, MenuButton,
-    MenuItem, NavigationSplitView, NavigationSplitViewOptions, NavigationStack, Number,
-    NumberInput, Picker, Progress, ScrollView, Separator, Slider, StackSeparators, Submenu,
-    TextArea, TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View,
-    WindowControls, canvas,
+    MenuItem, NavigationSplitView, NavigationStack, Number, NumberInput, Picker, Progress,
+    ScrollView, Separator, Slider, StackSeparators, Submenu, TextArea, TextField, Toggle, VGrid,
+    VSplitView, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
 };
 
 /// `WindowControls()` of the DSL: the buttons of a custom title bar, with the options of the
@@ -268,14 +267,15 @@ macro_rules! split_views {
 
 split_views!(HSplitView, VSplitView);
 
-/// `NavigationStack(path, root) { route in ... }` of the DSL: the pages that a path of routes puts on
-/// the root.
-impl<R, B, V, F> ElgNew<(B, V, F)> for NavigationStack<R>
+/// `NavigationStack(path, root, destination)` of the DSL: the pages that a path of routes puts on the
+/// root.
+impl<R, B, V, W, F> ElgNew<(B, V, F)> for NavigationStack<R>
 where
     R: Clone + PartialEq + 'static,
     B: IntoBinding<Vec<R>>,
     V: IntoView,
-    F: Fn(&R) -> View + 'static,
+    W: IntoView,
+    F: Fn(&R) -> W + 'static,
 {
     type Out = NavigationStack<R>;
 
@@ -284,53 +284,43 @@ where
     }
 }
 
+/// `NavigationStack(path, destination: |route| ..) { root }` of the DSL: the root is the view of the
+/// block, the destination and the rest are named arguments.
+impl<R, B> ElgNew<(B,)> for NavigationStack<R>
+where
+    R: Clone + PartialEq + 'static,
+    B: IntoBinding<Vec<R>>,
+{
+    type Out = NavigationStack<R>;
+
+    fn elg_new((path,): (B,)) -> NavigationStack<R> {
+        NavigationStack::with_path(path)
+    }
+}
+
+impl<R: Clone + PartialEq + 'static> ElgChildren for NavigationStack<R> {
+    type Out = NavigationStack<R>;
+
+    fn elg_children(self, children: Vec<View>) -> NavigationStack<R> {
+        self.root(single(children))
+    }
+}
+
 /// `NavigationSplitView { sidebar detail }`, or with a content column between: the views of the
-/// block are its columns.
-#[derive(Default)]
-pub struct NavigationSplitViewBuilder {
-    options: NavigationSplitViewOptions,
-}
-
-impl NavigationSplitViewBuilder {
-    pub fn options(mut self, options: NavigationSplitViewOptions) -> Self {
-        self.options = options;
-
-        self
-    }
-}
-
+/// block are its columns, and the named arguments are its builder methods.
 impl ElgNew<()> for NavigationSplitView {
-    type Out = NavigationSplitViewBuilder;
+    type Out = NavigationSplitView;
 
-    fn elg_new((): ()) -> NavigationSplitViewBuilder {
-        NavigationSplitViewBuilder::default()
+    fn elg_new((): ()) -> NavigationSplitView {
+        NavigationSplitView::default()
     }
 }
 
-impl ElgChildren for NavigationSplitViewBuilder {
-    type Out = View;
+impl ElgChildren for NavigationSplitView {
+    type Out = NavigationSplitView;
 
-    /// Two views are the sidebar and the detail, three are the sidebar, the content and the detail;
-    /// any other number is a usage error.
-    fn elg_children(self, mut children: Vec<View>) -> View {
-        match children.len() {
-            2 => {
-                let detail = children.remove(1);
-                let sidebar = children.remove(0);
-
-                NavigationSplitView::two(sidebar, detail, self.options)
-            }
-            3 => {
-                let detail = children.remove(2);
-                let content = children.remove(1);
-                let sidebar = children.remove(0);
-
-                NavigationSplitView::three(sidebar, content, detail, self.options)
-            }
-            other => throw_usage(format!(
-                "NavigationSplitView takes two or three views, not {other}"
-            )),
-        }
+    fn elg_children(self, children: Vec<View>) -> NavigationSplitView {
+        self.columns(children)
     }
 }
 

@@ -19,6 +19,7 @@ use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, current_animation};
+use elg_core::throw_usage;
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{GesturePhase, Key};
@@ -50,6 +51,9 @@ pub enum PageTransition {
 
 /// How the title of a page is made from its route.
 pub type RouteTitle<Route> = Rc<dyn Fn(&Route) -> String>;
+
+/// What makes the page of a route.
+type RouteDestination<Route> = Rc<dyn Fn(&Route) -> View>;
 
 /// How a navigation stack is made.
 pub struct NavigationStackOptions<Route> {
@@ -1014,22 +1018,76 @@ impl ViewNode for StyledStack {
 pub struct NavigationStack<Route: 'static> {
     path: Binding<Vec<Route>>,
     root: View,
-    destination: Rc<dyn Fn(&Route) -> View>,
+    destination: Option<RouteDestination<Route>>,
     options: NavigationStackOptions<Route>,
 }
 
 impl<Route: Clone + PartialEq + 'static> NavigationStack<Route> {
-    pub fn new(
+    pub fn new<V: IntoView>(
         path: impl crate::controls::control::IntoBinding<Vec<Route>>,
         root: impl IntoView,
-        destination: impl Fn(&Route) -> View + 'static,
+        destination: impl Fn(&Route) -> V + 'static,
     ) -> Self {
+        Self::with_path(path).root(root).destination(destination)
+    }
+
+    /// A stack with an empty root and no pages yet: `root` and `destination` give them, and showing
+    /// it without a destination is a usage error.
+    pub fn with_path(path: impl crate::controls::control::IntoBinding<Vec<Route>>) -> Self {
         Self {
             path: path.into_binding(),
-            root: root.into_view(),
-            destination: Rc::new(destination),
+            root: View::empty(),
+            destination: None,
             options: NavigationStackOptions::default(),
         }
+    }
+
+    pub fn root(mut self, root: impl IntoView) -> Self {
+        self.root = root.into_view();
+
+        self
+    }
+
+    /// The page for a route.
+    pub fn destination<V: IntoView>(mut self, destination: impl Fn(&Route) -> V + 'static) -> Self {
+        self.destination = Some(Rc::new(move |route| destination(route).into_view()));
+
+        self
+    }
+
+    /// The title of the root, for the style: a bar shows it, and on the back button once a page is
+    /// pushed. Static or reactive.
+    pub fn root_title(mut self, title: impl IntoProp<String>) -> Self {
+        self.options.root_title = title.into_prop();
+
+        self
+    }
+
+    /// The title of a pushed page, by its route.
+    pub fn title(mut self, title: impl Fn(&Route) -> String + 'static) -> Self {
+        self.options.title = Some(Rc::new(title));
+
+        self
+    }
+
+    pub fn transition(mut self, transition: impl Into<PageTransition>) -> Self {
+        self.options.transition = transition.into();
+
+        self
+    }
+
+    /// For pushes and pops that are not made inside `with_animation`; `None` for at once.
+    pub fn animation(mut self, animation: Option<Animation>) -> Self {
+        self.options.animation = animation;
+
+        self
+    }
+
+    /// Whether Alt+Left, and a swipe of two fingers to the right on a touch pad, go back.
+    pub fn back_gestures(mut self, enabled: bool) -> Self {
+        self.options.back_gestures = enabled;
+
+        self
     }
 
     pub fn options(mut self, options: NavigationStackOptions<Route>) -> Self {
@@ -1046,7 +1104,9 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
         }
 
         let path = self.path;
-        let destination = self.destination;
+        let Some(destination) = self.destination else {
+            throw_usage("NavigationStack needs a destination for its routes");
+        };
         let pages = {
             // Reading the path is what the stack follows.
             Rc::new(move || {

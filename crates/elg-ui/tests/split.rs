@@ -8,8 +8,7 @@ use elg_paint::ShapeStyle;
 use elg_render::display::{Clip, Command};
 use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
-    HSplitView, IntoView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions, Text,
-    VSplitView, View, ViewExt,
+    HSplitView, IntoView, NavigationSplitView, SplitViewOptions, Text, VSplitView, View, ViewExt,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -247,12 +246,7 @@ fn the_line_takes_its_thickness_between_the_panes() {
 #[test]
 fn a_navigation_split_view_has_a_sidebar_of_its_ideal_width_and_the_detail_takes_the_rest() {
     let window = Window::sized(
-        NavigationSplitView::two(
-            side("Sidebar"),
-            side("Detail"),
-            NavigationSplitViewOptions::default(),
-        )
-        .frame(520.0, 160.0),
+        NavigationSplitView::new(side("Sidebar"), side("Detail")).frame(520.0, 160.0),
         520.0,
         160.0,
     );
@@ -287,13 +281,8 @@ fn a_navigation_split_view_has_a_sidebar_of_its_ideal_width_and_the_detail_takes
 #[test]
 fn a_navigation_split_view_of_three_columns_has_each_at_its_ideal_and_the_detail_the_rest() {
     let window = Window::sized(
-        NavigationSplitView::three(
-            side("Sidebar"),
-            side("Content"),
-            side("Detail"),
-            NavigationSplitViewOptions::default(),
-        )
-        .frame(800.0, 160.0),
+        NavigationSplitView::three_column(side("Sidebar"), side("Content"), side("Detail"))
+            .frame(800.0, 160.0),
         800.0,
         160.0,
     );
@@ -333,15 +322,9 @@ fn a_navigation_split_view_of_three_columns_has_each_at_its_ideal_and_the_detail
 fn a_hidden_sidebar_gives_its_width_to_the_others() {
     let visible = elg_reactive::State::new(true);
     let mut window = Window::sized(
-        NavigationSplitView::two(
-            side("Sidebar"),
-            side("Detail"),
-            NavigationSplitViewOptions {
-                sidebar_visible: Some(elg_ui::IntoProp::into_prop(visible)),
-                ..NavigationSplitViewOptions::default()
-            },
-        )
-        .frame(520.0, 160.0),
+        NavigationSplitView::new(side("Sidebar"), side("Detail"))
+            .sidebar_visible(visible)
+            .frame(520.0, 160.0),
         520.0,
         160.0,
     );
@@ -361,15 +344,9 @@ fn a_hidden_sidebar_gives_its_width_to_the_others() {
 
 fn toggled_split(shown: &elg_reactive::State<bool>) -> Window {
     Window::sized(
-        NavigationSplitView::two(
-            side("Sidebar"),
-            side("Detail"),
-            NavigationSplitViewOptions {
-                sidebar_visible: Some(elg_ui::IntoProp::into_prop(*shown)),
-                ..NavigationSplitViewOptions::default()
-            },
-        )
-        .frame(520.0, 160.0),
+        NavigationSplitView::new(side("Sidebar"), side("Detail"))
+            .sidebar_visible(*shown)
+            .frame(520.0, 160.0),
         520.0,
         160.0,
     )

@@ -2,7 +2,7 @@
 //! can be dragged, and the navigation split view made of them.
 
 use crate::environment::EnvironmentValues;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::event_element::handler_ref;
 use crate::events::target::EventBinding;
 use crate::events::{
@@ -17,6 +17,7 @@ use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::transition::TransitionExt;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Transition;
+use elg_core::throw_usage;
 use elg_geometry::{Alignment, Axis, CornerRadii, Edges, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::PointerButton;
@@ -49,6 +50,36 @@ impl Default for SplitViewOptions {
             thickness: 1.0,
             active_thickness: 3.0,
         }
+    }
+}
+
+impl SplitViewOptions {
+    /// The colour of the line.
+    pub fn divider(mut self, color: impl IntoProp<Color>) -> Self {
+        self.divider = color.into_prop();
+
+        self
+    }
+
+    /// The colour while the pointer is on it or it is dragged.
+    pub fn active_divider(mut self, color: impl IntoProp<Color>) -> Self {
+        self.active_divider = Some(color.into_prop());
+
+        self
+    }
+
+    /// The width of the line, in points.
+    pub fn thickness(mut self, thickness: impl Number) -> Self {
+        self.thickness = thickness.to_f32();
+
+        self
+    }
+
+    /// The width of the line drawn over it while the pointer is on it or it is dragged.
+    pub fn active_thickness(mut self, thickness: impl Number) -> Self {
+        self.active_thickness = thickness.to_f32();
+
+        self
     }
 }
 
@@ -751,8 +782,23 @@ macro_rules! split_view {
                 self
             }
 
+            /// Adds a pane after the others.
+            pub fn pane(self, pane: impl IntoView) -> Self {
+                self.child(pane)
+            }
+
             pub fn options(mut self, options: SplitViewOptions) -> Self {
                 self.options = options;
+
+                self
+            }
+
+            /// How the dividers look: `.dividers(|o| o.divider(Color::CLEAR).thickness(0))`.
+            pub fn dividers(
+                mut self,
+                options: impl FnOnce(SplitViewOptions) -> SplitViewOptions,
+            ) -> Self {
+                self.options = options(self.options);
 
                 self
             }
@@ -791,6 +837,12 @@ pub struct ColumnWidth {
     pub min: f32,
     pub ideal: f32,
     pub max: f32,
+}
+
+impl ColumnWidth {
+    pub const fn new(min: f32, ideal: f32, max: f32) -> Self {
+        Self { min, ideal, max }
+    }
 }
 
 /// How a navigation split view is made.
@@ -876,33 +928,131 @@ fn detail_column(detail: View, width: ColumnWidth) -> View {
         .layout_priority(1.0)
 }
 
-/// A sidebar and a detail side by side, or a sidebar, a content column and a detail.
-pub struct NavigationSplitView;
+/// A sidebar and a detail side by side, or a sidebar, a content column and a detail, in resizable
+/// columns.
+#[derive(Default)]
+pub struct NavigationSplitView {
+    columns: Vec<View>,
+    options: NavigationSplitViewOptions,
+}
 
 impl NavigationSplitView {
-    pub fn two(
-        sidebar: impl IntoView,
-        detail: impl IntoView,
-        options: NavigationSplitViewOptions,
-    ) -> View {
-        HSplitView::new()
-            .options(options.dividers.clone())
-            .child(sidebar_column(sidebar.into_view(), &options))
-            .child(detail_column(detail.into_view(), options.detail_width))
-            .into_view()
+    /// A sidebar and a detail.
+    pub fn new(sidebar: impl IntoView, detail: impl IntoView) -> Self {
+        Self::default().columns(vec![sidebar.into_view(), detail.into_view()])
     }
 
-    pub fn three(
+    /// A sidebar, a content column and a detail.
+    pub fn three_column(
         sidebar: impl IntoView,
         content: impl IntoView,
         detail: impl IntoView,
-        options: NavigationSplitViewOptions,
-    ) -> View {
-        HSplitView::new()
-            .options(options.dividers.clone())
-            .child(sidebar_column(sidebar.into_view(), &options))
-            .child(column(content.into_view(), options.content_width))
-            .child(detail_column(detail.into_view(), options.detail_width))
-            .into_view()
+    ) -> Self {
+        Self::default().columns(vec![
+            sidebar.into_view(),
+            content.into_view(),
+            detail.into_view(),
+        ])
+    }
+
+    /// The columns, from the sidebar: two or three, or showing it is a usage error.
+    pub fn columns(mut self, columns: Vec<View>) -> Self {
+        self.columns = columns;
+
+        self
+    }
+
+    /// All the options at once.
+    pub fn options(mut self, options: NavigationSplitViewOptions) -> Self {
+        self.options = options;
+
+        self
+    }
+
+    /// Shows and hides the sidebar, and follows the user doing so.
+    pub fn sidebar_visible(mut self, visible: impl IntoProp<bool>) -> Self {
+        self.options.sidebar_visible = Some(visible.into_prop());
+
+        self
+    }
+
+    /// How the sidebar comes and goes: by default it slides out to the leading edge and the other
+    /// columns take its width.
+    pub fn sidebar_transition(mut self, transition: impl Into<Transition>) -> Self {
+        self.options.sidebar_transition = transition.into();
+
+        self
+    }
+
+    /// What is behind the sidebar; clear for nothing.
+    pub fn sidebar_background(mut self, style: impl IntoProp<ShapeStyle>) -> Self {
+        self.options.sidebar_background = style.into_prop();
+
+        self
+    }
+
+    pub fn sidebar_width(mut self, width: ColumnWidth) -> Self {
+        self.options.sidebar_width = width;
+
+        self
+    }
+
+    /// For the form with three columns only.
+    pub fn content_width(mut self, width: ColumnWidth) -> Self {
+        self.options.content_width = width;
+
+        self
+    }
+
+    /// An ideal width of 0 is the rest of the width.
+    pub fn detail_width(mut self, width: ColumnWidth) -> Self {
+        self.options.detail_width = width;
+
+        self
+    }
+
+    /// How the dividers look: `.dividers(|o| o.divider(Color::CLEAR).thickness(0))`.
+    pub fn dividers(mut self, options: impl FnOnce(SplitViewOptions) -> SplitViewOptions) -> Self {
+        self.options.dividers = options(self.options.dividers);
+
+        self
+    }
+}
+
+impl IntoView for NavigationSplitView {
+    /// Throws a usage error unless there are two or three columns.
+    fn into_view(self) -> View {
+        let options = self.options;
+        let mut columns = self.columns.into_iter();
+
+        match (
+            columns.next(),
+            columns.next(),
+            columns.next(),
+            columns.next(),
+        ) {
+            (Some(sidebar), Some(detail), None, None) => HSplitView::new()
+                .options(options.dividers.clone())
+                .child(sidebar_column(sidebar, &options))
+                .child(detail_column(detail, options.detail_width))
+                .into_view(),
+            (Some(sidebar), Some(content), Some(detail), None) => HSplitView::new()
+                .options(options.dividers.clone())
+                .child(sidebar_column(sidebar, &options))
+                .child(column(content, options.content_width))
+                .child(detail_column(detail, options.detail_width))
+                .into_view(),
+            (first, second, third, fourth) => {
+                let count = [first, second, third, fourth]
+                    .iter()
+                    .filter(|column| column.is_some())
+                    .count();
+
+                throw_usage(format!(
+                    "NavigationSplitView takes two or three columns (got {count}{})",
+                    if count == 4 { " or more" } else { "" }
+                ))
+            }
+        }
     }
 }
