@@ -32,8 +32,8 @@ pub use camera_format::{CameraFormat, CameraMode, FrameSizes, choose_mode, pack_
 pub use convert::{decode_jpeg, encode_png, frame_to_bgra};
 pub use devices::{AudioDevice, audio_input_devices, audio_output_devices};
 pub use elg_render::display::{
-    GpuImageError, GpuImageFormat, GpuImageOrigin, GpuImageRelease, NativeFrame, ReleaseFn,
-    ReleaseStatus,
+    GpuImageError, GpuImageFormat, GpuImageOrigin, GpuImageRelease, NativeFrame, PixelFormat,
+    ReleaseFn, ReleaseStatus,
 };
 pub use feed::{FeedSender, VideoFeed};
 pub use gpu_image::{GpuImage, GpuImageFrame, GpuImageSender};

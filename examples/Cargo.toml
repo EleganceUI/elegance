@@ -13,6 +13,9 @@ autoexamples = false
 elegance.workspace = true
 elg-geometry.workspace = true
 elg-paint.workspace = true
+# For the examples that draw with wgpu themselves (`wgpu-image-rs`, `wgpu-direct-rs`).
+wgpu.workspace = true
+pollster = "0.4"
 
 [features]
 # What `elegance` has on by default: a build for the web names the features of an example instead (its
@@ -97,6 +100,11 @@ path = "split-view-rs/main.rs"
 [[example]]
 name = "preview-rs"
 path = "preview-rs/main.rs"
+
+# A cube that wgpu draws on a thread of its own and Elegance shows through a VideoFeed, with the pixels read back. (From the examples repository.)
+[[example]]
+name = "wgpu-image-rs"
+path = "wgpu-image-rs/main.rs"
 
 [lints]
 workspace = true

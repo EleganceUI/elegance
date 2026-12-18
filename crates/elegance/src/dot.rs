@@ -30,12 +30,13 @@ use elg_animation::{Animation, Transition};
 use elg_geometry::{
     Alignment, Axis, Edges, FillRule, HorizontalAlignment, LineCap, LineJoin, VerticalAlignment,
 };
+use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, FloatingAlignment, FloatingBoundary, FloatingEdge, Font,
-    GesturePriority, PageTransition, PointerStyle, Prop, ScrollAxes, TextAlignment, ThemeBlur,
-    ThemeColor, Weight, WindowControlsStyle,
+    GesturePriority, IntoProp, PageTransition, PointerStyle, Prop, ScrollAxes, TextAlignment,
+    ThemeBlur, ThemeColor, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -231,6 +232,12 @@ dots! {
     both { ScrollAxes => ScrollAxes::Both }
     // Also a number, so a length: `.frame(max_width: .infinity)`.
     infinity { f32 => f32::INFINITY }
+
+    // The pixel formats of a frame of video.
+    bgra { PixelFormat => PixelFormat::Bgra }
+    nv12 { PixelFormat => PixelFormat::Nv12 }
+    yuy2 { PixelFormat => PixelFormat::Yuy2 }
+    i420 { PixelFormat => PixelFormat::I420 }
 
     // Floating content (popovers, menus, tooltips).
     start { FloatingAlignment => FloatingAlignment::Start }
@@ -467,3 +474,16 @@ impl elg_ui::Number for infinity {
         f32::INFINITY
     }
 }
+
+/// A blur radius of the theme as a number: `.backdrop_blur(.xl)`, where the radius is a length.
+macro_rules! blur_radii {
+    ($($name:ident),*) => {$(
+        impl IntoProp<f32> for $name {
+            fn into_prop(self) -> Prop<f32> {
+                ThemeBlur::from(self).into_prop()
+            }
+        }
+    )*};
+}
+
+blur_radii!(xs, sm, md, lg, xl, xxl, xxxl);

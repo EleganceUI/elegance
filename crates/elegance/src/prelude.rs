@@ -36,9 +36,9 @@ pub use elg_platform::desktop::{
 pub use elg_media::{
     AudioDevice, AudioPlayer, AudioRecorder, AudioRecorderOptions, AudioStream, AudioStreamOptions,
     Camera, CameraDevice, CameraOptions, FeedSender, GpuImage, GpuImageError, GpuImageFormat,
-    GpuImageFrame, GpuImageOrigin, GpuImageRelease, GpuImageSender, NativeFrame, PlayOptions,
-    ReleaseFn, ReleaseStatus, Sound, StreamWriter, VideoFeed, VideoPlayer, audio_input_devices,
-    audio_output_devices, camera_devices, encode_wav,
+    GpuImageFrame, GpuImageOrigin, GpuImageRelease, GpuImageSender, NativeFrame, PixelFormat,
+    PlayOptions, ReleaseFn, ReleaseStatus, Sound, StreamWriter, VideoFeed, VideoPlayer,
+    audio_input_devices, audio_output_devices, camera_devices, encode_wav,
 };
 // The whole of the layers an app builds views with: their names do not clash, and where they
 // would the one of the UI layer is the one meant.

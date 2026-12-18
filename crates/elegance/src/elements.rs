@@ -47,6 +47,24 @@ impl ElgNew<()> for RunStyle {
     }
 }
 
+/// `Button(action: save) { Label("Save", "floppy-disk") }`: the label and the action are named
+/// arguments or the block.
+impl ElgNew<()> for Button {
+    type Out = Button;
+
+    fn elg_new((): ()) -> Button {
+        Button::default()
+    }
+}
+
+impl crate::dsl::ElgChildren for Button {
+    type Out = Button;
+
+    fn elg_children(self, children: Vec<elg_ui::View>) -> Button {
+        self.label(crate::dsl::single(children))
+    }
+}
+
 impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for Button {
     type Out = Button;
 

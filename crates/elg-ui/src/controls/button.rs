@@ -2,6 +2,7 @@
 
 use crate::controls::control::{ControlState, lower_control};
 use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::IntoProp;
 use crate::environment::prop::Prop;
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
@@ -145,12 +146,40 @@ pub struct Button {
     action: Rc<dyn Fn()>,
 }
 
+impl Default for Button {
+    /// A button with no label that does nothing: `label`, `title` and `action` give it both.
+    fn default() -> Self {
+        Self::new(View::empty(), || {})
+    }
+}
+
 impl Button {
     pub fn new(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
             label: label.into_label(),
             action: callback::action(action),
         }
+    }
+
+    /// What it does when it is clicked.
+    pub fn action(mut self, action: impl FnMut() + 'static) -> Self {
+        self.action = callback::action(action);
+
+        self
+    }
+
+    /// What it shows: a title or a view.
+    pub fn label(mut self, label: impl IntoLabel) -> Self {
+        self.label = label.into_label();
+
+        self
+    }
+
+    /// A title, static or reactive.
+    pub fn title(mut self, title: impl IntoProp<String>) -> Self {
+        self.label = Text::new(title.into_prop()).into_view();
+
+        self
     }
 }
 
