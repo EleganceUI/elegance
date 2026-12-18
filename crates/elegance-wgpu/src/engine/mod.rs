@@ -9,7 +9,7 @@ use crate::backend::{Encode, Producer};
 use crate::{Config, Error};
 use budget::{Counts, Permit};
 use elegance::{GpuImage, GpuImageError, GpuImageFrame, GpuImageSender};
-use release::{Graveyard, Held, release_of};
+use release::{Held, Ring, release_of};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -18,7 +18,10 @@ pub(crate) struct Engine {
     config: Config,
     sender: GpuImageSender,
     counts: Arc<Counts>,
-    graveyard: Arc<Graveyard>,
+    ring: Arc<Ring>,
+    /// Whether frames given back are used again. Always, except where the cost of making each is
+    /// measured.
+    recycle: bool,
     token: u64,
 }
 
@@ -39,7 +42,8 @@ impl Engine {
             config,
             sender: image.sender(),
             counts: Arc::default(),
-            graveyard: Arc::default(),
+            ring: Arc::default(),
+            recycle: true,
             token: 0,
         };
 
@@ -50,8 +54,9 @@ impl Engine {
         &self.config
     }
 
-    /// Sets the size of the frames from now on. Frames that exist keep theirs, and the budget is
-    /// the same. A size of zero, or one the device does not make, leaves the size as it was.
+    /// Sets the size of the frames from now on. Frames that are in use keep theirs, those that wait
+    /// to be used again are freed (they would not fit), and the budget is the same. A size of zero,
+    /// or one the device does not make, leaves the size as it was.
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), Error> {
         let next = Config {
             width,
@@ -64,15 +69,28 @@ impl Engine {
         }
 
         self.config = next;
+        self.ring.empty();
 
         Ok(())
     }
 
-    /// The frames that exist: made and not yet freed, which includes the one that is shown.
+    /// The frames in use: being made, shown, or still read by the renderer. Those that wait in the
+    /// ring to be drawn into again are not counted, though they hold their slots.
     pub fn in_flight(&self) -> usize {
-        self.graveyard.empty();
+        self.counts
+            .active
+            .load(Ordering::Acquire)
+            .saturating_sub(self.ring.len())
+    }
 
-        self.counts.active.load(Ordering::Acquire)
+    /// Chooses whether frames given back are drawn into again (the default) or freed, so that the
+    /// cost of making each can be measured.
+    pub fn set_recycling(&mut self, on: bool) {
+        self.recycle = on;
+
+        if !on {
+            self.ring.empty();
+        }
     }
 
     pub fn quarantined(&self) -> usize {
@@ -81,13 +99,22 @@ impl Engine {
 
     /// Makes a frame, has `encode` draw into it, and publishes it.
     ///
-    /// Without a slot it is `Busy`. A frame the renderer does not accept is given back to be freed
+    /// A frame that the renderer gave back is drawn into again; where there is none, a new one is
+    /// made, and without a slot for it that is `Busy`. A frame the renderer does not accept is freed
     /// and the slot is free again; one it accepts is held until its release.
     pub fn render(&mut self, encode: &mut Encode<'_>) -> Result<(), Error> {
-        self.graveyard.empty();
+        if !self.recycle {
+            self.ring.empty();
+        }
 
-        let permit = Permit::new(&self.counts, self.config.max_frames)?;
-        let mut image = self.producer.create(&self.config)?;
+        let (mut image, permit) = match self.ring.take(&self.config) {
+            Some(recycled) => recycled,
+            None => {
+                let permit = Permit::new(&self.counts, self.config.max_frames)?;
+
+                (self.producer.create(&self.config)?, permit)
+            }
+        };
         let gpu_wait = image.submit(encode)?;
 
         if !gpu_wait {
@@ -115,7 +142,7 @@ impl Engine {
                 height: self.config.height,
                 native,
                 token: self.token,
-                release: release_of(held.clone(), self.graveyard.clone()),
+                release: release_of(held.clone(), self.ring.clone()),
             };
 
             match self.sender.publish(frame) {

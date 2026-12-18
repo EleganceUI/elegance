@@ -77,6 +77,13 @@ impl Bridge {
         self.engine.config()
     }
 
+    /// Chooses whether the images that the renderer gave back are drawn into again (the default) or
+    /// freed and made new for every frame. For measuring what the reuse saves.
+    #[doc(hidden)]
+    pub fn set_recycling(&mut self, on: bool) {
+        self.engine.set_recycling(on);
+    }
+
     /// Shows nothing but black until the next frame, and lets go of the frame that was shown.
     pub fn clear(&self) {
         self.engine.clear();

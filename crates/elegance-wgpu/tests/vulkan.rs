@@ -160,31 +160,52 @@ fn many_frames_never_exceed_the_budget_and_leave_nothing_behind() {
     });
 
     let before = open_fds();
-    let mut made = 0;
+    let mut run = |frames: usize| {
+        let mut made = 0;
 
-    while made < 30 {
-        match bridge.clear_color(wgpu::Color::GREEN) {
-            Ok(()) => made += 1,
-            Err(Error::Busy) => std::thread::sleep(std::time::Duration::from_millis(2)),
-            Err(error) => panic!("{error}"),
+        while made < frames {
+            match bridge.clear_color(wgpu::Color::GREEN) {
+                Ok(()) => made += 1,
+                Err(Error::Busy) => std::thread::sleep(std::time::Duration::from_millis(2)),
+                Err(error) => panic!("{error}"),
+            }
+
+            assert!(bridge.in_flight() <= 3);
         }
 
-        assert!(bridge.in_flight() <= 3);
-    }
+        bridge.clear();
+        wait_for("every frame to be given back", || bridge.in_flight() == 0);
+    };
 
-    // The last one is shown, and drawn.
+    run(30);
+
+    // The images wait to be drawn into again, each with a descriptor of its memory and one of its
+    // semaphore (at most the three of the budget, of which one was there before)...
+    let kept = open_fds();
+
+    assert!(
+        kept <= before + 2 * 2,
+        "{before} descriptors before, {kept} after"
+    );
+
+    // ...and more frames use them again, and open no more.
+    run(30);
+
+    assert_eq!(
+        open_fds(),
+        kept,
+        "descriptors of frames are closed or kept for the next"
+    );
+    // An image that was used before shows the colour that is drawn into it now.
+    bridge.clear_color(wgpu::Color::BLUE).expect("a frame");
+
+    assert_eq!(bridge.quarantined(), 0);
     assert_pixels(
         &drawn(&context, &image, WIDTH, HEIGHT),
         WIDTH,
         HEIGHT,
-        |_, _| [0, 255, 0, 255],
+        |_, _| [0, 0, 255, 255],
     );
-
-    bridge.clear();
-    wait_for("every frame to be given back", || bridge.in_flight() == 0);
-
-    assert_eq!(bridge.quarantined(), 0);
-    assert_eq!(open_fds(), before, "descriptors of frames are closed");
     assert_eq!(
         context.errors().count(),
         0,
@@ -300,6 +321,52 @@ fn a_renderer_that_cannot_wait_on_the_gpu_is_given_a_finished_frame() {
 
     bridge.clear();
     wait_for("the frame to be given back", || bridge.in_flight() == 0);
+
+    assert_eq!(bridge.quarantined(), 0);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn a_recycled_image_shows_what_is_drawn_into_it_now_and_not_what_it_had() {
+    let Some((context, _reset)) = start(NORMAL) else {
+        return;
+    };
+    let (mut bridge, image) = bridge(
+        &context,
+        config(WIDTH, HEIGHT, wgpu::TextureFormat::Rgba8Unorm, 2),
+    );
+    let colours = [
+        (wgpu::Color::RED, [255, 0, 0, 255]),
+        (wgpu::Color::GREEN, [0, 255, 0, 255]),
+        (wgpu::Color::BLUE, [0, 0, 255, 255]),
+        (wgpu::Color::WHITE, [255, 255, 255, 255]),
+    ];
+
+    // Two images and twelve frames: all but the first two are an image that was given back and
+    // that had another colour.
+    for round in 0..12 {
+        let (colour, bytes) = colours[round % colours.len()];
+
+        loop {
+            match bridge.clear_color(colour) {
+                Ok(()) => break,
+                Err(Error::Busy) => std::thread::sleep(std::time::Duration::from_millis(2)),
+                Err(error) => panic!("{error}"),
+            }
+        }
+
+        assert_pixels(
+            &drawn(&context, &image, WIDTH, HEIGHT),
+            WIDTH,
+            HEIGHT,
+            |_, _| bytes,
+        );
+    }
 
     assert_eq!(bridge.quarantined(), 0);
     assert_eq!(

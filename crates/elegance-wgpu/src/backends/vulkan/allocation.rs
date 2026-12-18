@@ -1,5 +1,5 @@
-//! The memory of one frame: an image that is exported as a descriptor, the descriptor, and the
-//! semaphore that signals the end of the work.
+//! The memory of an image of the ring: the image, exported as a descriptor, and the descriptor. What
+//! is made for each frame (the semaphore that signals the end of its work) is in `signal.rs`.
 
 use super::context::Context;
 use super::{IMAGE_USAGE, formats};
@@ -8,15 +8,13 @@ use ash::vk;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::sync::Arc;
 
-/// What the GPU may use of a frame; destroyed with the last reference, which is when wgpu is done
-/// with the texture and the frame has waited for its own submission.
+/// What the GPU may use of an image; destroyed with the last reference, which is when wgpu is done
+/// with the textures made of it and the frame has waited for its own submission.
 pub(super) struct Allocation {
     pub context: Arc<Context>,
     pub image: vk::Image,
     memory: vk::DeviceMemory,
-    pub semaphore: Option<vk::Semaphore>,
     pub memory_fd: Option<OwnedFd>,
-    pub semaphore_fd: Option<OwnedFd>,
     pub memory_type: u32,
     pub size: u64,
 }
@@ -28,9 +26,7 @@ impl Allocation {
             context: context.clone(),
             image: vk::Image::null(),
             memory: vk::DeviceMemory::null(),
-            semaphore: None,
             memory_fd: None,
-            semaphore_fd: None,
             memory_type: 0,
             size: 0,
         };
@@ -117,7 +113,7 @@ impl Allocation {
         unsafe { context.raw.bind_image_memory(self.image, self.memory, 0) }.map_err(Error::device)
     }
 
-    /// The descriptors of the memory and, where the device has them, of the semaphore.
+    /// The descriptor of the memory.
     fn export(&mut self) -> Result<(), Error> {
         let context = &self.context;
         let memory = vk::MemoryGetFdInfoKHR::default()
@@ -130,38 +126,11 @@ impl Allocation {
         // SAFETY: the descriptor is new, and is ours.
         self.memory_fd = Some(unsafe { OwnedFd::from_raw_fd(fd) });
 
-        let Some(functions) = &context.semaphore_fd else {
-            return Ok(());
-        };
-        let mut export = vk::ExportSemaphoreCreateInfo::default()
-            .handle_types(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD);
-        let info = vk::SemaphoreCreateInfo::default().push_next(&mut export);
-
-        // SAFETY: the info lives until the call returns.
-        let semaphore =
-            unsafe { context.raw.create_semaphore(&info, None) }.map_err(Error::device)?;
-
-        self.semaphore = Some(semaphore);
-
-        let get = vk::SemaphoreGetFdInfoKHR::default()
-            .semaphore(semaphore)
-            .handle_type(vk::ExternalSemaphoreHandleTypeFlags::OPAQUE_FD);
-
-        // SAFETY: the semaphore was made to be exported as a descriptor of this type.
-        let fd = unsafe { functions.get_semaphore_fd(&get) }.map_err(Error::device)?;
-
-        // SAFETY: the descriptor is new, and is ours.
-        self.semaphore_fd = Some(unsafe { OwnedFd::from_raw_fd(fd) });
-
         Ok(())
     }
 
     pub fn memory_fd(&self) -> i32 {
         self.memory_fd.as_ref().map_or(-1, |fd| fd.as_raw_fd())
-    }
-
-    pub fn semaphore_fd(&self) -> Option<i32> {
-        self.semaphore_fd.as_ref().map(|fd| fd.as_raw_fd())
     }
 }
 
@@ -172,10 +141,6 @@ impl Drop for Allocation {
         // SAFETY: the handles are this device's; nothing of the GPU uses them any more, which is what
         // a frame waits for before it lets go of its reference (and leaks it when it cannot).
         unsafe {
-            if let Some(semaphore) = self.semaphore {
-                raw.destroy_semaphore(semaphore, None);
-            }
-
             if self.image != vk::Image::null() {
                 raw.destroy_image(self.image, None);
             }

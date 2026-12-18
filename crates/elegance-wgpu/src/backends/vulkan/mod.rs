@@ -3,6 +3,9 @@
 //! semaphore for each frame, also exported as a descriptor). Without semaphores the producer waits
 //! on the CPU for its own work before the frame is published, and the renderer waits for nothing.
 //!
+//! The images are kept, and drawn into again once the renderer has given them back (see
+//! `SharedImage::refresh`).
+//!
 //! The renderer imports the image from the fields of the payload alone, so the image here is made as
 //! it makes its own (`elg_platform::gpu_image::VulkanOpaqueFd` says how), and is handed over released
 //! to the external queue family in `SHADER_READ_ONLY_OPTIMAL`.
@@ -11,6 +14,7 @@ mod allocation;
 mod context;
 mod frame;
 mod release;
+mod signal;
 
 use crate::backend::{Backend, Opened, Producer};
 use crate::{Config, Error};

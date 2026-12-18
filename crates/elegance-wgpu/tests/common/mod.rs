@@ -1,6 +1,8 @@
 //! What the tests of the bridge share: a renderer context with the importer of the platform, frames
 //! drawn into the bridge, and the pixels that the renderer draws of them.
 
+// Each test file of the crate uses some of these.
+#![allow(dead_code)]
 #![cfg(target_os = "linux")]
 
 use elegance_wgpu::{Bridge, Config, GpuImage, GpuImageOrigin, wgpu};

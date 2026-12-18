@@ -1,6 +1,7 @@
 //! One frame of the Vulkan backend: its texture, its submission and its payload.
 
 use super::allocation::Allocation;
+use super::signal::Signal;
 use super::{HANDOVER, Hal, IMAGE_USAGE, release};
 use crate::backend::{Encode, SharedImage};
 use crate::{Config, Error};
@@ -16,89 +17,107 @@ const WAIT: Duration = Duration::from_secs(5);
 
 pub(super) struct VulkanFrame {
     allocation: Arc<Allocation>,
+    /// The end of the work of this frame, where the device can say it to the renderer.
+    signal: Option<Signal>,
     texture: wgpu::Texture,
     submitted: Option<wgpu::SubmissionIndex>,
     finished: bool,
+    /// The size and the format the image was made for: what it can be drawn into again at.
+    made_for: (u32, u32, wgpu::TextureFormat),
+    /// Whether the image comes back from the renderer, and has to be taken back from it.
+    taken_back: bool,
 }
 
 impl VulkanFrame {
-    /// Wraps the image as a texture of the device. The texture keeps the allocation alive as long as
-    /// wgpu has work that refers to it.
+    /// A frame in the memory of `allocation`, with a texture of the device made of it.
     pub fn new(allocation: Allocation, config: &Config) -> Result<Self, Error> {
         let allocation = Arc::new(allocation);
-        let context = &allocation.context;
-        let size = config.extent();
-        let view_formats = [config.format.add_srgb_suffix()];
-        let hal_desc = wgpu::hal::TextureDescriptor {
-            label: Some("elegance-wgpu image"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: config.format,
-            usage: wgpu::TextureUses::COPY_DST
-                | wgpu::TextureUses::COLOR_TARGET
-                | wgpu::TextureUses::RESOURCE,
-            memory_flags: wgpu::hal::MemoryFlags::empty(),
-            texture_binding_view_dimension: None,
-            view_formats: view_formats.to_vec(),
-        };
-        let desc = wgpu::TextureDescriptor {
-            label: hal_desc.label,
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: config.format,
-            usage: wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            texture_binding_view_dimension: None,
-            view_formats: &view_formats,
-        };
-
-        // SAFETY: the device is only read, while the guard is held.
-        let hal = unsafe { context.device.as_hal::<Hal>() }
-            .ok_or(Error::Unsupported(wgpu::Backend::Vulkan))?;
-        let keep = allocation.clone();
-
-        // SAFETY: the image was made as `hal_desc` says (its usage is the one of `IMAGE_USAGE`), on this
-        // device; its memory stays until the callback runs, which drops the last reference to it.
-        let hal_texture = unsafe {
-            hal.texture_from_raw(
-                allocation.image,
-                &hal_desc,
-                Some(Box::new(move || drop(keep))),
-                wgpu::hal::vulkan::TextureMemory::External,
-            )
-        };
-
-        drop(hal);
-
-        // SAFETY: the texture is of this device and was made as `desc` says; it is not initialized,
-        // and the image is in the layout `UNDEFINED`, which `UNINITIALIZED` stands for.
-        let texture = unsafe {
-            context.device.create_texture_from_hal::<Hal>(
-                hal_texture,
-                &desc,
-                wgpu::TextureUses::UNINITIALIZED,
-                false,
-            )
-        };
-
-        debug_assert!(IMAGE_USAGE.contains(vk::ImageUsageFlags::SAMPLED));
+        let signal = Signal::new(&allocation.context)?;
+        let texture = wrap(&allocation, config)?;
 
         Ok(Self {
             allocation,
+            signal,
             texture,
             submitted: None,
             finished: false,
+            made_for: (config.width, config.height, config.format),
+            taken_back: false,
         })
     }
 
     fn context(&self) -> &super::Context {
         &self.allocation.context
     }
+}
+
+/// Wraps the image as a texture of the device. The texture keeps the allocation alive as long as
+/// wgpu has work that refers to it. The image can be wrapped again and again, once for each frame:
+/// wgpu does not own it.
+fn wrap(allocation: &Arc<Allocation>, config: &Config) -> Result<wgpu::Texture, Error> {
+    let context = &allocation.context;
+    let size = config.extent();
+    let view_formats = [config.format.add_srgb_suffix()];
+    let hal_desc = wgpu::hal::TextureDescriptor {
+        label: Some("elegance-wgpu image"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: wgpu::TextureUses::COPY_DST
+            | wgpu::TextureUses::COLOR_TARGET
+            | wgpu::TextureUses::RESOURCE,
+        memory_flags: wgpu::hal::MemoryFlags::empty(),
+        texture_binding_view_dimension: None,
+        view_formats: view_formats.to_vec(),
+    };
+    let desc = wgpu::TextureDescriptor {
+        label: hal_desc.label,
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING,
+        texture_binding_view_dimension: None,
+        view_formats: &view_formats,
+    };
+
+    // SAFETY: the device is only read, while the guard is held.
+    let hal = unsafe { context.device.as_hal::<Hal>() }
+        .ok_or(Error::Unsupported(wgpu::Backend::Vulkan))?;
+    let keep = allocation.clone();
+
+    // SAFETY: the image was made as `hal_desc` says (its usage is the one of `IMAGE_USAGE`), on this
+    // device; its memory stays until the callback runs, which drops the last reference to it.
+    let hal_texture = unsafe {
+        hal.texture_from_raw(
+            allocation.image,
+            &hal_desc,
+            Some(Box::new(move || drop(keep))),
+            wgpu::hal::vulkan::TextureMemory::External,
+        )
+    };
+
+    drop(hal);
+
+    // SAFETY: the texture is of this device and was made as `desc` says; it is not initialized,
+    // and the image is in the layout `UNDEFINED`, which `UNINITIALIZED` stands for.
+    let texture = unsafe {
+        context.device.create_texture_from_hal::<Hal>(
+            hal_texture,
+            &desc,
+            wgpu::TextureUses::UNINITIALIZED,
+            false,
+        )
+    };
+
+    debug_assert!(IMAGE_USAGE.contains(vk::ImageUsageFlags::SAMPLED));
+
+    Ok(texture)
 }
 
 /// Error scopes of the device around one submission, popped to say what went wrong in it.
@@ -180,9 +199,22 @@ impl SharedImage for VulkanFrame {
         let handover =
             release::encoder(device, &context.raw, context.family, self.allocation.image)
                 .ok_or_else(|| Error::Device("the handover could not be recorded".into()))?;
-        let staged = self.allocation.semaphore.map(|semaphore| Staged {
+        // An image that came back from the renderer is taken back before it is drawn into.
+        let take_back = match self.taken_back {
+            true => Some(
+                release::acquire_encoder(
+                    device,
+                    &context.raw,
+                    context.family,
+                    self.allocation.image,
+                )
+                .ok_or_else(|| Error::Device("the take back could not be recorded".into()))?,
+            ),
+            false => None,
+        };
+        let staged = self.signal.as_ref().map(|signal| Staged {
             queue: &context.queue,
-            semaphore,
+            semaphore: signal.semaphore,
         });
 
         if let Some(staged) = &staged {
@@ -193,7 +225,9 @@ impl SharedImage for VulkanFrame {
             queue.add_signal_semaphore(staged.semaphore, None);
         }
 
-        let index = context.queue.submit([drawn, handover]);
+        let index = context
+            .queue
+            .submit(take_back.into_iter().chain([drawn, handover]));
 
         // From here the GPU may use the image, so it is waited for before it is freed.
         let refused = index.is_none();
@@ -234,6 +268,12 @@ impl SharedImage for VulkanFrame {
         Ok(())
     }
 
+    fn refresh(&mut self, config: &Config) -> bool {
+        let fits = self.made_for == (config.width, config.height, config.format);
+
+        fits && self.renew(config).is_ok()
+    }
+
     fn payload(&self, gpu_wait: bool) -> Box<dyn NativeFrame> {
         let allocation = &self.allocation;
         let layout = HANDOVER.as_raw();
@@ -250,11 +290,34 @@ impl SharedImage for VulkanFrame {
             old_layout: layout,
             new_layout: layout,
             producer_fence_fd: if gpu_wait {
-                allocation.semaphore_fd()
+                self.signal.as_ref().map(Signal::fd)
             } else {
                 None
             },
         })
+    }
+}
+
+impl VulkanFrame {
+    /// Draws into the image again: a new texture of the device for it, and a new signal. What was
+    /// submitted for the frame before is finished (the renderer gave the frame back, which it does
+    /// when its own work is done, and that waited for ours), which is checked as it costs nothing
+    /// then.
+    fn renew(&mut self, config: &Config) -> Result<(), Error> {
+        if self.submitted.is_some() && !self.finished {
+            self.wait()?;
+        }
+
+        let signal = Signal::new(&self.allocation.context)?;
+        let texture = wrap(&self.allocation, config)?;
+
+        self.signal = signal;
+        self.texture = texture;
+        self.submitted = None;
+        self.finished = false;
+        self.taken_back = true;
+
+        Ok(())
     }
 }
 

@@ -18,6 +18,8 @@ static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 #[derive(Default)]
 struct Counters {
     made: AtomicUsize,
+    /// How often an image that was given back was made ready to be drawn into again.
+    refreshed: AtomicUsize,
     dropped: AtomicUsize,
     waited: AtomicUsize,
 }
@@ -52,6 +54,7 @@ impl Producer for FakeProducer {
         Ok(Box::new(FakeImage {
             counters: self.counters.clone(),
             signals: self.signals,
+            size: (config.width, config.height),
         }))
     }
 }
@@ -59,6 +62,7 @@ impl Producer for FakeProducer {
 struct FakeImage {
     counters: Arc<Counters>,
     signals: bool,
+    size: (u32, u32),
 }
 
 impl SharedImage for FakeImage {
@@ -74,6 +78,16 @@ impl SharedImage for FakeImage {
 
     fn payload(&self, gpu_wait: bool) -> Box<dyn NativeFrame> {
         Box::new(Payload { gpu_wait })
+    }
+
+    fn refresh(&mut self, config: &Config) -> bool {
+        let fits = self.size == (config.width, config.height);
+
+        if fits {
+            self.counters.refreshed.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fits
     }
 }
 
@@ -237,8 +251,9 @@ fn frames_in_flight_are_bounded_by_the_budget_and_a_given_back_frame_makes_room(
 }
 
 #[test]
-fn every_frame_is_released_once_and_freed_once() {
+fn frames_given_back_are_drawn_into_again_and_freed_when_the_bridge_ends() {
     let mut set = setup(Renderer::default(), false, 3);
+    let counters = set.counters.clone();
 
     for _ in 0..10 {
         render(&mut set.engine).unwrap();
@@ -246,10 +261,114 @@ fn every_frame_is_released_once_and_freed_once() {
 
     set.engine.clear();
 
+    // None is in use; at most the budget was ever made, and the rest of the frames were the same
+    // images again.
     assert_eq!(set.engine.in_flight(), 0);
-    assert_eq!(Counters::get(&set.counters.made), 10);
-    assert_eq!(Counters::get(&set.counters.dropped), 10);
+    assert!(Counters::get(&counters.made) <= 3);
+    assert_eq!(
+        Counters::get(&counters.made) + Counters::get(&counters.refreshed),
+        10
+    );
+    assert_eq!(Counters::get(&counters.dropped), 0);
     assert_eq!(set.engine.quarantined(), 0);
+
+    drop(set);
+
+    assert_eq!(
+        Counters::get(&counters.dropped),
+        Counters::get(&counters.made)
+    );
+}
+
+#[test]
+fn an_image_is_not_drawn_into_again_while_the_renderer_holds_it() {
+    let renderer = Renderer {
+        hold: true,
+        ..Default::default()
+    };
+    let mut set = setup(renderer, false, 3);
+
+    for _ in 0..3 {
+        render(&mut set.engine).unwrap();
+    }
+
+    // Three images, none given back: nothing to use again.
+    assert_eq!(Counters::get(&set.counters.made), 3);
+    assert_eq!(Counters::get(&set.counters.refreshed), 0);
+
+    let first = set.renderer.held.lock().unwrap().remove(0);
+
+    first.deliver(ReleaseStatus::Ok, None);
+    render(&mut set.engine).unwrap();
+
+    assert_eq!(Counters::get(&set.counters.made), 3);
+    assert_eq!(Counters::get(&set.counters.refreshed), 1);
+}
+
+#[test]
+fn images_of_a_size_that_is_gone_are_freed_and_new_ones_made() {
+    let mut set = setup(Renderer::default(), false, 2);
+
+    render(&mut set.engine).unwrap();
+    render(&mut set.engine).unwrap();
+    set.engine.clear();
+
+    // Both are given back and wait: a resize frees them, with their places.
+    assert_eq!(Counters::get(&set.counters.dropped), 0);
+
+    set.engine.resize(16, 6).unwrap();
+
+    assert_eq!(Counters::get(&set.counters.dropped), 2);
+
+    render(&mut set.engine).unwrap();
+
+    assert_eq!(*set.sizes.lock().unwrap(), [(8, 4), (8, 4), (16, 6)]);
+    assert_eq!(Counters::get(&set.counters.refreshed), 0);
+}
+
+#[test]
+fn without_recycling_every_frame_is_a_new_image() {
+    let mut set = setup(Renderer::default(), false, 3);
+
+    set.engine.set_recycling(false);
+
+    for _ in 0..5 {
+        render(&mut set.engine).unwrap();
+    }
+
+    assert_eq!(Counters::get(&set.counters.made), 5);
+    assert_eq!(Counters::get(&set.counters.refreshed), 0);
+}
+
+#[test]
+fn a_quarantined_image_is_never_used_again() {
+    let renderer = Renderer {
+        hold: true,
+        ..Default::default()
+    };
+    let mut set = setup(renderer, false, 2);
+
+    render(&mut set.engine).unwrap();
+    render(&mut set.engine).unwrap();
+
+    let first = set.renderer.held.lock().unwrap().remove(0);
+
+    first.deliver(ReleaseStatus::SyncFailed, None);
+
+    assert_eq!(set.engine.quarantined(), 1);
+
+    // One place is left, and the image that is not shown any more is used, not the one that is not
+    // trusted.
+    set.engine.clear();
+
+    let second = set.renderer.held.lock().unwrap().remove(0);
+
+    second.deliver(ReleaseStatus::Ok, None);
+    render(&mut set.engine).unwrap();
+
+    assert_eq!(Counters::get(&set.counters.refreshed), 1);
+    assert_eq!(Counters::get(&set.counters.made), 2);
+    assert!(matches!(render(&mut set.engine), Err(Error::Busy)));
 }
 
 #[test]

@@ -1,34 +1,60 @@
 //! What happens to a frame when the renderer is done with it.
 //!
 //! The release of a frame must not block, so the callback only hands the frame over: a frame given
-//! back with `Ok` goes to the graveyard, which the producer's own calls empty (that is where its
-//! memory is freed); any other status says the renderer may still read it, and the frame is
-//! quarantined.
+//! back with `Ok` goes to the ring, where it waits to be drawn into again by the producer's next
+//! frame (or is freed, when it does not fit any more); any other status says the renderer may still
+//! read it, and the frame is quarantined.
 
 use super::budget::Permit;
+use crate::Config;
 use crate::backend::SharedImage;
 use elegance::{GpuImageRelease, ReleaseFn, ReleaseStatus};
 use std::sync::{Arc, Mutex};
 
 /// A frame that the renderer is done with, and the slot it held.
 struct Retired {
-    _image: Box<dyn SharedImage>,
-    _permit: Permit,
+    image: Box<dyn SharedImage>,
+    permit: Permit,
 }
 
-/// The frames to free. The slot of each is given back when it is freed.
+/// The frames that the renderer gave back, kept to be used again: each holds its slot, so the frames
+/// that exist, those here and those in use, never exceed the budget.
 #[derive(Default)]
-pub(crate) struct Graveyard(Mutex<Vec<Retired>>);
+pub(crate) struct Ring(Mutex<Vec<Retired>>);
 
-impl Graveyard {
-    /// Frees what was given back. The frames are dropped outside the lock.
+impl Ring {
+    /// A frame ready to be drawn into for `config`, with the slot it holds. Frames that cannot be
+    /// are freed on the way (their slots are free again). Looked at from the newest, which is the
+    /// one most likely still in the caches of the GPU.
+    pub fn take(&self, config: &Config) -> Option<(Box<dyn SharedImage>, Permit)> {
+        loop {
+            let retired = self.0.lock().unwrap_or_else(|e| e.into_inner()).pop()?;
+            let Retired {
+                mut image, permit, ..
+            } = retired;
+
+            if image.refresh(config) {
+                return Some((image, permit));
+            }
+
+            // Freed here, outside the lock, with its slot.
+            drop((image, permit));
+        }
+    }
+
+    /// How many frames wait here.
+    pub fn len(&self) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    /// Frees every frame that waits. The frames are dropped outside the lock.
     pub fn empty(&self) {
         let dead = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
 
         drop(dead);
     }
 
-    fn bury(&self, retired: Retired) {
+    fn keep(&self, retired: Retired) {
         self.0
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -60,29 +86,26 @@ impl Held {
     fn take(&self) -> Option<Retired> {
         let (image, permit) = self.take_back()?;
 
-        Some(Retired {
-            _image: image,
-            _permit: permit,
-        })
+        Some(Retired { image, permit })
     }
 }
 
 /// The release that a published frame carries: exactly one call follows an accepted frame.
-pub(crate) fn release_of(held: Arc<Held>, graveyard: Arc<Graveyard>) -> ReleaseFn {
+pub(crate) fn release_of(held: Arc<Held>, ring: Arc<Ring>) -> ReleaseFn {
     Box::new(move |release: &GpuImageRelease<'_>| {
         let Some(retired) = held.take() else {
             return;
         };
 
         if release.status == ReleaseStatus::Ok {
-            graveyard.bury(retired);
+            ring.keep(retired);
         } else {
             // The renderer may still read the memory: it is neither freed nor is its slot given
             // back.
-            let Retired { _image, _permit } = retired;
+            let Retired { image, permit } = retired;
 
-            std::mem::forget(_image);
-            _permit.quarantine();
+            std::mem::forget(image);
+            permit.quarantine();
         }
     })
 }

@@ -45,8 +45,9 @@ pub(crate) trait Producer: Send + Sync {
     /// The largest side of an image that the device makes.
     fn max_dimension(&self) -> u32;
 
-    /// Makes an image of the size and the format of `config`: fresh memory for each frame, so that
-    /// an image of a new size is just the next one made. The format is a valid one.
+    /// Makes an image of the size and the format of `config`, in memory of its own. The core asks
+    /// for one only where none that was given back can be drawn into again
+    /// ([`SharedImage::refresh`]). The format is a valid one.
     fn create(&self, config: &Config) -> Result<Box<dyn SharedImage>, Error>;
 }
 
@@ -68,4 +69,14 @@ pub(crate) trait SharedImage: Send {
     /// without, the work is finished already (see [`wait`](Self::wait)). It borrows from the image,
     /// which must stay as it is until the frame is accepted or given back.
     fn payload(&self, gpu_wait: bool) -> Box<dyn NativeFrame>;
+
+    /// Makes an image that the renderer is done with ready to be drawn into again for `config`,
+    /// instead of making a new one: the memory stays, and what was per frame (a semaphore, a
+    /// texture of the device) is made again. False where it cannot be reused (another size or
+    /// format, or the platform does not recycle), and the image is then freed.
+    fn refresh(&mut self, config: &Config) -> bool {
+        let _ = config;
+
+        false
+    }
 }
