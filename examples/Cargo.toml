@@ -48,6 +48,56 @@ path = "text.rs"
 name = "icons"
 path = "icons.rs"
 
+# A starter app: a root component and a component with a prop and state. (From the examples repository.)
+[[example]]
+name = "hello-rs"
+path = "hello-rs/main.rs"
+
+# A counter with steps and a reset, and a computed label. (From the examples repository.)
+[[example]]
+name = "counter-rs"
+path = "counter-rs/main.rs"
+
+# A list: text input, keyed ForEach, animated insertions and removals, a popover driven by State::map. (From the examples repository.)
+[[example]]
+name = "todos-rs"
+path = "todos-rs/main.rs"
+
+# Components written as functions and as structs, with custom dot values, modifiers and children. (From the examples repository.)
+[[example]]
+name = "components-rs"
+path = "components-rs/main.rs"
+
+# Backdrop blur, blend modes, shadows, gradients, rotation and masks. (From the examples repository.)
+[[example]]
+name = "effects-rs"
+path = "effects-rs/main.rs"
+
+# Grid and lazy grid layouts. (From the examples repository.)
+[[example]]
+name = "grids-rs"
+path = "grids-rs/main.rs"
+
+# A custom layout and a custom shape: an icon bar with labels that slide in. (From the examples repository.)
+[[example]]
+name = "icon-strip-rs"
+path = "icon-strip-rs/main.rs"
+
+# Popovers near a view, shown while a binding is true. (From the examples repository.)
+[[example]]
+name = "popover-rs"
+path = "popover-rs/main.rs"
+
+# A navigation split view with a sidebar that hides. (From the examples repository.)
+[[example]]
+name = "split-view-rs"
+path = "split-view-rs/main.rs"
+
+# A component on its own, with sample data, and the whole app; reloaded by hot patching. (From the examples repository.)
+[[example]]
+name = "preview-rs"
+path = "preview-rs/main.rs"
+
 [lints]
 workspace = true
 
