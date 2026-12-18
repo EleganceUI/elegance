@@ -82,6 +82,22 @@ enum Known {
     Unfit,
 }
 
+/// Who looks at the atlas: a window's renderer. What reached the page is told to each one on its own, as
+/// it is drawn from, and one that has not looked yet is told of it when it does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Subscription(usize);
+
+/// What the atlas tells one subscriber.
+#[derive(Default)]
+struct Subscriber {
+    /// Glyphs put on the page since this one last took them: the text of its windows that waited for them is
+    /// drawn again.
+    arrived: HashSet<GlyphKey>,
+
+    /// The glyphs of the scene this one last prepared that were not on the page then.
+    waiting: HashSet<GlyphKey>,
+}
+
 /// The atlas page and what is on it.
 pub struct GlyphAtlas {
     packer: AtlasPacker,
@@ -97,8 +113,8 @@ pub struct GlyphAtlas {
     /// How many keys have been asked for.
     asked: u64,
 
-    /// Glyphs put on the page since the last [`take_arrived`](Self::take_arrived).
-    arrived: HashSet<GlyphKey>,
+    /// Those the atlas tells of what reaches it, in the order they subscribed.
+    subscribers: Vec<Subscriber>,
 
     /// Set when a field found the page full at its largest size.
     full: bool,
@@ -153,7 +169,7 @@ impl GlyphAtlas {
             mode,
             pending: HashMap::new(),
             asked: 0,
-            arrived: HashSet::new(),
+            subscribers: Vec::new(),
             full: false,
         }
     }
@@ -192,9 +208,19 @@ impl GlyphAtlas {
         self.packer.is_empty()
     }
 
-    /// Whether fields are still being made.
-    pub fn is_pending(&self) -> bool {
-        !self.pending.is_empty()
+    /// Subscribes a renderer: what arrives is told to it from now on.
+    pub fn subscribe(&mut self) -> Subscription {
+        self.subscribers.push(Subscriber::default());
+
+        Subscription(self.subscribers.len() - 1)
+    }
+
+    /// Whether fields that `who` waits for are still being made.
+    pub fn is_pending(&self, who: Subscription) -> bool {
+        self.subscribers[who.0]
+            .waiting
+            .iter()
+            .any(|key| self.pending.contains_key(key))
     }
 
     /// How many fields the worker made from outlines, and how many it read from the disk cache.
@@ -203,14 +229,14 @@ impl GlyphAtlas {
     }
 
     /// Whether glyphs were put on the page that [`take_arrived`](Self::take_arrived) has not given
-    /// back yet.
-    pub fn has_arrived(&self) -> bool {
-        !self.arrived.is_empty()
+    /// `who` yet.
+    pub fn has_arrived(&self, who: Subscription) -> bool {
+        !self.subscribers[who.0].arrived.is_empty()
     }
 
-    /// The glyphs that were put on the page since the last call.
-    pub fn take_arrived(&mut self) -> HashSet<GlyphKey> {
-        std::mem::take(&mut self.arrived)
+    /// The glyphs that were put on the page since `who` last asked.
+    pub fn take_arrived(&mut self, who: Subscription) -> HashSet<GlyphKey> {
+        std::mem::take(&mut self.subscribers[who.0].arrived)
     }
 
     /// Where `key` is on the page, if it is.
@@ -323,7 +349,10 @@ impl GlyphAtlas {
         };
 
         self.known.insert(key, Known::Placed(placement));
-        self.arrived.insert(key);
+
+        for subscriber in &mut self.subscribers {
+            subscriber.arrived.insert(key);
+        }
     }
 
     /// Empties the page, with fresh zeroed pixels so nothing of what was on it can bleed into a
@@ -331,7 +360,10 @@ impl GlyphAtlas {
     fn start_over(&mut self, context: &GpuContext) {
         self.packer.clear();
         self.known.clear();
-        self.arrived.clear();
+
+        for subscriber in &mut self.subscribers {
+            subscriber.arrived.clear();
+        }
 
         self.texture = make_page(context, self.packer.side());
         self.view = self.texture.create_view(&Default::default());
@@ -378,7 +410,12 @@ impl GlyphAtlas {
     /// its largest size it starts over once, if it holds glyphs this scene does not need; if all
     /// of it is this scene's, the glyphs that do not fit are left out, the same ones every frame,
     /// rather than the page being cleared over and over.
-    pub fn prepare(&mut self, context: &GpuContext, scene: &Scene) -> GlyphPlacements {
+    pub fn prepare(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        who: Subscription,
+    ) -> GlyphPlacements {
         let keys = glyphs_in(&scene.commands);
 
         // The glyphs this frame asks for first: no earlier frame drew text without them.
@@ -412,16 +449,24 @@ impl GlyphAtlas {
         // One that was made before this frame ends is drawn by it, and no frame is owed for its
         // arrival. (A held frame waits for them; the others come in between the polls.)
         for key in &fresh {
-            self.arrived.remove(key);
+            self.subscribers[who.0].arrived.remove(key);
         }
 
         let mut placements = GlyphPlacements::new();
+        let mut waiting = HashSet::new();
 
         for key in keys {
-            if let Some(placement) = self.placement(&key) {
-                placements.insert(key, placement);
+            match self.placement(&key) {
+                Some(placement) => {
+                    placements.insert(key, placement);
+                }
+                None => {
+                    waiting.insert(key);
+                }
             }
         }
+
+        self.subscribers[who.0].waiting = waiting;
 
         placements
     }

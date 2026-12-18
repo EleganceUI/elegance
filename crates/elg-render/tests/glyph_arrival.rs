@@ -6,7 +6,7 @@ use common::*;
 use elg_geometry::{CornerRadii, Rect, Size};
 use elg_paint::Color;
 use elg_render::display::{Command, Scene};
-use elg_render::gpu::{FrameOutcome, FrameRenderer, GlyphMode, Renderer, Target};
+use elg_render::gpu::{FrameOutcome, FrameRenderer, GlyphAtlas, GlyphMode, Renderer, Target};
 use elg_text::GlyphCache;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -145,6 +145,30 @@ fn a_frame_that_asks_for_new_glyphs_waits_a_moment_for_them_and_is_drawn_whole()
     assert_eq!(frames.image().unwrap().read_pixels(&context), expected);
     assert!(!frames.needs_frame(), "no glyph is still on its way");
     assert_eq!(frames.render(&context, &scene), FrameOutcome::NoDamage);
+}
+
+#[test]
+fn what_reaches_the_atlas_is_told_to_each_window_that_draws_from_it_on_its_own() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+    let scene = scene_with_text(&fonts, ids[0]);
+
+    let mut atlas = GlyphAtlas::new(&context, fonts, None, None, GlyphMode::Blocking);
+    let (first, second) = (atlas.subscribe(), atlas.subscribe());
+
+    // The first one's frame waits for the fields, so it draws with them, and none is owed to it.
+    atlas.prepare(&context, &scene, first);
+
+    assert!(!atlas.has_arrived(first));
+
+    // The second has not looked since: the text of its windows that was drawn before is drawn again.
+    assert!(atlas.has_arrived(second));
+
+    let told = atlas.take_arrived(second);
+
+    assert!(told.len() >= 4, "{} glyphs were told", told.len());
+    assert!(!atlas.has_arrived(second));
+    assert!(!atlas.has_arrived(first), "taking is for one window only");
 }
 
 #[test]

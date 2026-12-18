@@ -6,8 +6,8 @@ use crate::gpu::retention::share_budget;
 use crate::gpu::{
     Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphMode, GlyphPlacements, GpuContext,
     LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source,
-    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, VideoTextures, build_plan_ahead,
-    build_plan_framed, clear_color,
+    Subscription, TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, VideoTextures,
+    build_plan_ahead, build_plan_framed, clear_color,
 };
 use crate::gpu::{Kind, QuadInstance, ReaderSpec};
 use elg_geometry::Rect;
@@ -67,6 +67,8 @@ pub struct Renderer {
     blur: Blur,
     fonts: Option<Arc<FontLibrary>>,
     atlas: Option<GlyphAtlas>,
+    /// What this renderer is to the atlas it made: the atlas tells each one of its own what arrived.
+    subscription: Subscription,
     glyph_mode: GlyphMode,
     glyph_cache: Option<GlyphCache>,
     glyph_waker: Option<Waker>,
@@ -123,19 +125,23 @@ impl Renderer {
     /// Whether glyph fields are still being made or have been put on the page since text was last
     /// drawn again, so a frame is worth drawing.
     pub fn glyphs_pending(&self) -> bool {
-        self.atlas
-            .as_ref()
-            .is_some_and(|atlas| atlas.is_pending() || atlas.has_arrived())
+        self.atlas.as_ref().is_some_and(|atlas| {
+            atlas.is_pending(self.subscription) || atlas.has_arrived(self.subscription)
+        })
     }
 
     /// Whether glyph fields are still being made or have not been put on the page yet.
     pub fn glyphs_in_flight(&self) -> bool {
-        self.atlas.as_ref().is_some_and(GlyphAtlas::is_pending)
+        self.atlas
+            .as_ref()
+            .is_some_and(|atlas| atlas.is_pending(self.subscription))
     }
 
     /// Whether glyphs were put on the page that no frame has drawn the text of yet.
     pub fn glyphs_arrived(&self) -> bool {
-        self.atlas.as_ref().is_some_and(GlyphAtlas::has_arrived)
+        self.atlas
+            .as_ref()
+            .is_some_and(|atlas| atlas.has_arrived(self.subscription))
     }
 
     /// Puts the glyph fields that are done on the atlas and returns the glyphs that arrived since
@@ -148,7 +154,7 @@ impl Renderer {
         };
 
         atlas.poll(context);
-        atlas.take_arrived()
+        atlas.take_arrived(self.subscription)
     }
 
     /// The glyph atlas, once a frame with text has made it.
@@ -169,6 +175,7 @@ impl Renderer {
             return GlyphPlacements::new();
         }
 
+        let subscription = &mut self.subscription;
         let atlas = self.atlas.get_or_insert_with(|| {
             let mut atlas = GlyphAtlas::new(
                 context,
@@ -182,10 +189,12 @@ impl Renderer {
                 atlas.limit_page(context, initial, max);
             }
 
+            *subscription = atlas.subscribe();
+
             atlas
         });
 
-        atlas.prepare(context, scene)
+        atlas.prepare(context, scene, self.subscription)
     }
 
     /// Whether the quad pipeline exists yet.

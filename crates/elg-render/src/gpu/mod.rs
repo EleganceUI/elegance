@@ -68,7 +68,9 @@ pub use external::{
     withdraw_importer,
 };
 pub use frame::{FrameOutcome, FrameRenderer};
-pub use glyphs::{GlyphAtlas, GlyphMode, GlyphPlacement, GlyphPlacements, key as glyph_key};
+pub use glyphs::{
+    GlyphAtlas, GlyphMode, GlyphPlacement, GlyphPlacements, Subscription, key as glyph_key,
+};
 pub use images::{MipPipeline, TextureCache};
 pub use paths::{MASK_FORMAT, MASK_SAMPLES, MaskKey, PathMask, PathMasks};
 pub use pipeline_cache::{CacheIdentity, DEFAULT_CAP as PIPELINE_CACHE_CAP, PipelineCacheStore};
