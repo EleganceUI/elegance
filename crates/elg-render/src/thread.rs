@@ -624,7 +624,15 @@ impl Worker {
             };
 
             if let Some(window) = self.windows.get_mut(&id) {
-                window.last = Some(frame.clone());
+                // Kept to be drawn again when something of the thread's own asks for it (glyphs that came, tiles
+                // to draw ahead). That is not an exposure of the window, which this frame may have been: drawn
+                // again with the flag, an image that has not changed is shown again at every one of those draws,
+                // and each of them is a commit to the window system that no frame of the UI thread asked for.
+                // An image that could not be shown is owed by `owes_show`.
+                let mut kept = frame.clone();
+
+                kept.show_again = false;
+                window.last = Some(kept);
                 window.unanswered = outcome.is_none().then_some(frame.sequence);
             }
 

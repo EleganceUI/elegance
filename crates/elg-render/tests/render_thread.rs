@@ -1020,3 +1020,50 @@ fn a_window_that_keeps_its_size_is_not_held_back() {
         "{shown} of {posted} frames of a window of one size were shown"
     );
 }
+
+/// A scene with a scroll view, which draws tiles ahead of what it shows.
+fn scrolling(width: f32) -> Arc<Scene> {
+    let rect = Command::Rect(RectCommand {
+        rect: Rect::new(2.0, 2.0, 30.0, 400.0),
+        radii: CornerRadii::default(),
+        fill: ShapeStyle::Color(red()),
+        border: Color::CLEAR,
+        border_width: 0.0,
+    });
+    let scroll = Command::Scroll(elg_render::display::Scroll {
+        id: 7,
+        viewport: Rect::new(0.0, 0.0, width, 40.0),
+        offset: elg_geometry::Point::new(0.0, 0.0),
+        children: vec![rect],
+    });
+
+    Arc::new(Scene {
+        size: Size::new(width, 40.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![scroll],
+    })
+}
+
+#[test]
+fn an_exposed_frame_of_a_scroll_view_is_shown_once_and_not_again_for_each_round_of_tiles_drawn_ahead()
+ {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let scene = scrolling(60.0);
+
+    // Exposed, as every frame of a window being resized is on Wayland.
+    let sequence = h.post(1, &scene, true);
+
+    h.wait(sequence);
+
+    // The thread draws the tiles ahead, in rounds of its own, with nothing new from the UI thread.
+    std::thread::sleep(Duration::from_millis(400));
+
+    assert_eq!(
+        count(&record),
+        1,
+        "the same image was shown {} times for one frame",
+        count(&record)
+    );
+}
