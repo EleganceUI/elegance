@@ -121,7 +121,7 @@ pub use graphics::shapes::{
     Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
 };
 pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
-pub use layout::container::{ContainerLayout, container};
+pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
 pub use layout::modifiers::{
     AspectRatioOptions, ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild,

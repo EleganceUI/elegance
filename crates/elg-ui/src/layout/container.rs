@@ -56,10 +56,88 @@ pub trait ContainerLayout: 'static {
     }
 }
 
+/// What a [`ContainerElement`] asks of a layout: a plain one, or one with a cache of its own.
+trait Host {
+    fn size_that_fits(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size;
+
+    fn place_children(
+        &mut self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    );
+
+    /// The layout of the view, or of something inside it, was invalidated.
+    fn invalidated(&mut self);
+
+    fn inspect_name(&self) -> String;
+}
+
+/// Makes the hosts of a layout, one for each element it is lowered into (a view can be lowered more
+/// than once, and each element has its own cache), and says what lowering needs of the layout.
+trait HostFactory {
+    fn host(&self) -> Box<dyn Host>;
+
+    fn spacer_axis(&self) -> Option<Axis>;
+
+    fn has_rows(&self) -> bool;
+}
+
+struct PlainFactory(Rc<dyn ContainerLayout>);
+
+struct PlainHost(Rc<dyn ContainerLayout>);
+
+impl Host for PlainHost {
+    fn size_that_fits(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        self.0.size_that_fits(layout, proposal, children)
+    }
+
+    fn place_children(
+        &mut self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) {
+        self.0.place_children(layout, bounds, proposal, children);
+    }
+
+    fn invalidated(&mut self) {}
+
+    fn inspect_name(&self) -> String {
+        self.0.inspect_name()
+    }
+}
+
+impl HostFactory for PlainFactory {
+    fn host(&self) -> Box<dyn Host> {
+        Box::new(PlainHost(self.0.clone()))
+    }
+
+    fn spacer_axis(&self) -> Option<Axis> {
+        self.0.spacer_axis()
+    }
+
+    fn has_rows(&self) -> bool {
+        self.0.has_rows()
+    }
+}
+
 /// Hosts a layout. A layout that panics is reported once, and the view then has no size and its
 /// children are not placed, until the layout of it or of something inside it is invalidated.
 struct ContainerElement {
-    layout: Rc<dyn ContainerLayout>,
+    host: Box<dyn Host>,
     failed: bool,
 }
 
@@ -77,7 +155,7 @@ impl ElementKind for ContainerElement {
     }
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
-        out.name = self.layout.inspect_name();
+        out.name = self.host.inspect_name();
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -89,7 +167,7 @@ impl ElementKind for ContainerElement {
         let mut size = Size::default();
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            size = self.layout.size_that_fits(layout, proposal, &children);
+            size = self.host.size_that_fits(layout, proposal, &children);
         });
 
         if self.failed { Size::default() } else { size }
@@ -109,13 +187,14 @@ impl ElementKind for ContainerElement {
         let children = children_of(layout, id);
 
         self.failed = !run_app_code(AppCode::Layout, || {
-            self.layout
+            self.host
                 .place_children(layout, bounds, proposal, &children);
         });
     }
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+        self.host.invalidated();
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
@@ -153,14 +232,14 @@ impl ElementKind for ContainerElement {
 }
 
 struct Container {
-    layout: Rc<dyn ContainerLayout>,
+    layout: Rc<dyn HostFactory>,
     children: Vec<View>,
 }
 
 impl ViewNode for Container {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(ContainerElement {
-            layout: self.layout.clone(),
+            host: self.layout.host(),
             failed: false,
         });
 
@@ -200,7 +279,163 @@ impl ViewNode for Container {
 /// A view that arranges `children` with `layout`.
 pub fn container(layout: impl ContainerLayout, children: Vec<View>) -> View {
     View::new(Container {
-        layout: Rc::new(layout),
+        layout: Rc::new(PlainFactory(Rc::new(layout))),
+        children,
+    })
+}
+
+/// A layout with a cache of its own: a value that it makes from its children once and keeps, so that
+/// measuring and placing, and the passes after, need not work it out again.
+///
+/// Each view has one cache. It is made the first time the layout is asked for a size or to place the
+/// children, and is brought up to date ([`update_cache`](Self::update_cache)) when the layout of the
+/// view, or of something inside it, has been invalidated since: a child came, went or changed its
+/// size. It is not refreshed when only the proposal changes, so it must depend on nothing but the
+/// children.
+pub trait CachedLayout: 'static {
+    /// What the layout keeps.
+    type Cache: 'static;
+
+    /// Makes the cache from the children.
+    fn make_cache(&self, layout: &mut Layout<'_>, children: &[LayoutChild]) -> Self::Cache;
+
+    /// Brings the cache up to date with the children, which have changed. Makes it again unless the
+    /// layout can do better.
+    fn update_cache(
+        &self,
+        cache: &mut Self::Cache,
+        layout: &mut Layout<'_>,
+        children: &[LayoutChild],
+    ) {
+        *cache = self.make_cache(layout, children);
+    }
+
+    /// The size the layout takes for `proposal`. What it answers is kept for each proposal like
+    /// that of a [`ContainerLayout`].
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        cache: &mut Self::Cache,
+    ) -> Size;
+
+    /// Places every child with [`LayoutChild::place`]. `bounds` has the size reported for
+    /// `proposal`.
+    fn place_children(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        cache: &mut Self::Cache,
+    );
+
+    /// The axis along which spacers among the children expand.
+    fn spacer_axis(&self) -> Option<Axis> {
+        None
+    }
+
+    /// The name that a tool that shows the tree gives the view of this layout.
+    fn inspect_name(&self) -> String {
+        let full = std::any::type_name::<Self>();
+        let short = full.rsplit("::").next().unwrap_or(full);
+
+        short.strip_suffix("Layout").unwrap_or(short).to_owned()
+    }
+
+    /// Whether the cells of a list among the children are rows (see
+    /// [`ContainerLayout::has_rows`]).
+    fn has_rows(&self) -> bool {
+        false
+    }
+}
+
+struct CachedFactory<L: CachedLayout>(Rc<L>);
+
+/// The cache of one element. It is taken out while the layout works with it, so that a layout that
+/// panics leaves none, and the next pass makes it again.
+struct CachedHost<L: CachedLayout> {
+    layout: Rc<L>,
+    cache: Option<L::Cache>,
+    stale: bool,
+}
+
+impl<L: CachedLayout> CachedHost<L> {
+    /// The cache, made if there is none and brought up to date if the layout was invalidated.
+    fn ready(&mut self, layout: &mut Layout<'_>, children: &[LayoutChild]) -> &mut L::Cache {
+        let (mut cache, fresh) = match self.cache.take() {
+            Some(cache) => (cache, false),
+            None => (self.layout.make_cache(layout, children), true),
+        };
+
+        if self.stale && !fresh {
+            self.layout.update_cache(&mut cache, layout, children);
+        }
+
+        self.stale = false;
+
+        self.cache.insert(cache)
+    }
+}
+
+impl<L: CachedLayout> Host for CachedHost<L> {
+    fn size_that_fits(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        let layout_of = self.layout.clone();
+        let cache = self.ready(layout, children);
+
+        layout_of.size_that_fits(layout, proposal, children, cache)
+    }
+
+    fn place_children(
+        &mut self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) {
+        let layout_of = self.layout.clone();
+        let cache = self.ready(layout, children);
+
+        layout_of.place_children(layout, bounds, proposal, children, cache);
+    }
+
+    fn invalidated(&mut self) {
+        self.stale = true;
+    }
+
+    fn inspect_name(&self) -> String {
+        self.layout.inspect_name()
+    }
+}
+
+impl<L: CachedLayout> HostFactory for CachedFactory<L> {
+    fn host(&self) -> Box<dyn Host> {
+        Box::new(CachedHost {
+            layout: self.0.clone(),
+            cache: None,
+            stale: false,
+        })
+    }
+
+    fn spacer_axis(&self) -> Option<Axis> {
+        self.0.spacer_axis()
+    }
+
+    fn has_rows(&self) -> bool {
+        self.0.has_rows()
+    }
+}
+
+/// A view that arranges `children` with a layout that has a cache.
+pub fn cached_container(layout: impl CachedLayout, children: Vec<View>) -> View {
+    View::new(Container {
+        layout: Rc::new(CachedFactory(Rc::new(layout))),
         children,
     })
 }
