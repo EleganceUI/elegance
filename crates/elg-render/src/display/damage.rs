@@ -233,6 +233,8 @@ pub fn damage_with(old: Option<&Scene>, new: &Scene, extra: &[Rect]) -> Damage {
 
 /// Like [`damage_with`], for a window that is `pixels` wide and high.
 pub fn damage_in(old: Option<&Scene>, new: &Scene, extra: &[Rect], pixels: (u32, u32)) -> Damage {
+    elg_core::elg_zone!("damage");
+
     let Some(old) = old else {
         return Damage::full_in(pixels);
     };
@@ -268,10 +270,23 @@ pub fn damage_in(old: Option<&Scene>, new: &Scene, extra: &[Rect], pixels: (u32,
         .into_iter()
         .filter_map(|r| to_pixels(r, new.scale, window))
         .collect();
-    Damage {
+    let damage = Damage {
         rects: merge(rects),
+    };
+
+    // Past most of the window, drawing the parts is no cheaper than the whole, and each part is a
+    // pass of its own.
+    let window_area = u64::from(window.0) * u64::from(window.1);
+
+    if damage.area().saturating_mul(100) >= window_area.saturating_mul(WHOLE_ABOVE_PERCENT) {
+        return Damage::full_in(window);
     }
+
+    damage
 }
+
+/// The share of the window, in percent, from which damage is the whole window.
+const WHOLE_ABOVE_PERCENT: u64 = 70;
 
 #[cfg(test)]
 mod tests {
@@ -392,6 +407,23 @@ mod tests {
             r(60.0),
         ]);
         assert_eq!(damage(Some(&old), &new).rects, [px(29, 29, 8, 8)]);
+    }
+
+    #[test]
+    fn damage_over_most_of_the_window_is_the_whole_window_and_a_small_one_is_not() {
+        let (old, small, large) = (
+            scene(vec![rect(5.0, 5.0, 90.0, 90.0, Color::WHITE)]),
+            scene(vec![
+                rect(5.0, 5.0, 90.0, 90.0, Color::WHITE),
+                rect(10.0, 10.0, 20.0, 20.0, Color::BLACK),
+            ]),
+            scene(vec![rect(5.0, 5.0, 90.0, 90.0, Color::BLACK)]),
+        );
+
+        // 484 of 10000 pixels, with the pixel of edge that is drawn around a shape.
+        assert_eq!(damage(Some(&old), &small).rects, [px(9, 9, 22, 22)]);
+        // 8100 of 10000: the whole window, in one rectangle.
+        assert_eq!(damage(Some(&old), &large).rects, [px(0, 0, 100, 100)]);
     }
 
     #[test]
