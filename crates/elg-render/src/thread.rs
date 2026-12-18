@@ -546,16 +546,22 @@ impl Worker {
     fn run(&mut self) {
         loop {
             if let Some(wait) = self.pace_wait() {
+                elg_core::elg_zone!("resize pace wait");
+
                 std::thread::sleep(wait);
             }
 
             // Rest rounds interleave with whatever the UI thread posts: a take that does not wait.
-            let batch = if self.rest_pending() {
-                self.mailbox.take_for(Duration::ZERO)
-            } else if self.retry_pending() {
-                self.mailbox.take_for(RETRY_AFTER)
-            } else {
-                self.mailbox.take()
+            let batch = {
+                elg_core::elg_zone!("wait for frames");
+
+                if self.rest_pending() {
+                    self.mailbox.take_for(Duration::ZERO)
+                } else if self.retry_pending() {
+                    self.mailbox.take_for(RETRY_AFTER)
+                } else {
+                    self.mailbox.take()
+                }
             };
 
             let Some(batch) = batch else { break };

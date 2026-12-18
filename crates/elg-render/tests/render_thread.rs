@@ -2,6 +2,7 @@
 //! one when `ELG_GPU_SOFTWARE=1`) with presenters that keep what they are shown.
 
 use elg_core::Error;
+use elg_core::profile::{Profiler, set_profiler};
 use elg_geometry::{CornerRadii, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Command, RectCommand, Scene};
@@ -15,6 +16,29 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const LONG: Duration = Duration::from_secs(30);
+
+/// Notes the names of the zones that began, in the thread of whoever runs them.
+struct ZoneNames(Mutex<Vec<&'static str>>);
+
+impl Profiler for ZoneNames {
+    fn zone_begin(&self, name: &'static str) {
+        let mut names = self.0.lock().unwrap();
+
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+
+    fn zone_end(&self) {}
+
+    fn plot(&self, _: &'static str, _: i64) {}
+
+    fn frame_mark(&self) {}
+
+    fn message(&self, _: &str) {}
+}
+
+static ZONES: ZoneNames = ZoneNames(Mutex::new(Vec::new()));
 
 type LoseDevice = Arc<dyn Fn() + Send + Sync>;
 
@@ -951,6 +975,8 @@ fn burst(h: &Harness, record: &Arc<Mutex<Record>>, millis: u64, resizing: bool) 
 
 #[test]
 fn a_window_that_is_being_resized_shows_about_one_frame_for_each_refresh_of_its_screen() {
+    set_profiler(&ZONES);
+
     let Some(h) = start() else { return };
     let record = h.add(1);
 
@@ -963,6 +989,12 @@ fn a_window_that_is_being_resized_shows_about_one_frame_for_each_refresh_of_its_
 
     let (posted, shown) = burst(&h, &record, 600, true);
 
+    // The wait is a zone of its own, so that a recording says how much of a resize frame it is.
+    assert!(
+        ZONES.0.lock().unwrap().contains(&"resize pace wait"),
+        "{:?}",
+        ZONES.0.lock().unwrap()
+    );
     assert!(posted > 200, "only {posted} frames were posted");
     assert!(shown >= 5, "only {shown} frames were shown");
     assert!(
