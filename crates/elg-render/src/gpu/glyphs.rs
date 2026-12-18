@@ -436,6 +436,8 @@ impl GlyphAtlas {
                 self.worker.wait_idle(BLOCKING_LIMIT);
             }
             GlyphMode::Held(hold) if any => {
+                elg_core::elg_zone!("glyph hold");
+
                 self.worker.wait_idle(hold);
             }
             GlyphMode::Held(_) | GlyphMode::Background => {}

@@ -323,6 +323,9 @@ impl Run<'_> {
     }
 
     fn turn(&mut self, pacing: Pacing) -> NextTurn {
+        // The work of the turn, not the wait for an event in it.
+        let mut _working = elg_core::profile::Zone::new("turn");
+
         // What the render thread reported is known before the turn; callbacks asked while callbacks
         // were called join it.
         self.collect_results();
@@ -352,7 +355,13 @@ impl Run<'_> {
                 .next_deadline()
                 .map(|due| Duration::from_secs_f64((due - seconds_now()).max(0.0)));
 
-            if let Some(event) = self.platform().wait_event(timeout) {
+            drop(_working);
+
+            let event = self.platform().wait_event(timeout);
+
+            _working = elg_core::profile::Zone::new("turn");
+
+            if let Some(event) = event {
                 self.deliver(event);
             }
         }

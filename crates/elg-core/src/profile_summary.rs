@@ -1,0 +1,193 @@
+//! A profiler that adds up the zones of each thread and says each second where the time went. An app
+//! gets it by running with `ELG_PROFILE=1`; it prints to the standard error stream.
+
+use crate::profile::{Profiler, set_profiler};
+use crate::seconds_now;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// What one zone added up to in the second.
+#[derive(Default, Clone, Copy)]
+struct Total {
+    count: u64,
+    seconds: f64,
+    longest: f64,
+}
+
+/// The zones of one thread, which only it and the reporter touch.
+struct ThreadTotals {
+    name: String,
+    zones: Mutex<HashMap<&'static str, Total>>,
+}
+
+struct Summary {
+    threads: Mutex<Vec<Arc<ThreadTotals>>>,
+    frames: AtomicU64,
+}
+
+thread_local! {
+    /// The zones that are open on this thread, with when each began.
+    static OPEN: RefCell<Vec<(&'static str, f64)>> = const { RefCell::new(Vec::new()) };
+    static MINE: RefCell<Option<Arc<ThreadTotals>>> = const { RefCell::new(None) };
+}
+
+static SUMMARY: Summary = Summary {
+    threads: Mutex::new(Vec::new()),
+    frames: AtomicU64::new(0),
+};
+
+impl Summary {
+    fn mine(&self) -> Arc<ThreadTotals> {
+        MINE.with(|mine| {
+            mine.borrow_mut()
+                .get_or_insert_with(|| {
+                    let thread = std::thread::current();
+                    let totals = Arc::new(ThreadTotals {
+                        name: thread.name().unwrap_or("thread").to_owned(),
+                        zones: Mutex::new(HashMap::new()),
+                    });
+
+                    if let Ok(mut all) = self.threads.lock() {
+                        all.push(totals.clone());
+                    }
+
+                    totals
+                })
+                .clone()
+        })
+    }
+
+    /// What every thread did since the last report, one line each.
+    fn report(&self) -> Vec<String> {
+        let threads = self
+            .threads
+            .lock()
+            .map(|all| all.clone())
+            .unwrap_or_default();
+        let frames = self.frames.swap(0, Ordering::Relaxed);
+        let mut lines = Vec::new();
+
+        for thread in threads {
+            let mut zones: Vec<(&'static str, Total)> = match thread.zones.lock() {
+                Ok(mut zones) => std::mem::take(&mut *zones).into_iter().collect(),
+                Err(_) => continue,
+            };
+
+            zones.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
+
+            let parts: Vec<String> = zones
+                .iter()
+                .take(8)
+                .map(|(name, total)| {
+                    format!(
+                        "{name} {}x {:.1}ms (max {:.1})",
+                        total.count,
+                        total.seconds * 1000.0,
+                        total.longest * 1000.0
+                    )
+                })
+                .collect();
+
+            if !parts.is_empty() {
+                lines.push(format!("[{}] {}", thread.name, parts.join(" | ")));
+            }
+        }
+
+        if frames > 0 {
+            lines.push(format!("frames marked: {frames}"));
+        }
+
+        lines
+    }
+}
+
+impl Profiler for Summary {
+    fn zone_begin(&self, name: &'static str) {
+        OPEN.with(|open| open.borrow_mut().push((name, seconds_now())));
+    }
+
+    fn zone_end(&self) {
+        let Some((name, began)) = OPEN.with(|open| open.borrow_mut().pop()) else {
+            return;
+        };
+        let took = (seconds_now() - began).max(0.0);
+        let mine = self.mine();
+
+        if let Ok(mut zones) = mine.zones.lock() {
+            let total = zones.entry(name).or_default();
+
+            total.count += 1;
+            total.seconds += took;
+            total.longest = total.longest.max(took);
+        }
+    }
+
+    fn plot(&self, _: &'static str, _: i64) {}
+
+    fn frame_mark(&self) {
+        self.frames.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn message(&self, _: &str) {}
+}
+
+/// Installs the summary and the thread that reports it when `ELG_PROFILE` is set to something
+/// other than 0. Zones are inclusive: one inside another counts in both.
+pub fn install_from_env() {
+    let wanted = std::env::var("ELG_PROFILE").is_ok_and(|value| !value.is_empty() && value != "0");
+
+    if !wanted {
+        return;
+    }
+
+    set_profiler(&SUMMARY);
+
+    let started = std::thread::Builder::new()
+        .name("elg-profile".into())
+        .spawn(|| {
+            loop {
+                std::thread::sleep(Duration::from_secs(1));
+
+                for line in SUMMARY.report() {
+                    eprintln!("ELG_PROFILE {line}");
+                }
+            }
+        });
+
+    if started.is_err() {
+        crate::log_warning("the profile summary could not start its thread");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_report_says_how_often_and_how_long_each_zone_ran_on_the_thread_and_starts_over() {
+        let name = "a zone of the summary test";
+
+        for _ in 0..3 {
+            SUMMARY.zone_begin(name);
+            std::thread::sleep(Duration::from_millis(2));
+            SUMMARY.zone_end();
+        }
+
+        let lines = SUMMARY.report();
+        let line = lines
+            .iter()
+            .find(|line| line.contains(name))
+            .expect("the zone is in the report");
+
+        assert!(line.contains("3x"), "{line}");
+
+        // What was said is not said again.
+        assert!(
+            !SUMMARY.report().iter().any(|line| line.contains(name)),
+            "the zone is reported once"
+        );
+    }
+}

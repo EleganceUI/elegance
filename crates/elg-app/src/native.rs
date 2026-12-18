@@ -8,6 +8,9 @@ use std::process::ExitCode;
 
 impl App {
     pub(crate) fn run_here(&self) -> Result<ExitCode, Error> {
+        // ELG_PROFILE=1 says each second where the time went.
+        elg_core::profile_summary::install_from_env();
+
         // Before the platform is made, which only one can be.
         if crate::run::running() {
             return Err(Error::new(

@@ -25,6 +25,8 @@ impl Run<'_> {
         let started = seconds_now();
 
         {
+            elg_core::elg_zone!("build frame");
+
             // Effects written to while a frame is built wait until it is built.
             let _defer = DeferEffects::new();
             let live = &mut self.live[index];

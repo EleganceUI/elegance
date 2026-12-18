@@ -17,6 +17,8 @@ pub mod numeric;
 pub mod os;
 pub mod process;
 pub mod profile;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod profile_summary;
 mod sync;
 pub mod threads;
 pub mod time;

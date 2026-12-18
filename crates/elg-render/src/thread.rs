@@ -534,6 +534,8 @@ impl Worker {
     /// What the thread does with one batch: the commands, then the frames, then what the device and
     /// the windows ask for of their own, and the report of how far it got.
     fn round(&mut self, batch: RenderBatch<RenderCommand>) {
+        elg_core::elg_zone!("render round");
+
         self.turns.fetch_add(1, Ordering::Relaxed);
 
         let mut results = Vec::new();

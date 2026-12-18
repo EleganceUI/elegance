@@ -208,6 +208,9 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   window tests run under `xvfb-run` on the software adapter, at scales 1 and 1.5; `cargo xtask ci`
   does that when `xvfb-run` is installed. Popups are windows of their own on X11 only where a compositing
   manager runs, and the virtual display has none: the tests set `ELG_POPUP_WINDOWS=1` (`0` forces panels in the window).
+- `ELG_PROFILE=1` makes a desktop app say on stderr, each second and for each thread, how often its zones (`elg_zone!`:
+  `turn`, `build frame`, `layout`, `paint`, `render round`, `present`, ...) ran and for how long in all, and the longest.
+  Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow.
 - `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on
   stderr whether the device is lost, to find the work that loses it (run the test with `--nocapture`).
 - Some state is shared between tests. The UI task queue is global to the process, so a test that
