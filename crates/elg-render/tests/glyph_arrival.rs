@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use elg_geometry::{CornerRadii, Rect, Size};
 use elg_paint::Color;
-use elg_render::display::Scene;
+use elg_render::display::{Command, Scene};
 use elg_render::gpu::{FrameOutcome, FrameRenderer, GlyphMode, Renderer, Target};
 use elg_text::GlyphCache;
 use std::sync::Arc;
@@ -189,4 +189,74 @@ fn after_a_lost_device_the_atlas_is_filled_again_from_the_cache() {
     assert_eq!(frames.image().unwrap().read_pixels(&context), before);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn text_that_masks_a_layer_shows_the_content_when_its_glyphs_have_arrived() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+    let mut masked = elg_render::display::Layer {
+        mask: Some(vec![text(
+            &fonts,
+            ids[0],
+            "Late",
+            48.0,
+            (6.0, 4.0),
+            Color::WHITE,
+        )]),
+        ..match layer(Rect::new(0.0, 0.0, 180.0, 90.0), 1.0, Vec::new()) {
+            Command::Layer(layer) => *layer,
+            _ => unreachable!(),
+        }
+    };
+
+    masked.children = vec![rect(
+        Rect::new(0.0, 0.0, 180.0, 90.0),
+        CornerRadii::default(),
+        Color::rgb(1.0, 0.0, 0.0),
+    )];
+
+    let scene = Scene {
+        size: Size::new(180.0, 90.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![Command::Layer(Box::new(masked))],
+    };
+
+    // What a frame that waited for its glyphs looks like.
+    let reference = Target::offscreen(&context, 180, 90);
+    let mut waiting = Renderer::new();
+    waiting.set_fonts(fonts.clone());
+    waiting.render(&context, &scene, &reference);
+    let expected = reference.read_pixels(&context);
+    let red = |pixels: &[u8]| pixels.chunks(4).filter(|p| p[0] > 200 && p[1] < 60).count();
+
+    assert!(
+        red(&expected) > 200,
+        "the waiting frame shows the content through the glyphs"
+    );
+
+    let mut frames = FrameRenderer::new();
+    frames.set_fonts(fonts.clone());
+    frames.set_glyph_mode(GlyphMode::Background);
+
+    frames.render(&context, &scene);
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+
+    while Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        frames.render(&context, &scene);
+
+        if !frames.needs_frame() {
+            break;
+        }
+    }
+
+    let after = frames.image().unwrap().read_pixels(&context);
+
+    assert_eq!(
+        after, expected,
+        "the masked layer is drawn again when the glyphs arrive"
+    );
 }

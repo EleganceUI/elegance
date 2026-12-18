@@ -209,6 +209,34 @@ fn a_mask_shows_the_content_only_where_it_is_opaque() {
 }
 
 #[test]
+fn a_mask_of_text_shows_the_content_where_the_glyphs_are() {
+    let Some(context) = context() else {
+        return;
+    };
+    let fonts = test_fonts();
+    let mut environment = EnvironmentValues::new();
+
+    environment.set::<elg_ui::FontsKey>(Some(fonts.clone()));
+
+    let view = Rectangle
+        .fill(red())
+        .frame(60.0, 40.0)
+        .mask(elg_ui::Text::new("MMMM").font(elg_ui::Font::platform(30.0, elg_ui::Weight::Bold)));
+    let pixels = render_with(&context, &view, environment, Some(fonts));
+
+    let reds = (0..WIDTH as usize)
+        .flat_map(|x| (0..HEIGHT as usize).map(move |y| (x, y)))
+        .filter(|(x, y)| {
+            let pixel = pixels.at(*x, *y);
+
+            pixel[0] > 200 && pixel[1] < 120 && pixel[2] < 120
+        })
+        .count();
+
+    assert!(reds > 100, "only {reds} pixels show the content");
+}
+
+#[test]
 fn a_path_clip_leaves_what_is_outside_the_path_to_the_background() {
     let Some(context) = context() else {
         return;

@@ -188,6 +188,20 @@ pub(crate) fn collect<'a>(
             Command::Layer(layer) => {
                 context.push(Header::Layer(layer));
                 collect(&layer.children, scale, context, out);
+
+                // What masks the layer can change all of the layer, and text that masks it waits for
+                // its glyphs like any other.
+                if let Some(mask) = &layer.mask {
+                    let masking = out.len();
+
+                    collect(mask, scale, context, out);
+
+                    for item in &mut out[masking..] {
+                        item.drawn = layer.bounds;
+                        item.reader = None;
+                    }
+                }
+
                 context.pop();
                 for item in &mut out[start..] {
                     let place = |r: Rect| {
