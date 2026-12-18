@@ -69,6 +69,8 @@ impl Run<'_> {
     /// Tells the render thread how often the screen of the window refreshes, when that has changed, so
     /// that it paces the frames of a window being resized.
     fn tell_refresh_rate(&mut self, index: usize, id: WindowId) {
+        elg_core::elg_zone!("refresh rate");
+
         let rate = self
             .platform()
             .window(id)
@@ -89,6 +91,8 @@ impl Run<'_> {
     }
 
     pub(super) fn request_for(&mut self, index: usize, id: WindowId) -> Option<FrameRequest> {
+        elg_core::elg_zone!("frame request");
+
         let (pixel_size, scale, dark_mode) = {
             let window = self.platform().window(id)?;
 

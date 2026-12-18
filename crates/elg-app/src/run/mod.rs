@@ -365,7 +365,11 @@ impl Run<'_> {
 
             drop(_working);
 
-            let event = self.platform().wait_event(timeout);
+            let event = {
+                elg_core::elg_zone!("wait for an event");
+
+                self.platform().wait_event(timeout)
+            };
 
             _working = elg_core::profile::Zone::new("turn");
 
@@ -374,8 +378,12 @@ impl Run<'_> {
             }
         }
 
-        while let Some(event) = self.platform().poll_event() {
-            self.deliver(event);
+        {
+            elg_core::elg_zone!("events");
+
+            while let Some(event) = self.platform().poll_event() {
+                self.deliver(event);
+            }
         }
 
         flush_effects();
@@ -471,6 +479,8 @@ impl Run<'_> {
                 .max();
 
             if let Some(last) = last {
+                elg_core::elg_zone!("wait for the frame it animates");
+
                 self.wait_render(last, ANIMATION_FRAME_TIMEOUT);
             }
         }
