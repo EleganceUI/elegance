@@ -9,6 +9,7 @@
 //! - `desktop::native`: dialogs, notifications, badge and progress, and the tray icon.
 //! - `media`: cameras and video.
 
+mod accent;
 mod access;
 pub mod controls;
 pub mod desktop;
@@ -25,6 +26,7 @@ pub mod web;
 #[cfg(feature = "system")]
 pub mod windowing;
 
+pub use accent::{AccentAnswer, request_system_accent_color};
 pub use access::{
     AccessNode, AccessRole, AccessSnapshot, AccessibilityAction, AccessibilityActionKind,
     AccessibilityInfo, ToggleState,
@@ -363,6 +365,13 @@ pub trait Platform {
     /// no clipboard.
     fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
         None
+    }
+
+    /// Asks for the accent colour of the system and gives it to `done` when it is known (on any
+    /// thread): `None` where the system has none. A platform that has no word from the system
+    /// answers `None` at once.
+    fn request_accent_color(&self, done: AccentAnswer) {
+        done(None);
     }
 
     /// Gives the screen readers of the window its tree, or what changed of it since the last: a call

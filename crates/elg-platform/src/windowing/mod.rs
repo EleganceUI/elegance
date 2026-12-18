@@ -866,6 +866,10 @@ impl Platform for WinitPlatform {
         })
     }
 
+    fn request_accent_color(&self, done: crate::AccentAnswer) {
+        crate::request_system_accent_color(done);
+    }
+
     fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
         let clipboard = self
             .clipboard

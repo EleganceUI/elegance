@@ -10,6 +10,7 @@ elg-core.workspace = true
 elg-render.workspace = true
 elg-geometry.workspace = true
 elg-media.workspace = true
+elg-paint.workspace = true
 raw-window-handle.workspace = true
 # What `system` brings: the window system (winit), the clipboard and the tree for screen readers.
 arboard = { workspace = true, optional = true }
@@ -67,9 +68,14 @@ ash = { workspace = true, optional = true }
 # The versions are those that accesskit_macos and arboard already use.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSUserDefaults"] }
 block2 = { version = "0.6", optional = true }
+
+# The accent colour that the settings of Windows keep (a value of the registry): the one call of its Win32
+# API that is needed, and the version that is in the lock already (winit uses it).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", default-features = false, optional = true, features = ["Win32_System_Registry"] }
 
 [features]
 # What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and
@@ -92,13 +98,13 @@ system = [
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
     "dep:block2",
+    "dep:windows-sys",
     # The frames of a camera are JPEG.
     "elg-media/image-jpeg",
 ]
 
 [dev-dependencies]
 elg-geometry.workspace = true
-elg-paint.workspace = true
 elg-reactive.workspace = true
 image.workspace = true
 
@@ -137,6 +143,11 @@ required-features = ["system"]
 
 [[test]]
 name = "bus_tray"
+harness = false
+required-features = ["system"]
+
+[[test]]
+name = "bus_accent"
 harness = false
 required-features = ["system"]
 
