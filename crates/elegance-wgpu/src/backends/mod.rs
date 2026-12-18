@@ -11,6 +11,12 @@
 use crate::Error;
 use crate::backend::Backend;
 
+#[cfg(target_os = "windows")]
+mod dx12;
+#[cfg(target_os = "macos")]
+mod metal;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+mod ready;
 #[cfg(target_os = "linux")]
 mod vulkan;
 
@@ -19,6 +25,10 @@ fn backends() -> Vec<&'static dyn Backend> {
     vec![
         #[cfg(target_os = "linux")]
         &vulkan::Vulkan,
+        #[cfg(target_os = "macos")]
+        &metal::Metal,
+        #[cfg(target_os = "windows")]
+        &dx12::Dx12,
     ]
 }
 

@@ -16,6 +16,23 @@ wgpu.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 ash.workspace = true
 
+# macOS: Metal, with the memory shared as an IOSurface.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.3"
+objc2-core-foundation = "0.3.2"
+objc2-io-surface = "0.3.2"
+objc2-metal = { version = "0.3.2", features = ["objc2-io-surface"] }
+
+# Windows: DX12, with the memory and the fence shared as handles.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", default-features = false, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 elg-core.workspace = true
 elg-geometry.workspace = true
