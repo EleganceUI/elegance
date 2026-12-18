@@ -150,19 +150,74 @@ struct TextData {
     width: f32,
     id: Option<ElementId>,
     slot: Option<SelectionSlot>,
+    /// The layouts made lately, newest first: measuring, placing and painting ask for the same text at the
+    /// same width again and again.
+    layouts: RefCell<Vec<KeptLayout>>,
 }
+
+/// A layout, with what it was made from.
+struct KeptLayout {
+    content: String,
+    font: elg_text::FontId,
+    size: u32,
+    line_limit: usize,
+    width: Option<u32>,
+    /// How many faces had their data when it was made: a face that came since may change it.
+    epoch: u64,
+    layout: Rc<TextLayout>,
+}
+
+/// How many layouts a text keeps: the widths a parent asks it for in one frame (its smallest, its
+/// ideal, what it is given) and the one it is drawn at.
+const KEPT_LAYOUTS: usize = 6;
 
 impl TextData {
     /// The text laid out in `width`. None when no font is registered for it.
-    fn laid_out(&self, width: Option<f32>) -> Option<TextLayout> {
+    fn laid_out(&self, width: Option<f32>) -> Option<Rc<TextLayout>> {
         let fonts = self.fonts.as_ref()?;
         let font = fonts.resolve(&self.font)?;
-        let mut options = LayoutOptions::new(font, self.font.size());
+        let width = width.filter(|width| width.is_finite());
+        let size = self.font.size();
+        let epoch = fonts.library().epoch();
+        let key = (size.to_bits(), width.map(f32::to_bits));
 
-        options.max_width = width.filter(|width| width.is_finite());
+        {
+            let kept = self.layouts.borrow();
+
+            if let Some(found) = kept.iter().find(|kept| {
+                (kept.size, kept.width) == key
+                    && kept.font == font
+                    && kept.line_limit == self.line_limit
+                    && kept.epoch == epoch
+                    && kept.content == self.content
+            }) {
+                return Some(found.layout.clone());
+            }
+        }
+
+        let mut options = LayoutOptions::new(font, size);
+
+        options.max_width = width;
         options.line_limit = (self.line_limit > 0).then_some(self.line_limit);
 
-        fonts.library().layout(&self.content, &options)
+        let layout = Rc::new(fonts.library().layout(&self.content, &options)?);
+        let mut kept = self.layouts.borrow_mut();
+
+        kept.insert(
+            0,
+            KeptLayout {
+                content: self.content.clone(),
+                font,
+                size: key.0,
+                line_limit: self.line_limit,
+                width: key.1,
+                epoch,
+                layout: layout.clone(),
+            },
+        );
+        kept.truncate(KEPT_LAYOUTS);
+
+        Some(layout)
     }
 
     /// The selected bytes, from the start to the end; none when nothing is selected.
@@ -493,6 +548,7 @@ impl ViewNode for Text {
             width: 0.0,
             id: None,
             slot,
+            layouts: RefCell::new(Vec::new()),
         }));
         let handler: crate::events::target::HandlerRef =
             Rc::new(RefCell::new(TextSelector { data: data.clone() }));
