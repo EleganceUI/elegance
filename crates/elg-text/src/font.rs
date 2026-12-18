@@ -223,6 +223,8 @@ pub struct FontLibrary {
     pub(crate) colour: crate::colour::ColourCache,
     /// The same for glyphs drawn as pictures.
     pub(crate) bitmaps: crate::bitmap::BitmapCache,
+    /// Paragraphs of plain text that were shaped.
+    pub(crate) shaping: crate::layout::ShapeMemo,
     /// Counts the pending faces that got their data (see [`FontLibrary::epoch`]).
     epoch: std::sync::atomic::AtomicU64,
 }
@@ -259,6 +261,7 @@ impl FontLibrary {
         })?;
         let id = FontId(self.fonts.len() as u64);
 
+        self.shaping.forget();
         self.fonts.push(FontEntry {
             description,
             index,

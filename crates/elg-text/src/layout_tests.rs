@@ -410,3 +410,49 @@ fn unknown_fonts_and_bad_options_do_not_panic() {
         assert!(!layout.lines().is_empty());
     }
 }
+
+#[test]
+fn text_laid_out_at_many_widths_is_shaped_once_and_wraps_as_if_it_were_new() {
+    let (library, regular, _) = library();
+    let text = "A line of words that wraps at a narrow width and not at a wide one";
+
+    for width in [60.0, 90.0, 120.0, 200.0, 400.0, 90.0] {
+        let mut sized = options(regular);
+
+        sized.max_width = Some(width);
+
+        let layout = library.layout(text, &sized).unwrap();
+
+        // A library that never saw the text shapes it for itself.
+        let (fresh, fresh_regular, _) = crate::tests::library();
+        let mut fresh_options = options(fresh_regular);
+
+        fresh_options.max_width = Some(width);
+
+        let expected = fresh.layout(text, &fresh_options).unwrap();
+
+        assert_eq!(layout.lines().len(), expected.lines().len(), "at {width}");
+        assert_eq!(layout.size(), expected.size(), "at {width}");
+
+        for index in 0..layout.lines().len() {
+            assert_eq!(
+                line_text(text, &layout, index),
+                line_text(text, &expected, index)
+            );
+        }
+    }
+
+    assert_eq!(library.shaping.len(), 1, "one paragraph, shaped once");
+}
+
+#[test]
+fn what_was_shaped_is_forgotten_when_a_fallback_is_added() {
+    let (mut library, regular, bold) = library();
+
+    library.layout("Hello", &options(regular)).unwrap();
+    assert_eq!(library.shaping.len(), 1);
+
+    library.add_fallback(bold);
+
+    assert_eq!(library.shaping.len(), 0, "text may be shaped otherwise now");
+}

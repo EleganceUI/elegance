@@ -121,11 +121,14 @@ impl FontLibrary {
     /// Says that the glyphs of `font` are icons: text in it never falls back to another font.
     pub fn mark_icon_font(&mut self, font: FontId) {
         self.fallbacks.icons.push(font);
+        self.shaping.forget();
     }
 
     /// Forgets which font was found for each character: a font was added, or one that was pending
     /// has its data now, and what had no font may have one.
     pub(crate) fn forget_found(&self) {
+        self.shaping.forget();
+
         if let Ok(mut found) = self.fallbacks.found.lock() {
             found.clear();
         }

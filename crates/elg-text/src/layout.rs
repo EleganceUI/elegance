@@ -118,6 +118,47 @@ pub struct TextLayout {
     text_len: usize,
 }
 
+/// Plain paragraphs that were shaped, kept so that text that is measured, placed and drawn again (as
+/// it is at every width of a window being resized) is shaped once and wrapped each time.
+#[derive(Default)]
+pub(crate) struct ShapeMemo {
+    entries: std::sync::Mutex<std::collections::HashMap<MemoKey, std::sync::Arc<KeptParagraph>>>,
+}
+
+/// What a paragraph's shaping depends on. A font that was registered, or whose data arrived, since
+/// is a reason to shape again: they are told by the epoch, and by `forget`.
+#[derive(PartialEq, Eq, Hash)]
+struct MemoKey {
+    font: FontId,
+    size: u32,
+    epoch: u64,
+    text: String,
+}
+
+/// The shaping of a paragraph, which is the same at every width.
+struct KeptParagraph {
+    glyphs: Vec<ShapedGlyph>,
+    breaks: Vec<BreakGlyph>,
+}
+
+/// Most paragraphs the memo holds before it starts over.
+const MEMO_LIMIT: usize = 4096;
+
+impl ShapeMemo {
+    /// How many paragraphs are kept.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.lock().map_or(0, |entries| entries.len())
+    }
+
+    /// Drops everything: the fonts that shape text changed.
+    pub(crate) fn forget(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.clear();
+        }
+    }
+}
+
 /// A paragraph, shaped and broken into lines, before the line limit is applied.
 struct Paragraph {
     /// Byte offset of the paragraph in the text.
@@ -271,6 +312,71 @@ impl FontLibrary {
         runs
     }
 
+    /// The glyphs, the run and placeholder mark of each, and the break opportunities of the paragraph
+    /// `body`, which begins at byte `start` of `text`. Plain text (no runs) is shaped once.
+    #[allow(clippy::type_complexity)]
+    fn shaped_paragraph(
+        &self,
+        text: &str,
+        body: &str,
+        start: usize,
+        runs: &[CleanRun],
+        font: FontId,
+        size: f32,
+    ) -> Option<(Vec<ShapedGlyph>, Vec<u32>, Vec<bool>, Vec<BreakGlyph>)> {
+        let key = runs.is_empty().then(|| MemoKey {
+            font,
+            size: size.to_bits(),
+            epoch: self.epoch(),
+            text: body.to_owned(),
+        });
+
+        if let Some(key) = &key
+            && let Ok(entries) = self.shaping.entries.lock()
+            && let Some(kept) = entries.get(key)
+        {
+            let glyphs = kept.glyphs.clone();
+            let count = glyphs.len();
+
+            return Some((
+                glyphs,
+                vec![0; count],
+                vec![false; count],
+                kept.breaks.clone(),
+            ));
+        }
+
+        let Shaped {
+            glyphs,
+            runs: glyph_runs,
+            placeholders,
+            pieces,
+        } = self.shape_paragraph(text, start..start + body.len(), runs, font, size)?;
+        let mut breaks = break_glyphs(body, &glyphs);
+
+        styled::mark_breaks(&mut breaks, &pieces);
+
+        if let Some(key) = key
+            && glyph_runs.iter().all(|run| *run == 0)
+            && placeholders.iter().all(|placeholder| !placeholder)
+            && let Ok(mut entries) = self.shaping.entries.lock()
+        {
+            if entries.len() >= MEMO_LIMIT {
+                entries.clear();
+            }
+
+            entries.insert(
+                key,
+                std::sync::Arc::new(KeptParagraph {
+                    glyphs: glyphs.clone(),
+                    breaks: breaks.clone(),
+                }),
+            );
+        }
+
+        Some((glyphs, glyph_runs, placeholders, breaks))
+    }
+
     /// Splits `text` at line breaks, shapes each paragraph and breaks it into lines.
     fn paragraphs(
         &self,
@@ -287,16 +393,8 @@ impl FontLibrary {
             let after_piece = start + piece.len();
             let body = piece.strip_suffix('\r').unwrap_or(piece);
 
-            let Shaped {
-                glyphs,
-                runs: glyph_runs,
-                placeholders,
-                pieces,
-            } = self.shape_paragraph(text, start..start + body.len(), runs, font, size)?;
-            let mut breaks = break_glyphs(body, &glyphs);
-
-            styled::mark_breaks(&mut breaks, &pieces);
-
+            let (glyphs, glyph_runs, placeholders, breaks) =
+                self.shaped_paragraph(text, body, start, runs, font, size)?;
             let lines = wrap(&breaks, max_width);
 
             paragraphs.push(Paragraph {
