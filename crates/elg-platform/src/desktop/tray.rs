@@ -12,14 +12,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// One entry of the menu of a tray icon. An empty title is a separator.
 pub struct TrayMenuItem {
     pub title: String,
-    pub(crate) action: Option<Box<dyn FnMut()>>,
+    /// What it does when it is chosen.
+    pub action: Option<Box<dyn FnMut()>>,
     /// A check box, initially checked or not.
     pub checked: Option<bool>,
-    pub(crate) toggled: Option<Box<dyn FnMut(bool)>>,
+    /// Told the new state when a check box is chosen.
+    pub toggled: Option<Box<dyn FnMut(bool)>>,
     /// Whether it can be chosen: otherwise it is shown dimmed.
     pub enabled: bool,
     /// Not empty: the entry opens this menu instead.
     pub submenu: Vec<TrayMenuItem>,
+}
+
+impl Default for TrayMenuItem {
+    /// A separator, which can be chosen once it has a title and an action.
+    fn default() -> Self {
+        Self::blank("")
+    }
 }
 
 impl TrayMenuItem {

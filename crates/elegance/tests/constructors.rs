@@ -98,3 +98,29 @@ fn a_spacer_called_as_a_function_fills_what_it_is_offered() {
 
     assert_eq!(size_of(spacer.into_view()), (200.0, 300.0));
 }
+
+#[test]
+fn if_is_a_function_with_an_else_and_a_head_of_the_dsl_with_or_without_one() {
+    let shown = State::new(true);
+    let called = If(shown, Rectangle().frame(30, 10), ());
+    let with_else = If(false, Rectangle().frame(30, 10), Rectangle().frame(5, 5));
+    let written = elg! { If(shown, Rectangle().frame(30, 10)) };
+    let both = elg! { If(false, Rectangle().frame(30, 10), Rectangle().frame(5, 5)) };
+
+    assert_eq!(size_of(called), (30.0, 10.0));
+    assert_eq!(size_of(with_else), (5.0, 5.0));
+    assert_eq!(size_of(written.into_view()), (30.0, 10.0));
+    assert_eq!(size_of(both.into_view()), (5.0, 5.0));
+}
+
+#[test]
+fn computed_is_a_function_of_the_reactive_layer() {
+    let count = State::new(2);
+    let doubled = computed(move || count.get() * 2);
+
+    assert_eq!(doubled.get(), 4);
+
+    count.set(5);
+
+    assert_eq!(doubled.get(), 10);
+}

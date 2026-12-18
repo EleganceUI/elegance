@@ -32,6 +32,12 @@ use elg_core::{AppCode, run_app_code, throw_usage};
 use runtime::{Kind, Outcome};
 use std::rc::Weak;
 
+/// A value computed from other state, kept until what it read changes: `let doubled = computed(move ||
+/// count.get() * 2);`
+pub fn computed<T: PartialEq + 'static>(function: impl Fn() -> T + 'static) -> Computed<T> {
+    Computed::new(function)
+}
+
 /// Starts an effect owned by the current scope: it runs now, and again after a flush whenever
 /// something it read changed. Panics with a usage error when no scope is current.
 pub fn effect(f: impl FnMut() + 'static) {

@@ -42,3 +42,17 @@ constructor!(Label for elg_ui::Label; title: A, icon: B);
 constructor!(Submenu for elg_ui::Submenu; title: A, menu: B);
 constructor!(PathShape for crate::shapes::PathShape; path: A, options: B);
 constructor!(CustomShape for crate::shapes::CustomShape; path: A, fill_rule: B);
+
+/// `If(condition, then, otherwise)`: `then` while `condition` is true and `otherwise` while it is
+/// not, which is `()` for nothing. The DSL's `If(condition, then)` has no `otherwise`.
+pub fn If(
+    condition: impl elg_ui::IntoProp<bool>,
+    then: impl elg_ui::IntoView,
+    otherwise: impl elg_ui::IntoView,
+) -> elg_ui::View {
+    use elg_ui::IntoView;
+
+    elg_ui::If::new(condition, then)
+        .otherwise(otherwise)
+        .into_view()
+}

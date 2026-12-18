@@ -64,6 +64,20 @@ pub struct Pose {
     pub anchor_y: f32,
 }
 
+impl Default for Pose {
+    /// The view in place: opaque, not scaled or moved.
+    fn default() -> Self {
+        Self {
+            opacity: 1.0,
+            scale: 1.0,
+            x: 0.0,
+            y: 0.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+        }
+    }
+}
+
 /// The look of a view as it appears and as it disappears.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Transition {

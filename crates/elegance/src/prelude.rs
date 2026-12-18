@@ -5,7 +5,7 @@ pub use crate::asset;
 // The elements as functions, for where one is an argument: they shadow the types of the same names
 // that the glob below brings in, in the namespace of values only.
 pub use crate::constructors::{
-    Canvas, Capsule, Circle, CustomShape, EmptyView, Image, Label, PathShape, Rectangle,
+    Canvas, Capsule, Circle, CustomShape, EmptyView, If, Image, Label, PathShape, Rectangle,
     RoundedRectangle, Separator, Spacer, Submenu, Text,
 };
 // The types of those that are made by a call of the DSL, which it names as `Name::elg_new`: a type and a

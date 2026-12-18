@@ -92,6 +92,13 @@ pub struct PointerEvent {
     pub window_location: Point,
 }
 
+impl Default for PointerEvent {
+    /// A move to the top left corner, of the left button, for a single click.
+    fn default() -> Self {
+        Self::new(PointerKind::Move, Point::default())
+    }
+}
+
 impl PointerEvent {
     /// An event at `location` of the left button, for a single click.
     pub fn new(kind: PointerKind, location: Point) -> Self {
@@ -206,6 +213,19 @@ pub struct ClickEvent {
     pub button: PointerButton,
     pub modifiers: Modifiers,
     pub click_count: u32,
+}
+
+impl Default for ClickEvent {
+    /// A single click of the left button at the top left corner.
+    fn default() -> Self {
+        Self {
+            location: Point::default(),
+            window_location: Point::default(),
+            button: PointerButton::Left,
+            modifiers: Modifiers::default(),
+            click_count: 1,
+        }
+    }
 }
 
 /// Which clicks a click handler takes.

@@ -564,3 +564,23 @@ impl ElgNew<(VideoPlayer,)> for VideoControls {
         VideoControls::new(&player)
     }
 }
+
+/// `If(condition, then)` of the DSL: `then` while the condition is true, and nothing while it is not.
+impl<C: IntoProp<bool>, T: IntoView> ElgNew<(C, T)> for elg_ui::If {
+    type Out = View;
+
+    fn elg_new((condition, then): (C, T)) -> View {
+        elg_ui::If::new(condition, then).into_view()
+    }
+}
+
+/// `If(condition, then, otherwise)` of the DSL.
+impl<C: IntoProp<bool>, T: IntoView, E: IntoView> ElgNew<(C, T, E)> for elg_ui::If {
+    type Out = View;
+
+    fn elg_new((condition, then, otherwise): (C, T, E)) -> View {
+        elg_ui::If::new(condition, then)
+            .otherwise(otherwise)
+            .into_view()
+    }
+}
