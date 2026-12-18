@@ -219,10 +219,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
   drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
   then waits in the compositor) shows what it comes to.
-- A window whose swapchain is made again for an image (a new size, or a surface that says it no longer fits) is shown no
-  oftener than every 1.05 refreshes of its screen, counted from the start of showing (`RESIZE_PACE` in `elg-render/src/thread.rs`):
-  nothing holds a thread back across swapchains, and the compositor queues what it cannot show. `ELG_RESIZE_PACE=after` is the
-  earlier rule (after a new size only, 1.15 refreshes from when the image was shown), for comparing with `ELG_PROFILE=1`.
+- `ELG_RESIZE_PACE=start` counts the wait after a frame of a new size from when the frame began, not from when it was
+  shown (see `RESIZE_PACE` in `elg-render/src/thread.rs`); for comparing the two with `ELG_PROFILE=1`.
 - `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on
   stderr whether the device is lost, to find the work that loses it (run the test with `--nocapture`).
 - Some state is shared between tests. The UI task queue is global to the process, so a test that
