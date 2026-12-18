@@ -94,7 +94,7 @@ impl<T: 'static> Computed<T> {
         Self::build(function, |_, _| false)
     }
 
-    fn read<R>(inner: &ComputedInner<T>, f: impl FnOnce(&T) -> R) -> R {
+    fn read_with<R>(inner: &ComputedInner<T>, f: impl FnOnce(&T) -> R) -> R {
         if let Some(payload) = inner.cell.error.borrow().as_ref() {
             resume_unwind(AppException::duplicate_payload(payload.as_ref()));
         }
@@ -110,7 +110,7 @@ impl<T: 'static> Computed<T> {
 
         with_runtime(|rt| rt.track(inner.id));
 
-        Self::read(&inner, f)
+        Self::read_with(&inner, f)
     }
 
     /// Reads the value through `f` without depending on it.
@@ -119,7 +119,29 @@ impl<T: 'static> Computed<T> {
 
         with_runtime(|rt| rt.refresh(inner.id));
 
-        Self::read(&inner, f)
+        Self::read_with(&inner, f)
+    }
+
+    /// The value held by reference, depending on it. Rethrows what the function panicked with. The
+    /// guard stays valid when the value is computed again.
+    pub fn read(&self) -> crate::guards::ReadRef<T> {
+        let inner = self.inner();
+
+        with_runtime(|rt| rt.track(inner.id));
+
+        Self::read_shared(&inner)
+    }
+
+    fn read_shared(inner: &ComputedInner<T>) -> crate::guards::ReadRef<T> {
+        if let Some(payload) = inner.cell.error.borrow().as_ref() {
+            resume_unwind(AppException::duplicate_payload(payload.as_ref()));
+        }
+
+        let value = inner.cell.value.borrow().clone();
+
+        crate::guards::ReadRef::shared(
+            value.expect("a computed value that did not panic holds a value"),
+        )
     }
 }
 
@@ -194,13 +216,22 @@ impl<T: 'static> Binding<T> {
         }
     }
 
-    /// Reads, changes and writes back. The three steps are not atomic.
-    pub fn update(&self, f: impl FnOnce(T) -> T) {
-        self.set(f(self.get()));
+    /// A binding that reads through `getter` and ignores writes.
+    pub fn read_only(getter: impl Fn() -> T + 'static) -> Self {
+        Self::new(getter, |_| {})
     }
 }
 
 impl<T: Clone + 'static> Binding<T> {
+    /// Reads, changes in place and writes back: `binding.update(|value| value.push(1))`. The three
+    /// steps are not atomic.
+    pub fn update(&self, f: impl FnOnce(&mut T)) {
+        let mut value = self.get();
+
+        f(&mut value);
+        self.set(value);
+    }
+
     /// A binding that always reads `value` and ignores writes.
     pub fn constant(value: T) -> Self {
         Self::new(move || value.clone(), |_| {})
@@ -212,6 +243,27 @@ impl<T: Clone + PartialEq + 'static> State<T> {
     pub fn binding(&self) -> Binding<T> {
         let (read, write) = (*self, *self);
         Binding::new(move || read.get(), move |value| write.set(value))
+    }
+}
+
+/// `Binding::from(state)`, as [`State::binding`].
+impl<T: Clone + PartialEq + 'static> From<State<T>> for Binding<T> {
+    fn from(state: State<T>) -> Self {
+        state.binding()
+    }
+}
+
+/// `count += 1` through a binding, as for a state.
+impl<T: std::ops::AddAssign<U> + Clone + 'static, U> std::ops::AddAssign<U> for Binding<T> {
+    fn add_assign(&mut self, amount: U) {
+        self.update(|value| *value += amount);
+    }
+}
+
+/// `count -= 1` through a binding.
+impl<T: std::ops::SubAssign<U> + Clone + 'static, U> std::ops::SubAssign<U> for Binding<T> {
+    fn sub_assign(&mut self, amount: U) {
+        self.update(|value| *value -= amount);
     }
 }
 

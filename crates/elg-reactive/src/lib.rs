@@ -5,6 +5,7 @@
 
 mod arena;
 mod computed;
+mod guards;
 mod runtime;
 mod scope;
 mod state;
@@ -16,6 +17,7 @@ use std::rc::Rc;
 
 pub use arena::live_handles;
 pub use computed::{Binding, Computed, Signal};
+pub use guards::{ReadRef, WriteRef};
 pub use runtime::Transaction;
 pub use scope::{
     Scope, ScopeGuard, ScopeRef, current_scope_ref, has_scope, on_scope_end, without_scope,

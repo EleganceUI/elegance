@@ -448,7 +448,7 @@ fn bindings_read_and_write_their_state_and_constants_ignore_writes() {
     let state = State::new(1);
     let binding = state.binding();
     binding.set(4);
-    binding.update(|v| v + 1);
+    binding.update(|v| *v += 1);
     assert_eq!((state.get(), binding.get()), (5, 5));
     let constant = Binding::constant(9);
     constant.set(1);
@@ -780,4 +780,124 @@ fn making_and_ending_scopes_over_and_over_keeps_nothing() {
     }
 
     assert_eq!(live_handles(), before);
+}
+
+#[test]
+fn a_read_guard_depends_on_the_state_and_a_write_guard_tells_what_read_it_when_it_is_dropped() {
+    let _owner = owner();
+    let (todos, runs) = (State::new(vec![1]), log());
+    let (t, r) = (todos, runs.clone());
+
+    effect(move || push(&r, format!("{:?}", *t.read())));
+
+    assert_eq!(*runs.borrow(), ["[1]"]);
+
+    // Told once the guard is dropped, and not before.
+    {
+        let mut guard = todos.write();
+
+        guard.push(2);
+        guard.push(3);
+        flush_effects();
+
+        assert_eq!(
+            runs.borrow().len(),
+            1,
+            "nothing runs while the guard is held"
+        );
+    }
+
+    flush_effects();
+
+    assert_eq!(*runs.borrow(), ["[1]", "[1, 2, 3]"]);
+
+    // It counts as a change whether or not the value differs, as `update` does.
+    let _ = todos.write();
+    flush_effects();
+
+    assert_eq!(runs.borrow().len(), 3);
+}
+
+#[test]
+fn a_write_while_the_value_is_read_is_a_usage_error_and_the_guard_ends_the_borrow_when_dropped() {
+    let state = State::new(1);
+    let reading = state.read();
+    let written = catch_unwind(AssertUnwindSafe(|| {
+        let _ = state.write();
+    }));
+
+    assert!(written.is_err());
+    assert_eq!(*reading, 1);
+
+    drop(reading);
+    *state.write() += 1;
+
+    assert_eq!(state.get(), 2);
+}
+
+#[test]
+fn a_state_flips_maps_and_compares_by_handle() {
+    let _owner = owner();
+    let flag = State::new(false);
+    let words = State::new(String::new());
+    let empty = words.map(String::is_empty);
+
+    assert!(empty.get());
+
+    words.write().push('a');
+
+    assert!(!empty.get());
+
+    flag.toggle();
+
+    assert!(flag.get());
+
+    let same = flag;
+
+    assert_eq!(flag, same);
+    assert_ne!(flag, State::new(true));
+    assert_eq!(State::<i32>::default().get(), 0);
+    assert_eq!(format!("{flag:?}"), "true");
+
+    flag.dispose();
+
+    assert!(!same.is_alive());
+    assert_eq!(format!("{same:?}"), "State(stale)");
+}
+
+#[test]
+fn a_computed_value_is_held_by_reference_and_stays_valid_when_it_is_computed_again() {
+    let _owner = owner();
+    let source = State::new(2);
+    let doubled = Computed::new(move || source.get() * 2);
+    let held = doubled.read();
+
+    source.set(5);
+
+    assert_eq!(*held, 4, "what was held is what it was");
+    assert_eq!(*doubled.read(), 10);
+}
+
+#[test]
+fn a_binding_is_made_of_a_state_changes_in_place_and_adds_and_subtracts() {
+    let state = State::new(vec![1]);
+    let binding = Binding::from(state);
+
+    binding.update(|list| list.push(2));
+
+    assert_eq!(state.get(), [1, 2]);
+
+    let count = State::new(10);
+    let mut through = Binding::from(count);
+
+    through += 5;
+    through -= 3;
+
+    assert_eq!(count.get(), 12);
+
+    let fixed = Binding::read_only(|| 7);
+
+    fixed.set(1);
+
+    assert_eq!(fixed.get(), 7);
 }

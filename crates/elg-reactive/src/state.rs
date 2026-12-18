@@ -1,6 +1,8 @@
 //! Signals: values that effects and computed values can depend on.
 
 use crate::arena::{self, Handle};
+use crate::computed::Computed;
+use crate::guards::{ReadRef, WriteRef};
 use crate::runtime::{Kind, NodeId, try_with_runtime, with_runtime};
 use std::cell::RefCell;
 use std::marker::PhantomData;
@@ -79,6 +81,49 @@ impl<T: 'static> State<T> {
         arena::free(self.handle);
     }
 
+    /// Whether the state is still there: its scope has not ended and it was not disposed.
+    pub fn is_alive(&self) -> bool {
+        self.try_inner().is_some()
+    }
+
+    /// The value held by reference, depending on it: `todos.read().is_empty()`, `*count.read()`.
+    /// Drop the guard before writing the state.
+    #[track_caller]
+    pub fn read(&self) -> ReadRef<T> {
+        let inner = self.inner();
+
+        with_runtime(|rt| rt.track(inner.id));
+
+        let value = inner.value.borrow();
+
+        // SAFETY: the borrow is of the cell inside `inner`, which the guard keeps alive.
+        unsafe { ReadRef::borrowed(value, inner.clone()) }
+    }
+
+    /// The value held for changing: `*count.write() += 1`, `todos.write().push(todo)`. What read the
+    /// state is told it changed when the guard is dropped, whether or not the value differs. A write
+    /// while the value is held by [`read`](State::read) or [`with`](State::with) is a usage error, and so
+    /// is one through a state that is not there any more.
+    #[track_caller]
+    pub fn write(&self) -> WriteRef<T> {
+        let inner = self.inner();
+        let value = inner
+            .value
+            .try_borrow_mut()
+            .expect("a state is written while it is being read");
+
+        // SAFETY: the borrow is of the cell inside `inner`, which the guard keeps alive.
+        unsafe { WriteRef::borrowed(value, inner.id, inner.clone()) }
+    }
+
+    /// A value derived from this state, computed again when it changes:
+    /// `.disabled(draft.map(String::is_empty))`.
+    pub fn map<R: PartialEq + 'static>(&self, f: impl Fn(&T) -> R + 'static) -> Computed<R> {
+        let state = *self;
+
+        Computed::new(move || state.with(&f))
+    }
+
     /// Reads the value through `f`, depending on it.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         let inner = self.inner();
@@ -129,6 +174,13 @@ impl<T: Clone + 'static> State<T> {
     }
 }
 
+impl<T: std::ops::Not<Output = T> + Clone + 'static> State<T> {
+    /// Flips a `bool`, or anything with `!`.
+    pub fn toggle(&self) {
+        self.update(|value| *value = !value.clone());
+    }
+}
+
 impl<T: PartialEq + 'static> State<T> {
     /// Replaces the value. Counts as a change only when the new value differs from the old one.
     pub fn set(&self, value: T) {
@@ -164,5 +216,31 @@ impl<T: std::ops::SubAssign<U> + 'static, U> std::ops::SubAssign<U> for State<T>
 impl<T: std::fmt::Display + 'static> std::fmt::Display for State<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.with(|value| value.fmt(f))
+    }
+}
+
+/// Two handles are equal when they are the same state.
+impl<T: 'static> PartialEq for State<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.handle == other.handle
+    }
+}
+
+impl<T: 'static> Eq for State<T> {}
+
+/// A new state holding the default value.
+impl<T: Default + 'static> Default for State<T> {
+    fn default() -> Self {
+        Self::new(T::default())
+    }
+}
+
+/// A state formats as the value it holds, as `with` reads it.
+impl<T: std::fmt::Debug + 'static> std::fmt::Debug for State<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.try_inner() {
+            Some(_) => self.with(|value| value.fmt(f)),
+            None => f.write_str("State(stale)"),
+        }
     }
 }
