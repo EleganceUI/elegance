@@ -32,6 +32,14 @@ impl UnitPoint {
     pub const LEADING: Self = Self::new(0.0, 0.5);
     /// The middle of the trailing edge.
     pub const TRAILING: Self = Self::new(1.0, 0.5);
+    /// The top-leading corner.
+    pub const TOP_LEADING: Self = Self::new(0.0, 0.0);
+    /// The top-trailing corner.
+    pub const TOP_TRAILING: Self = Self::new(1.0, 0.0);
+    /// The bottom-leading corner.
+    pub const BOTTOM_LEADING: Self = Self::new(0.0, 1.0);
+    /// The bottom-trailing corner.
+    pub const BOTTOM_TRAILING: Self = Self::new(1.0, 1.0);
 
     /// A point from its two fractions.
     pub const fn new(x: f32, y: f32) -> Self {
@@ -63,12 +71,24 @@ impl GradientStop {
     }
 }
 
+/// Stops from the stops themselves.
+impl From<Vec<GradientStop>> for Stops {
+    fn from(stops: Vec<GradientStop>) -> Self {
+        Self(stops)
+    }
+}
+
 /// Colours along a gradient. Stops need not be sorted; the end colours continue past the first and
 /// last stop.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Stops(pub Vec<GradientStop>);
 
 impl Stops {
+    /// Evenly spaced stops from any number of colours.
+    pub fn of(colors: impl IntoIterator<Item = Color>) -> Self {
+        Self::evenly(&colors.into_iter().collect::<Vec<_>>())
+    }
+
     /// Evenly spaced stops from `colors`.
     pub fn evenly(colors: &[Color]) -> Self {
         let last = colors.len().saturating_sub(1).max(1) as f32;
@@ -163,6 +183,30 @@ pub struct LinearGradient {
     pub end: UnitPoint,
 }
 
+impl LinearGradient {
+    /// A gradient of `stops` from `start` to `end`.
+    pub fn new(stops: impl Into<Stops>, start: UnitPoint, end: UnitPoint) -> Self {
+        Self {
+            stops: stops.into(),
+            start,
+            end,
+        }
+    }
+
+    /// Evenly spaced colours, from the top to the bottom.
+    pub fn colors(colors: impl IntoIterator<Item = Color>) -> Self {
+        Self::new(Stops::of(colors), UnitPoint::TOP, UnitPoint::BOTTOM)
+    }
+
+    /// The same gradient from `start` to `end`.
+    pub fn from_to(mut self, start: impl Into<UnitPoint>, end: impl Into<UnitPoint>) -> Self {
+        self.start = start.into();
+        self.end = end.into();
+
+        self
+    }
+}
+
 /// Colours that change with the distance from a centre, in points.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RadialGradient {
@@ -174,6 +218,28 @@ pub struct RadialGradient {
     pub start_radius: f32,
     /// The distance at location 1, in points.
     pub end_radius: f32,
+}
+
+impl RadialGradient {
+    /// A gradient of `stops` around `center`, from `start_radius` to `end_radius` points.
+    pub fn new(
+        stops: impl Into<Stops>,
+        center: UnitPoint,
+        start_radius: f32,
+        end_radius: f32,
+    ) -> Self {
+        Self {
+            stops: stops.into(),
+            center,
+            start_radius,
+            end_radius,
+        }
+    }
+
+    /// Evenly spaced colours from the centre out to 100 points.
+    pub fn colors(colors: impl IntoIterator<Item = Color>) -> Self {
+        Self::new(Stops::of(colors), UnitPoint::CENTER, 0.0, 100.0)
+    }
 }
 
 /// Like [`RadialGradient`], but the distances are fractions of the shape's width and height, so
@@ -190,6 +256,29 @@ pub struct EllipticalGradient {
     pub end_radius: f32,
 }
 
+impl EllipticalGradient {
+    /// A gradient of `stops` around `center`, from `start_radius` to `end_radius` as fractions of
+    /// the size of what is filled.
+    pub fn new(
+        stops: impl Into<Stops>,
+        center: UnitPoint,
+        start_radius: f32,
+        end_radius: f32,
+    ) -> Self {
+        Self {
+            stops: stops.into(),
+            center,
+            start_radius,
+            end_radius,
+        }
+    }
+
+    /// Evenly spaced colours from the centre out to the edges.
+    pub fn colors(colors: impl IntoIterator<Item = Color>) -> Self {
+        Self::new(Stops::of(colors), UnitPoint::CENTER, 0.0, 0.5)
+    }
+}
+
 /// Colours that change with the angle around a centre, clockwise on screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AngularGradient {
@@ -201,6 +290,36 @@ pub struct AngularGradient {
     pub start_angle: f32,
     /// The angle at location 1, in degrees.
     pub end_angle: f32,
+}
+
+impl AngularGradient {
+    /// A gradient of `stops` around `center`, from `start_angle` to `end_angle` in degrees.
+    pub fn new(
+        stops: impl Into<Stops>,
+        center: UnitPoint,
+        start_angle: f32,
+        end_angle: f32,
+    ) -> Self {
+        Self {
+            stops: stops.into(),
+            center,
+            start_angle,
+            end_angle,
+        }
+    }
+
+    /// Evenly spaced colours, a full turn around the centre.
+    pub fn colors(colors: impl IntoIterator<Item = Color>) -> Self {
+        Self::new(Stops::of(colors), UnitPoint::CENTER, 0.0, 360.0)
+    }
+
+    /// The same gradient from `start` to `end` degrees.
+    pub fn angles(mut self, start: f32, end: f32) -> Self {
+        self.start_angle = start;
+        self.end_angle = end;
+
+        self
+    }
 }
 
 /// A blurred copy of what is behind the shape, optionally adjusted.
@@ -280,6 +399,65 @@ impl Interpolate for ShapeStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gradient_of_colours_has_them_evenly_spaced_with_the_defaults_of_its_kind() {
+        let colours = [Color::BLACK, Color::WHITE, Color::CLEAR];
+        let linear = LinearGradient::colors(colours);
+
+        assert_eq!(
+            linear
+                .stops
+                .0
+                .iter()
+                .map(|s| s.location)
+                .collect::<Vec<_>>(),
+            [0.0, 0.5, 1.0]
+        );
+        assert_eq!(
+            (linear.start, linear.end),
+            (UnitPoint::TOP, UnitPoint::BOTTOM)
+        );
+
+        let radial = RadialGradient::colors(colours);
+
+        assert_eq!(
+            (radial.center, radial.start_radius, radial.end_radius),
+            (UnitPoint::CENTER, 0.0, 100.0)
+        );
+
+        let elliptical = EllipticalGradient::colors(colours);
+
+        assert_eq!((elliptical.start_radius, elliptical.end_radius), (0.0, 0.5));
+
+        let angular = AngularGradient::colors(colours);
+
+        assert_eq!((angular.start_angle, angular.end_angle), (0.0, 360.0));
+        // One colour sits at the start, and none gives no stops.
+        assert_eq!(
+            LinearGradient::colors([Color::WHITE]).stops.0[0].location,
+            0.0
+        );
+        assert!(LinearGradient::colors([]).stops.0.is_empty());
+    }
+
+    #[test]
+    fn a_gradient_is_moved_with_from_to_and_angles_and_the_corners_are_the_corners() {
+        let linear = LinearGradient::colors([Color::BLACK, Color::WHITE])
+            .from_to(UnitPoint::LEADING, UnitPoint::BOTTOM_TRAILING);
+
+        assert_eq!(
+            (linear.start, linear.end),
+            (UnitPoint::LEADING, UnitPoint::new(1.0, 1.0))
+        );
+
+        let angular = AngularGradient::colors([Color::BLACK, Color::WHITE]).angles(-90.0, 90.0);
+
+        assert_eq!((angular.start_angle, angular.end_angle), (-90.0, 90.0));
+        assert_eq!(UnitPoint::TOP_LEADING, UnitPoint::new(0.0, 0.0));
+        assert_eq!(UnitPoint::TOP_TRAILING, UnitPoint::new(1.0, 0.0));
+        assert_eq!(UnitPoint::BOTTOM_LEADING, UnitPoint::new(0.0, 1.0));
+    }
 
     fn stops(colors: &[(Color, f32)]) -> Stops {
         Stops(
