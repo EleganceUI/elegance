@@ -109,29 +109,27 @@ const GLYPH_FRAME_HOLD: Duration = Duration::from_millis(50);
 /// How often a screen refreshes where the window system does not say.
 const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
 
-/// A window that is being resized shows a frame about once for each refresh of its screen, and a
-/// little under that: the margin keeps a frame that is late from being followed by one that is early.
-/// A new size makes a new swapchain, and a new swapchain has no frames in flight, so nothing
+/// A window that is being resized shows a frame about once for each refresh of its screen, a little less
+/// often. A new size makes a new swapchain, and a new swapchain has no frames in flight, so nothing
 /// holds the thread back (what holds back a window that keeps its size is waiting for an image): left
 /// alone, frames of every size are committed several times for each refresh, and the compositor,
 /// which shows one commit for each refresh, queues the rest and shows the window at the sizes of
 /// seconds ago, for as long as the queue takes to go.
-const RESIZE_PACE: f64 = 1.05;
+const RESIZE_PACE: f64 = 1.15;
 
 /// The longest the thread waits for a window to be due.
 const LONGEST_PACE: Duration = Duration::from_millis(40);
 
 impl Window {
     /// Notes that an image of `size` was shown, and where it is not the size of the one before, that the
-    /// next one is not due until a refresh after this one was begun (`started`, in seconds): the time
-    /// it took to draw is part of the refresh, not added to it.
-    fn pace_if_resized(&mut self, size: (u32, u32), started: f64) {
+    /// next one is not due until a little over a refresh from now.
+    fn pace_if_resized(&mut self, size: (u32, u32)) {
         let before = self.shown_size.replace(size);
 
         if before.is_some_and(|before| before != size) {
             let interval = RESIZE_PACE * 1000.0 / f64::from(self.refresh_millihertz.max(1));
 
-            self.paced_until = Some(started + interval);
+            self.paced_until = Some(seconds_now() + interval);
         }
     }
 }
@@ -321,8 +319,6 @@ impl Worker {
             }
         }
 
-        let started = seconds_now();
-
         match window.renderer.render_sized(context, &frame.scene, pixels) {
             Drew::Drawn(damage) => {
                 let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
@@ -330,7 +326,7 @@ impl Worker {
                 let outcome = show(window, context, rects);
 
                 if outcome == Some(FrameOutcome::Presented) {
-                    window.pace_if_resized(pixels, started);
+                    window.pace_if_resized(pixels);
                 }
 
                 outcome

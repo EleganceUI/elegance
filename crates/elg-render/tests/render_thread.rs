@@ -953,7 +953,7 @@ fn a_window_that_is_being_resized_shows_about_one_frame_for_each_refresh_of_its_
     let Some(h) = start() else { return };
     let record = h.add(1);
 
-    // 25 Hz: the pace is 1 / 25 s, which is the longest the thread holds a window back,
+    // 25 Hz: the pace is 1.15 / 25 s, which is more than the longest the thread holds a window back,
     // so a frame is shown about every 40 ms.
     h.mailbox.post_command(RenderCommand::SetRefreshRate {
         window: WindowId(1),
