@@ -122,7 +122,7 @@ fn a_resizable_picture_takes_what_is_proposed_and_keeps_its_shape_with_an_aspect
         Image::data(png(64, 32))
             .resizable()
             .into_view()
-            .aspect_ratio(None, ContentMode::Fit),
+            .aspect_ratio_with(|o| o.mode(ContentMode::Fit)),
     );
 
     assert_eq!(
@@ -134,7 +134,7 @@ fn a_resizable_picture_takes_what_is_proposed_and_keeps_its_shape_with_an_aspect
         Image::data(png(64, 32))
             .resizable()
             .into_view()
-            .aspect_ratio(None, ContentMode::Fill)
+            .aspect_ratio_with(|o| o.mode(ContentMode::Fill))
             .frame_flexible(FlexibleFrameOptions::default()),
     );
 

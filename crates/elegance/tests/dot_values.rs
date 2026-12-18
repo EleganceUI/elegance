@@ -43,8 +43,8 @@ fn alignments_of_an_overlay_and_a_frame_are_dot_values() {
 
 #[test]
 fn the_content_mode_of_an_aspect_ratio_is_a_dot_value() {
-    let fit = elg! { Rectangle().aspect_ratio(Some(2.0), .fit) };
-    let fill = elg! { Rectangle().aspect_ratio(Some(2.0), .fill) };
+    let fit = elg! { Rectangle().aspect_ratio(2.0, .fit) };
+    let fill = elg! { Rectangle().aspect_ratio(2.0, .fill) };
 
     // Fit stays inside the 200 by 300 that is offered, fill covers it.
     assert_eq!(size_of(fit.into_view()), (200.0, 100.0));
@@ -68,13 +68,13 @@ fn transitions_and_animations_are_dot_values() {
 fn the_axes_of_a_scroll_view_are_a_dot_value() {
     let across = elg! {
         ScrollView {
-            Rectangle().aspect_ratio(Some(1.0), .fit)
+            Rectangle().aspect_ratio(1.0, .fit)
         }
         .axes(.horizontal)
     };
     let along = elg! {
         ScrollView {
-            Rectangle().aspect_ratio(Some(1.0), .fit)
+            Rectangle().aspect_ratio(1.0, .fit)
         }
         .axes(.vertical)
     };

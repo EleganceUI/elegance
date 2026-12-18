@@ -183,8 +183,8 @@ fn a_fixed_size_offers_nothing_on_the_axes_it_fixes() {
 
 #[test]
 fn an_aspect_ratio_sizes_the_content_to_fit_or_to_cover() {
-    let fit = Rectangle.aspect_ratio(Some(2.0), ContentMode::Fit);
-    let fill = Rectangle.aspect_ratio(Some(2.0), ContentMode::Fill);
+    let fit = Rectangle.aspect_ratio(2.0, ContentMode::Fit);
+    let fill = Rectangle.aspect_ratio(2.0, ContentMode::Fill);
 
     // In 100 by 100: fit is 100 wide (the smaller of 100 and 100 * 2), and fill 200.
     assert_eq!(size_of(&fit, both(100.0, 100.0)), Size::new(100.0, 50.0));
@@ -224,20 +224,20 @@ fn an_aspect_ratio_sizes_the_content_to_fit_or_to_cover() {
 fn an_aspect_ratio_without_a_ratio_keeps_that_of_the_contents_ideal_size() {
     // A 40 by 20 content is 2 to 1, so in 100 by 100 it is offered 100 by 50.
     let (content, seen) = recorder(40.0, 20.0);
-    let view = content.aspect_ratio(None, ContentMode::Fit);
+    let view = content.aspect_ratio_with(|o| o.mode(ContentMode::Fit));
 
     size_of(&view, both(100.0, 100.0));
 
     assert_eq!(seen.borrow().last(), Some(&both(100.0, 50.0)));
 
     // A square one is offered the smaller side.
-    let square = Rectangle.aspect_ratio(None, ContentMode::Fit);
+    let square = Rectangle.aspect_ratio_with(|o| o.mode(ContentMode::Fit));
 
     assert_eq!(size_of(&square, both(100.0, 50.0)), Size::new(50.0, 50.0));
 
     // A content with no width has no shape to keep, and the offer goes on as it is.
     let (flat, seen) = recorder(0.0, 10.0);
-    let kept = flat.aspect_ratio(None, ContentMode::Fit);
+    let kept = flat.aspect_ratio_with(|o| o.mode(ContentMode::Fit));
 
     size_of(&kept, both(100.0, 50.0));
 
@@ -247,7 +247,7 @@ fn an_aspect_ratio_without_a_ratio_keeps_that_of_the_contents_ideal_size() {
 #[test]
 fn an_aspect_ratio_places_the_content_at_its_origin_with_the_offer_at_the_ratio() {
     let tree = TreeRef::new();
-    let view = Rectangle.aspect_ratio(Some(2.0), ContentMode::Fit);
+    let view = Rectangle.aspect_ratio(2.0, ContentMode::Fit);
     let mounted = mount(&tree, &view);
     let root = mounted.root();
 
@@ -263,7 +263,7 @@ fn an_aspect_ratio_places_the_content_at_its_origin_with_the_offer_at_the_ratio(
 fn an_aspect_ratio_that_is_not_positive_and_finite_is_refused() {
     for ratio in [0.0, -1.0, f32::NAN, INFINITY] {
         let outcome = catch_unwind(AssertUnwindSafe(|| {
-            Rectangle.aspect_ratio(Some(ratio), ContentMode::Fit)
+            Rectangle.aspect_ratio(ratio, ContentMode::Fit)
         }));
 
         let Err(payload) = outcome else {

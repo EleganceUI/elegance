@@ -1105,27 +1105,31 @@ pub trait ViewExt: IntoView + Sized {
     /// view's ideal size.
     ///
     /// Panics with a usage error when the ratio is not positive and finite.
-    fn aspect_ratio(self, ratio: Option<f32>, mode: impl Into<ContentMode>) -> View {
-        let mode = mode.into();
-
-        if let Some(ratio) = ratio
-            && !(ratio > 0.0 && ratio.is_finite())
-        {
-            throw_usage(format!("aspect_ratio({ratio}): the ratio must be positive"));
-        }
-
-        self.layout_modifier(AspectRatioModifier { ratio, mode })
+    fn aspect_ratio(self, ratio: impl Number, mode: impl Into<ContentMode>) -> View {
+        sized_by_ratio(self.into_view(), Some(ratio.to_f32()), mode.into())
     }
 
-    /// An aspect ratio as `options` say: `.aspect_ratio(ratio: 1.5, mode: .fill)`.
+    /// An aspect ratio as `options` say, where the ratio is the view's own (an image's) unless it is
+    /// given: `.aspect_ratio(mode: .fill)` or `.aspect_ratio(ratio: 1.5, mode: .fill)`.
     fn aspect_ratio_with(
         self,
         options: impl FnOnce(AspectRatioOptions) -> AspectRatioOptions,
     ) -> View {
         let options = options(AspectRatioOptions::default());
 
-        self.aspect_ratio(options.ratio, options.mode)
+        sized_by_ratio(self.into_view(), options.ratio, options.mode)
     }
+}
+
+/// `view` at `ratio`, or at the ratio of its ideal size without one.
+fn sized_by_ratio(view: View, ratio: Option<f32>, mode: ContentMode) -> View {
+    if let Some(ratio) = ratio
+        && !(ratio > 0.0 && ratio.is_finite())
+    {
+        throw_usage(format!("aspect_ratio({ratio}): the ratio must be positive"));
+    }
+
+    view.layout_modifier(AspectRatioModifier { ratio, mode })
 }
 
 impl<V: IntoView> ViewExt for V {}

@@ -381,7 +381,10 @@ pub fn async_image(url: impl Into<String>, options: AsyncImageOptions) -> View {
             .foreground_style(ThemeColor::Tertiary)
             .tooltip(error),
         AsyncImagePhase::Success(image) => match mode {
-            Some(mode) => image.resizable().into_view().aspect_ratio(None, mode),
+            Some(mode) => image
+                .resizable()
+                .into_view()
+                .aspect_ratio_with(|o| o.mode(mode)),
             None => image.into_view(),
         },
     })
