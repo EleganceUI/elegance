@@ -11,9 +11,15 @@
 use crate::Error;
 use crate::backend::Backend;
 
+#[cfg(target_os = "linux")]
+mod vulkan;
+
 /// Every backend that is built for this target.
 fn backends() -> Vec<&'static dyn Backend> {
-    vec![]
+    vec![
+        #[cfg(target_os = "linux")]
+        &vulkan::Vulkan,
+    ]
 }
 
 /// The backend for the graphics API of `adapter`, or an error that names the API.

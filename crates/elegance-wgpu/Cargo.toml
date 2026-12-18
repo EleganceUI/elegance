@@ -12,6 +12,10 @@ elegance.workspace = true
 elg-platform.workspace = true
 wgpu.workspace = true
 
+# Linux: Vulkan, with the memory and the semaphores shared as opaque file descriptors.
+[target.'cfg(target_os = "linux")'.dependencies]
+ash.workspace = true
+
 [dev-dependencies]
 elg-core.workspace = true
 elg-geometry.workspace = true
