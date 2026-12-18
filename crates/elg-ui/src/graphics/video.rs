@@ -419,7 +419,7 @@ impl IntoView for VideoControls {
         })
         .font(Font::platform(12.0, Weight::Regular))
         .into_view()
-        .fixed_size(true, true);
+        .fixed_size_axes(true, true);
         let for_value = player.clone();
         let scrubber = Slider::new(player.progress_binding())
             .into_view()

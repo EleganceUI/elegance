@@ -107,7 +107,9 @@ fn flip(
     let next = untrack(|| mixed.get(environment) || !is_checked.get());
 
     match animation {
-        Some(animation) => elg_animation::with_animation(animation, || is_checked.set(next)),
+        Some(animation) => {
+            elg_animation::with_animation(animation.clone(), || is_checked.set(next))
+        }
         None => is_checked.set(next),
     }
 }

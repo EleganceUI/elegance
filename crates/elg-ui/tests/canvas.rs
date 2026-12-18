@@ -93,7 +93,7 @@ fn it_takes_what_is_proposed_and_ten_points_where_nothing_is() {
         Size::new(100.0, 100.0)
     );
 
-    let window = Window::fill(canvas(|_| {}).fixed_size(true, true));
+    let window = Window::fill(canvas(|_| {}).fixed_size_axes(true, true));
 
     assert_eq!(
         window.tree.frame(window.root).unwrap().size(),

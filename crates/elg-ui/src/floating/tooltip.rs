@@ -1,7 +1,7 @@
 //! Tooltips: a hint that is shown near a view while the pointer rests on it.
 
 use crate::environment::environment_ext::EnvironmentExt;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
@@ -206,6 +206,16 @@ impl ViewNode for TooltipNode {
 }
 
 impl TooltipOptions {
+    /// Where it goes, as `placement` changes the placement it has.
+    pub fn placement(
+        mut self,
+        placement: impl FnOnce(FloatingPlacement) -> FloatingPlacement,
+    ) -> Self {
+        self.placement = placement(self.placement);
+
+        self
+    }
+
     /// The side of the view it is on.
     pub fn edge(mut self, edge: impl Into<FloatingEdge>) -> Self {
         let edge = edge.into();
@@ -225,8 +235,8 @@ impl TooltipOptions {
     }
 
     /// The space between it and the view, in points.
-    pub fn spacing(mut self, spacing: f32) -> Self {
-        self.placement.spacing = spacing;
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        self.placement.spacing = spacing.to_f32();
 
         self
     }
@@ -275,38 +285,36 @@ impl TooltipOptions {
 
 /// Tooltips for a view, and the style of the tooltips inside it.
 pub trait TooltipExt: IntoView + Sized {
-    /// Shows what `content` makes near this view while the pointer rests on it.
-    fn tooltip(self, content: impl Fn() -> View + 'static, options: TooltipOptions) -> View {
-        View::new(TooltipNode {
-            anchor: self.into_view(),
-            content: Rc::new(content),
-            options,
-        })
+    /// Shows a text near this view while the pointer rests on it, static or reactive:
+    /// `.tooltip("Settings")`.
+    fn tooltip(self, text: impl IntoProp<String>) -> View {
+        self.tooltip_with(text, |options| options)
     }
 
-    /// The same, with the options that `options` sets on the defaults.
+    /// The same, with the options that `options` sets on the defaults: `.tooltip("Settings",
+    /// delay: 0.3)` in `elg!`.
     fn tooltip_with(
-        self,
-        content: impl Fn() -> View + 'static,
-        options: impl FnOnce(TooltipOptions) -> TooltipOptions,
-    ) -> View {
-        self.tooltip(content, options(TooltipOptions::default()))
-    }
-
-    /// A tooltip of text, with the options that `options` sets on the defaults.
-    fn tooltip_text_with(
         self,
         text: impl IntoProp<String>,
         options: impl FnOnce(TooltipOptions) -> TooltipOptions,
     ) -> View {
-        self.tooltip_text(text, options(TooltipOptions::default()))
-    }
-
-    /// Shows a text near this view while the pointer rests on it.
-    fn tooltip_text(self, text: impl IntoProp<String>, options: TooltipOptions) -> View {
         let text: Prop<String> = text.into_prop();
 
-        self.tooltip(move || Text::new(text.clone()).into_view(), options)
+        self.tooltip_view(move || Text::new(text.clone()), options)
+    }
+
+    /// Shows what `content` makes near this view while the pointer rests on it, with the options
+    /// that `options` sets on the defaults. Screen readers do not see it.
+    fn tooltip_view<V: IntoView>(
+        self,
+        content: impl Fn() -> V + 'static,
+        options: impl FnOnce(TooltipOptions) -> TooltipOptions,
+    ) -> View {
+        View::new(TooltipNode {
+            anchor: self.into_view(),
+            content: Rc::new(move || content().into_view()),
+            options: options(TooltipOptions::default()),
+        })
     }
 
     /// The style of the tooltips inside this view.

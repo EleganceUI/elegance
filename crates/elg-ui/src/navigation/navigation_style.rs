@@ -6,7 +6,7 @@ use crate::controls::separator::Separator;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::floating::tooltip::{TooltipExt, TooltipOptions};
+use crate::floating::tooltip::TooltipExt;
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::icon::{Icon, icon};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
@@ -166,7 +166,7 @@ impl NavigationStackStyle for BarNavigationStackStyle {
         .into_view()
         .button_style(PlainButtonStyle)
         .foreground_style(back_color)
-        .tooltip_text("Back (Alt+Left)", TooltipOptions::default());
+        .tooltip("Back (Alt+Left)");
         let can_go_back = stack.can_go_back;
         let bar = ZStack::new()
             .child(

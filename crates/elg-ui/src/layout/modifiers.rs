@@ -1084,8 +1084,13 @@ pub trait ViewExt: IntoView + Sized {
         self.layout_modifier(FlexibleFrameModifier { options })
     }
 
+    /// Proposes nothing on either axis, so the view takes its ideal size.
+    fn fixed_size(self) -> View {
+        self.fixed_size_axes(true, true)
+    }
+
     /// Offers nothing on the chosen axes, so the view takes its ideal size there.
-    fn fixed_size(self, horizontal: bool, vertical: bool) -> View {
+    fn fixed_size_axes(self, horizontal: bool, vertical: bool) -> View {
         self.layout_modifier(FixedSizeModifier {
             horizontal,
             vertical,

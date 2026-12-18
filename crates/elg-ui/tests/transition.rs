@@ -68,7 +68,7 @@ fn an_animated_change_keeps_what_goes_on_screen_fading_until_it_is_over_and_the_
     let on = State::new(true);
     let mut window = window(&on);
 
-    with_animation(&Animation::linear(1.0), || on.set(false));
+    with_animation(Animation::linear(1.0), || on.set(false));
     layout(&mut window);
 
     // The layout is that of what came: 50 and 10 high; what goes is still drawn, fading out, and
@@ -116,7 +116,7 @@ fn a_view_that_is_leaving_takes_no_presses() {
         }),
     ));
 
-    with_animation(&Animation::linear(1.0), || on.set(false));
+    with_animation(Animation::linear(1.0), || on.set(false));
     layout(&mut window);
     set_frame_time(100.5);
     window.click(10.0, 10.0);
@@ -142,7 +142,7 @@ fn the_transition_of_a_view_says_how_it_comes_in() {
 
     layout(&mut window);
 
-    with_animation(&Animation::linear(1.0), || on.set(true));
+    with_animation(Animation::linear(1.0), || on.set(true));
     layout(&mut window);
     set_frame_time(100.5);
 
@@ -184,7 +184,7 @@ fn an_item_that_goes_in_an_animated_change_fades_out_and_takes_no_room() {
     layout(&mut window);
     assert_eq!(size(&window).height, 60.0);
 
-    with_animation(&Animation::linear(1.0), || items.set(vec![1, 3]));
+    with_animation(Animation::linear(1.0), || items.set(vec![1, 3]));
     layout(&mut window);
 
     assert_eq!(size(&window).height, 40.0);
@@ -235,7 +235,7 @@ fn an_item_that_comes_into_an_empty_list_in_an_animated_change_fades_in() {
 
     layout(&mut window);
 
-    with_animation(&Animation::linear(1.0), || items.set(vec![1]));
+    with_animation(Animation::linear(1.0), || items.set(vec![1]));
     layout(&mut window);
     set_frame_time(100.5);
 

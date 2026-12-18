@@ -7,6 +7,7 @@ pub(crate) mod popover;
 pub(crate) mod popup_host;
 pub(crate) mod tooltip;
 
+use crate::environment::prop::Number;
 use elg_geometry::{Point, Rect, Size};
 
 /// The side of its anchor that floating content is put on.
@@ -121,6 +122,43 @@ impl PopupMotion {
     }
 }
 
+impl FloatingPlacement {
+    /// The side of the view it is on.
+    pub fn edge(mut self, edge: impl Into<FloatingEdge>) -> Self {
+        self.edge = edge.into();
+
+        self
+    }
+
+    /// How it lines up with the view along that side.
+    pub fn alignment(mut self, alignment: impl Into<FloatingAlignment>) -> Self {
+        self.alignment = alignment.into();
+
+        self
+    }
+
+    /// The space between it and the view, in points; negative, they overlap.
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        self.spacing = spacing.to_f32();
+
+        self
+    }
+
+    /// How far it is moved after it was placed, in points.
+    pub fn offset(mut self, offset: impl Into<Point>) -> Self {
+        self.offset = offset.into();
+
+        self
+    }
+
+    /// Where its top leading corner is, in the view's coordinates, instead of at a side.
+    pub fn position(mut self, position: impl Into<Point>) -> Self {
+        self.position = Some(position.into());
+
+        self
+    }
+}
+
 /// How floating content is shown.
 #[derive(Clone, Default)]
 pub struct FloatingOptions {
@@ -132,6 +170,16 @@ pub struct FloatingOptions {
 }
 
 impl FloatingOptions {
+    /// Where it goes, as `placement` changes the placement it has.
+    pub fn placement(
+        mut self,
+        placement: impl FnOnce(FloatingPlacement) -> FloatingPlacement,
+    ) -> Self {
+        self.placement = placement(self.placement);
+
+        self
+    }
+
     /// The side of the view it is on.
     pub fn edge(mut self, edge: impl Into<FloatingEdge>) -> Self {
         let edge = edge.into();
@@ -151,8 +199,8 @@ impl FloatingOptions {
     }
 
     /// The space between it and the view, in points.
-    pub fn spacing(mut self, spacing: f32) -> Self {
-        self.placement.spacing = spacing;
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        self.placement.spacing = spacing.to_f32();
 
         self
     }

@@ -2,7 +2,7 @@
 
 use crate::controls::progress::Progress;
 use crate::environment::prop::Prop;
-use crate::floating::tooltip::{TooltipExt, TooltipOptions};
+use crate::floating::tooltip::TooltipExt;
 use crate::graphics::image::Image;
 use crate::graphics::raster::{ImageLimits, probe_image};
 use crate::layout::modifiers::{ContentMode, ViewExt};
@@ -379,7 +379,7 @@ pub fn async_image(url: impl Into<String>, options: AsyncImageOptions) -> View {
         AsyncImagePhase::Failure(error) => Image::system("image-broken")
             .into_view()
             .foreground_style(ThemeColor::Tertiary)
-            .tooltip_text(error, TooltipOptions::default()),
+            .tooltip(error),
         AsyncImagePhase::Success(image) => match mode {
             Some(mode) => image.resizable().into_view().aspect_ratio(None, mode),
             None => image.into_view(),

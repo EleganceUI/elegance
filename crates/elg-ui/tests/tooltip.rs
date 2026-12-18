@@ -41,13 +41,13 @@ fn square_with_tooltip(delay: f64) -> (Window, Rc<Cell<u32>>, Rc<Cell<u32>>) {
                 .frame(400.0, 300.0)
                 .on_click(move |_| counted.set(counted.get() + 1)),
         )
-        .child(square().frame(50.0, 20.0).tooltip(
+        .child(square().frame(50.0, 20.0).tooltip_view(
             move || {
                 made.set(made.get() + 1);
 
                 square().frame(80.0, 40.0).into_view()
             },
-            options(delay),
+            move |_| options(delay),
         ))
         .into_view();
 
@@ -117,7 +117,7 @@ fn a_tooltip_is_a_panel_below_its_view_in_the_style_of_the_environment() {
     let mut window = Window::sized(
         window_layer(
             Button::new("Anchor", || {})
-                .tooltip_text("A short hint", options(0.0))
+                .tooltip_with("A short hint", |_| options(0.0))
                 .frame(240.0, 160.0),
         ),
         240.0,

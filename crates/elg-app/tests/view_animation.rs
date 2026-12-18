@@ -99,7 +99,7 @@ fn what_an_animated_change_moves_is_drawn_on_its_way_in_the_frames_after_it() {
             ),
             scenes: scenes.clone(),
             on_build: Box::new(move |number| match number {
-                1 => with_animation(&Animation::linear(30.0), || change.set(vec![2, 3])),
+                1 => with_animation(Animation::linear(30.0), || change.set(vec![2, 3])),
                 4 => handle.quit(),
                 _ => {}
             }),

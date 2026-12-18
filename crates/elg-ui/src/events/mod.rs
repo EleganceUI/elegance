@@ -22,6 +22,22 @@ pub struct HoverDelay {
     pub exit: f64,
 }
 
+impl HoverDelay {
+    /// Seconds the pointer rests before hovering starts.
+    pub fn enter(mut self, seconds: f64) -> Self {
+        self.enter = seconds;
+
+        self
+    }
+
+    /// Seconds it lingers before hovering ends.
+    pub fn exit(mut self, seconds: f64) -> Self {
+        self.exit = seconds;
+
+        self
+    }
+}
+
 /// The shape of the mouse pointer over a view. The innermost view under it with a style other than
 /// `Automatic` decides; with none, it is the arrow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

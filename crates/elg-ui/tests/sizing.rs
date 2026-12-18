@@ -147,27 +147,27 @@ fn a_flexible_frame_aligns_its_content() {
 
 #[test]
 fn a_fixed_size_offers_nothing_on_the_axes_it_fixes() {
-    let both_axes = Rectangle.fixed_size(true, true);
+    let both_axes = Rectangle.fixed_size_axes(true, true);
 
     assert_eq!(
         size_of(&both_axes, both(100.0, 100.0)),
         Size::new(10.0, 10.0)
     );
 
-    let width_only = Rectangle.fixed_size(true, false);
+    let width_only = Rectangle.fixed_size_axes(true, false);
 
     assert_eq!(
         size_of(&width_only, both(100.0, 90.0)),
         Size::new(10.0, 90.0)
     );
 
-    let neither = Rectangle.fixed_size(false, false);
+    let neither = Rectangle.fixed_size_axes(false, false);
 
     assert_eq!(size_of(&neither, both(100.0, 90.0)), Size::new(100.0, 90.0));
 
     // Placed in a larger frame it sits at the frame's alignment, at its ideal size.
     let tree = TreeRef::new();
-    let framed = Rectangle.fixed_size(true, true).frame(100.0, 100.0);
+    let framed = Rectangle.fixed_size_axes(true, true).frame(100.0, 100.0);
     let mounted = mount(&tree, &framed);
 
     tree.place(

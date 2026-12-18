@@ -440,6 +440,11 @@ pub trait EventExt: IntoView + Sized {
         self.environment::<HoverDelayKey>(delay)
     }
 
+    /// The same, with the delay that `delay` makes of the default: `.hover_delay(enter: 0.4)` in `elg!`.
+    fn hover_delay_with(self, delay: impl FnOnce(HoverDelay) -> HoverDelay) -> View {
+        self.hover_delay(delay(HoverDelay::default()))
+    }
+
     /// Whether the view can take keyboard focus. With false, neither can anything inside it.
     fn focusable(self, focusable: bool) -> View {
         handled(self, move |_| handler_ref(FocusableHandler { focusable }))

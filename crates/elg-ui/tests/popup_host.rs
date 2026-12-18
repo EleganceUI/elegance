@@ -175,9 +175,9 @@ fn a_tooltip_for_the_screen_is_a_popup_that_is_a_tooltip_once_the_pointer_has_re
     let host = Rc::new(Recording::default());
     let view = square()
         .frame(50.0, 20.0)
-        .tooltip(
+        .tooltip_view(
             || square().frame(80.0, 40.0).into_view(),
-            elg_ui::TooltipOptions {
+            |_| elg_ui::TooltipOptions {
                 delay: 0.0,
                 boundary: FloatingBoundary::Screen,
                 ..elg_ui::TooltipOptions::default()

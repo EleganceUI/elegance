@@ -90,7 +90,7 @@ fn flip(is_on: Binding<bool>, animation: Option<&Animation>) {
     let next = !is_on.get();
 
     match animation {
-        Some(animation) => elg_animation::with_animation(animation, || is_on.set(next)),
+        Some(animation) => elg_animation::with_animation(animation.clone(), || is_on.set(next)),
         None => is_on.set(next),
     }
 }

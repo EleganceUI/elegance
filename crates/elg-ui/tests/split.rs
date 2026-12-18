@@ -397,7 +397,7 @@ fn the_sidebar_slides_out_while_the_detail_takes_its_width_when_it_is_hidden_ins
 
     animated_frame(&mut window);
 
-    with_animation(&Animation::linear(1.0), || shown.set(false));
+    with_animation(Animation::linear(1.0), || shown.set(false));
     animated_frame(&mut window);
     set_frame_time(100.5);
 
@@ -444,7 +444,7 @@ fn the_sidebar_slides_in_while_the_detail_gives_up_its_width_when_it_is_shown_in
 
     animated_frame(&mut window);
 
-    with_animation(&Animation::linear(1.0), || shown.set(true));
+    with_animation(Animation::linear(1.0), || shown.set(true));
     animated_frame(&mut window);
     set_frame_time(100.5);
 

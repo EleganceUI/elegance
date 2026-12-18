@@ -20,7 +20,7 @@ fn effects_scheduled_inside_with_animation_run_with_it() {
         r.borrow_mut()
             .push(current_animation().map(|a| a.progress(1.0) > 0.0));
     });
-    with_animation(&Animation::linear(2.0), || state.set(1));
+    with_animation(Animation::linear(2.0), || state.set(1));
     state.set(2);
     flush_effects();
     assert_eq!(*seen.borrow(), [None, Some(true)]);
@@ -44,9 +44,9 @@ fn after_a_nested_with_animation_returns_the_outer_animation_applies_again() {
         });
     }
     let (outer, inner) = (Animation::linear(2.0), Animation::linear(4.0));
-    with_animation(&outer, || {
+    with_animation(outer.clone(), || {
         a.set(1);
-        with_animation(&inner, || b.set(1));
+        with_animation(inner.clone(), || b.set(1));
         c.set(1);
     });
     flush_effects();
@@ -67,9 +67,10 @@ fn after_a_nested_with_animation_returns_the_outer_animation_applies_again() {
 fn a_panic_in_with_animation_still_restores_the_outer_animation() {
     let animation = Animation::linear(1.0);
     assert!(
-        catch_unwind(AssertUnwindSafe(|| with_animation(&animation, || panic!(
-            "boom"
-        ))))
+        catch_unwind(AssertUnwindSafe(|| with_animation(
+            animation.clone(),
+            || panic!("boom")
+        )))
         .is_err()
     );
     let scope = Scope::new();

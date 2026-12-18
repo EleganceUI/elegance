@@ -429,7 +429,7 @@ fn a_change_of_the_state_that_the_app_makes_jumps_unless_it_is_made_in_an_animat
     let mut gliding = Window::fill(Toggle::unlabeled(off));
 
     frame(&mut gliding);
-    elg_animation::with_animation(&elg_animation::Animation::linear(1.0), || off.set(true));
+    elg_animation::with_animation(elg_animation::Animation::linear(1.0), || off.set(true));
     frame(&mut gliding);
     elg_animation::set_frame_time(100.5);
 

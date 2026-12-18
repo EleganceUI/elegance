@@ -9,7 +9,7 @@
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;
 use elg_paint::Color;
-use elg_ui::{IntoView, Rectangle, ShapeExt, TooltipExt, TooltipOptions, ViewExt};
+use elg_ui::{IntoView, Rectangle, ShapeExt, TooltipExt, ViewExt};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -150,13 +150,7 @@ fn run() -> Result<(), String> {
     let view = Rectangle
         .fill(Color::hex(0xDDDDDD))
         .frame(100.0, 40.0)
-        .tooltip_text(
-            "A short hint",
-            TooltipOptions {
-                delay: 0.0,
-                ..TooltipOptions::default()
-            },
-        )
+        .tooltip_with("A short hint", |options| options.delay(0.0))
         .into_view();
     let app = App::new();
     let handle = app.handle();

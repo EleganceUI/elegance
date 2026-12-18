@@ -96,6 +96,12 @@ impl EventHandler for DropHandler {
 
 /// The modifier that makes a view take drops.
 pub trait DropExt: IntoView + Sized {
+    /// The same, with the options that `options` sets on the defaults: `.on_drop(files: ..)` in
+    /// `elg!`.
+    fn on_drop_with(self, options: impl FnOnce(DropOptions) -> DropOptions) -> View {
+        self.on_drop(options(DropOptions::default()))
+    }
+
     /// Takes what is dragged from outside the app and dropped on the view: the innermost view under
     /// the pointer that takes that kind of drop gets it, unless it is disabled. Throws a usage
     /// error when `options` takes neither files nor text.

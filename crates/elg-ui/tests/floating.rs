@@ -328,10 +328,10 @@ fn popover_window(padded: bool) -> Window {
     let mut window = Window::sized(
         window_layer(
             elg_ui::Button::new("Anchor", || {})
-                .popover(
+                .popover_with(
                     shown.binding(),
                     || elg_ui::Text::new("Popover content").into_view(),
-                    elg_ui::PopoverOptions {
+                    |_| elg_ui::PopoverOptions {
                         boundary: FloatingBoundary::Window,
                         padded: elg_ui::IntoProp::into_prop(padded),
                         ..Default::default()
@@ -439,10 +439,10 @@ fn the_style_of_the_environment_makes_the_panel_each_time_a_popover_opens() {
     let mut window = layered(
         square()
             .frame(50.0, 20.0)
-            .popover(
+            .popover_with(
                 shown.binding(),
                 || square().frame(80.0, 40.0).into_view(),
-                elg_ui::PopoverOptions {
+                |_| elg_ui::PopoverOptions {
                     boundary: FloatingBoundary::Window,
                     padded: elg_ui::IntoProp::into_prop(false),
                     ..Default::default()
@@ -590,10 +590,10 @@ fn styled_popover(style: impl elg_ui::PopoverStyle, motion: Option<elg_ui::Popup
     let mut window = layered(
         square()
             .frame(50.0, 20.0)
-            .popover(
+            .popover_with(
                 shown.binding(),
                 || square().frame(80.0, 40.0).into_view(),
-                elg_ui::PopoverOptions {
+                |_| elg_ui::PopoverOptions {
                     boundary: FloatingBoundary::Window,
                     padded: elg_ui::IntoProp::into_prop(false),
                     motion,

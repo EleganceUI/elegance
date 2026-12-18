@@ -67,7 +67,7 @@ fn an_opacity_that_changes_in_an_animation_glides_and_the_window_is_drawn_until_
 
     assert_eq!(drawn(&window), (1.0, 0.0, false));
 
-    with_animation(&Animation::linear(1.0), || opacity.set(0.2));
+    with_animation(Animation::linear(1.0), || opacity.set(0.2));
     frame(&mut window);
 
     let (alpha, _, animating) = drawn(&window);
@@ -115,7 +115,7 @@ fn an_offset_glides_in_an_animation() {
     let mut window = Window::fill(square().offset(Prop::from_fn(move || x.get()), 0.0));
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || x.set(30.0));
+    with_animation(Animation::linear(1.0), || x.set(30.0));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -183,7 +183,7 @@ fn a_view_made_inside_an_animation_starts_at_its_value() {
     set_frame_time(100.0);
 
     let opacity = State::new(0.2_f32);
-    let mut window = with_animation(&Animation::linear(1.0), || {
+    let mut window = with_animation(Animation::linear(1.0), || {
         Window::fill(square().opacity(Prop::from_fn(move || opacity.get())))
     });
 
@@ -209,7 +209,7 @@ fn a_view_that_an_animated_change_adds_starts_at_its_value_and_does_not_glide_to
     ));
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || shown.set(true));
+    with_animation(Animation::linear(1.0), || shown.set(true));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -240,7 +240,7 @@ fn a_scale_glides_in_an_animation() {
     let mut window = Window::fill(square().scale_effect(Prop::from_fn(move || scale.get())));
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || scale.set(2.0));
+    with_animation(Animation::linear(1.0), || scale.set(2.0));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -265,7 +265,7 @@ fn a_blur_glides_in_an_animation() {
     let mut window = Window::fill(square().blur(Prop::from_fn(move || radius.get())));
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || radius.set(10.0));
+    with_animation(Animation::linear(1.0), || radius.set(10.0));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -300,7 +300,7 @@ fn a_fill_that_changes_in_an_animation_glides_in_colour() {
     );
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || red.set(false));
+    with_animation(Animation::linear(1.0), || red.set(false));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -336,7 +336,7 @@ fn the_fraction_of_a_progress_bar_glides_in_an_animation() {
     );
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || fraction.set(1.0));
+    with_animation(Animation::linear(1.0), || fraction.set(1.0));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -366,7 +366,7 @@ fn a_progress_bar_that_becomes_determinate_in_an_animation_starts_at_its_value()
     );
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || fraction.set(Some(0.8)));
+    with_animation(Animation::linear(1.0), || fraction.set(Some(0.8)));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -400,7 +400,7 @@ fn the_colour_of_a_text_glides_in_an_animation() {
     )));
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || dark.set(false));
+    with_animation(Animation::linear(1.0), || dark.set(false));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -425,7 +425,7 @@ fn the_value_of_a_slider_that_changes_in_an_animation_glides() {
     let mut window = Window::sized(elg_ui::Slider::new(value), 200.0, 30.0);
 
     frame(&mut window);
-    with_animation(&Animation::linear(1.0), || value.set(1.0));
+    with_animation(Animation::linear(1.0), || value.set(1.0));
     frame(&mut window);
     set_frame_time(100.5);
 

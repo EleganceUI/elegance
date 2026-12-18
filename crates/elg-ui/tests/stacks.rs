@@ -317,7 +317,11 @@ fn a_higher_layout_priority_is_given_room_first() {
     // A modifier that has no priority of its own passes on that of what it holds.
     let passed = HStack::new()
         .spacing(0.0)
-        .child(at_least(20.0).layout_priority(1.0).fixed_size(false, false))
+        .child(
+            at_least(20.0)
+                .layout_priority(1.0)
+                .fixed_size_axes(false, false),
+        )
         .child(at_least(20.0))
         .into_view();
     let widths: Vec<f32> = frames_of(&passed, both(100.0, 10.0))

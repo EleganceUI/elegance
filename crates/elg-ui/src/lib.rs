@@ -102,7 +102,9 @@ pub use graphics::async_image::{
     clear_image_cache, set_image_cache,
 };
 pub use graphics::canvas::{GraphicsContext, canvas};
-pub use graphics::decoration::{BackdropExt, BackdropOptions, DecorationExt, DecorationOptions};
+pub use graphics::decoration::{
+    BackdropExt, BackdropOptions, DecorationExt, DecorationOptions, FillMask, IntoMask, ViewMask,
+};
 pub use graphics::effects::{
     AnchorOptions, BlurOptions, ColorFilter, Effects, EffectsExt, FewerEffectsKey, ShadowOptions,
 };

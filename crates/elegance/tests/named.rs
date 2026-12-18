@@ -57,7 +57,7 @@ fn tooltips_popovers_and_floating_content_take_their_options_by_name() {
     let shown = State::new(false);
     let view = elg! {
         VStack {
-            Text("hover").tooltip_text("a hint", delay: 0.2, edge: FloatingEdge::Top, spacing: 8.0)
+            Text("hover").tooltip("a hint", delay: 0.2, edge: FloatingEdge::Top, spacing: 8.0)
             Text("open").popover(shown, move || elg! { Text("in a popover") }.into_view(), padded: false)
             Text("float").floating(
                 shown,

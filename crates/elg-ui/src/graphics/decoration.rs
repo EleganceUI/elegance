@@ -235,6 +235,31 @@ impl DecorationOptions {
     }
 }
 
+/// What can mask a view: a view, or a colour or gradient that fills the frame. `Kind` only keeps
+/// the two impls apart.
+pub trait IntoMask<Kind> {
+    /// The view that masks.
+    fn into_mask(self) -> View;
+}
+
+/// The kind of a mask that is a fill.
+pub struct FillMask;
+
+/// The kind of a mask that is a view.
+pub struct ViewMask;
+
+impl<S: IntoProp<ShapeStyle>> IntoMask<FillMask> for S {
+    fn into_mask(self) -> View {
+        Shape::rectangle().fill(self).into_view()
+    }
+}
+
+impl<V: IntoView> IntoMask<ViewMask> for V {
+    fn into_mask(self) -> View {
+        self.into_view()
+    }
+}
+
 /// The modifiers that add a second view.
 pub trait DecorationExt: IntoView + Sized {
     /// A view behind this one, sized to it and centred.
@@ -272,14 +297,14 @@ pub trait DecorationExt: IntoView + Sized {
     }
 
     /// A mask placed as `options` say.
-    fn mask_with(
+    fn mask_with<Kind>(
         self,
-        mask: impl IntoView,
+        mask: impl IntoMask<Kind>,
         options: impl FnOnce(DecorationOptions) -> DecorationOptions,
     ) -> View {
         let options = options(DecorationOptions::default());
 
-        self.mask_aligned(mask, options.alignment)
+        self.mask_aligned(mask.into_mask(), options.alignment)
     }
 
     /// A fill behind this view.
@@ -321,9 +346,10 @@ pub trait DecorationExt: IntoView + Sized {
         self.overlay(shape.into_shape().stroke_border(color, width))
     }
 
-    /// Shows this view only where `mask`, sized to it and centred, is opaque.
-    fn mask(self, mask: impl IntoView) -> View {
-        self.mask_aligned(mask, Alignment::CENTER)
+    /// Shows this view only where `mask` is opaque. A view is sized to this one and centred; a
+    /// colour or gradient fills its frame, so one from black to clear fades it out.
+    fn mask<Kind>(self, mask: impl IntoMask<Kind>) -> View {
+        self.mask_aligned(mask.into_mask(), Alignment::CENTER)
     }
 
     /// Shows this view only where `mask`, sized to it and aligned, is opaque.
@@ -357,12 +383,45 @@ impl Default for BackdropOptions {
     }
 }
 
+impl BackdropOptions {
+    /// 1 leaves the colours as they are, 0 is grey, above 1 is more vivid.
+    pub fn saturation(mut self, saturation: impl IntoProp<f32>) -> Self {
+        self.saturation = saturation.into_prop();
+
+        self
+    }
+
+    /// Added to the brightness, 0 for none.
+    pub fn brightness(mut self, brightness: impl IntoProp<f32>) -> Self {
+        self.brightness = brightness.into_prop();
+
+        self
+    }
+
+    /// How much film grain is added, 0 for none.
+    pub fn noise(mut self, noise: impl IntoProp<f32>) -> Self {
+        self.noise = noise.into_prop();
+
+        self
+    }
+}
+
 /// The modifiers that blur what is behind a view.
 pub trait BackdropExt: IntoView + Sized {
     /// A blurred copy of what is behind this view, in its frame and behind it, `radius` points
     /// soft: what a tint behind the view lets through. Where the window is drawn with fewer effects
     /// it is the background colour of the theme instead.
-    fn backdrop_blur(self, radius: impl IntoProp<f32>, options: BackdropOptions) -> View {
+    fn backdrop_blur(self, radius: impl IntoProp<f32>) -> View {
+        self.backdrop_blur_with(radius, |options| options)
+    }
+
+    /// The same, with the adjustments that `options` makes to the defaults: `.backdrop_blur(30,
+    /// saturation: 1.8)` in `elg!`.
+    fn backdrop_blur_with(
+        self,
+        radius: impl IntoProp<f32>,
+        options: impl FnOnce(BackdropOptions) -> BackdropOptions,
+    ) -> View {
         self.backdrop_blur_in(radius, Shape::rectangle(), options)
     }
 
@@ -371,8 +430,9 @@ pub trait BackdropExt: IntoView + Sized {
         self,
         radius: impl IntoProp<f32>,
         shape: impl IntoShape,
-        options: BackdropOptions,
+        options: impl FnOnce(BackdropOptions) -> BackdropOptions,
     ) -> View {
+        let options = options(BackdropOptions::default());
         let radius: Prop<f32> = radius.into_prop();
         let style = Prop::from_environment(move |environment| {
             ShapeStyle::Backdrop(elg_paint::BackdropFill {

@@ -6,9 +6,7 @@ use common::Window;
 use elg_paint::{BackdropFill, Color, ShapeStyle};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{
-    BackdropExt, BackdropOptions, Capsule, DecorationExt, IntoProp, IntoView, ShapeExt, ThemeBlur,
-};
+use elg_ui::{BackdropExt, Capsule, DecorationExt, IntoView, ShapeExt, ThemeBlur};
 
 fn backdrops(window: &Window) -> Vec<BackdropFill> {
     window
@@ -37,14 +35,9 @@ fn a_backdrop_blur_goes_behind_what_it_wraps_with_its_adjustments() {
             .fill(Color::WHITE)
             .into_view()
             .background(Color::new(0.0, 0.0, 0.0, 0.5))
-            .backdrop_blur(
-                20.0,
-                BackdropOptions {
-                    saturation: 1.8.into_prop(),
-                    brightness: (-0.1).into_prop(),
-                    noise: 0.02.into_prop(),
-                },
-            ),
+            .backdrop_blur_with(20.0, |options| {
+                options.saturation(1.8).brightness(-0.1).noise(0.02)
+            }),
     );
     let found = backdrops(&window);
 
@@ -73,14 +66,7 @@ fn a_backdrop_blur_follows_its_state_and_takes_its_radius_from_the_theme() {
         elg_ui::Rectangle
             .fill(Color::CLEAR)
             .into_view()
-            .backdrop_blur_in(
-                radius,
-                Capsule,
-                BackdropOptions {
-                    saturation: saturation.into_prop(),
-                    ..BackdropOptions::default()
-                },
-            ),
+            .backdrop_blur_in(radius, Capsule, |options| options.saturation(saturation)),
     );
 
     assert_eq!(backdrops(&window)[0].blur, 10.0);
@@ -97,7 +83,7 @@ fn a_backdrop_blur_follows_its_state_and_takes_its_radius_from_the_theme() {
         elg_ui::Rectangle
             .fill(Color::CLEAR)
             .into_view()
-            .backdrop_blur(ThemeBlur::Xxl, BackdropOptions::default()),
+            .backdrop_blur(ThemeBlur::Xxl),
     );
 
     assert_eq!(backdrops(&themed)[0].blur, 40.0);

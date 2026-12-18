@@ -242,7 +242,9 @@ impl PickerStyle for SegmentedPickerStyle {
                 // The label keeps its width: the stack offers equal shares, and a longer label
                 // would wrap though all of them fit.
                 Button::new(
-                    Text::new(label.clone()).into_view().fixed_size(true, false),
+                    Text::new(label.clone())
+                        .into_view()
+                        .fixed_size_axes(true, false),
                     move || choose.select(index),
                 )
                 .into_view()
@@ -260,6 +262,6 @@ impl PickerStyle for SegmentedPickerStyle {
                 ThemeColor::Outline,
                 Shape::rounded_rectangle(length_here("classic.radius.picker.track")),
             )
-            .fixed_size(false, true)
+            .fixed_size_axes(false, true)
     }
 }

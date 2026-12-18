@@ -36,7 +36,7 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn size_of(view: impl IntoView) -> Size {
-    let window = Window::fill(view.into_view().fixed_size(true, true));
+    let window = Window::fill(view.into_view().fixed_size_axes(true, true));
 
     window.tree.frame(window.root).expect("placed").size()
 }
@@ -80,7 +80,11 @@ fn a_picture_has_its_size_at_once_divided_by_its_scale_and_is_drawn_when_it_is_d
         Size::new(32.0, 16.0)
     );
 
-    let mut window = Window::fill(Image::data(png(64, 32)).into_view().fixed_size(true, true));
+    let mut window = Window::fill(
+        Image::data(png(64, 32))
+            .into_view()
+            .fixed_size_axes(true, true),
+    );
 
     assert!(
         window
@@ -198,7 +202,7 @@ fn a_picture_longer_than_the_side_is_scaled_down_as_it_is_decoded_and_keeps_its_
         Image::data(png(64, 32))
             .max_side(16)
             .into_view()
-            .fixed_size(true, true),
+            .fixed_size_axes(true, true),
     );
     let images = drawn(&mut window);
 
@@ -246,7 +250,7 @@ fn the_same_source_is_decoded_once_for_all_the_views_that_show_it() {
             .child(Image::data(data.clone()))
             .child(Image::data(data))
             .into_view()
-            .fixed_size(true, true),
+            .fixed_size_axes(true, true),
     );
     let images = drawn(&mut window);
 

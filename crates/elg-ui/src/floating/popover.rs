@@ -2,7 +2,7 @@
 
 use crate::controls::control::IntoBinding;
 use crate::environment::environment_ext::EnvironmentExt;
-use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::floating::floating_view::{FloatingKind, floating_view};
 use crate::floating::{
@@ -146,6 +146,16 @@ impl PopoverStyle for PlainPopoverStyle {
 }
 
 impl PopoverOptions {
+    /// Where it goes, as `placement` changes the placement it has.
+    pub fn placement(
+        mut self,
+        placement: impl FnOnce(FloatingPlacement) -> FloatingPlacement,
+    ) -> Self {
+        self.placement = placement(self.placement);
+
+        self
+    }
+
     /// The side of the view it is on.
     pub fn edge(mut self, edge: impl Into<FloatingEdge>) -> Self {
         let edge = edge.into();
@@ -165,8 +175,8 @@ impl PopoverOptions {
     }
 
     /// The space between it and the view, in points.
-    pub fn spacing(mut self, spacing: f32) -> Self {
-        self.placement.spacing = spacing;
+    pub fn spacing(mut self, spacing: impl Number) -> Self {
+        self.placement.spacing = spacing.to_f32();
 
         self
     }
@@ -217,18 +227,29 @@ impl PopoverOptions {
 pub trait PopoverExt: IntoView + Sized {
     /// Shows what `content` makes in a panel near this view while `is_presented` is true. A press
     /// outside it, or Escape, sets `is_presented` to false.
-    fn popover(
+    fn popover<V: IntoView>(
         self,
         is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> View + 'static,
-        options: PopoverOptions,
+        content: impl Fn() -> V + 'static,
     ) -> View {
+        self.popover_with(is_presented, content, |options| options)
+    }
+
+    /// The same, with the options that `options` sets on the defaults: `.popover(shown, content,
+    /// edge: .trailing)` in `elg!`.
+    fn popover_with<V: IntoView>(
+        self,
+        is_presented: impl IntoBinding<bool>,
+        content: impl Fn() -> V + 'static,
+        options: impl FnOnce(PopoverOptions) -> PopoverOptions,
+    ) -> View {
+        let options = options(PopoverOptions::default());
         let padded = options.padded;
         let panel = move |environment: &EnvironmentValues| {
             let style = untrack(|| Environment::<PopoverStyleKey>::new().get());
 
             style.0.make_body(PopoverConfiguration {
-                content: content(),
+                content: content().into_view(),
                 padded: padded.clone(),
                 environment: environment.clone(),
             })
@@ -249,16 +270,6 @@ pub trait PopoverExt: IntoView + Sized {
                 ..FloatingKind::default()
             },
         )
-    }
-
-    /// The same, with the options that `options` sets on the defaults.
-    fn popover_with(
-        self,
-        is_presented: impl IntoBinding<bool>,
-        content: impl Fn() -> View + 'static,
-        options: impl FnOnce(PopoverOptions) -> PopoverOptions,
-    ) -> View {
-        self.popover(is_presented, content, options(PopoverOptions::default()))
     }
 
     /// The style of the popovers inside this view.

@@ -52,7 +52,7 @@ fn what_is_moved_by_an_animated_layout_glides_to_its_place() {
 
     assert_eq!(drawn(&window, second).y, 20.0);
 
-    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3]));
+    with_animation(Animation::linear(1.0), || items.set(vec![2, 3]));
     frame(&mut window);
 
     // It is placed at the top, and drawn where it was until the time comes.
@@ -79,7 +79,7 @@ fn what_it_draws_and_what_is_hit_follow_the_frame_that_moves() {
 
     let second = element_at(&window, 25.0);
 
-    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3]));
+    with_animation(Animation::linear(1.0), || items.set(vec![2, 3]));
     frame(&mut window);
     set_frame_time(100.5);
 
@@ -120,13 +120,13 @@ fn a_new_layout_while_it_moves_goes_on_from_where_it_is() {
     let third = element_at(&window, 45.0);
 
     // 40 to 20, half way by 100.5: at 30.
-    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3, 4]));
+    with_animation(Animation::linear(1.0), || items.set(vec![2, 3, 4]));
     frame(&mut window);
     set_frame_time(100.5);
     assert!((drawn(&window, third).y - 30.0).abs() < 0.01);
 
     // Then to 0: it starts from 30 and does not jump.
-    with_animation(&Animation::linear(1.0), || items.set(vec![3, 4]));
+    with_animation(Animation::linear(1.0), || items.set(vec![3, 4]));
     frame(&mut window);
 
     assert!((drawn(&window, third).y - 30.0).abs() < 0.01);
@@ -147,7 +147,7 @@ fn a_frame_is_asked_for_while_something_moves_and_not_after() {
     frame(&mut window);
     assert!(!window.tree.paint(window.root, 1.0).animating);
 
-    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3]));
+    with_animation(Animation::linear(1.0), || items.set(vec![2, 3]));
     frame(&mut window);
     set_frame_time(100.5);
     assert!(window.tree.paint(window.root, 1.0).animating);
@@ -173,7 +173,7 @@ fn what_is_inside_a_view_that_does_not_animate_its_layout_is_placed_at_once() {
 
     let second = element_at(&window, 25.0);
 
-    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3]));
+    with_animation(Animation::linear(1.0), || items.set(vec![2, 3]));
     frame(&mut window);
 
     assert_eq!(drawn(&window, second).y, 0.0);
@@ -199,7 +199,7 @@ fn text_whose_content_changes_is_placed_at_once_and_what_is_beside_it_glides() {
     let beside = window.tree.children(window.root)[1];
     let (text_before, beside_before) = (drawn(&window, text), drawn(&window, beside));
 
-    with_animation(&Animation::linear(1.0), || {
+    with_animation(Animation::linear(1.0), || {
         content.set("a much longer line".to_owned())
     });
     frame(&mut window);
@@ -233,7 +233,7 @@ fn the_modifier_nearest_what_is_laid_out_says_whether_it_glides() {
 
     let second = element_at(&window, 25.0);
 
-    with_animation(&Animation::linear(1.0), || items.set(vec![2, 3]));
+    with_animation(Animation::linear(1.0), || items.set(vec![2, 3]));
     frame(&mut window);
 
     // The inner one glides: it is the one that is next to the list.
@@ -365,7 +365,7 @@ fn what_is_leaving_goes_along_with_the_view_around_it_that_moves() {
 
     let second = element_at(&window, 25.0);
 
-    with_animation(&Animation::linear(1.0), || {
+    with_animation(Animation::linear(1.0), || {
         shown.set(true);
         // The list is as tall as it was: it only moves.
         items.set(vec![1, 3, 4]);

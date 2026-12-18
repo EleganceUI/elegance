@@ -17,14 +17,15 @@ pub use transition::{Pose, Transition};
 
 /// Runs `changes`, so that the effects its writes schedule run with `animation`. Calls nest: the
 /// inner animation applies inside, and the outer one again after it returns.
-pub fn with_animation<R>(animation: &Animation, changes: impl FnOnce() -> R) -> R {
+pub fn with_animation<R>(animation: impl Into<Animation>, changes: impl FnOnce() -> R) -> R {
+    let animation = animation.into();
     struct Restore(Option<Transaction>);
     impl Drop for Restore {
         fn drop(&mut self) {
             end_transaction(self.0.take());
         }
     }
-    let _restore = Restore(begin_transaction(Some(Rc::new(animation.clone()))));
+    let _restore = Restore(begin_transaction(Some(Rc::new(animation))));
     changes()
 }
 
