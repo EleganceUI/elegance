@@ -63,8 +63,15 @@ mod layout;
 pub mod prelude;
 mod shapes;
 
-/// The system's dialogs, notifications, badge and tray icon, as `elegance::desktop::TrayMenuItem`.
-pub use elg_platform::desktop;
+/// The system's dialogs, notifications, badge and tray icon, as `elegance::desktop::TrayMenuItem`. What
+/// a platform implements (`DesktopBackend` and its parts) is not for apps, and is not here.
+pub mod desktop {
+    pub use elg_platform::desktop::{
+        ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
+        SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
+        choose_save_file, notify, set_badge, set_progress,
+    };
+}
 
 // What the prelude has is also at the root, as `elegance::Size`.
 pub use prelude::*;

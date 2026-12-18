@@ -96,7 +96,6 @@ macro_rules! lazy_stack {
         pub struct $name(LazyStack);
 
         #[crate::dot_helpers]
-
         impl $name {
             /// A stack of the views of the items of `list`.
             pub fn new(list: ForEach) -> Self {

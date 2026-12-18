@@ -300,7 +300,6 @@ macro_rules! line_grid {
         }
 
         #[crate::dot_helpers]
-
         impl $name {
             #[doc = concat!("A grid with ", $tracks, " of the sizes of `items`, and one flexible one with none.")]
             pub fn new(items: impl IntoIterator<Item = GridItem>) -> Self {

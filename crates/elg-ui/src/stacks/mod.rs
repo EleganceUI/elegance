@@ -499,7 +499,6 @@ macro_rules! stack_view {
         }
 
         #[crate::dot_helpers]
-
         impl $name {
             pub fn new() -> Self {
                 Self::default()

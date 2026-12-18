@@ -25,6 +25,9 @@ fn has_attribute(attrs: &[syn::Attribute], name: &str) -> bool {
 
 struct Found {
     traits: BTreeMap<String, (bool, Vec<String>)>,
+    /// Inherent impls of public types, as `path: Type` with the number of builder methods, that
+    /// are not marked.
+    unmarked_impls: Vec<String>,
 }
 
 fn find_in(items: &[syn::Item], found: &mut Found) {
@@ -50,6 +53,31 @@ fn find_in(items: &[syn::Item], found: &mut Found) {
                     (has_attribute(&tr.attrs, "dot_helpers"), methods),
                 );
             }
+            syn::Item::Impl(imp)
+                if imp.trait_.is_none() && !has_attribute(&imp.attrs, "dot_helpers") =>
+            {
+                let builders = imp
+                    .items
+                    .iter()
+                    .filter(|i| match i {
+                        syn::ImplItem::Fn(f) => {
+                            matches!(f.vis, syn::Visibility::Public(_))
+                                && matches!(f.sig.inputs.first(),
+                                    Some(syn::FnArg::Receiver(r)) if r.reference.is_none())
+                                && f.sig.inputs.len() > 1
+                        }
+                        _ => false,
+                    })
+                    .count();
+
+                if builders > 0 {
+                    let ty = &imp.self_ty;
+
+                    found
+                        .unmarked_impls
+                        .push(format!("{} ({builders} methods)", quote::quote!(#ty)));
+                }
+            }
             syn::Item::Mod(module) => {
                 if let Some((_, inner)) = &module.content {
                     find_in(inner, found);
@@ -65,6 +93,7 @@ fn the_view_layer() -> Found {
     let mut files = Vec::new();
     let mut found = Found {
         traits: BTreeMap::new(),
+        unmarked_impls: Vec::new(),
     };
 
     sources(&root, &mut files);
@@ -73,7 +102,28 @@ fn the_view_layer() -> Found {
         let text = std::fs::read_to_string(&file).expect("the source is readable");
         let parsed = syn::parse_file(&text).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
 
+        let before = found.unmarked_impls.len();
+
         find_in(&parsed.items, &mut found);
+
+        for entry in &mut found.unmarked_impls[before..] {
+            *entry = format!("{}: {entry}", file.display());
+        }
+
+        // The impls that `macro_rules!` make are not items for syn: each `impl $name {` is marked.
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+
+        for (index, line) in lines.iter().enumerate() {
+            if line.starts_with("impl $") && line.ends_with('{') && !line.contains(" for ") {
+                let marked = index > 0 && lines[index - 1] == "#[crate::dot_helpers]";
+
+                if !marked {
+                    found
+                        .unmarked_impls
+                        .push(format!("{}: {line}", file.display()));
+                }
+            }
+        }
     }
 
     found
@@ -130,4 +180,17 @@ fn no_two_extension_traits_have_a_method_of_one_name() {
     }
 
     assert!(clashes.is_empty(), "{clashes:#?}");
+}
+
+#[test]
+fn every_builder_impl_of_the_view_layer_makes_the_typed_helpers() {
+    let found = the_view_layer();
+
+    // A type of the view layer with builder methods that is not marked: its methods would take
+    // the namespace of a modifier of the same name (`background`, `font`, `padding`, ...).
+    assert!(
+        found.unmarked_impls.is_empty(),
+        "no #[crate::dot_helpers] on:\n{}",
+        found.unmarked_impls.join("\n")
+    );
 }
