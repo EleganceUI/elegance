@@ -375,24 +375,41 @@ impl Worker {
     fn redraw_unasked(&mut self) -> Vec<FrameResult> {
         let mut answers = Vec::new();
 
-        let due: Vec<WindowId> = self
+        // Why each window is drawn again, which a recording names: it is a frame that no frame of the UI
+        // thread asked for.
+        let due: Vec<(WindowId, &'static str)> = self
             .windows
             .iter()
-            .filter(|(_, w)| {
-                w.visible
-                    && w.last.is_some()
-                    && (w.owes_show
-                        || w.renderer.glyphs_arrived()
-                        || w.renderer.glyphs_in_flight()
-                        || w.renderer.tiles_ahead_pending()
-                        || w.sources
-                            .iter()
-                            .any(|(source, drawn)| source.version() != *drawn))
+            .filter_map(|(id, w)| {
+                if !(w.visible && w.last.is_some()) {
+                    return None;
+                }
+
+                let reason = if w.owes_show {
+                    "redraw unasked: an image that was not shown, again"
+                } else if w.renderer.glyphs_arrived() {
+                    "redraw unasked: glyphs arrived"
+                } else if w.renderer.glyphs_in_flight() {
+                    "redraw unasked: glyphs are being made"
+                } else if w.renderer.tiles_ahead_pending() {
+                    "redraw unasked: tiles to draw ahead"
+                } else if w
+                    .sources
+                    .iter()
+                    .any(|(source, drawn)| source.version() != *drawn)
+                {
+                    "redraw unasked: a video or image source has a new frame"
+                } else {
+                    return None;
+                };
+
+                Some((*id, reason))
             })
-            .map(|(id, _)| *id)
             .collect();
 
-        for id in due {
+        for (id, reason) in due {
+            let _why = elg_core::profile::Zone::new(reason);
+
             let Some(frame) = self.windows.get(&id).and_then(|w| w.last.clone()) else {
                 continue;
             };
@@ -400,7 +417,10 @@ impl Worker {
             // Nothing is answered for a redraw that no frame of the UI thread asked for, except a
             // frame that was drawn and could not be shown, once it is.
             let outcome = {
-                elg_core::elg_zone!("draw a window");
+                let _zone =
+                    elg_core::profile::Zone::with_data("draw a window (unasked redraw)", || {
+                        format!("window {}", id.0)
+                    });
 
                 self.draw(id, &frame)
             };
@@ -594,7 +614,14 @@ impl Worker {
 
         for frame in batch.frames {
             let id = frame.window;
-            let outcome = self.draw(id, &frame);
+            let outcome = {
+                let _zone = elg_core::profile::Zone::with_data(
+                    "draw a window (frame of the UI thread)",
+                    || format!("window {}", id.0),
+                );
+
+                self.draw(id, &frame)
+            };
 
             if let Some(window) = self.windows.get_mut(&id) {
                 window.last = Some(frame.clone());

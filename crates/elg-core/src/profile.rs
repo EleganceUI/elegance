@@ -6,6 +6,11 @@ use std::sync::OnceLock;
 pub trait Profiler: Send + Sync {
     /// A named stretch of work starts on this thread.
     fn zone_begin(&self, name: &'static str);
+    /// The same with some text that says which one it is (a window, for instance), for a profiler that
+    /// shows it.
+    fn zone_begin_with(&self, name: &'static str, _data: &str) {
+        self.zone_begin(name);
+    }
     /// The innermost open zone on this thread ends.
     fn zone_end(&self);
     /// Records a value on a named plot.
@@ -32,6 +37,17 @@ pub fn profiling() -> bool {
 pub struct Zone(bool);
 
 impl Zone {
+    /// Starts a zone named `name`, with the text that `data` makes (made only when a profiler is installed).
+    pub fn with_data(name: &'static str, data: impl FnOnce() -> String) -> Self {
+        match PROFILER.get() {
+            Some(profiler) => {
+                profiler.zone_begin_with(name, &data());
+                Self(true)
+            }
+            None => Self(false),
+        }
+    }
+
     /// Starts a zone named `name`.
     pub fn new(name: &'static str) -> Self {
         match PROFILER.get() {
@@ -115,12 +131,19 @@ mod tests {
         {
             crate::elg_zone!("before");
             plot("ignored", 1);
+
+            // The text of a zone is not even made without a profiler.
+            let _zone = Zone::with_data("before with text", || unreachable!("no profiler"));
         }
         static RECORDER: Recorder = Recorder(Mutex::new(Vec::new()));
         set_profiler(&RECORDER);
         {
             crate::elg_zone!("Effects");
             plot("Effects per flush", 3);
+        }
+        {
+            // A profiler that does not show the text of a zone gets the zone.
+            let _zone = Zone::with_data("Effects", || "window 2".to_owned());
         }
         frame_mark();
         message("hello");
@@ -129,6 +152,8 @@ mod tests {
             [
                 "begin Effects",
                 "plot Effects per flush 3",
+                "end",
+                "begin Effects",
                 "end",
                 "frame",
                 "message hello"

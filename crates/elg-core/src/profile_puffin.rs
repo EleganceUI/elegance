@@ -20,12 +20,16 @@ static BRIDGE: Bridge = Bridge;
 
 impl Profiler for Bridge {
     fn zone_begin(&self, name: &'static str) {
+        self.zone_begin_with(name, "");
+    }
+
+    fn zone_begin_with(&self, name: &'static str, data: &str) {
         let scope = SCOPES.with(|scopes| {
             *scopes.borrow_mut().entry(name).or_insert_with(|| {
                 ThreadProfiler::call(|thread| thread.register_named_scope(name, "", "", 0))
             })
         });
-        let offset = ThreadProfiler::call(|thread| thread.begin_scope(scope, ""));
+        let offset = ThreadProfiler::call(|thread| thread.begin_scope(scope, data));
 
         OPEN.with(|open| open.borrow_mut().push(offset));
     }
