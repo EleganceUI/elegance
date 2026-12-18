@@ -10,7 +10,7 @@ use crate::{
     FrameMailbox, FrameOutcome, FrameResult, Presenter, RenderBatch, WindowFrame, WindowId,
     was_presented,
 };
-use elg_core::{Error, log_error};
+use elg_core::{Error, log_error, seconds_now};
 use elg_text::FontLibrary;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -53,6 +53,9 @@ pub enum RenderCommand {
     RemoveWindow(WindowId),
     /// Says a window is shown or hidden or minimized.
     SetVisible { window: WindowId, visible: bool },
+    /// Says how often the screen the window is on refreshes, in thousandths of a hertz, which paces
+    /// the frames of a window that is being resized (see `RESIZE_PACE`).
+    SetRefreshRate { window: WindowId, millihertz: u32 },
     /// Gives every window the fonts its glyph runs refer to.
     SetFonts(Arc<FontLibrary>),
 }
@@ -76,6 +79,13 @@ struct Window {
     renderer: FrameRenderer,
     presenter: Box<dyn Presenter>,
     visible: bool,
+    /// How often the screen of the window refreshes, thousandths of a hertz.
+    refresh_millihertz: u32,
+    /// The size of the image that was last shown, to tell a window that is being resized.
+    shown_size: Option<(u32, u32)>,
+    /// A window that is being resized shows its next frame no sooner than this, in seconds of
+    /// `elg_core::seconds_now` (the web has no `Instant`, and no thread to wait either).
+    paced_until: Option<f64>,
     /// The newest frame the UI thread posted, for drawing again without a new one.
     last: Option<WindowFrame>,
     /// The surfaces the presenter had when the window was last drawn.
@@ -90,6 +100,34 @@ struct Window {
     sources: Vec<(Arc<dyn crate::display::FrameSource>, u64)>,
     /// The sources that were asked to wake the thread, by their numbers.
     watching: std::collections::HashSet<u64>,
+}
+
+/// How often a screen refreshes where the window system does not say.
+const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
+
+/// A window that is being resized shows a frame about once for each refresh of its screen, a little less
+/// often. A new size makes a new swapchain, and a new swapchain has no frames in flight, so nothing
+/// holds the thread back (what holds back a window that keeps its size is waiting for an image): left
+/// alone, frames of every size are committed several times for each refresh, and the compositor,
+/// which shows one commit for each refresh, queues the rest and shows the window at the sizes of
+/// seconds ago, for as long as the queue takes to go.
+const RESIZE_PACE: f64 = 1.15;
+
+/// The longest the thread waits for a window to be due.
+const LONGEST_PACE: Duration = Duration::from_millis(40);
+
+impl Window {
+    /// Notes that an image of `size` was shown, and where it is not the size of the one before, that the
+    /// next one is not due until a little over a refresh from now.
+    fn pace_if_resized(&mut self, size: (u32, u32)) {
+        let before = self.shown_size.replace(size);
+
+        if before.is_some_and(|before| before != size) {
+            let interval = RESIZE_PACE * 1000.0 / f64::from(self.refresh_millihertz.max(1));
+
+            self.paced_until = Some(seconds_now() + interval);
+        }
+    }
 }
 
 struct Worker {
@@ -170,6 +208,9 @@ impl Worker {
                 renderer,
                 presenter,
                 visible: true,
+                refresh_millihertz: DEFAULT_REFRESH_MILLIHERTZ,
+                shown_size: None,
+                paced_until: None,
                 last: None,
                 surfaces,
                 owes_show: false,
@@ -194,6 +235,11 @@ impl Worker {
                 },
                 RenderCommand::RemoveWindow(window) => {
                     self.windows.remove(&window);
+                }
+                RenderCommand::SetRefreshRate { window, millihertz } => {
+                    if let Some(state) = self.windows.get_mut(&window) {
+                        state.refresh_millihertz = millihertz.max(1);
+                    }
                 }
                 RenderCommand::SetVisible { window, visible } => {
                     if let Some(state) = self.windows.get_mut(&window) {
@@ -273,8 +319,13 @@ impl Worker {
             Drew::Drawn(damage) => {
                 let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
                 let rects: &[PixelRect] = if whole { &[] } else { &damage.rects };
+                let outcome = show(window, context, rects);
 
-                show(window, context, rects)
+                if outcome == Some(FrameOutcome::Presented) {
+                    window.pace_if_resized(pixels);
+                }
+
+                outcome
             }
             Drew::NoDamage if show_again => show(window, context, &[]),
             Drew::NoDamage => Some(FrameOutcome::NoDamage),
@@ -427,8 +478,36 @@ impl Worker {
         })
     }
 
+    /// How long to wait before the frames that came meanwhile are taken, so that the newest of a window
+    /// that is being resized is the one drawn and the ones before are not: the time until the soonest
+    /// of the windows is due again. None when no window is held back.
+    fn pace_wait(&mut self) -> Option<Duration> {
+        let now = seconds_now();
+        let mut wait: Option<f64> = None;
+
+        for window in self.windows.values_mut() {
+            let Some(until) = window.paced_until else {
+                continue;
+            };
+
+            if until <= now {
+                window.paced_until = None;
+            } else {
+                let left = until - now;
+
+                wait = Some(wait.map_or(left, |soonest| soonest.min(left)));
+            }
+        }
+
+        wait.map(|seconds| Duration::from_secs_f64(seconds).min(LONGEST_PACE))
+    }
+
     fn run(&mut self) {
         loop {
+            if let Some(wait) = self.pace_wait() {
+                std::thread::sleep(wait);
+            }
+
             // Rest rounds interleave with whatever the UI thread posts: a take that does not wait.
             let batch = if self.rest_pending() {
                 self.mailbox.take_for(Duration::ZERO)

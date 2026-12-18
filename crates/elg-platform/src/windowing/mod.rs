@@ -132,6 +132,10 @@ impl Window for WinitWindow {
         self.window.scale_factor() as f32
     }
 
+    fn refresh_millihertz(&self) -> Option<u32> {
+        self.window.current_monitor()?.refresh_rate_millihertz()
+    }
+
     fn visible(&self) -> bool {
         self.shown.get() && !self.occluded.get() && !self.window.is_minimized().unwrap_or(false)
     }

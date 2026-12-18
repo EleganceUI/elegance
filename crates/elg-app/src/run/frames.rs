@@ -19,6 +19,8 @@ impl Run<'_> {
             return;
         };
 
+        self.tell_refresh_rate(index, id);
+
         let mut built: Option<Built> = None;
         let started = seconds_now();
 
@@ -59,6 +61,28 @@ impl Run<'_> {
         live.last_frame = self.mailbox.post_frame(frame);
 
         live.state.presentation.borrow_mut().posted(live.last_frame);
+    }
+
+    /// Tells the render thread how often the screen of the window refreshes, when that has changed, so
+    /// that it paces the frames of a window being resized.
+    fn tell_refresh_rate(&mut self, index: usize, id: WindowId) {
+        let rate = self
+            .platform()
+            .window(id)
+            .and_then(|window| window.refresh_millihertz());
+
+        if rate.is_none() || rate == self.live[index].refresh_told {
+            return;
+        }
+
+        self.live[index].refresh_told = rate;
+
+        if let Some(millihertz) = rate {
+            self.mailbox.post_command(RenderCommand::SetRefreshRate {
+                window: render_id(id),
+                millihertz,
+            });
+        }
     }
 
     pub(super) fn request_for(&mut self, index: usize, id: WindowId) -> Option<FrameRequest> {

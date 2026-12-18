@@ -157,6 +157,8 @@ struct Live {
     animating: bool,
     /// The sequence of the last frame posted.
     last_frame: u64,
+    /// The refresh rate of the screen that the render thread was last told of, thousandths of a hertz.
+    refresh_told: Option<u32>,
     /// Its close has been dealt with, and what is left is the teardown at the end of the run.
     closed: bool,
     title: String,

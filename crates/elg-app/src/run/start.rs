@@ -41,6 +41,7 @@ impl Run<'_> {
             exposed: false,
             animating: false,
             last_frame: 0,
+            refresh_told: None,
             closed: false,
             title: desc.title.clone(),
             access_active: false,

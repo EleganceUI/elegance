@@ -240,6 +240,11 @@ pub trait Window {
         None
     }
 
+    /// How often the screen the window is on refreshes, in thousandths of a hertz, where the system says.
+    fn refresh_millihertz(&self) -> Option<u32> {
+        None
+    }
+
     fn set_title(&self, title: &str);
 
     /// Shows the window. Windows are made hidden, and shown once their first frame is ready, so

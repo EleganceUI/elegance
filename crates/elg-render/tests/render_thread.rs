@@ -913,3 +913,77 @@ fn a_window_showing_a_source_of_video_is_drawn_again_when_the_source_has_a_new_f
     );
     assert!(h.results().is_empty(), "nothing was asked for the redraw");
 }
+
+/// A scene of the given width, so that a window that is shown it has a new size.
+fn wide(width: f32) -> Arc<Scene> {
+    Arc::new(Scene {
+        size: Size::new(width, 20.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: Vec::new(),
+    })
+}
+
+/// Posts a frame every millisecond for `millis`, each a pixel wider than the one before when `resizing`,
+/// and says how many were posted and how many were shown.
+fn burst(h: &Harness, record: &Arc<Mutex<Record>>, millis: u64, resizing: bool) -> (u64, u64) {
+    let started = Instant::now();
+    let mut posted = 0;
+    let mut last = 0;
+
+    while started.elapsed() < Duration::from_millis(millis) {
+        let scene = match resizing {
+            true => wide(40.0 + posted as f32),
+            false => bar((posted % 20) as f32, red()),
+        };
+
+        last = h.post(1, &scene, false);
+        posted += 1;
+
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    h.wait(last);
+
+    (posted, count(record))
+}
+
+#[test]
+fn a_window_that_is_being_resized_shows_about_one_frame_for_each_refresh_of_its_screen() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+
+    // 25 Hz: the pace is 1.15 / 25 s, which is more than the longest the thread holds a window back,
+    // so a frame is shown about every 40 ms.
+    h.mailbox.post_command(RenderCommand::SetRefreshRate {
+        window: WindowId(1),
+        millihertz: 25_000,
+    });
+
+    let (posted, shown) = burst(&h, &record, 600, true);
+
+    assert!(posted > 200, "only {posted} frames were posted");
+    assert!(shown >= 5, "only {shown} frames were shown");
+    assert!(
+        shown <= 25,
+        "{shown} of {posted} frames were shown in 600 ms, which is more than a screen of 25 Hz can"
+    );
+}
+
+#[test]
+fn a_window_that_keeps_its_size_is_not_held_back() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+
+    h.mailbox.post_command(RenderCommand::SetRefreshRate {
+        window: WindowId(1),
+        millihertz: 25_000,
+    });
+
+    let (posted, shown) = burst(&h, &record, 600, false);
+
+    assert!(
+        shown > 25,
+        "{shown} of {posted} frames of a window of one size were shown"
+    );
+}
