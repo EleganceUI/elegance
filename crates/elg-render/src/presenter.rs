@@ -13,6 +13,13 @@ pub trait Presenter: Send {
     /// How many surfaces have been made. A new surface shows nothing of what the window showed.
     fn surfaces_made(&self) -> u64;
 
+    /// Whether the last image shown made the window system build its swapchain again (a new size, or a
+    /// surface that said it no longer fits), which is asked once for each image. The window system
+    /// holds back nothing across swapchains, so what makes one for each image is to be paced.
+    fn take_reconfigured(&mut self) -> bool {
+        false
+    }
+
     /// A surface that a device chosen after a loss must be able to present to, if there is one.
     fn compatible_surface(&self) -> Option<&wgpu::Surface<'static>> {
         None
@@ -26,6 +33,10 @@ impl Presenter for SurfacePresenter {
 
     fn surfaces_made(&self) -> u64 {
         SurfacePresenter::surfaces_made(self)
+    }
+
+    fn take_reconfigured(&mut self) -> bool {
+        SurfacePresenter::take_reconfigured(self)
     }
 
     fn compatible_surface(&self) -> Option<&wgpu::Surface<'static>> {
@@ -56,6 +67,9 @@ pub struct Record {
     /// How long showing an image takes, as a screen that is slow to take one does: the presenter waits this
     /// long after it has kept the image, without the record locked.
     pub show_delay: std::time::Duration,
+    /// Set to have every image shown count as one that made the swapchain again, as a surface does that
+    /// says at every image that it no longer fits.
+    pub reconfigure_always: bool,
 }
 
 /// A presenter that keeps what it is shown instead of showing it, for tests and for embedding.
@@ -126,5 +140,12 @@ impl Presenter for OffscreenPresenter {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .surfaces
+    }
+
+    fn take_reconfigured(&mut self) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reconfigure_always
     }
 }

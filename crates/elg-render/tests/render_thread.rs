@@ -1020,3 +1020,27 @@ fn a_window_that_keeps_its_size_is_not_held_back() {
         "{shown} of {posted} frames of a window of one size were shown"
     );
 }
+
+#[test]
+fn a_window_whose_swapchain_is_made_again_for_each_image_is_held_to_the_refresh_of_its_screen() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+
+    h.mailbox.post_command(RenderCommand::SetRefreshRate {
+        window: WindowId(1),
+        millihertz: 25_000,
+    });
+
+    // The surface says at every image that it no longer fits, as one does that is suboptimal: the size
+    // never changes, and every image still makes a new swapchain.
+    record.lock().unwrap().reconfigure_always = true;
+
+    let (posted, shown) = burst(&h, &record, 600, false);
+
+    assert!(posted > 200, "only {posted} frames were posted");
+    assert!(shown >= 5, "only {shown} frames were shown");
+    assert!(
+        shown <= 20,
+        "{shown} of {posted} frames were shown in 600 ms, which is more than a screen of 25 Hz takes"
+    );
+}

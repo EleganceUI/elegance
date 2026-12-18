@@ -116,41 +116,56 @@ fn micros(seconds: f64) -> u64 {
 /// How often a screen refreshes where the window system does not say.
 const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
 
-/// A window that is being resized shows a frame about once for each refresh of its screen, a little less
-/// often. A new size makes a new swapchain, and a new swapchain has no frames in flight, so nothing
-/// holds the thread back (what holds back a window that keeps its size is waiting for an image): left
-/// alone, frames of every size are committed several times for each refresh, and the compositor,
-/// which shows one commit for each refresh, queues the rest and shows the window at the sizes of
-/// seconds ago, for as long as the queue takes to go.
-const RESIZE_PACE: f64 = 1.15;
+/// How many refreshes of the screen there are from the start of showing one image to the start of showing
+/// the next, for a window whose swapchain is made again for each image (see
+/// [`Window::pace_if_resized`]): a little over one, so that the frames cannot come faster than the screen
+/// takes them, which is what the compositor's queue is made of.
+const RESIZE_PACE: f64 = 1.05;
 
-/// Whether `ELG_RESIZE_PACE=start` asks for the wait after a frame of a new size to be one refresh
-/// counted from when the frame began, which does not add it to the time that showing the frame
-/// took. It is for trying the two against each other.
-fn pace_from_start() -> bool {
-    static START: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+/// What `ELG_RESIZE_PACE=after` counts, in refreshes.
+const RESIZE_PACE_AFTER: f64 = 1.15;
 
-    *START.get_or_init(|| std::env::var("ELG_RESIZE_PACE").is_ok_and(|value| value == "start"))
+/// Whether `ELG_RESIZE_PACE=after` asks for the wait of an earlier build: only after a frame of a new size,
+/// 1.15 refreshes counted from when it was shown. For trying it against the rule below.
+fn pace_after_shown() -> bool {
+    static AFTER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+    *AFTER.get_or_init(|| std::env::var("ELG_RESIZE_PACE").is_ok_and(|value| value == "after"))
 }
 
 /// The longest the thread waits for a window to be due.
 const LONGEST_PACE: Duration = Duration::from_millis(40);
 
 impl Window {
-    /// Notes that an image of `size` was shown, and where it is not the size of the one before, that the
-    /// next one is not due until a little over a refresh from now.
-    fn pace_if_resized(&mut self, size: (u32, u32), started: f64) {
+    /// Notes that an image of `size` was shown, and that showing it began at `began` (seconds). After one
+    /// that made the window system build its swapchain again, whether for a new size or because the
+    /// surface said it no longer fits, the next is not due until 1.05 refreshes after showing it began.
+    ///
+    /// Every swapchain is new, with nothing queued on it, so nothing holds the thread back across
+    /// them: left alone, it shows a frame for each frame it is given (110 a second on a screen of
+    /// 75 Hz in a recording), the compositor shows one for each refresh and queues the rest, and the
+    /// window shows what it was ago, for as long as the queue takes to go after the resize ends. The
+    /// wait is counted from the start of showing, not its end: building the swapchain already waits for
+    /// the screen, and a wait after that would only add to it.
+    fn pace_if_resized(&mut self, size: (u32, u32), reconfigured: bool, began: f64) {
         let before = self.shown_size.replace(size);
+        let resized = before.is_some_and(|before| before != size);
 
-        if before.is_some_and(|before| before != size) {
+        if pace_after_shown() {
+            if resized {
+                let interval =
+                    RESIZE_PACE_AFTER * 1000.0 / f64::from(self.refresh_millihertz.max(1));
+
+                self.paced_until = Some(seconds_now() + interval);
+            }
+
+            return;
+        }
+
+        if resized || reconfigured {
             let interval = RESIZE_PACE * 1000.0 / f64::from(self.refresh_millihertz.max(1));
 
-            // Where showing an image already waits for the screen, the wait that follows is the rest of
-            // the refresh, counted from the start of the frame, if asked (`ELG_RESIZE_PACE=start`).
-            self.paced_until = match pace_from_start() {
-                true => Some(started + interval / RESIZE_PACE),
-                false => Some(seconds_now() + interval),
-            };
+            self.paced_until = Some(began + interval);
         }
     }
 }
@@ -350,6 +365,7 @@ impl Worker {
                 let submitted = seconds_now();
                 let outcome = show(window, context, rects);
                 let shown = seconds_now();
+                let reconfigured = window.presenter.take_reconfigured();
 
                 if outcome == Some(FrameOutcome::Presented) {
                     window.timings = crate::FrameTimings {
@@ -358,7 +374,7 @@ impl Worker {
                         present_micros: micros((shown - submitted).max(0.0)) as u32,
                         gpu_micros: 0,
                     };
-                    window.pace_if_resized(pixels, started);
+                    window.pace_if_resized(pixels, reconfigured, submitted);
                 }
 
                 outcome

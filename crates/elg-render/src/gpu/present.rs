@@ -136,6 +136,8 @@ pub struct SurfacePresenter {
     configured: Option<Configured>,
     /// Set when the surface reported that its configuration no longer fits.
     stale: bool,
+    /// Set when the surface was configured, until it is asked for.
+    reconfigured: bool,
     surfaces_made: u64,
     blit: Blit,
     /// Whether the window is see-through.
@@ -160,6 +162,7 @@ impl SurfacePresenter {
             surface,
             configured: None,
             stale: false,
+            reconfigured: false,
             surfaces_made: 1,
             blit: Blit::default(),
             transparent: false,
@@ -228,7 +231,19 @@ impl SurfacePresenter {
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
 
-        self.surface.configure(&context.device, &config);
+        // Named for why, so that a recording says whether it is the size that makes a swapchain for each
+        // image, or a surface that calls itself suboptimal at every one.
+        if self.stale {
+            elg_core::elg_zone!("configure: the surface said it no longer fits");
+
+            self.surface.configure(&context.device, &config);
+        } else {
+            elg_core::elg_zone!("configure: a new size or device");
+
+            self.surface.configure(&context.device, &config);
+        }
+
+        self.reconfigured = true;
         self.stale = false;
         self.configured = Some(Configured {
             size,
@@ -237,6 +252,11 @@ impl SurfacePresenter {
         });
 
         true
+    }
+
+    /// Whether the surface was configured since this was last asked.
+    pub fn take_reconfigured(&mut self) -> bool {
+        std::mem::take(&mut self.reconfigured)
     }
 
     /// Shows `image`, the window's whole image, in the window. `damage` is the part of it that
