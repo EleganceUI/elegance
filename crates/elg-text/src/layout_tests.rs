@@ -483,3 +483,20 @@ fn text_cut_at_the_end_of_a_line_is_the_same_each_time_and_after_a_fallback_is_a
     assert_eq!(first.lines().len(), after.lines().len());
     assert!((first.width() - after.width()).abs() < 0.01);
 }
+
+#[test]
+fn many_more_texts_than_a_few_thousand_are_kept_shaped_and_not_shaped_again_in_each_pass() {
+    let (library, regular, _) = library();
+    let texts: Vec<String> = (0..9000)
+        .map(|n| format!("text number {n} with some words"))
+        .collect();
+
+    for text in &texts {
+        library.layout(text, &options(regular)).unwrap();
+    }
+
+    let kept = library.shaping.len();
+
+    // All of them, as they all fit in what the memo holds (a third of its glyphs): the next pass shapes none.
+    assert_eq!(kept, texts.len(), "only {kept} of {} are kept", texts.len());
+}

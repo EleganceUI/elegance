@@ -125,6 +125,8 @@ pub(crate) struct ShapeMemo {
     entries: std::sync::Mutex<std::collections::HashMap<MemoKey, std::sync::Arc<KeptParagraph>>>,
     /// The ellipsis of a font at a size, which every line that is cut asks for.
     ellipses: std::sync::Mutex<std::collections::HashMap<(u64, u32, u64), Ellipsis>>,
+    /// How many glyphs the paragraphs hold, which is what the size of the memo is counted in.
+    glyphs: std::sync::atomic::AtomicUsize,
 }
 
 /// An ellipsis: its glyphs and their width.
@@ -146,8 +148,10 @@ struct KeptParagraph {
     breaks: Vec<BreakGlyph>,
 }
 
-/// Most paragraphs the memo holds before it starts over.
-const MEMO_LIMIT: usize = 4096;
+/// Most glyphs the paragraphs of the memo hold, about 40 bytes each with their breaks: 40 MB. A window of
+/// text-heavy views has some tens of thousands, and a memo that is too small for what is drawn is worse
+/// than none, since it shapes again what it just dropped in every frame.
+const MEMO_GLYPHS: usize = 1_000_000;
 
 impl ShapeMemo {
     /// How many paragraphs are kept.
@@ -161,6 +165,8 @@ impl ShapeMemo {
         if let Ok(mut entries) = self.entries.lock() {
             entries.clear();
         }
+
+        self.glyphs.store(0, std::sync::atomic::Ordering::Relaxed);
 
         if let Ok(mut ellipses) = self.ellipses.lock() {
             ellipses.clear();
@@ -374,15 +380,28 @@ impl FontLibrary {
             && placeholders.iter().all(|placeholder| !placeholder)
             && let Ok(mut entries) = self.shaping.entries.lock()
         {
-            if entries.len() >= MEMO_LIMIT {
+            let held = self
+                .shaping
+                .glyphs
+                .fetch_add(glyphs.len(), std::sync::atomic::Ordering::Relaxed)
+                + glyphs.len();
+
+            if held > MEMO_GLYPHS {
                 // Half of them go, so that text that is laid out again is not all shaped again at once.
                 let mut kept = 0;
+                let half = entries.len() / 2;
 
                 entries.retain(|_, _| {
                     kept += 1;
 
-                    kept <= MEMO_LIMIT / 2
+                    kept <= half
                 });
+
+                let left: usize = entries.values().map(|kept| kept.glyphs.len()).sum();
+
+                self.shaping
+                    .glyphs
+                    .store(left + glyphs.len(), std::sync::atomic::Ordering::Relaxed);
             }
 
             entries.insert(
