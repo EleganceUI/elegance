@@ -123,7 +123,12 @@ pub struct TextLayout {
 #[derive(Default)]
 pub(crate) struct ShapeMemo {
     entries: std::sync::Mutex<std::collections::HashMap<MemoKey, std::sync::Arc<KeptParagraph>>>,
+    /// The ellipsis of a font at a size, which every line that is cut asks for.
+    ellipses: std::sync::Mutex<std::collections::HashMap<(u64, u32, u64), Ellipsis>>,
 }
+
+/// An ellipsis: its glyphs and their width.
+type Ellipsis = std::sync::Arc<(Vec<ShapedGlyph>, f32)>;
 
 /// What a paragraph's shaping depends on. A font that was registered, or whose data arrived, since
 /// is a reason to shape again: they are told by the epoch, and by `forget`.
@@ -155,6 +160,10 @@ impl ShapeMemo {
     pub(crate) fn forget(&self) {
         if let Ok(mut entries) = self.entries.lock() {
             entries.clear();
+        }
+
+        if let Ok(mut ellipses) = self.ellipses.lock() {
+            ellipses.clear();
         }
     }
 }
@@ -427,6 +436,30 @@ impl FontLibrary {
 
     /// The ellipsis in `font`: "…", or three periods when the font has no glyph for it.
     fn ellipsis(&self, font: FontId, size: f32) -> (Vec<ShapedGlyph>, f32) {
+        // Shaping it builds the font's shaping tables, which a text cut at the end of a line did for every
+        // layout of it: it is kept for the font and the size, until what shapes changes.
+        let key = (font.0, size.to_bits(), self.epoch());
+
+        if let Ok(kept) = self.shaping.ellipses.lock()
+            && let Some(found) = kept.get(&key)
+        {
+            return (found.0.clone(), found.1);
+        }
+
+        let made = self.shape_ellipsis(font, size);
+
+        if let Ok(mut kept) = self.shaping.ellipses.lock() {
+            if kept.len() >= 256 {
+                kept.clear();
+            }
+
+            kept.insert(key, std::sync::Arc::new(made.clone()));
+        }
+
+        made
+    }
+
+    fn shape_ellipsis(&self, font: FontId, size: f32) -> (Vec<ShapedGlyph>, f32) {
         let drawable = |text: &str| {
             let run = self.shape(font, text, size)?;
 

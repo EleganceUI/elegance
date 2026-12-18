@@ -456,3 +456,30 @@ fn what_was_shaped_is_forgotten_when_a_fallback_is_added() {
 
     assert_eq!(library.shaping.len(), 0, "text may be shaped otherwise now");
 }
+
+#[test]
+fn text_cut_at_the_end_of_a_line_is_the_same_each_time_and_after_a_fallback_is_added() {
+    let (mut library, regular, bold) = library();
+    let text = "A line of words that is much too long to fit in a narrow width without being cut";
+    let mut options = options(regular);
+
+    options.max_width = Some(80.0);
+    options.line_limit = Some(1);
+
+    let first = library.layout(text, &options).unwrap();
+    let again = library.layout(text, &options).unwrap();
+
+    // The cut line ends in the ellipsis, and it is the same layout each time.
+    assert_eq!(first, again);
+    assert!(first.width() <= 80.5, "{}", first.width());
+    assert_eq!(first.lines().len(), 1);
+
+    // What shapes changed: the ellipsis is made again, and the layout is still the same text cut in the
+    // same place (the fallback is a font that does not draw this text).
+    library.add_fallback(bold);
+
+    let after = library.layout(text, &options).unwrap();
+
+    assert_eq!(first.lines().len(), after.lines().len());
+    assert!((first.width() - after.width()).abs() < 0.01);
+}
