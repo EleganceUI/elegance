@@ -94,7 +94,7 @@ impl Run<'_> {
 
         live.state.presentation.borrow_mut().posted(live.last_frame);
 
-        elg_core::profile::frame_mark();
+        self.posted_a_frame = true;
     }
 
     /// Tells the render thread how often the screen of the window refreshes, when that has changed, so

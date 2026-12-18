@@ -385,34 +385,112 @@ mod tests {
         let content = view(&model);
         let mount = Mount::new(&tool, &content, EnvironmentValues::new());
 
-        let size_to = |height: f32, width: f32| {
-            tool.place_settled(
+        // A frame as the app builds it: measured, placed and painted, with the effects of the turn.
+        let frame_at = |width: f32, height: f32| {
+            flush_effects();
+
+            let _ = elg_ui::build_frame(
+                &tool,
                 mount.root(),
-                Point::default(),
-                ProposedSize {
-                    width: Some(width),
-                    height: Some(height),
-                },
+                Size::new(width, height),
+                1.0,
+                elg_paint::Color::WHITE,
             );
+
             flush_effects();
         };
 
-        size_to(720.0, 480.0);
+        frame_at(480.0, 720.0);
 
         let at_first = labels(&tool, mount.root()).len();
 
-        // Up and down, as a hand does, with a turn of effects between and none now and then.
-        for step in 0..400 {
-            let height = 150.0 + ((step * 37) % 11) as f32 * 60.0;
-            let width = 300.0 + ((step * 13) % 7) as f32 * 30.0;
+        // A hand on the edge: down to a few rows and up again, many times, at sizes in between.
+        for round in 0..60 {
+            for step in 0..8 {
+                let height = if step < 4 {
+                    720.0 - step as f32 * 150.0
+                } else {
+                    120.0 + (step - 4) as f32 * 150.0
+                };
 
-            size_to(height, width);
+                frame_at(480.0, height + (round % 5) as f32);
+            }
         }
 
-        size_to(720.0, 480.0);
+        frame_at(480.0, 720.0);
 
         let at_last = labels(&tool, mount.root()).len();
 
         assert_eq!(at_first, at_last, "rows went and did not come back");
+    }
+
+    #[test]
+    fn at_any_size_the_rows_made_are_those_a_new_window_of_that_size_makes() {
+        let target = TreeRef::new();
+        let mut stack = VStack::new();
+
+        for n in 0..30 {
+            stack = stack.child(Text::new(format!("row {n}")));
+        }
+
+        let shown = stack.into_view();
+        let target_mount = Mount::new(&target, &shown, EnvironmentValues::new());
+
+        lay_out(&target, target_mount.root());
+
+        let model = Model::new("Notes", InspectedTree::new(&target, target_mount.root()));
+        let tool = TreeRef::new();
+        let content = view(&model);
+        let mount = Mount::new(&tool, &content, EnvironmentValues::new());
+
+        let frame = |tree: &TreeRef, root: elg_ui::ElementId, height: f32| {
+            flush_effects();
+
+            let _ = elg_ui::build_frame(
+                tree,
+                root,
+                Size::new(480.0, height),
+                1.0,
+                elg_paint::Color::WHITE,
+            );
+
+            flush_effects();
+        };
+        let rows_at = |height: f32| {
+            let fresh_tree = TreeRef::new();
+            let fresh_content = view(&model);
+            let fresh = Mount::new(&fresh_tree, &fresh_content, EnvironmentValues::new());
+
+            frame(&fresh_tree, fresh.root(), height);
+
+            labels(&fresh_tree, fresh.root()).len()
+        };
+
+        // A sequence of sizes that a hand makes, which is not a pattern: a small generator.
+        let mut seed = 12345_u64;
+        let mut worst = None;
+
+        for step in 0..400 {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+
+            let height = 100.0 + ((seed >> 33) % 700) as f32;
+
+            frame(&tool, mount.root(), height);
+
+            let made = labels(&tool, mount.root()).len();
+            let expected = rows_at(height);
+
+            // More are kept after a shrink, on purpose; fewer than a new window makes is rows that are missing.
+            if made < expected && worst.is_none() {
+                worst = Some((step, height, made, expected));
+            }
+        }
+
+        assert_eq!(
+            worst, None,
+            "(step, height, rows made, rows a new window makes): rows are missing"
+        );
     }
 }

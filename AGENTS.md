@@ -217,7 +217,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   `turn`, `build frame`, `layout`, `paint`, `render round`, `present`, ...) ran and for how long in all, and the longest.
   Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow.
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
-  drawing to the screen; the overlay's `event to shown` line shows what it comes to.
+  drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
+  then waits in the compositor) shows what it comes to.
 - `ELG_RESIZE_PACE=start` counts the wait after a frame of a new size from when the frame began, not from when it was
   shown (see `RESIZE_PACE` in `elg-render/src/thread.rs`); for comparing the two with `ELG_PROFILE=1`.
 - `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on

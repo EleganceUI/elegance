@@ -232,6 +232,8 @@ struct Run<'a> {
     /// Whether a window that only has a change to show (and is not animating) is built a frame no
     /// oftener than its screen refreshes: where the loop is the process's own and waits for events.
     cap_frames: bool,
+    /// A frame was posted in this turn: the profiler's frame ends with the turn, not with each window.
+    posted_a_frame: bool,
 }
 
 impl Drop for Run<'_> {
@@ -304,6 +306,7 @@ fn begin<'a>(
         cursor: None,
         render_wake: RenderWake::Idle,
         cap_frames: false,
+        posted_a_frame: false,
         inspector: crate::inspector::Host::new(app.inspector.get()),
         perf: crate::perf_overlay::PerfOverlay::default(),
     };
@@ -336,6 +339,7 @@ impl Run<'_> {
 
     fn turn(&mut self, pacing: Pacing) -> NextTurn {
         self.cap_frames = pacing == Pacing::Blocking;
+        self.posted_a_frame = false;
 
         // The work of the turn, not the wait for an event in it.
         let mut _working = elg_core::profile::Zone::new("turn");
@@ -503,6 +507,14 @@ impl Run<'_> {
 
         self.perf
             .note_ui_turn((now - began - waited).max(0.0), waited, now);
+
+        // The zones of the turn are closed before its frame ends, so that they are in it; a turn that
+        // posted nothing is not a frame (the loop goes round a thousand times a second for a mouse).
+        drop(_working);
+
+        if self.posted_a_frame {
+            elg_core::profile::frame_mark();
+        }
 
         self.next_turn()
     }

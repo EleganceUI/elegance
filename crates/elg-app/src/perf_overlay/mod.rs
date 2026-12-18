@@ -189,7 +189,7 @@ impl PerfOverlay {
                 history.latencies.pop_front();
             }
 
-            elg_core::profile::plot("event to shown (microseconds)", (ms * 1000.0) as i64);
+            elg_core::profile::plot("event to present (microseconds)", (ms * 1000.0) as i64);
         }
 
         // A frame for the numbers is not the app's: the next one starts over, as after idleness. The
