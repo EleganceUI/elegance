@@ -30,7 +30,7 @@ pub fn ProfileCard(name: String, role: String) -> impl IntoView {
     }
 }
 
-// Previews: the card on its own, with sample data. `cargo run --example preview-rs -- previews` shows them
+// Previews: the card on its own, with sample data. `cargo run --example preview -- previews` shows them
 // in a window of their own, and `dx serve --hot-patch` reloads them as you edit this file.
 
 fn profile_card() -> impl IntoView {

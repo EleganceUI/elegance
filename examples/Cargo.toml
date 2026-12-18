@@ -11,9 +11,10 @@ autoexamples = false
 
 [dependencies]
 elegance.workspace = true
+elegance-wgpu.workspace = true
 elg-geometry.workspace = true
 elg-paint.workspace = true
-# For the examples that draw with wgpu themselves (`wgpu-image-rs`, `wgpu-direct-rs`).
+# For the examples that draw with wgpu themselves (`wgpu-image`, `wgpu-direct`).
 wgpu.workspace = true
 pollster = "0.4"
 
@@ -53,58 +54,63 @@ path = "icons.rs"
 
 # A starter app: a root component and a component with a prop and state. (From the examples repository.)
 [[example]]
-name = "hello-rs"
-path = "hello-rs/main.rs"
+name = "hello"
+path = "hello/main.rs"
 
 # A counter with steps and a reset, and a computed label. (From the examples repository.)
 [[example]]
-name = "counter-rs"
-path = "counter-rs/main.rs"
+name = "counter-controls"
+path = "counter-controls/main.rs"
 
 # A list: text input, keyed ForEach, animated insertions and removals, a popover driven by State::map. (From the examples repository.)
 [[example]]
-name = "todos-rs"
-path = "todos-rs/main.rs"
+name = "todos"
+path = "todos/main.rs"
 
 # Components written as functions and as structs, with custom dot values, modifiers and children. (From the examples repository.)
 [[example]]
-name = "components-rs"
-path = "components-rs/main.rs"
+name = "components"
+path = "components/main.rs"
 
 # Backdrop blur, blend modes, shadows, gradients, rotation and masks. (From the examples repository.)
 [[example]]
-name = "effects-rs"
-path = "effects-rs/main.rs"
+name = "effects-gallery"
+path = "effects-gallery/main.rs"
 
 # Grid and lazy grid layouts. (From the examples repository.)
 [[example]]
-name = "grids-rs"
-path = "grids-rs/main.rs"
+name = "grids"
+path = "grids/main.rs"
 
 # A custom layout and a custom shape: an icon bar with labels that slide in. (From the examples repository.)
 [[example]]
-name = "icon-strip-rs"
-path = "icon-strip-rs/main.rs"
+name = "icon-strip"
+path = "icon-strip/main.rs"
 
 # Popovers near a view, shown while a binding is true. (From the examples repository.)
 [[example]]
-name = "popover-rs"
-path = "popover-rs/main.rs"
+name = "popover"
+path = "popover/main.rs"
 
 # A navigation split view with a sidebar that hides. (From the examples repository.)
 [[example]]
-name = "split-view-rs"
-path = "split-view-rs/main.rs"
+name = "split-view"
+path = "split-view/main.rs"
 
 # A component on its own, with sample data, and the whole app; reloaded by hot patching. (From the examples repository.)
 [[example]]
-name = "preview-rs"
-path = "preview-rs/main.rs"
+name = "preview"
+path = "preview/main.rs"
 
 # A cube that wgpu draws on a thread of its own and Elegance shows through a VideoFeed, with the pixels read back. (From the examples repository.)
 [[example]]
-name = "wgpu-image-rs"
-path = "wgpu-image-rs/main.rs"
+name = "wgpu-image"
+path = "wgpu-image/main.rs"
+
+# A cube that wgpu draws on a thread of its own, directly into memory that Elegance's renderer shares, shown by a GpuImageView. (From the examples repository.)
+[[example]]
+name = "wgpu-direct"
+path = "wgpu-direct/main.rs"
 
 [lints]
 workspace = true

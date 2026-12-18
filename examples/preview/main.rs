@@ -2,9 +2,9 @@
 // found by a host (`cargo elegance preview`); here they are a window of their own, and what reloads it
 // as you edit is hot patching:
 //
-//   cargo run --example preview-rs                       the app
-//   cargo run --example preview-rs -- previews           the previews of components/profile_card.rs
-//   dx serve --hot-patch --example preview-rs [-- previews]   either one, patched as you edit
+//   cargo run --example preview                       the app
+//   cargo run --example preview -- previews           the previews of components/profile_card.rs
+//   dx serve --hot-patch --example preview [-- previews]   either one, patched as you edit
 
 mod components;
 mod root;
