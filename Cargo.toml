@@ -15,6 +15,7 @@ members = [
     "crates/elg-app",
     "crates/elegance-macros",
     "crates/elegance",
+    "crates/elegance-wgpu",
     "examples",
     "xtask",
 ]
@@ -45,6 +46,7 @@ elg-platform = { path = "crates/elg-platform" }
 elg-ui = { path = "crates/elg-ui" }
 elg-app = { path = "crates/elg-app", default-features = false }
 elegance-macros = { path = "crates/elegance-macros" }
+elegance-wgpu = { path = "crates/elegance-wgpu" }
 
 # Hot patching of a running app, behind the `hotreload` feature of elg-app: `subsecond` swaps the code of
 # functions through a jump table, and `dioxus-devtools` is the client of the server of `dx`, which builds

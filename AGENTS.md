@@ -77,6 +77,7 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
+| `elegance-wgpu` | a companion of the facade, above `elegance`: shows what an app draws with wgpu in a `GpuImageView`, through memory that the app's device and the renderer's share. A core that knows no graphics API, and a backend for each (Vulkan, Metal, DX12) that makes the shareable image and the payload that the importers of `elg-platform`'s `gpu_image` take |
 
 `elegance-macros` depends on no crate of this workspace, so any crate may use its attributes: `elg-ui` marks its
 extension traits and builders with `#[crate::dot_helpers]`, which makes the typed helpers (`__elg_dot_<method>_<index>`)
@@ -84,7 +85,7 @@ that `elg!` asks for the type of a leading-dot argument; a new extension trait o
 place in `__private::traits` of the facade (`crates/elegance-macros/tests/helper_coverage.rs` checks both).
 
 Beside them, `elegance` is the facade that apps use, `elegance-macros` holds its macros, and `examples/` is a
-package of apps (`counter`, `hotpatch`) for the tests and the tools; nothing depends on it, which `dx` needs.
+package of apps (`counter`, `hotpatch`, and the ports of the examples repository, such as `wgpu-direct-rs`) for the tests and the tools; nothing depends on it, which `dx` needs.
 Hot reload is hot patching: an app built with the `hotreload` feature of `elg-app` is patched while it runs
 by `dx serve --hot-patch` (`subsecond`), and there is no module that is loaded again.
 
@@ -98,6 +99,10 @@ seams of `elg-core` (and its check that unwinding is on, which the web has not),
 `graphics/icons.rs` (embedded everywhere but the web, where they are fetched unless `embedded-icons` is on) and of the
 extended Inter and JetBrains Mono in `text/bundled.rs` (fetched on the web, where the system has no fonts for them; the Latin fonts there are the ones without outlines), and in
 `elg-app`, where `lib.rs` leaves out the modules of the desktop (`native`, `fonts`) and `web.rs` is the page's.
+`elegance-wgpu`, the producer side of what `elg-platform`'s `gpu_image` imports, is the one other crate that names an operating
+system, in one file: `backends/mod.rs` says which of its backends (one module for each graphics API) are built for which target,
+and everything else in the crate follows the API of the adapter at run time. `elg-platform`'s `gpu_image/mod.rs` does the same for
+the importers.
 
 ## Decisions that are settled
 

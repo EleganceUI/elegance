@@ -1,0 +1,24 @@
+[package]
+name = "elegance-wgpu"
+description = "Shows what an app draws with wgpu in an Elegance view, through memory that both devices share and without a copy through the CPU"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+elegance.workspace = true
+# The payloads that a producer hands over (plain data, which the importers of the renderer take).
+elg-platform.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+elg-core.workspace = true
+elg-geometry.workspace = true
+elg-paint.workspace = true
+elg-platform = { workspace = true, features = ["system"] }
+elg-render.workspace = true
+pollster = "0.4"
+
+[lints]
+workspace = true
