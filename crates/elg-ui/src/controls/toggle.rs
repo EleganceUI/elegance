@@ -292,7 +292,9 @@ impl SwitchToggleStyle {
 
     /// Moves the knob with `animation` when the user flips the switch, instead of smoothly over 0.3
     /// seconds.
-    pub fn animation(mut self, animation: Animation) -> Self {
+    pub fn animation(mut self, animation: impl Into<Animation>) -> Self {
+        let animation = animation.into();
+
         self.motion = Motion::Animated(animation);
 
         self

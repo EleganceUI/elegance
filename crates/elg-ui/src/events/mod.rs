@@ -303,7 +303,9 @@ pub struct GestureOptions {
 }
 
 impl GestureOptions {
-    pub fn priority(mut self, priority: GesturePriority) -> Self {
+    pub fn priority(mut self, priority: impl Into<GesturePriority>) -> Self {
+        let priority = priority.into();
+
         self.priority = priority;
 
         self

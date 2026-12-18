@@ -207,14 +207,18 @@ impl ViewNode for TooltipNode {
 
 impl TooltipOptions {
     /// The side of the view it is on.
-    pub fn edge(mut self, edge: FloatingEdge) -> Self {
+    pub fn edge(mut self, edge: impl Into<FloatingEdge>) -> Self {
+        let edge = edge.into();
+
         self.placement.edge = edge;
 
         self
     }
 
     /// How it lines up with the view along that side.
-    pub fn alignment(mut self, alignment: FloatingAlignment) -> Self {
+    pub fn alignment(mut self, alignment: impl Into<FloatingAlignment>) -> Self {
+        let alignment = alignment.into();
+
         self.placement.alignment = alignment;
 
         self
@@ -228,21 +232,27 @@ impl TooltipOptions {
     }
 
     /// How far it is moved after it was placed, in points.
-    pub fn offset(mut self, offset: Point) -> Self {
+    pub fn offset(mut self, offset: impl Into<Point>) -> Self {
+        let offset = offset.into();
+
         self.placement.offset = offset;
 
         self
     }
 
     /// Where its top leading corner is, in the view's coordinates, instead of at a side.
-    pub fn position(mut self, position: Point) -> Self {
+    pub fn position(mut self, position: impl Into<Point>) -> Self {
+        let position = position.into();
+
         self.placement.position = Some(position);
 
         self
     }
 
     /// Where it is drawn and kept within.
-    pub fn boundary(mut self, boundary: FloatingBoundary) -> Self {
+    pub fn boundary(mut self, boundary: impl Into<FloatingBoundary>) -> Self {
+        let boundary = boundary.into();
+
         self.boundary = boundary;
 
         self

@@ -27,11 +27,12 @@ use elg_animation::{Animation, Transition};
 use elg_geometry::{
     Alignment, Axis, Edges, FillRule, HorizontalAlignment, LineCap, LineJoin, VerticalAlignment,
 };
-use elg_paint::{BlendMode, Color, ShapeStyle};
-use elg_platform::{AccessRole, Key};
+use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
+use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, Font, PointerStyle, Prop, TextAlignment, ThemeBlur, ThemeColor,
-    Weight,
+    ColorScheme, ContentMode, FloatingAlignment, FloatingBoundary, FloatingEdge, Font,
+    GesturePriority, PageTransition, PointerStyle, Prop, ScrollAxes, TextAlignment, ThemeBlur,
+    ThemeColor, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -199,38 +200,70 @@ dots! {
         Alignment => Alignment::LEADING,
         TextAlignment => TextAlignment::Leading,
         Edges => Edges::LEADING,
+        UnitPoint => UnitPoint::LEADING,
+        FloatingEdge => FloatingEdge::Leading,
     }
     center {
         HorizontalAlignment => HorizontalAlignment::Center,
         VerticalAlignment => VerticalAlignment::Center,
         Alignment => Alignment::CENTER,
         TextAlignment => TextAlignment::Center,
+        UnitPoint => UnitPoint::CENTER,
+        FloatingAlignment => FloatingAlignment::Center,
     }
     trailing {
         HorizontalAlignment => HorizontalAlignment::Trailing,
         Alignment => Alignment::TRAILING,
         TextAlignment => TextAlignment::Trailing,
         Edges => Edges::TRAILING,
+        UnitPoint => UnitPoint::TRAILING,
+        FloatingEdge => FloatingEdge::Trailing,
     }
     top {
         VerticalAlignment => VerticalAlignment::Top,
         Alignment => Alignment::TOP,
         Edges => Edges::TOP,
+        UnitPoint => UnitPoint::TOP,
+        FloatingEdge => FloatingEdge::Top,
     }
     bottom {
         VerticalAlignment => VerticalAlignment::Bottom,
         Alignment => Alignment::BOTTOM,
         Edges => Edges::BOTTOM,
+        UnitPoint => UnitPoint::BOTTOM,
+        FloatingEdge => FloatingEdge::Bottom,
     }
-    top_leading { Alignment => Alignment::TOP_LEADING }
-    top_trailing { Alignment => Alignment::TOP_TRAILING }
-    bottom_leading { Alignment => Alignment::BOTTOM_LEADING }
-    bottom_trailing { Alignment => Alignment::BOTTOM_TRAILING }
-    horizontal { Axis => Axis::Horizontal, Edges => Edges::HORIZONTAL }
-    vertical { Axis => Axis::Vertical, Edges => Edges::VERTICAL }
+    top_leading { Alignment => Alignment::TOP_LEADING, UnitPoint => UnitPoint::TOP_LEADING }
+    top_trailing { Alignment => Alignment::TOP_TRAILING, UnitPoint => UnitPoint::TOP_TRAILING }
+    bottom_leading { Alignment => Alignment::BOTTOM_LEADING, UnitPoint => UnitPoint::BOTTOM_LEADING }
+    bottom_trailing { Alignment => Alignment::BOTTOM_TRAILING, UnitPoint => UnitPoint::BOTTOM_TRAILING }
+    horizontal {
+        Axis => Axis::Horizontal,
+        Edges => Edges::HORIZONTAL,
+        ScrollAxes => ScrollAxes::Horizontal,
+    }
+    vertical {
+        Axis => Axis::Vertical,
+        Edges => Edges::VERTICAL,
+        ScrollAxes => ScrollAxes::Vertical,
+    }
     all { Edges => Edges::ALL }
+    both { ScrollAxes => ScrollAxes::Both }
     // Also a number, so a length: `.frame(max_width: .infinity)`.
     infinity { f32 => f32::INFINITY }
+
+    // Floating content (popovers, menus, tooltips).
+    start { FloatingAlignment => FloatingAlignment::Start }
+    end { FloatingAlignment => FloatingAlignment::End, Key => Key::End }
+    window { FloatingBoundary => FloatingBoundary::Window, AccessRole => AccessRole::Window }
+    container { FloatingBoundary => FloatingBoundary::Container }
+
+    // Navigation stacks.
+    fade { PageTransition => PageTransition::Fade }
+
+    // Gestures and clicks.
+    high { GesturePriority => GesturePriority::High }
+    middle { PointerButton => PointerButton::Middle }
 
     fit { ContentMode => ContentMode::Fit }
     fill { ContentMode => ContentMode::Fill }
@@ -280,7 +313,7 @@ dots! {
     callout { Font => Font::callout() }
     subheadline { Font => Font::subheadline() }
     footnote { Font => Font::footnote() }
-    caption { Font => Font::caption() }
+    caption { Font => Font::caption(), WindowControlsStyle => WindowControlsStyle::Caption }
     caption2 { Font => Font::caption2() }
 
     // Animations and transitions.
@@ -292,15 +325,16 @@ dots! {
     smooth { Animation => Animation::smooth(0.4) }
     opacity { Transition => Transition::opacity() }
     identity { Transition => Transition::identity() }
-    slide { Transition => Transition::slide() }
+    scale { Transition => Transition::scale(0.0, Alignment::CENTER) }
+    slide { Transition => Transition::slide(), PageTransition => PageTransition::Slide }
 
     // Blend modes.
-    normal { BlendMode => BlendMode::Normal }
+    normal { BlendMode => BlendMode::Normal, GesturePriority => GesturePriority::Normal }
     multiply { BlendMode => BlendMode::Multiply }
     darken { BlendMode => BlendMode::Darken }
     color_burn { BlendMode => BlendMode::ColorBurn }
     plus_darker { BlendMode => BlendMode::PlusDarker }
-    screen { BlendMode => BlendMode::Screen }
+    screen { BlendMode => BlendMode::Screen, FloatingBoundary => FloatingBoundary::Screen }
     lighten { BlendMode => BlendMode::Lighten }
     color_dodge { BlendMode => BlendMode::ColorDodge }
     plus_lighter { BlendMode => BlendMode::PlusLighter }
@@ -331,7 +365,11 @@ dots! {
     square { LineCap => LineCap::Square }
 
     // Pointer shapes and accessibility roles; the names several of them have are in one place.
-    automatic { PointerStyle => PointerStyle::Automatic }
+    automatic { PointerStyle => PointerStyle::Automatic, WindowControlsStyle => WindowControlsStyle::Automatic }
+    traffic_lights { WindowControlsStyle => WindowControlsStyle::TrafficLights }
+    system { TitleBar => TitleBar::System }
+    hidden { TitleBar => TitleBar::Hidden }
+    integrated { TitleBar => TitleBar::Integrated }
     arrow { PointerStyle => PointerStyle::Arrow }
     pointer { PointerStyle => PointerStyle::Pointer }
     text { PointerStyle => PointerStyle::Text }
@@ -344,8 +382,7 @@ dots! {
     resize_nwse { PointerStyle => PointerStyle::ResizeNwse }
     resize_nesw { PointerStyle => PointerStyle::ResizeNesw }
     not_allowed { PointerStyle => PointerStyle::NotAllowed }
-    none { AccessRole => AccessRole::None }
-    window { AccessRole => AccessRole::Window }
+    none { AccessRole => AccessRole::None, PageTransition => PageTransition::None }
     group { AccessRole => AccessRole::Group }
     label { AccessRole => AccessRole::Label }
     heading { AccessRole => AccessRole::Heading }
@@ -427,7 +464,6 @@ dots! {
     delete { Key => Key::Delete }
     insert { Key => Key::Insert }
     home { Key => Key::Home }
-    end { Key => Key::End }
     page_up { Key => Key::PageUp }
     page_down { Key => Key::PageDown }
     left { Key => Key::Left }

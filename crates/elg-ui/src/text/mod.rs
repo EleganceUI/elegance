@@ -96,7 +96,9 @@ impl Text {
     }
 
     /// Where the lines are in the room of the text, when it has several.
-    pub fn multiline_text_alignment(mut self, alignment: TextAlignment) -> Self {
+    pub fn multiline_text_alignment(mut self, alignment: impl Into<TextAlignment>) -> Self {
+        let alignment = alignment.into();
+
         self.alignment = alignment;
 
         self

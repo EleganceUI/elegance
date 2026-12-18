@@ -108,7 +108,9 @@ impl WindowDesc {
     }
 
     /// What the frame of the window is: with `Hidden` the app draws it, and makes its own controls.
-    pub fn title_bar(mut self, title_bar: TitleBar) -> Self {
+    pub fn title_bar(mut self, title_bar: impl Into<TitleBar>) -> Self {
+        let title_bar = title_bar.into();
+
         self.title_bar = title_bar;
 
         self
@@ -122,7 +124,9 @@ impl WindowDesc {
     }
 
     /// What the system draws behind the content of a window that shows through.
-    pub fn material(mut self, material: WindowMaterial) -> Self {
+    pub fn material(mut self, material: impl Into<WindowMaterial>) -> Self {
+        let material = material.into();
+
         self.material = material;
 
         self

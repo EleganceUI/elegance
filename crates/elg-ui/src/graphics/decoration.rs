@@ -243,7 +243,9 @@ pub trait DecorationExt: IntoView + Sized {
     }
 
     /// A view behind this one, sized to it and aligned.
-    fn background_aligned(self, view: impl IntoView, alignment: Alignment) -> View {
+    fn background_aligned(self, view: impl IntoView, alignment: impl Into<Alignment>) -> View {
+        let alignment = alignment.into();
+
         decorated(self, view, Placement::Behind, alignment)
     }
 
@@ -296,7 +298,9 @@ pub trait DecorationExt: IntoView + Sized {
     }
 
     /// A view in front of this one, sized to it and aligned.
-    fn overlay_aligned(self, view: impl IntoView, alignment: Alignment) -> View {
+    fn overlay_aligned(self, view: impl IntoView, alignment: impl Into<Alignment>) -> View {
+        let alignment = alignment.into();
+
         decorated(self, view, Placement::InFront, alignment)
     }
 
@@ -323,7 +327,9 @@ pub trait DecorationExt: IntoView + Sized {
     }
 
     /// Shows this view only where `mask`, sized to it and aligned, is opaque.
-    fn mask_aligned(self, mask: impl IntoView, alignment: Alignment) -> View {
+    fn mask_aligned(self, mask: impl IntoView, alignment: impl Into<Alignment>) -> View {
+        let alignment = alignment.into();
+
         decorated(self, mask, Placement::Mask, alignment)
     }
 }

@@ -235,7 +235,9 @@ impl ViewNode for TransitionNode {
 /// What a view does as it comes in and goes out.
 pub trait TransitionExt: IntoView + Sized {
     /// How this view comes in and goes out of a view that changes, inside `with_animation`.
-    fn transition(self, transition: Transition) -> View {
+    fn transition(self, transition: impl Into<Transition>) -> View {
+        let transition = transition.into();
+
         View::new(TransitionNode {
             content: self.into_view(),
             transition,
@@ -354,7 +356,13 @@ pub trait ImplicitAnimationExt: IntoView + Sized {
     /// offset, blur, filters, rotation, scale, fills, strokes and text colours bound inside it glide
     /// to their new values, with no `with_animation` around the change. A layout that is animated by
     /// `with_animation` keeps its own animation. What is outside this view is not reached.
-    fn animation(self, animation: Animation, watching: impl AnimationValue + Clone) -> View {
+    fn animation(
+        self,
+        animation: impl Into<Animation>,
+        watching: impl AnimationValue + Clone,
+    ) -> View {
+        let animation = animation.into();
+
         View::new(ImplicitAnimationNode {
             content: self.into_view(),
             animation,

@@ -993,7 +993,9 @@ pub trait ViewExt: IntoView + Sized {
     }
 
     /// Space of `length` on the given edges.
-    fn padding_edges(self, edges: Edges, length: impl IntoProp<f32>) -> View {
+    fn padding_edges(self, edges: impl Into<Edges>, length: impl IntoProp<f32>) -> View {
+        let edges = edges.into();
+
         let length = length.into_prop();
 
         let insets = move |length: f32| {
@@ -1044,7 +1046,9 @@ pub trait ViewExt: IntoView + Sized {
     /// again whenever the size changes: a panel or a window that is resized by dragging. The content
     /// is offered that size and sits in the frame at `alignment`. A size that is not finite or is
     /// negative is taken as 0.
-    fn frame_size(self, size: impl IntoProp<Size>, alignment: Alignment) -> View {
+    fn frame_size(self, size: impl IntoProp<Size>, alignment: impl Into<Alignment>) -> View {
+        let alignment = alignment.into();
+
         View::new(SizedFrame {
             content: self.into_view(),
             size: size.into_prop(),
@@ -1092,7 +1096,9 @@ pub trait ViewExt: IntoView + Sized {
     /// view's ideal size.
     ///
     /// Panics with a usage error when the ratio is not positive and finite.
-    fn aspect_ratio(self, ratio: Option<f32>, mode: ContentMode) -> View {
+    fn aspect_ratio(self, ratio: Option<f32>, mode: impl Into<ContentMode>) -> View {
+        let mode = mode.into();
+
         if let Some(ratio) = ratio
             && !(ratio > 0.0 && ratio.is_finite())
         {

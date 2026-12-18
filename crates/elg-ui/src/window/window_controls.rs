@@ -53,7 +53,9 @@ impl WindowControls {
         Self::default()
     }
 
-    pub fn style(mut self, style: WindowControlsStyle) -> Self {
+    pub fn style(mut self, style: impl Into<WindowControlsStyle>) -> Self {
+        let style = style.into();
+
         self.style = style;
 
         self

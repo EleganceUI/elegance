@@ -240,7 +240,9 @@ impl ScrollView {
         self
     }
 
-    pub fn axes(mut self, axes: ScrollAxes) -> Self {
+    pub fn axes(mut self, axes: impl Into<ScrollAxes>) -> Self {
+        let axes = axes.into();
+
         self.axes = axes;
 
         self
