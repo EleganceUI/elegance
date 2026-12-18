@@ -11,6 +11,22 @@ impl Run<'_> {
 
         self.note_pointer(index, &event);
 
+        // Ctrl+F12 shows or hides the overlay of frame times, in every window.
+        if let InputEvent::Key {
+            pressed: true,
+            key: elg_platform::Key::Function(12),
+            modifiers,
+            repeat: false,
+        } = &event
+            && modifiers.control
+            && !modifiers.alt
+            && !modifiers.super_key
+        {
+            self.toggle_perf_overlay();
+
+            return;
+        }
+
         // F12 is the inspector's, before it is anyone else's.
         let inspectable = self.live[index].content.inspected().is_some();
         let modal = self.top_menu().is_some();

@@ -1,0 +1,301 @@
+//! The panel: a translucent plate in the top left corner of the window, a graph of the last frame
+//! times, and lines of numbers.
+
+use super::{GRAPH_BARS, PerfOverlay, summarize};
+use elg_geometry::{CornerRadii, Point, Rect};
+use elg_paint::{Color, ShapeStyle};
+use elg_render::display::{Command, GlyphRun, RectCommand};
+use elg_text::{FieldKind, LayoutOptions, TextAlignment};
+use elg_ui::{Font, Fonts, Weight};
+
+/// Points between the window's edge and the panel.
+const MARGIN: f32 = 8.0;
+const PADDING: f32 = 8.0;
+const WIDTH: f32 = 330.0;
+const GRAPH_HEIGHT: f32 = 48.0;
+/// The frame time that fills the graph: longer ones are cut off at the top.
+const GRAPH_TOP_MS: f32 = 50.0;
+const TEXT_SIZE: f32 = 11.0;
+const LINE: f32 = 14.0;
+
+const TEXT: Color = Color::new(1.0, 1.0, 1.0, 0.92);
+const DIM: Color = Color::new(1.0, 1.0, 1.0, 0.62);
+const GOOD: Color = Color::new(0.36, 0.85, 0.48, 0.95);
+const SLOW: Color = Color::new(1.0, 0.78, 0.25, 0.95);
+const BAD: Color = Color::new(1.0, 0.36, 0.34, 0.95);
+
+impl PerfOverlay {
+    /// The commands that draw the panel for `window` at `scale`, on a screen that refreshes `refresh_hz`
+    /// times a second. The text is left out where there are no `fonts`.
+    pub fn commands(
+        &self,
+        window: u32,
+        fonts: Option<&Fonts>,
+        scale: f32,
+        refresh_hz: f32,
+        now: f64,
+    ) -> Vec<Command> {
+        if !self.enabled {
+            return Vec::new();
+        }
+
+        let interval = 1000.0 / refresh_hz.max(1.0);
+        let lines = self.lines(window, refresh_hz, now);
+        let height = PADDING * 2.0 + GRAPH_HEIGHT + 6.0 + LINE * lines.len() as f32;
+        let mut commands = vec![rect(
+            Rect::new(MARGIN, MARGIN, WIDTH, height),
+            CornerRadii::all(8.0),
+            Color::new(0.04, 0.05, 0.07, 0.82),
+        )];
+
+        commands.extend(self.graph(window, interval));
+
+        let left = MARGIN + PADDING;
+        let mut top = MARGIN + PADDING + GRAPH_HEIGHT + 6.0;
+
+        for (text, color) in lines {
+            if let Some(fonts) = fonts {
+                commands.extend(text_commands(
+                    fonts,
+                    &text,
+                    color,
+                    Point::new(left, top),
+                    scale,
+                ));
+            }
+
+            top += LINE;
+        }
+
+        commands
+    }
+
+    /// The bars of the last frame times and the line of one refresh.
+    fn graph(&self, window: u32, interval: f32) -> Vec<Command> {
+        let left = MARGIN + PADDING;
+        let bottom = MARGIN + PADDING + GRAPH_HEIGHT;
+        let bar = (WIDTH - PADDING * 2.0) / GRAPH_BARS as f32;
+        let mut commands = Vec::new();
+
+        if let Some(history) = self.windows.get(&window) {
+            let shown = history.intervals.len().min(GRAPH_BARS);
+            let first = history.intervals.len() - shown;
+
+            for (index, ms) in history.intervals.iter().skip(first).enumerate() {
+                let height = (ms.min(GRAPH_TOP_MS) / GRAPH_TOP_MS * GRAPH_HEIGHT).max(1.0);
+                let color = if *ms <= interval * 1.2 {
+                    GOOD
+                } else if *ms <= interval * 2.2 {
+                    SLOW
+                } else {
+                    BAD
+                };
+                let x = left + (GRAPH_BARS - shown + index) as f32 * bar;
+
+                commands.push(rect(
+                    Rect::new(x, bottom - height, (bar - 0.4).max(0.5), height),
+                    CornerRadii::all(0.0),
+                    color,
+                ));
+            }
+        }
+
+        // One refresh of the screen: a frame that is on this line or under it is on time.
+        let y = bottom - interval.min(GRAPH_TOP_MS) / GRAPH_TOP_MS * GRAPH_HEIGHT;
+
+        commands.push(rect(
+            Rect::new(left, y, WIDTH - PADDING * 2.0, 1.0),
+            CornerRadii::all(0.0),
+            Color::new(1.0, 1.0, 1.0, 0.35),
+        ));
+
+        commands
+    }
+
+    /// The lines of numbers, each with its colour.
+    pub(super) fn lines(&self, window: u32, refresh_hz: f32, now: f64) -> Vec<(String, Color)> {
+        let interval = 1000.0 / refresh_hz.max(1.0);
+        let empty = super::History::default();
+        let history = self.windows.get(&window).unwrap_or(&empty);
+        let times: Vec<f32> = history.intervals.iter().copied().collect();
+        let summary = summarize(&times, interval * 1.5);
+        let shown_now = history.shown.iter().filter(|t| now - **t <= 1.0).count();
+        let built_now = history.built.iter().filter(|t| now - **t <= 1.0).count();
+        let last = history.intervals.back().copied().unwrap_or(0.0);
+        let head = if shown_now >= (refresh_hz * 0.9) as usize {
+            GOOD
+        } else if shown_now as f32 >= refresh_hz * 0.5 {
+            SLOW
+        } else {
+            DIM
+        };
+        let timings = history.last;
+        let gpu = match timings.gpu_micros {
+            0 => "gpu n/a".to_owned(),
+            micros => format!("gpu {:.2} ms", micros as f32 / 1000.0),
+        };
+        let usage = match (self.usage.cpu_percent, self.usage.resident_bytes) {
+            (Some(cpu), Some(bytes)) => {
+                format!("cpu {cpu:.0}% · mem {:.0} MB", bytes as f64 / 1_048_576.0)
+            }
+            (None, Some(bytes)) => format!("mem {:.0} MB", bytes as f64 / 1_048_576.0),
+            _ => "cpu, mem: the system does not say".to_owned(),
+        };
+
+        let mut lines = vec![
+            (
+                format!("{shown_now} fps · last {last:.1} ms · screen {refresh_hz:.0} Hz"),
+                head,
+            ),
+            (
+                format!(
+                    "avg {:.1} · med {:.1} · worst {:.1} ms",
+                    summary.mean_ms, summary.median_ms, summary.worst_ms
+                ),
+                TEXT,
+            ),
+            (
+                format!(
+                    "1% low {:.0} fps · 0.1% low {:.0} fps",
+                    summary.low_1_fps, summary.low_01_fps
+                ),
+                TEXT,
+            ),
+            (
+                format!(
+                    "jitter {:.1} ms · late {} (>{:.0} ms)",
+                    summary.jitter_ms,
+                    summary.late,
+                    interval * 1.5
+                ),
+                TEXT,
+            ),
+            (format!("built {built_now}/s · shown {shown_now}/s"), TEXT),
+            (
+                format!(
+                    "ui build {:.2} ms · submit {:.2} · present {:.1}",
+                    history.build_ms,
+                    timings.submit_micros as f32 / 1000.0,
+                    timings.present_micros as f32 / 1000.0
+                ),
+                TEXT,
+            ),
+            (gpu, TEXT),
+            (usage, TEXT),
+        ];
+
+        if let Some(adapter) = &self.adapter {
+            lines.push((adapter.clone(), DIM));
+        }
+
+        lines
+    }
+}
+
+fn rect(rect: Rect, radii: CornerRadii, color: Color) -> Command {
+    Command::Rect(RectCommand {
+        rect,
+        radii,
+        fill: ShapeStyle::Color(color),
+        border: Color::CLEAR,
+        border_width: 0.0,
+    })
+}
+
+/// One line of text in the monospace font at `origin`.
+fn text_commands(
+    fonts: &Fonts,
+    text: &str,
+    color: Color,
+    origin: Point,
+    scale: f32,
+) -> Vec<Command> {
+    let Some(font) = fonts.resolve(&Font::mono(TEXT_SIZE, Weight::Regular)) else {
+        return Vec::new();
+    };
+    let library = fonts.library();
+    let mut options = LayoutOptions::new(font, TEXT_SIZE);
+
+    options.line_limit = Some(1);
+
+    let Some(layout) = library.layout(text, &options) else {
+        return Vec::new();
+    };
+
+    GlyphRun::from_layout(
+        library,
+        &layout,
+        FieldKind::Multi,
+        TEXT_SIZE,
+        color,
+        origin,
+        WIDTH,
+        TextAlignment::Leading,
+        scale,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use elg_render::FrameTimings;
+
+    fn overlay_with_frames(interval_micros: u64, count: u64) -> PerfOverlay {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+        overlay.set_adapter(Some("Test GPU (Vulkan)".into()));
+
+        for index in 0..count {
+            let timings = FrameTimings {
+                shown_at_micros: 10_000 + index * interval_micros,
+                submit_micros: 150,
+                present_micros: 4_200,
+                gpu_micros: 0,
+            };
+
+            overlay.note_built(1, 0.0004, index as f64 * 0.0133);
+            overlay.note_shown(1, timings, index as f64 * 0.0133);
+        }
+
+        overlay
+    }
+
+    #[test]
+    fn the_lines_tell_the_rate_the_pacing_the_stages_and_what_is_not_known() {
+        let overlay = overlay_with_frames(13_333, 100);
+        let lines: Vec<String> = overlay
+            .lines(1, 75.0, 99.0 * 0.0133)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        let all = lines.join("\n");
+
+        assert!(all.contains("fps"), "{all}");
+        assert!(all.contains("1% low 75 fps"), "{all}");
+        assert!(all.contains("late 0"), "{all}");
+        assert!(all.contains("ui build 0.40 ms"), "{all}");
+        assert!(all.contains("present 4.2"), "{all}");
+        assert!(all.contains("gpu n/a"), "{all}");
+        assert!(all.contains("Test GPU (Vulkan)"), "{all}");
+    }
+
+    #[test]
+    fn the_panel_is_a_plate_and_a_bar_for_each_frame_and_nothing_when_it_is_off() {
+        let overlay = overlay_with_frames(13_333, 100);
+        let commands = overlay.commands(1, None, 1.0, 75.0, 99.0 * 0.0133);
+        // The plate, 99 bars, and the line of one refresh.
+        let rects = commands
+            .iter()
+            .filter(|command| matches!(command, Command::Rect(_)))
+            .count();
+
+        assert_eq!(rects, 1 + 99 + 1);
+
+        let mut off = overlay_with_frames(13_333, 10);
+
+        off.toggle(1.0);
+
+        assert!(off.commands(1, None, 1.0, 75.0, 1.0).is_empty());
+    }
+}

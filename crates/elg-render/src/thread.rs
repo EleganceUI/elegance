@@ -86,6 +86,8 @@ struct Window {
     /// A window that is being resized shows its next frame no sooner than this, in seconds of
     /// `elg_core::seconds_now` (the web has no `Instant`, and no thread to wait either).
     paced_until: Option<f64>,
+    /// What the last image shown of the window took.
+    timings: crate::FrameTimings,
     /// The newest frame the UI thread posted, for drawing again without a new one.
     last: Option<WindowFrame>,
     /// The surfaces the presenter had when the window was last drawn.
@@ -105,6 +107,11 @@ struct Window {
 /// How long a frame that asks for glyphs the page does not have waits for them before it is drawn
 /// without the ones that are not made, so that new text is not drawn a frame or two late.
 const GLYPH_FRAME_HOLD: Duration = Duration::from_millis(50);
+
+/// Seconds on the clock of `seconds_now` as whole microseconds.
+fn micros(seconds: f64) -> u64 {
+    (seconds * 1_000_000.0).max(0.0) as u64
+}
 
 /// How often a screen refreshes where the window system does not say.
 const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
@@ -229,6 +236,7 @@ impl Worker {
                 refresh_millihertz: DEFAULT_REFRESH_MILLIHERTZ,
                 shown_size: None,
                 paced_until: None,
+                timings: crate::FrameTimings::default(),
                 last: None,
                 surfaces,
                 owes_show: false,
@@ -339,9 +347,17 @@ impl Worker {
             Drew::Drawn(damage) => {
                 let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
                 let rects: &[PixelRect] = if whole { &[] } else { &damage.rects };
+                let submitted = seconds_now();
                 let outcome = show(window, context, rects);
+                let shown = seconds_now();
 
                 if outcome == Some(FrameOutcome::Presented) {
+                    window.timings = crate::FrameTimings {
+                        shown_at_micros: micros(shown),
+                        submit_micros: micros((submitted - started).max(0.0)) as u32,
+                        present_micros: micros((shown - submitted).max(0.0)) as u32,
+                        gpu_micros: 0,
+                    };
                     window.pace_if_resized(pixels, started);
                 }
 
@@ -495,6 +511,7 @@ impl Worker {
             window: id,
             sequence,
             outcome: FrameOutcome::Presented,
+            timings: window.timings,
         })
     }
 
@@ -570,10 +587,13 @@ impl Worker {
             }
 
             if let Some(outcome) = outcome {
+                let timings = self.windows.get(&id).map(|w| w.timings).unwrap_or_default();
+
                 results.push(FrameResult {
                     window: id,
                     sequence: frame.sequence,
                     outcome,
+                    timings,
                 });
             }
         }
@@ -939,6 +959,13 @@ impl RenderThread {
         Some(self.effects.max_texture_side.load(Ordering::Relaxed)).filter(|side| *side > 0)
     }
 
+    /// The name of the graphics adapter and the API it is used through, once there is a device.
+    pub fn adapter(&self) -> Option<String> {
+        let name = self.effects.adapter.lock().ok()?.clone();
+
+        Some(name).filter(|name| !name.is_empty())
+    }
+
     pub fn device_errors(&self) -> usize {
         self.device_errors.load(Ordering::Relaxed)
     }
@@ -1032,6 +1059,8 @@ struct DeviceFacts {
     effects: AtomicU8,
     /// The largest image the device takes on a side; 0 until it is known.
     max_texture_side: AtomicU32,
+    /// The name of the adapter and the graphics API it is used through; empty until it is known.
+    adapter: Mutex<String>,
 }
 
 /// Says which effects the device of `context` draws, and how big an image it takes.
@@ -1043,6 +1072,12 @@ fn publish_effects(published: &DeviceFacts, context: &GpuContext) {
         },
         Ordering::Relaxed,
     );
+    let info = context.info();
+
+    if let Ok(mut adapter) = published.adapter.lock() {
+        *adapter = format!("{} ({:?})", info.name, info.backend);
+    }
+
     published.max_texture_side.store(
         context.device.limits().max_texture_dimension_2d,
         Ordering::Relaxed,

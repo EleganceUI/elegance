@@ -219,6 +219,8 @@ struct Run<'a> {
     focus_lost: bool,
     /// The inspector, which F12 opens.
     inspector: crate::inspector::Host,
+    /// The overlay of frame times and the like, which Ctrl+F12 shows in every window.
+    perf: crate::perf_overlay::PerfOverlay,
     /// The window that last had its cursor set and what it was set to, so that it is set when that
     /// changes and not each turn.
     cursor: Option<(WindowId, elg_platform::Cursor)>,
@@ -300,6 +302,7 @@ fn begin<'a>(
         render_wake: RenderWake::Idle,
         cap_frames: false,
         inspector: crate::inspector::Host::new(app.inspector.get()),
+        perf: crate::perf_overlay::PerfOverlay::default(),
     };
 
     // Before the windows are made, so that what the system answers at once is what their first frame has.
@@ -433,6 +436,7 @@ impl Run<'_> {
         #[cfg(feature = "inspector")]
         self.process_inspector();
         self.inspector.tick(seconds_now());
+        self.tick_perf_overlay();
 
         // Where the controls of the window system over the content are, which the system may have
         // moved, for the views that leave room for them.
@@ -551,6 +555,7 @@ impl Run<'_> {
             .chain(access)
             .chain(held)
             .chain(self.inspector.next_deadline())
+            .chain(self.perf.next_deadline())
             .min_by(f64::total_cmp)
     }
 

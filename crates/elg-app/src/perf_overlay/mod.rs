@@ -1,0 +1,242 @@
+//! The performance overlay: Ctrl+F12 puts a translucent panel in the corner of every window of the app,
+//! with the frame times, the rate, the pacing of the frames, what each stage of a frame took, and what
+//! the process uses.
+
+mod draw;
+mod stats;
+
+use stats::summarize;
+
+use elg_platform::{ProcessUsage, process_usage};
+use elg_render::FrameTimings;
+use std::collections::{HashMap, VecDeque};
+
+/// How many frame intervals are kept for each window: about 15 s at 75 Hz.
+const KEEP: usize = 1200;
+
+/// How many frame times the graph shows.
+const GRAPH_BARS: usize = 120;
+
+/// A gap between two frames longer than this is the app being idle, not a frame that took that long.
+const IDLE_GAP_MS: f32 = 250.0;
+
+/// How often the panel is drawn again when nothing else asks for a frame, in seconds.
+const REFRESH_EVERY: f64 = 0.25;
+
+/// How often the processor time and memory are read, in seconds.
+const USAGE_EVERY: f64 = 0.5;
+
+/// What is known of the frames of one window.
+#[derive(Default)]
+struct History {
+    last_shown_micros: Option<u64>,
+    /// The time between one image shown and the next, in milliseconds.
+    intervals: VecDeque<f32>,
+    /// When the images shown in the last second were shown, in seconds.
+    shown: VecDeque<f64>,
+    /// When the frames built in the last second were built, in seconds.
+    built: VecDeque<f64>,
+    /// What the UI thread took to build the last frame, in milliseconds.
+    build_ms: f32,
+    /// What the render thread measured of the last image shown.
+    last: FrameTimings,
+}
+
+/// What the process used, and the rate it used it at.
+#[derive(Default)]
+struct Usage {
+    last: Option<(f64, ProcessUsage)>,
+    /// Of one core: more than 100 where several are busy.
+    cpu_percent: Option<f32>,
+    resident_bytes: Option<u64>,
+}
+
+/// The overlay's state for the app.
+#[derive(Default)]
+pub(crate) struct PerfOverlay {
+    enabled: bool,
+    windows: HashMap<u32, History>,
+    usage: Usage,
+    next_refresh: f64,
+    adapter: Option<String>,
+}
+
+impl PerfOverlay {
+    pub fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    /// Shows or hides the panel. What was collected is dropped when it goes, so that it starts from
+    /// nothing, as the first time.
+    pub fn toggle(&mut self, now: f64) {
+        self.enabled = !self.enabled;
+        self.windows.clear();
+        self.usage = Usage::default();
+        self.next_refresh = now;
+    }
+
+    pub fn set_adapter(&mut self, adapter: Option<String>) {
+        self.adapter = adapter;
+    }
+
+    /// An image of `window` was shown, as the render thread says.
+    pub fn note_shown(&mut self, window: u32, timings: FrameTimings, now: f64) {
+        if !self.enabled || timings.shown_at_micros == 0 {
+            return;
+        }
+
+        let history = self.windows.entry(window).or_default();
+
+        if let Some(before) = history.last_shown_micros {
+            let ms = timings.shown_at_micros.saturating_sub(before) as f32 / 1000.0;
+
+            if ms < IDLE_GAP_MS {
+                history.intervals.push_back(ms);
+
+                while history.intervals.len() > KEEP {
+                    history.intervals.pop_front();
+                }
+            }
+        }
+
+        history.last_shown_micros = Some(timings.shown_at_micros);
+        history.last = timings;
+        history.shown.push_back(now);
+        forget_older_than_a_second(&mut history.shown, now);
+    }
+
+    /// A frame of `window` was built, in `seconds`.
+    pub fn note_built(&mut self, window: u32, seconds: f64, now: f64) {
+        if !self.enabled {
+            return;
+        }
+
+        let history = self.windows.entry(window).or_default();
+
+        history.build_ms = (seconds * 1000.0) as f32;
+        history.built.push_back(now);
+        forget_older_than_a_second(&mut history.built, now);
+    }
+
+    /// Reads what the process uses, and says whether the windows are to be drawn again for it.
+    pub fn tick(&mut self, now: f64) -> bool {
+        if !self.enabled || now < self.next_refresh {
+            return false;
+        }
+
+        self.next_refresh = now + REFRESH_EVERY;
+        self.read_usage(now);
+
+        true
+    }
+
+    /// When the loop is to wake for the panel.
+    pub fn next_deadline(&self) -> Option<f64> {
+        self.enabled.then_some(self.next_refresh)
+    }
+
+    fn read_usage(&mut self, now: f64) {
+        let due = self
+            .usage
+            .last
+            .is_none_or(|(before, _)| now - before >= USAGE_EVERY);
+
+        if !due {
+            return;
+        }
+
+        let Some(read) = process_usage() else {
+            return;
+        };
+
+        if let Some((before, earlier)) = self.usage.last {
+            let wall = now - before;
+
+            if wall > 0.0 {
+                self.usage.cpu_percent =
+                    Some((((read.cpu_seconds - earlier.cpu_seconds) / wall) * 100.0) as f32);
+            }
+        }
+
+        self.usage.resident_bytes = Some(read.resident_bytes);
+        self.usage.last = Some((now, read));
+    }
+}
+
+fn forget_older_than_a_second(times: &mut VecDeque<f64>, now: f64) {
+    while times.front().is_some_and(|time| now - time > 1.0) {
+        times.pop_front();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown_at(micros: u64) -> FrameTimings {
+        FrameTimings {
+            shown_at_micros: micros,
+            ..FrameTimings::default()
+        }
+    }
+
+    #[test]
+    fn what_comes_while_it_is_off_is_not_kept_and_the_gaps_of_an_idle_app_are_not_frames() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.note_shown(1, shown_at(1_000), 0.0);
+
+        assert!(overlay.windows.is_empty());
+
+        overlay.toggle(0.0);
+
+        for (index, at) in [10_000, 23_000, 36_000, 2_000_000, 2_013_000]
+            .into_iter()
+            .enumerate()
+        {
+            overlay.note_shown(1, shown_at(at), index as f64 * 0.01);
+        }
+
+        // Three intervals of 13 ms, and the 2 s gap between them is not one.
+        let intervals: Vec<f32> = overlay.windows[&1].intervals.iter().copied().collect();
+
+        assert_eq!(intervals, vec![13.0, 13.0, 13.0]);
+    }
+
+    #[test]
+    fn the_rates_count_the_frames_of_the_last_second_and_turning_it_off_forgets_them() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+
+        for step in 0..30 {
+            let now = step as f64 * 0.05 + 0.02;
+
+            overlay.note_built(1, 0.001, now);
+            overlay.note_shown(1, shown_at(10_000 + step * 50_000), now);
+        }
+
+        // 30 frames over 1.45 s: the last second has 20.
+        assert_eq!(overlay.windows[&1].built.len(), 20);
+        assert_eq!(overlay.windows[&1].shown.len(), 20);
+
+        overlay.toggle(2.0);
+
+        assert!(overlay.windows.is_empty());
+        assert!(!overlay.enabled());
+    }
+
+    #[test]
+    fn the_panel_is_drawn_again_when_it_is_time_and_not_before() {
+        let mut overlay = PerfOverlay::default();
+
+        assert!(!overlay.tick(1.0), "off");
+
+        overlay.toggle(1.0);
+
+        assert!(overlay.tick(1.0));
+        assert!(!overlay.tick(1.1));
+        assert!(overlay.tick(1.3));
+        assert_eq!(overlay.next_deadline(), Some(1.3 + REFRESH_EVERY));
+    }
+}

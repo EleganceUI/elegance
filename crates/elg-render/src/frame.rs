@@ -64,9 +64,34 @@ pub fn was_presented(outcome: FrameOutcome) -> bool {
 /// The outcome of the frame of one window that carried `sequence`. It tells of every earlier frame
 /// of that window that has no outcome of its own: the mailbox replaced it with this one, or it
 /// could not be drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct FrameResult {
     pub window: WindowId,
     pub sequence: u64,
     pub outcome: FrameOutcome,
+    /// How long the render thread took over it, for what shows the cost of frames. It is not part
+    /// of what two results are equal by: that is what became of the frame.
+    pub timings: FrameTimings,
+}
+
+impl PartialEq for FrameResult {
+    fn eq(&self, other: &Self) -> bool {
+        (self.window, self.sequence, self.outcome) == (other.window, other.sequence, other.outcome)
+    }
+}
+
+impl Eq for FrameResult {}
+
+/// What the render thread measured of a frame it showed. Zero where it was not measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FrameTimings {
+    /// When the image was shown, in microseconds on the clock of `elg_core::seconds_now`.
+    pub shown_at_micros: u64,
+    /// How long the thread spent recording and submitting the GPU's work for it.
+    pub submit_micros: u32,
+    /// How long handing the image to the window system took (acquire, copy to the surface, present).
+    pub present_micros: u32,
+    /// How long the GPU took to draw the frame, from timestamps it wrote. Zero where the adapter
+    /// cannot write them.
+    pub gpu_micros: u32,
 }

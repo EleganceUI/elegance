@@ -48,6 +48,23 @@ impl Run<'_> {
         self.inspector
             .on_target_frame(id, &mut built.scene, build_seconds, seconds_now());
 
+        // The overlay of frame times is drawn over the rest, after the inspector's marks.
+        let now = seconds_now();
+
+        self.perf.note_built(render_id(id).0, build_seconds, now);
+
+        if self.perf.enabled() {
+            let fonts = self.app.fonts.borrow().clone();
+            let hertz = self.live[index]
+                .refresh_told
+                .map_or(60.0, |milli| milli as f32 / 1000.0);
+            let commands =
+                self.perf
+                    .commands(render_id(id).0, fonts.as_ref(), request.scale, hertz, now);
+
+            built.scene.commands.extend(commands);
+        }
+
         let live = &mut self.live[index];
 
         live.animating = built.animating;
@@ -148,12 +165,37 @@ impl Run<'_> {
         for result in results {
             let window = self.live.iter().find(|w| render_id(w.id) == result.window);
 
+            if result.outcome == elg_render::FrameOutcome::Presented {
+                self.perf
+                    .note_shown(result.window.0, result.timings, seconds_now());
+            }
+
             if let Some(window) = window {
                 window
                     .state
                     .presentation
                     .borrow_mut()
                     .resulted(result.sequence, result.outcome);
+            }
+        }
+    }
+
+    /// Shows or hides the overlay in every window: each is drawn again to have it, or lose it.
+    pub(super) fn toggle_perf_overlay(&mut self) {
+        self.perf.toggle(seconds_now());
+        self.perf
+            .set_adapter(self.thread.as_ref().and_then(|thread| thread.adapter()));
+
+        for window in &self.live {
+            window.state.frame_requested.set(true);
+        }
+    }
+
+    /// Draws every window again when the overlay has new numbers for them.
+    pub(super) fn tick_perf_overlay(&mut self) {
+        if self.perf.tick(seconds_now()) {
+            for window in &self.live {
+                window.state.frame_requested.set(true);
             }
         }
     }

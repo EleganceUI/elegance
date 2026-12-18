@@ -19,6 +19,7 @@ mod inspector;
 mod inspector;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+mod perf_overlay;
 mod popup;
 mod run;
 mod text_input;

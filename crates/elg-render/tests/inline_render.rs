@@ -111,6 +111,7 @@ fn a_frame_is_drawn_and_answered_when_the_renderer_is_driven_and_nothing_waits()
             window: WindowId(1),
             sequence,
             outcome: FrameOutcome::Presented,
+            timings: Default::default(),
         }]
     );
 

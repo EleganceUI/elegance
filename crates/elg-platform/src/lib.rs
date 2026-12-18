@@ -22,6 +22,7 @@ pub mod media;
 mod system;
 // What the window system and the web platform share of how input is told.
 mod translate;
+mod usage;
 pub mod web;
 #[cfg(feature = "system")]
 pub mod windowing;
@@ -40,6 +41,7 @@ pub use fonts::{
 };
 
 pub use system::{system_desktop_backend, system_media_backend, system_platform};
+pub use usage::{ProcessUsage, process_usage};
 
 pub use input::{
     DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier,

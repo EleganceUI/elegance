@@ -102,6 +102,7 @@ fn result(window: u32, sequence: u64, outcome: FrameOutcome) -> FrameResult {
         window: WindowId(window),
         sequence,
         outcome,
+        timings: Default::default(),
     }
 }
 
