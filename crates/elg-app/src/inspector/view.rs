@@ -139,10 +139,10 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
         .child(Text::new(size).foreground_style(ThemeColor::Tertiary))
         .into_view()
         .padding_insets(EdgeInsets {
-            top: 2.0,
-            leading: 4.0 + 12.0 * row.depth as f32,
-            bottom: 2.0,
-            trailing: 4.0,
+            top: 3.0,
+            leading: 6.0 + 12.0 * row.depth as f32,
+            bottom: 3.0,
+            trailing: 6.0,
         });
     let marked = {
         let model = model.clone();
