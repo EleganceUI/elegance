@@ -6,7 +6,7 @@
 //! A font at an address is fetched when the app starts, and text uses the platform font until it
 //! has come; the windows are laid out again then. Register fonts before the app runs.
 
-use elg_text::{FontId, FontLibrary, MOST_WEIGHTS};
+use elg_text::{FontDescription, FontId, FontLibrary, MOST_WEIGHTS, Weight};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -14,6 +14,9 @@ enum Source {
     Url(String),
     File(PathBuf),
     Data(Arc<[u8]>),
+    /// A colour emoji font, in a file or in the program.
+    EmojiFile(PathBuf),
+    EmojiData(Arc<[u8]>),
 }
 
 fn sources() -> &'static Mutex<Vec<Source>> {
@@ -44,6 +47,18 @@ pub fn register_font_data(data: impl Into<Arc<[u8]>>) {
     add(Source::Data(data.into()));
 }
 
+/// Has the app draw emoji with the colour font in `path` before it uses the system's: a COLR, `CBDT` or `sbix`
+/// font. Several are tried in the order they were registered. The file is read when an emoji first needs it.
+/// Not on the web, which has no files.
+pub fn register_emoji_font_file(path: impl Into<PathBuf>) {
+    add(Source::EmojiFile(path.into()));
+}
+
+/// The same for a colour emoji font in `data`, such as one that the program includes.
+pub fn register_emoji_font_data(data: impl Into<Arc<[u8]>>) {
+    add(Source::EmojiData(data.into()));
+}
+
 /// The fonts that are to be fetched, and the entries of the library that wait for them.
 pub struct FontDownloads {
     waiting: Vec<(Vec<FontId>, String)>,
@@ -68,10 +83,30 @@ pub(crate) fn register_sources(library: &mut FontLibrary) -> FontDownloads {
             Source::Url(url) => {
                 waiting.push((library.register_pending_slots(MOST_WEIGHTS), url.clone()));
             }
+            Source::EmojiFile(path) => {
+                let font = library.register_file(path.clone(), 0, emoji_description());
+
+                library.prefer_emoji_font(font);
+            }
+            Source::EmojiData(data) => {
+                match library.register(data.clone(), 0, emoji_description()) {
+                    Ok(font) => library.prefer_emoji_font(font),
+                    Err(error) => elg_core::log_warning(&format!("the emoji font data: {error}")),
+                }
+            }
         }
     }
 
     FontDownloads { waiting }
+}
+
+/// What an emoji font of the app is called: it is found for emoji, and by no family.
+fn emoji_description() -> FontDescription {
+    FontDescription {
+        family: "Emoji (app)".to_owned(),
+        weight: Weight::REGULAR,
+        italic: false,
+    }
 }
 
 fn add_font(library: &mut FontLibrary, data: Arc<[u8]>, what: &str) {

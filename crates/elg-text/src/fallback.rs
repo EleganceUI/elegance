@@ -18,6 +18,8 @@ pub(crate) struct Fallbacks {
     pub(crate) chain: Vec<FontId>,
     /// Fonts the app asked to have tried first for emoji.
     pub(crate) emoji: Vec<FontId>,
+    /// How many of the first of `emoji` the app named for itself (see `prefer_emoji_font`).
+    preferred_emoji: usize,
     /// Fonts that never fall back: their glyphs are icons, not text.
     pub(crate) icons: Vec<FontId>,
     /// The font for a character and whether it is wanted as emoji, once it was looked for.
@@ -48,6 +50,25 @@ impl FontLibrary {
     /// Adds a font to try before the chain for emoji.
     pub fn add_emoji_font(&mut self, font: FontId) {
         self.fallbacks.emoji.push(font);
+        self.forget_found();
+    }
+
+    /// The emoji fonts, in the order they are tried.
+    pub fn emoji_fonts(&self) -> &[FontId] {
+        &self.fallbacks.emoji
+    }
+
+    /// Adds a font to try for emoji before every other emoji font, and after the fonts that were added
+    /// with this: the emoji fonts of an app come before those of the system, in the order the app
+    /// named them.
+    pub fn prefer_emoji_font(&mut self, font: FontId) {
+        let at = self
+            .fallbacks
+            .preferred_emoji
+            .min(self.fallbacks.emoji.len());
+
+        self.fallbacks.emoji.insert(at, font);
+        self.fallbacks.preferred_emoji = at + 1;
         self.forget_found();
     }
 

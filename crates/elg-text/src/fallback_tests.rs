@@ -121,6 +121,40 @@ fn an_emoji_is_drawn_in_colour_from_an_emoji_font_before_the_chain_has_it_plain(
 }
 
 #[test]
+fn emoji_fonts_the_app_prefers_come_before_the_others_in_the_order_it_named_them() {
+    let mut f = fonts();
+    let first = f
+        .library
+        .register(COLOUR, 0, description("First of the app"))
+        .unwrap();
+    let second = f
+        .library
+        .register(COLOUR, 0, description("Second of the app"))
+        .unwrap();
+
+    // The font that the system has is tried first until the app names its own.
+    let before = f
+        .library
+        .shape_with_fallback(f.primary, "a\u{1F600}", SIZE)
+        .unwrap();
+
+    assert_eq!(fonts_of(&before), [f.primary, f.colour]);
+
+    f.library.prefer_emoji_font(first);
+    f.library.prefer_emoji_font(second);
+
+    let after = f
+        .library
+        .shape_with_fallback(f.primary, "a\u{1F600}", SIZE)
+        .unwrap();
+
+    assert_eq!(fonts_of(&after), [f.primary, first]);
+
+    // The first one named is the first tried; the next goes behind it, and the system's font stays last.
+    assert_eq!(f.library.emoji_fonts(), [first, second, f.colour]);
+}
+
+#[test]
 fn a_character_that_asks_for_emoji_with_a_selector_leaves_the_font_that_has_it_plain() {
     let f = fonts();
     let heart = "\u{2764}";
