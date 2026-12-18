@@ -58,6 +58,10 @@ dioxus-devtools = { version = "=0.7.10", default-features = false }
 # `puffin_http` serves them to `puffin_viewer` (elg-app). Neither is built without the feature.
 puffin = "0.20.0"
 puffin_http = "0.17.0"
+# What wgpu marks its own work with (`profiling::scope!`, in wgpu-core and wgpu-hal: `vkQueueSubmit`,
+# `vkDeviceWaitIdle`, `vkCreateSwapchainKHR`, ...). Already in the build through wgpu; elg-render names it only
+# to send those marks to puffin with the `puffin` feature. Of the version whose puffin is ours.
+profiling = { version = "1.0.18", default-features = false }
 # Without its defaults: `cargo xtask web` builds an example with the features that the example names, and
 # the package of the examples says which are on when nothing does.
 elegance = { path = "crates/elegance", default-features = false }

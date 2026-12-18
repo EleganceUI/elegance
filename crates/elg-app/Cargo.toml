@@ -40,7 +40,7 @@ webgl = ["elg-render/webgl"]
 # server of `dx serve --hot-patch`, which sends the patches. Debug builds only, and run by `dx`.
 hotreload = ["dep:subsecond", "dep:dioxus-devtools"]
 # `ELG_PROFILE=puffin` serves the zones of the app on 127.0.0.1:8585 to `puffin_viewer`. Desktop only.
-puffin = ["elg-core/puffin", "dep:puffin_http"]
+puffin = ["elg-core/puffin", "elg-render/puffin", "dep:puffin_http"]
 
 [lints]
 workspace = true

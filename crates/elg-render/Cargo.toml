@@ -13,6 +13,7 @@ elg-text.workspace = true
 wgpu.workspace = true
 pollster = "0.4"
 bytemuck = { version = "1", features = ["derive"] }
+profiling = { workspace = true, optional = true, features = ["profile-with-puffin"] }
 
 # The browser's WebGPU objects are not `Send` or `Sync`, and the renderer is built for threads that
 # it shares them between. On the web there is one thread, and wgpu's feature says so.
@@ -24,6 +25,9 @@ wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
 # translation of the shaders it needs is about 2 MB of code (0.8 MB compressed), so a page that
 # can do without it has a build without.
 webgl = ["wgpu/webgl"]
+# The zones of elg-core and wgpu's own marks of its work (a submit, a wait for the device, the making of a
+# swapchain) go to the `puffin` profiler, inside the zones of the render thread they happen in.
+puffin = ["elg-core/puffin", "dep:profiling"]
 
 [dev-dependencies]
 # `gvar-alloc`: a glyph with more than 32 variation tuples, as those of San Francisco have, is read
