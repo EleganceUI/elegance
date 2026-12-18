@@ -89,8 +89,9 @@ impl Bridge {
         self.engine.clear();
     }
 
-    /// How many frames exist: made and not yet freed, with the one that is shown, and with those
-    /// that are quarantined.
+    /// How many frames are in use: being drawn, shown, still read by the renderer, or quarantined.
+    /// Images that the renderer gave back and that wait to be drawn into again are not counted,
+    /// though they hold their places in `Config::max_frames`.
     pub fn in_flight(&self) -> usize {
         self.engine.in_flight()
     }
