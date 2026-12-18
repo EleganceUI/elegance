@@ -153,6 +153,7 @@ impl Default for Button {
     }
 }
 
+#[crate::dot_helpers]
 impl Button {
     pub fn new(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
