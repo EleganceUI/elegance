@@ -43,7 +43,8 @@ fn a_button_takes_its_label_and_action_by_name_or_its_label_as_a_block() {
 
 #[test]
 fn a_blur_radius_of_the_theme_is_a_length_and_a_pixel_format_has_a_name() {
-    let view = elg! { Rectangle().frame(10, 10).backdrop_blur(.xl).backdrop_blur(.xxl, saturation: 1.8) };
+    let view =
+        elg! { Rectangle().frame(10, 10).backdrop_blur(.xl).backdrop_blur(.xxl, saturation: 1.8) };
 
     assert_eq!(size_of(view.into_view()), (10.0, 10.0));
     assert_eq!(PixelFormat::Bgra, PixelFormat::Bgra);

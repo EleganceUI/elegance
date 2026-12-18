@@ -3,17 +3,35 @@
 //! the renderer's device.
 //!
 //! The payloads are plain data, so that a producer can build one, and the checks of its fields can
-//! run, without a graphics API or a device. The importers are behind the `system` feature; the app
-//! installs what [`backend`] gives with `elg_render::gpu::set_external_backend`.
+//! run, without a graphics API or a device: [`VulkanOpaqueFd`] (Linux), [`IoSurfaceFrame`] (macOS)
+//! and [`DxgiSharedHandle`] (Windows). The importers are behind the `system` feature, one module for
+//! each graphics API, and [`backend`], which the app installs with
+//! `elg_render::gpu::set_external_backend`, picks the one for the API of the renderer's adapter at run
+//! time. A new importer is a module, and a line in `importers`: the one place that says which are
+//! built for which targets.
 
 use elg_media::GpuImageFrame;
-use elg_render::display::{GpuImageError, GpuImageFormat, GpuImageRelease, NativeFrame, ReleaseFn};
+use elg_render::display::{
+    ExternalImporter, GpuImageError, GpuImageFormat, GpuImageRelease, NativeFrame, ReleaseFn,
+};
 use elg_render::gpu::ExternalBackend;
 use std::any::Any;
 use std::sync::Arc;
 
+mod dxgi;
+mod iosurface;
+
+#[cfg(all(feature = "system", target_os = "windows"))]
+mod dx12;
+#[cfg(all(feature = "system", target_os = "macos"))]
+mod metal;
+#[cfg(all(feature = "system", any(target_os = "macos", target_os = "windows")))]
+mod shared;
 #[cfg(all(feature = "system", target_os = "linux"))]
 mod vulkan;
+
+pub use dxgi::{DxgiSharedHandle, SharedFence};
+pub use iosurface::{IoSurfaceFrame, SharedEvent};
 
 /// The raw values of the Vulkan enums and flags that a payload carries, as the specification gives
 /// them: this module has no Vulkan in it, and the importer checks them against its own.
@@ -179,14 +197,74 @@ impl VulkanRelease {
 
 /// The backend that imports frames for this system, or none where there is nothing to import yet.
 pub fn backend() -> Option<Arc<dyn ExternalBackend>> {
-    #[cfg(all(feature = "system", target_os = "linux"))]
+    #[cfg(feature = "system")]
     {
-        Some(Arc::new(vulkan::VulkanBackend))
+        let importers = importers();
+
+        if importers.is_empty() {
+            None
+        } else {
+            Some(Arc::new(ByApi { importers }))
+        }
     }
 
-    #[cfg(not(all(feature = "system", target_os = "linux")))]
+    #[cfg(not(feature = "system"))]
     {
         None
+    }
+}
+
+/// The importer of one graphics API, and the API that it is for.
+#[cfg(feature = "system")]
+type Importer = (wgpu::Backend, Box<dyn ExternalBackend>);
+
+/// Every importer that is built for this target: one line for each graphics API.
+#[cfg(feature = "system")]
+fn importers() -> Vec<Importer> {
+    vec![
+        #[cfg(target_os = "linux")]
+        (wgpu::Backend::Vulkan, Box::new(vulkan::VulkanBackend)),
+        #[cfg(target_os = "macos")]
+        (wgpu::Backend::Metal, Box::new(metal::MetalBackend)),
+        #[cfg(target_os = "windows")]
+        (wgpu::Backend::Dx12, Box::new(dx12::Dx12Backend)),
+    ]
+}
+
+/// Hands each question to the importer of the API that the adapter of the renderer is of. An adapter
+/// of an API with no importer is answered with none: nothing is imported for it.
+#[cfg(feature = "system")]
+struct ByApi {
+    importers: Vec<Importer>,
+}
+
+#[cfg(feature = "system")]
+impl ByApi {
+    fn of(&self, api: wgpu::Backend) -> Option<&dyn ExternalBackend> {
+        self.importers
+            .iter()
+            .find(|(of, _)| *of == api)
+            .map(|(_, importer)| importer.as_ref())
+    }
+}
+
+#[cfg(feature = "system")]
+impl ExternalBackend for ByApi {
+    fn importer_for(
+        &self,
+        context: &elg_render::gpu::GpuContext,
+    ) -> Option<Arc<dyn ExternalImporter>> {
+        self.of(context.adapter.get_info().backend)?
+            .importer_for(context)
+    }
+
+    fn open_device(
+        &self,
+        adapter: &wgpu::Adapter,
+        descriptor: &wgpu::DeviceDescriptor<'_>,
+    ) -> Option<Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError>> {
+        self.of(adapter.get_info().backend)?
+            .open_device(adapter, descriptor)
     }
 }
 

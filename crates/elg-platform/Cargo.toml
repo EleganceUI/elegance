@@ -71,11 +71,19 @@ objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSUserDefaults"] }
 block2 = { version = "0.6", optional = true }
+# Frames in GPU memory (gpu_image): the IOSurface of a producer as a Metal texture. The versions are those
+# that wgpu-hal's Metal backend uses.
+objc2-core-foundation = { version = "0.3.2", optional = true }
+objc2-io-surface = { version = "0.3.2", optional = true }
+objc2-metal = { version = "0.3.2", optional = true, features = ["objc2-io-surface"] }
 
 # The accent colour that the settings of Windows keep (a value of the registry): the one call of its Win32
 # API that is needed, and the version that is in the lock already (winit uses it).
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", default-features = false, optional = true, features = ["Win32_System_Registry"] }
+# Frames in GPU memory (gpu_image): the shared texture and fence of a producer, opened on the device of the
+# renderer. The version is the one that wgpu-hal's DX12 backend uses, whose types are passed to it.
+windows = { version = "0.62", default-features = false, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi_Common", "Win32_System_Threading"] }
 
 [features]
 # What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and
@@ -98,6 +106,10 @@ system = [
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
     "dep:block2",
+    "dep:objc2-core-foundation",
+    "dep:objc2-io-surface",
+    "dep:objc2-metal",
+    "dep:windows",
     "dep:windows-sys",
     # The frames of a camera are JPEG.
     "elg-media/image-jpeg",
