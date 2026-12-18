@@ -30,6 +30,11 @@ pub enum GlyphMode {
 
     /// Draw without them and carry on; they appear in a later frame, and the waker says when.
     Background,
+
+    /// Draw without them as `Background` does, but a frame that asks for fields waits up to this long
+    /// for them first, so that text that is new to the page is mostly there in the frame that shows
+    /// it, and not a frame or two after.
+    Held(Duration),
 }
 
 /// Where a glyph's field is on the page and how it sits against the pen.
@@ -344,7 +349,10 @@ impl GlyphAtlas {
     }
 
     /// Asks for the fields of `keys` that are neither on the page nor already asked for.
-    fn request_missing(&mut self, keys: &[GlyphKey]) {
+    /// Returns the ones it asked for now.
+    fn request_missing(&mut self, keys: &[GlyphKey]) -> Vec<GlyphKey> {
+        let mut asked = Vec::new();
+
         for key in keys {
             if self.known.contains_key(key) || self.pending.contains_key(key) {
                 continue;
@@ -353,7 +361,10 @@ impl GlyphAtlas {
             self.pending.insert(*key, self.asked);
             self.asked += 1;
             self.worker.request(*key);
+            asked.push(*key);
         }
+
+        asked
     }
 
     /// Makes sure every glyph `scene` draws is on the page, or on its way, and returns where each
@@ -366,7 +377,10 @@ impl GlyphAtlas {
     pub fn prepare(&mut self, context: &GpuContext, scene: &Scene) -> GlyphPlacements {
         let keys = glyphs_in(&scene.commands);
 
-        self.fill(context, &keys);
+        // The glyphs this frame asks for first: no earlier frame drew text without them.
+        let mut fresh = Vec::new();
+
+        self.fill(context, &keys, &mut fresh);
 
         // A glyph that did not fit earlier is a reason to look at the page again.
         let unfit = keys
@@ -385,10 +399,16 @@ impl GlyphAtlas {
 
             if holds_others {
                 self.start_over(context);
-                self.fill(context, &keys);
+                self.fill(context, &keys, &mut fresh);
             }
 
             self.full = false;
+        }
+
+        // One that was made before this frame ends is drawn by it, and no frame is owed for its
+        // arrival. (A held frame waits for them; the others come in between the polls.)
+        for key in &fresh {
+            self.arrived.remove(key);
         }
 
         let mut placements = GlyphPlacements::new();
@@ -403,12 +423,22 @@ impl GlyphAtlas {
     }
 
     /// Asks for the glyphs of `keys` that are missing and, when blocking, waits for them.
-    fn fill(&mut self, context: &GpuContext, keys: &[GlyphKey]) {
+    fn fill(&mut self, context: &GpuContext, keys: &[GlyphKey], fresh: &mut Vec<GlyphKey>) {
         self.poll(context);
-        self.request_missing(keys);
 
-        if self.mode == GlyphMode::Blocking {
-            self.worker.wait_idle(BLOCKING_LIMIT);
+        let asked = self.request_missing(keys);
+        let any = !asked.is_empty();
+
+        fresh.extend(asked);
+
+        match self.mode {
+            GlyphMode::Blocking => {
+                self.worker.wait_idle(BLOCKING_LIMIT);
+            }
+            GlyphMode::Held(hold) if any => {
+                self.worker.wait_idle(hold);
+            }
+            GlyphMode::Held(_) | GlyphMode::Background => {}
         }
 
         self.poll(context);

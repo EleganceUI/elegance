@@ -121,6 +121,33 @@ fn text_whose_glyphs_are_not_ready_appears_in_a_later_frame_which_draws_only_it(
 }
 
 #[test]
+fn a_frame_that_asks_for_new_glyphs_waits_a_moment_for_them_and_is_drawn_whole() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+    let scene = scene_with_text(&fonts, ids[0]);
+
+    // What a frame that waited for all of its glyphs looks like.
+    let reference = Target::offscreen(&context, 180, 90);
+    let mut waiting = Renderer::new();
+    waiting.set_fonts(fonts.clone());
+    waiting.render(&context, &scene, &reference);
+    let expected = reference.read_pixels(&context);
+
+    let mut frames = FrameRenderer::new();
+    frames.set_fonts(fonts);
+    frames.set_glyph_mode(GlyphMode::Held(Duration::from_secs(5)));
+
+    // The first frame has the text in it: the glyphs were waited for, and nothing is drawn later.
+    assert!(matches!(
+        frames.render(&context, &scene),
+        FrameOutcome::Drawn(_)
+    ));
+    assert_eq!(frames.image().unwrap().read_pixels(&context), expected);
+    assert!(!frames.needs_frame(), "no glyph is still on its way");
+    assert_eq!(frames.render(&context, &scene), FrameOutcome::NoDamage);
+}
+
+#[test]
 fn a_second_run_reads_the_fields_from_the_disk_cache() {
     let Some(context) = context() else { return };
     let (fonts, ids) = fonts(1);

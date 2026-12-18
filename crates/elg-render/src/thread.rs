@@ -102,6 +102,10 @@ struct Window {
     watching: std::collections::HashSet<u64>,
 }
 
+/// How long a frame that asks for glyphs the page does not have waits for them before it is drawn
+/// without the ones that are not made, so that new text is not drawn a frame or two late.
+const GLYPH_FRAME_HOLD: Duration = Duration::from_millis(50);
+
 /// How often a screen refreshes where the window system does not say.
 const DEFAULT_REFRESH_MILLIHERTZ: u32 = 60_000;
 
@@ -193,7 +197,7 @@ impl Worker {
         // Fields are made in the background, and the thread is woken when one is.
         let mailbox = self.mailbox.clone();
 
-        renderer.set_glyph_mode(GlyphMode::Background);
+        renderer.set_glyph_mode(GlyphMode::Held(GLYPH_FRAME_HOLD));
         renderer.set_glyph_waker(Some(Arc::new(move || mailbox.wake())));
 
         if let Some(fonts) = &self.fonts {
