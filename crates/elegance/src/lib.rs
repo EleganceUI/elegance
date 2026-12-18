@@ -53,12 +53,15 @@ macro_rules! asset {
 }
 
 pub mod app;
+mod constructors;
 mod controls;
 pub mod dot;
 pub mod dsl;
 mod elements;
+mod images;
 mod layout;
 pub mod prelude;
+mod shapes;
 
 // What the prelude has is also at the root, as `elegance::Size`.
 pub use prelude::*;

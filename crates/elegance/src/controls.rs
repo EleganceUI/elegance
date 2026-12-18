@@ -2,6 +2,7 @@
 //! `TextField("Name", name)`, `Image("star")` and the rest, made from their positional arguments.
 
 use crate::dsl::{ElgChildren, ElgNew, single};
+use crate::images::IntoImage;
 use elg_core::throw_usage;
 use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
 use elg_media::{Camera, VideoFeed, VideoPlayer};
@@ -12,7 +13,7 @@ use elg_ui::{
     CameraView, Capsule, Checkbox, Circle, Grid, GridItem, GridRow, HGrid, HSplitView, Image,
     IntoBinding, IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack, Menu, MenuButton,
     MenuItem, NavigationSplitView, NavigationSplitViewOptions, NavigationStack, Number,
-    NumberInput, Picker, Progress, ScrollView, Separator, Shape, Slider, StackSeparators, Submenu,
+    NumberInput, Picker, Progress, ScrollView, Separator, Slider, StackSeparators, Submenu,
     TextArea, TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View,
     WindowControls, canvas,
 };
@@ -43,19 +44,10 @@ impl ElgNew<()> for Circle {
     }
 }
 
-/// `RoundedRectangle(8)` of the DSL: a rectangle with rounded corners, which is a [`Shape`].
-pub struct RoundedRectangle;
-
-impl<R: Number> ElgNew<(R,)> for RoundedRectangle {
-    type Out = Shape;
-
-    fn elg_new((radius,): (R,)) -> Shape {
-        Shape::rounded_rectangle(radius.to_f32())
-    }
-}
-
 /// `Canvas { |context| ... }` of the DSL: a view that draws with a closure.
-pub struct Canvas;
+pub struct Canvas {
+    _private: (),
+}
 
 impl<F: Fn(&mut GraphicsContext) + 'static> ElgNew<(F,)> for Canvas {
     type Out = View;
@@ -179,29 +171,21 @@ impl<A: Into<Axis>> ElgNew<(A,)> for Separator {
     }
 }
 
-/// `Image("star")`: the icon of that name, as [`Image::system`].
-impl ElgNew<(&str,)> for Image {
+/// `Image("star")`, `Image(asset!("logo.png"))`, `Image(path)`: the picture of anything that is one
+/// (see [`IntoImage`]).
+impl<I: IntoImage> ElgNew<(I,)> for Image {
     type Out = Image;
 
-    fn elg_new((name,): (&str,)) -> Image {
-        Image::system(name)
+    fn elg_new((source,): (I,)) -> Image {
+        source.into_image()
     }
 }
 
-/// `Image(asset!("logo.png"))`: the picture of a source, as [`Image::source`].
-impl ElgNew<(elg_ui::ImageSource,)> for Image {
-    type Out = Image;
-
-    fn elg_new((source,): (elg_ui::ImageSource,)) -> Image {
-        Image::source(source)
-    }
-}
-
-impl<S: IntoProp<String>> ElgNew<(S, Image)> for Label {
+impl<S: IntoProp<String>, I: IntoImage> ElgNew<(S, I)> for Label {
     type Out = Label;
 
-    fn elg_new((title, icon): (S, Image)) -> Label {
-        Label::new(title, icon)
+    fn elg_new((title, icon): (S, I)) -> Label {
+        Label::new(title, icon.into_image())
     }
 }
 
@@ -351,7 +335,9 @@ impl ElgChildren for NavigationSplitViewBuilder {
 }
 
 /// `EmptyView()` of the DSL: a view that shows nothing.
-pub struct EmptyView;
+pub struct EmptyView {
+    _private: (),
+}
 
 impl ElgNew<()> for EmptyView {
     type Out = View;

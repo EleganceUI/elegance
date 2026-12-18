@@ -24,7 +24,7 @@ fn linear() -> View {
         end: UnitPoint::TRAILING,
     };
 
-    Rectangle
+    Rectangle()
         .fill(ShapeStyle::Linear(gradient))
         .frame(80.0, 50.0)
 }
@@ -37,7 +37,7 @@ fn radial() -> View {
         end_radius: 40.0,
     };
 
-    Rectangle
+    Rectangle()
         .fill(ShapeStyle::Radial(gradient))
         .frame(80.0, 50.0)
 }
@@ -51,14 +51,14 @@ fn shadowed() -> View {
         spread: 0.0,
     };
 
-    Rectangle
+    Rectangle()
         .fill(color(0.95, 0.95, 0.95))
         .frame(80.0, 50.0)
         .shadow(shadow)
 }
 
 fn blurred() -> View {
-    Rectangle
+    Rectangle()
         .fill(color(0.1, 0.6, 0.3))
         .frame(80.0, 50.0)
         .blur(6.0)
@@ -83,7 +83,7 @@ fn triangle() -> View {
 }
 
 fn turned() -> View {
-    Rectangle
+    Rectangle()
         .fill(color(0.2, 0.5, 0.9))
         .frame(60.0, 36.0)
         .rotation_effect(25.0)

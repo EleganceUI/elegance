@@ -2,8 +2,18 @@
 
 pub use crate::app::{App, AppHandle, WindowDesc, WindowHandle};
 pub use crate::asset;
-pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
+// The elements as functions, for where one is an argument: they shadow the types of the same names
+// that the glob below brings in, in the namespace of values only.
+pub use crate::constructors::{
+    Canvas, Capsule, Circle, CustomShape, EmptyView, Image, Label, PathShape, Rectangle,
+    RoundedRectangle, Separator, Spacer, Submenu, Text,
+};
+// The types of those that are made by a call of the DSL, which it names as `Name::elg_new`: a type and a
+// function of one name are in different namespaces.
+pub use crate::controls::{Canvas, EmptyView};
+pub use crate::images::IntoImage;
 pub use crate::layout::Cached;
+pub use crate::shapes::{CustomShape, IntoRadii, PathShape, RoundedRectangle};
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
 pub use crate::{DotValues, IntoProp, IntoView, Prop, View, component, elg, elg_builder};
 pub use elg_app::{ViewContent, request_attention, system_accent_color};
