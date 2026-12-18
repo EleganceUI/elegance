@@ -6,8 +6,8 @@ use elg_geometry::EdgeInsets;
 use elg_reactive::Computed;
 use elg_ui::{
     Button, DecorationExt, EffectsExt, EventExt, Font, FontExt, ForEach, HStack, InspectRow,
-    IntoView, LazyVStack, Rectangle, ScrollView, ShapeExt, Spacer, Text, ThemeColor, VStack, View,
-    ViewExt, Weight, ZStack,
+    IntoView, LazyVStack, Rectangle, ScrollView, Shape, Spacer, Text, ThemeColor, VStack, View,
+    ViewExt, Weight,
 };
 use std::rc::Rc;
 
@@ -147,13 +147,15 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
     let marked = {
         let model = model.clone();
 
-        Rectangle.fill(ThemeColor::Accent).opacity(move || {
-            if model.selected.get() == Some(id) {
-                0.25
-            } else {
-                0.0
-            }
-        })
+        Shape::rounded_rectangle(4.0)
+            .fill(ThemeColor::Accent)
+            .opacity(move || {
+                if model.selected.get() == Some(id) {
+                    0.25
+                } else {
+                    0.0
+                }
+            })
     };
     let select = {
         let model = model.clone();
@@ -161,10 +163,10 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
         move |_: &elg_ui::ClickEvent| model.select(Some(id))
     };
 
-    ZStack::new()
-        .child(marked)
-        .child(content)
-        .into_view()
+    // The mark is behind the padded row, as high as the row and as wide as the window.
+    content
+        .background_view(marked)
+        .content_shape(Rectangle)
         .on_click(select)
 }
 
@@ -311,5 +313,56 @@ mod tests {
 
         assert!(!folded.contains(&"World".to_owned()), "{folded:?}");
         assert!(folded.contains(&"VStack".to_owned()), "{folded:?}");
+    }
+
+    #[test]
+    fn the_mark_of_the_selected_row_is_as_high_as_the_row_and_as_wide_as_the_tree() {
+        let target = TreeRef::new();
+        let shown = VStack::new()
+            .child(Text::new("Hello"))
+            .child(Text::new("World"))
+            .into_view();
+        let target_mount = Mount::new(&target, &shown, EnvironmentValues::new());
+
+        lay_out(&target, target_mount.root());
+
+        let model = Model::new("Notes", InspectedTree::new(&target, target_mount.root()));
+        let tool = TreeRef::new();
+        let content = view(&model);
+        let mount = Mount::new(&tool, &content, EnvironmentValues::new());
+
+        lay_out(&tool, mount.root());
+
+        let rows = model.rows.get();
+
+        model.select(Some(rows[1].id));
+        flush_effects();
+        lay_out(&tool, mount.root());
+
+        // A row is a line of text and 3 points above and below it, whatever the font's line is; the
+        // rows are in the scroll view.
+        fn rects(commands: &[elg_render::display::Command], out: &mut Vec<elg_geometry::Rect>) {
+            for command in commands {
+                match command {
+                    elg_render::display::Command::Rect(rect) => out.push(rect.rect),
+                    elg_render::display::Command::Scroll(scroll) => rects(&scroll.children, out),
+                    _ => {}
+                }
+            }
+        }
+
+        let mut found = Vec::new();
+
+        rects(&tool.paint(mount.root(), 1.0).commands, &mut found);
+
+        let marks: Vec<_> = found
+            .into_iter()
+            .filter(|rect| rect.width > 300.0 && rect.height < 100.0)
+            .collect();
+
+        assert!(
+            marks.iter().any(|rect| rect.height >= 14.0),
+            "no mark as high as a row: {marks:?}"
+        );
     }
 }
