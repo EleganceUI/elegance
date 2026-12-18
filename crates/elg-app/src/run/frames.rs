@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// How long the refresh rate of a window's screen is taken to be what it was last said to be, in
+/// seconds.
+const REFRESH_ASK_INTERVAL: f64 = 1.0;
+
 impl Run<'_> {
     /// Builds the frame of a window and posts it.
     pub(super) fn post_frame(&mut self, index: usize) {
@@ -100,8 +104,22 @@ impl Run<'_> {
 
     /// Tells the render thread how often the screen of the window refreshes, when that has changed, so
     /// that it paces the frames of a window being resized.
+    ///
+    /// The screen is asked at most once in `REFRESH_ASK_INTERVAL`, not for each frame: what it says
+    /// changes only when the window goes to another screen or the screen changes its mode, and asking
+    /// can cost (on Windows it reads the display's settings). A time and no event, as a window that
+    /// goes to another screen is not told on every system (Wayland says nothing of it).
     fn tell_refresh_rate(&mut self, index: usize, id: WindowId) {
         elg_core::elg_zone!("refresh rate");
+
+        let now = seconds_now();
+        let asked = self.live[index].refresh_asked;
+
+        if asked.is_some_and(|asked| now - asked < REFRESH_ASK_INTERVAL) {
+            return;
+        }
+
+        self.live[index].refresh_asked = Some(now);
 
         let rate = self
             .platform()

@@ -162,6 +162,9 @@ struct Live {
     frame_before: u64,
     /// The refresh rate of the screen that the render thread was last told of, thousandths of a hertz.
     refresh_told: Option<u32>,
+    /// When, on the clock of `seconds_now`, the screen was last asked how often it refreshes (none
+    /// before the first frame).
+    refresh_asked: Option<f64>,
     /// When, on the clock of `seconds_now`, a frame of this window was last built (none before the first).
     last_built: Option<f64>,
     /// When the oldest event that asks for a frame arrived and no frame has been built since, on the

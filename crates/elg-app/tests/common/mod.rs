@@ -73,6 +73,8 @@ pub struct WindowLog {
     /// How often the screen of the window refreshes, thousandths of a hertz, where a test says. A fake
     /// screen is a very fast one, so that frames are not held back for it.
     pub refresh_millihertz: Cell<Option<u32>>,
+    /// How many times the app asked how often the screen refreshes.
+    pub refresh_asked: Cell<u32>,
 }
 
 pub struct FakeWindow {
@@ -106,6 +108,8 @@ impl Window for FakeWindow {
     }
 
     fn refresh_millihertz(&self) -> Option<u32> {
+        self.log.refresh_asked.set(self.log.refresh_asked.get() + 1);
+
         Some(self.log.refresh_millihertz.get().unwrap_or(1_000_000_000))
     }
 
@@ -215,6 +219,9 @@ pub struct Control {
     pub waits: Cell<u64>,
     /// What a window made from now on reports of the system's colour scheme.
     pub initial_dark_mode: Cell<Option<bool>>,
+    /// How often the screen of a window made from now on refreshes, thousandths of a hertz; none for
+    /// the fake screen's own, which is very fast.
+    pub initial_refresh_millihertz: Cell<Option<u32>>,
     /// The accent colour that the fake system has, and how many times the app asked for it.
     pub accent: Cell<Option<Color>>,
     pub accent_asked: Cell<u32>,
@@ -413,6 +420,8 @@ impl Platform for FakePlatform {
 
         log.made_fullscreen.set(desc.fullscreen);
         log.dark_mode.set(self.control.initial_dark_mode.get());
+        log.refresh_millihertz
+            .set(self.control.initial_refresh_millihertz.get());
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let shared = Rc::new(FakeWindowShared {

@@ -104,6 +104,9 @@ fn rows_after(sizes: &[(u32, u32)]) -> Option<usize> {
         quitter.quit();
     });
 
+    // A screen of 75 Hz, so that frames are held to it as they are on a real one.
+    h.control.initial_refresh_millihertz.set(Some(75_000));
+
     h.app.window(
         WindowDesc::new("rows").size(300, 400),
         Listing {
@@ -112,9 +115,6 @@ fn rows_after(sizes: &[(u32, u32)]) -> Option<usize> {
             builds: 0,
             on_build: Box::new(move |number| {
                 let window = control.created.borrow()[0].0;
-
-                // A screen of 75 Hz, so that frames are held to it as they are on a real one.
-                control.log(window).refresh_millihertz.set(Some(75_000));
 
                 if let Some(size) = sizes.get(number - 1) {
                     control.resize(window, *size);

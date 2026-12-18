@@ -43,6 +43,7 @@ impl Run<'_> {
             last_frame: 0,
             frame_before: 0,
             refresh_told: None,
+            refresh_asked: None,
             last_built: None,
             event_since: None,
             closed: false,
