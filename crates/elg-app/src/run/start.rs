@@ -103,6 +103,13 @@ impl Run<'_> {
                 .post_command(RenderCommand::SetFonts(fonts.library().clone()));
         }
 
+        // The fields of glyphs that an earlier run made are read from the disk, and what this run makes is kept
+        // for the next: a system with no cache folder has none.
+        if let Some(cache) = elg_text::GlyphCache::from_environment() {
+            self.mailbox
+                .post_command(RenderCommand::SetGlyphCache(Some(cache)));
+        }
+
         for index in 1..self.live.len() {
             let id = self.live[index].id;
             let command = {

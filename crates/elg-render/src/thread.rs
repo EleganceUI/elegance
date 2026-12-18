@@ -58,6 +58,9 @@ pub enum RenderCommand {
     SetRefreshRate { window: WindowId, millihertz: u32 },
     /// Gives every window the fonts its glyph runs refer to.
     SetFonts(Arc<FontLibrary>),
+    /// Says where the fields of glyphs are kept on the disk between runs, for every window, or that they are
+    /// not: a field that is there is read, not made again.
+    SetGlyphCache(Option<elg_text::GlyphCache>),
 }
 
 impl RenderCommand {
@@ -160,6 +163,8 @@ struct Worker {
     windows: HashMap<WindowId, Window>,
     mailbox: Arc<FrameMailbox<RenderCommand>>,
     fonts: Option<Arc<FontLibrary>>,
+    /// Where glyph fields are kept on the disk, for the windows made from now on and those there are.
+    glyph_cache: Option<elg_text::GlyphCache>,
     /// What a source of video calls when it has a new frame: it wakes this thread. The sources keep
     /// it weakly, so it is kept here.
     video_wake: Arc<dyn Fn() + Send + Sync>,
@@ -201,6 +206,7 @@ impl Worker {
             mailbox,
             windows: HashMap::new(),
             fonts: None,
+            glyph_cache: None,
             video_wake,
             fruitless: 0,
             turns,
@@ -220,6 +226,7 @@ impl Worker {
 
         renderer.set_glyph_mode(GlyphMode::Held(GLYPH_FRAME_HOLD));
         renderer.set_glyph_waker(Some(Arc::new(move || mailbox.wake())));
+        renderer.set_glyph_cache(self.glyph_cache.clone());
 
         if let Some(fonts) = &self.fonts {
             renderer.set_fonts(fonts.clone());
@@ -280,6 +287,13 @@ impl Worker {
                     }
 
                     self.fonts = Some(fonts);
+                }
+                RenderCommand::SetGlyphCache(cache) => {
+                    for state in self.windows.values_mut() {
+                        state.renderer.set_glyph_cache(cache.clone());
+                    }
+
+                    self.glyph_cache = cache;
                 }
             }
         }

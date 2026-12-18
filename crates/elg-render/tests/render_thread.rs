@@ -621,6 +621,55 @@ fn text_whose_glyphs_arrive_later_is_drawn_again_without_a_new_frame_and_an_idle
     assert_eq!(h.thread.device_errors(), 0);
 }
 
+/// The files in `dir`, which does not exist until something is kept in it.
+fn files_in(dir: &std::path::Path) -> usize {
+    std::fs::read_dir(dir).map_or(0, |entries| entries.count())
+}
+
+#[test]
+fn the_fields_of_the_glyphs_a_window_draws_are_kept_in_the_cache_folder_the_thread_was_given() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let dir = std::env::temp_dir().join(format!("elg-render-thread-glyphs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let mut library = elg_text::FontLibrary::new();
+    let font = library
+        .register(
+            REGULAR,
+            0,
+            elg_text::FontDescription {
+                family: "Noto Sans".into(),
+                weight: elg_text::Weight::REGULAR,
+                italic: false,
+            },
+        )
+        .expect("the test font loads");
+    let fonts = Arc::new(library);
+
+    h.mailbox
+        .post_command(RenderCommand::SetFonts(fonts.clone()));
+    h.mailbox.post_command(RenderCommand::SetGlyphCache(Some(
+        elg_text::GlyphCache::new(&dir),
+    )));
+
+    let sequence = h.post(1, &word_scene(&fonts, font), false);
+
+    h.wait(sequence);
+
+    // The fields are made on other threads, and each is kept as it is made: "HELLO" has four letters.
+    let deadline = Instant::now() + LONG;
+
+    while files_in(&dir) < 4 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert!(files_in(&dir) >= 4, "{} fields were kept", files_in(&dir));
+    assert!(count(&record) >= 1);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_window_shown_again_shows_the_frame_it_missed_without_a_new_one() {
     let Some(h) = start() else { return };

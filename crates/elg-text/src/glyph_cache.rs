@@ -5,6 +5,7 @@
 //! error writing never stops text from being drawn.
 
 use crate::{FIELD_EM_PIXELS, FIELD_RANGE, FieldKind, GlyphField};
+use elg_core::cache_folder::{self, Lookup, Os, Switch};
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -44,6 +45,16 @@ impl CacheKey {
     }
 }
 
+/// Where the system keeps the glyph fields of its apps, if it has a cache folder.
+fn default_folder(os: Os, lookup: Lookup) -> Option<PathBuf> {
+    let root = cache_folder::user_cache_root(os, lookup)?;
+
+    Some(match os {
+        Os::Linux => root.join("elegance").join("glyphs"),
+        Os::MacOs | Os::Windows => root.join("Elegance").join("GlyphCache"),
+    })
+}
+
 /// FNV-1a over bytes: a hash that is the same on every machine and run.
 pub fn stable_hash(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
@@ -56,6 +67,9 @@ pub fn stable_hash(bytes: &[u8]) -> u64 {
     hash
 }
 
+/// The variable that moves the cache, or ends it with `off` (or nothing).
+const FOLDER_VARIABLE: &str = "ELG_GLYPH_CACHE";
+
 /// A directory of cached fields.
 #[derive(Debug, Clone)]
 pub struct GlyphCache {
@@ -66,6 +80,22 @@ impl GlyphCache {
     /// A cache in `dir`, which is made when the first field is stored.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
+    }
+
+    /// The cache an app has on this system, which `ELG_GLYPH_CACHE` moves to a folder or turns off: none
+    /// where the system has no cache folder (the web).
+    pub fn from_environment() -> Option<Self> {
+        Self::resolve(Os::current(), &|name| std::env::var(name).ok())
+    }
+
+    /// The cache for `os`, with what `lookup` says of the environment. It is the system's own for all apps:
+    /// a field is made of a font and a glyph, and says which, so one app's fields serve another's.
+    pub fn resolve(os: Os, lookup: Lookup) -> Option<Self> {
+        match cache_folder::switch(FOLDER_VARIABLE, lookup) {
+            Switch::Off => None,
+            Switch::Folder(folder) => Some(Self::new(folder)),
+            Switch::Unset => default_folder(os, lookup).map(Self::new),
+        }
     }
 
     /// The cache's directory.
@@ -160,7 +190,13 @@ impl GlyphCache {
         bytes.extend_from_slice(&checksum.to_le_bytes());
 
         let target = self.dir.join(key.file_name());
-        let unique = format!("{}.{:?}.tmp", key.file_name(), std::thread::current().id());
+        // Another run may store the same field at the same moment, from a thread of the same number.
+        let unique = format!(
+            "{}.{}.{:?}.tmp",
+            key.file_name(),
+            std::process::id(),
+            std::thread::current().id()
+        );
         let temporary = self.dir.join(unique);
 
         let written = fs::File::create(&temporary).and_then(|mut file| file.write_all(&bytes));
@@ -196,6 +232,58 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    fn lookup<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| (*value).to_string())
+        }
+    }
+
+    #[test]
+    fn the_cache_is_in_the_systems_cache_folder_as_the_cpp_has_it() {
+        let linux = lookup(&[("XDG_CACHE_HOME", "/cache")]);
+        let home = lookup(&[("HOME", "/home/a")]);
+        let mac = lookup(&[("HOME", "/Users/a")]);
+        let windows = lookup(&[("LOCALAPPDATA", "/local")]);
+
+        let dir = |cache: Option<GlyphCache>| cache.map(|cache| cache.dir().to_path_buf());
+
+        assert_eq!(
+            dir(GlyphCache::resolve(Os::Linux, &linux)),
+            Some(PathBuf::from("/cache/elegance/glyphs"))
+        );
+        assert_eq!(
+            dir(GlyphCache::resolve(Os::Linux, &home)),
+            Some(PathBuf::from("/home/a/.cache/elegance/glyphs"))
+        );
+        assert_eq!(
+            dir(GlyphCache::resolve(Os::MacOs, &mac)),
+            Some(PathBuf::from("/Users/a/Library/Caches/Elegance/GlyphCache"))
+        );
+        assert_eq!(
+            dir(GlyphCache::resolve(Os::Windows, &windows)),
+            Some(PathBuf::from("/local/Elegance/GlyphCache"))
+        );
+    }
+
+    #[test]
+    fn the_variable_moves_the_cache_or_ends_it_and_a_system_with_no_cache_folder_has_none() {
+        let moved = lookup(&[("ELG_GLYPH_CACHE", "/elsewhere"), ("HOME", "/home/a")]);
+        let off = lookup(&[("ELG_GLYPH_CACHE", "off"), ("HOME", "/home/a")]);
+        let empty = lookup(&[("ELG_GLYPH_CACHE", ""), ("HOME", "/home/a")]);
+        let nowhere = lookup(&[]);
+
+        assert_eq!(
+            GlyphCache::resolve(Os::Linux, &moved).map(|cache| cache.dir().to_path_buf()),
+            Some(PathBuf::from("/elsewhere"))
+        );
+        assert!(GlyphCache::resolve(Os::Linux, &off).is_none());
+        assert!(GlyphCache::resolve(Os::Linux, &empty).is_none());
+        assert!(GlyphCache::resolve(Os::Linux, &nowhere).is_none());
     }
 
     fn field() -> GlyphField {
