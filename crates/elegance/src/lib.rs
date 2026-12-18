@@ -33,6 +33,25 @@
 // The macros name this crate as `::elegance`, which inside it is this.
 extern crate self as elegance;
 
+/// An image compiled into the program from the `assets/` folder of the crate that calls this:
+/// `Image(asset!("images/logo.png"))`, with the path relative to `<crate>/assets/`. The bytes are in the
+/// program, so it works wherever the app is run from (the app, a preview, an installed copy), unlike a
+/// relative file path, which is resolved against the current directory. A file that is not there is an
+/// error when the program is built, and a change to it builds the program again. An embedded image is not
+/// reloaded by `dx serve --hot-patch`.
+#[macro_export]
+macro_rules! asset {
+    ($path:literal) => {
+        $crate::__private::ImageSource::data(
+            &::std::include_bytes!(::std::concat!(
+                ::std::env!("CARGO_MANIFEST_DIR"),
+                "/assets/",
+                $path
+            ))[..],
+        )
+    };
+}
+
 pub mod app;
 mod controls;
 pub mod dot;
@@ -66,7 +85,7 @@ pub mod __private {
         match_view, single,
     };
     pub use crate::layout::{ChildrenOfElement, ChildrenOfLayout, LayoutArg};
-    pub use elg_ui::{Component, IntoView, View};
+    pub use elg_ui::{Component, ImageSource, IntoView, View};
 
     /// The modifier methods of every extension trait, so `elg!` can call them as methods.
     pub mod traits {

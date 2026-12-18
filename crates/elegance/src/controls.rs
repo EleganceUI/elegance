@@ -188,6 +188,15 @@ impl ElgNew<(&str,)> for Image {
     }
 }
 
+/// `Image(asset!("logo.png"))`: the picture of a source, as [`Image::source`].
+impl ElgNew<(elg_ui::ImageSource,)> for Image {
+    type Out = Image;
+
+    fn elg_new((source,): (elg_ui::ImageSource,)) -> Image {
+        Image::source(source)
+    }
+}
+
 impl<S: IntoProp<String>> ElgNew<(S, Image)> for Label {
     type Out = Label;
 

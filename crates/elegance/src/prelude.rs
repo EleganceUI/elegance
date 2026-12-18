@@ -1,6 +1,7 @@
 //! What an app imports: `use elegance::prelude::*;`.
 
 pub use crate::app::{App, AppHandle, WindowDesc, WindowHandle};
+pub use crate::asset;
 pub use crate::controls::{Canvas, EmptyView, RoundedRectangle};
 pub use crate::layout::Cached;
 // `NavigationSplitView { .. }` of the DSL is made by the facade's builder; the view's own type is not named.
