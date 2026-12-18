@@ -45,7 +45,7 @@ impl PerfOverlay {
         let mut commands = vec![rect(
             Rect::new(MARGIN, MARGIN, WIDTH, height),
             CornerRadii::all(8.0),
-            Color::new(0.04, 0.05, 0.07, 0.82),
+            Color::new(0.04, 0.05, 0.07, 0.9),
         )];
 
         commands.extend(self.graph(window, interval));
@@ -110,6 +110,18 @@ impl PerfOverlay {
         ));
 
         commands
+    }
+
+    /// How busy the UI thread was in the last second, and how long it waited for the renderer.
+    pub(super) fn ui_line(&self) -> String {
+        let work: f64 = self.turns.iter().map(|turn| turn.work).sum();
+        let waited: f64 = self.turns.iter().map(|turn| turn.waited).sum();
+
+        format!(
+            "ui thread busy {:.0}% · waiting for render {:.0}%",
+            work * 100.0,
+            waited * 100.0
+        )
     }
 
     /// The lines of numbers, each with its colour.
@@ -180,6 +192,7 @@ impl PerfOverlay {
                 ),
                 TEXT,
             ),
+            (self.ui_line(), TEXT),
             (gpu, TEXT),
             (usage, TEXT),
         ];
@@ -255,7 +268,7 @@ mod tests {
             };
 
             overlay.note_built(1, 0.0004, index as f64 * 0.0133);
-            overlay.note_shown(1, timings, index as f64 * 0.0133);
+            overlay.note_shown(1, index, timings, index as f64 * 0.0133);
         }
 
         overlay

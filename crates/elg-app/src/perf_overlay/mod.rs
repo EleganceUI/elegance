@@ -9,7 +9,7 @@ use stats::summarize;
 
 use elg_platform::{ProcessUsage, process_usage};
 use elg_render::FrameTimings;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// How many frame intervals are kept for each window: about 15 s at 75 Hz.
 const KEEP: usize = 1200;
@@ -42,6 +42,15 @@ struct History {
     last: FrameTimings,
 }
 
+/// How the UI thread spent a turn of its loop.
+struct UiTurn {
+    at: f64,
+    /// Seconds of work, not counting the wait for a frame to be drawn.
+    work: f64,
+    /// Seconds waiting for the render thread to draw the frame the turn animates.
+    waited: f64,
+}
+
 /// What the process used, and the rate it used it at.
 #[derive(Default)]
 struct Usage {
@@ -59,6 +68,13 @@ pub(crate) struct PerfOverlay {
     usage: Usage,
     next_refresh: f64,
     adapter: Option<String>,
+    /// The turns of the UI thread in the last second.
+    turns: VecDeque<UiTurn>,
+    /// The windows that were asked for a frame only to show new numbers: such a frame is not a frame
+    /// of the app, and the time since the one before it is the app being idle.
+    refresh_only: HashSet<u32>,
+    /// The frames posted for that reason, by window and sequence.
+    refresh_frames: HashSet<(u32, u64)>,
 }
 
 impl PerfOverlay {
@@ -71,6 +87,9 @@ impl PerfOverlay {
     pub fn toggle(&mut self, now: f64) {
         self.enabled = !self.enabled;
         self.windows.clear();
+        self.turns.clear();
+        self.refresh_only.clear();
+        self.refresh_frames.clear();
         self.usage = Usage::default();
         self.next_refresh = now;
     }
@@ -79,13 +98,70 @@ impl PerfOverlay {
         self.adapter = adapter;
     }
 
-    /// An image of `window` was shown, as the render thread says.
-    pub fn note_shown(&mut self, window: u32, timings: FrameTimings, now: f64) {
+    /// `window` is asked for a frame only to show new numbers.
+    pub fn mark_refresh_only(&mut self, window: u32) {
+        self.refresh_only.insert(window);
+    }
+
+    /// Whether the frame about to be built for `window` is one that was asked for only to show new
+    /// numbers.
+    pub fn take_refresh_only(&mut self, window: u32) -> bool {
+        self.refresh_only.remove(&window)
+    }
+
+    /// A frame of `window` was posted with `sequence`; `refresh_only` when it is only for the numbers.
+    pub fn note_posted(&mut self, window: u32, sequence: u64, refresh_only: bool) {
+        if !refresh_only {
+            return;
+        }
+
+        if self.refresh_frames.len() > 64 {
+            self.refresh_frames.clear();
+        }
+
+        self.refresh_frames.insert((window, sequence));
+    }
+
+    /// The UI thread went round its loop once: `work` seconds of work, and `waited` seconds for the
+    /// frame it animates to be drawn.
+    pub fn note_ui_turn(&mut self, work: f64, waited: f64, now: f64) {
+        if !self.enabled {
+            return;
+        }
+
+        self.turns.push_back(UiTurn {
+            at: now,
+            work,
+            waited,
+        });
+
+        while self.turns.front().is_some_and(|turn| now - turn.at > 1.0) {
+            self.turns.pop_front();
+        }
+    }
+
+    /// An image of `window` was shown, as the render thread says, for the frame `sequence`.
+    pub fn note_shown(&mut self, window: u32, sequence: u64, timings: FrameTimings, now: f64) {
         if !self.enabled || timings.shown_at_micros == 0 {
             return;
         }
 
         let history = self.windows.entry(window).or_default();
+
+        // A frame for the numbers is not the app's: the next one starts over, as after idleness. The
+        // same image shown again is not another frame.
+        if self.refresh_frames.remove(&(window, sequence)) {
+            history.last_shown_micros = None;
+
+            return;
+        }
+
+        if history
+            .last_shown_micros
+            .is_some_and(|before| timings.shown_at_micros <= before)
+        {
+            return;
+        }
 
         if let Some(before) = history.last_shown_micros {
             let ms = timings.shown_at_micros.saturating_sub(before) as f32 / 1000.0;
@@ -184,7 +260,7 @@ mod tests {
     fn what_comes_while_it_is_off_is_not_kept_and_the_gaps_of_an_idle_app_are_not_frames() {
         let mut overlay = PerfOverlay::default();
 
-        overlay.note_shown(1, shown_at(1_000), 0.0);
+        overlay.note_shown(1, 1, shown_at(1_000), 0.0);
 
         assert!(overlay.windows.is_empty());
 
@@ -194,7 +270,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            overlay.note_shown(1, shown_at(at), index as f64 * 0.01);
+            overlay.note_shown(1, index as u64, shown_at(at), index as f64 * 0.01);
         }
 
         // Three intervals of 13 ms, and the 2 s gap between them is not one.
@@ -213,7 +289,7 @@ mod tests {
             let now = step as f64 * 0.05 + 0.02;
 
             overlay.note_built(1, 0.001, now);
-            overlay.note_shown(1, shown_at(10_000 + step * 50_000), now);
+            overlay.note_shown(1, step, shown_at(10_000 + step * 50_000), now);
         }
 
         // 30 frames over 1.45 s: the last second has 20.
@@ -238,5 +314,52 @@ mod tests {
         assert!(!overlay.tick(1.1));
         assert!(overlay.tick(1.3));
         assert_eq!(overlay.next_deadline(), Some(1.3 + REFRESH_EVERY));
+    }
+
+    #[test]
+    fn frames_that_are_only_for_the_numbers_and_images_shown_twice_are_not_frame_times() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+
+        // An idle app, drawn again every 240 ms for the panel: no frame time is 240 ms.
+        for (sequence, at) in [
+            (1_u64, 10_000_u64),
+            (2, 250_000),
+            (3, 490_000),
+            (4, 730_000),
+        ] {
+            overlay.note_posted(1, sequence, true);
+            overlay.note_shown(1, sequence, shown_at(at), sequence as f64 * 0.24);
+        }
+
+        assert!(overlay.windows[&1].intervals.is_empty());
+
+        // The frame of the app that comes next does not take its time from the last of the others, and
+        // an image shown again with nothing new has the time of the one before: it is not a frame.
+        overlay.note_shown(1, 6, shown_at(740_000), 1.01);
+        overlay.note_shown(1, 7, shown_at(740_000), 1.015);
+        overlay.note_shown(1, 8, shown_at(753_000), 1.02);
+
+        let intervals: Vec<f32> = overlay.windows[&1].intervals.iter().copied().collect();
+
+        assert_eq!(intervals, vec![13.0]);
+    }
+
+    #[test]
+    fn the_ui_thread_is_busy_and_waiting_for_the_share_of_the_last_second_it_was() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+
+        for turn in 0..40 {
+            // 10 ms of work and 5 ms waiting, in turns of 25 ms.
+            overlay.note_ui_turn(0.010, 0.005, turn as f64 * 0.025);
+        }
+
+        let line = overlay.ui_line();
+
+        assert!(line.contains("busy 40%"), "{line}");
+        assert!(line.contains("waiting for render 20%"), "{line}");
     }
 }

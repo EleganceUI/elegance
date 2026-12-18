@@ -336,6 +336,8 @@ impl Run<'_> {
 
         // The work of the turn, not the wait for an event in it.
         let mut _working = elg_core::profile::Zone::new("turn");
+        let mut began = seconds_now();
+        let mut waited = 0.0;
 
         // What the render thread reported is known before the turn; callbacks asked while callbacks
         // were called join it.
@@ -375,6 +377,7 @@ impl Run<'_> {
             };
 
             _working = elg_core::profile::Zone::new("turn");
+            began = seconds_now();
 
             if let Some(event) = event {
                 self.deliver(event);
@@ -485,9 +488,18 @@ impl Run<'_> {
             if let Some(last) = last {
                 elg_core::elg_zone!("wait for the frame it animates");
 
+                let from = seconds_now();
+
                 self.wait_render(last, ANIMATION_FRAME_TIMEOUT);
+
+                waited = seconds_now() - from;
             }
         }
+
+        let now = seconds_now();
+
+        self.perf
+            .note_ui_turn((now - began - waited).max(0.0), waited, now);
 
         self.next_turn()
     }

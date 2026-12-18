@@ -51,9 +51,12 @@ impl Run<'_> {
         // The overlay of frame times is drawn over the rest, after the inspector's marks.
         let now = seconds_now();
 
+        let refresh_only = self.perf.take_refresh_only(render_id(id).0);
+
         self.perf.note_built(render_id(id).0, build_seconds, now);
 
-        if self.perf.enabled() {
+        // Not over a popup, which is small and is not the window.
+        if self.perf.enabled() && self.live[index].popup.is_none() {
             let fonts = self.app.fonts.borrow().clone();
             let hertz = self.live[index]
                 .refresh_told
@@ -79,6 +82,8 @@ impl Run<'_> {
         frame.show_again = std::mem::take(&mut live.exposed);
 
         live.last_frame = self.mailbox.post_frame(frame);
+        self.perf
+            .note_posted(render_id(id).0, live.last_frame, refresh_only);
 
         live.state.presentation.borrow_mut().posted(live.last_frame);
     }
@@ -166,8 +171,12 @@ impl Run<'_> {
             let window = self.live.iter().find(|w| render_id(w.id) == result.window);
 
             if result.outcome == elg_render::FrameOutcome::Presented {
-                self.perf
-                    .note_shown(result.window.0, result.timings, seconds_now());
+                self.perf.note_shown(
+                    result.window.0,
+                    result.sequence,
+                    result.timings,
+                    seconds_now(),
+                );
             }
 
             if let Some(window) = window {
@@ -195,6 +204,14 @@ impl Run<'_> {
     pub(super) fn tick_perf_overlay(&mut self) {
         if self.perf.tick(seconds_now()) {
             for window in &self.live {
+                // A window that has nothing else to do is drawn again only for the numbers.
+                let idle =
+                    !window.dirty && !window.animating && !window.state.frame_requested.get();
+
+                if idle {
+                    self.perf.mark_refresh_only(render_id(window.id).0);
+                }
+
                 window.state.frame_requested.set(true);
             }
         }

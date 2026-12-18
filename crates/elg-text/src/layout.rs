@@ -362,7 +362,14 @@ impl FontLibrary {
             && let Ok(mut entries) = self.shaping.entries.lock()
         {
             if entries.len() >= MEMO_LIMIT {
-                entries.clear();
+                // Half of them go, so that text that is laid out again is not all shaped again at once.
+                let mut kept = 0;
+
+                entries.retain(|_, _| {
+                    kept += 1;
+
+                    kept <= MEMO_LIMIT / 2
+                });
             }
 
             entries.insert(
