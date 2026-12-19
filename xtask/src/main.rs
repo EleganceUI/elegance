@@ -118,129 +118,186 @@ fn window_smoke() -> bool {
     })
 }
 
+/// What `cargo xtask ci` runs. Formatting, the generated files and clippy come first and end the run when they fail:
+/// they are quick, and tests of code that does not pass them are not worth the time they take. Every other step then
+/// runs, whatever fails before it, and the run says which failed: a system that has not run some of them before
+/// (macOS and Windows ran none of the app's) says all that is wrong in one run, and not one failure at a time.
+fn ci() -> bool {
+    let checks = run("cargo", &["fmt", "--all", "--check"])
+        && tokens::design_tokens(true)
+        && run(
+            "cargo",
+            &[
+                "clippy",
+                "--workspace",
+                "--all-targets",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        );
+
+    if !checks {
+        return false;
+    }
+
+    // An array runs each step, in order: nothing short-circuits.
+    let steps = [
+        (
+            // Every failing test program is reported, not the first alone.
+            "the tests of the workspace",
+            run("cargo", &["test", "--workspace", "--no-fail-fast"]),
+        ),
+        (
+            // The decoders of image files are features: with none of them built, a format is an
+            // error that says so, and this path has tests that the build above does not run.
+            "the tests of elg-media without the image formats",
+            run(
+                "cargo",
+                &["test", "-p", "elg-media", "--no-default-features", "--lib"],
+            ),
+        ),
+        (
+            // The renderer's tests again on the CPU adapter, where effects are checked at full
+            // strength and fewer effects are checked on the adapter they are meant for.
+            "the tests of elg-render on the software adapter",
+            run_with(
+                "cargo",
+                &["test", "-p", "elg-render", "--no-fail-fast"],
+                &[("ELG_GPU_SOFTWARE", "1")],
+            ),
+        ),
+        (
+            "the tests of elg-app on the software adapter",
+            run_with(
+                "cargo",
+                &["test", "-p", "elg-app", "--no-fail-fast"],
+                &[("ELG_GPU_SOFTWARE", "1")],
+            ),
+        ),
+        (
+            // Frames of another Vulkan device imported into the renderer's, on the CPU adapter, which
+            // can import memory and cannot export semaphores: release is by completion there. The
+            // test must not pass by skipping.
+            "the import of frames of another Vulkan device",
+            run_with(
+                "cargo",
+                &[
+                    "test",
+                    "-p",
+                    "elg-platform",
+                    "--features",
+                    "system",
+                    "--test",
+                    "gpu_image_vulkan",
+                ],
+                &[("ELG_GPU_SOFTWARE", "1"), ("ELG_GPU_REQUIRED", "1")],
+            ),
+        ),
+        (
+            // Without the inspector: its code is left out, and F12 is the app's.
+            "clippy of elg-app without the inspector",
+            run(
+                "cargo",
+                &[
+                    "clippy",
+                    "-p",
+                    "elg-app",
+                    "--no-default-features",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            ),
+        ),
+        (
+            "the inspector test of elg-app without the inspector",
+            run_with(
+                "cargo",
+                &[
+                    "test",
+                    "-p",
+                    "elg-app",
+                    "--no-default-features",
+                    "--test",
+                    "inspector",
+                ],
+                &[("ELG_GPU_SOFTWARE", "1")],
+            ),
+        ),
+        (
+            // Hot patching, which is a feature that `dx` runs: the handling of what the server says, and that
+            // a patch makes the roots of the windows again.
+            "clippy of elg-app with hot patching",
+            run(
+                "cargo",
+                &[
+                    "clippy",
+                    "-p",
+                    "elg-app",
+                    "--features",
+                    "hotreload",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            ),
+        ),
+        (
+            "the tests of elg-app with hot patching",
+            run(
+                "cargo",
+                &["test", "-p", "elg-app", "--features", "hotreload", "--lib"],
+            ),
+        ),
+        (
+            // The profiler of puffin, a feature that is off: the bridge of the zones to it and the server.
+            "clippy of elg-core and elg-app with the profiler",
+            run(
+                "cargo",
+                &[
+                    "clippy",
+                    "-p",
+                    "elg-core",
+                    "-p",
+                    "elg-app",
+                    "--features",
+                    "puffin",
+                    "--all-targets",
+                    "--",
+                    "-D",
+                    "warnings",
+                ],
+            ),
+        ),
+        (
+            "the tests of elg-core with the profiler",
+            run(
+                "cargo",
+                &["test", "-p", "elg-core", "--features", "puffin", "--lib"],
+            ),
+        ),
+        ("the window tests", window_smoke()),
+    ];
+    let failed: Vec<&str> = steps
+        .iter()
+        .filter(|(_, passed)| !passed)
+        .map(|(name, _)| *name)
+        .collect();
+
+    if !failed.is_empty() {
+        eprintln!("xtask: failed: {}", failed.join("; "));
+    }
+
+    failed.is_empty()
+}
+
 fn main() -> ExitCode {
     let command = std::env::args().nth(1).unwrap_or_default();
     let ok = match command.as_str() {
-        "ci" => {
-            run("cargo", &["fmt", "--all", "--check"])
-                && tokens::design_tokens(true)
-                && run(
-                    "cargo",
-                    &[
-                        "clippy",
-                        "--workspace",
-                        "--all-targets",
-                        "--",
-                        "-D",
-                        "warnings",
-                    ],
-                )
-                // Every failing test program is reported, not the first alone: a system that has not run some of them
-                // before (macOS and Windows ran none of the app's) says all that is wrong in one run.
-                && run("cargo", &["test", "--workspace", "--no-fail-fast"])
-                // The decoders of image files are features: with none of them built, a format is an
-                // error that says so, and this path has tests that the build above does not run.
-                && run(
-                    "cargo",
-                    &["test", "-p", "elg-media", "--no-default-features", "--lib"],
-                )
-                // The renderer's tests again on the CPU adapter, where effects are checked at full
-                // strength and fewer effects are checked on the adapter they are meant for.
-                && run_with(
-                    "cargo",
-                    &["test", "-p", "elg-render", "--no-fail-fast"],
-                    &[("ELG_GPU_SOFTWARE", "1")],
-                )
-                && run_with(
-                    "cargo",
-                    &["test", "-p", "elg-app", "--no-fail-fast"],
-                    &[("ELG_GPU_SOFTWARE", "1")],
-                )
-                // Frames of another Vulkan device imported into the renderer's, on the CPU adapter, which
-                // can import memory and cannot export semaphores: release is by completion there. The
-                // test must not pass by skipping.
-                && run_with(
-                    "cargo",
-                    &[
-                        "test",
-                        "-p",
-                        "elg-platform",
-                        "--features",
-                        "system",
-                        "--test",
-                        "gpu_image_vulkan",
-                    ],
-                    &[("ELG_GPU_SOFTWARE", "1"), ("ELG_GPU_REQUIRED", "1")],
-                )
-                // Without the inspector: its code is left out, and F12 is the app's.
-                && run(
-                    "cargo",
-                    &[
-                        "clippy",
-                        "-p",
-                        "elg-app",
-                        "--no-default-features",
-                        "--all-targets",
-                        "--",
-                        "-D",
-                        "warnings",
-                    ],
-                )
-                && run_with(
-                    "cargo",
-                    &[
-                        "test",
-                        "-p",
-                        "elg-app",
-                        "--no-default-features",
-                        "--test",
-                        "inspector",
-                    ],
-                    &[("ELG_GPU_SOFTWARE", "1")],
-                )
-                // Hot patching, which is a feature that `dx` runs: the handling of what the server says, and that
-                // a patch makes the roots of the windows again.
-                && run(
-                    "cargo",
-                    &[
-                        "clippy",
-                        "-p",
-                        "elg-app",
-                        "--features",
-                        "hotreload",
-                        "--all-targets",
-                        "--",
-                        "-D",
-                        "warnings",
-                    ],
-                )
-                && run(
-                    "cargo",
-                    &["test", "-p", "elg-app", "--features", "hotreload", "--lib"],
-                )
-                // The profiler of puffin, a feature that is off: the bridge of the zones to it and the server.
-                && run(
-                    "cargo",
-                    &[
-                        "clippy",
-                        "-p",
-                        "elg-core",
-                        "-p",
-                        "elg-app",
-                        "--features",
-                        "puffin",
-                        "--all-targets",
-                        "--",
-                        "-D",
-                        "warnings",
-                    ],
-                )
-                && run(
-                    "cargo",
-                    &["test", "-p", "elg-core", "--features", "puffin", "--lib"],
-                )
-                && window_smoke()
-        }
+        "ci" => ci(),
         "wasm-check" => wasm_check(),
         "web" => web::web(&std::env::args().skip(2).collect::<Vec<_>>()),
         "web-perf" => web::perf(&std::env::args().skip(2).collect::<Vec<_>>()),
