@@ -47,6 +47,11 @@ fn times(name: &str) -> usize {
         .count()
 }
 
+/// How many pixels wider than its first the window gets, one pixel at a frame, before it is as it was. Frames are
+/// built a thousand times a second on a fast machine: a window a pixel wider for each would pass 8192 pixels, which
+/// is as wide as a render target gets, and nothing would be shown.
+const SPAN: u32 = 200;
+
 /// Runs an app for 400 ms whose window is a pixel wider at every frame when `resizing`, and otherwise keeps its
 /// size and says it animates, so that frames are built all the same.
 fn run(resizing: bool) {
@@ -56,7 +61,7 @@ fn run(resizing: bool) {
     let seen = Rc::new(Seen::default());
     let started: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
     let marker = started.clone();
-    let mut width = 60;
+    let mut frames = 0_u32;
 
     h.app.window(
         WindowDesc::new("behind").size(60, 40),
@@ -69,9 +74,9 @@ fn run(resizing: bool) {
             if first.elapsed() > Duration::from_millis(400) {
                 handle.quit();
             } else if resizing {
-                width += 1;
+                frames += 1;
 
-                control.resize(window, (width, 40));
+                control.resize(window, (60 + frames % SPAN, 40));
             }
 
             // Not resizing, it animates, which is a reason for a frame at every turn.
