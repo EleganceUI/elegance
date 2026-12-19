@@ -34,6 +34,21 @@ mod wayland_popups;
 
 pub use hosted::DesktopLoop;
 
+/// Whether a window system can be reached from this process: see `system_has_display`.
+pub(crate) fn display_available() -> bool {
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        true
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+            .iter()
+            .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+    }
+}
+
 use crate::translate::key_events;
 use input::{Translator, key_of};
 use winit::application::ApplicationHandler;

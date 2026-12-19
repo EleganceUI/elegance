@@ -53,69 +53,96 @@ fn have(program: &str) -> bool {
     Command::new(program).arg("--help").output().is_ok()
 }
 
-/// Real windows, on a virtual X server: the platform's own smoke test at a scale of 1 and at 1.5, and
-/// an app run through its entry point at both, and refused off the main thread. A virtual X server
-/// has no adapter but the CPU one that can present, which is the one asked for. Without `xvfb-run`
-/// the checks are left out, and say so.
+/// Real windows: the platform's own smoke test, and an app run through its entry point, on every system.
+/// Linux needs a display server for them, and a virtual one is made for each run (`xvfb-run`), at a scale
+/// of 1 and of 1.5; a virtual X server has no adapter but the CPU one that can present, which is the one
+/// asked for. Without `xvfb-run` the checks are left out there, and say so. macOS and Windows have a window system
+/// in the session of a user, and the tests run in it as they are, on the adapter they have; the test must not pass
+/// by skipping on any of them, so an adapter that can present is required.
 fn window_smoke() -> bool {
-    if !have("xvfb-run") {
+    let linux = cfg!(target_os = "linux");
+
+    if linux && !have("xvfb-run") {
         eprintln!("xtask: no xvfb-run, so the window smoke tests are not run");
 
         return true;
     }
 
+    // Package, test, and whether the test drives X11 with programs of that system (`xdotool`, `xwininfo`): those are
+    // for Linux until they send their input through the platform.
     let tests = [
-        ("elg-platform", "window_smoke"),
-        ("elg-platform", "input_smoke"),
-        ("elg-platform", "resize_smoke"),
-        ("elg-platform", "host_smoke"),
-        ("elg-app", "run_smoke"),
-        ("elg-app", "popup_smoke"),
-        ("elg-app", "menu_smoke"),
-        ("elg-app", "tooltip_smoke"),
-        ("elg-app", "run_thread"),
-        ("elg-app", "run_panic"),
+        ("elg-platform", "window_smoke", false),
+        ("elg-platform", "input_smoke", true),
+        ("elg-platform", "resize_smoke", false),
+        ("elg-platform", "host_smoke", false),
+        ("elg-app", "run_smoke", false),
+        ("elg-app", "popup_smoke", false),
+        ("elg-app", "menu_smoke", true),
+        ("elg-app", "tooltip_smoke", true),
+        ("elg-app", "run_thread", false),
+        ("elg-app", "run_panic", false),
     ];
 
     // Real input is driven by `xdotool`: without it that test says so and is not asked to pass.
-    let has_xdotool = have("xdotool");
+    let has_xdotool = linux && have("xdotool");
 
-    if !has_xdotool {
+    if linux && !has_xdotool {
         eprintln!("xtask: no xdotool, so the real input test is not required");
     }
 
-    tests.iter().all(|(package, test)| {
-        ["1", "1.5"].iter().all(|scale| {
-            run_with(
-                "xvfb-run",
-                &[
-                    "-a",
-                    "-s",
-                    "-screen 0 1024x768x24",
-                    "cargo",
-                    "test",
-                    "-p",
-                    package,
-                    // What the window tests are of is behind a feature that nothing else turns on
-                    // when only this package is asked for.
-                    "--features",
-                    "elg-platform/system",
-                    "--test",
-                    test,
-                ],
-                // The test must not pass by skipping: an adapter that can present is required.
-                &[
-                    ("ELG_GPU_SOFTWARE", "1"),
-                    ("ELG_GPU_REQUIRED", "1"),
-                    // The virtual display has no compositing manager, and the popups of these tests
-                    // are windows of their own.
-                    ("ELG_POPUP_WINDOWS", "1"),
-                    ("WINIT_X11_SCALE_FACTOR", scale),
-                    ("ELG_INPUT_REQUIRED", if has_xdotool { "1" } else { "" }),
-                ],
-            )
+    // Every test is run, whatever fails before it.
+    let results: Vec<bool> = tests
+        .iter()
+        .filter(|(_, _, x11_tools)| linux || !x11_tools)
+        .flat_map(|(package, test, _)| {
+            let scales: &[&str] = if linux { &["1", "1.5"] } else { &[""] };
+
+            scales
+                .iter()
+                .map(move |scale| window_test(linux, has_xdotool, package, test, scale))
         })
-    })
+        .collect();
+
+    results.iter().all(|passed| *passed)
+}
+
+/// One window test, at one scale on Linux (`""` elsewhere, where the scale is the screen's).
+fn window_test(linux: bool, has_xdotool: bool, package: &str, test: &str, scale: &str) -> bool {
+    // What the window tests are of is behind a feature that nothing else turns on when only this
+    // package is asked for.
+    let cargo = [
+        "cargo",
+        "test",
+        "-p",
+        package,
+        "--features",
+        "elg-platform/system",
+        "--test",
+        test,
+    ];
+
+    if !linux {
+        return run_with(cargo[0], &cargo[1..], &[("ELG_GPU_REQUIRED", "1")]);
+    }
+
+    let mut args = vec!["-a", "-s", "-screen 0 1024x768x24"];
+
+    args.extend(cargo);
+
+    run_with(
+        "xvfb-run",
+        &args,
+        // The test must not pass by skipping: an adapter that can present is required.
+        &[
+            ("ELG_GPU_SOFTWARE", "1"),
+            ("ELG_GPU_REQUIRED", "1"),
+            // The virtual display has no compositing manager, and the popups of these tests
+            // are windows of their own.
+            ("ELG_POPUP_WINDOWS", "1"),
+            ("WINIT_X11_SCALE_FACTOR", scale),
+            ("ELG_INPUT_REQUIRED", if has_xdotool { "1" } else { "" }),
+        ],
+    )
 }
 
 /// What `cargo xtask ci` runs. Formatting, the generated files and clippy come first and end the run when they fail:

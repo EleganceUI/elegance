@@ -42,7 +42,10 @@ pub use fonts::{
 };
 
 pub use host::{Host, HostStep, SystemLoop};
-pub use system::{system_desktop, system_desktop_backend, system_media_backend, system_platform};
+pub use system::{
+    system_desktop, system_desktop_backend, system_has_display, system_media_backend,
+    system_platform,
+};
 pub use usage::{ProcessUsage, process_usage};
 
 pub use input::{

@@ -8,6 +8,22 @@ use elg_core::Error;
 use elg_media::MediaBackend;
 use std::sync::Arc;
 
+/// Whether a window can be opened from this process now. macOS and Windows have a window system for every program that
+/// runs in a user's session. Elsewhere it is a display server that the environment names (X11's `DISPLAY`, Wayland's
+/// `WAYLAND_DISPLAY` or `WAYLAND_SOCKET`), and a process without one, as on a server with no desktop, can make no
+/// window. False where this is built without `system`.
+pub fn system_has_display() -> bool {
+    #[cfg(feature = "system")]
+    {
+        crate::windowing::display_available()
+    }
+
+    #[cfg(not(feature = "system"))]
+    {
+        false
+    }
+}
+
 /// The media backend of the system: none where there is none, or this is built without `system`.
 pub fn system_media_backend() -> Option<Arc<dyn MediaBackend>> {
     #[cfg(feature = "system")]

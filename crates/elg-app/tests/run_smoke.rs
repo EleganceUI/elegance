@@ -13,10 +13,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 fn main() {
-    let has_display =
-        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
-
-    if !has_display {
+    if !elg_platform::system_has_display() {
         println!("run_smoke: no display, skipping");
 
         return;
