@@ -639,9 +639,14 @@ impl Harness {
     pub fn with_options(options: GpuOptions) -> Self {
         let (backend, shown) = OffscreenBackend::new(options);
         let (platform, control) = FakePlatform::new(shown.clone());
+        let app = App::new();
+
+        // The tests that check what a window has in it as it is shown wait for its first frame, which a software
+        // adapter or Metal makes slowly: they are not about how long a window may be blank.
+        app.set_first_frame_timeout(Duration::from_secs(30));
 
         Self {
-            app: App::new(),
+            app,
             control,
             shown,
             platform: Some(platform),

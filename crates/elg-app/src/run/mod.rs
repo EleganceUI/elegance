@@ -60,9 +60,6 @@ mod windows;
 /// Whether an app is running: the UI thread and the queue of its tasks are the process's.
 static RUNNING: AtomicBool = AtomicBool::new(false);
 
-/// How long the first frames are waited for, in seconds, before the windows are shown anyway.
-const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(1);
-
 /// How long a window that closes is waited for to be removed from the render thread.
 const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
 

@@ -24,6 +24,7 @@ impl App {
             desktop: RefCell::new(self.desktop.take()),
             inspector: std::cell::Cell::new(self.inspector.get()),
             running: std::cell::Cell::new(false),
+            first_frame_timeout: std::cell::Cell::new(self.first_frame_timeout.get()),
         }
     }
 

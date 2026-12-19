@@ -30,7 +30,14 @@ pub struct App {
     /// Whether this app is running, which is not whether any is: a second app that is not running
     /// can still be set up.
     pub(crate) running: std::cell::Cell<bool>,
+    /// How long the first frame of a window is waited for before the window is shown anyway.
+    pub(crate) first_frame_timeout: std::cell::Cell<std::time::Duration>,
 }
+
+/// How long the first frames are waited for before the windows are shown anyway: a second, so that where the first
+/// frame is slow (a software adapter makes its pipelines as it first draws with them) a window shows blank for no
+/// longer than that.
+pub(crate) const FIRST_FRAME_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Default for App {
     fn default() -> Self {
@@ -90,7 +97,15 @@ impl App {
             desktop: RefCell::new(elg_platform::system_desktop_backend()),
             inspector: std::cell::Cell::new(true),
             running: std::cell::Cell::new(false),
+            first_frame_timeout: std::cell::Cell::new(FIRST_FRAME_TIMEOUT),
         }
+    }
+
+    /// How long the run waits for the first frame of a window before it shows the window without it. For tests that
+    /// check what a window has in it as it is shown, on a machine of any speed.
+    #[doc(hidden)]
+    pub fn set_first_frame_timeout(&self, timeout: std::time::Duration) {
+        self.first_frame_timeout.set(timeout);
     }
 
     /// Sets whether the inspector, the developer tool that F12 opens, may open in the windows of this

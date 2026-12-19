@@ -154,7 +154,7 @@ impl Run<'_> {
         // Windows are shown once their first frame is ready, so that none appears blank.
         let last = self.live.iter().map(|w| w.last_frame).max().unwrap_or(0);
 
-        self.wait_render(last, FIRST_FRAME_TIMEOUT);
+        self.wait_render(last, self.app.first_frame_timeout.get());
         self.collect_results();
         self.show_all();
 
