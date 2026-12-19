@@ -2,33 +2,44 @@
 //! view, and the pointer goes through it, so that what is under the pointer is still the window of
 //! the app where the tooltip overlaps the view.
 //!
-//! One program, as winit makes one event loop to a process and wants it on the main thread. With no
-//! display, no `xdotool` or no popups it says so and ends well; with no `xwininfo` (the package
-//! `x11-utils`), which counts the windows, it fails and says so. Run it with `ELG_GPU_SOFTWARE=1`.
+//! One program, as winit makes one event loop to a process and wants it on the main thread. With no display, a
+//! window system that shows a program no windows of other programs or makes no input (popups are panels in the
+//! window on macOS and Windows, and a Wayland session shows and takes nothing) it says so and ends well. The pointer
+//! and the count of the windows are Elegance's own (`SyntheticInput` and `ScreenView`). Run it with
+//! `ELG_GPU_SOFTWARE=1`.
 
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;
 use elg_paint::Color;
+use elg_platform::windowing::synthetic::{ScreenView, SyntheticInput};
 use elg_ui::{IntoView, Rectangle, ShapeExt, TooltipExt, ViewExt};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 const TITLE: &str = "Elegance tooltip smoke";
 
 fn main() {
-    if std::env::var_os("DISPLAY").is_none() {
+    if !elg_platform::system_has_display() {
         println!("tooltip_smoke: no display, skipping");
 
         return;
     }
 
-    if Command::new("xdotool").arg("version").output().is_err() {
-        println!("tooltip_smoke: no xdotool, skipping");
+    // The connections are made here, where a system that has none is told to skip, and kept for the thread: an X
+    // server that has its last client go resets, and refuses the next for a moment.
+    let screen = match ScreenView::new() {
+        Ok(screen) => screen,
+        Err(error) => {
+            println!("tooltip_smoke: popups are not windows of their own here, skipping: {error}");
 
-        return;
-    }
+            return;
+        }
+    };
+    let input = match SyntheticInput::new() {
+        Ok(input) => input,
+        Err(error) => return skip(&format!("no way to make input: {error}")),
+    };
 
-    match run() {
+    match run(screen, input) {
         Ok(()) => println!("tooltip_smoke: ok"),
         Err(message) => {
             eprintln!("tooltip_smoke: {message}");
@@ -37,49 +48,23 @@ fn main() {
     }
 }
 
-fn xdotool(args: &[&str]) -> Result<String, String> {
-    let output = Command::new("xdotool")
-        .args(args)
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    if !output.status.success() {
-        return Err(format!("xdotool {args:?} failed"));
+/// Ends well, or fails where input is required (`ELG_INPUT_REQUIRED`, which a run that has an X server sets).
+fn skip(why: &str) {
+    if std::env::var("ELG_INPUT_REQUIRED").is_ok_and(|v| !v.is_empty()) {
+        eprintln!("tooltip_smoke: {why}");
+        std::process::exit(1);
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    println!("tooltip_smoke: {why}, skipping");
 }
 
-/// How many windows the root has: the app's and, while a tooltip shows, the tooltip's. An error
-/// where `xwininfo` is not there or fails, which is not the same as no window.
-fn windows_on_screen() -> Result<usize, String> {
-    let output = Command::new("xwininfo")
-        .args(["-root", "-children"])
-        .output()
-        .map_err(|error| format!("xwininfo cannot be run (package x11-utils): {error}"))?;
-
-    if !output.status.success() {
-        return Err(format!(
-            "xwininfo failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .filter(|line| line.trim_start().starts_with("0x"))
-        .count())
-}
-
-fn drive() -> Result<(), String> {
+fn drive(screen: &ScreenView, input: &SyntheticInput) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(10);
-    let mut id = String::new();
+    let mut found = None;
 
     while Instant::now() < deadline {
-        if let Ok(found) = xdotool(&["search", "--name", TITLE])
-            && let Some(first) = found.lines().next()
-        {
-            id = first.to_owned();
+        if let Ok(Some(id)) = screen.find_by_title(TITLE) {
+            found = Some(id);
 
             break;
         }
@@ -87,24 +72,34 @@ fn drive() -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    if id.is_empty() {
+    let Some(id) = found else {
         return Err("the window was not found".into());
-    }
+    };
 
     std::thread::sleep(Duration::from_millis(800));
 
-    let before = windows_on_screen()?;
+    let count = || {
+        screen
+            .windows_on_screen()
+            .map_err(|error| error.to_string())
+    };
+    let before = count()?;
+    let (x, y) = screen.origin_of(id).map_err(|error| error.to_string())?;
 
     // On the lower edge of the view, which is 40 high in the middle of 160: the tooltip is below it
     // and reaches a little over it, with the room around its panel.
-    xdotool(&["mousemove", "--window", &id, "120", "98"])?;
-    xdotool(&["mousemove_relative", "--", "1", "0"])?;
+    input
+        .move_pointer_to(x + 120, y + 98)
+        .map_err(|error| error.to_string())?;
+    input
+        .move_pointer_to(x + 121, y + 98)
+        .map_err(|error| error.to_string())?;
 
     let mut seen;
     let shown = loop {
-        // A run of `xwininfo` that fails here is one more look that finds nothing new: that it is
-        // not there at all was found by the count before.
-        seen = windows_on_screen().unwrap_or(before);
+        // A look that fails here is one more look that finds nothing new: that the windows cannot be
+        // counted at all was found by the count before.
+        seen = count().unwrap_or(before);
 
         if seen > before {
             break true;
@@ -118,24 +113,21 @@ fn drive() -> Result<(), String> {
     };
 
     if !shown {
-        let pointer = xdotool(&["getmouselocation", "--shell"]).unwrap_or_default();
-        let geometry = xdotool(&["getwindowgeometry", "--shell", &id]).unwrap_or_default();
+        let under = screen.window_under_pointer().unwrap_or_default();
 
         return Err(format!(
-            "the tooltip did not show: {before} windows before the pointer rested and {seen} after; the pointer {pointer:?}; the window {geometry:?}"
+            "the tooltip did not show: {before} windows before the pointer rested and {seen} after; the window under the pointer {under}; the window of the app {id} at {x}, {y}"
         ));
     }
 
     std::thread::sleep(Duration::from_millis(300));
 
     // What is under the pointer is the window of the app: the tooltip lets the pointer through.
-    let location = xdotool(&["getmouselocation", "--shell"])?;
-    let under = location
-        .lines()
-        .find_map(|line| line.strip_prefix("WINDOW="))
-        .unwrap_or_default();
+    let under = screen
+        .window_under_pointer()
+        .map_err(|error| error.to_string())?;
 
-    if windows_on_screen()? <= before {
+    if count()? <= before {
         return Err("the tooltip went when the pointer moved a little".into());
     }
 
@@ -146,7 +138,7 @@ fn drive() -> Result<(), String> {
     Ok(())
 }
 
-fn run() -> Result<(), String> {
+fn run(screen: ScreenView, input: SyntheticInput) -> Result<(), String> {
     let view = Rectangle
         .fill(Color::hex(0xDDDDDD))
         .frame(100.0, 40.0)
@@ -155,7 +147,7 @@ fn run() -> Result<(), String> {
     let app = App::new();
     let handle = app.handle();
     let driver = std::thread::spawn(move || {
-        let result = drive();
+        let result = drive(&screen, &input);
 
         handle.quit();
 

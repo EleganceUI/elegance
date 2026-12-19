@@ -1,18 +1,21 @@
 //! A context menu in a window of its own on a virtual X server, chosen with a real pointer.
 //!
-//! `xdotool` right-clicks near the right edge of the window, moves the pointer into the menu, which
-//! reaches past the window of the app, and clicks its first item. That the item ran shows that the
-//! menu is a window of the system, that it stayed open as the pointer went into it, and that a click
-//! in it chooses the item.
+//! Elegance's own `SyntheticInput` right-clicks near the right edge of the window, moves the pointer into the
+//! menu, which reaches past the window of the app, and clicks its first item. That the item ran shows that the
+//! menu is a window of the system, that it stayed open as the pointer went into it, and that a click in it
+//! chooses the item.
 //!
-//! One program, as winit makes one event loop to a process and wants it on the main thread. With no
-//! display, no `xdotool` or no popups it says so and ends well. Run it with `ELG_GPU_SOFTWARE=1`.
+//! One program, as winit makes one event loop to a process and wants it on the main thread. With no display, a
+//! window system that shows a program no windows of other programs or makes no input (popups are panels in the
+//! window on macOS and Windows, and a Wayland session shows and takes nothing) it says so and ends well. Run it
+//! with `ELG_GPU_SOFTWARE=1`.
 
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;
 use elg_paint::Color;
+use elg_platform::PointerButton;
+use elg_platform::windowing::synthetic::{ScreenView, SyntheticInput};
 use elg_ui::{ContextMenuExt, IntoView, Menu, MenuItem, Rectangle, ShapeExt};
-use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -20,21 +23,29 @@ use std::time::{Duration, Instant};
 const TITLE: &str = "Elegance menu smoke";
 
 fn main() {
-    let has_display = std::env::var_os("DISPLAY").is_some();
-
-    if !has_display {
+    if !elg_platform::system_has_display() {
         println!("menu_smoke: no display, skipping");
 
         return;
     }
 
-    if Command::new("xdotool").arg("version").output().is_err() {
-        println!("menu_smoke: no xdotool, skipping");
+    // The windows of the screen are looked at, and input is made, from a thread of the test: that these can be
+    // had at all is asked here, where a system that has none is told to skip. The connections are kept for the
+    // thread: an X server that has its last client go resets, and refuses the next for a moment.
+    let screen = match ScreenView::new() {
+        Ok(screen) => screen,
+        Err(error) => {
+            println!("menu_smoke: popups are not windows of their own here, skipping: {error}");
 
-        return;
-    }
+            return;
+        }
+    };
+    let input = match SyntheticInput::new() {
+        Ok(input) => input,
+        Err(error) => return skip(&format!("no way to make input: {error}")),
+    };
 
-    match run() {
+    match run(screen, input) {
         Ok(()) => println!("menu_smoke: ok"),
         Err(message) => {
             eprintln!("menu_smoke: {message}");
@@ -43,44 +54,32 @@ fn main() {
     }
 }
 
-fn xdotool(args: &[&str]) -> Result<String, String> {
-    let output = Command::new("xdotool")
-        .args(args)
-        .output()
-        .map_err(|e| e.to_string())?;
-
-    if !output.status.success() {
-        return Err(format!("xdotool {args:?} failed"));
+/// Ends well, or fails where input is required (`ELG_INPUT_REQUIRED`, which a run that has an X server sets).
+fn skip(why: &str) {
+    if std::env::var("ELG_INPUT_REQUIRED").is_ok_and(|v| !v.is_empty()) {
+        eprintln!("menu_smoke: {why}");
+        std::process::exit(1);
     }
 
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    println!("menu_smoke: {why}, skipping");
 }
 
-/// Where the window is on the screen, as `(x, y)`.
-fn position_of(id: &str) -> Result<(i32, i32), String> {
-    let text = xdotool(&["getwindowgeometry", "--shell", id])?;
-    let value = |name: &str| {
-        text.lines()
-            .find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
-            .and_then(|number| number.parse::<i32>().ok())
-            .ok_or_else(|| format!("no {name} in {text}"))
-    };
-
-    Ok((value("X")?, value("Y")?))
+fn click(input: &SyntheticInput, button: PointerButton) -> Result<(), String> {
+    input
+        .click(button, 1, Duration::ZERO)
+        .map_err(|error| error.to_string())
 }
 
 /// What the real pointer does, from a thread of its own while the app runs.
-fn drive(ran: &AtomicU32) -> Result<(), String> {
+fn drive(ran: &AtomicU32, screen: &ScreenView, input: &SyntheticInput) -> Result<(), String> {
     // The window is looked for for as long as a machine under load takes to start the app; what
     // the click does has a time of its own, from the click.
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut id = String::new();
+    let mut found = None;
 
     while Instant::now() < deadline {
-        if let Ok(found) = xdotool(&["search", "--name", TITLE])
-            && let Some(first) = found.lines().next()
-        {
-            id = first.to_owned();
+        if let Ok(Some(id)) = screen.find_by_title(TITLE) {
+            found = Some(id);
 
             break;
         }
@@ -88,14 +87,14 @@ fn drive(ran: &AtomicU32) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    if id.is_empty() {
+    let Some(id) = found else {
         return Err("the window was not found".into());
-    }
+    };
 
     // Shown and drawn.
     std::thread::sleep(Duration::from_millis(1500));
 
-    let (x, y) = position_of(&id)?;
+    let (x, y) = screen.origin_of(id).map_err(|error| error.to_string())?;
     let (at_x, at_y) = (x + 230, y + 40);
 
     // The menu has its corner at the pointer, to the right of it where the display has room: its
@@ -106,17 +105,21 @@ fn drive(ran: &AtomicU32) -> Result<(), String> {
     // that opens the menu, which no click on the item makes up for. A press that finds the menu from
     // an attempt before it open closes it, and the next attempt opens it again.
     for _ in 0..5 {
-        xdotool(&["mousemove", &at_x.to_string(), &at_y.to_string()])?;
+        input
+            .move_pointer_to(at_x, at_y)
+            .map_err(|error| error.to_string())?;
         std::thread::sleep(Duration::from_millis(200));
-        xdotool(&["click", "3"])?;
+        click(input, PointerButton::Right)?;
         std::thread::sleep(Duration::from_millis(1500));
-        xdotool(&["mousemove", &item_x.to_string(), &item_y.to_string()])?;
+        input
+            .move_pointer_to(item_x, item_y)
+            .map_err(|error| error.to_string())?;
 
         // The item is clicked until it is chosen: the menu may not be open yet, and a click that comes
         // before it lands outside the window of the app, which is nothing.
         for _ in 0..4 {
             std::thread::sleep(Duration::from_millis(500));
-            xdotool(&["click", "1"])?;
+            click(input, PointerButton::Left)?;
             std::thread::sleep(Duration::from_millis(500));
 
             if ran.load(Ordering::SeqCst) > 0 {
@@ -128,7 +131,7 @@ fn drive(ran: &AtomicU32) -> Result<(), String> {
     Err("the item was not chosen".into())
 }
 
-fn run() -> Result<(), String> {
+fn run(screen: ScreenView, input: SyntheticInput) -> Result<(), String> {
     let ran = Arc::new(AtomicU32::new(0));
     let counted = ran.clone();
     let view = Rectangle.fill(Color::hex(0xDDDDDD)).context_menu(move || {
@@ -144,7 +147,7 @@ fn run() -> Result<(), String> {
     let handle = app.handle();
     let driving = ran.clone();
     let driver = std::thread::spawn(move || {
-        let result = drive(&driving);
+        let result = drive(&driving, &screen, &input);
 
         handle.quit();
 

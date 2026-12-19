@@ -53,12 +53,14 @@ fn have(program: &str) -> bool {
     Command::new(program).arg("--help").output().is_ok()
 }
 
-/// Real windows: the platform's own smoke test, and an app run through its entry point, on every system.
-/// Linux needs a display server for them, and a virtual one is made for each run (`xvfb-run`), at a scale
-/// of 1 and of 1.5; a virtual X server has no adapter but the CPU one that can present, which is the one
-/// asked for. Without `xvfb-run` the checks are left out there, and say so. macOS and Windows have a window system
-/// in the session of a user, and the tests run in it as they are, on the adapter they have; the test must not pass
-/// by skipping on any of them, so an adapter that can present is required.
+/// Real windows: the platform's own smoke tests, and an app run through its entry point, on every system, with real
+/// input that Elegance makes itself (`SyntheticInput`). Linux needs a display server for them, and a virtual one is
+/// made for each run (`xvfb-run`), at a scale of 1 and of 1.5; a virtual X server has no adapter but the CPU one that
+/// can present, which is the one asked for. Without `xvfb-run` the checks are left out there, and say so. macOS and
+/// Windows have a window system in the session of a user, and the tests run in it as they are, on the adapter they
+/// have; the test must not pass by skipping on any of them, so an adapter that can present is required. The tests
+/// of popups that are windows of their own say that they have nothing to check where popups are panels (macOS and
+/// Windows).
 fn window_smoke() -> bool {
     let linux = cfg!(target_os = "linux");
 
@@ -68,38 +70,28 @@ fn window_smoke() -> bool {
         return true;
     }
 
-    // Package, test, and whether the test drives X11 with programs of that system (`xdotool`, `xwininfo`): those are
-    // for Linux until they send their input through the platform.
     let tests = [
-        ("elg-platform", "window_smoke", false),
-        ("elg-platform", "input_smoke", true),
-        ("elg-platform", "resize_smoke", false),
-        ("elg-platform", "host_smoke", false),
-        ("elg-app", "run_smoke", false),
-        ("elg-app", "popup_smoke", false),
-        ("elg-app", "menu_smoke", true),
-        ("elg-app", "tooltip_smoke", true),
-        ("elg-app", "run_thread", false),
-        ("elg-app", "run_panic", false),
+        ("elg-platform", "window_smoke"),
+        ("elg-platform", "input_smoke"),
+        ("elg-platform", "resize_smoke"),
+        ("elg-platform", "host_smoke"),
+        ("elg-app", "run_smoke"),
+        ("elg-app", "popup_smoke"),
+        ("elg-app", "menu_smoke"),
+        ("elg-app", "tooltip_smoke"),
+        ("elg-app", "run_thread"),
+        ("elg-app", "run_panic"),
     ];
-
-    // Real input is driven by `xdotool`: without it that test says so and is not asked to pass.
-    let has_xdotool = linux && have("xdotool");
-
-    if linux && !has_xdotool {
-        eprintln!("xtask: no xdotool, so the real input test is not required");
-    }
 
     // Every test is run, whatever fails before it.
     let results: Vec<bool> = tests
         .iter()
-        .filter(|(_, _, x11_tools)| linux || !x11_tools)
-        .flat_map(|(package, test, _)| {
+        .flat_map(|(package, test)| {
             let scales: &[&str] = if linux { &["1", "1.5"] } else { &[""] };
 
             scales
                 .iter()
-                .map(move |scale| window_test(linux, has_xdotool, package, test, scale))
+                .map(move |scale| window_test(linux, package, test, scale))
         })
         .collect();
 
@@ -107,7 +99,7 @@ fn window_smoke() -> bool {
 }
 
 /// One window test, at one scale on Linux (`""` elsewhere, where the scale is the screen's).
-fn window_test(linux: bool, has_xdotool: bool, package: &str, test: &str, scale: &str) -> bool {
+fn window_test(linux: bool, package: &str, test: &str, scale: &str) -> bool {
     // What the window tests are of is behind a feature that nothing else turns on when only this
     // package is asked for.
     let cargo = [
@@ -121,11 +113,18 @@ fn window_test(linux: bool, has_xdotool: bool, package: &str, test: &str, scale:
         test,
     ];
 
+    // The input that the tests make is Elegance's own, on every system: where the window system can be given
+    // input (all of them but a Wayland session) a test that cannot make it fails and does not skip.
     if !linux {
-        return run_with(cargo[0], &cargo[1..], &[("ELG_GPU_REQUIRED", "1")]);
+        return run_with(
+            cargo[0],
+            &cargo[1..],
+            &[("ELG_GPU_REQUIRED", "1"), ("ELG_INPUT_REQUIRED", "1")],
+        );
     }
 
-    let mut args = vec!["-a", "-s", "-screen 0 1024x768x24"];
+    // No reset: a server that has its last client go starts again, and refuses the next for a moment.
+    let mut args = vec!["-a", "-s", "-screen 0 1024x768x24 -noreset"];
 
     args.extend(cargo);
 
@@ -140,7 +139,7 @@ fn window_test(linux: bool, has_xdotool: bool, package: &str, test: &str, scale:
             // are windows of their own.
             ("ELG_POPUP_WINDOWS", "1"),
             ("WINIT_X11_SCALE_FACTOR", scale),
-            ("ELG_INPUT_REQUIRED", if has_xdotool { "1" } else { "" }),
+            ("ELG_INPUT_REQUIRED", "1"),
         ],
     )
 }

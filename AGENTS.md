@@ -17,8 +17,9 @@ change; they say what is settled, how the code is built, and how work gets check
   on its own. A tip whose changes since the last tip that passed are only comments or markdown needs no new gate.
 - `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request: Linux, macOS and
   Windows run the same `cargo xtask ci`, with no step of their own but the system packages of Linux. The window tests of
-  `ci` run under `xvfb-run` where it is installed (Linux) and are left out, with a line that says so, where it is not.
-  A change that breaks one of them is not done, whatever passes here.
+  `ci` run on all three: Linux in a virtual display (`xvfb-run`, left out with a line that says so where it is not
+  installed), macOS and Windows in the session of the runner. A change that breaks one of them is not done, whatever
+  passes here.
 - `App::run()` is called on the process's main thread, which winit requires of its event loop on every system; off it
   the call returns a `Usage` error (`elg-platform`'s `windowing/main_thread.rs`) and does not panic. A test that runs an
   app is a program of its own (`harness = false`) for that reason.
@@ -228,9 +229,15 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - Test the behaviour a person or an app sees, in the crate that owns it. Name a test for what it
   shows, in a sentence.
 - GPU tests skip when there is no adapter; set `ELG_GPU_REQUIRED=1` to make that a failure. Real
-  window tests run under `xvfb-run` on the software adapter, at scales 1 and 1.5; `cargo xtask ci`
-  does that when `xvfb-run` is installed. Popups are windows of their own on X11 only where a compositing
-  manager runs, and the virtual display has none: the tests set `ELG_POPUP_WINDOWS=1` (`0` forces panels in the window).
+  window tests (one program each, which `elg_platform::system_has_display()` lets run) run on every system: under
+  `xvfb-run` on the software adapter at scales 1 and 1.5 on Linux, in the session of the user elsewhere;
+  `cargo xtask ci` does that. The real input that they make is Elegance's own (`elg-platform`'s
+  `windowing::synthetic`: XTest on X11, `SendInput` on Windows, Quartz events on macOS): no test needs a tool of
+  another system, and `ELG_INPUT_REQUIRED=1` makes a test that cannot make input fail. A Wayland session takes
+  no input from a program, and there those tests say so and end well. Popups are windows of their own on X11 only
+  where a compositing manager runs, and the virtual display has none: the tests set `ELG_POPUP_WINDOWS=1` (`0` forces
+  panels in the window). On macOS and Windows popups are panels in the window, so the tests of popups that are windows
+  say so and end well there.
 - F7 (or Ctrl+F12, which some desktops take) shows or hides the performance overlay in every window of an app (`elg-app/src/perf_overlay/`): a graph of the
   last frame times, the rate, the median, 1 % and 0.1 % lows, the worst frame, the jitter and the late frames, frames built
   against shown, what each stage took (the UI build, the render thread's submit and present, the GPU where the adapter
