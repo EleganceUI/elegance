@@ -22,7 +22,12 @@ struct ZoneNames(Mutex<Vec<&'static str>>);
 
 impl Profiler for ZoneNames {
     fn zone_begin(&self, name: &'static str) {
-        let mut names = self.0.lock().unwrap();
+        // A test that panicked while it looked at the names must not make the render thread of every other test
+        // panic as it begins a zone.
+        let mut names = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         if !names.contains(&name) {
             names.push(name);
@@ -1104,8 +1109,20 @@ fn wide(width: f32) -> Arc<Scene> {
 }
 
 /// Posts a frame every millisecond for `millis`, each a pixel wider than the one before when `resizing`,
-/// and says how many were posted and how many were shown.
+/// and says how many were posted and how many were shown. It begins when two images have been shown: the first
+/// frames of a software adapter or of Metal are slow, as the pipelines are made when they are first drawn with,
+/// and a burst that begins with them is short of what it is measured by.
 fn burst(h: &Harness, record: &Arc<Mutex<Record>>, millis: u64, resizing: bool) -> (u64, u64) {
+    for step in 0..2 {
+        let scene = match resizing {
+            true => wide(30.0 + step as f32),
+            false => bar(step as f32, red()),
+        };
+
+        h.wait(h.post(1, &scene, false));
+    }
+
+    let before = count(record);
     let started = Instant::now();
     let mut posted = 0;
     let mut last = 0;
@@ -1124,7 +1141,7 @@ fn burst(h: &Harness, record: &Arc<Mutex<Record>>, millis: u64, resizing: bool) 
 
     h.wait(last);
 
-    (posted, count(record))
+    (posted, count(record) - before)
 }
 
 #[test]
@@ -1144,11 +1161,13 @@ fn a_window_that_is_being_resized_shows_about_one_frame_for_each_refresh_of_its_
     let (posted, shown) = burst(&h, &record, 600, true);
 
     // The wait is a zone of its own, so that a recording says how much of a resize frame it is.
-    assert!(
-        ZONES.0.lock().unwrap().contains(&"resize pace wait"),
-        "{:?}",
-        ZONES.0.lock().unwrap()
-    );
+    let zones = ZONES
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+
+    assert!(zones.contains(&"resize pace wait"), "{zones:?}");
     // A runner that sleeps for longer than a millisecond posts fewer (76 on a macOS one): what is checked is that
     // far more are posted than shown, not how many.
     assert!(posted > 40, "only {posted} frames were posted");
