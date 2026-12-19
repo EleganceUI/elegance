@@ -1,15 +1,16 @@
-//! Real input into a real window on a virtual X server: `xdotool` moves the pointer, clicks, turns the
-//! wheel and presses keys, and the platform must tell it as `InputEvent`s.
+//! Real input into a real window, made by Elegance's own `SyntheticInput` (the XTest extension of an X server,
+//! `SendInput` of Windows, the events of Quartz of macOS): the pointer moves, clicks, the wheel turns and keys are
+//! pressed, and the platform must tell it as `InputEvent`s, the same on every system.
 //!
-//! It is one program, as winit makes one event loop to a process. With no display, or no `xdotool`,
-//! it says so and ends well; set `ELG_INPUT_REQUIRED` to make that a failure.
+//! It is one program, as winit makes one event loop to a process. With no window system, or none that lets a
+//! program make input (a Wayland session), it says so and ends well; set `ELG_INPUT_REQUIRED` to make that a
+//! failure.
 
 use elg_platform::windowing::WinitPlatform;
+use elg_platform::windowing::synthetic::{SyntheticInput, SyntheticKey};
 use elg_platform::{
     Event, InputEvent, Key, Platform, PointerButton, WindowDesc, WindowId as PlatformWindowId,
 };
-use raw_window_handle::RawWindowHandle;
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 fn skip(why: &str) {
@@ -22,15 +23,16 @@ fn skip(why: &str) {
 }
 
 fn main() {
-    if std::env::var_os("DISPLAY").is_none() {
-        return skip("no X display");
+    if !elg_platform::system_has_display() {
+        return skip("no display");
     }
 
-    if Command::new("xdotool").arg("version").output().is_err() {
-        return skip("no xdotool");
-    }
+    let input = match SyntheticInput::new() {
+        Ok(input) => input,
+        Err(error) => return skip(&format!("no way to make input: {error}")),
+    };
 
-    match run() {
+    match run(&input) {
         Ok(()) => println!("input_smoke: ok"),
         Err(message) => {
             eprintln!("input_smoke: {message}");
@@ -54,21 +56,17 @@ fn pump(platform: &mut WinitPlatform, time: Duration) -> Vec<InputEvent> {
     inputs
 }
 
-/// Runs `xdotool` and pumps for what it caused.
-fn xdotool(platform: &mut WinitPlatform, args: &[&str]) -> Result<Vec<InputEvent>, String> {
-    let status = Command::new("xdotool")
-        .args(args)
-        .status()
-        .map_err(|e| e.to_string())?;
-
-    if !status.success() {
-        return Err(format!("xdotool {args:?} failed"));
-    }
+/// Makes input and pumps for what it caused.
+fn act(
+    platform: &mut WinitPlatform,
+    input: impl FnOnce() -> Result<(), elg_core::Error>,
+) -> Result<Vec<InputEvent>, String> {
+    input().map_err(|error| error.to_string())?;
 
     Ok(pump(platform, Duration::from_millis(400)))
 }
 
-fn run() -> Result<(), String> {
+fn run(input: &SyntheticInput) -> Result<(), String> {
     let mut platform = WinitPlatform::new().map_err(|e| e.to_string())?;
 
     let window: PlatformWindowId = platform
@@ -79,27 +77,40 @@ fn run() -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
 
-    let (scale, id) = {
+    let scale = {
         let known = platform.window(window).ok_or("no window")?;
 
         known.show();
         known.start_text_input(false);
 
-        let id = match known.handles().map_err(|e| e.to_string())?.window {
-            RawWindowHandle::Xlib(handle) => handle.window.to_string(),
-            RawWindowHandle::Xcb(handle) => handle.window.get().to_string(),
-            other => return Err(format!("not an X window: {other:?}")),
-        };
-
-        (known.scale(), id)
+        known.scale()
     };
 
     pump(&mut platform, Duration::from_millis(500));
 
-    xdotool(&mut platform, &["windowfocus", "--sync", &id]).ok();
+    // Where the content of the window is on the screen, which the input is made at.
+    let (origin_x, origin_y) = platform
+        .inner_position_of(window)
+        .ok_or("the window system does not say where the window is")?;
+
+    // Keys go to the window that has the focus: asked of the window system, and of the server where nothing
+    // else gives it (an X server with no window manager).
+    platform.focus_window_of(window);
+
+    let handle = platform
+        .window(window)
+        .ok_or("no window")?
+        .handles()
+        .map_err(|error| error.to_string())?
+        .window;
+
+    input.focus(handle).map_err(|error| error.to_string())?;
+    pump(&mut platform, Duration::from_millis(300));
 
     // The pointer moves to a place in the window, in pixels from its corner.
-    let moves = xdotool(&mut platform, &["mousemove", "--window", &id, "30", "45"])?;
+    let moves = act(&mut platform, || {
+        input.move_pointer_to(origin_x + 30, origin_y + 45)
+    })?;
 
     println!("moves: {moves:?}");
 
@@ -120,10 +131,9 @@ fn run() -> Result<(), String> {
     }
 
     // Two clicks close together: presses of 1 and 2 clicks, and releases that say the same.
-    let clicks = xdotool(
-        &mut platform,
-        &["click", "--repeat", "2", "--delay", "50", "1"],
-    )?;
+    let clicks = act(&mut platform, || {
+        input.click(PointerButton::Left, 2, Duration::from_millis(50))
+    })?;
 
     println!("clicks: {clicks:?}");
 
@@ -144,11 +154,11 @@ fn run() -> Result<(), String> {
         return Err(format!("the clicks were told as {counts:?}"));
     }
 
-    // The wheel: button 4 is up and button 5 down; scrolling down is toward the end, which is positive.
-    for (button, down) in [("4", false), ("5", true)] {
-        let scrolled = xdotool(&mut platform, &["click", button])?;
+    // The wheel up and down; scrolling down is toward the end, which is positive.
+    for (name, notches, down) in [("up", -1, false), ("down", 1, true)] {
+        let scrolled = act(&mut platform, || input.wheel(notches))?;
 
-        println!("wheel {button}: {scrolled:?}");
+        println!("wheel {name}: {scrolled:?}");
 
         let dy: f32 = scrolled
             .iter()
@@ -159,12 +169,14 @@ fn run() -> Result<(), String> {
             .sum();
 
         if (dy > 0.0) != down || dy == 0.0 {
-            return Err(format!("the wheel button {button} scrolled by {dy}"));
+            return Err(format!("the wheel {name} scrolled by {dy}"));
         }
     }
 
     // Keys: the key by its meaning, and the text it made.
-    let keys = xdotool(&mut platform, &["key", "a"])?;
+    let keys = act(&mut platform, || {
+        input.tap(SyntheticKey::Letter('a'), false)
+    })?;
 
     println!("keys: {keys:?}");
 
@@ -186,7 +198,7 @@ fn run() -> Result<(), String> {
         return Err(format!("the key a was told as {keys:?}"));
     }
 
-    let shifted = xdotool(&mut platform, &["key", "shift+1"])?;
+    let shifted = act(&mut platform, || input.tap(SyntheticKey::Digit(1), true))?;
 
     println!("shifted: {shifted:?}");
 
@@ -210,7 +222,9 @@ fn run() -> Result<(), String> {
     }
 
     // The pointer leaves the window.
-    let left = xdotool(&mut platform, &["mousemove", "900", "700"])?;
+    let left = act(&mut platform, || {
+        input.move_pointer_to(origin_x + 400, origin_y + 300)
+    })?;
 
     println!("left: {left:?}");
 

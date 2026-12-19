@@ -29,6 +29,8 @@ mod compositor;
 mod hosted;
 mod input;
 mod main_thread;
+#[doc(hidden)]
+pub mod synthetic;
 mod system_controls;
 mod wayland_popups;
 
@@ -884,6 +886,15 @@ impl WinitPlatform {
         let at = self.windows.get(&window)?.window.inner_position().ok()?;
 
         Some((at.x, at.y))
+    }
+
+    /// Asks the window system to give the window the keyboard focus, which is what real keys go to on systems that
+    /// do not follow the pointer. For tests that make input.
+    #[doc(hidden)]
+    pub fn focus_window_of(&self, window: WindowId) {
+        if let Some(known) = self.windows.get(&window) {
+            known.window.focus_window();
+        }
     }
 }
 

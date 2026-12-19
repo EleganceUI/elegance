@@ -66,7 +66,7 @@ gstreamer-video = { workspace = true, optional = true }
 ash = { workspace = true, optional = true }
 # Whether the X server has a compositing manager (windows/compositor.rs), which popups as windows need. The
 # version that winit uses, which is in the lock already.
-x11rb = { version = "0.13", default-features = false, optional = true }
+x11rb = { version = "0.13", default-features = false, optional = true, features = ["xtest"] }
 
 # The window system's own objects, reached through the handle that winit gives, to put the controls of
 # a window that the system draws over its content where they are asked to go (winit has no call for it).
@@ -80,6 +80,9 @@ block2 = { version = "0.6", optional = true }
 # that wgpu-hal's Metal backend uses.
 objc2-core-foundation = { version = "0.3.2", optional = true }
 objc2-io-surface = { version = "0.3.2", optional = true }
+# Real input for the tests of what a window is told (windowing/synthetic): the events of the system that a person
+# makes. The version is the one that winit uses.
+objc2-core-graphics = { version = "0.3.2", default-features = false, optional = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation"] }
 objc2-metal = { version = "0.3.2", optional = true, features = ["objc2-io-surface"] }
 
 # The accent colour that the settings of Windows keep (a value of the registry): the one call of its Win32
@@ -88,7 +91,7 @@ objc2-metal = { version = "0.3.2", optional = true, features = ["objc2-io-surfac
 windows-sys = { version = "0.59", default-features = false, optional = true, features = ["Win32_System_Registry"] }
 # Frames in GPU memory (gpu_image): the shared texture and fence of a producer, opened on the device of the
 # renderer. The version is the one that wgpu-hal's DX12 backend uses, whose types are passed to it.
-windows = { version = "0.62", default-features = false, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi_Common", "Win32_System_Threading"] }
+windows = { version = "0.62", default-features = false, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D12", "Win32_Graphics_Dxgi_Common", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 # What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and
@@ -114,6 +117,7 @@ system = [
     "dep:block2",
     "dep:objc2-core-foundation",
     "dep:objc2-io-surface",
+    "dep:objc2-core-graphics",
     "dep:objc2-metal",
     "dep:windows",
     "dep:windows-sys",
@@ -138,7 +142,7 @@ name = "window_smoke"
 harness = false
 required-features = ["system"]
 
-# Real input into a window needs a virtual X server and `xdotool`: one program like window_smoke.
+# Real input into a window, made by Elegance's own `SyntheticInput` (on a virtual X server on Linux): one program like window_smoke.
 [[test]]
 name = "input_smoke"
 harness = false
