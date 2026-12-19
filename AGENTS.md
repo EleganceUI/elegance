@@ -180,8 +180,12 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   removes it when its animation is over.
 - **Floating content.** Popovers, tooltips and menus are asked of the host of popups in the
   environment (`PopupHostKey`) when there is one, and then they are windows of their own
-  (`elg-app`'s `run/popups.rs`: `open_popup`, `fit_popup`, and `run/menus.rs`, the modal menu stack); where there is none, as
-  on Wayland, they are panels of the window's floating layer. Both paths must keep working. Dismissal
+  (`elg-app`'s `run/popups.rs`: `open_popup`, `fit_popup`, and `run/menus.rs`, the modal menu stack); where there is none (X11
+  without a compositing manager, a Wayland compositor with `xdg_wm_base` older than 3, or `ELG_POPUP_WINDOWS=0`), they
+  are panels of the window's floating layer. Both paths must keep working. On Wayland a popup window is an
+  `xdg_popup` of its parent (see winit, above): the app gives its place in the parent's points
+  (`Platform::set_popup_frame`), the compositor moves it onto the screen if it would be off it and does not flip it,
+  it has no grab, and where it is on the screen is not known (`usable_area` is none). Dismissal
   only sets the binding false. A popup is never given the keyboard: the app routes keys and text to
   the deepest popup, and the windows of a popup are made of its panel and 14 points of room around
   it. A popup that a press outside closes is modal: while one is open the pointer in the app's other

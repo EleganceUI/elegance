@@ -22,6 +22,7 @@ mod chrome;
 mod compositor;
 mod input;
 mod system_controls;
+mod wayland_popups;
 
 use crate::translate::key_events;
 use input::{Translator, key_of};
@@ -374,6 +375,19 @@ impl Shared {
         // A popup has no frame and shows through, as it is its own kind of window below.
         if let Some(popup) = desc.popup {
             attributes = popup_attributes(attributes, popup, event_loop);
+
+            if wayland_popups::is_wayland_active(event_loop) {
+                let parent = self
+                    .windows
+                    .borrow()
+                    .get(&popup.parent)
+                    .map(|parent| parent.window.id())
+                    .ok_or_else(|| {
+                        Error::gpu("the parent of a popup is not a window".to_string())
+                    })?;
+
+                attributes = wayland_popups::attributes(attributes, parent, desc.size);
+            }
         } else {
             attributes = chrome::apply(attributes, desc);
         }
@@ -918,14 +932,16 @@ impl Platform for WinitPlatform {
     }
 
     fn supports_popups(&self) -> bool {
-        // Only where a window can be put anywhere on the screen: on X11, as is tested. Wayland
-        // places popups by the compositor's rules, which winit has no way to ask for. And on X11 only
-        // where a compositing manager makes the see-through window of a popup what it is: without one the
-        // panels are in the window.
-        matches!(
-            self.event_loop.display_handle().map(|h| h.as_raw()),
-            Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_))
-        ) && self.compositor.allows_popup_windows()
+        // Where a window can be a popup of another, which the window system places: on X11, where a
+        // compositing manager makes the see-through window of a popup what it is (without one the panels
+        // are in the window), and on Wayland, where the compositor can move a popup.
+        match self.event_loop.display_handle().map(|h| h.as_raw()) {
+            Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)) => {
+                self.compositor.allows_popup_windows()
+            }
+            Ok(RawDisplayHandle::Wayland(_)) => wayland_popups::allowed(&self.event_loop),
+            _ => false,
+        }
     }
 
     fn set_popup_frame(&self, popup: WindowId, frame: (f32, f32, f32, f32)) {
@@ -939,6 +955,15 @@ impl Platform for WinitPlatform {
         else {
             return;
         };
+
+        // A client of Wayland has no position on the screen: the compositor places the popup from the
+        // frame, which is in the parent's points already.
+        if wayland_popups::is_wayland(&self.event_loop) {
+            wayland_popups::place(&popup_window.window, frame);
+
+            return;
+        }
+
         let Ok(origin) = parent.window.inner_position() else {
             return;
         };

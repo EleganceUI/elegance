@@ -387,15 +387,17 @@ pub trait Platform {
     fn update_accessibility(&mut self, _window: WindowId, _tree: &AccessSnapshot) {}
 
     /// Whether windows can be made as popups of others: windows without a border that are placed
-    /// anywhere on the screen, relative to their parent, and are not given the keyboard. Where
-    /// they cannot, content that would be in one is drawn in the window it belongs to.
+    /// relative to their parent, by the app (X11) or by the window system from where the app says
+    /// (Wayland), and are not given the keyboard. Where they cannot, content that would be in one is
+    /// drawn in the window it belongs to.
     fn supports_popups(&self) -> bool {
         false
     }
 
     /// Puts a popup where `frame` says, which is `(x, y, width, height)` in the logical points of
     /// its parent, relative to the part of the parent that has content. The window system may do
-    /// otherwise; nothing says how it went.
+    /// otherwise (on Wayland it moves a popup that would be off the screen onto it); nothing says how
+    /// it went.
     fn set_popup_frame(&self, _popup: WindowId, _frame: (f32, f32, f32, f32)) {}
 
     /// The part of the display that `window` is on that popups can use, in the logical points of
