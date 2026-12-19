@@ -37,8 +37,11 @@ jobs:
             os: ubuntu-24.04
           - name: macOS
             os: macos-latest
+          # Not windows-2022: the software adapter of that image (WARP 10.0.20348) removes its device after the first
+          # submit of a frame ("Plug-and-play stop has been exercised on this adapter") and every test that draws then
+          # fails. The probes of that failure pass on the WARP of this image.
           - name: Windows
-            os: windows-2022
+            os: windows-2025
     defaults:
       run:
         shell: bash
