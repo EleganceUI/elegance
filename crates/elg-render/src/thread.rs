@@ -56,6 +56,10 @@ pub enum RenderCommand {
     /// Says how often the screen the window is on refreshes, in thousandths of a hertz, which paces
     /// the frames of a window that is being resized (see `RESIZE_PACE`).
     SetRefreshRate { window: WindowId, millihertz: u32 },
+    /// Says that the clock of the window system paces the window (its frame callbacks: the UI thread builds one
+    /// frame for each tick of it), so that this thread has no wait of its own for the window: `RESIZE_PACE` is for a
+    /// window that nothing else paces.
+    SetClocked { window: WindowId, clocked: bool },
     /// Gives every window the fonts its glyph runs refer to.
     SetFonts(Arc<FontLibrary>),
     /// Says where the fields of glyphs are kept on the disk between runs, for every window, or that they are
@@ -89,6 +93,8 @@ struct Window {
     /// A window that is being resized shows its next frame no sooner than this, in seconds of
     /// `elg_core::seconds_now` (the web has no `Instant`, and no thread to wait either).
     paced_until: Option<f64>,
+    /// The window system's clock paces the window, and this thread waits for nothing of its own for it.
+    clocked: bool,
     /// What the last image shown of the window took.
     timings: crate::FrameTimings,
     /// The newest frame the UI thread posted, for drawing again without a new one.
@@ -144,6 +150,10 @@ impl Window {
     /// next one is not due until a little over a refresh from now.
     fn pace_if_resized(&mut self, size: (u32, u32), started: f64) {
         let before = self.shown_size.replace(size);
+
+        if self.clocked {
+            return;
+        }
 
         if before.is_some_and(|before| before != size) {
             let interval = RESIZE_PACE * 1000.0 / f64::from(self.refresh_millihertz.max(1));
@@ -240,6 +250,7 @@ impl Worker {
                 refresh_millihertz: DEFAULT_REFRESH_MILLIHERTZ,
                 shown_size: None,
                 paced_until: None,
+                clocked: false,
                 timings: crate::FrameTimings::default(),
                 last: None,
                 surfaces,
@@ -269,6 +280,12 @@ impl Worker {
                 RenderCommand::SetRefreshRate { window, millihertz } => {
                     if let Some(state) = self.windows.get_mut(&window) {
                         state.refresh_millihertz = millihertz.max(1);
+                    }
+                }
+                RenderCommand::SetClocked { window, clocked } => {
+                    if let Some(state) = self.windows.get_mut(&window) {
+                        state.clocked = clocked;
+                        state.paced_until = None;
                     }
                 }
                 RenderCommand::SetVisible { window, visible } => {

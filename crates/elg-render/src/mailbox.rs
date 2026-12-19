@@ -172,6 +172,12 @@ impl<C> FrameMailbox<C> {
         state.done
     }
 
+    /// Says whether the caller of `take_results` wants to be woken when results come, as that call does, for a caller
+    /// that posts a frame whose answer it waits for after it took the results of the turn.
+    pub fn wake_for_results(&self, wanted: bool) {
+        self.lock().waiting = wanted;
+    }
+
     /// Sets what is called, on the render thread and with no lock held, when `mark_done` is given
     /// results while the caller of `take_results` said it waits. It should only wake the UI thread.
     pub fn set_results_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {
