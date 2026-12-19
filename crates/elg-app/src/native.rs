@@ -26,26 +26,12 @@ impl App {
 
         // The loop of the window system runs the app: the platform is given to the run, and the loop is
         // run with the run in it.
-        let (system, platform) = on_main_thread(elg_platform::system_desktop)?;
+        let (system, platform) = elg_platform::system_desktop()?;
         let backend = SurfaceBackend {
             options: GpuOptions::from_env(),
         };
 
         self.run_on_loop(system, platform, Box::new(backend))
-    }
-}
-
-/// Makes the platform, which the window system only lets the main thread do. A refusal is reported
-/// as the misuse it is, not as a panic.
-fn on_main_thread<P>(make: impl FnOnce() -> Result<P, Error>) -> Result<P, Error> {
-    let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(make));
-
-    match made {
-        Ok(platform) => platform,
-        Err(_) => Err(Error::new(
-            ErrorKind::Usage,
-            "App::run() must be called on the process's main thread",
-        )),
     }
 }
 

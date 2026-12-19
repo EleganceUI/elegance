@@ -15,7 +15,7 @@ use crate::{
     Clipboard, Cursor, DropEvent, Event, Handles, InputEvent, Platform, PopupSpec, ResizeEdge,
     TitleBar, Waker, Window, WindowDesc, WindowId,
 };
-use elg_core::Error;
+use elg_core::{Error, ErrorKind};
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, VecDeque};
@@ -28,6 +28,7 @@ mod chrome;
 mod compositor;
 mod hosted;
 mod input;
+mod main_thread;
 mod system_controls;
 mod wayland_popups;
 
@@ -780,6 +781,14 @@ impl WinitPlatform {
     /// Makes the platform and its loop, which belong to one claim of the process's one loop. The
     /// platform has no loop yet: it is pumped if it is given one, and hosted if it is not.
     fn make() -> Result<(EventLoop<Wake>, Self), Error> {
+        // winit panics for a loop made on another thread: it is refused before it is asked, as the misuse that it is.
+        if !main_thread::is_main_thread() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "App::run() must be called on the process's main thread",
+            ));
+        }
+
         if MADE.swap(true, Ordering::SeqCst) {
             return Err(Error::gpu("a platform already exists in this process"));
         }

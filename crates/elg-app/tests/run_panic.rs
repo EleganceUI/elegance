@@ -6,9 +6,19 @@
 //! it says so and ends well; run it with `ELG_GPU_SOFTWARE=1` under a virtual X server.
 
 use elg_app::{App, ViewContent, WindowDesc};
-use elg_core::{ErrorAction, ErrorKind};
+use elg_core::{ErrorAction, ErrorKind, LogLevel, set_log_sink};
 use elg_ui::{IntoView, ViewExt, canvas};
 use std::time::Duration;
+
+/// What the run reports of the panic: the report is read at the end, and not printed, as the panic is on purpose.
+static REPORTED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// What the hook of the process was told of each panic.
+static PANICS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn report(_: LogLevel, line: &str) {
+    REPORTED.lock().unwrap().push(line.to_owned());
+}
 
 fn main() {
     let has_display =
@@ -27,6 +37,19 @@ fn main() {
         std::process::exit(1);
     });
 
+    // The panic of the content is on purpose, and is the subject of this program: the hook and the log of the run
+    // are given to it instead of the terminal, so that what each said of the panic is looked at below.
+    std::panic::set_hook(Box::new(|info| {
+        let text = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .unwrap_or("?");
+
+        PANICS.lock().unwrap().push(text.to_owned());
+    }));
+    set_log_sink(report);
+
     let app = App::new();
 
     app.on_error(|_| ErrorAction::Quit);
@@ -43,6 +66,21 @@ fn main() {
 
     match raised {
         Err(payload) if payload.downcast_ref::<&str>() == Some(&"the content panics") => {
+            let reported = REPORTED.lock().unwrap().join("\n");
+
+            if !reported.contains("the content panics") {
+                fail(&format!("the run did not report the panic: {reported:?}"));
+            }
+
+            if !PANICS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|text| text == "the content panics")
+            {
+                fail("the hook of the process was not told of the panic");
+            }
+
             println!("run_panic: ok");
         }
         Err(_) => fail("a panic came out, but not the one of the content"),
