@@ -10,6 +10,20 @@ pub(super) fn is_main_thread() -> bool {
     imp::is_main_thread()
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No window is made here, so nothing else in a run of the tests on a system without a display asks the
+    /// question: this is what shows, on each system, that a thread that the program started is told apart.
+    #[test]
+    fn a_thread_that_the_program_started_is_not_the_main_one() {
+        let here = std::thread::spawn(is_main_thread).join().unwrap();
+
+        assert!(!here);
+    }
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     /// `/proc/thread-self` is a link to `<process id>/task/<thread id>`, and the main thread of a process has the
@@ -40,14 +54,6 @@ mod imp {
             assert_eq!(is_main("1234/task/1240"), Some(false));
             assert_eq!(is_main(""), None);
             assert_eq!(is_main("1234"), Some(true));
-        }
-
-        #[test]
-        fn a_thread_that_is_not_the_first_is_not_the_main_one() {
-            // The thread that runs a test is not the main one.
-            let here = std::thread::spawn(is_main_thread).join().unwrap();
-
-            assert!(!here);
         }
     }
 }
@@ -91,6 +97,18 @@ mod imp {
 
         // SAFETY: as above.
         main == 0 || main == unsafe { GetCurrentThreadId() }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// Without it every thread is taken for the main one, and the check that a program is told what it did
+        /// wrong never says it.
+        #[test]
+        fn the_thread_the_program_began_on_was_known_before_main_ran() {
+            assert_ne!(MAIN_THREAD.load(Ordering::Relaxed), 0);
+        }
     }
 }
 
