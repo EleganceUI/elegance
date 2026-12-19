@@ -1149,11 +1149,17 @@ fn a_window_that_is_being_resized_shows_about_one_frame_for_each_refresh_of_its_
         "{:?}",
         ZONES.0.lock().unwrap()
     );
-    assert!(posted > 200, "only {posted} frames were posted");
+    // A runner that sleeps for longer than a millisecond posts fewer (76 on a macOS one): what is checked is that
+    // far more are posted than shown, not how many.
+    assert!(posted > 40, "only {posted} frames were posted");
     assert!(shown >= 5, "only {shown} frames were shown");
     assert!(
         shown <= 25,
         "{shown} of {posted} frames were shown in 600 ms, which is more than a screen of 25 Hz can"
+    );
+    assert!(
+        posted >= 2 * shown,
+        "{shown} of {posted} frames were shown: they were not left out while the window was held back"
     );
 }
 
