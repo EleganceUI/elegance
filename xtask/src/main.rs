@@ -135,7 +135,9 @@ fn main() -> ExitCode {
                         "warnings",
                     ],
                 )
-                && run("cargo", &["test", "--workspace"])
+                // Every failing test program is reported, not the first alone: a system that has not run some of them
+                // before (macOS and Windows ran none of the app's) says all that is wrong in one run.
+                && run("cargo", &["test", "--workspace", "--no-fail-fast"])
                 // The decoders of image files are features: with none of them built, a format is an
                 // error that says so, and this path has tests that the build above does not run.
                 && run(
@@ -146,12 +148,12 @@ fn main() -> ExitCode {
                 // strength and fewer effects are checked on the adapter they are meant for.
                 && run_with(
                     "cargo",
-                    &["test", "-p", "elg-render"],
+                    &["test", "-p", "elg-render", "--no-fail-fast"],
                     &[("ELG_GPU_SOFTWARE", "1")],
                 )
                 && run_with(
                     "cargo",
-                    &["test", "-p", "elg-app"],
+                    &["test", "-p", "elg-app", "--no-fail-fast"],
                     &[("ELG_GPU_SOFTWARE", "1")],
                 )
                 // Frames of another Vulkan device imported into the renderer's, on the CPU adapter, which
