@@ -29,6 +29,7 @@ mod compositor;
 mod hosted;
 mod input;
 mod main_thread;
+mod metal_layer;
 #[doc(hidden)]
 pub mod synthetic;
 mod system_controls;
@@ -107,6 +108,10 @@ struct WinitWindow {
     access: Option<RefCell<accesskit_winit::Adapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
+    /// How the render thread makes the surface of the window, where only the thread of the window can reach what a
+    /// surface is made from. Made once, as the window is, on that thread: a layer is added to the view each time one
+    /// is asked for, and a view with several lies under the one that is drawn in.
+    surface: Option<elg_render::gpu::SurfaceSource>,
 }
 
 /// The direction winit resizes in for an edge.
@@ -288,6 +293,7 @@ impl Window for WinitWindow {
         Ok(Handles {
             display: display.as_raw(),
             window: window.as_raw(),
+            surface: self.surface.clone(),
         })
     }
 }
@@ -448,6 +454,11 @@ impl Shared {
                     })
                     .flatten();
 
+                let surface = window
+                    .window_handle()
+                    .ok()
+                    .and_then(|handle| metal_layer::source_of(handle.as_raw()));
+
                 let made = Rc::new(WinitWindow {
                     id,
                     window,
@@ -461,6 +472,7 @@ impl Shared {
                     access: access.map(RefCell::new),
                     popup_parent: desc.popup.map(|popup| popup.parent),
                     controls,
+                    surface,
                 });
 
                 self.by_winit.borrow_mut().insert(made.window.id(), id);

@@ -11,7 +11,7 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::windowing::WinitPlatform;
 use elg_platform::{Event, Platform, WindowDesc};
 use elg_render::display::{Command, RectCommand, Scene};
-use elg_render::gpu::{GpuOptions, RawWindow};
+use elg_render::gpu::GpuOptions;
 use elg_render::{FrameMailbox, FrameOutcome, RenderCommand, RenderThread, WindowFrame, WindowId};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -201,7 +201,7 @@ fn run() -> Result<(), String> {
     // SAFETY: the window is kept until the render thread has finished with it, which is until the
     // window has been removed from it and the thread has been stopped, as the end of this function
     // does in that order.
-    let raw = unsafe { RawWindow::new(handles.display, handles.window) };
+    let raw = unsafe { handles.raw_window() };
 
     let mailbox = Arc::new(FrameMailbox::new());
 

@@ -4,7 +4,17 @@
 use crate::display::PixelRect;
 use crate::gpu::{Blit, GpuContext, Target};
 use elg_core::{Error, log_error};
+use std::sync::Arc;
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
+
+/// How the surface of a window is made where its handles alone do not do it: the window system lets only the thread
+/// that owns the window touch it (macOS does, for the view that a surface is made from), so what the surface is of is
+/// made on that thread, and this makes the surface from it, on the thread that draws.
+pub type SurfaceSource = Arc<
+    dyn Fn(&wgpu::Instance) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError>
+        + Send
+        + Sync,
+>;
 
 /// A window as the render thread knows it: the handles a surface is made from, which own nothing.
 /// They stay with the presenter, so a surface that is lost can be made again.
@@ -13,10 +23,22 @@ use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
 /// reference to it, only these handles, and the UI thread keeps the window alive until the render
 /// thread has dropped every surface made from them: until it has finished removing the window, and
 /// until the render thread has stopped.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct RawWindow {
     display: RawDisplayHandle,
     window: RawWindowHandle,
+    source: Option<SurfaceSource>,
+}
+
+impl std::fmt::Debug for RawWindow {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("RawWindow")
+            .field("display", &self.display)
+            .field("window", &self.window)
+            .field("source", &self.source.is_some())
+            .finish()
+    }
 }
 
 impl RawWindow {
@@ -27,7 +49,18 @@ impl RawWindow {
     /// The window and its display must stay valid until after every surface made from these handles
     /// has been dropped.
     pub unsafe fn new(display: RawDisplayHandle, window: RawWindowHandle) -> Self {
-        Self { display, window }
+        Self {
+            display,
+            window,
+            source: None,
+        }
+    }
+
+    /// The window with how its surface is made, where its handles alone do not do it.
+    pub fn with_source(mut self, source: Option<SurfaceSource>) -> Self {
+        self.source = source;
+
+        self
     }
 
     /// A surface for the window, from `instance`.
@@ -35,6 +68,10 @@ impl RawWindow {
         &self,
         instance: &wgpu::Instance,
     ) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> {
+        if let Some(source) = &self.source {
+            return source(instance);
+        }
+
         let target = wgpu::SurfaceTargetUnsafe::RawHandle {
             raw_display_handle: Some(self.display),
             raw_window_handle: self.window,

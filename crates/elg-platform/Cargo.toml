@@ -80,6 +80,9 @@ block2 = { version = "0.6", optional = true }
 # that wgpu-hal's Metal backend uses.
 objc2-core-foundation = { version = "0.3.2", optional = true }
 objc2-io-surface = { version = "0.3.2", optional = true }
+# The layer that a Metal surface is made from, made on the thread of the window (windowing/metal_layer): the crate
+# that wgpu-hal makes its surfaces with, in the lock already, at its version.
+raw-window-metal = { version = "1.1", optional = true }
 # Real input for the tests of what a window is told (windowing/synthetic): the events of the system that a person
 # makes. The version is the one that winit uses.
 objc2-core-graphics = { version = "0.3.2", default-features = false, optional = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGDirectDisplay"] }
@@ -118,6 +121,7 @@ system = [
     "dep:objc2-core-foundation",
     "dep:objc2-io-surface",
     "dep:objc2-core-graphics",
+    "dep:raw-window-metal",
     "dep:objc2-metal",
     "dep:windows",
     "dep:windows-sys",

@@ -1289,6 +1289,7 @@ dependencies = [
  "objc2-metal 0.3.2",
  "profiling",
  "raw-window-handle",
+ "raw-window-metal",
  "rfd",
  "v4l",
  "wasm-bindgen",

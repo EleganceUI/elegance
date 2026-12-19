@@ -222,10 +222,37 @@ pub enum Event {
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 /// The handles of a window, which name it to the graphics system without owning it.
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone)]
 pub struct Handles {
     pub display: RawDisplayHandle,
     pub window: RawWindowHandle,
+    /// How the render thread makes the surface of the window, where the system lets only the thread of the
+    /// window touch what a surface is made from (macOS): made here, on that thread.
+    pub surface: Option<elg_render::gpu::SurfaceSource>,
+}
+
+impl std::fmt::Debug for Handles {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Handles")
+            .field("display", &self.display)
+            .field("window", &self.window)
+            .field("surface", &self.surface.is_some())
+            .finish()
+    }
+}
+
+impl Handles {
+    /// The window as the render thread knows it.
+    ///
+    /// # Safety
+    ///
+    /// The window and its display must stay valid until after every surface made from it has been dropped.
+    pub unsafe fn raw_window(&self) -> elg_render::gpu::RawWindow {
+        // SAFETY: the caller keeps the window valid.
+        unsafe { elg_render::gpu::RawWindow::new(self.display, self.window) }
+            .with_source(self.surface.clone())
+    }
 }
 
 /// A window of the system.

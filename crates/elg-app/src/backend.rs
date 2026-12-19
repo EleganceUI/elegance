@@ -37,7 +37,7 @@ fn raw_window(window: &dyn Window) -> Result<RawWindow, Error> {
 
     // SAFETY: the app destroys a window only after the render thread has removed it, and destroys
     // none of its windows, nor the platform, unless the render thread has stopped.
-    Ok(unsafe { RawWindow::new(handles.display, handles.window) })
+    Ok(unsafe { handles.raw_window() })
 }
 
 /// Draws in the system's windows, through surfaces made from their handles.
@@ -100,7 +100,7 @@ impl InlineBackend {
         handles: elg_platform::Handles,
     ) -> Result<Self, Error> {
         // SAFETY: the caller keeps the window, which the platform made, until the run has ended.
-        let raw = unsafe { RawWindow::new(handles.display, handles.window) };
+        let raw = unsafe { handles.raw_window() };
         let (context, surface) = GpuContext::new_for_surface_async(options, |instance| {
             match raw.make_surface(instance) {
                 Ok(surface) => Some(surface),
