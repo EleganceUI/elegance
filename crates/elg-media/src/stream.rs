@@ -389,9 +389,32 @@ impl Pipe {
 mod tests {
     use super::*;
 
+    /// An output that is not there, so that a stream made for it always fails to open.
+    const NO_OUTPUT: &str = "no-such-output";
+
+    /// Waits until the thread of `stream` has told the UI thread that it could not open its output. That task is
+    /// posted from the thread, at a time that nothing in the test decides, and the queue of tasks is the process's: a
+    /// test that leaves it to come later hands it to whichever test runs then, and that test finds a task that is
+    /// not its own. The caller holds `UI_TASKS`, so that no other test runs tasks meanwhile.
+    fn wait_for_the_error(stream: &AudioStream) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+
+        while stream.error().is_empty() && std::time::Instant::now() < deadline {
+            elg_core::ui_tasks::run_ui_tasks();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        assert_eq!(stream.error(), "that output isn't connected");
+    }
+
     #[test]
     fn options_are_held_to_what_a_stream_can_be() {
+        let _tasks = crate::UI_TASKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
         let stream = AudioStream::new(AudioStreamOptions {
+            device_id: NO_OUTPUT.to_owned(),
             sample_rate: 1,
             channels: 9,
             ..AudioStreamOptions::default()
@@ -401,6 +424,7 @@ mod tests {
         assert_eq!(stream.channels(), 2);
 
         let loud = AudioStream::new(AudioStreamOptions {
+            device_id: NO_OUTPUT.to_owned(),
             sample_rate: 1_000_000,
             channels: 0,
             ..AudioStreamOptions::default()
@@ -408,6 +432,9 @@ mod tests {
 
         assert_eq!(loud.sample_rate(), 192_000);
         assert_eq!(loud.channels(), 1);
+
+        wait_for_the_error(&stream);
+        wait_for_the_error(&loud);
     }
 
     #[test]
@@ -417,21 +444,13 @@ mod tests {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
         let stream = AudioStream::new(AudioStreamOptions {
-            device_id: "no-such-output".to_owned(),
+            device_id: NO_OUTPUT.to_owned(),
             sample_rate: 8000,
             channels: 2,
             on_render: None,
         });
 
-        // The thread that opens the output tells the UI thread by a task.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-
-        while stream.error().is_empty() && std::time::Instant::now() < deadline {
-            elg_core::ui_tasks::run_ui_tasks();
-            std::thread::sleep(std::time::Duration::from_millis(5));
-        }
-
-        assert_eq!(stream.error(), "that output isn't connected");
+        wait_for_the_error(&stream);
 
         stream.write(&vec![0.1; 3000 * 2]);
         assert_eq!(stream.queued_frames(), 3000);
@@ -446,8 +465,12 @@ mod tests {
 
     #[test]
     fn a_stream_with_a_function_to_render_does_not_queue_what_is_written() {
+        let _tasks = crate::UI_TASKS
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
         let stream = AudioStream::new(AudioStreamOptions {
-            device_id: "no-such-output".to_owned(),
+            device_id: NO_OUTPUT.to_owned(),
             on_render: Some(Box::new(|block| block.fill(0.25))),
             ..AudioStreamOptions::default()
         });
@@ -455,6 +478,8 @@ mod tests {
         stream.write(&[0.5; 100]);
 
         assert_eq!(stream.queued_frames(), 0);
+
+        wait_for_the_error(&stream);
     }
 
     #[test]
