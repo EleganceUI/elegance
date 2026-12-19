@@ -15,6 +15,7 @@ mod quad;
 mod quads;
 mod renderer;
 mod retention;
+mod shared_atlas;
 mod target;
 mod tiles;
 mod video;
@@ -83,6 +84,7 @@ pub use quads::{
 };
 pub use renderer::{RenderReport, Renderer};
 pub use retention::{Idle, Limits, Retained, Stamp, evict, share_budget};
+pub use shared_atlas::{Member, SharedAtlas};
 pub use target::{TARGET_FORMAT, Target};
 pub use tiles::{TILE_SIDE, TileCache, TileKey, TileLookup, TileUse};
 pub use video::VideoTextures;

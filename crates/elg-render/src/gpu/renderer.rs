@@ -4,10 +4,10 @@ use crate::display::{Damage, PixelRect, Scene, ScrollChanges, VideoFrames, dupli
 use crate::gpu::quad::{Draw, Run};
 use crate::gpu::retention::share_budget;
 use crate::gpu::{
-    Blur, Blurred, Channels, Effects, GlyphAtlas, GlyphMode, GlyphPlacements, GpuContext,
-    LazyQuadPipeline, MASK_SAMPLES, MaskKey, MipPipeline, PathMasks, Plan, QuadBatch, Source,
-    Subscription, TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, VideoTextures,
-    build_plan_ahead, build_plan_framed, clear_color,
+    Blur, Blurred, Channels, Effects, GlyphMode, GlyphPlacements, GpuContext, LazyQuadPipeline,
+    MASK_SAMPLES, MaskKey, Member, MipPipeline, PathMasks, Plan, QuadBatch, SharedAtlas, Source,
+    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, VideoTextures, build_plan_ahead,
+    build_plan_framed, clear_color,
 };
 use crate::gpu::{Kind, QuadInstance, ReaderSpec};
 use elg_geometry::Rect;
@@ -65,14 +65,8 @@ pub struct Renderer {
     /// Set to draw scroll views directly instead of from tiles.
     direct_scrolls: bool,
     blur: Blur,
-    fonts: Option<Arc<FontLibrary>>,
-    atlas: Option<GlyphAtlas>,
-    /// What this renderer is to the atlas it made: the atlas tells each one of its own what arrived.
-    subscription: Subscription,
-    glyph_mode: GlyphMode,
-    glyph_cache: Option<GlyphCache>,
-    glyph_waker: Option<Waker>,
-    page_limits: Option<(u32, u32)>,
+    /// The glyph atlas this renderer draws text from, which the renderers of other windows can draw from too.
+    glyphs: Member,
     frame: u64,
     /// The device generation everything above was made for.
     generation: u64,
@@ -84,64 +78,56 @@ impl Renderer {
         Self::default()
     }
 
-    /// Gives the renderer the fonts glyph runs refer to. Call it again when fonts are added.
+    /// Gives the renderer the fonts glyph runs refer to. Call it again when fonts are added. They are the
+    /// fonts of every renderer that shares its atlas.
     pub fn set_fonts(&mut self, fonts: Arc<FontLibrary>) {
-        self.fonts = Some(fonts);
-
         // The atlas's workers hold the old library; the next frame makes it again from this one.
-        self.atlas = None;
+        self.glyphs.atlas().set_fonts(fonts);
     }
 
     /// Chooses whether frames wait for glyph fields (the default) or draw without the ones not
     /// made yet. See [`GlyphMode`].
     pub fn set_glyph_mode(&mut self, mode: GlyphMode) {
-        self.glyph_mode = mode;
-
-        if let Some(atlas) = &mut self.atlas {
-            atlas.set_mode(mode);
-        }
+        self.glyphs.atlas().set_mode(mode);
     }
 
     /// Sets the directory glyph fields are kept in between runs, or none.
     pub fn set_glyph_cache(&mut self, cache: Option<GlyphCache>) {
-        self.glyph_cache = cache;
-        self.atlas = None;
+        self.glyphs.atlas().set_cache(cache);
     }
 
     /// Sets what is called, from a worker thread, when a glyph field is made. It should only wake
     /// the thread that draws, which then draws a frame.
     pub fn set_glyph_waker(&mut self, waker: Option<Waker>) {
-        self.glyph_waker = waker;
-        self.atlas = None;
+        self.glyphs.atlas().set_waker(waker);
     }
 
     /// Gives the glyph atlas page other sides than the usual 512 to 2048, for tests of a page that
     /// fills up.
     pub fn set_glyph_page_limits(&mut self, initial: u32, max: u32) {
-        self.page_limits = Some((initial, max));
-        self.atlas = None;
+        self.glyphs.atlas().set_page_limits(initial, max);
+    }
+
+    /// Draws text from `atlas`, which other renderers draw from too, instead of one of its own: a window's text
+    /// is made once for every window of the device.
+    pub fn share_glyph_atlas(&mut self, atlas: &SharedAtlas) {
+        self.glyphs = atlas.join();
     }
 
     /// Whether glyph fields are still being made or have been put on the page since text was last
     /// drawn again, so a frame is worth drawing.
     pub fn glyphs_pending(&self) -> bool {
-        self.atlas.as_ref().is_some_and(|atlas| {
-            atlas.is_pending(self.subscription) || atlas.has_arrived(self.subscription)
-        })
+        self.glyphs.is_pending() || self.glyphs.has_arrived()
     }
 
     /// Whether glyph fields are still being made or have not been put on the page yet.
     pub fn glyphs_in_flight(&self) -> bool {
-        self.atlas
-            .as_ref()
-            .is_some_and(|atlas| atlas.is_pending(self.subscription))
+        self.glyphs.is_pending()
     }
 
     /// Whether glyphs were put on the page that no frame has drawn the text of yet.
     pub fn glyphs_arrived(&self) -> bool {
-        self.atlas
-            .as_ref()
-            .is_some_and(|atlas| atlas.has_arrived(self.subscription))
+        self.glyphs.has_arrived()
     }
 
     /// Puts the glyph fields that are done on the atlas and returns the glyphs that arrived since
@@ -149,17 +135,12 @@ impl Renderer {
     pub fn poll_glyphs(&mut self, context: &GpuContext) -> HashSet<GlyphKey> {
         self.follow_device(context);
 
-        let Some(atlas) = &mut self.atlas else {
-            return HashSet::new();
-        };
-
-        atlas.poll(context);
-        atlas.take_arrived(self.subscription)
+        self.glyphs.poll(context)
     }
 
     /// The glyph atlas, once a frame with text has made it.
-    pub fn atlas(&self) -> Option<&GlyphAtlas> {
-        self.atlas.as_ref()
+    pub fn atlas(&self) -> Option<&SharedAtlas> {
+        self.glyphs.atlas().is_made().then(|| self.glyphs.atlas())
     }
 
     /// Puts the scene's glyphs on the atlas page and returns where they are. A scene with no
@@ -167,34 +148,11 @@ impl Renderer {
     fn prepare_glyphs(&mut self, context: &GpuContext, scene: &Scene) -> GlyphPlacements {
         elg_core::elg_zone!("prepare glyphs");
 
-        let Some(fonts) = self.fonts.clone() else {
-            return GlyphPlacements::new();
-        };
-
         if !has_glyphs(&scene.commands) {
             return GlyphPlacements::new();
         }
 
-        let subscription = &mut self.subscription;
-        let atlas = self.atlas.get_or_insert_with(|| {
-            let mut atlas = GlyphAtlas::new(
-                context,
-                fonts,
-                self.glyph_cache.clone(),
-                self.glyph_waker.clone(),
-                self.glyph_mode,
-            );
-
-            if let Some((initial, max)) = self.page_limits {
-                atlas.limit_page(context, initial, max);
-            }
-
-            *subscription = atlas.subscribe();
-
-            atlas
-        });
-
-        atlas.prepare(context, scene, self.subscription)
+        self.glyphs.prepare(context, scene)
     }
 
     /// Whether the quad pipeline exists yet.
@@ -225,10 +183,7 @@ impl Renderer {
             1
         };
         // Bound once for every glyph quad of the pass.
-        let atlas_group = self
-            .atlas
-            .as_ref()
-            .map(|atlas| self.bind(context, atlas.view()));
+        let atlas_group = self.glyphs.view().map(|view| self.bind(context, &view));
 
         let mut runs: Vec<Run> = Vec::new();
         let mut current: Option<RunKey> = None;
@@ -688,24 +643,15 @@ impl Renderer {
             return;
         }
 
-        let fonts = self.fonts.take();
-        let (mode, cache, waker) = (
-            self.glyph_mode,
-            self.glyph_cache.take(),
-            self.glyph_waker.take(),
-        );
-        let limits = self.page_limits;
+        // The atlas is the device's, and is made again for the new one by whoever asks it for glyphs next.
+        let glyphs = std::mem::take(&mut self.glyphs);
         let keep_tiles = self.keep_tiles;
         let video_frames = self.video_frames.take();
         let direct_scrolls = self.direct_scrolls;
         let frame = self.frame;
 
         *self = Self::new();
-        self.fonts = fonts;
-        self.glyph_mode = mode;
-        self.glyph_cache = cache;
-        self.glyph_waker = waker;
-        self.page_limits = limits;
+        self.glyphs = glyphs;
         self.keep_tiles = keep_tiles;
         self.video_frames = video_frames;
         self.direct_scrolls = direct_scrolls;

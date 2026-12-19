@@ -507,8 +507,18 @@ fn a_context_that_cannot_be_made_is_the_error_start_returns() {
 const REGULAR: &[u8] = include_bytes!("../../elg-text/tests/data/NotoSans-Regular-golden.ttf");
 
 fn word_scene(fonts: &elg_text::FontLibrary, font: elg_text::FontId) -> Arc<Scene> {
+    text_scene(fonts, font, "HELLO", 120.0)
+}
+
+/// `text`, white on black, in a window `width` points wide.
+fn text_scene(
+    fonts: &elg_text::FontLibrary,
+    font: elg_text::FontId,
+    text: &str,
+    width: f32,
+) -> Arc<Scene> {
     let layout = fonts
-        .layout("HELLO", &elg_text::LayoutOptions::new(font, 24.0))
+        .layout(text, &elg_text::LayoutOptions::new(font, 24.0))
         .expect("the font is registered");
 
     let run = elg_render::display::GlyphRun::from_layout(
@@ -525,11 +535,40 @@ fn word_scene(fonts: &elg_text::FontLibrary, font: elg_text::FontId) -> Arc<Scen
     .remove(0);
 
     Arc::new(Scene {
-        size: Size::new(120.0, 40.0),
+        size: Size::new(width, 40.0),
         scale: 1.0,
         background: Color::BLACK,
         commands: vec![run],
     })
+}
+
+/// A library with the test font in it, and the font.
+fn test_fonts() -> (Arc<elg_text::FontLibrary>, elg_text::FontId) {
+    let mut library = elg_text::FontLibrary::new();
+    let font = library
+        .register(
+            REGULAR,
+            0,
+            elg_text::FontDescription {
+                family: "Noto Sans".into(),
+                weight: elg_text::Weight::REGULAR,
+                italic: false,
+            },
+        )
+        .expect("the test font loads");
+
+    (Arc::new(library), font)
+}
+
+/// Waits until the pixels of the window show `lit` or more lit pixels.
+fn wait_until_lit(record: &Arc<Mutex<Record>>, lit_pixels: usize) -> bool {
+    let deadline = Instant::now() + LONG;
+
+    while lit(&record.lock().unwrap().pixels) < lit_pixels && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    lit(&record.lock().unwrap().pixels) >= lit_pixels
 }
 
 fn lit(pixels: &[u8]) -> usize {
@@ -668,6 +707,50 @@ fn the_fields_of_the_glyphs_a_window_draws_are_kept_in_the_cache_folder_the_thre
     assert!(count(&record) >= 1);
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn after_a_lost_device_the_text_of_two_windows_is_drawn_again_from_a_new_atlas() {
+    let Some(h) = start() else { return };
+    let (one, two) = (h.add(1), h.add(2));
+    let (fonts, font) = test_fonts();
+
+    h.mailbox
+        .post_command(RenderCommand::SetFonts(fonts.clone()));
+
+    let scene = word_scene(&fonts, font);
+
+    h.post(1, &scene, false);
+    h.post(2, &scene, false);
+
+    assert!(wait_until_lit(&one, 60) && wait_until_lit(&two, 60));
+
+    let before = (
+        one.lock().unwrap().pixels.clone(),
+        two.lock().unwrap().pixels.clone(),
+    );
+    let shown = (count(&one), count(&two));
+
+    // The device is lost while nothing is happening, and replaced.
+    let lose = h.lose_device.lock().unwrap().clone().unwrap();
+
+    lose();
+
+    let deadline = Instant::now() + LONG;
+
+    while (count(&one) <= shown.0 || count(&two) <= shown.1) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    // Both are drawn again, with the text, which the new atlas has made again for the new device.
+    assert!(count(&one) > shown.0 && count(&two) > shown.1);
+    assert!(wait_until_lit(&one, 60) && wait_until_lit(&two, 60));
+
+    let worst = |now: &[u8], was: &[u8]| now.iter().zip(was).map(|(a, b)| a.abs_diff(*b)).max();
+
+    assert!(worst(&one.lock().unwrap().pixels, &before.0) <= Some(1));
+    assert!(worst(&two.lock().unwrap().pixels, &before.1) <= Some(1));
+    assert_eq!(h.thread.error(), None);
 }
 
 #[test]

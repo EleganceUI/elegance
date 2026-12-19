@@ -87,6 +87,17 @@ enum Known {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Subscription(usize);
 
+impl Subscription {
+    /// The subscription at place `place`, which a holder of the atlas has chosen.
+    pub(crate) fn at(place: usize) -> Self {
+        Self(place)
+    }
+
+    pub(crate) fn place(self) -> usize {
+        self.0
+    }
+}
+
 /// What the atlas tells one subscriber.
 #[derive(Default)]
 struct Subscriber {
@@ -113,8 +124,8 @@ pub struct GlyphAtlas {
     /// How many keys have been asked for.
     asked: u64,
 
-    /// Those the atlas tells of what reaches it, in the order they subscribed.
-    subscribers: Vec<Subscriber>,
+    /// Those the atlas tells of what reaches it, by their `Subscription`; a place that was given up is none.
+    subscribers: Vec<Option<Subscriber>>,
 
     /// Set when a field found the page full at its largest size.
     full: bool,
@@ -208,19 +219,48 @@ impl GlyphAtlas {
         self.packer.is_empty()
     }
 
-    /// Subscribes a renderer: what arrives is told to it from now on.
+    /// Subscribes a renderer: what arrives is told to it from now on. It has the first place that is free.
     pub fn subscribe(&mut self) -> Subscription {
-        self.subscribers.push(Subscriber::default());
+        let free = self.subscribers.iter().position(Option::is_none);
+        let place = free.unwrap_or(self.subscribers.len());
 
-        Subscription(self.subscribers.len() - 1)
+        self.subscribe_at(Subscription(place));
+
+        Subscription(place)
+    }
+
+    /// Subscribes at `who`, which a holder of the atlas has chosen: one that is made again has the same ones.
+    pub(crate) fn subscribe_at(&mut self, who: Subscription) {
+        if self.subscribers.len() <= who.0 {
+            self.subscribers.resize_with(who.0 + 1, || None);
+        }
+
+        self.subscribers[who.0] = Some(Subscriber::default());
+    }
+
+    /// Ends the subscription: nothing more is told to it, and its place is free.
+    pub fn unsubscribe(&mut self, who: Subscription) {
+        if let Some(place) = self.subscribers.get_mut(who.0) {
+            *place = None;
+        }
+    }
+
+    fn subscriber(&self, who: Subscription) -> Option<&Subscriber> {
+        self.subscribers.get(who.0)?.as_ref()
+    }
+
+    fn subscriber_mut(&mut self, who: Subscription) -> Option<&mut Subscriber> {
+        self.subscribers.get_mut(who.0)?.as_mut()
     }
 
     /// Whether fields that `who` waits for are still being made.
     pub fn is_pending(&self, who: Subscription) -> bool {
-        self.subscribers[who.0]
-            .waiting
-            .iter()
-            .any(|key| self.pending.contains_key(key))
+        self.subscriber(who).is_some_and(|subscriber| {
+            subscriber
+                .waiting
+                .iter()
+                .any(|key| self.pending.contains_key(key))
+        })
     }
 
     /// How many fields the worker made from outlines, and how many it read from the disk cache.
@@ -231,12 +271,15 @@ impl GlyphAtlas {
     /// Whether glyphs were put on the page that [`take_arrived`](Self::take_arrived) has not given
     /// `who` yet.
     pub fn has_arrived(&self, who: Subscription) -> bool {
-        !self.subscribers[who.0].arrived.is_empty()
+        self.subscriber(who)
+            .is_some_and(|subscriber| !subscriber.arrived.is_empty())
     }
 
     /// The glyphs that were put on the page since `who` last asked.
     pub fn take_arrived(&mut self, who: Subscription) -> HashSet<GlyphKey> {
-        std::mem::take(&mut self.subscribers[who.0].arrived)
+        self.subscriber_mut(who)
+            .map(|subscriber| std::mem::take(&mut subscriber.arrived))
+            .unwrap_or_default()
     }
 
     /// Where `key` is on the page, if it is.
@@ -350,7 +393,7 @@ impl GlyphAtlas {
 
         self.known.insert(key, Known::Placed(placement));
 
-        for subscriber in &mut self.subscribers {
+        for subscriber in self.subscribers.iter_mut().flatten() {
             subscriber.arrived.insert(key);
         }
     }
@@ -361,7 +404,7 @@ impl GlyphAtlas {
         self.packer.clear();
         self.known.clear();
 
-        for subscriber in &mut self.subscribers {
+        for subscriber in self.subscribers.iter_mut().flatten() {
             subscriber.arrived.clear();
         }
 
@@ -448,8 +491,10 @@ impl GlyphAtlas {
 
         // One that was made before this frame ends is drawn by it, and no frame is owed for its
         // arrival. (A held frame waits for them; the others come in between the polls.)
-        for key in &fresh {
-            self.subscribers[who.0].arrived.remove(key);
+        if let Some(subscriber) = self.subscriber_mut(who) {
+            for key in &fresh {
+                subscriber.arrived.remove(key);
+            }
         }
 
         let mut placements = GlyphPlacements::new();
@@ -466,7 +511,9 @@ impl GlyphAtlas {
             }
         }
 
-        self.subscribers[who.0].waiting = waiting;
+        if let Some(subscriber) = self.subscriber_mut(who) {
+            subscriber.waiting = waiting;
+        }
 
         placements
     }

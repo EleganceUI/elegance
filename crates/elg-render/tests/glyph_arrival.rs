@@ -6,7 +6,9 @@ use common::*;
 use elg_geometry::{CornerRadii, Rect, Size};
 use elg_paint::Color;
 use elg_render::display::{Command, Scene};
-use elg_render::gpu::{FrameOutcome, FrameRenderer, GlyphAtlas, GlyphMode, Renderer, Target};
+use elg_render::gpu::{
+    FrameOutcome, FrameRenderer, GlyphAtlas, GlyphMode, Renderer, SharedAtlas, Target,
+};
 use elg_text::GlyphCache;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -169,6 +171,59 @@ fn what_reaches_the_atlas_is_told_to_each_window_that_draws_from_it_on_its_own()
     assert!(told.len() >= 4, "{} glyphs were told", told.len());
     assert!(!atlas.has_arrived(second));
     assert!(!atlas.has_arrived(first), "taking is for one window only");
+}
+
+#[test]
+fn text_that_waited_for_its_glyphs_is_drawn_again_by_every_renderer_that_shares_the_atlas() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+    let scene = scene_with_text(&fonts, ids[0]);
+
+    // What a frame that waited for its glyphs looks like.
+    let reference = Target::offscreen(&context, 180, 90);
+    let mut waiting = Renderer::new();
+    waiting.set_fonts(fonts.clone());
+    waiting.render(&context, &scene, &reference);
+    let expected = reference.read_pixels(&context);
+
+    let atlas = SharedAtlas::default();
+
+    atlas.set_fonts(fonts);
+    atlas.set_mode(GlyphMode::Background);
+
+    let mut first = FrameRenderer::new();
+    let mut second = FrameRenderer::new();
+
+    first.share_glyph_atlas(&atlas);
+    second.share_glyph_atlas(&atlas);
+
+    // The first one draws without the glyphs, which are being made, once for both of them.
+    first.render(&context, &scene);
+
+    assert_ne!(first.image().unwrap().read_pixels(&context), expected);
+
+    // It looks again and again, and finds them: they are put on the page, and it takes them.
+    let deadline = Instant::now() + Duration::from_secs(20);
+
+    while first.image().unwrap().read_pixels(&context) != expected && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+        first.render(&context, &scene);
+    }
+
+    assert_eq!(first.image().unwrap().read_pixels(&context), expected);
+
+    // What the first took is not taken from the second: it is told of the glyphs on its own, whatever it has
+    // drawn, and is owed a frame for them.
+    assert!(second.needs_frame(), "the second is owed a frame for them");
+    assert!(matches!(
+        second.render(&context, &scene),
+        FrameOutcome::Drawn(_)
+    ));
+    assert_eq!(second.image().unwrap().read_pixels(&context), expected);
+
+    let (made, loaded) = atlas.made_and_loaded();
+
+    assert!(made >= 4 && loaded == 0, "{made} made, {loaded} loaded");
 }
 
 #[test]

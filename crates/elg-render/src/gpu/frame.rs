@@ -139,6 +139,11 @@ impl FrameRenderer {
         self.renderer.set_glyph_mode(mode);
     }
 
+    /// Draws text from `atlas`, which the renderers of other windows draw from too, instead of one of its own.
+    pub fn share_glyph_atlas(&mut self, atlas: &crate::gpu::SharedAtlas) {
+        self.renderer.share_glyph_atlas(atlas);
+    }
+
     /// Sets the directory glyph fields are kept in between runs, or none.
     pub fn set_glyph_cache(&mut self, cache: Option<elg_text::GlyphCache>) {
         self.renderer.set_glyph_cache(cache);

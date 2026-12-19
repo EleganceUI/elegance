@@ -4,7 +4,7 @@
 use crate::display::PixelRect;
 use crate::gpu::{
     Effects, FrameOutcome as Drew, FrameRenderer, GlyphMode, GpuContext, GpuOptions, RawWindow,
-    Shown, SurfacePresenter,
+    SharedAtlas, Shown, SurfacePresenter,
 };
 use crate::{
     FrameMailbox, FrameOutcome, FrameResult, Presenter, RenderBatch, WindowFrame, WindowId,
@@ -162,9 +162,9 @@ struct Worker {
     // Fields are dropped in this order: the windows, with their surfaces, go before the device.
     windows: HashMap<WindowId, Window>,
     mailbox: Arc<FrameMailbox<RenderCommand>>,
-    fonts: Option<Arc<FontLibrary>>,
-    /// Where glyph fields are kept on the disk, for the windows made from now on and those there are.
-    glyph_cache: Option<elg_text::GlyphCache>,
+    /// The glyph atlas that every window draws its text from: the fields of a glyph are made once for the
+    /// device, with the fonts and the disk cache it was given.
+    atlas: SharedAtlas,
     /// What a source of video calls when it has a new frame: it wakes this thread. The sources keep
     /// it weakly, so it is kept here.
     video_wake: Arc<dyn Fn() + Send + Sync>,
@@ -201,12 +201,18 @@ impl Worker {
         let waking = mailbox.clone();
         let video_wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || waking.wake());
 
+        // Fields are made in the background, and the thread is woken when one is.
+        let atlas = SharedAtlas::default();
+        let waking = mailbox.clone();
+
+        atlas.set_mode(GlyphMode::Held(GLYPH_FRAME_HOLD));
+        atlas.set_waker(Some(Arc::new(move || waking.wake())));
+
         Self {
             context,
             mailbox,
             windows: HashMap::new(),
-            fonts: None,
-            glyph_cache: None,
+            atlas,
             video_wake,
             fruitless: 0,
             turns,
@@ -221,16 +227,7 @@ impl Worker {
     fn add_window(&mut self, id: WindowId, presenter: Box<dyn Presenter>) {
         let mut renderer = FrameRenderer::new();
 
-        // Fields are made in the background, and the thread is woken when one is.
-        let mailbox = self.mailbox.clone();
-
-        renderer.set_glyph_mode(GlyphMode::Held(GLYPH_FRAME_HOLD));
-        renderer.set_glyph_waker(Some(Arc::new(move || mailbox.wake())));
-        renderer.set_glyph_cache(self.glyph_cache.clone());
-
-        if let Some(fonts) = &self.fonts {
-            renderer.set_fonts(fonts.clone());
-        }
+        renderer.share_glyph_atlas(&self.atlas);
 
         let surfaces = presenter.surfaces_made();
 
@@ -281,20 +278,8 @@ impl Worker {
                         state.visible = visible;
                     }
                 }
-                RenderCommand::SetFonts(fonts) => {
-                    for state in self.windows.values_mut() {
-                        state.renderer.set_fonts(fonts.clone());
-                    }
-
-                    self.fonts = Some(fonts);
-                }
-                RenderCommand::SetGlyphCache(cache) => {
-                    for state in self.windows.values_mut() {
-                        state.renderer.set_glyph_cache(cache.clone());
-                    }
-
-                    self.glyph_cache = cache;
-                }
+                RenderCommand::SetFonts(fonts) => self.atlas.set_fonts(fonts),
+                RenderCommand::SetGlyphCache(cache) => self.atlas.set_cache(cache),
             }
         }
     }
@@ -667,6 +652,9 @@ impl Worker {
 
         self.device_errors
             .store(self.context.errors().count(), Ordering::Relaxed);
+        self.effects
+            .glyph_fields_made
+            .store(self.atlas.made_and_loaded().0, Ordering::Relaxed);
 
         self.mailbox.mark_done(batch.sequence, &results);
     }
@@ -1034,6 +1022,12 @@ impl RenderThread {
         self.device_errors.load(Ordering::Relaxed)
     }
 
+    /// How many glyph fields the atlas of the windows has made from outlines, as of the last round: a glyph is
+    /// made once for all of the windows that show it.
+    pub fn glyph_fields_made(&self) -> usize {
+        self.effects.glyph_fields_made.load(Ordering::Relaxed)
+    }
+
     /// How many times the thread has gone round its loop.
     pub fn turns(&self) -> u64 {
         self.turns.load(Ordering::Relaxed)
@@ -1125,6 +1119,8 @@ struct DeviceFacts {
     max_texture_side: AtomicU32,
     /// The name of the adapter and the graphics API it is used through; empty until it is known.
     adapter: Mutex<String>,
+    /// How many glyph fields the atlas has made from outlines (not read from the disk), as of the last round.
+    glyph_fields_made: AtomicUsize,
 }
 
 /// Says which effects the device of `context` draws, and how big an image it takes.
