@@ -169,5 +169,11 @@ debug = "line-tables-only"
 # commit: `git log -- third_party/wgpu-hal` lists them. Its version stays 31.0.1, so wgpu's exact pin holds. To
 # take another release of wgpu, extract its wgpu-hal here and make the changes again, or drop them where it has
 # its own.
+#
+# winit 0.30.13 as published (`third_party/winit`, the same way, upstream commit in its `.cargo_vcs_info.json`), with
+# the changes of this repository on top, each its own commit: `git log -- third_party/winit` lists them. Its version
+# stays 0.30.13, so `elg-platform` and `accesskit_winit` (which asks for winit 0.30) both build from it. To take
+# another release of winit 0.30, extract it here and make the changes again, or drop them where it has its own.
 [patch.crates-io]
 wgpu-hal = { path = "third_party/wgpu-hal" }
+winit = { path = "third_party/winit" }

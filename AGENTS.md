@@ -110,7 +110,11 @@ Do not reopen these in a change; if one is in the way, say so and ask.
 
 - No C API. Rust is the only public surface.
 - Windowing is winit 0.30, with small per-OS crates for menus, tray, notifications and dialogs.
-  Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30.
+  Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30. Its winit is not the one of
+  crates.io but `third_party/winit`, as wgpu-hal is (below): the published 0.30.13, unchanged in the first commit that
+  has it, and the changes of this repository on top, each a commit of its own (`git log -- third_party/winit`),
+  marked `(Elegance)` in the code. The version stays 0.30.13, so `accesskit_winit` builds from it too. To take another
+  winit 0.30, extract it into `third_party/winit` and make the changes again, or drop those that it has itself.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.
 - Every app bundles the Latin part of Inter (upright and italic) and JetBrains Mono (subsets of the variable fonts,
@@ -129,7 +133,8 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   is one: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
   device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized). To take
   another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again, or drop those that it
-  has itself. Do not change what is in `third_party` for anything else without the maintainer's agreement.
+  has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit, without the maintainer's
+  agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
   that depends on unwinding.
