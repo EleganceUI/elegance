@@ -140,6 +140,13 @@ impl<'a> Layout<'a> {
         self.tree.pending_syncs.push(id);
     }
 
+    /// Has `id`, and what it is inside, laid out again: what it was laid out by has changed, though what
+    /// it was proposed and its own size have not. Done for an element that is not placed yet in this pass,
+    /// it is placed in it.
+    pub(crate) fn invalidate_layout(&mut self, id: ElementId) {
+        self.tree.invalidate_layout(id);
+    }
+
     /// Where the item `key` of a list inside the element is along the list, if one has it.
     pub fn item_offset(
         &mut self,

@@ -5,7 +5,7 @@ mod common;
 
 use common::{Window, square};
 use elg_animation::set_frame_time;
-use elg_geometry::{Point, Rect};
+use elg_geometry::{Point, ProposedSize, Rect};
 use elg_platform::Key;
 use elg_reactive::State;
 use elg_render::display::{Command, RectCommand};
@@ -78,6 +78,59 @@ fn in_a_scroll_view_only_the_rows_in_sight_and_half_a_view_each_way_are_made() {
 
     // From -50 to 150, with the row that starts at 150: rows 0 to 7 of 20 points.
     assert_eq!(made.get(), 8);
+}
+
+#[test]
+fn a_scroll_view_made_taller_makes_the_rows_that_now_show_though_its_width_is_the_same() {
+    let made = Rc::new(Cell::new(0));
+    let window = Window::sized(
+        ScrollView::new(LazyVStack::new(rows(1000, &made)).spacing(0.0)),
+        20.0,
+        100.0,
+    );
+
+    assert_eq!(made.get(), 8);
+
+    // Only the height changes, as when the bottom edge of a window is dragged down: what the scroll view
+    // proposes to its content (the width, and no height) is what it was.
+    let taller = ProposedSize {
+        width: Some(20.0),
+        height: Some(400.0),
+    };
+
+    window
+        .tree
+        .place_settled(window.root, Point::default(), taller);
+
+    // From -200 to 600, half a view each way: rows 0 to 30 of 20 points.
+    assert!(
+        made.get() >= 31,
+        "{} rows are made for a view of 400 points",
+        made.get()
+    );
+
+    // And a view made shorter again, and taller again, has them.
+    let shorter = ProposedSize {
+        width: Some(20.0),
+        height: Some(60.0),
+    };
+
+    window
+        .tree
+        .place_settled(window.root, Point::default(), shorter);
+    window
+        .tree
+        .place_settled(window.root, Point::default(), taller);
+
+    let drawn = rects(&window)
+        .iter()
+        .filter(|rect| near(rect.rect.width, 20.0))
+        .count();
+
+    assert!(
+        drawn >= 20,
+        "{drawn} rows are drawn for a view of 400 points"
+    );
 }
 
 #[test]

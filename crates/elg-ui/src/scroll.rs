@@ -711,11 +711,30 @@ impl ElementKind for ScrollElement {
         });
         let size = layout.size_that_fits(content, inner);
 
-        {
+        // The lists inside decide which rows to make by what shows, which a view made taller or wider shows more
+        // of: they are laid out again, though what the content is proposed (no height, in a view that scrolls
+        // down) and its size are what they were, which `place` would take for a reason to leave them alone.
+        let lists = {
             let mut state = self.state.borrow_mut();
+            let resized =
+                state.viewport.width != bounds.width || state.viewport.height != bounds.height;
 
             state.viewport = bounds;
             state.content_size = size;
+
+            if resized {
+                state.lists.clone()
+            } else {
+                Vec::new()
+            }
+        };
+
+        for list in lists {
+            layout.invalidate_layout(list);
+        }
+
+        {
+            let mut state = self.state.borrow_mut();
 
             let max = state.max_offset();
 
