@@ -430,7 +430,10 @@ impl Shared {
 
     /// Makes the windows that were asked for. It needs the active loop, which only callbacks have.
     fn serve(&self, event_loop: &ActiveEventLoop) {
-        for (id, desc) in std::mem::take(&mut *self.requests.borrow_mut()) {
+        // Taken first: a borrow in the head of a `for` lasts for the whole loop, across making each window.
+        let asked = std::mem::take(&mut *self.requests.borrow_mut());
+
+        for (id, desc) in asked {
             let result = self.make_window(event_loop, id, &desc);
 
             self.made.borrow_mut().insert(id, result);
