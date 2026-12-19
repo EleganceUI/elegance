@@ -11,9 +11,9 @@
 //! built for which targets.
 
 use elg_media::GpuImageFrame;
-use elg_render::display::{
-    ExternalImporter, GpuImageError, GpuImageFormat, GpuImageRelease, NativeFrame, ReleaseFn,
-};
+#[cfg(feature = "system")]
+use elg_render::display::ExternalImporter;
+use elg_render::display::{GpuImageError, GpuImageFormat, GpuImageRelease, NativeFrame, ReleaseFn};
 use elg_render::gpu::ExternalBackend;
 use std::any::Any;
 use std::sync::Arc;
