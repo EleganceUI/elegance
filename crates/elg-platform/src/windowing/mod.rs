@@ -1,10 +1,15 @@
 //! The system's windows, through winit.
 //!
-//! winit hands its event loop's thread to a callback; Elegance wants to wait for an event with a
-//! timeout, poll, and be woken by other threads. The loop is pumped one turn at a time, which winit
-//! supports on Linux, Windows and macOS, and the events it delivers are collected in a queue.
-//! Windows can only be made from inside a callback, so a request is made and the loop is pumped
-//! until it has been served.
+//! winit hands its event loop's thread to a callback, and the events it delivers are collected in a
+//! queue. There are two ways to be run by it:
+//!
+//! - **Pumped**: Elegance wants to wait for an event with a timeout, poll, and be woken by other
+//!   threads, so the loop is pumped one turn at a time, which winit supports on Linux, Windows and
+//!   macOS. Windows can only be made from inside a callback, so a request is made and the loop is
+//!   pumped until it has been served. [`WinitPlatform::new`]; the tests of windows use it.
+//! - **Hosted**: the loop runs the program (`hosted`): [`DesktopLoop`] owns it and calls the
+//!   program's turns from `about_to_wait`, and windows are made at once, in the callback that
+//!   runs the turn. The platform handle of such a run has no loop.
 
 use crate::{
     Clipboard, Cursor, DropEvent, Event, Handles, InputEvent, Platform, PopupSpec, ResizeEdge,
@@ -14,15 +19,19 @@ use elg_core::Error;
 use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, VecDeque};
+use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 mod access;
 mod chrome;
 mod compositor;
+mod hosted;
 mod input;
 mod system_controls;
 mod wayland_popups;
+
+pub use hosted::DesktopLoop;
 
 use crate::translate::key_events;
 use input::{Translator, key_of};
@@ -283,6 +292,9 @@ struct Shared {
     translator: RefCell<Translator>,
     /// How the screen readers reach the loop.
     proxy: Option<EventLoopProxy<Wake>>,
+    /// The loop of the callback that is running, for as long as it runs (see `hosted::ActiveScope`): a
+    /// program that is run by the loop makes its windows with it.
+    active: Cell<Option<NonNull<ActiveEventLoop>>>,
 }
 
 /// What winit calls into: the shared parts, and nothing of its own.
@@ -718,46 +730,86 @@ pub struct WinitPlatform {
     /// clones of the same ones.
     windows: HashMap<WindowId, Rc<WinitWindow>>,
     shared: Rc<Shared>,
-    event_loop: EventLoop<Wake>,
+    /// The loop that is pumped; none for the platform of a program that the loop runs (`hosted`).
+    event_loop: Option<EventLoop<Wake>>,
     proxy: EventLoopProxy<Wake>,
     next_id: u32,
     /// Made when it is first asked for.
     clipboard: Option<Rc<WinitClipboard>>,
+    /// What the display is, asked when the loop was made.
+    display: DisplayFacts,
     /// Asked of the X server when popups are first asked for.
     compositor: compositor::Compositor,
-    _made: Made,
+    _made: Rc<Made>,
+}
+
+/// What the loop says of the display, asked once when it is made: a loop that runs the program cannot be
+/// asked later, and the answers do not change.
+#[derive(Debug, Clone, Copy)]
+struct DisplayFacts {
+    wayland: bool,
+    x11: bool,
+    /// Wayland popups can be windows of their own: the compositor has `xdg_wm_base` 3 or later and
+    /// `ELG_POPUP_WINDOWS` does not say no.
+    wayland_popups: bool,
+}
+
+impl DisplayFacts {
+    fn of(event_loop: &EventLoop<Wake>) -> Self {
+        Self {
+            wayland: wayland_popups::is_wayland(event_loop),
+            x11: matches!(
+                event_loop.display_handle().map(|h| h.as_raw()),
+                Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_))
+            ),
+            wayland_popups: wayland_popups::allowed(event_loop),
+        }
+    }
 }
 
 impl WinitPlatform {
     /// Makes the platform. There is one to a process: a second fails while the first exists.
     pub fn new() -> Result<Self, Error> {
+        let (event_loop, mut platform) = Self::make()?;
+
+        platform.event_loop = Some(event_loop);
+
+        Ok(platform)
+    }
+
+    /// Makes the platform and its loop, which belong to one claim of the process's one loop. The
+    /// platform has no loop yet: it is pumped if it is given one, and hosted if it is not.
+    fn make() -> Result<(EventLoop<Wake>, Self), Error> {
         if MADE.swap(true, Ordering::SeqCst) {
             return Err(Error::gpu("a platform already exists in this process"));
         }
 
         // Held from here, so that the claim is let go of if building the loop fails or panics, as
         // winit does where it is made on the wrong thread.
-        let made = Made;
+        let made = Rc::new(Made);
 
         let event_loop = EventLoop::<Wake>::with_user_event()
             .build()
             .map_err(|error| Error::gpu(format!("could not start the event loop: {error}")))?;
 
         let proxy = event_loop.create_proxy();
-
-        Ok(Self {
+        let display = DisplayFacts::of(&event_loop);
+        let platform = Self {
             windows: HashMap::new(),
             shared: Rc::new(Shared {
                 proxy: Some(proxy.clone()),
                 ..Shared::default()
             }),
-            event_loop,
+            event_loop: None,
             proxy,
             next_id: 1,
             clipboard: None,
+            display,
             compositor: compositor::Compositor::default(),
             _made: made,
-        })
+        };
+
+        Ok((event_loop, platform))
     }
 
     /// Turns the requests to close that the program made into events.
@@ -778,8 +830,13 @@ impl WinitPlatform {
 
     /// Lets winit deliver what it has, waiting at most `timeout`.
     fn pump(&mut self, timeout: Option<Duration>) {
+        // What the loop that runs the program delivers is already in the queue.
+        let Some(event_loop) = self.event_loop.as_mut() else {
+            return;
+        };
+
         let mut handler = Handler(self.shared.clone());
-        let status = self.event_loop.pump_app_events(timeout, &mut handler);
+        let status = event_loop.pump_app_events(timeout, &mut handler);
 
         if let PumpStatus::Exit(_) = status {
             self.shared.events.borrow_mut().push_back(Event::Quit);
@@ -811,6 +868,12 @@ impl Platform for WinitPlatform {
         let id = WindowId(self.next_id);
 
         self.next_id += 1;
+
+        // The loop runs the program: it is in a callback, which has the loop to make the window with.
+        if self.event_loop.is_none() {
+            return self.make_hosted(id, desc);
+        }
+
         self.shared.requests.borrow_mut().push((id, desc.clone()));
 
         let deadline = Instant::now() + TIME_TO_MAKE_A_WINDOW;
@@ -859,6 +922,11 @@ impl Platform for WinitPlatform {
     }
 
     fn wait_event(&mut self, timeout: Option<Duration>) -> Option<Event> {
+        // The loop that runs the program does the waiting: what it delivered is all there is.
+        if self.event_loop.is_none() {
+            return self.poll_event();
+        }
+
         let deadline = timeout.map(|timeout| Instant::now() + timeout);
 
         loop {
@@ -935,12 +1003,10 @@ impl Platform for WinitPlatform {
         // Where a window can be a popup of another, which the window system places: on X11, where a
         // compositing manager makes the see-through window of a popup what it is (without one the panels
         // are in the window), and on Wayland, where the compositor can move a popup.
-        match self.event_loop.display_handle().map(|h| h.as_raw()) {
-            Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_)) => {
-                self.compositor.allows_popup_windows()
-            }
-            Ok(RawDisplayHandle::Wayland(_)) => wayland_popups::allowed(&self.event_loop),
-            _ => false,
+        if self.display.x11 {
+            self.compositor.allows_popup_windows()
+        } else {
+            self.display.wayland && self.display.wayland_popups
         }
     }
 
@@ -958,7 +1024,7 @@ impl Platform for WinitPlatform {
 
         // A client of Wayland has no position on the screen: the compositor places the popup from the
         // frame, which is in the parent's points already.
-        if wayland_popups::is_wayland(&self.event_loop) {
+        if self.display.wayland {
             wayland_popups::place(&popup_window.window, frame);
 
             return;
@@ -1005,10 +1071,12 @@ impl Platform for WinitPlatform {
 
     fn shows_before_first_frame(&self) -> bool {
         // A window on Wayland has no surface to draw in until it is shown.
-        matches!(
-            self.event_loop.display_handle().map(|h| h.as_raw()),
-            Ok(RawDisplayHandle::Wayland(_))
-        )
+        self.display.wayland
+    }
+
+    fn can_wait(&self) -> bool {
+        // The loop that runs the program waits for it: a turn does not.
+        self.event_loop.is_some()
     }
 }
 

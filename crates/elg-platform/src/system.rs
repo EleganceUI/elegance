@@ -2,8 +2,8 @@
 //! services of the desktop and the platform that runs an app. Without the `system` feature there is
 //! none of them, as on the web, where the page is the window system and the browser has the services.
 
-use crate::Platform;
 use crate::desktop::DesktopBackend;
+use crate::{Platform, SystemLoop};
 use elg_core::Error;
 use elg_media::MediaBackend;
 use std::sync::Arc;
@@ -41,6 +41,29 @@ pub fn system_platform() -> Result<Box<dyn Platform>, Error> {
     #[cfg(feature = "system")]
     {
         Ok(Box::new(crate::windowing::WinitPlatform::new()?))
+    }
+
+    #[cfg(not(feature = "system"))]
+    {
+        Err(Error::new(
+            elg_core::ErrorKind::Usage,
+            "this build has no window system of its own to run an app on",
+        ))
+    }
+}
+
+/// The loop of the window system and the platform of the program that it will run: the program is
+/// given the platform, and the loop is run with the program. Which the window system allows only the main
+/// thread to make. An error where this is built without `system`.
+pub fn system_desktop() -> Result<(SystemLoop, Box<dyn Platform>), Error> {
+    #[cfg(feature = "system")]
+    {
+        let (looped, platform) = crate::windowing::DesktopLoop::new()?;
+
+        Ok((
+            SystemLoop::new(move |host| looped.run(host)),
+            Box::new(platform),
+        ))
     }
 
     #[cfg(not(feature = "system"))]

@@ -44,6 +44,21 @@ pub struct AppHandle {
     quit: Arc<AtomicBool>,
 }
 
+/// Says that an app is running for as long as it lives, and puts back what it was.
+pub(crate) struct RunningGuard<'a>(&'a std::cell::Cell<bool>, bool);
+
+impl<'a> RunningGuard<'a> {
+    pub(crate) fn set(flag: &'a std::cell::Cell<bool>) -> Self {
+        Self(flag, flag.replace(true))
+    }
+}
+
+impl Drop for RunningGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set(self.1);
+    }
+}
+
 impl AppHandle {
     /// Asks the run to end after the event it is handling. Callable from any thread: it is carried
     /// to the UI thread as a task of the run, so it ends the run it is made in and no later one.
@@ -167,6 +182,23 @@ impl App {
     pub fn run(&self) -> Result<ExitCode, Error> {
         self.run_here()
     }
+    /// Runs the app in the loop of a window system, which calls it a turn at a time, on the platform that
+    /// goes with the loop: what `run` does on a desktop. It does not check which thread it is on, as the loop
+    /// was made on it.
+    #[doc(hidden)]
+    pub fn run_on_loop(
+        &self,
+        system: elg_platform::SystemLoop,
+        platform: Box<dyn Platform>,
+        backend: Box<dyn Backend>,
+    ) -> Result<ExitCode, Error> {
+        // Set for as long as this run goes, and put back as it was, whatever ends it.
+        let _running = RunningGuard::set(&self.running);
+        let mut host = crate::run::DesktopHost::new(self, platform, backend);
+
+        system.run(&mut host)
+    }
+
     /// Like [`run`](Self::run), on the platform and graphics backend it is given, which is how tests
     /// and embedding run an app. It does not check which thread it is on.
     pub fn run_with(
@@ -175,15 +207,7 @@ impl App {
         backend: Box<dyn Backend>,
     ) -> Result<ExitCode, Error> {
         // Set for as long as this run goes, and put back as it was, whatever ends it.
-        struct Running<'a>(&'a std::cell::Cell<bool>, bool);
-
-        impl Drop for Running<'_> {
-            fn drop(&mut self) {
-                self.0.set(self.1);
-            }
-        }
-
-        let _running = Running(&self.running, self.running.replace(true));
+        let _running = RunningGuard::set(&self.running);
 
         // A turn of this loop waits for an event: a host that does the waiting runs the turns itself.
         if !platform.can_wait() {

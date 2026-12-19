@@ -68,11 +68,13 @@ fn window_smoke() -> bool {
         ("elg-platform", "window_smoke"),
         ("elg-platform", "input_smoke"),
         ("elg-platform", "resize_smoke"),
+        ("elg-platform", "host_smoke"),
         ("elg-app", "run_smoke"),
         ("elg-app", "popup_smoke"),
         ("elg-app", "menu_smoke"),
         ("elg-app", "tooltip_smoke"),
         ("elg-app", "run_thread"),
+        ("elg-app", "run_panic"),
     ];
 
     // Real input is driven by `xdotool`: without it that test says so and is not asked to pass.

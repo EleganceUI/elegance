@@ -147,6 +147,11 @@ name = "resize_smoke"
 harness = false
 required-features = ["system"]
 
+[[test]]
+name = "host_smoke"
+harness = false
+required-features = ["system"]
+
 # The desktop services on a bus of their own, one program to each so that what one does to the
 # environment does not reach another.
 [[test]]

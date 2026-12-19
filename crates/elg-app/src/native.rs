@@ -24,12 +24,14 @@ impl App {
             *self.fonts.borrow_mut() = Some(crate::fonts::platform_fonts());
         }
 
-        let platform = on_main_thread(elg_platform::system_platform)?;
+        // The loop of the window system runs the app: the platform is given to the run, and the loop is
+        // run with the run in it.
+        let (system, platform) = on_main_thread(elg_platform::system_desktop)?;
         let backend = SurfaceBackend {
             options: GpuOptions::from_env(),
         };
 
-        self.run_with(platform, Box::new(backend))
+        self.run_on_loop(system, platform, Box::new(backend))
     }
 }
 

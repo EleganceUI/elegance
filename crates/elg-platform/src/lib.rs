@@ -16,6 +16,7 @@ pub mod desktop;
 mod edges;
 mod fonts;
 pub mod gpu_image;
+mod host;
 mod input;
 #[cfg(feature = "system")]
 pub mod media;
@@ -40,7 +41,8 @@ pub use fonts::{
     warn_no_system_font,
 };
 
-pub use system::{system_desktop_backend, system_media_backend, system_platform};
+pub use host::{Host, HostStep, SystemLoop};
+pub use system::{system_desktop, system_desktop_backend, system_media_backend, system_platform};
 pub use usage::{ProcessUsage, process_usage};
 
 pub use input::{

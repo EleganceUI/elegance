@@ -42,6 +42,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 mod accessibility;
+mod desktop;
 mod events;
 mod frames;
 mod input;
@@ -67,6 +68,7 @@ const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a turn that is animating waits for its last frame to be drawn, which paces it.
 const ANIMATION_FRAME_TIMEOUT: Duration = Duration::from_millis(50);
 
+pub(crate) use desktop::DesktopHost;
 pub use stepped::{Step, SteppedRun};
 
 /// Whether a turn may wait for something to happen, or is run by a host that does the waiting.
@@ -77,6 +79,11 @@ enum Pacing {
     Blocking,
     /// A host runs the turns, when the turn before said to: nothing in a turn waits.
     Hosted,
+    /// The loop of the window system runs the turns, as `App::run` does on a desktop: the host does the
+    /// waiting for events, as for `Hosted`, but nothing paces the host, so a turn keeps what `Blocking` keeps
+    /// of the pace: a window that only has a change is built no oftener than the screen refreshes, and a turn
+    /// that animates waits for the frame before its last to be drawn.
+    Driven,
 }
 
 /// What a run changes in the process, and puts back when it ends however it ends.
@@ -350,7 +357,7 @@ impl Run<'_> {
     }
 
     fn turn(&mut self, pacing: Pacing) -> NextTurn {
-        self.cap_frames = pacing == Pacing::Blocking;
+        self.cap_frames = pacing != Pacing::Hosted;
         self.posted_a_frame = false;
 
         // The work of the turn, not the wait for an event in it.
@@ -498,7 +505,7 @@ impl Run<'_> {
         // frame is being drawn while the next is built, so that the two threads overlap and neither
         // waits for the other more than a frame. A host that runs the turns at the pace of its display
         // does not wait.
-        if pacing == Pacing::Blocking {
+        if pacing != Pacing::Hosted {
             let last = self
                 .live
                 .iter()
