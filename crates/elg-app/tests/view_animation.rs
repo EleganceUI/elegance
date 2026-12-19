@@ -24,6 +24,8 @@ struct Spy {
     inner: ViewContent,
     scenes: Rc<RefCell<Vec<Scene>>>,
     on_build: OnBuild,
+    /// Asks for one more frame though nothing the view reads changed.
+    another_frame: Rc<std::cell::Cell<bool>>,
 }
 
 impl WindowContent for Spy {
@@ -48,7 +50,7 @@ impl WindowContent for Spy {
     }
 
     fn changed(&mut self) -> bool {
-        self.inner.changed()
+        self.inner.changed() || self.another_frame.replace(false)
     }
 }
 
@@ -103,6 +105,7 @@ fn what_an_animated_change_moves_is_drawn_on_its_way_in_the_frames_after_it() {
                 4 => handle.quit(),
                 _ => {}
             }),
+            another_frame: Rc::default(),
         },
     );
 
@@ -119,4 +122,72 @@ fn what_an_animated_change_moves_is_drawn_on_its_way_in_the_frames_after_it() {
     let later = y_of(&scenes[2], 3).expect("it is drawn");
 
     assert!(later > 45.0 && later <= 50.0, "{later}");
+}
+
+#[test]
+fn an_animated_change_made_while_the_window_is_held_back_is_animated_in_the_frame_that_follows() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let scenes = Rc::new(RefCell::new(Vec::new()));
+    let items = State::new(vec![1, 2, 3]);
+    let change = items;
+    let send = h.control.sender();
+
+    let another_frame = Rc::new(std::cell::Cell::new(false));
+    let another = another_frame.clone();
+
+    // A screen of 10 Hz: a window that was built is held back for about 90 ms, and the turns in that time are
+    // the ones in which the change is made and its effects are flushed.
+    h.control.initial_refresh_millihertz.set(Some(10_000));
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.app.window(
+        WindowDesc::new("held").size(60, 80),
+        Spy {
+            inner: ViewContent::new(
+                VStack::new()
+                    .spacing(0.0)
+                    .child(ForEach::new(
+                        items,
+                        |item| *item,
+                        |item| Rectangle.fill(color_of(*item)).frame(20.0, 20.0),
+                    ))
+                    .into_view(),
+            ),
+            scenes: scenes.clone(),
+            on_build: Box::new(move |number| match number {
+                // The first frame asks for a second, which is built after the window was held back.
+                1 => another.set(true),
+                // Made inside the second frame's build: the next turn flushes it while the window is held back
+                // again, and builds no frame.
+                2 => with_animation(Animation::linear(30.0), || change.set(vec![2, 3])),
+                4 => handle.quit(),
+                _ => {}
+            }),
+            another_frame: another_frame.clone(),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let scenes = scenes.borrow();
+
+    assert!(scenes.len() >= 4, "{} frames", scenes.len());
+
+    // The third rectangle is at 50 before the change and would be at 40 after it. A long animation has it still
+    // near 50 in the frame after the change: the animation was not lost while the window waited to be built.
+    assert_eq!(y_of(&scenes[1], 3), Some(50.0));
+
+    let after = y_of(&scenes[2], 3).expect("it is drawn");
+
+    assert!(after > 45.0 && after <= 50.0, "{after}");
 }

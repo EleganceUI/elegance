@@ -54,6 +54,7 @@ mod start;
 mod stepped;
 #[cfg(feature = "inspector")]
 mod tools;
+mod update;
 mod windows;
 
 /// Whether an app is running: the UI thread and the queue of its tasks are the process's.
@@ -213,6 +214,21 @@ struct Live {
     frame: CustomFrame,
     /// Where the pointer was last in the window, in points; none once it has left.
     pointer: Option<(f32, f32)>,
+    /// What an animated change asked of layout, for the next frame of this window: kept while the window is held
+    /// back, and used by the frame that is built.
+    layout_animation: Option<Rc<elg_animation::Animation>>,
+}
+
+impl Live {
+    /// Whether a frame is wanted, though it may be held back.
+    fn wants_a_frame(&self) -> bool {
+        self.has_changes() || self.animating
+    }
+
+    /// Whether something changed that no frame has shown.
+    fn has_changes(&self) -> bool {
+        self.dirty || self.state.frame_requested.get()
+    }
 }
 
 /// What the views that asked for a popup do when it closes.
@@ -253,6 +269,8 @@ struct Run<'a> {
     cap_frames: bool,
     /// A frame was posted in this turn: the profiler's frame ends with the turn, not with each window.
     posted_a_frame: bool,
+    /// What the update that is going on waits for before it ends.
+    update_wait: update::UpdateWait,
 }
 
 impl Drop for Run<'_> {
@@ -326,6 +344,7 @@ fn begin<'a>(
         render_wake: RenderWake::Idle,
         cap_frames: false,
         posted_a_frame: false,
+        update_wait: update::UpdateWait::default(),
         inspector: crate::inspector::Host::new(app.inspector.get()),
         perf: crate::perf_overlay::PerfOverlay::default(),
     };
@@ -476,24 +495,59 @@ impl Run<'_> {
 
         set_frame_time(seconds_now());
 
-        {
-            // The same animation lays out the frames of every window of the turn.
-            let _animated = LayoutAnimationScope::new(take_flush_animation());
-
-            for index in 0..self.live.len() {
-                let live = &self.live[index];
-
-                let wanted = live.dirty || live.animating || live.state.frame_requested.get();
-
-                if !live.closed && wanted && self.held_until(live).is_none() {
-                    self.post_frame(index);
-                }
+        // What an animated change asks of layout is kept for the windows that have a frame to build, until each has
+        // built it: a window that was built less than a refresh ago is held back and builds its frame a turn or more
+        // later, when the effects that carried the animation have long run and nothing says it any more.
+        if let Some(animation) = take_flush_animation() {
+            for live in self
+                .live
+                .iter_mut()
+                .filter(|w| !w.closed && w.wants_a_frame())
+            {
+                live.layout_animation = Some(animation.clone());
             }
         }
+
+        // The windows that have changes and were held back: the update waits for them.
+        let mut held_back = Vec::new();
+
+        for index in 0..self.live.len() {
+            let live = &self.live[index];
+
+            if live.closed || !live.wants_a_frame() {
+                continue;
+            }
+
+            if self.held_until(live).is_some() {
+                if live.has_changes() {
+                    held_back.push(live.id);
+                }
+
+                continue;
+            }
+
+            // The animation of the change lays out the frame of this window, and of no other.
+            let animation = self.live[index].layout_animation.take();
+            let _animated = LayoutAnimationScope::new(animation);
+
+            self.post_frame(index);
+        }
+
         self.give_accessibility_after_frames();
         self.follow_pointer_style();
 
-        end_update();
+        // The update goes on while a window waits to build what it changed: the implicit animations (`animation`
+        // modifiers) that fired in it still apply to that frame.
+        let live = &self.live;
+        let unbuilt = |id: WindowId| {
+            live.iter()
+                .any(|w| w.id == id && !w.closed && w.has_changes())
+        };
+
+        if self.update_wait.ends(held_back, unbuilt) {
+            end_update();
+        }
+
         app_frame_ended();
 
         self.settle();

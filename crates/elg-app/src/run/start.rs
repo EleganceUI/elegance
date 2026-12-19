@@ -68,6 +68,7 @@ impl Run<'_> {
             opacity: 1.0,
             frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
             pointer: None,
+            layout_animation: None,
         });
 
         Ok(self.live.len() - 1)
