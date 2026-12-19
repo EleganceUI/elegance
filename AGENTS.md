@@ -122,7 +122,14 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   `provide_outlines`); a desktop has the complete fonts in the program. `Font::platform` is the default font, Inter
   on the web and the system's on a desktop; there is no `Font::system`.
 - Rendering is wgpu, pinned to exactly `=31.0.1`: GPU image interop uses wgpu-hal hooks that semver
-  does not cover.
+  does not cover. Its wgpu-hal is not the one of crates.io but `third_party/wgpu-hal` (`[patch.crates-io]` in the
+  root `Cargo.toml`; `third_party` is excluded from the workspace, so it is not formatted, linted or tested as
+  ours): the published 31.0.1, unchanged in the first commit that has it, and the changes of this repository on top,
+  each a commit of its own (`git log -- third_party/wgpu-hal`). They are marked `(Elegance)` in the code. Today there
+  is one: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
+  device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized). To take
+  another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again, or drop those that it
+  has itself. Do not change what is in `third_party` for anything else without the maintainer's agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
   that depends on unwinding.
@@ -223,6 +230,16 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   shown (see `RESIZE_PACE` in `elg-render/src/thread.rs`); for comparing the two with `ELG_PROFILE=1`.
 - `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on
   stderr whether the device is lost, to find the work that loses it (run the test with `--nocapture`).
+- `ELG_SWAPCHAIN_RETIRE=0` makes every Vulkan swapchain that is replaced wait for the device to go idle, as wgpu-hal
+  did before `third_party/wgpu-hal` was changed: for comparing the two on a driver (some have been reported to stop
+  giving images when a swapchain is made from another). The change is in the Vulkan backend only.
+- `ELG_GLYPH_CACHE=<folder>|off` moves the disk cache of glyph fields (by default `$XDG_CACHE_HOME/elegance/glyphs` or
+  `~/.cache/elegance/glyphs`, `~/Library/Caches/Elegance/GlyphCache`, `%LOCALAPPDATA%\Elegance\GlyphCache`) or turns it
+  off. An app reads it when it starts; the tests that run an app write to the default folder like the app does, and
+  the render thread's own tests do not use a cache unless they are given one.
+- One glyph atlas serves every window of the render thread (`elg-render`'s `SharedAtlas`): a window's renderer is a
+  `Member`, told of what arrives for it on its own. A change to the atlas must keep that: a notice for one window is
+  not taken or forgotten when another looks at the atlas or starts the page over.
 - Some state is shared between tests. The UI task queue is global to the process, so a test that
   waits for pixels or a fetch takes the mutex of its file. Frame time and the reactive runtime belong
   to the thread; a test that moves the clock puts it back (`set_frame_time(0.0)` at its end).
