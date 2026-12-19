@@ -1,0 +1,4 @@
+# Text files are LF in the working tree on every system. A checkout on Windows turns them into CRLF otherwise
+# (`core.autocrlf` is on there by default), and the checks that compare a file with what is generated from
+# other files (`cargo xtask design-tokens --check`, `cargo fmt --check`) read it as changed.
+* text=auto eol=lf
