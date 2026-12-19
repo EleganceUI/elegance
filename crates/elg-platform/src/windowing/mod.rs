@@ -108,11 +108,17 @@ struct WinitWindow {
     access: Option<RefCell<accesskit_winit::Adapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
+    /// Where a size that is asked of the window is put, in a program that pumps the loop: see `Shared::size_requests`.
+    /// None where the program is run by the loop, whose calls are all made in callbacks.
+    deferred_sizes: Option<SizeRequests>,
     /// How the render thread makes the surface of the window, where only the thread of the window can reach what a
     /// surface is made from. Made once, as the window is, on that thread: a layer is added to the view each time one
     /// is asked for, and a view with several lies under the one that is drawn in.
     surface: Option<elg_render::gpu::SurfaceSource>,
 }
+
+/// The sizes that a program asked of its windows, in points, and have not been asked of the window system.
+type SizeRequests = Rc<RefCell<Vec<(WindowId, (f32, f32))>>>;
 
 /// The direction winit resizes in for an edge.
 fn resize_direction(edge: ResizeEdge) -> winit::window::ResizeDirection {
@@ -194,6 +200,13 @@ impl Window for WinitWindow {
     }
 
     fn request_size(&self, size: (f32, f32)) {
+        // Asked of the window system in the next callback, where the events that it raises are told.
+        if let Some(deferred) = &self.deferred_sizes {
+            deferred.borrow_mut().push((self.id, size));
+
+            return;
+        }
+
         let size = LogicalSize::new(f64::from(size.0), f64::from(size.1));
 
         // The system may do otherwise, and says what it did with a resize event.
@@ -313,6 +326,12 @@ struct Shared {
     events: RefCell<VecDeque<Event>>,
     /// Windows that were asked to close from the program.
     closes: Rc<RefCell<Vec<WindowId>>>,
+    /// Sizes that a program that pumps the loop asked of its windows, to be asked of the window system inside the next
+    /// callback. A change made between two pumps raises its events with no handler installed, and macOS drops them
+    /// (winit has none to give them to); made inside a callback they are queued and told.
+    size_requests: SizeRequests,
+    /// Whether the program pumps the loop (`WinitPlatform::new`) and is not run by it.
+    pumped: Cell<bool>,
     translator: RefCell<Translator>,
     /// How the screen readers reach the loop.
     proxy: Option<EventLoopProxy<Wake>>,
@@ -471,6 +490,7 @@ impl Shared {
                     text_input: Cell::new(false),
                     access: access.map(RefCell::new),
                     popup_parent: desc.popup.map(|popup| popup.parent),
+                    deferred_sizes: self.pumped.get().then(|| self.size_requests.clone()),
                     controls,
                     surface,
                 });
@@ -495,11 +515,28 @@ impl Shared {
             self.made.borrow_mut().insert(id, result);
         }
 
+        self.ask_for_sizes();
         self.tell_fullscreen_changes();
         self.tell_maximized_changes();
         self.tell_minimized_changes();
         self.tell_drops_complete();
         self.place_system_controls();
+    }
+
+    /// Asks the window system for the sizes that the program asked of its windows since the loop was last pumped.
+    fn ask_for_sizes(&self) {
+        let asked = std::mem::take(&mut *self.size_requests.borrow_mut());
+
+        for (id, size) in asked {
+            let known = self.windows.borrow().get(&id).cloned();
+
+            if let Some(known) = known {
+                let size = LogicalSize::new(f64::from(size.0), f64::from(size.1));
+
+                // The system may do otherwise, and says what it did with a resize event.
+                let _ = known.window.request_inner_size(size);
+            }
+        }
     }
 
     /// The window system lays its title bar out again when it chooses, and puts its controls where it
@@ -803,6 +840,7 @@ impl WinitPlatform {
         let (event_loop, mut platform) = Self::make()?;
 
         platform.event_loop = Some(event_loop);
+        platform.shared.pumped.set(true);
 
         Ok(platform)
     }
