@@ -15,9 +15,13 @@ change; they say what is settled, how the code is built, and how work gets check
   (read the exit code of each); before every push run `cargo xtask ci` on the commit that is the tip, and push only
   when it exits 0. Read the exit code itself; do not trust the tail of the log. A commit in between is not tested
   on its own. A tip whose changes since the last tip that passed are only comments or markdown needs no new gate.
-- `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request. Linux runs
-  `cargo xtask ci`; macOS and Windows run clippy on every target and the tests that open no window. A
-  change that breaks one of them is not done, whatever passes here.
+- `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request: Linux, macOS and
+  Windows run the same `cargo xtask ci`, with no step of their own but the system packages of Linux. The window tests of
+  `ci` run under `xvfb-run` where it is installed (Linux) and are left out, with a line that says so, where it is not.
+  A change that breaks one of them is not done, whatever passes here.
+- `App::run()` is called on the process's main thread, which winit requires of its event loop on every system; off it
+  the call returns a `Usage` error (`elg-platform`'s `windowing/main_thread.rs`) and does not panic. A test that runs an
+  app is a program of its own (`harness = false`) for that reason.
 - `cargo xtask wasm-check` builds the layers an app is made of for the browser (`wasm32-unknown-unknown`, which
   `rustup target add` installs). It is not in `ci`: run it when a change could bring in what the web has not
   (a thread to wait on, `Instant`, a library of the desktop). The web build has no unwinding: a panic ends it.
