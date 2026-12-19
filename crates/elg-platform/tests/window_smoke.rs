@@ -252,6 +252,7 @@ fn run() -> Result<(), String> {
 
     let end = Instant::now() + WAIT;
     let mut resized = None;
+    let mut seen = Vec::new();
 
     while resized.is_none() && Instant::now() < end {
         for event in pump(&mut platform, Duration::from_millis(100)) {
@@ -260,11 +261,22 @@ fn run() -> Result<(), String> {
             {
                 resized = Some(pixel_size);
             }
+
+            // What came, for the message of a resize that does not.
+            if seen.len() < 20 {
+                seen.push(format!("{event:?}"));
+            }
         }
     }
 
     let Some(size) = resized else {
-        return Err("the window was not resized".into());
+        let known = platform.window(window).ok_or("no window")?;
+
+        return Err(format!(
+            "the window was not resized to 140 by 90 points: it was {before:?} pixels and is {:?} at scale {}; the events were {seen:?}",
+            known.pixel_size(),
+            known.scale()
+        ));
     };
 
     let now = platform.window(window).ok_or("no window")?.pixel_size();

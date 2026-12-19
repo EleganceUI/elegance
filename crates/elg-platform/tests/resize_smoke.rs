@@ -108,6 +108,7 @@ fn resize(
         .request_size(size);
 
     let end = Instant::now() + WAIT;
+    let mut seen = Vec::new();
 
     while Instant::now() < end {
         let event = platform.wait_event(Some(Duration::from_millis(100)));
@@ -117,9 +118,22 @@ fn resize(
         {
             return Ok(());
         }
+
+        // What came, for the message of a resize that does not.
+        if let Some(event) = event
+            && seen.len() < 20
+        {
+            seen.push(format!("{event:?}"));
+        }
     }
 
-    Err(format!("the window was not resized to {size:?}"))
+    let known = platform.window(window).ok_or("no window")?;
+
+    Err(format!(
+        "the window was not resized to {size:?} points: it was {before:?} pixels and is {:?} at scale {}; the events were {seen:?}",
+        known.pixel_size(),
+        known.scale()
+    ))
 }
 
 /// How many times the zone `name` ran, at any depth, in the frames that `view` has.
