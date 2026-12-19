@@ -264,29 +264,35 @@ impl Window for WinitWindow {
     }
 }
 
-/// The part of the platform that winit calls into.
+/// What winit's handler and the platform both reach. Each part is behind a cell of its own, borrowed for an
+/// instant and never across a call into anything else, so that the platform can be used from inside a callback
+/// (a turn of the app that a callback runs) without a borrow of the whole state in the way.
 #[derive(Default)]
-struct State {
-    windows: HashMap<WindowId, WinitWindow>,
-    by_winit: HashMap<winit::window::WindowId, WindowId>,
+struct Shared {
+    /// The windows by the program's id, as the handler reaches them: the platform keeps clones of these.
+    windows: RefCell<HashMap<WindowId, Rc<WinitWindow>>>,
+    by_winit: RefCell<HashMap<winit::window::WindowId, WindowId>>,
     /// Windows asked for and not made yet.
-    requests: Vec<(WindowId, WindowDesc)>,
-    /// What came of each request.
-    made: HashMap<WindowId, Result<(), Error>>,
-    events: VecDeque<Event>,
+    requests: RefCell<Vec<(WindowId, WindowDesc)>>,
+    /// What came of each request: the window, or why there is none.
+    made: RefCell<HashMap<WindowId, Result<Rc<WinitWindow>, Error>>>,
+    events: RefCell<VecDeque<Event>>,
     /// Windows that were asked to close from the program.
     closes: Rc<RefCell<Vec<WindowId>>>,
-    translator: Translator,
+    translator: RefCell<Translator>,
     /// How the screen readers reach the loop.
     proxy: Option<EventLoopProxy<Wake>>,
 }
 
-impl State {
+/// What winit calls into: the shared parts, and nothing of its own.
+struct Handler(Rc<Shared>);
+
+impl Shared {
     /// What the user did with the window, as the event of winit says.
-    fn input_events(&mut self, window: WindowId, event: &WindowEvent) -> Vec<InputEvent> {
-        let known = self.windows.get(&window);
-        let scale = known.map_or(1.0, |w| w.window.scale_factor());
-        let text_input = known.is_some_and(|w| w.text_input.get());
+    fn input_events(&self, window: WindowId, event: &WindowEvent) -> Vec<InputEvent> {
+        let known = self.windows.borrow().get(&window).cloned();
+        let scale = known.as_ref().map_or(1.0, |w| w.window.scale_factor());
+        let text_input = known.as_ref().is_some_and(|w| w.text_input.get());
 
         match event {
             WindowEvent::KeyboardInput { event: key, .. } => {
@@ -299,33 +305,40 @@ impl State {
                     key.repeat,
                     key.text.as_deref(),
                     text_input,
-                    self.translator.modifiers(),
+                    self.translator.borrow().modifiers(),
                 )
             }
-            _ => self
-                .translator
-                .translate(window, scale, event, elg_core::seconds_now()),
+            _ => self.translator.borrow_mut().translate(
+                window,
+                scale,
+                event,
+                elg_core::seconds_now(),
+            ),
         }
     }
 }
 
-impl State {
+impl Shared {
     /// What a screen reader did, as events of the program.
-    fn access_event(&mut self, event: accesskit_winit::Event) {
-        let Some(&window) = self.by_winit.get(&event.window_id) else {
+    fn access_event(&self, event: accesskit_winit::Event) {
+        let Some(window) = self.by_winit.borrow().get(&event.window_id).copied() else {
             return;
         };
 
         match event.window_event {
             accesskit_winit::WindowEvent::InitialTreeRequested => {
-                self.events.push_back(Event::AccessibilityRequested(window));
+                self.events
+                    .borrow_mut()
+                    .push_back(Event::AccessibilityRequested(window));
             }
             accesskit_winit::WindowEvent::AccessibilityDeactivated => {
-                self.events.push_back(Event::AccessibilityEnded(window));
+                self.events
+                    .borrow_mut()
+                    .push_back(Event::AccessibilityEnded(window));
             }
             accesskit_winit::WindowEvent::ActionRequested(request) => {
                 if let Some((target, action)) = access::action_of(&request) {
-                    self.events.push_back(Event::AccessRequested {
+                    self.events.borrow_mut().push_back(Event::AccessRequested {
                         window,
                         target,
                         action,
@@ -335,87 +348,92 @@ impl State {
         }
     }
 
-    /// Makes the windows that were asked for. It needs the active loop, which only callbacks have.
-    fn serve(&mut self, event_loop: &ActiveEventLoop) {
-        for (id, desc) in std::mem::take(&mut self.requests) {
-            let mut attributes = winit::window::Window::default_attributes()
-                .with_title(desc.title.clone())
-                .with_inner_size(LogicalSize::new(
-                    f64::from(desc.size.0),
-                    f64::from(desc.size.1),
-                ))
-                .with_resizable(desc.resizable)
-                .with_visible(false)
-                .with_fullscreen(desc.fullscreen.then_some(Fullscreen::Borderless(None)));
+    /// Makes the window `id` asks for, hidden, and puts it among the windows the handler knows. It needs the
+    /// active loop of winit, which a callback has and the program otherwise has not.
+    fn make_window(
+        &self,
+        event_loop: &ActiveEventLoop,
+        id: WindowId,
+        desc: &WindowDesc,
+    ) -> Result<Rc<WinitWindow>, Error> {
+        let mut attributes = winit::window::Window::default_attributes()
+            .with_title(desc.title.clone())
+            .with_inner_size(LogicalSize::new(
+                f64::from(desc.size.0),
+                f64::from(desc.size.1),
+            ))
+            .with_resizable(desc.resizable)
+            .with_visible(false)
+            .with_fullscreen(desc.fullscreen.then_some(Fullscreen::Borderless(None)));
 
-            if let Some((width, height)) = desc.min_size {
-                attributes = attributes
-                    .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
-            }
+        if let Some((width, height)) = desc.min_size {
+            attributes = attributes
+                .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
+        }
 
-            // A popup has no frame and shows through, as it is its own kind of window below.
-            if let Some(popup) = desc.popup {
-                attributes = popup_attributes(attributes, popup, event_loop);
-            } else {
-                attributes = chrome::apply(attributes, &desc);
-            }
+        // A popup has no frame and shows through, as it is its own kind of window below.
+        if let Some(popup) = desc.popup {
+            attributes = popup_attributes(attributes, popup, event_loop);
+        } else {
+            attributes = chrome::apply(attributes, desc);
+        }
 
-            let result = match event_loop.create_window(attributes) {
-                Ok(window) => {
-                    // A tooltip is only looked at: the pointer goes through it to the window below,
-                    // so that it does not leave the view that the tooltip is for.
-                    if desc.popup.is_some_and(|popup| popup.tooltip) {
-                        let _ = window.set_cursor_hittest(false);
-                    }
-
-                    // Before the window is shown; it is not, and nothing is asked of a screen reader
-                    // until it asks.
-                    let access = self
-                        .proxy
-                        .clone()
-                        .filter(|_| desc.popup.is_none())
-                        .map(|proxy| {
-                            accesskit_winit::Adapter::with_event_loop_proxy(
-                                event_loop, &window, proxy,
-                            )
-                        });
-
-                    // The content of this window covers its title bar, and the system's controls are
-                    // over it: they are put where they were asked to go.
-                    let controls = (desc.title_bar == TitleBar::Integrated && desc.popup.is_none())
-                        .then(|| {
-                            system_controls::SystemControls::new(
-                                &window,
-                                desc.system_controls_position,
-                            )
-                        })
-                        .flatten();
-
-                    self.by_winit.insert(window.id(), id);
-                    self.windows.insert(
-                        id,
-                        WinitWindow {
-                            id,
-                            window,
-                            shown: Cell::new(false),
-                            closes: self.closes.clone(),
-                            occluded: Cell::new(false),
-                            fullscreen_told: Cell::new(false),
-                            maximized_told: Cell::new(false),
-                            minimized_told: Cell::new(false),
-                            text_input: Cell::new(false),
-                            access: access.map(RefCell::new),
-                            popup_parent: desc.popup.map(|popup| popup.parent),
-                            controls,
-                        },
-                    );
-
-                    Ok(())
+        match event_loop.create_window(attributes) {
+            Ok(window) => {
+                // A tooltip is only looked at: the pointer goes through it to the window below,
+                // so that it does not leave the view that the tooltip is for.
+                if desc.popup.is_some_and(|popup| popup.tooltip) {
+                    let _ = window.set_cursor_hittest(false);
                 }
-                Err(error) => Err(Error::gpu(format!("could not make a window: {error}"))),
-            };
 
-            self.made.insert(id, result);
+                // Before the window is shown; it is not, and nothing is asked of a screen reader
+                // until it asks.
+                let access = self
+                    .proxy
+                    .clone()
+                    .filter(|_| desc.popup.is_none())
+                    .map(|proxy| {
+                        accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy)
+                    });
+
+                // The content of this window covers its title bar, and the system's controls are
+                // over it: they are put where they were asked to go.
+                let controls = (desc.title_bar == TitleBar::Integrated && desc.popup.is_none())
+                    .then(|| {
+                        system_controls::SystemControls::new(&window, desc.system_controls_position)
+                    })
+                    .flatten();
+
+                let made = Rc::new(WinitWindow {
+                    id,
+                    window,
+                    shown: Cell::new(false),
+                    closes: self.closes.clone(),
+                    occluded: Cell::new(false),
+                    fullscreen_told: Cell::new(false),
+                    maximized_told: Cell::new(false),
+                    minimized_told: Cell::new(false),
+                    text_input: Cell::new(false),
+                    access: access.map(RefCell::new),
+                    popup_parent: desc.popup.map(|popup| popup.parent),
+                    controls,
+                });
+
+                self.by_winit.borrow_mut().insert(made.window.id(), id);
+                self.windows.borrow_mut().insert(id, made.clone());
+
+                Ok(made)
+            }
+            Err(error) => Err(Error::gpu(format!("could not make a window: {error}"))),
+        }
+    }
+
+    /// Makes the windows that were asked for. It needs the active loop, which only callbacks have.
+    fn serve(&self, event_loop: &ActiveEventLoop) {
+        for (id, desc) in std::mem::take(&mut *self.requests.borrow_mut()) {
+            let result = self.make_window(event_loop, id, &desc);
+
+            self.made.borrow_mut().insert(id, result);
         }
 
         self.tell_fullscreen_changes();
@@ -429,7 +447,7 @@ impl State {
     /// likes: they are put back where they were asked to be, at every turn. A control that is
     /// where it should be is not touched.
     fn place_system_controls(&self) {
-        for window in self.windows.values() {
+        for window in self.windows.borrow().values() {
             if let Some(controls) = &window.controls {
                 controls.place();
             }
@@ -438,9 +456,9 @@ impl State {
 
     /// The end of a drop of files: winit tells each file, and not that there are no more, so it
     /// is told once the events that came together have all been seen.
-    fn tell_drops_complete(&mut self) {
-        for window in self.translator.finish_drops() {
-            self.events.push_back(Event::Input {
+    fn tell_drops_complete(&self) {
+        for window in self.translator.borrow_mut().finish_drops() {
+            self.events.borrow_mut().push_back(Event::Input {
                 window,
                 event: InputEvent::Drop(DropEvent::Complete),
             });
@@ -453,10 +471,10 @@ impl State {
     /// asked for until the window system acts (X11), it is that.
     /// A window system that does not say a window was minimized by telling that it cannot be seen
     /// is asked, as it is for fullscreen, and what changed is told as a change of visibility.
-    fn tell_minimized_changes(&mut self) {
+    fn tell_minimized_changes(&self) {
         let mut changes: Vec<(WindowId, bool)> = Vec::new();
 
-        for (id, window) in &self.windows {
+        for (id, window) in self.windows.borrow().iter() {
             let now = window.window.is_minimized().unwrap_or(false);
 
             if window.minimized_told.replace(now) != now {
@@ -466,7 +484,7 @@ impl State {
 
         changes.sort_by_key(|(id, _)| *id);
 
-        self.events.extend(
+        self.events.borrow_mut().extend(
             changes
                 .into_iter()
                 .map(|(window, visible)| Event::VisibilityChanged { window, visible }),
@@ -474,10 +492,10 @@ impl State {
     }
 
     /// winit has no event for a window being maximized either, and so it is asked as fullscreen is.
-    fn tell_maximized_changes(&mut self) {
+    fn tell_maximized_changes(&self) {
         let mut changes: Vec<(WindowId, bool)> = Vec::new();
 
-        for (id, window) in &self.windows {
+        for (id, window) in self.windows.borrow().iter() {
             let now = window.window.is_maximized();
 
             if window.maximized_told.replace(now) != now {
@@ -487,17 +505,17 @@ impl State {
 
         changes.sort_by_key(|(id, _)| *id);
 
-        self.events.extend(
+        self.events.borrow_mut().extend(
             changes
                 .into_iter()
                 .map(|(window, maximized)| Event::MaximizedChanged { window, maximized }),
         );
     }
 
-    fn tell_fullscreen_changes(&mut self) {
+    fn tell_fullscreen_changes(&self) {
         let mut changes: Vec<(WindowId, bool)> = Vec::new();
 
-        for (id, window) in &self.windows {
+        for (id, window) in self.windows.borrow().iter() {
             let now = window.window.fullscreen().is_some();
 
             if window.fullscreen_told.replace(now) != now {
@@ -508,7 +526,7 @@ impl State {
         // In the order the windows were made, so that what is told does not depend on the map.
         changes.sort_by_key(|(id, _)| *id);
 
-        self.events.extend(
+        self.events.borrow_mut().extend(
             changes
                 .into_iter()
                 .map(|(window, fullscreen)| Event::FullscreenChanged { window, fullscreen }),
@@ -516,26 +534,26 @@ impl State {
     }
 }
 
-impl ApplicationHandler<Wake> for State {
+impl ApplicationHandler<Wake> for Handler {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.serve(event_loop);
+        self.0.serve(event_loop);
     }
 
     fn new_events(&mut self, event_loop: &ActiveEventLoop, _cause: winit::event::StartCause) {
-        self.serve(event_loop);
+        self.0.serve(event_loop);
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Wake) {
         match event {
-            Wake::Plain => self.events.push_back(Event::Wake),
-            Wake::Access(event) => self.access_event(event),
+            Wake::Plain => self.0.events.borrow_mut().push_back(Event::Wake),
+            Wake::Access(event) => self.0.access_event(event),
         }
 
-        self.serve(event_loop);
+        self.0.serve(event_loop);
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.serve(event_loop);
+        self.0.serve(event_loop);
     }
 
     fn window_event(
@@ -544,20 +562,23 @@ impl ApplicationHandler<Wake> for State {
         winit_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
-        let Some(&window) = self.by_winit.get(&winit_id) else {
+        let shared = &self.0;
+        let Some(window) = shared.by_winit.borrow().get(&winit_id).copied() else {
             return;
         };
 
         // The adapter of the window sees every event of it, before the program does.
-        if let Some(known) = self.windows.get(&window)
+        let known = shared.windows.borrow().get(&window).cloned();
+
+        if let Some(known) = &known
             && let Some(access) = &known.access
         {
             access.borrow_mut().process_event(&known.window, &event);
         }
 
-        let inputs = self.input_events(window, &event);
+        let inputs = shared.input_events(window, &event);
 
-        self.events.extend(
+        shared.events.borrow_mut().extend(
             inputs
                 .into_iter()
                 .map(|event| Event::Input { window, event }),
@@ -576,7 +597,7 @@ impl ApplicationHandler<Wake> for State {
             WindowEvent::CloseRequested => Some(Event::CloseRequested(window)),
             WindowEvent::Focused(focused) => Some(Event::FocusChanged { window, focused }),
             WindowEvent::Occluded(occluded) => {
-                if let Some(known) = self.windows.get(&window) {
+                if let Some(known) = &known {
                     known.occluded.set(occluded);
                 }
 
@@ -593,7 +614,7 @@ impl ApplicationHandler<Wake> for State {
             _ => None,
         };
 
-        self.events.extend(mapped);
+        shared.events.borrow_mut().extend(mapped);
     }
 }
 
@@ -676,7 +697,10 @@ impl Clipboard for WinitClipboard {
 pub struct WinitPlatform {
     // The windows are dropped before the loop they were made in, and the claim on the process's
     // one event loop is let go of last.
-    state: State,
+    /// The windows this platform has been given, which it lends out as `&dyn Window`: the handler has
+    /// clones of the same ones.
+    windows: HashMap<WindowId, Rc<WinitWindow>>,
+    shared: Rc<Shared>,
     event_loop: EventLoop<Wake>,
     proxy: EventLoopProxy<Wake>,
     next_id: u32,
@@ -705,10 +729,11 @@ impl WinitPlatform {
         let proxy = event_loop.create_proxy();
 
         Ok(Self {
-            state: State {
+            windows: HashMap::new(),
+            shared: Rc::new(Shared {
                 proxy: Some(proxy.clone()),
-                ..State::default()
-            },
+                ..Shared::default()
+            }),
             event_loop,
             proxy,
             next_id: 1,
@@ -721,24 +746,26 @@ impl WinitPlatform {
     /// Turns the requests to close that the program made into events.
     fn collect_closes(&mut self) {
         let closes: Vec<WindowId> = self
-            .state
+            .shared
             .closes
             .borrow_mut()
             .drain(..)
-            .filter(|window| self.state.windows.contains_key(window))
+            .filter(|window| self.windows.contains_key(window))
             .collect();
 
-        self.state
+        self.shared
             .events
+            .borrow_mut()
             .extend(closes.into_iter().map(Event::CloseRequested));
     }
 
     /// Lets winit deliver what it has, waiting at most `timeout`.
     fn pump(&mut self, timeout: Option<Duration>) {
-        let status = self.event_loop.pump_app_events(timeout, &mut self.state);
+        let mut handler = Handler(self.shared.clone());
+        let status = self.event_loop.pump_app_events(timeout, &mut handler);
 
         if let PumpStatus::Exit(_) = status {
-            self.state.events.push_back(Event::Quit);
+            self.shared.events.borrow_mut().push_back(Event::Quit);
         }
     }
 }
@@ -748,13 +775,7 @@ impl WinitPlatform {
     /// system says. For tests of what is placed.
     #[doc(hidden)]
     pub fn outer_position_of(&self, window: WindowId) -> Option<(i32, i32)> {
-        let at = self
-            .state
-            .windows
-            .get(&window)?
-            .window
-            .outer_position()
-            .ok()?;
+        let at = self.windows.get(&window)?.window.outer_position().ok()?;
 
         Some((at.x, at.y))
     }
@@ -762,13 +783,7 @@ impl WinitPlatform {
     /// The same for the corner of the part of the window that has content.
     #[doc(hidden)]
     pub fn inner_position_of(&self, window: WindowId) -> Option<(i32, i32)> {
-        let at = self
-            .state
-            .windows
-            .get(&window)?
-            .window
-            .inner_position()
-            .ok()?;
+        let at = self.windows.get(&window)?.window.inner_position().ok()?;
 
         Some((at.x, at.y))
     }
@@ -779,7 +794,7 @@ impl Platform for WinitPlatform {
         let id = WindowId(self.next_id);
 
         self.next_id += 1;
-        self.state.requests.push((id, desc.clone()));
+        self.shared.requests.borrow_mut().push((id, desc.clone()));
 
         let deadline = Instant::now() + TIME_TO_MAKE_A_WINDOW;
 
@@ -787,31 +802,43 @@ impl Platform for WinitPlatform {
             self.collect_closes();
             self.pump(Some(Duration::from_millis(5)));
 
-            if let Some(result) = self.state.made.remove(&id) {
-                return result.map(|()| id);
+            let made = self.shared.made.borrow_mut().remove(&id);
+
+            if let Some(result) = made {
+                return result.map(|window| {
+                    self.windows.insert(id, window);
+
+                    id
+                });
             }
         }
 
-        self.state.requests.retain(|(request, _)| *request != id);
+        self.shared
+            .requests
+            .borrow_mut()
+            .retain(|(request, _)| *request != id);
 
         Err(Error::gpu("the window system did not make the window"))
     }
 
     fn destroy_window(&mut self, window: WindowId) {
-        self.state.translator.forget(window);
+        self.shared.translator.borrow_mut().forget(window);
 
-        if let Some(gone) = self.state.windows.remove(&window) {
-            self.state.by_winit.remove(&gone.window.id());
+        self.windows.remove(&window);
+
+        if let Some(gone) = self.shared.windows.borrow_mut().remove(&window) {
+            self.shared.by_winit.borrow_mut().remove(&gone.window.id());
         }
 
         // What was told of the window and not yet taken is of no use to whoever took it for gone.
-        self.state
+        self.shared
             .events
+            .borrow_mut()
             .retain(|event| event_window(event) != Some(window));
     }
 
     fn window(&self, window: WindowId) -> Option<&dyn Window> {
-        self.state.windows.get(&window).map(|w| w as &dyn Window)
+        self.windows.get(&window).map(|w| &**w as &dyn Window)
     }
 
     fn wait_event(&mut self, timeout: Option<Duration>) -> Option<Event> {
@@ -820,7 +847,7 @@ impl Platform for WinitPlatform {
         loop {
             self.collect_closes();
 
-            if let Some(event) = self.state.events.pop_front() {
+            if let Some(event) = self.shared.events.borrow_mut().pop_front() {
                 return Some(event);
             }
 
@@ -845,15 +872,15 @@ impl Platform for WinitPlatform {
     fn poll_event(&mut self) -> Option<Event> {
         self.collect_closes();
 
-        if self.state.events.is_empty() {
+        if self.shared.events.borrow().is_empty() {
             self.pump(Some(Duration::ZERO));
         }
 
-        self.state.events.pop_front()
+        self.shared.events.borrow_mut().pop_front()
     }
 
     fn update_accessibility(&mut self, window: WindowId, tree: &crate::AccessSnapshot) {
-        let Some(known) = self.state.windows.get(&window) else {
+        let Some(known) = self.windows.get(&window) else {
             return;
         };
         let scale = known.window.scale_factor() as f32;
@@ -899,7 +926,7 @@ impl Platform for WinitPlatform {
     }
 
     fn set_popup_frame(&self, popup: WindowId, frame: (f32, f32, f32, f32)) {
-        let windows = &self.state.windows;
+        let windows = &self.windows;
         let Some(popup_window) = windows.get(&popup) else {
             return;
         };
@@ -933,7 +960,7 @@ impl Platform for WinitPlatform {
     }
 
     fn usable_area(&self, window: WindowId) -> Option<(f32, f32, f32, f32)> {
-        let known = self.state.windows.get(&window)?;
+        let known = self.windows.get(&window)?;
         let origin = known.window.inner_position().ok()?;
         let monitor = known.window.current_monitor()?;
         let scale = known.window.scale_factor();
