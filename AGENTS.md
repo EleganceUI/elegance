@@ -186,7 +186,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - **Floating content.** Popovers, tooltips and menus are asked of the host of popups in the
   environment (`PopupHostKey`) when there is one, and then they are windows of their own
   (`elg-app`'s `run/popups.rs`: `open_popup`, `fit_popup`, and `run/menus.rs`, the modal menu stack); where there is none (X11
-  without a compositing manager, a Wayland compositor with `xdg_wm_base` older than 3, or `ELG_POPUP_WINDOWS=0`), they
+  without a compositing manager, a Wayland compositor with `xdg_wm_base` older than 3, `ELG_POPUP_WINDOWS=0`, and for now
+  all of macOS and Windows, which the C++ original makes windows of on every system: a gap), they
   are panels of the window's floating layer. Both paths must keep working. On Wayland a popup window is an
   `xdg_popup` of its parent (see winit, above): the app gives its place in the parent's points
   (`Platform::set_popup_frame`), the compositor moves it onto the screen if it would be off it and does not flip it,
@@ -236,8 +237,9 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   another system, and `ELG_INPUT_REQUIRED=1` makes a test that cannot make input fail. A Wayland session takes
   no input from a program, and there those tests say so and end well. Popups are windows of their own on X11 only
   where a compositing manager runs, and the virtual display has none: the tests set `ELG_POPUP_WINDOWS=1` (`0` forces
-  panels in the window). On macOS and Windows popups are panels in the window, so the tests of popups that are windows
-  say so and end well there.
+  panels in the window). On macOS and Windows popups are still panels in the window, which is a gap with the C++
+  original (it makes them windows of their own on every system): `menu_smoke` and `tooltip_smoke` say so and end well
+  there, and take their place in those systems' runs when that is built.
 - F7 (or Ctrl+F12, which some desktops take) shows or hides the performance overlay in every window of an app (`elg-app/src/perf_overlay/`): a graph of the
   last frame times, the rate, the median, 1 % and 0.1 % lows, the worst frame, the jitter and the late frames, frames built
   against shown, what each stage took (the UI build, the render thread's submit and present, the GPU where the adapter

@@ -6,9 +6,9 @@
 //! chooses the item.
 //!
 //! One program, as winit makes one event loop to a process and wants it on the main thread. With no display, a
-//! window system that shows a program no windows of other programs or makes no input (popups are panels in the
-//! window on macOS and Windows, and a Wayland session shows and takes nothing) it says so and ends well. Run it
-//! with `ELG_GPU_SOFTWARE=1`.
+//! window system that shows a program no windows of other programs or makes no input (popups are still panels in
+//! the window on macOS and Windows, a gap with the C++ original, and a Wayland session shows and takes nothing) it
+//! says so and ends well. Run it with `ELG_GPU_SOFTWARE=1`.
 
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;

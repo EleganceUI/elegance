@@ -13,11 +13,20 @@ fn run(program: &str, args: &[&str]) -> bool {
 }
 
 fn run_with(program: &str, args: &[&str], env: &[(&str, &str)]) -> bool {
-    Command::new(program)
-        .args(args)
-        .envs(env.iter().copied())
-        .status()
-        .is_ok_and(|s| s.success())
+    run_in(program, args, env, &[])
+}
+
+/// Runs a program with `env` set and the variables named in `unset` taken out.
+fn run_in(program: &str, args: &[&str], env: &[(&str, &str)], unset: &[&str]) -> bool {
+    let mut command = Command::new(program);
+
+    command.args(args).envs(env.iter().copied());
+
+    for name in unset {
+        command.env_remove(name);
+    }
+
+    command.status().is_ok_and(|s| s.success())
 }
 
 /// The layers that an app is made of, built for the browser (`wasm32-unknown-unknown`): the check that
@@ -62,12 +71,14 @@ fn have(program: &str) -> bool {
 /// of popups that are windows of their own say that they have nothing to check where popups are panels (macOS and
 /// Windows).
 fn window_smoke() -> bool {
-    let linux = cfg!(target_os = "linux");
+    // A virtual display is what makes a window system where there is none: Linux has `xvfb-run`, and the other
+    // systems do not need it, as they are in the session of a user.
+    let virtual_display = have("xvfb-run");
 
-    if linux && !have("xvfb-run") {
-        eprintln!("xtask: no xvfb-run, so the window smoke tests are not run");
-
-        return true;
+    if !virtual_display {
+        eprintln!(
+            "xtask: no xvfb-run, so the window tests run in the session as it is (and say so where there is no display)"
+        );
     }
 
     let tests = [
@@ -87,19 +98,24 @@ fn window_smoke() -> bool {
     let results: Vec<bool> = tests
         .iter()
         .flat_map(|(package, test)| {
-            let scales: &[&str] = if linux { &["1", "1.5"] } else { &[""] };
+            let scales: &[&str] = if virtual_display {
+                &["1", "1.5"]
+            } else {
+                &[""]
+            };
 
             scales
                 .iter()
-                .map(move |scale| window_test(linux, package, test, scale))
+                .map(move |scale| window_test(virtual_display, package, test, scale))
         })
         .collect();
 
     results.iter().all(|passed| *passed)
 }
 
-/// One window test, at one scale on Linux (`""` elsewhere, where the scale is the screen's).
-fn window_test(linux: bool, package: &str, test: &str, scale: &str) -> bool {
+/// One window test, at one scale in a virtual display (`""` in the session as it is, where the scale is the
+/// screen's).
+fn window_test(virtual_display: bool, package: &str, test: &str, scale: &str) -> bool {
     // What the window tests are of is behind a feature that nothing else turns on when only this
     // package is asked for.
     let cargo = [
@@ -115,7 +131,7 @@ fn window_test(linux: bool, package: &str, test: &str, scale: &str) -> bool {
 
     // The input that the tests make is Elegance's own, on every system: where the window system can be given
     // input (all of them but a Wayland session) a test that cannot make it fails and does not skip.
-    if !linux {
+    if !virtual_display {
         return run_with(
             cargo[0],
             &cargo[1..],
@@ -128,7 +144,9 @@ fn window_test(linux: bool, package: &str, test: &str, scale: &str) -> bool {
 
     args.extend(cargo);
 
-    run_with(
+    // A session of Wayland has `WAYLAND_DISPLAY`, which winit prefers to the virtual display: it is taken out, so that
+    // the windows are on the virtual one, where input can be made.
+    run_in(
         "xvfb-run",
         &args,
         // The test must not pass by skipping: an adapter that can present is required.
@@ -141,6 +159,7 @@ fn window_test(linux: bool, package: &str, test: &str, scale: &str) -> bool {
             ("WINIT_X11_SCALE_FACTOR", scale),
             ("ELG_INPUT_REQUIRED", "1"),
         ],
+        &["WAYLAND_DISPLAY", "WAYLAND_SOCKET"],
     )
 }
 
