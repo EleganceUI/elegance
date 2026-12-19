@@ -44,6 +44,7 @@ impl Run<'_> {
             frame_before: 0,
             refresh_told: None,
             refresh_asked: None,
+            posted_sizes: std::collections::VecDeque::new(),
             last_built: None,
             event_since: None,
             closed: false,

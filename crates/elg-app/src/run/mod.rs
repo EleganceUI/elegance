@@ -165,6 +165,9 @@ struct Live {
     /// When, on the clock of `seconds_now`, the screen was last asked how often it refreshes (none
     /// before the first frame).
     refresh_asked: Option<f64>,
+    /// The size in pixels of the frames posted that have no answer yet, by sequence: what an image that
+    /// was shown is compared with, to say how far behind the window it was.
+    posted_sizes: std::collections::VecDeque<(u64, (u32, u32))>,
     /// When, on the clock of `seconds_now`, a frame of this window was last built (none before the first).
     last_built: Option<f64>,
     /// When the oldest event that asks for a frame arrived and no frame has been built since, on the

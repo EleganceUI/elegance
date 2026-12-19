@@ -154,6 +154,18 @@ impl PerfOverlay {
                 all.back().copied().unwrap_or(0.0)
             )
         };
+        let behind = if history.behind.is_empty() {
+            "frame size behind window n/a".to_owned()
+        } else {
+            let all = &history.behind;
+            let mean = all.iter().sum::<u32>() as f32 / all.len() as f32;
+            let worst = all.iter().copied().max().unwrap_or(0);
+
+            format!(
+                "frame size behind window {} px (avg {mean:.1}, max {worst})",
+                all.back().copied().unwrap_or(0)
+            )
+        };
         let gpu = match timings.gpu_micros {
             0 => "gpu n/a".to_owned(),
             micros => format!("gpu {:.2} ms", micros as f32 / 1000.0),
@@ -206,6 +218,7 @@ impl PerfOverlay {
             ),
             (self.ui_line(), TEXT),
             (latency, TEXT),
+            (behind, TEXT),
             (gpu, TEXT),
             (usage, TEXT),
         ];

@@ -94,6 +94,15 @@ impl Run<'_> {
 
         live.frame_before = live.last_frame;
         live.last_frame = self.mailbox.post_frame(frame);
+
+        // Answered, or replaced by a newer frame that is answered, within a few frames.
+        live.posted_sizes
+            .push_back((live.last_frame, request.pixel_size));
+
+        while live.posted_sizes.len() > 64 {
+            live.posted_sizes.pop_front();
+        }
+
         self.perf
             .note_posted(render_id(id).0, live.last_frame, refresh_only, since);
 
@@ -198,7 +207,19 @@ impl Run<'_> {
         self.mailbox.take_results(&mut results, waiting);
 
         for result in results {
-            let window = self.live.iter().find(|w| render_id(w.id) == result.window);
+            let index = self
+                .live
+                .iter()
+                .position(|w| render_id(w.id) == result.window);
+            let posted = index.and_then(|index| self.posted_size(index, result.sequence));
+
+            if result.outcome == elg_render::FrameOutcome::Presented
+                && let (Some(index), Some(posted)) = (index, posted)
+            {
+                self.note_size_behind(index, posted);
+            }
+
+            let window = index.map(|index| &self.live[index]);
 
             if result.outcome == elg_render::FrameOutcome::Presented {
                 self.perf.note_shown(
@@ -216,6 +237,58 @@ impl Run<'_> {
                     .borrow_mut()
                     .resulted(result.sequence, result.outcome);
             }
+        }
+    }
+
+    /// The size, in pixels, of the frame `sequence` of the window at `index`, if it is known; the sizes of
+    /// that frame and of those posted before it are forgotten, as their answers are given.
+    fn posted_size(&mut self, index: usize, sequence: u64) -> Option<(u32, u32)> {
+        let sizes = &mut self.live[index].posted_sizes;
+        let mut found = None;
+
+        while let Some(&(posted, size)) = sizes.front() {
+            if posted > sequence {
+                break;
+            }
+
+            sizes.pop_front();
+
+            if posted == sequence {
+                found = Some(size);
+            }
+        }
+
+        found
+    }
+
+    /// An image of `posted` pixels was shown in the window at `index`: says how far that is behind the size the
+    /// window has now. The window system stretches an image that is not the size of the window until one is, so
+    /// this is what it had to stretch by, as far as this thread knows the size. A popup is drawn at the size it
+    /// is put at and not at the size the window has yet, so it is not measured.
+    fn note_size_behind(&mut self, index: usize, posted: (u32, u32)) {
+        let live = &self.live[index];
+
+        if live.popup.is_some() {
+            return;
+        }
+
+        let Some(window) = self
+            .platform
+            .as_deref()
+            .and_then(|platform| platform.window(live.id))
+        else {
+            return;
+        };
+        let behind = size_behind(posted, window.pixel_size());
+
+        self.perf.note_size_behind(render_id(live.id).0, behind);
+
+        // A plot counts each time it is made: the count is of the images shown behind the window.
+        if behind > 0 {
+            elg_core::profile::plot(
+                "frame size behind the window (pixels, shown as ms)",
+                i64::from(behind) * 1000,
+            );
         }
     }
 
@@ -307,5 +380,26 @@ impl Run<'_> {
             self.exit_error = Some(error);
             self.quit = true;
         }
+    }
+}
+
+/// How many pixels, along the side that is further off, an image of `frame` size is from a window of `window` size.
+fn size_behind(frame: (u32, u32), window: (u32, u32)) -> u32 {
+    frame.0.abs_diff(window.0).max(frame.1.abs_diff(window.1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_image_of_the_windows_size_is_not_behind_and_one_of_another_size_is_by_the_larger_difference()
+     {
+        assert_eq!(size_behind((300, 200), (300, 200)), 0);
+        assert_eq!(size_behind((300, 200), (303, 200)), 3);
+        assert_eq!(size_behind((300, 200), (300, 190)), 10);
+        // Along both sides: the larger. Smaller or larger than the window alike.
+        assert_eq!(size_behind((300, 200), (296, 215)), 15);
+        assert_eq!(size_behind((0, 0), (u32::MAX, 1)), u32::MAX);
     }
 }

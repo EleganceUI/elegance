@@ -42,6 +42,8 @@ struct History {
     last: FrameTimings,
     /// The time from an event to the image shown for it, in milliseconds, newest last.
     latencies: VecDeque<f32>,
+    /// How far each image shown was behind the size of the window when it was shown, in pixels, newest last.
+    behind: VecDeque<u32>,
 }
 
 /// How the UI thread spent a turn of its loop.
@@ -86,6 +88,12 @@ impl PerfOverlay {
         self.enabled
     }
 
+    /// Whether the times of frames are noted: for the panel, and for the profiler that says each second
+    /// where the time went, which has no panel.
+    fn recording(&self) -> bool {
+        self.enabled || elg_core::profile::profiling()
+    }
+
     /// Shows or hides the panel. What was collected is dropped when it goes, so that it starts from
     /// nothing, as the first time.
     pub fn toggle(&mut self, now: f64) {
@@ -122,7 +130,7 @@ impl PerfOverlay {
         refresh_only: bool,
         since: Option<f64>,
     ) {
-        if self.enabled
+        if self.recording()
             && let Some(since) = since
         {
             if self.posted_since.len() > 256 {
@@ -141,6 +149,21 @@ impl PerfOverlay {
         }
 
         self.refresh_frames.insert((window, sequence));
+    }
+
+    /// An image of `window` was shown `pixels` behind the size the window had then (0 when it was its size).
+    pub fn note_size_behind(&mut self, window: u32, pixels: u32) {
+        if !self.enabled {
+            return;
+        }
+
+        let history = self.windows.entry(window).or_default();
+
+        history.behind.push_back(pixels);
+
+        while history.behind.len() > 240 {
+            history.behind.pop_front();
+        }
     }
 
     /// The UI thread went round its loop once: `work` seconds of work, and `waited` seconds for the
@@ -163,7 +186,7 @@ impl PerfOverlay {
 
     /// An image of `window` was shown, as the render thread says, for the frame `sequence`.
     pub fn note_shown(&mut self, window: u32, sequence: u64, timings: FrameTimings, now: f64) {
-        if !self.enabled || timings.shown_at_micros == 0 {
+        if !self.recording() || timings.shown_at_micros == 0 {
             return;
         }
 
@@ -321,6 +344,32 @@ mod tests {
         let intervals: Vec<f32> = overlay.windows[&1].intervals.iter().copied().collect();
 
         assert_eq!(intervals, vec![13.0, 13.0, 13.0]);
+    }
+
+    #[test]
+    fn how_far_behind_the_window_each_image_was_is_kept_only_while_the_panel_is_on_and_only_the_newest()
+     {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.note_size_behind(1, 5);
+
+        assert!(overlay.windows.is_empty());
+
+        overlay.toggle(0.0);
+
+        for pixels in [0, 3, 12] {
+            overlay.note_size_behind(1, pixels);
+        }
+
+        let behind: Vec<u32> = overlay.windows[&1].behind.iter().copied().collect();
+
+        assert_eq!(behind, vec![0, 3, 12]);
+
+        for _ in 0..300 {
+            overlay.note_size_behind(1, 1);
+        }
+
+        assert_eq!(overlay.windows[&1].behind.len(), 240);
     }
 
     #[test]
