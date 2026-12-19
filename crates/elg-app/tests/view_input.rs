@@ -134,8 +134,10 @@ fn run_with(
     let scenes = Rc::new(RefCell::new(Vec::new()));
     let send = h.control.sender();
 
+    // Long enough for the first frames of a software adapter or of Metal, which make their pipelines as they first
+    // draw; a run that is right ends long before.
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(4));
+        std::thread::sleep(Duration::from_secs(30));
         send(Event::Quit);
     });
 
@@ -245,8 +247,10 @@ fn hover_that_waits_is_told_when_its_time_comes_though_nothing_else_wakes_the_lo
         _ => handle.quit(),
     });
 
-    // Told when it was due, and not when the run was ended from outside.
-    assert!(started.elapsed() < Duration::from_secs(3));
+    // Told when it was due, and not when the run was ended from outside, which `run` does after 30 s. The time is
+    // not that of the hover (half a second after the frame of the move): the first frames of a software adapter or
+    // of Metal are slow, and the last frame being blue says that the hover was told.
+    assert!(started.elapsed() < Duration::from_secs(20));
 
     assert_eq!(fill_of(&scenes[0]), ShapeStyle::Color(red()));
     assert_eq!(
@@ -504,7 +508,6 @@ fn a_caret_that_blinks_wakes_the_loop_for_a_frame_each_time_it_changes_with_noth
 
     let _one = one_at_a_time();
     let view = TextField::new("", State::new("ab".to_owned())).into_view();
-    let started = std::time::Instant::now();
     let (scenes, _) = run(view, move |number, send, handle| {
         if number == 1 {
             // A press puts the caret in, where Tab would have selected all of the text.
@@ -513,7 +516,10 @@ fn a_caret_that_blinks_wakes_the_loop_for_a_frame_each_time_it_changes_with_noth
             send(button(false, 30.0, 20.0));
         }
 
-        if started.elapsed() > Duration::from_millis(1300) {
+        // The frame of the focus and two more, which only the caret can ask for: they are waited for and not
+        // counted in a time, which a slow first frame would take. A caret that does not wake the loop leaves the
+        // run to the watchdog of `run`, and the assertion below fails.
+        if number >= 3 {
             handle.quit();
         }
     });

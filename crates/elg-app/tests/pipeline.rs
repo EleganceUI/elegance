@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 /// How long building a frame and showing an image each take.
 const STAGE: Duration = Duration::from_millis(10);
 
+/// How many frames the window is built before the run ends.
+const FRAMES: u64 = 40;
+
 #[test]
 fn a_window_that_animates_is_built_while_the_frame_before_is_drawn() {
     if !have_gpu() {
@@ -52,7 +55,10 @@ fn a_window_that_animates_is_built_while_the_frame_before_is_drawn() {
 
             marker.set(Some(first));
 
-            if first.elapsed() > Duration::from_millis(800) {
+            // A number of frames and not a time: the first frames of a software adapter or of Metal are slow,
+            // and a run of 800 ms from the first of them has built a handful. The deadline is for a window that
+            // stopped building, which fails and does not hang.
+            if built >= FRAMES || first.elapsed() > Duration::from_secs(60) {
                 handle.quit();
             }
 

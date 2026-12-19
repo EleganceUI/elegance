@@ -56,8 +56,12 @@ const SPAN: u32 = 200;
 const WIDTH: u32 = 60;
 const HEIGHT: u32 = 40;
 
-/// Runs an app for 400 ms whose window is a pixel wider at every frame when `resizing`, and otherwise keeps its
-/// size and says it animates, so that frames are built all the same.
+/// How many frames the window is built before the run ends: a number and not a time, as the first frames of a
+/// software adapter or of Metal are slow and a run of 400 ms from the first of them builds a handful.
+const FRAMES: usize = 30;
+
+/// Runs an app whose window is a pixel wider at every frame when `resizing`, and otherwise keeps its size and says it
+/// animates, so that frames are built all the same.
 fn run(resizing: bool) {
     let mut h = Harness::new();
     let handle = h.app.handle();
@@ -75,13 +79,14 @@ fn run(resizing: bool) {
 
     h.app.window(
         WindowDesc::new("behind").size(WIDTH as i32, HEIGHT as i32),
-        Counting::new(seen.clone(), move |_, _| {
+        Counting::new(seen.clone(), move |number, _| {
             let window = control.created.borrow()[0].0;
             let first = marker.get().unwrap_or_else(Instant::now);
 
             marker.set(Some(first));
 
-            if first.elapsed() > Duration::from_millis(400) {
+            // The deadline is for a window that stopped building, which fails and does not hang.
+            if number >= FRAMES || first.elapsed() > Duration::from_secs(60) {
                 handle.quit();
             } else if resizing {
                 frames += 1;
