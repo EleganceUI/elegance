@@ -12,6 +12,20 @@ impl Run<'_> {
                 self.mark_exposed(window);
             }
             Event::Resized { window, .. } | Event::ScaleChanged { window, .. } => {
+                // The size as told by a resize; after a change of scale, what the window has.
+                let told = match event {
+                    Event::Resized { pixel_size, .. } => Some(pixel_size),
+                    _ => self
+                        .platform
+                        .as_deref()
+                        .and_then(|platform| platform.window(window))
+                        .map(|window| window.pixel_size()),
+                };
+
+                if let Some(size) = told {
+                    self.note_size(window, size);
+                }
+
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
             }

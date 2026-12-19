@@ -32,6 +32,8 @@ impl Run<'_> {
             .set_supported(self.platform().supports_popups());
         state.open.set(true);
 
+        let first_size = self.platform().window(id).map(|window| window.pixel_size());
+
         self.live.push(Live {
             id,
             content,
@@ -45,6 +47,10 @@ impl Run<'_> {
             refresh_told: None,
             refresh_asked: None,
             posted_sizes: std::collections::VecDeque::new(),
+            sizes: first_size
+                .map(|size| (seconds_now(), size))
+                .into_iter()
+                .collect(),
             last_built: None,
             event_since: None,
             closed: false,

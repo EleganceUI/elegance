@@ -216,7 +216,7 @@ impl Run<'_> {
             if result.outcome == elg_render::FrameOutcome::Presented
                 && let (Some(index), Some(posted)) = (index, posted)
             {
-                self.note_size_behind(index, posted);
+                self.note_size_behind(index, posted, result.timings.shown_at_micros);
             }
 
             let window = index.map(|index| &self.live[index]);
@@ -261,29 +261,47 @@ impl Run<'_> {
         found
     }
 
-    /// An image of `posted` pixels was shown in the window at `index`: says how far that is behind the size the
-    /// window has now. The window system stretches an image that is not the size of the window until one is, so
-    /// this is what it had to stretch by, as far as this thread knows the size. A popup is drawn at the size it
-    /// is put at and not at the size the window has yet, so it is not measured.
-    fn note_size_behind(&mut self, index: usize, posted: (u32, u32)) {
+    /// The window with `id` has a size of `size` pixels, as this thread is told of it now.
+    pub(super) fn note_size(&mut self, id: WindowId, size: (u32, u32)) {
+        let Some(live) = self.live.iter_mut().find(|w| w.id == id) else {
+            return;
+        };
+
+        live.sizes.push_back((seconds_now(), size));
+
+        while live.sizes.len() > SIZES_KEPT {
+            live.sizes.pop_front();
+        }
+    }
+
+    /// An image of `posted` pixels was shown in the window at `index`, `shown_at_micros` on the clock of
+    /// `seconds_now`: says how far that was behind the size the window had then. The window system stretches an
+    /// image that is not the size of the window until one is, so this is how much it had to stretch.
+    ///
+    /// The size is the last this thread had been told of by the moment the image was shown, which is what it can
+    /// know: the window system may have sent a newer one that was not read yet, so an image can have been further
+    /// behind than this says. (A size read when the answer is taken would add the sizes that came after the image
+    /// was shown, which it was not behind.) A popup is drawn at the size it is put at and not at the size the
+    /// window has yet, so it is not measured.
+    fn note_size_behind(&mut self, index: usize, posted: (u32, u32), shown_at_micros: u64) {
         let live = &self.live[index];
 
         if live.popup.is_some() {
             return;
         }
 
-        let Some(window) = self
-            .platform
-            .as_deref()
-            .and_then(|platform| platform.window(live.id))
-        else {
+        // An image with no time to it is taken to have been shown now.
+        let shown_at = match shown_at_micros {
+            0 => seconds_now(),
+            micros => micros as f64 / 1_000_000.0,
+        };
+        let Some(behind) = behind_at(&live.sizes, posted, shown_at) else {
             return;
         };
-        let behind = size_behind(posted, window.pixel_size());
 
         self.perf.note_size_behind(render_id(live.id).0, behind);
 
-        // A plot counts each time it is made: the count is of the images shown behind the window.
+        // A plot counts each time it is made: the count is of the images shown behind their window.
         if behind > 0 {
             elg_core::profile::plot(
                 "frame size behind the window (pixels, shown as ms)",
@@ -383,6 +401,29 @@ impl Run<'_> {
     }
 }
 
+/// How many sizes of a window are kept: at a thousand resizes a second, half a second of them.
+const SIZES_KEPT: usize = 512;
+
+/// The size the window had at `at` seconds: the newest of `sizes` (oldest first, each with when it was told) that
+/// is not after it. None when `at` is before them all.
+fn size_at(sizes: &std::collections::VecDeque<(f64, (u32, u32))>, at: f64) -> Option<(u32, u32)> {
+    sizes
+        .iter()
+        .rev()
+        .find(|(told, _)| *told <= at)
+        .map(|(_, size)| *size)
+}
+
+/// How far behind its window an image of `posted` pixels that was shown at `shown_at` seconds was: by the size the
+/// window had then, not the one it has now. None when that is not known.
+fn behind_at(
+    sizes: &std::collections::VecDeque<(f64, (u32, u32))>,
+    posted: (u32, u32),
+    shown_at: f64,
+) -> Option<u32> {
+    size_at(sizes, shown_at).map(|window| size_behind(posted, window))
+}
+
 /// How many pixels, along the side that is further off, an image of `frame` size is from a window of `window` size.
 fn size_behind(frame: (u32, u32), window: (u32, u32)) -> u32 {
     frame.0.abs_diff(window.0).max(frame.1.abs_diff(window.1))
@@ -391,6 +432,32 @@ fn size_behind(frame: (u32, u32), window: (u32, u32)) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_size_a_window_had_when_an_image_was_shown_is_not_a_size_that_came_after() {
+        let sizes: std::collections::VecDeque<(f64, (u32, u32))> =
+            [(1.0, (300, 200)), (2.0, (310, 200)), (3.0, (330, 200))].into();
+
+        assert_eq!(
+            size_at(&sizes, 0.5),
+            None,
+            "before the first it is not known"
+        );
+        assert_eq!(size_at(&sizes, 1.0), Some((300, 200)));
+        assert_eq!(size_at(&sizes, 2.5), Some((310, 200)));
+        assert_eq!(size_at(&sizes, 9.0), Some((330, 200)));
+
+        // An image of 310 shown at 2.5 was the size of its window, though the window is 330 by the time the
+        // answer is read; one of 300 shown then was 10 behind.
+        assert_eq!(behind_at(&sizes, (310, 200), 2.5), Some(0));
+        assert_eq!(behind_at(&sizes, (300, 200), 2.5), Some(10));
+        assert_eq!(behind_at(&sizes, (310, 200), 0.5), None);
+        assert_eq!(
+            size_behind((310, 200), (330, 200)),
+            20,
+            "what reading it later would have said"
+        );
+    }
 
     #[test]
     fn an_image_of_the_windows_size_is_not_behind_and_one_of_another_size_is_by_the_larger_difference()
