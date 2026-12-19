@@ -400,11 +400,16 @@ impl GlyphAtlas {
 
     /// Empties the page, with fresh zeroed pixels so nothing of what was on it can bleed into a
     /// glyph's edge, and forgets every glyph.
-    fn start_over(&mut self, context: &GpuContext) {
+    ///
+    /// The glyphs that had arrived for `who` are forgotten, as this frame of its asks for what it needs again.
+    /// What had arrived for the others is not: their text that waited for those glyphs has still not been
+    /// drawn again, and it would never be if they were told of nothing. A glyph that is not on the page now
+    /// costs them one drawing of that text, which asks for it again.
+    fn start_over(&mut self, context: &GpuContext, who: Subscription) {
         self.packer.clear();
         self.known.clear();
 
-        for subscriber in self.subscribers.iter_mut().flatten() {
+        if let Some(subscriber) = self.subscriber_mut(who) {
             subscriber.arrived.clear();
         }
 
@@ -482,7 +487,7 @@ impl GlyphAtlas {
                 .any(|(key, known)| matches!(known, Known::Placed(_)) && !needed.contains(key));
 
             if holds_others {
-                self.start_over(context);
+                self.start_over(context, who);
                 self.fill(context, &keys, &mut fresh);
             }
 

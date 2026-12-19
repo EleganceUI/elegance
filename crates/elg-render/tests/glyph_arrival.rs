@@ -174,6 +174,65 @@ fn what_reaches_the_atlas_is_told_to_each_window_that_draws_from_it_on_its_own()
 }
 
 #[test]
+fn an_atlas_that_starts_over_for_one_window_still_owes_the_others_what_it_told_them_of() {
+    let Some(context) = context() else { return };
+    let (fonts, ids) = fonts(1);
+
+    // A page that holds about a dozen glyphs: eight letters fit, and eight others do not fit beside them.
+    let mut atlas = GlyphAtlas::new(&context, fonts.clone(), None, None, GlyphMode::Blocking);
+
+    atlas.limit_page(&context, 128, 128);
+
+    let scene_of = |letters: &str| {
+        let run = text(&fonts, ids[0], letters, 20.0, (2.0, 2.0), Color::WHITE);
+
+        (
+            Scene {
+                size: Size::new(400.0, 40.0),
+                scale: 1.0,
+                background: Color::BLACK,
+                commands: vec![run.clone()],
+            },
+            run,
+        )
+    };
+    let (early, early_run) = scene_of("ABCDEFGH");
+    let (later, _) = scene_of("IJKLMNOP");
+
+    let Command::Glyphs(run) = early_run else {
+        panic!("text is a run of glyphs");
+    };
+    let first_letter = elg_render::gpu::glyph_key(run.font, run.glyphs[0].glyph, run.kind);
+
+    let (first, second) = (atlas.subscribe(), atlas.subscribe());
+
+    // The first one draws the early letters, which are on the page. The second has not looked at them yet.
+    atlas.prepare(&context, &early, first);
+
+    assert!(atlas.placement(&first_letter).is_some());
+    assert!(atlas.has_arrived(second));
+
+    // The first one goes on to letters that do not fit beside those: the page starts over, and the early
+    // letters are not on it now.
+    atlas.prepare(&context, &later, first);
+
+    assert!(
+        atlas.placement(&first_letter).is_none(),
+        "the page started over"
+    );
+
+    // The second was told that the early letters had arrived and has not drawn them: it still is owed that,
+    // or its text that waited for them would never be drawn. (It is told of the new letters as well.)
+    let owed = atlas.take_arrived(second);
+
+    assert!(
+        owed.contains(&first_letter),
+        "the second forgot the early letters: {} glyphs are owed",
+        owed.len()
+    );
+}
+
+#[test]
 fn text_that_waited_for_its_glyphs_is_drawn_again_by_every_renderer_that_shares_the_atlas() {
     let Some(context) = context() else { return };
     let (fonts, ids) = fonts(1);
