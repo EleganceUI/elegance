@@ -1,4 +1,4 @@
-//! A real window resized again and again: each size is a new swapchain, and making it does not wait for
+//! A real window resized again and again: on Vulkan each size is a new swapchain, and making it does not wait for
 //! the device to go idle. The swapchain it replaces is retired and destroyed once the GPU is past it (the
 //! change to wgpu-hal in `third_party`), so a resize costs no refresh of the screen where waiting for the
 //! device waits for the image on it. What wgpu does is read from its own marks of its work
@@ -13,7 +13,7 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::windowing::WinitPlatform;
 use elg_platform::{Event, Platform, WindowDesc};
 use elg_render::display::{Command, RectCommand, Scene};
-use elg_render::gpu::{GpuOptions, RawWindow};
+use elg_render::gpu::{GpuContext, GpuOptions};
 use elg_render::{FrameMailbox, FrameOutcome, RenderCommand, RenderThread, WindowFrame, WindowId};
 use profiling::puffin::{self, GlobalFrameView, GlobalProfiler, Reader, ScopeCollection, Stream};
 use std::sync::Arc;
@@ -174,6 +174,12 @@ fn run() -> Result<(), String> {
         })
         .map_err(|e| e.to_string())?;
 
+    // Only Vulkan makes a swapchain for each size: DirectX 12 and Metal keep theirs and resize it, so what is counted
+    // below is of Vulkan alone, and elsewhere what is checked is that every size was shown.
+    let backend = GpuContext::new(GpuOptions::from_env())
+        .map(|context| context.info().backend)
+        .map_err(|e| e.to_string())?;
+
     let handles = platform
         .window(window)
         .ok_or("no window")?
@@ -182,7 +188,7 @@ fn run() -> Result<(), String> {
 
     // SAFETY: the window is kept until the render thread has removed it and stopped, as the end of this
     // function does in that order.
-    let raw = unsafe { RawWindow::new(handles.display, handles.window) };
+    let raw = unsafe { handles.raw_window() };
     let mailbox = Arc::new(FrameMailbox::new());
 
     let started = RenderThread::start(
@@ -234,21 +240,27 @@ fn run() -> Result<(), String> {
          retired swapchains destroyed"
     );
 
-    if made < SIZES as usize {
-        return Err(format!("{made} swapchains were made for {SIZES} sizes"));
-    }
+    if backend == wgpu::Backend::Vulkan {
+        if made < SIZES as usize {
+            return Err(format!("{made} swapchains were made for {SIZES} sizes"));
+        }
 
-    if waited > 0 {
-        return Err(format!(
-            "making {made} swapchains waited {waited} times for the device to go idle"
-        ));
-    }
+        if waited > 0 {
+            return Err(format!(
+                "making {made} swapchains waited {waited} times for the device to go idle"
+            ));
+        }
 
-    // Each is destroyed at an acquire once the GPU is past it: the last one or two may still be waiting.
-    if destroyed + 2 < made {
-        return Err(format!(
-            "{destroyed} of {made} replaced swapchains were destroyed: the rest are kept"
-        ));
+        // Each is destroyed at an acquire once the GPU is past it: the last one or two may still be waiting.
+        if destroyed + 2 < made {
+            return Err(format!(
+                "{destroyed} of {made} replaced swapchains were destroyed: the rest are kept"
+            ));
+        }
+    } else {
+        println!(
+            "resize_smoke: {backend:?} keeps its swapchain across sizes: every one of the {SIZES} sizes was shown, and no swapchain is counted"
+        );
     }
 
     // The window is removed in the order that keeps its handles valid; what is left of its swapchains goes
