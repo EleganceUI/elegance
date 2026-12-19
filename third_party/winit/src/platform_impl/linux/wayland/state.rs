@@ -16,6 +16,7 @@ use sctk::output::{OutputHandler, OutputState};
 use sctk::registry::{ProvidesRegistryState, RegistryState};
 use sctk::seat::pointer::ThemedPointer;
 use sctk::seat::SeatState;
+use sctk::shell::xdg::popup::{Popup, PopupConfigure, PopupHandler};
 use sctk::shell::xdg::window::{Window, WindowConfigure, WindowHandler};
 use sctk::shell::xdg::XdgShell;
 use sctk::shell::WaylandSurface;
@@ -306,6 +307,54 @@ impl WindowHandler for WinitState {
     }
 }
 
+// (Elegance) The popups: what the compositor says of an `xdg_popup` is told to its window as what
+// it says of a toplevel is told to its.
+impl PopupHandler for WinitState {
+    fn configure(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        popup: &Popup,
+        config: PopupConfigure,
+    ) {
+        let window_id = super::make_wid(popup.wl_surface());
+
+        let Some(window) = self.windows.get_mut().get(&window_id) else {
+            tracing::debug!("got configure for a popup that is gone: {window_id:?}");
+            return;
+        };
+
+        let pos = if let Some(pos) =
+            self.window_compositor_updates.iter().position(|update| update.window_id == window_id)
+        {
+            pos
+        } else {
+            self.window_compositor_updates.push(WindowCompositorUpdate::new(window_id));
+            self.window_compositor_updates.len() - 1
+        };
+
+        let resized = window.lock().unwrap().configure_popup(config);
+        self.window_compositor_updates[pos].resized |= resized;
+
+        // NOTE: as for a toplevel, the configure is answered by a commit, which winit leaves to the
+        // user: it is asked to redraw.
+        if let Some(requests) = self.window_requests.get_mut().get(&window_id) {
+            requests.redraw_requested.store(true, Ordering::Relaxed);
+        }
+
+        self.dispatched_events = true;
+    }
+
+    fn done(&mut self, _: &Connection, _: &QueueHandle<Self>, popup: &Popup) {
+        // The compositor dismissed it: the user is asked to close it, and the objects are destroyed
+        // with the window.
+        let window_id = super::make_wid(popup.wl_surface());
+
+        Self::queue_close(&mut self.window_compositor_updates, window_id);
+        self.dispatched_events = true;
+    }
+}
+
 impl OutputHandler for WinitState {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.output_state
@@ -433,3 +482,4 @@ sctk::delegate_registry!(WinitState);
 sctk::delegate_shm!(WinitState);
 sctk::delegate_xdg_shell!(WinitState);
 sctk::delegate_xdg_window!(WinitState);
+sctk::delegate_xdg_popup!(WinitState);

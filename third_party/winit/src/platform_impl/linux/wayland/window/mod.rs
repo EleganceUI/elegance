@@ -34,14 +34,19 @@ use super::state::WinitState;
 use super::types::xdg_activation::XdgActivationTokenData;
 use super::{ActiveEventLoop, WaylandError, WindowId};
 
+mod popup;
 pub(crate) mod state;
 
+pub use popup::Shell;
 pub use state::WindowState;
 
 /// The Wayland window.
 pub struct Window {
-    /// Reference to the underlying SCTK window.
-    window: SctkWindow,
+    /// The underlying SCTK window, which a popup has none of.
+    toplevel: Option<SctkWindow>,
+
+    /// The surface of the window, which is that of its toplevel or of its popup.
+    surface: WlSurface,
 
     /// Window id.
     window_id: WindowId,
@@ -83,6 +88,11 @@ impl Window {
         event_loop_window_target: &ActiveEventLoop,
         attributes: WindowAttributes,
     ) -> Result<Self, RootOsError> {
+        // (Elegance) A popup of another window is made on its own.
+        if attributes.platform_specific.popup.is_some() {
+            return popup::new(event_loop_window_target, attributes);
+        }
+
         let queue_handle = event_loop_window_target.queue_handle.clone();
         let mut state = event_loop_window_target.state.borrow_mut();
 
@@ -112,7 +122,7 @@ impl Window {
             &event_loop_window_target.queue_handle,
             &state,
             size,
-            window.clone(),
+            Shell::Toplevel(window.clone()),
             attributes.preferred_theme,
         );
 
@@ -217,7 +227,8 @@ impl Window {
         event_loop_awakener.ping();
 
         Ok(Self {
-            window,
+            surface: window.wl_surface().clone(),
+            toplevel: Some(window),
             display,
             monitors,
             window_id,
@@ -233,7 +244,9 @@ impl Window {
     }
 
     pub(crate) fn xdg_toplevel(&self) -> Option<NonNull<c_void>> {
-        NonNull::new(self.window.xdg_toplevel().id().as_ptr().cast())
+        let toplevel = self.toplevel.as_ref()?;
+
+        NonNull::new(toplevel.xdg_toplevel().id().as_ptr().cast())
     }
 }
 
@@ -440,7 +453,9 @@ impl Window {
             return;
         }
 
-        self.window.set_minimized();
+        if let Some(window) = &self.toplevel {
+            window.set_minimized();
+        }
     }
 
     #[inline]
@@ -456,10 +471,14 @@ impl Window {
 
     #[inline]
     pub fn set_maximized(&self, maximized: bool) {
+        let Some(window) = &self.toplevel else {
+            return;
+        };
+
         if maximized {
-            self.window.set_maximized()
+            window.set_maximized()
         } else {
-            self.window.unset_maximized()
+            window.unset_maximized()
         }
     }
 
@@ -496,9 +515,15 @@ impl Window {
                     PlatformMonitorHandle::X(_) => None,
                 });
 
-                self.window.set_fullscreen(output.as_ref())
+                if let Some(window) = &self.toplevel {
+                    window.set_fullscreen(output.as_ref())
+                }
             },
-            None => self.window.unset_fullscreen(),
+            None => {
+                if let Some(window) = &self.toplevel {
+                    window.unset_fullscreen()
+                }
+            },
         }
     }
 
@@ -583,7 +608,7 @@ impl Window {
 
     #[inline]
     pub fn set_cursor_hittest(&self, hittest: bool) -> Result<(), ExternalError> {
-        let surface = self.window.wl_surface();
+        let surface = &self.surface;
 
         if hittest {
             surface.set_input_region(None);
@@ -630,12 +655,12 @@ impl Window {
 
     #[inline]
     pub fn surface(&self) -> &WlSurface {
-        self.window.wl_surface()
+        &self.surface
     }
 
     #[inline]
     pub fn current_monitor(&self) -> Option<MonitorHandle> {
-        let data = self.window.wl_surface().data::<SurfaceData>()?;
+        let data = self.surface.data::<SurfaceData>()?;
         data.outputs().next().map(MonitorHandle::new)
     }
 
@@ -654,7 +679,7 @@ impl Window {
     #[inline]
     pub fn raw_window_handle_rwh_04(&self) -> rwh_04::RawWindowHandle {
         let mut window_handle = rwh_04::WaylandHandle::empty();
-        window_handle.surface = self.window.wl_surface().id().as_ptr() as *mut _;
+        window_handle.surface = self.surface.id().as_ptr() as *mut _;
         window_handle.display = self.display.id().as_ptr() as *mut _;
         rwh_04::RawWindowHandle::Wayland(window_handle)
     }
@@ -663,7 +688,7 @@ impl Window {
     #[inline]
     pub fn raw_window_handle_rwh_05(&self) -> rwh_05::RawWindowHandle {
         let mut window_handle = rwh_05::WaylandWindowHandle::empty();
-        window_handle.surface = self.window.wl_surface().id().as_ptr() as *mut _;
+        window_handle.surface = self.surface.id().as_ptr() as *mut _;
         rwh_05::RawWindowHandle::Wayland(window_handle)
     }
 
@@ -679,7 +704,7 @@ impl Window {
     #[inline]
     pub fn raw_window_handle_rwh_06(&self) -> Result<rwh_06::RawWindowHandle, rwh_06::HandleError> {
         Ok(rwh_06::WaylandWindowHandle::new({
-            let ptr = self.window.wl_surface().id().as_ptr();
+            let ptr = self.surface.id().as_ptr();
             std::ptr::NonNull::new(ptr as *mut _).expect("wl_surface will never be null")
         })
         .into())

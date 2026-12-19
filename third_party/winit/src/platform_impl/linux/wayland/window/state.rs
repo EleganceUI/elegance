@@ -22,9 +22,8 @@ use sctk::reexports::protocols::xdg::shell::client::xdg_toplevel::ResizeEdge as 
 
 use sctk::compositor::{CompositorState, Region, SurfaceData, SurfaceDataExt};
 use sctk::seat::pointer::{PointerDataExt, ThemedPointer};
-use sctk::shell::xdg::window::{DecorationMode, Window, WindowConfigure};
-use sctk::shell::xdg::XdgSurface;
-use sctk::shell::WaylandSurface;
+use sctk::shell::xdg::popup::{ConfigureKind, PopupConfigure};
+use sctk::shell::xdg::window::{DecorationMode, WindowConfigure};
 use sctk::shm::slot::SlotPool;
 use sctk::shm::Shm;
 use sctk::subcompositor::SubcompositorState;
@@ -43,6 +42,8 @@ use crate::platform_impl::wayland::seat::{
     PointerConstraintsState, WinitPointerData, WinitPointerDataExt, ZwpTextInputV3Ext,
 };
 use crate::platform_impl::wayland::state::{WindowCompositorUpdate, WinitState};
+
+use super::popup::Shell;
 
 #[cfg(feature = "sctk-adwaita")]
 pub type WinitFrame = sctk_adwaita::AdwaitaFrame<WinitState>;
@@ -151,8 +152,8 @@ pub struct WindowState {
     /// The value is the serial of the event triggered moved.
     has_pending_move: Option<u32>,
 
-    /// The underlying SCTK window.
-    pub window: Window,
+    /// The role of the window's surface: an SCTK toplevel, or (Elegance) a popup.
+    pub window: Shell,
 
     // NOTE: The spec says that destroying parent(`window` in our case), will unmap the
     // subsurfaces. Thus to achieve atomic unmap of the client, drop the decorations
@@ -169,7 +170,7 @@ impl WindowState {
         queue_handle: &QueueHandle<WinitState>,
         winit_state: &WinitState,
         initial_size: Size,
-        window: Window,
+        window: Shell,
         theme: Option<Theme>,
     ) -> Self {
         let compositor = winit_state.compositor_state.clone();
@@ -267,6 +268,11 @@ impl WindowState {
         shm: &Shm,
         subcompositor: &Option<Arc<SubcompositorState>>,
     ) -> bool {
+        // (Elegance) What a toplevel is configured by; a popup is by `configure_popup`.
+        let Some(toplevel) = self.window.toplevel() else {
+            return false;
+        };
+
         // NOTE: when using fractional scaling or wl_compositor@v6 the scaling
         // should be delivered before the first configure, thus apply it to
         // properly scale the physical sizes provided by the users.
@@ -281,7 +287,7 @@ impl WindowState {
                 && !self.csd_fails
         }) {
             match WinitFrame::new(
-                &self.window,
+                toplevel,
                 shm,
                 #[cfg(feature = "sctk-adwaita")]
                 self.compositor.clone(),
@@ -402,6 +408,37 @@ impl WindowState {
         }
     }
 
+    /// (Elegance) Where the window geometry starts in the content of the window: the place of its
+    /// frame, which is above and to the left of the content (so not positive), or 0, 0 without one.
+    pub fn geometry_origin(&self) -> (i32, i32) {
+        self.frame.as_ref().map_or((0, 0), |frame| frame.location())
+    }
+
+    /// (Elegance) Takes the configure of a popup: it is configured, and has the size that the
+    /// compositor gave it, which is the one that was asked for unless it could not be. Returns whether
+    /// the surface was sized again, which is told as a resize.
+    pub fn configure_popup(&mut self, configure: PopupConfigure) -> bool {
+        let Some(popup) = self.window.popup_mut() else {
+            return false;
+        };
+
+        popup.configured = true;
+
+        // The size it was asked for is not kept: what the compositor says is its size.
+        self.initial_size = None;
+
+        let size = LogicalSize::new(configure.width.max(1) as u32, configure.height.max(1) as u32);
+
+        // The first configure always sets the surface up (its window geometry and its viewport):
+        // nothing is drawn in a popup before it.
+        if matches!(configure.kind, ConfigureKind::Initial) || size != self.size {
+            self.resize(size);
+            true
+        } else {
+            false
+        }
+    }
+
     /// Compute the bounds for the inner size of the surface.
     fn inner_size_bounds(
         &self,
@@ -430,7 +467,10 @@ impl WindowState {
 
     /// Start interacting drag resize.
     pub fn drag_resize_window(&self, direction: ResizeDirection) -> Result<(), ExternalError> {
-        let xdg_toplevel = self.window.xdg_toplevel();
+        let Some(toplevel) = self.window.toplevel() else {
+            return Err(ExternalError::NotSupported(NotSupportedError::new()));
+        };
+        let xdg_toplevel = toplevel.xdg_toplevel();
 
         // TODO(kchibisov) handle touch serials.
         self.apply_on_pointer(|_, data| {
@@ -444,7 +484,10 @@ impl WindowState {
 
     /// Start the window drag.
     pub fn drag_window(&self) -> Result<(), ExternalError> {
-        let xdg_toplevel = self.window.xdg_toplevel();
+        let Some(toplevel) = self.window.toplevel() else {
+            return Err(ExternalError::NotSupported(NotSupportedError::new()));
+        };
+        let xdg_toplevel = toplevel.xdg_toplevel();
         // TODO(kchibisov) handle touch serials.
         self.apply_on_pointer(|_, data| {
             let serial = data.latest_button_serial();
@@ -467,10 +510,13 @@ impl WindowState {
         window_id: WindowId,
         updates: &mut Vec<WindowCompositorUpdate>,
     ) -> Option<bool> {
+        // (Elegance) Only a toplevel has a frame.
+        let toplevel = self.window.toplevel()?;
+
         match self.frame.as_mut()?.on_click(timestamp, click, pressed)? {
-            FrameAction::Minimize => self.window.set_minimized(),
-            FrameAction::Maximize => self.window.set_maximized(),
-            FrameAction::UnMaximize => self.window.unset_maximized(),
+            FrameAction::Minimize => toplevel.set_minimized(),
+            FrameAction::Maximize => toplevel.set_maximized(),
+            FrameAction::UnMaximize => toplevel.unset_maximized(),
             FrameAction::Close => WinitState::queue_close(updates, window_id),
             FrameAction::Move => self.has_pending_move = Some(serial),
             FrameAction::Resize(edge) => {
@@ -486,9 +532,9 @@ impl WindowState {
                     ResizeEdge::BottomRight => XdgResizeEdge::BottomRight,
                     _ => return None,
                 };
-                self.window.resize(seat, serial, edge);
+                toplevel.resize(seat, serial, edge);
             },
-            FrameAction::ShowMenu(x, y) => self.window.show_window_menu(seat, serial, (x, y)),
+            FrameAction::ShowMenu(x, y) => toplevel.show_window_menu(seat, serial, (x, y)),
             _ => (),
         };
 
@@ -518,7 +564,10 @@ impl WindowState {
             // If we have a cursor change, that means that cursor is over the decorations,
             // so try to apply move.
             if let Some(serial) = cursor.is_some().then_some(serial).flatten() {
-                self.window.move_(seat, serial);
+                if let Some(toplevel) = self.window.toplevel() {
+                    toplevel.move_(seat, serial);
+                }
+
                 None
             } else {
                 cursor
@@ -581,11 +630,19 @@ impl WindowState {
     /// Whether the window received initial configure event from the compositor.
     #[inline]
     pub fn is_configured(&self) -> bool {
-        self.last_configure.is_some()
+        match self.window.popup() {
+            Some(popup) => popup.configured,
+            None => self.last_configure.is_some(),
+        }
     }
 
     #[inline]
     pub fn is_decorated(&mut self) -> bool {
+        // (Elegance) A popup has no decorations.
+        if self.window.popup().is_some() {
+            return false;
+        }
+
         let csd = self
             .last_configure
             .as_ref()
@@ -670,6 +727,12 @@ impl WindowState {
 
     /// Try to resize the window when the user can do so.
     pub fn request_inner_size(&mut self, inner_size: Size) -> PhysicalSize<u32> {
+        // (Elegance) A popup is sized by its positioner, which the compositor answers with the size
+        // that it has.
+        if self.window.popup().is_some() {
+            return logical_to_physical_rounded(self.inner_size(), self.scale_factor());
+        }
+
         if self.last_configure.as_ref().map(Self::is_stateless).unwrap_or(true) {
             self.resize(inner_size.to_logical(self.scale_factor()))
         }
@@ -826,7 +889,10 @@ impl WindowState {
             .unwrap_or(size);
 
         self.min_inner_size = size;
-        self.window.set_min_size(Some(size.into()));
+
+        if let Some(toplevel) = self.window.toplevel() {
+            toplevel.set_min_size(Some(size.into()));
+        }
     }
 
     /// Set maximum inner window size.
@@ -839,7 +905,10 @@ impl WindowState {
         });
 
         self.max_inner_size = size;
-        self.window.set_max_size(size.map(Into::into));
+
+        if let Some(toplevel) = self.window.toplevel() {
+            toplevel.set_max_size(size.map(Into::into));
+        }
     }
 
     /// Set the CSD theme.
@@ -932,11 +1001,15 @@ impl WindowState {
     }
 
     pub fn show_window_menu(&self, position: LogicalPosition<u32>) {
+        let Some(toplevel) = self.window.toplevel() else {
+            return;
+        };
+
         // TODO(kchibisov) handle touch serials.
         self.apply_on_pointer(|_, data| {
             let serial = data.latest_button_serial();
             let seat = data.seat();
-            self.window.show_window_menu(seat, serial, position.into());
+            toplevel.show_window_menu(seat, serial, position.into());
         });
     }
 
@@ -987,12 +1060,17 @@ impl WindowState {
 
         self.decorate = decorate;
 
+        // (Elegance) A popup has none.
+        let Some(toplevel) = self.window.toplevel() else {
+            return;
+        };
+
         match self.last_configure.as_ref().map(|configure| configure.decoration_mode) {
             Some(DecorationMode::Server) if !self.decorate => {
                 // To disable decorations we should request client and hide the frame.
-                self.window.request_decoration_mode(Some(DecorationMode::Client))
+                toplevel.request_decoration_mode(Some(DecorationMode::Client))
             },
-            _ if self.decorate => self.window.request_decoration_mode(Some(DecorationMode::Server)),
+            _ if self.decorate => toplevel.request_decoration_mode(Some(DecorationMode::Server)),
             _ => (),
         }
 
@@ -1069,7 +1147,7 @@ impl WindowState {
 
         // NOTE: When fractional scaling is not used update the buffer scale.
         if self.fractional_scale.is_none() {
-            let _ = self.window.set_buffer_scale(self.scale_factor as _);
+            self.window.set_buffer_scale(self.scale_factor as _);
         }
 
         if let Some(frame) = self.frame.as_mut() {
@@ -1113,7 +1191,10 @@ impl WindowState {
             frame.set_title(&title);
         }
 
-        self.window.set_title(&title);
+        if let Some(toplevel) = self.window.toplevel() {
+            toplevel.set_title(&title);
+        }
+
         self.title = title;
     }
 

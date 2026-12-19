@@ -113,7 +113,10 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30. Its winit is not the one of
   crates.io but `third_party/winit`, as wgpu-hal is (below): the published 0.30.13, unchanged in the first commit that
   has it, and the changes of this repository on top, each a commit of its own (`git log -- third_party/winit`),
-  marked `(Elegance)` in the code. The version stays 0.30.13, so `accesskit_winit` builds from it too. To take another
+  marked `(Elegance)` in the code. Today there is one: on Wayland a window can be an `xdg_popup` of another
+  (`WindowAttributesExtWayland::with_popup`, moved with `WindowExtWayland::set_popup_rect`, and
+  `ActiveEventLoopExtWayland::supports_popups` says whether the compositor has them), which 0.30 has no way to make; it
+  follows the popups of winit 0.31. The version stays 0.30.13, so `accesskit_winit` builds from it too. To take another
   winit 0.30, extract it into `third_party/winit` and make the changes again, or drop those that it has itself.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.

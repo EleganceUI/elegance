@@ -19,7 +19,7 @@ use std::ptr::NonNull;
 
 use crate::event_loop::{ActiveEventLoop, EventLoop, EventLoopBuilder};
 use crate::monitor::MonitorHandle;
-use crate::window::{Window, WindowAttributes};
+use crate::window::{Window, WindowAttributes, WindowId};
 
 pub use crate::window::Theme;
 
@@ -27,6 +27,11 @@ pub use crate::window::Theme;
 pub trait ActiveEventLoopExtWayland {
     /// True if the [`ActiveEventLoop`] uses Wayland.
     fn is_wayland(&self) -> bool;
+
+    /// (Elegance) Whether windows can be made popups of others, with
+    /// [`WindowAttributesExtWayland::with_popup`]: the compositor's `xdg_wm_base` is of version 3 or
+    /// later, which is what moving a popup needs. False where the loop is not Wayland.
+    fn supports_popups(&self) -> bool;
 }
 
 impl ActiveEventLoopExtWayland for ActiveEventLoop {
@@ -34,18 +39,33 @@ impl ActiveEventLoopExtWayland for ActiveEventLoop {
     fn is_wayland(&self) -> bool {
         self.p.is_wayland()
     }
+
+    #[inline]
+    fn supports_popups(&self) -> bool {
+        self.p.supports_popups()
+    }
 }
 
 /// Additional methods on [`EventLoop`] that are specific to Wayland.
 pub trait EventLoopExtWayland {
     /// True if the [`EventLoop`] uses Wayland.
     fn is_wayland(&self) -> bool;
+
+    /// (Elegance) Whether windows can be made popups of others, as
+    /// [`ActiveEventLoopExtWayland::supports_popups`] says, for a loop that is not inside one of its
+    /// callbacks.
+    fn supports_popups(&self) -> bool;
 }
 
 impl<T: 'static> EventLoopExtWayland for EventLoop<T> {
     #[inline]
     fn is_wayland(&self) -> bool {
         self.event_loop.is_wayland()
+    }
+
+    #[inline]
+    fn supports_popups(&self) -> bool {
+        self.event_loop.window_target().p.supports_popups()
     }
 }
 
@@ -81,6 +101,12 @@ impl<T> EventLoopBuilderExtWayland for EventLoopBuilder<T> {
 pub trait WindowExtWayland {
     /// Returns `xdg_toplevel` of the window or [`None`] if the window is X11 window.
     fn xdg_toplevel(&self) -> Option<NonNull<c_void>>;
+
+    /// (Elegance) Puts a popup made with [`WindowAttributesExtWayland::with_popup`] at `rect`, which
+    /// is of the size it will have too: the compositor moves it and answers with the size it
+    /// gave it, as [`WindowEvent::Resized`](crate::event::WindowEvent::Resized). Does nothing for a
+    /// window that is not a popup.
+    fn set_popup_rect(&self, rect: PopupRect);
 }
 
 impl WindowExtWayland for Window {
@@ -94,6 +120,31 @@ impl WindowExtWayland for Window {
             crate::platform_impl::Window::Wayland(window) => window.xdg_toplevel(),
         }
     }
+
+    #[inline]
+    fn set_popup_rect(&self, rect: PopupRect) {
+        #[allow(clippy::single_match)]
+        match &self.window {
+            #[cfg(x11_platform)]
+            crate::platform_impl::Window::X(_) => (),
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(window) => window.set_popup_rect(rect),
+        }
+    }
+}
+
+/// (Elegance) Where a popup is: a rectangle in the logical points of its parent window, from the
+/// top left corner of the part of the parent that has content (what is inside its decorations).
+///
+/// The rectangle may reach outside the parent. A popup is placed at its corner: the compositor
+/// moves it onto the screen where it would be off it, and may then give it another position, but
+/// not another size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PopupRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// Additional methods on [`WindowAttributes`] that are specific to Wayland.
@@ -106,6 +157,18 @@ pub trait WindowAttributesExtWayland {
     /// For details about application ID conventions, see the
     /// [Desktop Entry Spec](https://specifications.freedesktop.org/desktop-entry-spec/desktop-entry-spec-latest.html#desktop-file-id)
     fn with_name(self, general: impl Into<String>, instance: impl Into<String>) -> Self;
+
+    /// (Elegance) Makes the window an `xdg_popup` of the window `parent`, put at `rect`.
+    ///
+    /// A popup has no decorations, is above its parent, moves with it, and is given no keyboard focus
+    /// (it has no grab). The parent has to be a Wayland window of this event loop that is not
+    /// closed, and making the window fails where [`ActiveEventLoopExtWayland::supports_popups`] is
+    /// false. A popup of a popup is the same: it is closed before the popup it belongs to. When
+    /// the compositor dismisses a popup, the window gets
+    /// [`WindowEvent::CloseRequested`](crate::event::WindowEvent::CloseRequested).
+    ///
+    /// The window's own size is `rect`'s, not `inner_size`'s.
+    fn with_popup(self, parent: WindowId, rect: PopupRect) -> Self;
 }
 
 impl WindowAttributesExtWayland for WindowAttributes {
@@ -113,6 +176,12 @@ impl WindowAttributesExtWayland for WindowAttributes {
     fn with_name(mut self, general: impl Into<String>, instance: impl Into<String>) -> Self {
         self.platform_specific.name =
             Some(crate::platform_impl::ApplicationName::new(general.into(), instance.into()));
+        self
+    }
+
+    #[inline]
+    fn with_popup(mut self, parent: WindowId, rect: PopupRect) -> Self {
+        self.platform_specific.popup = Some(crate::platform_impl::PopupAttributes { parent, rect });
         self
     }
 }

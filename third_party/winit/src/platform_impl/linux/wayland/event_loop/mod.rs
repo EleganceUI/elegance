@@ -656,6 +656,14 @@ pub struct ActiveEventLoop {
 }
 
 impl ActiveEventLoop {
+    /// (Elegance) Whether a window can be a popup: moving one is `xdg_popup.reposition`, since 3 of
+    /// `xdg_wm_base`.
+    pub(crate) fn supports_popups(&self) -> bool {
+        use sctk::reexports::client::Proxy;
+
+        self.state.borrow().xdg_shell.xdg_wm_base().version() >= 3
+    }
+
     pub(crate) fn set_control_flow(&self, control_flow: ControlFlow) {
         self.control_flow.set(control_flow)
     }

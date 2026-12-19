@@ -69,10 +69,21 @@ impl ApplicationName {
     }
 }
 
+/// (Elegance) What makes a Wayland window a popup of another: see
+/// [`WindowAttributesExtWayland::with_popup`](crate::platform::wayland::WindowAttributesExtWayland::with_popup).
+#[cfg(wayland_platform)]
+#[derive(Clone, Copy, Debug)]
+pub struct PopupAttributes {
+    pub parent: crate::window::WindowId,
+    pub rect: crate::platform::wayland::PopupRect,
+}
+
 #[derive(Clone, Debug)]
 pub struct PlatformSpecificWindowAttributes {
     pub name: Option<ApplicationName>,
     pub activation_token: Option<ActivationToken>,
+    #[cfg(wayland_platform)]
+    pub popup: Option<PopupAttributes>,
     #[cfg(x11_platform)]
     pub x11: X11WindowAttributes,
 }
@@ -96,6 +107,8 @@ impl Default for PlatformSpecificWindowAttributes {
         Self {
             name: None,
             activation_token: None,
+            #[cfg(wayland_platform)]
+            popup: None,
             #[cfg(x11_platform)]
             x11: X11WindowAttributes {
                 visual_id: None,
@@ -864,6 +877,18 @@ impl ActiveEventLoop {
         match *self {
             #[cfg(wayland_platform)]
             ActiveEventLoop::Wayland(_) => true,
+            #[cfg(x11_platform)]
+            _ => false,
+        }
+    }
+
+    /// (Elegance) Whether the compositor can have popups: see
+    /// [`ActiveEventLoopExtWayland::supports_popups`](crate::platform::wayland::ActiveEventLoopExtWayland::supports_popups).
+    #[inline]
+    pub fn supports_popups(&self) -> bool {
+        match self {
+            #[cfg(wayland_platform)]
+            ActiveEventLoop::Wayland(evlp) => evlp.supports_popups(),
             #[cfg(x11_platform)]
             _ => false,
         }
