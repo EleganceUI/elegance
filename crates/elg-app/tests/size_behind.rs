@@ -47,10 +47,14 @@ fn times(name: &str) -> usize {
         .count()
 }
 
-/// How many pixels wider than its first the window gets, one pixel at a frame, before it is as it was. Frames are
-/// built a thousand times a second on a fast machine: a window a pixel wider for each would pass 8192 pixels, which
-/// is as wide as a render target gets, and nothing would be shown.
+/// How many pixels wider than its first the window gets, one pixel at a frame, before it is as it was: whatever
+/// the rate of the frames, the window never gets as wide as a render target can be (8192 pixels), where nothing
+/// would be shown.
 const SPAN: u32 = 200;
+
+/// The size the window starts at, in points.
+const WIDTH: u32 = 60;
+const HEIGHT: u32 = 40;
 
 /// Runs an app for 400 ms whose window is a pixel wider at every frame when `resizing`, and otherwise keeps its
 /// size and says it animates, so that frames are built all the same.
@@ -63,8 +67,14 @@ fn run(resizing: bool) {
     let marker = started.clone();
     let mut frames = 0_u32;
 
+    // A screen of 60 Hz, as a person's is: a window that is changed is built a frame in each refresh, and the new size
+    // is told in the turn after one, long before the image of the frame is drawn and shown. A screen that says it is
+    // very fast, as the fake one does if it is not told, has the window built thousands of times a second, and the
+    // run forgets the sizes of the frames that are not answered within 64.
+    h.control.initial_refresh_millihertz.set(Some(60_000));
+
     h.app.window(
-        WindowDesc::new("behind").size(60, 40),
+        WindowDesc::new("behind").size(WIDTH as i32, HEIGHT as i32),
         Counting::new(seen.clone(), move |_, _| {
             let window = control.created.borrow()[0].0;
             let first = marker.get().unwrap_or_else(Instant::now);
@@ -76,7 +86,7 @@ fn run(resizing: bool) {
             } else if resizing {
                 frames += 1;
 
-                control.resize(window, (60 + frames % SPAN, 40));
+                control.resize(window, (WIDTH + frames % SPAN, HEIGHT));
             }
 
             // Not resizing, it animates, which is a reason for a frame at every turn.
