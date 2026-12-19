@@ -15,6 +15,7 @@ use x11rb::protocol::xproto::ConnectionExt;
 use x11rb::rust_connection::RustConnection;
 
 /// The name of the selection that a compositing manager owns for `screen`.
+#[cfg(target_os = "linux")]
 pub(super) fn selection_name(screen: usize) -> String {
     format!("_NET_WM_CM_S{screen}")
 }
@@ -79,6 +80,7 @@ impl Compositor {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn the_selection_of_a_compositing_manager_is_named_by_the_screen() {
         assert_eq!(selection_name(0), "_NET_WM_CM_S0");

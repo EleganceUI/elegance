@@ -18,6 +18,9 @@ winit = { version = "0.30", optional = true }
 # The tree for screen readers: through the winit adapter, which needs the winit of this crate.
 accesskit = { version = "0.25", optional = true }
 accesskit_winit = { version = "0.34", optional = true }
+# Frames in GPU memory (gpu_image): the device of the renderer, which the importer of each system (Vulkan, Metal,
+# DX12) hands a texture to.
+wgpu = { workspace = true, optional = true }
 
 # The web: a page is the window system (`web`), with no thread to wait on.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -59,8 +62,7 @@ v4l = { workspace = true, optional = true }
 gstreamer = { workspace = true, optional = true }
 gstreamer-app = { workspace = true, optional = true }
 gstreamer-video = { workspace = true, optional = true }
-# Frames in GPU memory (gpu_image): the device of the renderer, and Vulkan to import into it.
-wgpu = { workspace = true, optional = true }
+# Frames in GPU memory (gpu_image): Vulkan to import into the device of the renderer.
 ash = { workspace = true, optional = true }
 # Whether the X server has a compositing manager (windows/compositor.rs), which popups as windows need. The
 # version that winit uses, which is in the lock already.
