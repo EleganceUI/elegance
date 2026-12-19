@@ -1,0 +1,281 @@
+//! A window that the window system's clock paces is built once for each tick of it: one frame is posted, the next
+//! is not built until the display says it is ready (`Event::FrameDue`), the render thread says that the frame was
+//! not presented, or the time for the tick is up. Nothing sleeps for the window, and the fake system here sends
+//! the ticks when a test says.
+//!
+//! The tests do not race a clock: each gives the window the time for its tick that makes the way the gate was
+//! opened the only way it can have been (a very long one, to show that a tick or an answer opened it; a short one, to
+//! show that the time did), waits for frames by their number and not by the time they take, and gives the run a long
+//! deadline, as the first frames of a software adapter are slow.
+
+mod common;
+
+use common::*;
+use elg_app::{FrameClock, WindowDesc};
+use elg_core::profile::{self, Profiler};
+use elg_platform::Event;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// How long a run may take: a window that stopped building fails and does not hang.
+const DEADLINE: Duration = Duration::from_secs(60);
+
+/// Counts how often each zone ran: what `ELG_PROFILE=1` says each second, which is how a run on a compositor tells
+/// what let each frame through.
+struct Counts;
+
+static COUNTS: Mutex<Vec<(&'static str, usize)>> = Mutex::new(Vec::new());
+
+impl Profiler for Counts {
+    fn zone_begin(&self, name: &'static str) {
+        let mut counts = COUNTS.lock().unwrap_or_else(PoisonError::into_inner);
+
+        match counts.iter_mut().find(|(known, _)| *known == name) {
+            Some((_, runs)) => *runs += 1,
+            None => counts.push((name, 1)),
+        }
+    }
+
+    fn zone_end(&self) {}
+
+    fn plot(&self, _name: &'static str, _value: i64) {}
+
+    fn frame_mark(&self) {}
+
+    fn message(&self, _text: &str) {}
+}
+
+static COUNTER: Counts = Counts;
+
+/// Starts counting the zones from nothing. Called with the lock of the loops held, so that one run counts alone.
+fn count_zones() {
+    profile::set_profiler(&COUNTER);
+    COUNTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clear();
+}
+
+/// How many times the zone `name` ran since `count_zones`.
+fn runs_of(name: &str) -> usize {
+    let counts = COUNTS.lock().unwrap_or_else(PoisonError::into_inner);
+
+    counts
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map_or(0, |(_, runs)| *runs)
+}
+
+/// A time for the tick that no test waits for.
+const NEVER: Duration = Duration::from_secs(600);
+
+/// Runs a window that the clock paces, changed at every build (it is given another size) or, with `animating`, that
+/// says it animates at every build, with `drive` running on a thread of its own: it is told when each frame is built,
+/// and sends ticks and ends the run when it likes. `gate_timeout` is how long the window waits for a tick. Says when
+/// each frame was built, and how many ticks were asked for.
+fn run_with_clock(
+    animating: bool,
+    gate_timeout: Duration,
+    drive: impl FnOnce(mpsc::Receiver<Instant>, Box<dyn Fn(Event) + Send>, elg_app::AppHandle)
+    + Send
+    + 'static,
+) -> (Vec<Instant>, u32) {
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let send = h.control.sender();
+    let (told, heard) = mpsc::channel();
+    let seen = Rc::new(Seen::default());
+    let times: Rc<RefCell<Vec<Instant>>> = Rc::default();
+    let recorded = times.clone();
+    let mut width = 60;
+    let began = Instant::now();
+
+    h.app.set_frame_clock(FrameClock::Display);
+    h.app.set_gate_timeout(gate_timeout);
+    h.control.initial_frame_clock.set(true);
+
+    h.app.window(
+        WindowDesc::new("clocked").size(60, 40),
+        Counting::new(seen, move |_, _| {
+            let window = control.created.borrow()[0].0;
+            let now = Instant::now();
+
+            recorded.borrow_mut().push(now);
+            let _ = told.send(now);
+
+            if began.elapsed() > DEADLINE {
+                handle.quit();
+            }
+
+            if !animating {
+                width += 1;
+
+                control.resize(window, (width, 40));
+            }
+
+            animating
+        }),
+    );
+
+    // The run ends when the driver does, whatever it ends with: a check that fails there must not leave a window
+    // that waits for a tick that nothing sends.
+    let quit = h.app.handle();
+    let ender = h.app.handle();
+    let driver = std::thread::spawn(move || {
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drive(heard, Box::new(send), quit)
+        }));
+
+        ender.quit();
+
+        outcome
+    });
+
+    h.run().expect("the run ends well");
+
+    if let Err(panic) = driver.join().expect("the driver thread") {
+        std::panic::resume_unwind(panic);
+    }
+
+    let window = h.control.created.borrow()[0].0;
+    let expected = h.control.log(window).frames_expected.get();
+    let times = times.borrow().clone();
+
+    (times, expected)
+}
+
+#[test]
+fn a_window_with_a_clock_is_not_built_again_until_its_tick_comes() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    count_zones();
+
+    let (built, expected) = run_with_clock(false, NEVER, |heard, send, quit| {
+        let window = elg_platform::WindowId(1);
+        let mut early = 0;
+
+        heard.recv_timeout(DEADLINE).expect("the first frame");
+
+        // The window changes at every build and its time is out of reach, so a frame that is built can only have
+        // been let through by a tick: after each, the window is left alone, and the next is built when the tick is sent.
+        for _ in 0..5 {
+            std::thread::sleep(Duration::from_millis(300));
+
+            while heard.try_recv().is_ok() {
+                early += 1;
+            }
+
+            send(Event::FrameDue(window));
+            heard
+                .recv_timeout(DEADLINE)
+                .expect("a frame after the tick");
+        }
+
+        quit.quit();
+
+        assert_eq!(early, 0, "{early} frames were built before the tick");
+    });
+
+    // One tick was asked for before each frame that was posted, and none was posted that was not asked for.
+    assert_eq!(built.len(), 6);
+    assert_eq!(expected, 6);
+
+    // What the profiler says: each of the five frames after the first was let through by a tick.
+    assert_eq!(runs_of("gate opened by the tick"), 5);
+    assert_eq!(runs_of("gate opened by its time"), 0);
+    assert_eq!(runs_of("gate opened by a frame not presented"), 0);
+}
+
+#[test]
+fn a_tick_that_never_comes_is_waited_for_until_the_time_is_up_and_no_longer() {
+    if !have_gpu() {
+        return;
+    }
+
+    const TIME: Duration = Duration::from_millis(200);
+
+    let _one = one_at_a_time();
+
+    count_zones();
+
+    let (built, _) = run_with_clock(false, TIME, |heard, _send, quit| {
+        // No tick is sent: six frames are built, which only the time can have let through.
+        for _ in 0..6 {
+            heard.recv_timeout(DEADLINE).expect("a frame");
+        }
+
+        quit.quit();
+    });
+
+    assert!(built.len() >= 6, "{} frames", built.len());
+
+    let mut gaps: Vec<Duration> = built.windows(2).map(|pair| pair[1] - pair[0]).collect();
+
+    gaps.sort();
+
+    // A frame is built at least the time after the one before (a little less: the gate is closed when a frame is
+    // posted, a few moments after it was built). Waiting for the tick for ever would build no frame, which the
+    // wait above does not allow, and not waiting would build them at every turn.
+    let typical = gaps[gaps.len() / 2];
+
+    assert!(
+        typical >= TIME * 3 / 4,
+        "the frames were built {typical:?} apart, and the time for a tick is {TIME:?}"
+    );
+
+    // What the profiler says: the frames were let through by the time, and no tick came.
+    assert!(runs_of("gate opened by its time") >= 5);
+    assert_eq!(runs_of("gate opened by the tick"), 0);
+}
+
+#[test]
+fn a_frame_that_was_not_presented_has_no_tick_to_wait_for() {
+    if !have_gpu() {
+        return;
+    }
+
+    /// How many frames are built while the window is hidden, and with no tick.
+    const FRAMES: usize = 20;
+
+    let _one = one_at_a_time();
+
+    count_zones();
+
+    let (built, _) = run_with_clock(true, NEVER, |heard, send, quit| {
+        let window = elg_platform::WindowId(1);
+
+        // The frame that was built at once has been shown, and its tick is waited for.
+        heard.recv_timeout(DEADLINE).expect("the first frame");
+
+        // The window is hidden, and the tick that is sent ends the wait for that frame. The frame that it lets
+        // through is answered as not presented: there is no tick to come for it, and the next is built at once, and
+        // so on, with no tick and no time that ends (it is out of reach).
+        send(Event::VisibilityChanged {
+            window,
+            visible: false,
+        });
+        send(Event::FrameDue(window));
+
+        for _ in 0..FRAMES {
+            heard
+                .recv_timeout(DEADLINE)
+                .expect("a frame of the hidden window");
+        }
+
+        quit.quit();
+    });
+
+    assert!(built.len() > FRAMES, "{} frames", built.len());
+
+    // What the profiler says: each frame after the tick was let through by the answer that its own was not shown.
+    assert!(runs_of("gate opened by a frame not presented") >= FRAMES - 1);
+    assert_eq!(runs_of("gate opened by its time"), 0);
+}

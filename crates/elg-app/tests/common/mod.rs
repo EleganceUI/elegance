@@ -75,6 +75,10 @@ pub struct WindowLog {
     pub refresh_millihertz: Cell<Option<u32>>,
     /// How many times the app asked how often the screen refreshes.
     pub refresh_asked: Cell<u32>,
+    /// Whether the window system gives the window a clock of its own, which a test says.
+    pub has_frame_clock: Cell<bool>,
+    /// How many ticks of the clock the app asked for, one before each frame it posted.
+    pub frames_expected: Cell<u32>,
 }
 
 pub struct FakeWindow {
@@ -97,6 +101,16 @@ impl Window for FakeWindow {
 
     fn scale(&self) -> f32 {
         self.scale.get()
+    }
+
+    fn has_frame_clock(&self) -> bool {
+        self.log.has_frame_clock.get()
+    }
+
+    fn expect_frame_due(&self) {
+        self.log
+            .frames_expected
+            .set(self.log.frames_expected.get() + 1);
     }
 
     fn visible(&self) -> bool {
@@ -222,6 +236,9 @@ pub struct Control {
     /// How often the screen of a window made from now on refreshes, thousandths of a hertz; none for
     /// the fake screen's own, which is very fast.
     pub initial_refresh_millihertz: Cell<Option<u32>>,
+    /// Whether a window made from now on has a clock of the window system's own: it is told of its ticks only
+    /// when a test sends `Event::FrameDue`.
+    pub initial_frame_clock: Cell<bool>,
     /// The accent colour that the fake system has, and how many times the app asked for it.
     pub accent: Cell<Option<Color>>,
     pub accent_asked: Cell<u32>,
@@ -422,6 +439,8 @@ impl Platform for FakePlatform {
         log.dark_mode.set(self.control.initial_dark_mode.get());
         log.refresh_millihertz
             .set(self.control.initial_refresh_millihertz.get());
+        log.has_frame_clock
+            .set(self.control.initial_frame_clock.get());
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let shared = Rc::new(FakeWindowShared {

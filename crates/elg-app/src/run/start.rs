@@ -34,6 +34,13 @@ impl Run<'_> {
 
         let first_size = self.platform().window(id).map(|window| window.pixel_size());
 
+        // The window system's clock paces the window where it has one and the app was asked to use it.
+        let display_clock = self.app.frame_clock.get() == crate::FrameClock::Display
+            && self
+                .platform()
+                .window(id)
+                .is_some_and(|window| window.has_frame_clock());
+
         self.live.push(Live {
             id,
             content,
@@ -69,6 +76,9 @@ impl Run<'_> {
             frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
             pointer: None,
             layout_animation: None,
+            display_clock,
+            gate: gate::FrameGate::default(),
+            clock_told: false,
         });
 
         Ok(self.live.len() - 1)

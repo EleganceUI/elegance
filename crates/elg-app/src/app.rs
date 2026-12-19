@@ -32,6 +32,32 @@ pub struct App {
     pub(crate) running: std::cell::Cell<bool>,
     /// How long the first frame of a window is waited for before the window is shown anyway.
     pub(crate) first_frame_timeout: std::cell::Cell<std::time::Duration>,
+    /// What paces the building of the frames of a window.
+    pub(crate) frame_clock: std::cell::Cell<FrameClock>,
+    /// How long a window that the display's clock paces waits for its tick before it builds again.
+    pub(crate) gate_timeout: std::cell::Cell<std::time::Duration>,
+}
+
+/// What paces the building of the frames of a window that is changed or animating.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FrameClock {
+    /// A refresh, a little less, after the last frame was built: the app's own pace.
+    Legacy,
+    /// The window system's clock where the window has one (the frame callbacks of a Wayland compositor): one frame
+    /// for each tick of the display. A window that has none keeps the pace of `Legacy`.
+    Display,
+}
+
+impl FrameClock {
+    /// What `ELG_FRAME_CLOCK` says (`display`), and `Legacy` where it says nothing else. A switch for comparing the
+    /// two, until one of them is chosen.
+    fn from_environment() -> Self {
+        match std::env::var("ELG_FRAME_CLOCK").as_deref() {
+            Ok("display") => Self::Display,
+            _ => Self::Legacy,
+        }
+    }
 }
 
 /// How long the first frames are waited for before the windows are shown anyway: a second, so that where the first
@@ -98,7 +124,22 @@ impl App {
             inspector: std::cell::Cell::new(true),
             running: std::cell::Cell::new(false),
             first_frame_timeout: std::cell::Cell::new(FIRST_FRAME_TIMEOUT),
+            frame_clock: std::cell::Cell::new(FrameClock::from_environment()),
+            gate_timeout: std::cell::Cell::new(crate::run::GATE_TIMEOUT),
         }
+    }
+
+    /// What paces the building of the frames of the windows. For tests, and for the comparison of the two.
+    #[doc(hidden)]
+    pub fn set_frame_clock(&self, clock: FrameClock) {
+        self.frame_clock.set(clock);
+    }
+
+    /// How long a window that the display's clock paces waits for its tick before it builds again. For tests that
+    /// must tell a frame that waited for the tick from one that its time ended, on a machine of any speed.
+    #[doc(hidden)]
+    pub fn set_gate_timeout(&self, timeout: std::time::Duration) {
+        self.gate_timeout.set(timeout);
     }
 
     /// How long the run waits for the first frame of a window before it shows the window without it. For tests that

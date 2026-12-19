@@ -45,6 +45,7 @@ mod accessibility;
 mod desktop;
 mod events;
 mod frames;
+mod gate;
 mod input;
 mod menus;
 mod popups;
@@ -67,6 +68,7 @@ const REMOVE_TIMEOUT: Duration = Duration::from_secs(5);
 const ANIMATION_FRAME_TIMEOUT: Duration = Duration::from_millis(50);
 
 pub(crate) use desktop::DesktopHost;
+pub(crate) use gate::GATE_TIMEOUT;
 pub use stepped::{Step, SteppedRun};
 
 /// Whether a turn may wait for something to happen, or is run by a host that does the waiting.
@@ -214,6 +216,12 @@ struct Live {
     /// What an animated change asked of layout, for the next frame of this window: kept while the window is held
     /// back, and used by the frame that is built.
     layout_animation: Option<Rc<elg_animation::Animation>>,
+    /// The window system's clock paces the window: it has one, and the app was asked to use it.
+    display_clock: bool,
+    /// Whether the next frame may be built, for a window that the clock paces.
+    gate: gate::FrameGate,
+    /// The render thread was told that the clock paces the window.
+    clock_told: bool,
 }
 
 impl Live {
@@ -560,7 +568,7 @@ impl Run<'_> {
             let last = self
                 .live
                 .iter()
-                .filter(|w| w.animating)
+                .filter(|w| w.animating && !w.display_clock)
                 .map(|w| w.frame_before)
                 .max();
 
@@ -598,6 +606,13 @@ impl Run<'_> {
     fn held_until(&self, window: &Live) -> Option<f64> {
         if !self.cap_frames {
             return None;
+        }
+
+        // The window system's clock: a frame for each tick, or when the time for the tick is up.
+        if window.display_clock {
+            return window
+                .gate
+                .held_until(seconds_now(), self.app.gate_timeout.get().as_secs_f64());
         }
 
         let hertz = f64::from(window.refresh_told.unwrap_or(60_000)) / 1000.0;

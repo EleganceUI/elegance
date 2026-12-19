@@ -92,6 +92,32 @@ impl Run<'_> {
 
         elg_core::elg_zone!("post the frame");
 
+        // A window that the display's clock paces asks for its next tick before the frame is posted, so that the
+        // window system ties it to the present of this frame, and no frame is built until it comes.
+        if live.display_clock {
+            if !live.clock_told {
+                live.clock_told = true;
+                self.mailbox.post_command(RenderCommand::SetClocked {
+                    window: render_id(id),
+                    clocked: true,
+                });
+            }
+
+            if let Some(window) = self.platform.as_deref().and_then(|p| p.window(id)) {
+                window.expect_frame_due();
+            }
+
+            // A gate that is still closed was let through by its time: no tick and no answer came.
+            if live.gate.is_closed() {
+                elg_core::elg_zone!("gate opened by its time");
+            }
+
+            live.gate.close(seconds_now());
+
+            // The answer that the frame was not presented is what opens the gate, and it is wanted at once.
+            self.mailbox.wake_for_results(true);
+        }
+
         live.frame_before = live.last_frame;
         live.last_frame = self.mailbox.post_frame(frame);
 
@@ -200,7 +226,7 @@ impl Run<'_> {
         let waiting = self
             .live
             .iter()
-            .any(|w| w.state.presentation.borrow().waiting());
+            .any(|w| w.state.presentation.borrow().waiting() || w.gate.is_closed());
 
         let mut results = Vec::new();
 
@@ -236,6 +262,18 @@ impl Run<'_> {
                     .presentation
                     .borrow_mut()
                     .resulted(result.sequence, result.outcome);
+            }
+
+            // A frame that was not presented has no tick to come, and the gate it closed is opened.
+            if let Some(index) = index
+                && result.outcome != elg_render::FrameOutcome::Presented
+                && self.live[index].last_frame == result.sequence
+            {
+                if self.live[index].gate.is_closed() {
+                    elg_core::elg_zone!("gate opened by a frame not presented");
+                }
+
+                self.live[index].gate.open();
             }
         }
     }

@@ -11,6 +11,19 @@ impl Run<'_> {
                 self.mark_dirty(window);
                 self.mark_exposed(window);
             }
+            // The display is ready for the next frame: the gate of the window is open.
+            Event::FrameDue(window) => {
+                if let Some(live) = self.live.iter_mut().find(|w| w.id == window) {
+                    // Counted by `ELG_PROFILE`: a tick that comes after the time is up is a clock that is late.
+                    if live.gate.is_closed() {
+                        elg_core::elg_zone!("gate opened by the tick");
+                    } else {
+                        elg_core::elg_zone!("tick after the gate was open");
+                    }
+
+                    live.gate.open();
+                }
+            }
             Event::Resized { window, .. } | Event::ScaleChanged { window, .. } => {
                 // The size as told by a resize; after a change of scale, what the window has.
                 let told = match event {
