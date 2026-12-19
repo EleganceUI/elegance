@@ -417,6 +417,7 @@ fn run() -> Result<(), String> {
     for event in pump(&mut platform, Duration::from_millis(200)) {
         let about = match event {
             Event::Exposed(w)
+            | Event::FrameDue(w)
             | Event::Moved(w)
             | Event::CloseRequested(w)
             | Event::Resized { window: w, .. }

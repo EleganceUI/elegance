@@ -108,6 +108,11 @@ struct WinitWindow {
     access: Option<RefCell<accesskit_winit::Adapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
+    /// Whether the window system gives this window a clock of its own (a Wayland compositor's frame callbacks).
+    frame_clock: bool,
+    /// A frame was asked for with `expect_frame_due` and the clock has not ticked: the next redraw that winit delivers
+    /// is that tick, and not the window being exposed.
+    expecting_frame: Cell<bool>,
     /// Where a size that is asked of the window is put, in a program that pumps the loop: see `Shared::size_requests`.
     /// None where the program is run by the loop, whose calls are all made in callbacks.
     deferred_sizes: Option<SizeRequests>,
@@ -197,6 +202,23 @@ impl Window for WinitWindow {
     fn hide(&self) {
         self.shown.set(false);
         self.window.set_visible(false);
+    }
+
+    fn has_frame_clock(&self) -> bool {
+        self.frame_clock
+    }
+
+    fn expect_frame_due(&self) {
+        if !self.frame_clock {
+            return;
+        }
+
+        // winit asks the compositor for a frame callback with the next commit of the surface, which the render thread
+        // makes with the frame that is posted after this, and delivers the redraw that is asked for only after the
+        // callback has come: that redraw is the tick.
+        self.expecting_frame.set(true);
+        self.window.pre_present_notify();
+        self.window.request_redraw();
     }
 
     fn request_size(&self, size: (f32, f32)) {
@@ -490,6 +512,8 @@ impl Shared {
                     text_input: Cell::new(false),
                     access: access.map(RefCell::new),
                     popup_parent: desc.popup.map(|popup| popup.parent),
+                    frame_clock: wayland_popups::is_wayland_active(event_loop),
+                    expecting_frame: Cell::new(false),
                     deferred_sizes: self.pumped.get().then(|| self.size_requests.clone()),
                     controls,
                     surface,
@@ -702,7 +726,19 @@ impl ApplicationHandler<Wake> for Handler {
                     visible: !occluded,
                 })
             }
-            WindowEvent::RedrawRequested => Some(Event::Exposed(window)),
+            // The redraw that follows a frame that was asked for is the display's tick; any other is the window
+            // being exposed.
+            WindowEvent::RedrawRequested => {
+                let ticked = known
+                    .as_ref()
+                    .is_some_and(|known| known.expecting_frame.replace(false));
+
+                Some(if ticked {
+                    Event::FrameDue(window)
+                } else {
+                    Event::Exposed(window)
+                })
+            }
             WindowEvent::ThemeChanged(theme) => Some(Event::DarkModeChanged {
                 window,
                 dark: theme == winit::window::Theme::Dark,
@@ -728,6 +764,7 @@ fn event_window(event: &Event) -> Option<WindowId> {
     match event {
         Event::Quit | Event::Wake => None,
         Event::Exposed(window)
+        | Event::FrameDue(window)
         | Event::Moved(window)
         | Event::CloseRequested(window)
         | Event::Resized { window, .. }

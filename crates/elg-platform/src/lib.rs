@@ -179,6 +179,10 @@ pub enum Event {
     Wake,
     /// The window's content needs to be shown again, whatever the window system's reason.
     Exposed(WindowId),
+    /// The display is ready for the next frame of the window: the window system said so, after the frame that
+    /// `Window::expect_frame_due` was called for was shown (a Wayland compositor does, by its frame callbacks).
+    /// Only a window that has a clock of its own (`Window::has_frame_clock`) is told.
+    FrameDue(WindowId),
     /// The window's content is this many pixels across and high now.
     Resized {
         window: WindowId,
@@ -286,6 +290,19 @@ pub trait Window {
     fn show(&self);
 
     fn hide(&self);
+
+    /// Whether the window system gives this window a clock of its own: it says when the display is ready for the
+    /// next frame of the window ([`Event::FrameDue`]), once for each frame that was asked for with
+    /// [`expect_frame_due`](Self::expect_frame_due). Where it does not (the default), whoever builds the frames
+    /// keeps the pace.
+    fn has_frame_clock(&self) -> bool {
+        false
+    }
+
+    /// Asks for [`Event::FrameDue`] to come when the frame that is about to be posted has been shown and the display
+    /// is ready for the one after. Called before the frame is posted, so that the window system ties its answer to
+    /// the present of that frame: it does nothing where the window has no clock.
+    fn expect_frame_due(&self) {}
 
     /// Asks for the content to be this many points across and high. The system may do otherwise;
     /// [`Event::Resized`] says what it did.
