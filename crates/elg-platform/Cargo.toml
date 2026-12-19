@@ -82,7 +82,7 @@ objc2-core-foundation = { version = "0.3.2", optional = true }
 objc2-io-surface = { version = "0.3.2", optional = true }
 # Real input for the tests of what a window is told (windowing/synthetic): the events of the system that a person
 # makes. The version is the one that winit uses.
-objc2-core-graphics = { version = "0.3.2", default-features = false, optional = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, optional = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGDirectDisplay"] }
 objc2-metal = { version = "0.3.2", optional = true, features = ["objc2-io-surface"] }
 
 # The accent colour that the settings of Windows keep (a value of the registry): the one call of its Win32

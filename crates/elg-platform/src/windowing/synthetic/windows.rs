@@ -3,14 +3,15 @@
 use super::{SyntheticKey, failed, unsupported};
 use crate::PointerButton;
 use elg_core::Error;
+use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
     MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
     MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL,
     MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
-    VK_ESCAPE, VK_RETURN, VK_SHIFT,
+    VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::SetCursorPos;
+use windows::Win32::UI::WindowsAndMessaging::{SetCursorPos, SetForegroundWindow};
 
 /// The distance that one notch of the wheel is.
 const WHEEL_DELTA: i32 = 120;
@@ -78,8 +79,20 @@ impl Input {
         self.mouse(MOUSEEVENTF_WHEEL, delta as u32)
     }
 
-    /// The platform asks the window system for the focus of a window (`focus_window_of`): there is nothing to do here.
-    pub(super) fn focus(&self, _window: raw_window_handle::RawWindowHandle) -> Result<(), Error> {
+    /// Windows lets a program take the foreground only when it has had input lately: a tap of Alt that this
+    /// program makes counts as that, and the window is then asked for the foreground, where the platform's own
+    /// request may have been refused.
+    pub(super) fn focus(&self, window: raw_window_handle::RawWindowHandle) -> Result<(), Error> {
+        let raw_window_handle::RawWindowHandle::Win32(handle) = window else {
+            return Ok(());
+        };
+
+        self.virtual_key(VK_MENU, true)?;
+        self.virtual_key(VK_MENU, false)?;
+
+        // SAFETY: the handle of a window of this program, that the platform gave.
+        let _ = unsafe { SetForegroundWindow(HWND(handle.hwnd.get() as *mut std::ffi::c_void)) };
+
         Ok(())
     }
 
@@ -93,6 +106,11 @@ impl Input {
             SyntheticKey::Escape => VK_ESCAPE,
             SyntheticKey::Return => VK_RETURN,
         };
+
+        self.virtual_key(virtual_key, pressed)
+    }
+
+    fn virtual_key(&self, virtual_key: VIRTUAL_KEY, pressed: bool) -> Result<(), Error> {
         // The scan code is given as well as the key: the window is told of the key that was pressed by it.
         // SAFETY: a call of the system that takes two numbers.
         let scan = unsafe { MapVirtualKeyW(u32::from(virtual_key.0), MAPVK_VK_TO_VSC) } as u16;

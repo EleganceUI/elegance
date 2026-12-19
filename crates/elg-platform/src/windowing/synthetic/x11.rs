@@ -24,8 +24,27 @@ pub(super) struct Input {
     per_keycode: usize,
 }
 
+/// Refuses a Wayland session, where the windows are the compositor's and an X server beside it (XWayland) would
+/// not have them: input made there would go to windows that the test does not look at.
+fn refuse_wayland() -> Result<(), Error> {
+    let wayland = ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()));
+
+    if wayland {
+        return Err(failed(
+            "input",
+            "this is a Wayland session, whose windows take no input from a program (the tests run on a virtual X server, with WAYLAND_DISPLAY unset)",
+        ));
+    }
+
+    Ok(())
+}
+
 impl Input {
     pub(super) fn new() -> Result<Self, Error> {
+        refuse_wayland()?;
+
         let (connection, screen) = RustConnection::connect(None)
             .map_err(|error| failed("there is no X server to make input on", error))?;
 
@@ -158,6 +177,8 @@ pub(super) struct Screen {
 
 impl Screen {
     pub(super) fn new() -> Result<Self, Error> {
+        refuse_wayland()?;
+
         let (connection, screen) = RustConnection::connect(None)
             .map_err(|error| failed("there is no X server to look at", error))?;
         let root = connection.setup().roots[screen].root;

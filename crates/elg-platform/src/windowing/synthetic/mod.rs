@@ -182,8 +182,8 @@ fn failed(what: &str, why: impl std::fmt::Display) -> Error {
 }
 
 /// What the screen of an X server shows of the windows on it, for the tests of popups that are windows of their own
-/// (which are so on X11 and Wayland, and the screen of Wayland is not shown to a program). Windows are named by
-/// their number on the server. Everywhere else `new` says that the window system shows nothing.
+/// (which they are on X11 and Wayland, and not yet on macOS and Windows; the screen of Wayland is not shown to a
+/// program). Windows are named by their number on the server. Where it is not shown `new` says so.
 pub struct ScreenView {
     inner: imp::Screen,
 }

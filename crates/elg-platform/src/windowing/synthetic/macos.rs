@@ -6,7 +6,8 @@ use crate::PointerButton;
 use elg_core::Error;
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
-    CGEvent, CGEventFlags, CGEventTapLocation, CGEventType, CGMouseButton, CGScrollEventUnit,
+    CGDisplayCopyDisplayMode, CGDisplayMode, CGEvent, CGEventFlags, CGEventTapLocation,
+    CGEventType, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess, CGScrollEventUnit,
 };
 use std::cell::Cell;
 
@@ -15,6 +16,10 @@ const KEY_ESCAPE: u16 = 53;
 const KEY_RETURN: u16 = 36;
 
 pub(super) struct Input {
+    /// How many pixels of the main display are a point: the events are at places in points, and a place that is
+    /// given in pixels (as the position of a window is) is that much further than it says on a display of more
+    /// pixels to the point.
+    pixels_per_point: f64,
     /// Where the pointer was put: the events of the buttons say where they are.
     at: Cell<(f64, f64)>,
     /// Whether the shift key is held, which the events of the keys say.
@@ -81,7 +86,26 @@ fn post(event: Option<CFRetained<CGEvent>>) -> Result<(), Error> {
 
 impl Input {
     pub(super) fn new() -> Result<Self, Error> {
+        // Without the permission to control the computer the system drops the events that a program posts, and
+        // a test would fail with nothing said of why.
+        if !CGPreflightPostEventAccess() {
+            return Err(failed(
+                "input",
+                "this program may not control the computer: allow whatever runs it in Privacy & Security, Accessibility",
+            ));
+        }
+
+        let mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+        let pixels = CGDisplayMode::pixel_width(mode.as_deref());
+        let points = CGDisplayMode::width(mode.as_deref());
+        let pixels_per_point = if points > 0 && pixels > 0 {
+            pixels as f64 / points as f64
+        } else {
+            1.0
+        };
+
         Ok(Self {
+            pixels_per_point,
             at: Cell::new((0.0, 0.0)),
             shift: Cell::new(false),
         })
@@ -94,7 +118,10 @@ impl Input {
     }
 
     pub(super) fn move_pointer_to(&self, x: i32, y: i32) -> Result<(), Error> {
-        self.at.set((f64::from(x), f64::from(y)));
+        self.at.set((
+            f64::from(x) / self.pixels_per_point,
+            f64::from(y) / self.pixels_per_point,
+        ));
 
         post(CGEvent::new_mouse_event(
             None,
