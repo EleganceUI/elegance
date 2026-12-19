@@ -670,12 +670,18 @@ impl Harness {
 
     /// How many images were shown in the window.
     pub fn images(&self, window: u32) -> u64 {
-        self.shown
-            .lock()
-            .unwrap()
-            .get(&elg_render::WindowId(window))
-            .map_or(0, |record| record.lock().unwrap().count)
+        images_in(&self.shown, window)
     }
+}
+
+/// How many images were shown in the window, for content that is built while the app runs and cannot borrow the
+/// harness.
+pub fn images_in(shown: &Shown, window: u32) -> u64 {
+    shown
+        .lock()
+        .unwrap()
+        .get(&elg_render::WindowId(window))
+        .map_or(0, |record| record.lock().unwrap().count)
 }
 
 /// The fonts the checked-in test files make, as the system font.
