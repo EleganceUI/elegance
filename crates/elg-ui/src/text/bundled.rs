@@ -292,6 +292,7 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, Instant};
 
     /// The queue of UI tasks belongs to the process: a test that waits for a task takes this.
@@ -489,27 +490,60 @@ mod tests {
         assert!(library.outlines_pending(inter));
     }
 
+    /// A server that takes each connection and closes it a second later without a word, so that a fetch from
+    /// it fails late on every system: a port that nothing listens on is refused at once on Linux and after
+    /// about two seconds of retries on Windows, and a test that waits a fixed time for the refusal is a test
+    /// of the system's clock.
+    fn a_port_whose_answer_comes_late() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let port = listener.local_addr().expect("an address").port();
+
+        std::thread::spawn(move || {
+            for connection in listener.incoming() {
+                let Ok(connection) = connection else { break };
+
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(1));
+                    drop(connection);
+                });
+            }
+        });
+
+        port
+    }
+
     #[test]
     fn an_answer_that_comes_before_the_run_begins_is_not_lost() {
         let _tasks = UI_TASKS
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
 
-        let port = TcpListener::bind("127.0.0.1:0")
-            .expect("a port")
-            .local_addr()
-            .expect("an address")
-            .port();
+        let port = a_port_whose_answer_comes_late();
         let base = format!("http://127.0.0.1:{port}/");
         let mut library = FontLibrary::new();
         let extended = register_bundled_with(&mut library, Some(&base), Latin::WithoutOutlines);
         let library = Arc::new(library);
+        let posted = Arc::new(AtomicUsize::new(0));
+        let counting = posted.clone();
+
+        elg_core::ui_tasks::set_ui_task_waker(Some(Arc::new(move || {
+            counting.fetch_add(1, Ordering::SeqCst);
+        })));
 
         extended.expect("fonts that come later").attach(&library);
 
-        // The refusals come while nothing runs yet; then the run begins, as on the web, where the fonts
-        // are asked for before the window is made.
-        std::thread::sleep(Duration::from_millis(500));
+        // The answers come while nothing runs yet: the test waits until one has been posted, and not for a
+        // time. Then the run begins, as on the web, where the fonts are asked for before the window is made.
+        let deadline = Instant::now() + Duration::from_secs(30);
+
+        while posted.load(Ordering::SeqCst) == 0 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        elg_core::ui_tasks::set_ui_task_waker(None);
+
+        assert!(posted.load(Ordering::SeqCst) > 0, "no answer was posted");
+
         elg_core::ui_tasks::begin_ui_tasks();
         elg_core::ui_tasks::run_ui_tasks();
 
