@@ -138,6 +138,11 @@ impl Renderer {
         self.glyphs.poll(context)
     }
 
+    /// The glyph atlas this renderer draws text from, made or not.
+    pub fn glyph_atlas(&self) -> &SharedAtlas {
+        self.glyphs.atlas()
+    }
+
     /// The glyph atlas, once a frame with text has made it.
     pub fn atlas(&self) -> Option<&SharedAtlas> {
         self.glyphs.atlas().is_made().then(|| self.glyphs.atlas())

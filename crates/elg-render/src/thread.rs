@@ -654,9 +654,25 @@ impl Worker {
             .store(self.context.errors().count(), Ordering::Relaxed);
         self.effects
             .glyph_fields_made
-            .store(self.atlas.made_and_loaded().0, Ordering::Relaxed);
+            .store(self.glyph_fields_made(), Ordering::Relaxed);
 
         self.mailbox.mark_done(batch.sequence, &results);
+    }
+
+    /// How many glyph fields the atlases of the windows have made from outlines, each atlas once: the one that
+    /// the thread gives to its windows, and any that a window has come to have of its own.
+    fn glyph_fields_made(&self) -> usize {
+        let mut atlases = vec![&self.atlas];
+
+        for window in self.windows.values() {
+            let atlas = window.renderer.renderer().glyph_atlas();
+
+            if !atlases.iter().any(|known| known.same_as(atlas)) {
+                atlases.push(atlas);
+            }
+        }
+
+        atlases.iter().map(|atlas| atlas.made_and_loaded().0).sum()
     }
 
     /// When the renderer next has something to do of its own, which a host that has no thread of its

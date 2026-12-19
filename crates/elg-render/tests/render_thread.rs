@@ -710,6 +710,28 @@ fn the_fields_of_the_glyphs_a_window_draws_are_kept_in_the_cache_folder_the_thre
 }
 
 #[test]
+fn windows_that_show_the_same_text_make_its_glyph_fields_once() {
+    let Some(h) = start() else { return };
+    let (one, two) = (h.add(1), h.add(2));
+    let (fonts, font) = test_fonts();
+
+    h.mailbox
+        .post_command(RenderCommand::SetFonts(fonts.clone()));
+
+    let scene = word_scene(&fonts, font);
+
+    h.post(1, &scene, false);
+    h.post(2, &scene, false);
+
+    assert!(wait_until_lit(&one, 60) && wait_until_lit(&two, 60));
+
+    // The glyphs of "HELLO" are four: H, E, L and O. The count is of the atlases the windows draw from, each
+    // once, so a window with an atlas of its own would make it eight.
+    assert_eq!(h.thread.glyph_fields_made(), 4);
+    assert_eq!(h.thread.device_errors(), 0);
+}
+
+#[test]
 fn after_a_lost_device_the_text_of_two_windows_is_drawn_again_from_a_new_atlas() {
     let Some(h) = start() else { return };
     let (one, two) = (h.add(1), h.add(2));

@@ -164,6 +164,11 @@ impl SharedAtlas {
         }
     }
 
+    /// Whether `other` is this same atlas, reached by another handle.
+    pub fn same_as(&self, other: &SharedAtlas) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// Whether a frame with text has made the atlas, for the device it was made for last.
     pub fn is_made(&self) -> bool {
         self.lock().atlas.is_some()
