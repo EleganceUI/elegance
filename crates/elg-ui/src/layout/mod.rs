@@ -40,10 +40,56 @@ pub fn aligned_position(container: Rect, size: Size, alignment: Alignment) -> Po
     )
 }
 
+/// The sizes an element said for the proposals it was asked about, a few of them: when it is full the one asked
+/// about longest ago goes. What an answer is does not depend on which are kept, only how often it is made.
+#[derive(Default)]
+pub(crate) struct SizeCache {
+    /// Each answer, with when it was last asked about by `clock`.
+    entries: Vec<(ProposedSize, Size, u64)>,
+    clock: u64,
+}
+
+impl SizeCache {
+    /// What was said for `proposal`, if it is kept; it is the one asked about last.
+    fn get(&mut self, proposal: ProposedSize) -> Option<Size> {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|(asked, ..)| *asked == proposal)?;
+
+        self.clock += 1;
+        entry.2 = self.clock;
+
+        Some(entry.1)
+    }
+
+    /// Keeps `size` for `proposal`, in the place of the one asked about longest ago when the cache is full.
+    fn insert(&mut self, proposal: ProposedSize, size: Size) {
+        self.clock += 1;
+
+        let entry = (proposal, size, self.clock);
+
+        if self.entries.len() < SIZE_CACHE_LIMIT {
+            self.entries.push(entry);
+
+            return;
+        }
+
+        if let Some(oldest) = self.entries.iter_mut().min_by_key(|(.., used)| *used) {
+            *oldest = entry;
+        }
+    }
+
+    /// Forgets every size: what they were measured with has changed.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
 /// What an element keeps of its layout.
 pub(crate) struct LayoutState {
-    /// The sizes asked for, by proposal. Cleared whole when it is full.
-    pub size_cache: Vec<(ProposedSize, Size)>,
+    /// The sizes asked for, by proposal.
+    pub size_cache: SizeCache,
     /// Whether it was ever placed.
     pub placed: bool,
     /// It or something inside it changed since it was last arranged.
@@ -65,7 +111,7 @@ pub(crate) struct LayoutState {
 impl Default for LayoutState {
     fn default() -> Self {
         Self {
-            size_cache: Vec::new(),
+            size_cache: SizeCache::default(),
             placed: false,
             needs_arrange: true,
             last_proposal: None,
@@ -340,17 +386,12 @@ impl<'a> Layout<'a> {
     /// The size the element takes for `proposal`: what it said before for the same proposal, or
     /// else what it measures now. An element that is gone takes none.
     pub fn size_that_fits(&mut self, id: ElementId, proposal: ProposedSize) -> Size {
-        let Some(content) = self.tree.get(id) else {
+        let Some(content) = self.tree.get_mut(id) else {
             return Size::default();
         };
 
-        if let Some((_, size)) = content
-            .layout
-            .size_cache
-            .iter()
-            .find(|(asked, _)| *asked == proposal)
-        {
-            return *size;
+        if let Some(size) = content.layout.size_cache.get(proposal) {
+            return size;
         }
 
         // An element whose behaviour is out, as it is being measured, has no answer to keep.
@@ -361,13 +402,7 @@ impl<'a> Layout<'a> {
         };
 
         if let Some(content) = self.tree.get_mut(id) {
-            let cache = &mut content.layout.size_cache;
-
-            if cache.len() >= SIZE_CACHE_LIMIT {
-                cache.clear();
-            }
-
-            cache.push((proposal, size));
+            content.layout.size_cache.insert(proposal, size);
         }
 
         size

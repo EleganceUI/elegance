@@ -5,8 +5,8 @@ use elg_core::{Error, ErrorKind};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{State, flush_effects};
 use elg_ui::{
-    Change, ElementId, ElementKind, EnvironmentValues, IntoProp, Layout, LowerContext, Mount, Prop,
-    TreeRef, View, ViewNode,
+    Change, ElementId, ElementKind, EnvironmentValues, HStack, IntoProp, IntoView, Layout,
+    LowerContext, Mount, Prop, TreeRef, VStack, View, ViewNode,
 };
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -121,7 +121,7 @@ fn a_proposal_that_is_not_a_number_is_never_found_again() {
 }
 
 #[test]
-fn the_kept_sizes_are_dropped_all_at_once_when_a_seventeenth_comes() {
+fn the_size_asked_about_longest_ago_goes_when_a_seventeenth_comes() {
     let tree = TreeRef::new();
     let counts = Rc::new(Counts::default());
     let id = probe(&tree, &counts);
@@ -132,15 +132,22 @@ fn the_kept_sizes_are_dropped_all_at_once_when_a_seventeenth_comes() {
 
     assert_eq!(counts.measures.get(), 16);
 
-    // All sixteen are still kept.
-    tree.size_that_fits(id, proposal(0.0));
+    // All sixteen are kept, and zero was asked about last.
     tree.size_that_fits(id, proposal(15.0));
+    tree.size_that_fits(id, proposal(0.0));
 
     assert_eq!(counts.measures.get(), 16);
 
-    // The seventeenth empties the cache before it is kept itself.
+    // The seventeenth takes the place of the one asked about longest ago, which is one.
     tree.size_that_fits(id, proposal(16.0));
     tree.size_that_fits(id, proposal(16.0));
+
+    assert_eq!(counts.measures.get(), 17);
+
+    // Zero was asked about after one, and stays; the others stay with it.
+    tree.size_that_fits(id, proposal(0.0));
+    tree.size_that_fits(id, proposal(2.0));
+    tree.size_that_fits(id, proposal(15.0));
 
     assert_eq!(counts.measures.get(), 17);
 
@@ -265,6 +272,54 @@ impl ViewNode for SizedView {
 
         id
     }
+}
+
+/// A window of `width` by 400 points.
+fn window_of(width: f32) -> ProposedSize {
+    ProposedSize {
+        width: Some(width),
+        height: Some(400.0),
+    }
+}
+
+#[test]
+fn a_window_resized_through_many_widths_does_not_measure_again_what_it_asked_a_moment_ago() {
+    let tree = TreeRef::new();
+    let counts: Vec<Rc<Counts>> = (0..9).map(|_| Rc::new(Counts::default())).collect();
+
+    // Three rows of three, as a window of controls is: each row and the column are stacks.
+    let leaf = |counts: &Rc<Counts>| {
+        View::new(SizedView {
+            width: 30.0_f32.into_prop(),
+            counts: counts.clone(),
+            children: Vec::new(),
+        })
+    };
+    let row = |from: usize| {
+        HStack::new()
+            .children(counts[from..from + 3].iter().map(leaf))
+            .into_view()
+    };
+    let view = VStack::new().child(row(0)).child(row(3)).child(row(6));
+
+    let mounted = Mount::new(&tree, &view.into_view(), EnvironmentValues::new());
+    let root = mounted.root();
+
+    // A hand resizing the window: a new width at each frame.
+    for width in 100..180 {
+        tree.place_settled(root, Point::default(), window_of(width as f32));
+    }
+
+    let measures: u32 = counts.iter().map(|counts| counts.measures.get()).sum();
+
+    // A stack asks each of its children about a dozen proposals at every width (what it takes at the least and at
+    // the most, and what it is offered); a leaf keeps sixteen answers. Where the answers are all dropped when
+    // the sixteen are full, what asking the same again would find is gone each time, and a leaf was measured
+    // 16 times in a frame: 11358 measures of nine leaves in these 80 frames.
+    assert!(
+        measures < 5000,
+        "{measures} measures of 9 leaves in 80 frames"
+    );
 }
 
 #[test]
