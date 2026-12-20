@@ -44,21 +44,43 @@ pub struct App {
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameClock {
-    /// A refresh, a little less, after the last frame was built: the app's own pace.
+    /// A refresh, a little less, after the last frame was built: the app's own pace, which a window that has no clock
+    /// of the window system's keeps (X11, Windows, macOS).
     Legacy,
     /// The window system's clock where the window has one (the frame callbacks of a Wayland compositor): one frame
-    /// for each tick of the display. A window that has none keeps the pace of `Legacy`.
+    /// for each tick of the display. A window that has none keeps the pace of `Legacy`. This is the default.
     Display,
 }
 
 impl FrameClock {
-    /// What `ELG_FRAME_CLOCK` says (`display`), and `Legacy` where it says nothing else. A switch for comparing the
-    /// two, until one of them is chosen.
+    /// `Display` unless `ELG_FRAME_CLOCK` is `legacy`: a window that has a clock of the window system's is paced by
+    /// it, and a window that has none is paced by the app as before. The variable is a switch for comparing the two.
     fn from_environment() -> Self {
-        match std::env::var("ELG_FRAME_CLOCK").as_deref() {
-            Ok("display") => Self::Display,
-            _ => Self::Legacy,
+        Self::from_setting(std::env::var("ELG_FRAME_CLOCK").ok().as_deref())
+    }
+
+    /// The clock that `ELG_FRAME_CLOCK` asks for, when it is `setting`.
+    fn from_setting(setting: Option<&str>) -> Self {
+        match setting {
+            Some("legacy") => Self::Legacy,
+            _ => Self::Display,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FrameClock;
+
+    #[test]
+    fn the_display_clock_is_the_default_and_only_legacy_turns_it_off() {
+        assert_eq!(FrameClock::from_setting(None), FrameClock::Display);
+        assert_eq!(FrameClock::from_setting(Some("")), FrameClock::Display);
+        assert_eq!(
+            FrameClock::from_setting(Some("display")),
+            FrameClock::Display
+        );
+        assert_eq!(FrameClock::from_setting(Some("legacy")), FrameClock::Legacy);
     }
 }
 
