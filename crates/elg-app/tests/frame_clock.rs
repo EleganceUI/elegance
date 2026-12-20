@@ -69,6 +69,34 @@ fn runs_of(name: &str) -> usize {
         .map_or(0, |(_, runs)| *runs)
 }
 
+/// The zones that tell what became of the gate of the window: how many frames were built and posted, what let each
+/// through (a tick, its time, the answer that the one before was not presented), and the ticks that found none waiting.
+const GATE_ZONES: [&str; 6] = [
+    "build frame",
+    "post the frame",
+    "count: gate opened by the tick",
+    "count: gate opened by its time",
+    "count: gate spaced after a frame that was not presented",
+    "count: tick that no frame was waiting for",
+];
+
+/// What each of `GATE_ZONES` counted, in one line.
+fn gate_counts() -> String {
+    GATE_ZONES
+        .iter()
+        .map(|name| format!("{name}: {}", runs_of(name)))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+/// Waits for the next frame to be built. When none comes in time it fails with the counts of the gate, so that a run on
+/// a machine that cannot be looked at says which frame stopped and what had let the ones before it through.
+fn hear(heard: &mpsc::Receiver<Instant>, what: &str) -> Instant {
+    heard
+        .recv_timeout(DEADLINE)
+        .unwrap_or_else(|error| panic!("{what}: {error:?}; {}", gate_counts()))
+}
+
 /// A time for the tick that no test waits for.
 const NEVER: Duration = Duration::from_secs(600);
 
@@ -273,10 +301,13 @@ fn a_frame_that_was_not_presented_has_no_tick_to_wait_for() {
     let (built, _, _) = run_with_clock(true, NEVER, None, |heard, send, quit| {
         let window = elg_platform::WindowId(1);
 
-        // The frame that was built at once has been shown, and its tick is waited for.
-        heard.recv_timeout(DEADLINE).expect("the first frame");
+        // The first frame is built before the window is shown and the second after, and the second waits for its tick.
+        // Both are heard before the window is hidden, so that the tick that is sent ends that wait whatever the
+        // threads do.
+        hear(&heard, "the first frame");
+        hear(&heard, "the second frame");
 
-        // The window is hidden, and the tick that is sent ends the wait for that frame. The frame that it lets
+        // The window is hidden, and the tick that is sent ends the wait for the second frame. The frame that it lets
         // through is answered as not presented: there is no tick to come for it, and the next is built a refresh
         // after the answer (at once on the fake screen, which is a very fast one), and so on, with no tick and no
         // time that ends (it is out of reach).
@@ -286,10 +317,11 @@ fn a_frame_that_was_not_presented_has_no_tick_to_wait_for() {
         });
         send(Event::FrameDue(window));
 
-        for _ in 0..FRAMES {
-            heard
-                .recv_timeout(DEADLINE)
-                .expect("a frame of the hidden window");
+        for number in 1..=FRAMES {
+            hear(
+                &heard,
+                &format!("frame {number} of {FRAMES} of the hidden window"),
+            );
         }
 
         quit.quit();
@@ -317,7 +349,9 @@ fn a_window_that_keeps_asking_for_frames_that_show_nothing_is_built_a_refresh_ap
     let (built, _, _) = run_with_clock(true, NEVER, Some(20_000), |heard, send, quit| {
         let window = elg_platform::WindowId(1);
 
-        heard.recv_timeout(DEADLINE).expect("the first frame");
+        // The second frame waits for its tick, which is sent with the hiding, once both frames are built.
+        hear(&heard, "the first frame");
+        hear(&heard, "the second frame");
 
         // Hidden, every frame of the window shows nothing, and the window animates, so it wants a frame at once.
         send(Event::VisibilityChanged {
@@ -326,18 +360,19 @@ fn a_window_that_keeps_asking_for_frames_that_show_nothing_is_built_a_refresh_ap
         });
         send(Event::FrameDue(window));
 
-        for _ in 0..FRAMES {
-            heard
-                .recv_timeout(DEADLINE)
-                .expect("a frame of the hidden window");
+        for number in 1..=FRAMES {
+            hear(
+                &heard,
+                &format!("frame {number} of {FRAMES} of the hidden window"),
+            );
         }
 
         quit.quit();
     });
 
-    // The frames after the first two, which were built before the window was hidden. Without the spacing they are built as fast as
-    // the two threads answer each other, a few thousand times a second; with it, a refresh (45 ms) apart, and a
-    // machine that is slow makes the gaps longer and not shorter.
+    // The frames after the first two, which were built before the window was hidden. Without the spacing they are
+    // built as fast as the two threads answer each other, a few thousand times a second; with it, a refresh (45 ms)
+    // apart, and a machine that is slow makes the gaps longer and not shorter.
     let mut gaps: Vec<Duration> = built[2..]
         .windows(2)
         .map(|pair| pair[1] - pair[0])

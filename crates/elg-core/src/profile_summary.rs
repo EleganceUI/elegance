@@ -269,9 +269,6 @@ mod tests {
         assert!(line.contains("count: something happened 75x"), "{line}");
         // The eight longest of the ten are there, and the two shortest are not.
         assert!(line.contains("j 1x") && line.contains("c 1x"), "{line}");
-        assert!(
-            !line.contains("[main] a 1x") && !line.contains(" b 1x"),
-            "{line}"
-        );
+        assert!(!line.contains(" a 1x") && !line.contains(" b 1x"), "{line}");
     }
 }

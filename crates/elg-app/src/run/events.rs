@@ -14,7 +14,8 @@ impl Run<'_> {
             // The display is ready for the next frame: the gate of the window is open.
             Event::FrameDue(window) => {
                 if let Some(live) = self.live.iter_mut().find(|w| w.id == window) {
-                    // Counted by `ELG_PROFILE`: a tick that comes after the time is up is a clock that is late.
+                    // Counted by `ELG_PROFILE` by what the tick finds: a frame that waits for it, or none (the window
+                    // was not shown, or its frame was answered as not presented and the gate spaced).
                     if live.gate.is_waiting() {
                         elg_core::elg_zone!("count: gate opened by the tick");
                     } else {
