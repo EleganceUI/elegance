@@ -64,6 +64,12 @@ impl Run<'_> {
 
         self.perf.note_built(render_id(id).0, build_seconds, now);
 
+        // What the frame waited before its build began, for a change that came while the window was held back for the
+        // tick of its display or for the spacing of frames.
+        if let Some(since) = since {
+            self.perf.note_held(render_id(id).0, started - since);
+        }
+
         // Not over a popup, which is small and is not the window.
         if self.perf.enabled() && self.live[index].popup.is_none() {
             let fonts = self.app.fonts.borrow().clone();
@@ -254,6 +260,8 @@ impl Run<'_> {
                     result.timings,
                     seconds_now(),
                 );
+            } else {
+                self.perf.note_not_shown(result.window.0, result.sequence);
             }
 
             if let Some(window) = window {

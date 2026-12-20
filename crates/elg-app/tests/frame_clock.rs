@@ -1,7 +1,7 @@
 //! A window that the window system's clock paces is built once for each tick of it: one frame is posted, the next
-//! is not built until the display says it is ready (`Event::FrameDue`), the render thread says that the frame was
-//! not presented, or the time for the tick is up. Nothing sleeps for the window, and the fake system here sends
-//! the ticks when a test says.
+//! is not built until the display says it is ready (`Event::FrameDue`) or the time for the tick is up. A frame that
+//! the render thread says was not presented has no tick to come: the next is built a refresh after that answer.
+//! Nothing sleeps for the window, and the fake system here sends the ticks when a test says.
 //!
 //! The tests do not race a clock: each gives the window the time for its tick that makes the way the gate was
 //! opened the only way it can have been (a very long one, to show that a tick or an answer opened it; a short one, to
@@ -262,8 +262,9 @@ fn a_frame_that_was_not_presented_has_no_tick_to_wait_for() {
         heard.recv_timeout(DEADLINE).expect("the first frame");
 
         // The window is hidden, and the tick that is sent ends the wait for that frame. The frame that it lets
-        // through is answered as not presented: there is no tick to come for it, and the next is built at once, and
-        // so on, with no tick and no time that ends (it is out of reach).
+        // through is answered as not presented: there is no tick to come for it, and the next is built a refresh
+        // after the answer (at once on the fake screen, which is a very fast one), and so on, with no tick and no
+        // time that ends (it is out of reach).
         send(Event::VisibilityChanged {
             window,
             visible: false,

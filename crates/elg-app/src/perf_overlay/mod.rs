@@ -44,6 +44,10 @@ struct History {
     latencies: VecDeque<f32>,
     /// How far each image shown was behind the size of the window when it was shown, in pixels, newest last.
     behind: VecDeque<u32>,
+    /// How long each frame waited, from the oldest event that asked for it to the start of its build, in
+    /// milliseconds, newest last: the time that a window held back for the tick of its display (or for the spacing
+    /// of frames) is not in any stage of the frame, and is in "event to present".
+    held: VecDeque<f32>,
 }
 
 /// How the UI thread spent a turn of its loop.
@@ -248,6 +252,40 @@ impl PerfOverlay {
         forget_older_than_a_second(&mut history.shown, now);
     }
 
+    /// The frame `sequence` of `window` was answered as not shown (it was the same as the one before, or the window is
+    /// hidden): the events that asked for it, and for the frames before it, changed nothing that was shown, so no
+    /// image is charged with their time. What a frame that was replaced by a newer one asked for is not forgotten:
+    /// the newer image shows it, and it is charged to that.
+    pub fn note_not_shown(&mut self, window: u32, sequence: u64) {
+        if !self.recording() {
+            return;
+        }
+
+        let later = self.posted_since.split_off(&(window, sequence + 1));
+
+        self.posted_since.retain(|(of, _), _| *of != window);
+        self.posted_since.extend(later);
+    }
+
+    /// A frame of `window` began to be built `seconds` after the oldest event that asked for it came.
+    pub fn note_held(&mut self, window: u32, seconds: f64) {
+        if !self.recording() {
+            return;
+        }
+
+        let ms = (seconds * 1000.0).max(0.0) as f32;
+
+        elg_core::profile::plot("held before the build (microseconds)", (ms * 1000.0) as i64);
+
+        let history = self.windows.entry(window).or_default();
+
+        history.held.push_back(ms);
+
+        while history.held.len() > 240 {
+            history.held.pop_front();
+        }
+    }
+
     /// A frame of `window` was built, in `seconds`.
     pub fn note_built(&mut self, window: u32, seconds: f64, now: f64) {
         if !self.enabled {
@@ -344,6 +382,76 @@ mod tests {
         let intervals: Vec<f32> = overlay.windows[&1].intervals.iter().copied().collect();
 
         assert_eq!(intervals, vec![13.0, 13.0, 13.0]);
+    }
+
+    #[test]
+    fn an_event_whose_frame_showed_nothing_is_not_charged_to_a_later_image() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+
+        // An event at 1.0 s, whose frame is answered as not shown; an event at 5.0 s, shown at 5.020 s.
+        overlay.note_posted(1, 1, false, Some(1.0));
+        overlay.note_not_shown(1, 1);
+        overlay.note_posted(1, 2, false, Some(5.0));
+        overlay.note_shown(1, 2, shown_at(5_020_000), 5.02);
+
+        let latencies: Vec<f32> = overlay.windows[&1].latencies.iter().copied().collect();
+
+        assert_eq!(latencies, vec![20.0]);
+    }
+
+    #[test]
+    fn an_event_whose_frame_was_replaced_by_a_newer_one_is_charged_to_the_image_that_shows_its_change()
+     {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+
+        // Two frames posted for two events, the first replaced before it was drawn: the image shows both changes.
+        overlay.note_posted(1, 1, false, Some(1.0));
+        overlay.note_posted(1, 2, false, Some(1.5));
+        overlay.note_shown(1, 2, shown_at(1_520_000), 1.52);
+
+        let latencies: Vec<f32> = overlay.windows[&1].latencies.iter().copied().collect();
+
+        assert_eq!(latencies, vec![520.0]);
+    }
+
+    #[test]
+    fn what_a_frame_answered_as_not_shown_forgets_is_that_window_and_those_frames_only() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+        overlay.note_posted(1, 1, false, Some(1.0));
+        overlay.note_posted(1, 3, false, Some(3.0));
+        overlay.note_posted(2, 1, false, Some(2.0));
+        overlay.note_not_shown(1, 2);
+
+        let kept: Vec<(u32, u64)> = overlay.posted_since.keys().copied().collect();
+
+        assert_eq!(kept, vec![(1, 3), (2, 1)]);
+    }
+
+    #[test]
+    fn the_time_a_frame_waited_to_be_built_is_kept_and_said_in_a_line() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+        overlay.note_held(1, 0.006);
+        overlay.note_held(1, 0.012);
+
+        let lines: Vec<String> = overlay
+            .lines(1, 75.0, 1.0)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        let all = lines.join("\n");
+
+        assert!(
+            all.contains("held for the display 12.0 ms (avg 9.0, max 12.0)"),
+            "{all}"
+        );
     }
 
     #[test]

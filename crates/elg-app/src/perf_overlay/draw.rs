@@ -154,6 +154,18 @@ impl PerfOverlay {
                 all.back().copied().unwrap_or(0.0)
             )
         };
+        let held = if history.held.is_empty() {
+            "held for the display n/a".to_owned()
+        } else {
+            let all = &history.held;
+            let mean = all.iter().sum::<f32>() / all.len() as f32;
+            let worst = all.iter().copied().fold(0.0_f32, f32::max);
+
+            format!(
+                "held for the display {:.1} ms (avg {mean:.1}, max {worst:.1})",
+                all.back().copied().unwrap_or(0.0)
+            )
+        };
         let behind = if history.behind.is_empty() {
             "frame size behind window n/a".to_owned()
         } else {
@@ -217,6 +229,7 @@ impl PerfOverlay {
                 TEXT,
             ),
             (self.ui_line(), TEXT),
+            (held, TEXT),
             (latency, TEXT),
             (behind, TEXT),
             (gpu, TEXT),
