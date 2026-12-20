@@ -15,7 +15,7 @@ use elg_ui::ContextMenuExt;
 use elg_ui::{
     EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt, ZStack,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -910,4 +910,152 @@ fn typing_in_a_popover_goes_to_its_field_though_the_window_near_it_has_the_keybo
 
     assert!(started(window));
     assert!(!started(popup));
+}
+
+/// What the hover of a view that has a popover open came to, at the three stretches of a run: the pointer was put at
+/// `start` and the popover opened, the window was told that the pointer left, and the window was made `resized_to`.
+#[derive(Debug, PartialEq)]
+struct Hovers {
+    before_the_leave: bool,
+    after_the_leave: bool,
+    after_the_resize: bool,
+}
+
+/// Runs a window with a view in its middle that says whether it is hovered, and a popover that it opens, which a press
+/// outside closes: so one that makes the window under it modal.
+fn hovers_under_a_popover(start: (f32, f32), resized_to: (u32, u32)) -> Hovers {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let hovered = State::new(false);
+    let shown = State::new(false);
+    let open = shown;
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let window = elg_platform::WindowId(1);
+    let seen: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let noted = seen.clone();
+    let popups: Rc<Cell<usize>> = Rc::default();
+    let counted = popups.clone();
+    let moved = move |position: (f32, f32)| Event::Input {
+        window,
+        event: InputEvent::PointerMoved {
+            position,
+            modifiers: elg_app::Modifiers::default(),
+        },
+    };
+    let content = Rectangle
+        .fill(Color::hex(0xFF3B30))
+        .frame(50.0, 20.0)
+        .on_hover_change(move |inside| hovered.set(inside))
+        .floating(
+            shown.binding(),
+            || Rectangle.fill(Color::hex(0x0A84FF)).frame(80.0, 40.0),
+            FloatingOptions::default(),
+        )
+        .into_view();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(30));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Hover").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(content),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    2 => log.send(moved(start)),
+                    // The pointer is where it was put, and the popover opens.
+                    6 => open.set(true),
+                    // The popover is open: the pointer goes onto it, so it leaves this window.
+                    12 => {
+                        noted.borrow_mut().push(hovered.get());
+                        counted.set(log.popup_windows.borrow().len());
+                        log.send(Event::Input {
+                            window,
+                            event: InputEvent::PointerLeft,
+                        });
+                    }
+                    // The view is in the middle of the window, and the window is another size.
+                    18 => {
+                        noted.borrow_mut().push(hovered.get());
+                        log.resize(window, resized_to);
+                    }
+                    26 => {
+                        noted.borrow_mut().push(hovered.get());
+                        handle.quit();
+                    }
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let seen = seen.borrow();
+
+    assert_eq!(seen.len(), 3, "the script ran to its end: {seen:?}");
+
+    // The leave was told with the popover open: the window under a popup is what the filter is for.
+    assert_eq!(popups.get(), 1, "the popover had a window of its own");
+
+    Hovers {
+        before_the_leave: seen[0],
+        after_the_leave: seen[1],
+        after_the_resize: seen[2],
+    }
+}
+
+#[test]
+fn a_view_under_an_open_popover_is_not_hovered_once_the_pointer_has_left_its_window() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    // The pointer is over the view as the popover opens, and then it goes onto the popover.
+    let hovers = hovers_under_a_popover((200.0, 150.0), (400, 300));
+
+    assert_eq!(
+        hovers,
+        Hovers {
+            before_the_leave: true,
+            after_the_leave: false,
+            after_the_resize: false,
+        }
+    );
+}
+
+#[test]
+fn a_window_under_an_open_popover_does_not_hover_from_where_the_pointer_was_as_it_is_resized() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    // The pointer is above the view, which is 20 points high in the middle of the window. A window 80 points
+    // shorter puts the view's middle 40 points higher: the view slides under where the pointer was, though the
+    // pointer has long left the window (a compositor that resizes the window by its edge sends no pointer events).
+    let hovers = hovers_under_a_popover((200.0, 115.0), (400, 220));
+
+    assert_eq!(
+        hovers,
+        Hovers {
+            before_the_leave: false,
+            after_the_leave: false,
+            after_the_resize: false,
+        }
+    );
 }

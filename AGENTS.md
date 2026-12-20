@@ -201,7 +201,9 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   only sets the binding false. A popup is never given the keyboard: the app routes keys and text to
   the deepest popup, and the windows of a popup are made of its panel and 14 points of room around
   it. A popup that a press outside closes is modal: while one is open the pointer in the app's other
-  windows is not delivered to what is under it, and a press there closes it. Content for a popup is made in `EnvironmentValues::for_popup()`, which leaves what belongs to
+  windows is not delivered to what is under it (but that the pointer left a window is, so what was hovered is not
+  left hovered, and is not hovered again from where the pointer was as the window is laid out anew), and a press there
+  closes it. Content for a popup is made in `EnvironmentValues::for_popup()`, which leaves what belongs to
   the opener's window behind.
 - **Props and tracking.** A `Prop` read inside an effect or a computed value is tracked. Read what
   must not subscribe with `untrack` or `peek`. The body of a style is made once.
