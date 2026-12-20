@@ -805,11 +805,15 @@ impl Run<'_> {
             }
 
             if last > 0 {
-                self.wait_render(last, REMOVE_TIMEOUT);
+                self.wait_render(last, REMOVE_TIMEOUT.max(self.app.stop_timeout.get()));
             }
         }
 
-        let stopped = self.thread.take().is_none_or(RenderThread::stop);
+        let timeout = self.app.stop_timeout.get();
+        let stopped = self
+            .thread
+            .take()
+            .is_none_or(|thread| thread.stop_within(timeout));
 
         let Some(mut platform) = self.platform.take() else {
             return;

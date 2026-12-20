@@ -664,6 +664,10 @@ impl Harness {
         // adapter or Metal makes slowly: they are not about how long a window may be blank.
         app.set_first_frame_timeout(Duration::from_secs(30));
 
+        // The same adapter may still be making its pipelines for a frame that was drawn a moment before the window
+        // closed: the end of a run waits for the render thread as long, so that the windows are destroyed.
+        app.set_stop_timeout(Duration::from_secs(60));
+
         Self {
             app,
             control,

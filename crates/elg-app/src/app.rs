@@ -36,6 +36,8 @@ pub struct App {
     pub(crate) frame_clock: std::cell::Cell<FrameClock>,
     /// How long a window that the display's clock paces waits for its tick before it builds again.
     pub(crate) gate_timeout: std::cell::Cell<std::time::Duration>,
+    /// How long the end of a run waits for the render thread to finish what it is drawing and stop.
+    pub(crate) stop_timeout: std::cell::Cell<std::time::Duration>,
 }
 
 /// What paces the building of the frames of a window that is changed or animating.
@@ -126,6 +128,7 @@ impl App {
             first_frame_timeout: std::cell::Cell::new(FIRST_FRAME_TIMEOUT),
             frame_clock: std::cell::Cell::new(FrameClock::from_environment()),
             gate_timeout: std::cell::Cell::new(crate::run::GATE_TIMEOUT),
+            stop_timeout: std::cell::Cell::new(elg_render::STOP_TIMEOUT),
         }
     }
 
@@ -140,6 +143,14 @@ impl App {
     #[doc(hidden)]
     pub fn set_gate_timeout(&self, timeout: std::time::Duration) {
         self.gate_timeout.set(timeout);
+    }
+
+    /// How long the end of a run waits for the render thread to stop, which is [`elg_render::STOP_TIMEOUT`] unless
+    /// this says more. For tests on an adapter that is slow to finish a frame (a software one that is making its
+    /// first pipelines): a thread that is not stopped in time leaves the windows of the run undestroyed.
+    #[doc(hidden)]
+    pub fn set_stop_timeout(&self, timeout: std::time::Duration) {
+        self.stop_timeout.set(timeout);
     }
 
     /// How long the run waits for the first frame of a window before it shows the window without it. For tests that

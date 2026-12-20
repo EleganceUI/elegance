@@ -27,6 +27,7 @@ impl App {
             first_frame_timeout: std::cell::Cell::new(self.first_frame_timeout.get()),
             frame_clock: std::cell::Cell::new(self.frame_clock.get()),
             gate_timeout: std::cell::Cell::new(self.gate_timeout.get()),
+            stop_timeout: std::cell::Cell::new(self.stop_timeout.get()),
         }
     }
 

@@ -1075,16 +1075,23 @@ impl RenderThread {
         *self.finished.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stops the thread and waits for it, for at most [`STOP_TIMEOUT`]. Returns whether it has
+    /// Stops the thread and waits for it, for at most [`STOP_TIMEOUT`] (more or less with [`stop_within`](Self::stop_within)). Returns whether it has
     /// stopped. When it has not, it may still hold surfaces made from the handles of its windows, and
     /// the windows, and the platform whose connection to the display they use, must not be destroyed:
     /// they are left alone, and leaked.
     #[must_use = "a thread that did not stop may still use its windows, which must then not be destroyed"]
-    pub fn stop(mut self) -> bool {
-        self.stop_in_place()
+    pub fn stop(self) -> bool {
+        self.stop_within(STOP_TIMEOUT)
     }
 
-    fn stop_in_place(&mut self) -> bool {
+    /// As [`stop`](Self::stop), for at most `timeout`: a host whose adapter is slow to finish what it was drawing
+    /// (a software one that is making its first pipelines) may be given more than [`STOP_TIMEOUT`].
+    #[must_use = "a thread that did not stop may still use its windows, which must then not be destroyed"]
+    pub fn stop_within(mut self, timeout: Duration) -> bool {
+        self.stop_in_place(timeout)
+    }
+
+    fn stop_in_place(&mut self, timeout: Duration) -> bool {
         if let Some(inline) = &self.inline {
             self.mailbox.request_stop();
 
@@ -1114,7 +1121,7 @@ impl RenderThread {
         let done = flag.lock().unwrap_or_else(|e| e.into_inner());
 
         let (done, _) = signal
-            .wait_timeout_while(done, STOP_TIMEOUT, |finished| !*finished)
+            .wait_timeout_while(done, timeout, |finished| !*finished)
             .unwrap_or_else(|e| e.into_inner());
 
         if *done {
@@ -1131,7 +1138,7 @@ impl RenderThread {
 
 impl Drop for RenderThread {
     fn drop(&mut self) {
-        self.stop_in_place();
+        self.stop_in_place(STOP_TIMEOUT);
     }
 }
 
