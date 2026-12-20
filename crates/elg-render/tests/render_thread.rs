@@ -730,6 +730,13 @@ fn windows_that_show_the_same_text_make_its_glyph_fields_once() {
 
     assert!(wait_until_lit(&one, 60) && wait_until_lit(&two, 60));
 
+    // The thread says how many fields were made at the end of each batch of work, after the pixels of the batch
+    // were handed over, so that a window that is lit may be ahead of the count: one more frame is a batch that
+    // ends with the count of everything made until then.
+    let settled = h.post(1, &scene, false);
+
+    h.wait(settled);
+
     // The glyphs of "HELLO" are four: H, E, L and O. The count is of the atlases the windows draw from, each
     // once, so a window with an atlas of its own would make it eight.
     assert_eq!(h.thread.glyph_fields_made(), 4);
