@@ -16,10 +16,16 @@ change; they say what is settled, how the code is built, and how work gets check
   when it exits 0. Read the exit code itself; do not trust the tail of the log. A commit in between is not tested
   on its own. A tip whose changes since the last tip that passed are only comments or markdown needs no new gate.
 - `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request: Linux, macOS and
-  Windows run the same `cargo xtask ci`, with no step of their own but the system packages of Linux. The window tests of
-  `ci` run on all three: Linux in a virtual display (`xvfb-run`, left out with a line that says so where it is not
-  installed), macOS and Windows in the session of the runner. A change that breaks one of them is not done, whatever
-  passes here.
+  Windows run the same `cargo xtask ci` (Windows with the test threads of its matrix entry, see below), with no step
+  of their own but the system packages of Linux. The window tests of `ci` run on all three: Linux in a virtual display
+  (`xvfb-run`, left out with a line that says so where it is not installed), macOS and Windows in the session of the
+  runner. A change that breaks one of them is not done, whatever passes here. The Windows job runs the tests of each
+  program that has the test harness one at a time (`test-threads` of its matrix entry, which sets `RUST_TEST_THREADS`;
+  a program with its own `main`, as the window tests have, is not affected): the shader compiler of WARP, the software
+  adapter of that image, crashes in `d3d10warp.dll` when several devices compile at once in a process, which the test
+  programs of the renderer do by making a device in each test thread (`quads` crashed in 28 runs of 100 in parallel
+  and in none of 400 one test at a time). The renderer of an app has one device; a test program that makes devices in
+  several threads must not run in parallel on WARP.
 - `App::run()` is called on the process's main thread, which winit requires of its event loop on every system; off it
   the call returns a `Usage` error (`elg-platform`'s `windowing/main_thread.rs`) and does not panic. A test that runs an
   app is a program of its own (`harness = false`) for that reason.

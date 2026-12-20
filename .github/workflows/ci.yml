@@ -28,20 +28,30 @@ jobs:
   ci:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Linux
             os: ubuntu-24.04
+            timeout: 90
           - name: macOS
             os: macos-latest
+            timeout: 90
           # Not windows-2022: the software adapter of that image (WARP 10.0.20348) removes its device after the first
           # submit of a frame ("Plug-and-play stop has been exercised on this adapter") and every test that draws then
           # fails. The probes of that failure pass on the WARP of this image.
+          # Its tests run one at a time (`RUST_TEST_THREADS`): the shader compiler of WARP, the software adapter of that
+          # image, is not safe when several devices compile at once in a process, and the test programs of the
+          # renderer make a device in each test thread. Stacks of the crash: WARP's worker threads in
+          # `d3d10warp!FeCleanup::Pass1` while other threads were in its JIT at the same time; with the tests of a
+          # program in parallel `quads` crashed in 28 runs of 100, one at a time in none of 400. That takes longer, so
+          # the job gets more time.
           - name: Windows
             os: windows-2025
+            test-threads: 1
+            timeout: 120
     defaults:
       run:
         shell: bash
@@ -74,5 +84,9 @@ jobs:
           key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-registry-${{ runner.os }}-
 
+      # `test-threads` is set for Windows only, and a test program refuses an empty `RUST_TEST_THREADS`, so the
+      # variable is put before the command only where there is a number.
       - name: cargo xtask ci
-        run: cargo xtask ci
+        env:
+          TEST_THREADS: ${{ matrix.test-threads }}
+        run: ${TEST_THREADS:+env RUST_TEST_THREADS=$TEST_THREADS} cargo xtask ci
