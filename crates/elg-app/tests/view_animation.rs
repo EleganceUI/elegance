@@ -13,7 +13,9 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::Event;
 use elg_reactive::State;
 use elg_render::display::{Command, Scene};
-use elg_ui::{DecorationExt, ForEach, IntoView, Rectangle, ShapeExt, VStack, ViewExt};
+use elg_ui::{
+    DecorationExt, ForEach, ImplicitAnimationExt, IntoView, Rectangle, ShapeExt, VStack, ViewExt,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -194,19 +196,25 @@ fn an_animated_change_made_while_the_window_is_held_back_is_animated_in_the_fram
     assert!(after > 45.0 && after <= 50.0, "{after}");
 }
 
-#[test]
-fn an_animated_change_made_while_a_window_waits_for_its_tick_is_animated_in_the_frame_of_the_tick()
-{
-    if !have_gpu() {
-        return;
-    }
+/// How an animated change is made in the tests of a window that waits for its ticks.
+#[derive(Clone, Copy)]
+enum Animated {
+    /// By `with_animation` around the change: the animation reaches the frame as the one of the effects' flush.
+    ByTransaction,
+    /// By an `animation` modifier on the view that watches the value: the animation holds for the update that the
+    /// change is made in, which must go on until the frame is built.
+    ByModifier,
+}
 
+/// Runs a window that its display's clock paces through three frames, each built when the test sends the tick, and
+/// returns what they drew. The second frame's build changes the list of rectangles, in the way `animated` says, and
+/// the turns that flush the change are those of a window that waits for its tick: no frame is built in them.
+fn three_frames_on_ticks(animated: Animated) -> Vec<Scene> {
     /// How long the window is left alone after each frame, for the turns in which a change is flushed to go by.
     const WAIT: Duration = Duration::from_millis(300);
     /// How long a frame may take to be built: a frame that is not fails the run and does not hang it.
     const DEADLINE: Duration = Duration::from_secs(60);
 
-    let _one = one_at_a_time();
     let mut h = Harness::new();
     let scenes = Rc::new(RefCell::new(Vec::new()));
     let items = State::new(vec![1, 2, 3]);
@@ -217,36 +225,35 @@ fn an_animated_change_made_while_a_window_waits_for_its_tick_is_animated_in_the_
     let retint = tint;
     let (told, heard) = mpsc::channel();
 
-    // A window that its display's clock paces, and a time for the tick that no run waits for: a frame is built
-    // when the test sends the tick, and the turns between two frames are the ones in which the change is flushed
-    // while the window is held back, as long as the tick takes to come.
+    // A time for the tick that no run waits for: a frame is built when the test sends the tick.
     h.app.set_frame_clock(FrameClock::Display);
     h.app.set_gate_timeout(Duration::from_secs(600));
     h.control.initial_frame_clock.set(true);
 
+    let column = VStack::new().spacing(0.0).child(ForEach::new(
+        items,
+        |item| *item,
+        |item| Rectangle.fill(color_of(*item)).frame(20.0, 20.0),
+    ));
+    let view = match animated {
+        Animated::ByTransaction => column.into_view(),
+        Animated::ByModifier => column.animation(Animation::linear(30.0), items),
+    };
+
     h.app.window(
         WindowDesc::new("ticked").size(60, 80),
         Spy {
-            inner: ViewContent::new(
-                VStack::new()
-                    .spacing(0.0)
-                    .child(ForEach::new(
-                        items,
-                        |item| *item,
-                        |item| Rectangle.fill(color_of(*item)).frame(20.0, 20.0),
-                    ))
-                    .into_view()
-                    .background(tint),
-            ),
+            inner: ViewContent::new(view.background(tint)),
             scenes: scenes.clone(),
             on_build: Box::new(move |number| {
-                match number {
+                match (number, animated) {
                     // The first frame is followed by one that looks another way, so that the second is shown and
                     // its tick is waited for (a frame that was not shown has none), and is built at the next tick.
-                    1 => retint.set(Color::hex(0x00FF00)),
-                    // Made inside the second frame's build: the turns that flush it are the ones of a window that
-                    // waits for its tick, and no frame is built in them.
-                    2 => with_animation(Animation::linear(30.0), || change.set(vec![2, 3])),
+                    (1, _) => retint.set(Color::hex(0x00FF00)),
+                    (2, Animated::ByTransaction) => {
+                        with_animation(Animation::linear(30.0), || change.set(vec![2, 3]));
+                    }
+                    (2, Animated::ByModifier) => change.set(vec![2, 3]),
                     _ => {}
                 }
 
@@ -285,7 +292,7 @@ fn an_animated_change_made_while_a_window_waits_for_its_tick_is_animated_in_the_
         .expect("the driver thread")
         .expect("three frames");
 
-    let scenes = scenes.borrow();
+    let scenes = scenes.borrow().clone();
 
     assert_eq!(
         scenes.len(),
@@ -293,8 +300,40 @@ fn an_animated_change_made_while_a_window_waits_for_its_tick_is_animated_in_the_
         "a frame was built that no tick let through"
     );
 
+    scenes
+}
+
+#[test]
+fn an_animated_change_made_while_a_window_waits_for_its_tick_is_animated_in_the_frame_of_the_tick()
+{
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let scenes = three_frames_on_ticks(Animated::ByTransaction);
+
     // The third rectangle is at 50 before the change and would be at 40 after it. A long animation has it still
     // near 50 in the frame of the tick after the change: the animation was not lost while the window waited.
+    assert_eq!(y_of(&scenes[1], 3), Some(50.0));
+
+    let after = y_of(&scenes[2], 3).expect("it is drawn");
+
+    assert!(after > 45.0 && after <= 50.0, "{after}");
+}
+
+#[test]
+fn a_change_that_a_modifier_animates_is_animated_in_the_frame_of_the_tick_of_a_window_that_waited_for_it()
+ {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let scenes = three_frames_on_ticks(Animated::ByModifier);
+
+    // As above, with no `with_animation` around the change: the modifier's animation holds while the update that the
+    // change was made in waits for the frame, which is built when the tick comes and not in the turns before it.
     assert_eq!(y_of(&scenes[1], 3), Some(50.0));
 
     let after = y_of(&scenes[2], 3).expect("it is drawn");
