@@ -3,10 +3,10 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The most of a request that is read, in bytes: the request line and the headers.
 const MAX_REQUEST: u64 = 16_384;
@@ -137,15 +137,57 @@ fn with_suffix(file: &Path, suffix: &str) -> PathBuf {
 /// Answers one request for a file of the folder, as a host would: the compressed copy that the
 /// client takes, the cache headers of `dist`, a tag that makes a second request a 304.
 fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
-    let request = read_request(&stream)?;
+    let result = answer_request(&mut stream, folder);
+
+    close(&stream);
+
+    result
+}
+
+/// How long, and how much, a connection that is being closed is read for what the client still sends.
+const LINGER: Duration = Duration::from_secs(1);
+const LINGER_LIMIT: usize = 4 * 1024 * 1024;
+
+/// Ends a connection that has been answered, as a web server does (nginx calls it a lingering close): the sending
+/// side is shut, so the client sees the end of the answer, and what the client goes on sending is read for a
+/// moment. A socket that is closed with bytes in it that nobody read resets the connection, and a reset takes
+/// away an answer that the client has not read yet. A browser sends more on a connection that it was told to
+/// close (a request that it made before the answer came).
+fn close(stream: &TcpStream) {
+    let _ = stream.shutdown(Shutdown::Write);
+
+    let end = Instant::now() + LINGER;
+    let mut reader = stream;
+    let mut sink = [0u8; 8192];
+    let mut read = 0;
+
+    while read < LINGER_LIMIT {
+        let Some(left) = end.checked_duration_since(Instant::now()) else {
+            break;
+        };
+
+        if stream.set_read_timeout(Some(left)).is_err() {
+            break;
+        }
+
+        match reader.read(&mut sink) {
+            Ok(0) | Err(_) => break,
+            Ok(bytes) => read += bytes,
+        }
+    }
+}
+
+/// Reads the request and writes the answer to it.
+fn answer_request(stream: &mut TcpStream, folder: &Path) -> std::io::Result<()> {
+    let request = read_request(stream)?;
     let head_only = request.method.eq_ignore_ascii_case("HEAD");
 
     if !head_only && !request.method.eq_ignore_ascii_case("GET") {
-        return respond(&mut stream, "405 Method Not Allowed", &[], &[], false);
+        return respond(stream, "405 Method Not Allowed", &[], &[], false);
     }
 
     let Some(file) = file_for(folder, &request.path) else {
-        return respond(&mut stream, "404 Not Found", &[], b"not found", head_only);
+        return respond(stream, "404 Not Found", &[], b"not found", head_only);
     };
 
     let encoding = Encoding::negotiate(
@@ -155,7 +197,7 @@ fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
     );
     let served = with_suffix(&file, encoding.suffix());
     let Ok(metadata) = fs::metadata(&served) else {
-        return respond(&mut stream, "404 Not Found", &[], b"not found", head_only);
+        return respond(stream, "404 Not Found", &[], b"not found", head_only);
     };
     let tag = etag(&metadata);
     let relative = served.strip_prefix(folder).map_or_else(
@@ -181,12 +223,12 @@ fn answer(mut stream: TcpStream, folder: &Path) -> std::io::Result<()> {
     }
 
     if request.if_none_match.as_deref() == Some(tag.as_str()) {
-        return respond(&mut stream, "304 Not Modified", &headers, &[], true);
+        return respond(stream, "304 Not Modified", &headers, &[], true);
     }
 
     match fs::read(&served) {
-        Ok(bytes) => respond(&mut stream, "200 OK", &headers, &bytes, head_only),
-        Err(_) => respond(&mut stream, "404 Not Found", &[], b"not found", head_only),
+        Ok(bytes) => respond(stream, "200 OK", &headers, &bytes, head_only),
+        Err(_) => respond(stream, "404 Not Found", &[], b"not found", head_only),
     }
 }
 
@@ -346,6 +388,28 @@ mod tests {
 
         assert!(head.contains("content-encoding: gzip"), "{head}");
         assert_eq!(body, b"gzipped code");
+    }
+
+    #[test]
+    fn an_answer_is_not_lost_to_what_the_client_goes_on_sending_after_its_request() {
+        let (address, _folder) = served();
+        let mut stream = TcpStream::connect(address).unwrap();
+
+        // A browser that has more to say on the connection (another request, which the answer's `Connection: close`
+        // does not stop it from sending): a server that closes with that unread resets the connection, and a reset
+        // takes away an answer that the client has not read yet.
+        let request = b"GET /app.js HTTP/1.1\r\nHost: x\r\nAccept-Encoding: br\r\n\r\n";
+        let mut more = request.to_vec();
+
+        more.extend(std::iter::repeat_n(b'x', 256 * 1024));
+
+        let _ = stream.write_all(&more);
+
+        let mut reply = Vec::new();
+
+        stream.read_to_end(&mut reply).unwrap();
+
+        assert!(reply.ends_with(b"brotli code"), "{} bytes", reply.len());
     }
 
     #[test]
