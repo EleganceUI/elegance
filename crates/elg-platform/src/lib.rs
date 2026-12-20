@@ -301,7 +301,9 @@ pub trait Window {
 
     /// Asks for [`Event::FrameDue`] to come when the frame that is about to be posted has been shown and the display
     /// is ready for the one after. Called before the frame is posted, so that the window system ties its answer to
-    /// the present of that frame: it does nothing where the window has no clock.
+    /// the present of that frame: it does nothing where the window has no clock. Only for a window that is shown
+    /// ([`visible`](Self::visible)): the frame of one that is not is never committed, and a tick that is asked for
+    /// then would hold back the redraw that showing the window brings.
     fn expect_frame_due(&self) {}
 
     /// Asks for the content to be this many points across and high. The system may do otherwise;

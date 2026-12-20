@@ -109,19 +109,39 @@ impl Run<'_> {
                 });
             }
 
-            if let Some(window) = self.platform.as_deref().and_then(|p| p.window(id)) {
-                window.expect_frame_due();
+            // The tick is asked for, and waited for, only for a window that is shown. The frame of one that is not (the
+            // first of a popup, which is shown once that is drawn) makes no commit, so a callback that is asked for
+            // stays pending and the window system holds back the redraw that showing the window brings: the window is
+            // never drawn again and stays empty. And a tick that was not asked for does not come: the next frame, the
+            // one that shows the window, would wait for the time of the tick to be up. That frame is held for the
+            // spacing of frames only, as one that shows nothing is.
+            let shown = self
+                .platform
+                .as_deref()
+                .and_then(|p| p.window(id))
+                .is_some_and(|window| {
+                    let shown = window.visible();
+
+                    if shown {
+                        window.expect_frame_due();
+                    }
+
+                    shown
+                });
+
+            if shown {
+                // A gate that is still waiting was let through by its time: no tick and no answer came.
+                if live.gate.is_waiting() {
+                    elg_core::elg_zone!("count: gate opened by its time");
+                }
+
+                live.gate.close(seconds_now());
+
+                // The answer that the frame was not presented is what opens the gate, and it is wanted at once.
+                self.mailbox.wake_for_results(true);
+            } else {
+                live.gate.space(seconds_now(), super::frame_spacing(live));
             }
-
-            // A gate that is still closed was let through by its time: no tick and no answer came.
-            if live.gate.is_waiting() {
-                elg_core::elg_zone!("count: gate opened by its time");
-            }
-
-            live.gate.close(seconds_now());
-
-            // The answer that the frame was not presented is what opens the gate, and it is wanted at once.
-            self.mailbox.wake_for_results(true);
         }
 
         live.frame_before = live.last_frame;

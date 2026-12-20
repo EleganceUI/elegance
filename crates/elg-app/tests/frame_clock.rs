@@ -165,7 +165,13 @@ fn a_window_with_a_clock_is_not_built_again_until_its_tick_comes() {
         let window = elg_platform::WindowId(1);
         let mut early = 0;
 
+        // The first frame is built before the window is shown, for which no tick is asked or waited for: the second
+        // is built without one (a window whose first frame waited for a tick that it never asked for would be
+        // held for the time of the tick, and the popup that was shown after its first frame would come late).
         heard.recv_timeout(DEADLINE).expect("the first frame");
+        heard
+            .recv_timeout(DEADLINE)
+            .expect("the second frame, with no tick");
 
         // The window changes at every build and its time is out of reach, so a frame that is built can only have
         // been let through by a tick: after each, the window is left alone, and the next is built when the tick is sent.
@@ -187,11 +193,12 @@ fn a_window_with_a_clock_is_not_built_again_until_its_tick_comes() {
         assert_eq!(early, 0, "{early} frames were built before the tick");
     });
 
-    // One tick was asked for before each frame that was posted, and none was posted that was not asked for.
-    assert_eq!(built.len(), 6);
+    // One tick was asked for before each frame that was posted to a shown window, and none was posted that was not
+    // asked for: the first frame was built before the window was shown, which is for no tick (see the test below).
+    assert_eq!(built.len(), 7);
     assert_eq!(expected, 6);
 
-    // What the profiler says: each of the five frames after the first was let through by a tick.
+    // What the profiler says: each of the five frames after the second was let through by a tick.
     assert_eq!(runs_of("count: gate opened by the tick"), 5);
     assert_eq!(runs_of("count: gate opened by its time"), 0);
     assert_eq!(
@@ -237,8 +244,9 @@ fn a_tick_that_never_comes_is_waited_for_until_the_time_is_up_and_no_longer() {
         "the frames were built {typical:?} apart, and the time for a tick is {TIME:?}"
     );
 
-    // What the profiler says: the frames were let through by the time, and no tick came.
-    assert!(runs_of("count: gate opened by its time") >= 5);
+    // What the profiler says: the frames after the second were let through by the time (the first frame, of a
+    // window that was not shown, waits for no tick), and no tick came.
+    assert!(runs_of("count: gate opened by its time") >= 4);
     assert_eq!(runs_of("count: gate opened by the tick"), 0);
 }
 
@@ -335,5 +343,36 @@ fn a_window_that_keeps_asking_for_frames_that_show_nothing_is_built_a_refresh_ap
     assert!(
         typical >= Duration::from_millis(30),
         "the frames of a hidden window were built {typical:?} apart on a screen of 20 Hz"
+    );
+}
+
+#[test]
+fn no_tick_is_asked_for_the_frame_of_a_window_that_is_not_shown_yet() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    // The first frame of a window is built and drawn before the window is shown, as that of a popup is. A tick that is
+    // asked for it is one that the window system never gives: the frame is not committed, and the callback that was
+    // asked for holds back the redraw that showing the window brings, so that the window stays empty. The second
+    // frame, of the window that is shown by then, is built with no tick to wait for (the time for one is out of reach).
+    let (built, expected) = run_with_clock(false, NEVER, None, |heard, _send, quit| {
+        heard.recv_timeout(DEADLINE).expect("the first frame");
+        heard
+            .recv_timeout(DEADLINE)
+            .expect("the second frame, which waits for no tick");
+
+        quit.quit();
+    });
+
+    // A frame may have been posted after the second before the run ended: what matters is that the first was not asked
+    // a tick for, which leaves one tick fewer than frames.
+    assert!(built.len() >= 2);
+    assert!(
+        (expected as usize) < built.len(),
+        "a tick was asked for the frame of a window that was not shown: {expected} for {} frames",
+        built.len()
     );
 }
