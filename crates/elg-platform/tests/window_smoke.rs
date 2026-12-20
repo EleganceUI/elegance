@@ -94,15 +94,26 @@ fn frame(
         }
     }
 
+    // A frame whose image could not be shown (the window system gave no image to draw into: a window that was just
+    // shown again, a compositor that has not taken the one before) is done and has no answer yet: the thread
+    // tries again by itself and answers then. The answer is waited for, with the window system served meanwhile.
+    let answer_by = Instant::now() + WAIT;
     let mut results = Vec::new();
 
-    mailbox.take_results(&mut results, false);
+    loop {
+        mailbox.take_results(&mut results, false);
 
-    results
-        .iter()
-        .find(|r| r.sequence == sequence)
-        .map(|r| r.outcome)
-        .ok_or_else(|| format!("frame {sequence} has no outcome"))
+        if let Some(result) = results.iter().find(|r| r.sequence == sequence) {
+            return Ok(result.outcome);
+        }
+
+        if Instant::now() > answer_by {
+            return Err(format!("frame {sequence} has no outcome"));
+        }
+
+        platform.poll_event();
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// Waits for the window to be told fullscreen, or not.
