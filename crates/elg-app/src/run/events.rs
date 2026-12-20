@@ -18,7 +18,7 @@ impl Run<'_> {
                     if live.gate.is_waiting() {
                         elg_core::elg_zone!("count: gate opened by the tick");
                     } else {
-                        elg_core::elg_zone!("count: tick after the gate was open");
+                        elg_core::elg_zone!("count: tick that no frame was waiting for");
                     }
 
                     live.gate.open();

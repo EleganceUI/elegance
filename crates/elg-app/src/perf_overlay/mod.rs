@@ -449,7 +449,7 @@ mod tests {
         let all = lines.join("\n");
 
         assert!(
-            all.contains("held for the display 12.0 ms (avg 9.0, max 12.0)"),
+            all.contains("held before the build 12.0 ms (avg 9.0, max 12.0)"),
             "{all}"
         );
     }

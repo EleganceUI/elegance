@@ -253,7 +253,9 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   (`FrameResult::timings`).
 - `ELG_PROFILE=1` makes a desktop app say on stderr, each second and for each thread, how often its zones (`elg_zone!`:
   `turn`, `build frame`, `layout`, `paint`, `render round`, `present`, ...) ran and for how long in all, and the longest.
-  Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow.
+  Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow. Each second a thread's line shows its eight longest zones and, after them, every zone whose name begins with
+  `count: `: those are counters (`elg_zone!("count: ...")` where something happens, however short), as the gate of a
+  window that its display's clock paces counts what let each frame through.
 - `ELG_FRAME_CLOCK=legacy` turns the window system's clock off. By default a window that has one (Wayland: the frame
   callbacks of the compositor, asked for with winit's `pre_present_notify` and told by `RedrawRequested`) is built once
   for each tick of its display, and not when the app's own timer says (`elg-app`'s `run/gate.rs`); a frame that shows

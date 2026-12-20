@@ -76,7 +76,8 @@ const NEVER: Duration = Duration::from_secs(600);
 /// says it animates at every build, with `drive` running on a thread of its own: it is told when each frame is built,
 /// and sends ticks and ends the run when it likes. `gate_timeout` is how long the window waits for a tick, and
 /// `refresh_millihertz` how often the fake screen refreshes (a very fast one where none). Says when
-/// each frame was built, and how many ticks were asked for.
+/// each frame was built, how many ticks were asked for, and how many had been asked for when each frame was built
+/// (the frames posted before it).
 fn run_with_clock(
     animating: bool,
     gate_timeout: Duration,
@@ -84,7 +85,7 @@ fn run_with_clock(
     drive: impl FnOnce(mpsc::Receiver<Instant>, Box<dyn Fn(Event) + Send>, elg_app::AppHandle)
     + Send
     + 'static,
-) -> (Vec<Instant>, u32) {
+) -> (Vec<Instant>, u32, Vec<u32>) {
     let mut h = Harness::new();
     let handle = h.app.handle();
     let control = h.control.clone();
@@ -93,6 +94,8 @@ fn run_with_clock(
     let seen = Rc::new(Seen::default());
     let times: Rc<RefCell<Vec<Instant>>> = Rc::default();
     let recorded = times.clone();
+    let asked: Rc<RefCell<Vec<u32>>> = Rc::default();
+    let asked_at = asked.clone();
     let mut width = 60;
     let began = Instant::now();
 
@@ -108,6 +111,9 @@ fn run_with_clock(
             let now = Instant::now();
 
             recorded.borrow_mut().push(now);
+            asked_at
+                .borrow_mut()
+                .push(control.log(window).frames_expected.get());
             let _ = told.send(now);
 
             if began.elapsed() > DEADLINE {
@@ -147,8 +153,9 @@ fn run_with_clock(
     let window = h.control.created.borrow()[0].0;
     let expected = h.control.log(window).frames_expected.get();
     let times = times.borrow().clone();
+    let asked = asked.borrow().clone();
 
-    (times, expected)
+    (times, expected, asked)
 }
 
 #[test]
@@ -161,7 +168,7 @@ fn a_window_with_a_clock_is_not_built_again_until_its_tick_comes() {
 
     count_zones();
 
-    let (built, expected) = run_with_clock(false, NEVER, None, |heard, send, quit| {
+    let (built, expected, _) = run_with_clock(false, NEVER, None, |heard, send, quit| {
         let window = elg_platform::WindowId(1);
         let mut early = 0;
 
@@ -219,7 +226,7 @@ fn a_tick_that_never_comes_is_waited_for_until_the_time_is_up_and_no_longer() {
 
     count_zones();
 
-    let (built, _) = run_with_clock(false, TIME, None, |heard, _send, quit| {
+    let (built, _, _) = run_with_clock(false, TIME, None, |heard, _send, quit| {
         // No tick is sent: six frames are built, which only the time can have let through.
         for _ in 0..6 {
             heard.recv_timeout(DEADLINE).expect("a frame");
@@ -263,7 +270,7 @@ fn a_frame_that_was_not_presented_has_no_tick_to_wait_for() {
 
     count_zones();
 
-    let (built, _) = run_with_clock(true, NEVER, None, |heard, send, quit| {
+    let (built, _, _) = run_with_clock(true, NEVER, None, |heard, send, quit| {
         let window = elg_platform::WindowId(1);
 
         // The frame that was built at once has been shown, and its tick is waited for.
@@ -307,7 +314,7 @@ fn a_window_that_keeps_asking_for_frames_that_show_nothing_is_built_a_refresh_ap
     let _one = one_at_a_time();
 
     // A screen of 20 Hz: 45 ms from the answer that a frame showed nothing to the next build.
-    let (built, _) = run_with_clock(true, NEVER, Some(20_000), |heard, send, quit| {
+    let (built, _, _) = run_with_clock(true, NEVER, Some(20_000), |heard, send, quit| {
         let window = elg_platform::WindowId(1);
 
         heard.recv_timeout(DEADLINE).expect("the first frame");
@@ -328,7 +335,7 @@ fn a_window_that_keeps_asking_for_frames_that_show_nothing_is_built_a_refresh_ap
         quit.quit();
     });
 
-    // The frames after the first two, which were built at the ticks. Without the spacing they are built as fast as
+    // The frames after the first two, which were built before the window was hidden. Without the spacing they are built as fast as
     // the two threads answer each other, a few thousand times a second; with it, a refresh (45 ms) apart, and a
     // machine that is slow makes the gaps longer and not shorter.
     let mut gaps: Vec<Duration> = built[2..]
@@ -358,7 +365,7 @@ fn no_tick_is_asked_for_the_frame_of_a_window_that_is_not_shown_yet() {
     // asked for it is one that the window system never gives: the frame is not committed, and the callback that was
     // asked for holds back the redraw that showing the window brings, so that the window stays empty. The second
     // frame, of the window that is shown by then, is built with no tick to wait for (the time for one is out of reach).
-    let (built, expected) = run_with_clock(false, NEVER, None, |heard, _send, quit| {
+    let (built, _, asked) = run_with_clock(false, NEVER, None, |heard, _send, quit| {
         heard.recv_timeout(DEADLINE).expect("the first frame");
         heard
             .recv_timeout(DEADLINE)
@@ -367,12 +374,11 @@ fn no_tick_is_asked_for_the_frame_of_a_window_that_is_not_shown_yet() {
         quit.quit();
     });
 
-    // A frame may have been posted after the second before the run ended: what matters is that the first was not asked
-    // a tick for, which leaves one tick fewer than frames.
+    // When the second frame was built the first had been posted, and no tick had been asked for it. (Read at the build,
+    // not at the end of the run: a frame may be posted after the second before the run ends.)
     assert!(built.len() >= 2);
-    assert!(
-        (expected as usize) < built.len(),
-        "a tick was asked for the frame of a window that was not shown: {expected} for {} frames",
-        built.len()
+    assert_eq!(
+        asked[1], 0,
+        "a tick was asked for the frame of a window that was not shown"
     );
 }

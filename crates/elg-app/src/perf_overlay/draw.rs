@@ -155,14 +155,14 @@ impl PerfOverlay {
             )
         };
         let held = if history.held.is_empty() {
-            "held for the display n/a".to_owned()
+            "held before the build n/a".to_owned()
         } else {
             let all = &history.held;
             let mean = all.iter().sum::<f32>() / all.len() as f32;
             let worst = all.iter().copied().fold(0.0_f32, f32::max);
 
             format!(
-                "held for the display {:.1} ms (avg {mean:.1}, max {worst:.1})",
+                "held before the build {:.1} ms (avg {mean:.1}, max {worst:.1})",
                 all.back().copied().unwrap_or(0.0)
             )
         };

@@ -217,4 +217,61 @@ mod tests {
             "the zone is reported once"
         );
     }
+
+    #[test]
+    fn a_counter_is_printed_however_short_its_time_and_of_the_rest_only_the_longest_few() {
+        let summary = Summary {
+            threads: Mutex::new(Vec::new()),
+            frames: AtomicU64::new(0),
+        };
+        let thread = Arc::new(ThreadTotals {
+            name: "main".to_owned(),
+            zones: Mutex::new(HashMap::new()),
+        });
+
+        {
+            let mut zones = thread.zones.lock().expect("no one panics here");
+
+            // Ten zones of a second or more, and a counter that took no time at all.
+            for (index, name) in ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]
+                .into_iter()
+                .enumerate()
+            {
+                zones.insert(
+                    name,
+                    Total {
+                        count: 1,
+                        seconds: 1.0 + index as f64,
+                        longest: 1.0,
+                    },
+                );
+            }
+
+            zones.insert(
+                "count: something happened",
+                Total {
+                    count: 75,
+                    seconds: 0.0,
+                    longest: 0.0,
+                },
+            );
+        }
+
+        summary
+            .threads
+            .lock()
+            .expect("no one panics here")
+            .push(thread);
+
+        let lines = summary.report();
+        let line = &lines[0];
+
+        assert!(line.contains("count: something happened 75x"), "{line}");
+        // The eight longest of the ten are there, and the two shortest are not.
+        assert!(line.contains("j 1x") && line.contains("c 1x"), "{line}");
+        assert!(
+            !line.contains("[main] a 1x") && !line.contains(" b 1x"),
+            "{line}"
+        );
+    }
 }
