@@ -206,7 +206,7 @@ enum Animated {
     ByModifier,
 }
 
-/// Runs a window that its display's clock paces through three frames, each built when the test sends the tick, and
+/// Runs a window that its display's clock paces through three frames, the third built when the test sends the tick, and
 /// returns what they drew. The second frame's build changes the list of rectangles, in the way `animated` says, and
 /// the turns that flush the change are those of a window that waits for its tick: no frame is built in them.
 fn three_frames_on_ticks(animated: Animated) -> Vec<Scene> {
@@ -225,7 +225,7 @@ fn three_frames_on_ticks(animated: Animated) -> Vec<Scene> {
     let retint = tint;
     let (told, heard) = mpsc::channel();
 
-    // A time for the tick that no run waits for: a frame is built when the test sends the tick.
+    // A time for the tick that no run waits for: a frame that waits for a tick is built when the test sends it.
     h.app.set_frame_clock(FrameClock::Display);
     h.app.set_gate_timeout(Duration::from_secs(600));
     h.control.initial_frame_clock.set(true);
@@ -247,8 +247,8 @@ fn three_frames_on_ticks(animated: Animated) -> Vec<Scene> {
             scenes: scenes.clone(),
             on_build: Box::new(move |number| {
                 match (number, animated) {
-                    // The first frame is followed by one that looks another way, so that the second is shown and
-                    // its tick is waited for (a frame that was not shown has none), and is built at the next tick.
+                    // The first frame (of a window that is not shown, which waits for no tick) is followed by one that
+                    // looks another way, so that the second, built at once, is shown and its tick is waited for.
                     (1, _) => retint.set(Color::hex(0x00FF00)),
                     (2, Animated::ByTransaction) => {
                         with_animation(Animation::linear(30.0), || change.set(vec![2, 3]));
@@ -274,8 +274,10 @@ fn three_frames_on_ticks(animated: Animated) -> Vec<Scene> {
                 break;
             }
 
-            // The third is the last: the gate it closes is not opened.
-            if number < 3 {
+            // The first frame is built before the window is shown and the second is built with no tick to wait for; the
+            // tick that is sent after the second lets the third through, which is the last: the gate it closes is not
+            // opened.
+            if number == 2 {
                 std::thread::sleep(WAIT);
                 send(Event::FrameDue(window));
             }
