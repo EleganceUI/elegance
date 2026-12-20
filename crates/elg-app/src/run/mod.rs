@@ -278,6 +278,14 @@ struct Run<'a> {
     update_wait: update::UpdateWait,
 }
 
+/// The least time between two builds of a window that nothing paces but the app: a refresh of its screen, a little less,
+/// so that one is not missed.
+fn frame_spacing(window: &Live) -> f64 {
+    let hertz = f64::from(window.refresh_told.unwrap_or(60_000)) / 1000.0;
+
+    0.9 / hertz.max(1.0)
+}
+
 impl Drop for Run<'_> {
     /// A run that ends by a panic is still taken down in order, as the render thread holds the
     /// windows' handles.
@@ -615,8 +623,7 @@ impl Run<'_> {
                 .held_until(seconds_now(), self.app.gate_timeout.get().as_secs_f64());
         }
 
-        let hertz = f64::from(window.refresh_told.unwrap_or(60_000)) / 1000.0;
-        let due = window.last_built? + 0.9 / hertz.max(1.0);
+        let due = window.last_built? + frame_spacing(window);
 
         (due > seconds_now()).then_some(due)
     }

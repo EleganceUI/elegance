@@ -6,40 +6,71 @@
 //! until the first of:
 //!
 //! 1. the tick (`Event::FrameDue`): the frame was shown and the display is ready for the next;
-//! 2. the answer of the render thread that the frame was not presented (nothing changed, or the window is hidden):
-//!    there is no tick to come for it;
-//! 3. the timeout: a tick that is lost, or never sent, must not leave a window with no frames.
+//! 2. the timeout: a tick that is lost, or never sent, must not leave a window with no frames.
+//!
+//! The answer of the render thread that the frame was not presented (it is the same as the one before, or the window
+//! is hidden) has no tick to come for it: the gate is then held for a refresh from the answer (`State::Spaced`)
+//! and not opened at once, or a window that keeps asking for frames that show nothing would be built as fast as the
+//! UI thread and the render thread can answer each other.
 
 /// How long a window waits for the tick of its clock before it builds again. The C++ original waits as long for the
 /// present of a frame (`kPresentTimeout`).
 pub(crate) const GATE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// What a window waits for before it is built again.
+#[derive(Debug, Default, Clone, Copy)]
+enum State {
+    /// Nothing: a frame may be built.
+    #[default]
+    Open,
+    /// A frame was posted: its tick is waited for, until the time for it is up. When it was posted, on the clock of
+    /// `seconds_now`.
+    WaitingForTick { since: f64 },
+    /// A frame was posted and the render thread said that it showed nothing (it was the same as the one before, or
+    /// the window is hidden): no tick will come for it, and the window is not built again before this time, which
+    /// is the spacing of the frames of a window that is not paced by ticks. A window that keeps asking for frames
+    /// that show nothing (waiting for glyphs to arrive, say) is built a refresh apart and not as fast as the two
+    /// threads can answer each other.
+    Spaced { until: f64 },
+}
+
 /// Whether a frame of a window may be built, and until when it may not.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct FrameGate {
-    /// When, on the clock of `seconds_now`, the gate was closed; none while it is open.
-    closed_at: Option<f64>,
+    state: State,
 }
 
 impl FrameGate {
     /// A frame was posted: no other is built until the display says it is ready, or the time is up.
     pub(super) fn close(&mut self, now: f64) {
-        self.closed_at = Some(now);
+        self.state = State::WaitingForTick { since: now };
     }
 
-    /// Whether a frame was posted and its tick, or the word that it was not presented, is waited for.
-    pub(super) fn is_closed(&self) -> bool {
-        self.closed_at.is_some()
+    /// Whether a frame was posted and its tick is waited for (or the word that it was not presented).
+    pub(super) fn is_waiting(&self) -> bool {
+        matches!(self.state, State::WaitingForTick { .. })
     }
 
-    /// The display is ready, or nothing was presented and no tick will come.
+    /// The display is ready: the next frame may be built now.
     pub(super) fn open(&mut self) {
-        self.closed_at = None;
+        self.state = State::Open;
+    }
+
+    /// The frame that was waited for showed nothing and no tick will come: the next may be built `interval` seconds
+    /// from `now`.
+    pub(super) fn space(&mut self, now: f64, interval: f64) {
+        self.state = State::Spaced {
+            until: now + interval,
+        };
     }
 
     /// When a frame may be built, if it may not be now; none when it may. `timeout` is in seconds.
     pub(super) fn held_until(&self, now: f64, timeout: f64) -> Option<f64> {
-        let due = self.closed_at? + timeout;
+        let due = match self.state {
+            State::Open => return None,
+            State::WaitingForTick { since } => since + timeout,
+            State::Spaced { until } => until,
+        };
 
         (due > now).then_some(due)
     }
@@ -54,6 +85,7 @@ mod tests {
     #[test]
     fn a_gate_that_was_not_closed_lets_a_frame_through() {
         assert_eq!(FrameGate::default().held_until(5.0, TIMEOUT), None);
+        assert!(!FrameGate::default().is_waiting());
     }
 
     #[test]
@@ -62,6 +94,7 @@ mod tests {
 
         gate.close(5.0);
 
+        assert!(gate.is_waiting());
         assert_eq!(gate.held_until(5.0, TIMEOUT), Some(5.0 + TIMEOUT));
         assert_eq!(gate.held_until(5.05, TIMEOUT), Some(5.0 + TIMEOUT));
         assert_eq!(gate.held_until(5.0 + TIMEOUT, TIMEOUT), None);
@@ -69,13 +102,37 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_or_an_answer_that_nothing_was_presented_opens_the_gate_at_once() {
+    fn a_tick_opens_the_gate_at_once() {
         let mut gate = FrameGate::default();
 
         gate.close(5.0);
         gate.open();
 
+        assert!(!gate.is_waiting());
         assert_eq!(gate.held_until(5.01, TIMEOUT), None);
+    }
+
+    #[test]
+    fn a_frame_that_showed_nothing_holds_the_gate_for_the_spacing_and_not_for_the_time_of_a_tick() {
+        let mut gate = FrameGate::default();
+
+        gate.close(5.0);
+        gate.space(5.002, 0.012);
+
+        // No tick is waited for, and the next frame is not built at once either.
+        assert!(!gate.is_waiting());
+        assert_eq!(gate.held_until(5.003, TIMEOUT), Some(5.002 + 0.012));
+        assert_eq!(gate.held_until(5.014, TIMEOUT), None);
+    }
+
+    #[test]
+    fn a_tick_that_comes_while_the_gate_is_spaced_opens_it() {
+        let mut gate = FrameGate::default();
+
+        gate.space(5.0, 0.012);
+        gate.open();
+
+        assert_eq!(gate.held_until(5.001, TIMEOUT), None);
     }
 
     #[test]

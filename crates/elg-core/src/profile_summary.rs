@@ -9,6 +9,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// A zone whose name begins with this is a counter: it says how often something happened, which a line of the report
+/// shows however short the time in it is, where the zones that a line shows otherwise are the longest few.
+const COUNTER_PREFIX: &str = "count: ";
+
+/// How many of the longest zones of a thread a line shows.
+const LONGEST_SHOWN: usize = 8;
+
 /// What one zone added up to in the second.
 #[derive(Default, Clone, Copy)]
 struct Total {
@@ -78,9 +85,14 @@ impl Summary {
 
             zones.sort_by(|a, b| b.1.seconds.total_cmp(&a.1.seconds));
 
-            let parts: Vec<String> = zones
+            let (counters, timed): (Vec<_>, Vec<_>) = zones
                 .iter()
-                .take(8)
+                .partition(|(name, _)| name.starts_with(COUNTER_PREFIX));
+
+            let parts: Vec<String> = timed
+                .into_iter()
+                .take(LONGEST_SHOWN)
+                .chain(counters)
                 .map(|(name, total)| {
                     format!(
                         "{name} {}x {:.1}ms (max {:.1})",

@@ -108,8 +108,8 @@ impl Run<'_> {
             }
 
             // A gate that is still closed was let through by its time: no tick and no answer came.
-            if live.gate.is_closed() {
-                elg_core::elg_zone!("gate opened by its time");
+            if live.gate.is_waiting() {
+                elg_core::elg_zone!("count: gate opened by its time");
             }
 
             live.gate.close(seconds_now());
@@ -226,7 +226,7 @@ impl Run<'_> {
         let waiting = self
             .live
             .iter()
-            .any(|w| w.state.presentation.borrow().waiting() || w.gate.is_closed());
+            .any(|w| w.state.presentation.borrow().waiting() || w.gate.is_waiting());
 
         let mut results = Vec::new();
 
@@ -264,16 +264,19 @@ impl Run<'_> {
                     .resulted(result.sequence, result.outcome);
             }
 
-            // A frame that was not presented has no tick to come, and the gate it closed is opened.
+            // A frame that was not presented has no tick to come: the gate it closed does not wait for one, and is
+            // held for the spacing of frames from now, so that a window that goes on asking for frames that show
+            // nothing is not built as fast as the two threads can answer each other.
             if let Some(index) = index
                 && result.outcome != elg_render::FrameOutcome::Presented
                 && self.live[index].last_frame == result.sequence
+                && self.live[index].gate.is_waiting()
             {
-                if self.live[index].gate.is_closed() {
-                    elg_core::elg_zone!("gate opened by a frame not presented");
-                }
+                elg_core::elg_zone!("count: gate spaced after a frame that was not presented");
 
-                self.live[index].gate.open();
+                let spacing = super::frame_spacing(&self.live[index]);
+
+                self.live[index].gate.space(seconds_now(), spacing);
             }
         }
     }

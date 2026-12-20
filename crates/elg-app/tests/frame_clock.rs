@@ -74,11 +74,13 @@ const NEVER: Duration = Duration::from_secs(600);
 
 /// Runs a window that the clock paces, changed at every build (it is given another size) or, with `animating`, that
 /// says it animates at every build, with `drive` running on a thread of its own: it is told when each frame is built,
-/// and sends ticks and ends the run when it likes. `gate_timeout` is how long the window waits for a tick. Says when
+/// and sends ticks and ends the run when it likes. `gate_timeout` is how long the window waits for a tick, and
+/// `refresh_millihertz` how often the fake screen refreshes (a very fast one where none). Says when
 /// each frame was built, and how many ticks were asked for.
 fn run_with_clock(
     animating: bool,
     gate_timeout: Duration,
+    refresh_millihertz: Option<u32>,
     drive: impl FnOnce(mpsc::Receiver<Instant>, Box<dyn Fn(Event) + Send>, elg_app::AppHandle)
     + Send
     + 'static,
@@ -97,6 +99,7 @@ fn run_with_clock(
     h.app.set_frame_clock(FrameClock::Display);
     h.app.set_gate_timeout(gate_timeout);
     h.control.initial_frame_clock.set(true);
+    h.control.initial_refresh_millihertz.set(refresh_millihertz);
 
     h.app.window(
         WindowDesc::new("clocked").size(60, 40),
@@ -158,7 +161,7 @@ fn a_window_with_a_clock_is_not_built_again_until_its_tick_comes() {
 
     count_zones();
 
-    let (built, expected) = run_with_clock(false, NEVER, |heard, send, quit| {
+    let (built, expected) = run_with_clock(false, NEVER, None, |heard, send, quit| {
         let window = elg_platform::WindowId(1);
         let mut early = 0;
 
@@ -189,9 +192,12 @@ fn a_window_with_a_clock_is_not_built_again_until_its_tick_comes() {
     assert_eq!(expected, 6);
 
     // What the profiler says: each of the five frames after the first was let through by a tick.
-    assert_eq!(runs_of("gate opened by the tick"), 5);
-    assert_eq!(runs_of("gate opened by its time"), 0);
-    assert_eq!(runs_of("gate opened by a frame not presented"), 0);
+    assert_eq!(runs_of("count: gate opened by the tick"), 5);
+    assert_eq!(runs_of("count: gate opened by its time"), 0);
+    assert_eq!(
+        runs_of("count: gate spaced after a frame that was not presented"),
+        0
+    );
 }
 
 #[test]
@@ -206,7 +212,7 @@ fn a_tick_that_never_comes_is_waited_for_until_the_time_is_up_and_no_longer() {
 
     count_zones();
 
-    let (built, _) = run_with_clock(false, TIME, |heard, _send, quit| {
+    let (built, _) = run_with_clock(false, TIME, None, |heard, _send, quit| {
         // No tick is sent: six frames are built, which only the time can have let through.
         for _ in 0..6 {
             heard.recv_timeout(DEADLINE).expect("a frame");
@@ -232,8 +238,8 @@ fn a_tick_that_never_comes_is_waited_for_until_the_time_is_up_and_no_longer() {
     );
 
     // What the profiler says: the frames were let through by the time, and no tick came.
-    assert!(runs_of("gate opened by its time") >= 5);
-    assert_eq!(runs_of("gate opened by the tick"), 0);
+    assert!(runs_of("count: gate opened by its time") >= 5);
+    assert_eq!(runs_of("count: gate opened by the tick"), 0);
 }
 
 #[test]
@@ -249,7 +255,7 @@ fn a_frame_that_was_not_presented_has_no_tick_to_wait_for() {
 
     count_zones();
 
-    let (built, _) = run_with_clock(true, NEVER, |heard, send, quit| {
+    let (built, _) = run_with_clock(true, NEVER, None, |heard, send, quit| {
         let window = elg_platform::WindowId(1);
 
         // The frame that was built at once has been shown, and its tick is waited for.
@@ -276,6 +282,57 @@ fn a_frame_that_was_not_presented_has_no_tick_to_wait_for() {
     assert!(built.len() > FRAMES, "{} frames", built.len());
 
     // What the profiler says: each frame after the tick was let through by the answer that its own was not shown.
-    assert!(runs_of("gate opened by a frame not presented") >= FRAMES - 1);
-    assert_eq!(runs_of("gate opened by its time"), 0);
+    assert!(runs_of("count: gate spaced after a frame that was not presented") >= FRAMES - 1);
+    assert_eq!(runs_of("count: gate opened by its time"), 0);
+}
+
+#[test]
+fn a_window_that_keeps_asking_for_frames_that_show_nothing_is_built_a_refresh_apart() {
+    if !have_gpu() {
+        return;
+    }
+
+    /// How many frames are built after the window was hidden.
+    const FRAMES: usize = 8;
+
+    let _one = one_at_a_time();
+
+    // A screen of 20 Hz: 45 ms from the answer that a frame showed nothing to the next build.
+    let (built, _) = run_with_clock(true, NEVER, Some(20_000), |heard, send, quit| {
+        let window = elg_platform::WindowId(1);
+
+        heard.recv_timeout(DEADLINE).expect("the first frame");
+
+        // Hidden, every frame of the window shows nothing, and the window animates, so it wants a frame at once.
+        send(Event::VisibilityChanged {
+            window,
+            visible: false,
+        });
+        send(Event::FrameDue(window));
+
+        for _ in 0..FRAMES {
+            heard
+                .recv_timeout(DEADLINE)
+                .expect("a frame of the hidden window");
+        }
+
+        quit.quit();
+    });
+
+    // The frames after the first two, which were built at the ticks. Without the spacing they are built as fast as
+    // the two threads answer each other, a few thousand times a second; with it, a refresh (45 ms) apart, and a
+    // machine that is slow makes the gaps longer and not shorter.
+    let mut gaps: Vec<Duration> = built[2..]
+        .windows(2)
+        .map(|pair| pair[1] - pair[0])
+        .collect();
+
+    gaps.sort();
+
+    let typical = gaps[gaps.len() / 2];
+
+    assert!(
+        typical >= Duration::from_millis(30),
+        "the frames of a hidden window were built {typical:?} apart on a screen of 20 Hz"
+    );
 }

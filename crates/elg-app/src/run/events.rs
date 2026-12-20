@@ -15,10 +15,10 @@ impl Run<'_> {
             Event::FrameDue(window) => {
                 if let Some(live) = self.live.iter_mut().find(|w| w.id == window) {
                     // Counted by `ELG_PROFILE`: a tick that comes after the time is up is a clock that is late.
-                    if live.gate.is_closed() {
-                        elg_core::elg_zone!("gate opened by the tick");
+                    if live.gate.is_waiting() {
+                        elg_core::elg_zone!("count: gate opened by the tick");
                     } else {
-                        elg_core::elg_zone!("tick after the gate was open");
+                        elg_core::elg_zone!("count: tick after the gate was open");
                     }
 
                     live.gate.open();
