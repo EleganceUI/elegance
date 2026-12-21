@@ -64,7 +64,9 @@ pub type WindowSurface = wgpu::Surface<'static>;
 
 pub use blit::Blit;
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
-pub use context::{AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions};
+pub use context::{
+    AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions, best_adapter,
+};
 pub use external::{
     ExternalBackend, ImportedTexture, Retire, announce_importer, set_external_backend,
     withdraw_importer,

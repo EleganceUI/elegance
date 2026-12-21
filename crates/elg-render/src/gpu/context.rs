@@ -208,27 +208,7 @@ async fn pick_adapter_async(
         }
     }
 
-    // The best of the adapters that can show the window, of a system's graphics APIs. A page has none of them, and
-    // its browser gives the one adapter it has to a request (to which a listing would make another, without the
-    // preference for performance).
-    let system_apis = wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12;
-    let listed = if wgpu::Instance::enabled_backend_features().intersects(system_apis) {
-        instance.enumerate_adapters(wgpu::Backends::all()).await
-    } else {
-        Vec::new()
-    };
-    let best = listed
-        .into_iter()
-        .filter(|adapter| {
-            presents(adapter) && adapter.get_info().device_type != wgpu::DeviceType::Cpu
-        })
-        .min_by_key(|adapter| {
-            let info = adapter.get_info();
-
-            adapter_rank(info.device_type, info.backend)
-        });
-
-    if let Some(adapter) = best {
+    if let Some(adapter) = best_adapter(instance, surface).await {
         return Ok(adapter);
     }
 
@@ -242,6 +222,36 @@ async fn pick_adapter_async(
         .request_adapter(&request)
         .await
         .map_err(|e| Error::gpu(format!("no graphics adapter: {e}")))
+}
+
+/// The adapter that the renderer draws with, of those of `instance` that are not the processor and can present to
+/// `surface` if there is one: the best by `adapter_rank`. An app that draws with a device of its own on the GPU that
+/// the renderer does, to share memory with it, asks for its adapter here. None where the instance has none of a
+/// system's graphics APIs (a page, whose browser gives the one adapter it has to a request, to which a listing would
+/// make another, without the preference for performance) or no such adapter.
+pub async fn best_adapter(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Option<wgpu::Adapter> {
+    let system_apis = wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12;
+
+    if !wgpu::Instance::enabled_backend_features().intersects(system_apis) {
+        return None;
+    }
+
+    instance
+        .enumerate_adapters(wgpu::Backends::all())
+        .await
+        .into_iter()
+        .filter(|adapter| {
+            surface.is_none_or(|s| adapter.is_surface_supported(s))
+                && adapter.get_info().device_type != wgpu::DeviceType::Cpu
+        })
+        .min_by_key(|adapter| {
+            let info = adapter.get_info();
+
+            adapter_rank(info.device_type, info.backend)
+        })
 }
 
 /// How an adapter ranks, lowest first: a GPU of its own before one that shares the processor's memory, and of the
