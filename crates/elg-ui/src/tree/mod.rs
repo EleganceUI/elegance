@@ -344,10 +344,20 @@ impl Tree {
 
         kind.accessibility(&mut info);
 
+        // What is on its way out is gone for a screen reader, as it is for the pointer: it is only drawn until its
+        // transition is over, and the scope that it was made in, with its state and bindings, has ended.
+        let exiting = kind.exiting_children();
+        let children = content
+            .children
+            .iter()
+            .copied()
+            .filter(|child| !exiting.contains(child))
+            .collect();
+
         Some(crate::accessibility::Access {
             info,
             spec: kind.accessibility_spec().map(|spec| spec.resolve()),
-            children: content.children.clone(),
+            children,
             frame: content.layout.frame,
         })
     }

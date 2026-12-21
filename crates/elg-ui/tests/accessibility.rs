@@ -421,3 +421,59 @@ fn a_menu_button_is_a_popup_button_that_can_be_clicked() {
         "the click opened the menu, which is in the tree now"
     );
 }
+
+#[test]
+fn a_row_that_is_leaving_in_an_animation_is_not_in_the_tree_and_its_ended_bindings_are_not_read() {
+    use elg_animation::{
+        Animation, LayoutAnimationScope, Transition, set_frame_time, take_flush_animation,
+        with_animation,
+    };
+    use elg_reactive::Binding;
+    use elg_ui::{ForEach, TransitionExt};
+
+    set_frame_time(100.0);
+
+    // Each row binds its checkbox to its item through a binding that the row makes, as the todos example does: the
+    // binding ends with the row's scope, when its item leaves the list, while the row is still drawn leaving.
+    let items = State::new(vec![(1, false), (2, false)]);
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        items,
+        |item: &(i32, bool)| item.0,
+        move |item| {
+            let id = item.0;
+            let done = Binding::new(
+                move || items.read().iter().any(|(of, done)| *of == id && *done),
+                move |value| {
+                    if let Some(item) = items.write().iter_mut().find(|(of, _)| *of == id) {
+                        item.1 = value;
+                    }
+                },
+            );
+
+            Checkbox::new(format!("item {id}"), done)
+                .frame(80.0, 30.0)
+                .transition(Transition::opacity())
+        },
+    )));
+
+    assert_eq!(nodes_with(&tree_of(&window), AccessRole::Checkbox).len(), 2);
+
+    with_animation(Animation::linear(1.0), || {
+        items.write().retain(|(id, _)| *id != 1)
+    });
+    window.frame();
+
+    let scope = LayoutAnimationScope::new(take_flush_animation());
+
+    window.relayout();
+    drop(scope);
+    set_frame_time(100.1);
+
+    let tree = tree_of(&window);
+    let boxes = nodes_with(&tree, AccessRole::Checkbox);
+
+    assert_eq!(boxes.len(), 1, "only the row that stays");
+    assert_eq!(boxes[0].info.label, "item 2");
+
+    set_frame_time(0.0);
+}
