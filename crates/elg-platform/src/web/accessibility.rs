@@ -88,7 +88,6 @@ impl PageAccess {
             .ok_or_else(|| Error::new(ErrorKind::Platform, "the canvas is not in the page"))?;
 
         let _ = live.set_attribute("aria-live", "polite");
-        let _ = root.set_attribute("role", "group");
 
         for made in [&root, &live] {
             parent.append_child(made).map_err(|error| {
@@ -188,14 +187,6 @@ impl Mirror {
             .map(|node| (node.id, node.bounds))
             .collect();
 
-        if let Some(window) = tree
-            .nodes
-            .iter()
-            .find(|node| node.id == AccessSnapshot::ROOT)
-        {
-            let _ = self.root.set_attribute("aria-label", &window.info.label);
-        }
-
         // Those that are gone, then each that is shown, as it is now.
         let gone: Vec<u64> = self
             .elements
@@ -261,7 +252,7 @@ impl Mirror {
             }
         }
 
-        match aria_role(info.role) {
+        match aria_role(info.role, !info.label.is_empty()) {
             Some(role) => {
                 let _ = element.set_attribute("role", role);
             }

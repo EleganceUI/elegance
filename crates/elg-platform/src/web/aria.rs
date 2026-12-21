@@ -4,12 +4,14 @@
 
 use crate::{AccessNode, AccessRole, AccessSnapshot, AccessibilityInfo, ToggleState};
 
-/// The ARIA role of a node; none for one that is only a box of others, or the window.
-pub fn aria_role(role: AccessRole) -> Option<&'static str> {
+/// The ARIA role of a node; none for one that is only a box of others, the window, or text, which is read as it is. A
+/// group has its role only where it has a name (`named`): a screen reader says "group" for each that it goes into, and
+/// one with no name says nothing else.
+pub fn aria_role(role: AccessRole, named: bool) -> Option<&'static str> {
     Some(match role {
-        AccessRole::None | AccessRole::Window => return None,
+        AccessRole::None | AccessRole::Window | AccessRole::Label => return None,
+        AccessRole::Group | AccessRole::ScrollView if !named => return None,
         AccessRole::Group | AccessRole::ScrollView => "group",
-        AccessRole::Label => "note",
         AccessRole::Heading => "heading",
         AccessRole::Button => "button",
         AccessRole::Link => "link",
@@ -169,7 +171,7 @@ mod tests {
         let button = info(AccessRole::Button, "Save");
         let label = info(AccessRole::Label, "Hello");
 
-        assert_eq!(aria_role(button.role), Some("button"));
+        assert_eq!(aria_role(button.role, true), Some("button"));
         assert!(aria_attributes(&button).contains(&("aria-label", "Save".to_owned())));
         assert_eq!(element_text(&button), "");
         assert_eq!(element_text(&label), "Hello");
@@ -178,7 +180,10 @@ mod tests {
                 .iter()
                 .any(|(name, _)| *name == "aria-label")
         );
-        assert_eq!(aria_role(AccessRole::Window), None);
+        assert_eq!(aria_role(AccessRole::Window, true), None);
+        assert_eq!(aria_role(label.role, true), None, "text is read as it is");
+        assert_eq!(aria_role(AccessRole::Group, false), None);
+        assert_eq!(aria_role(AccessRole::Group, true), Some("group"));
     }
 
     #[test]

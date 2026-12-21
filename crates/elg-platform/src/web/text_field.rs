@@ -36,8 +36,10 @@ impl TextField {
             .dyn_into()
             .map_err(|_| Error::new(ErrorKind::Platform, "a textarea is not a textarea"))?;
 
-        // Out of the order of Tab, and with nothing that the browser would put in it.
+        // Out of the order of Tab, with nothing that the browser would put in it, and not there for screen readers
+        // until it is used (`set_in_use`): the text field that it types into is one of the window's tree.
         for (name, value) in [
+            ("aria-hidden", "true"),
             ("tabindex", "-1"),
             ("autocomplete", "off"),
             ("autocorrect", "off"),
@@ -75,6 +77,15 @@ impl TextField {
         let field: &JsValue = self.element.as_ref();
 
         target.is_some_and(|target| AsRef::<JsValue>::as_ref(&target) == field)
+    }
+
+    /// Whether text is typed with it: only then is it there for screen readers, which are told of what it types.
+    pub(super) fn set_in_use(&self, in_use: bool) {
+        let _ = if in_use {
+            self.element.remove_attribute("aria-hidden")
+        } else {
+            self.element.set_attribute("aria-hidden", "true")
+        };
     }
 
     pub(super) fn has_focus(&self) -> bool {

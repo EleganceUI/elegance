@@ -82,6 +82,7 @@ impl WebWindow {
         let document = dom::document()?;
 
         document.set_title(&desc.title);
+        name_canvas(&canvas, &desc.title);
 
         let field = TextField::make(&canvas)?;
         let access = PageAccess::make(id, &canvas, shared.clone());
@@ -138,6 +139,14 @@ pub(super) fn make_canvas(
         .map_err(|error| js_error("the canvas was not put in the page", error))?;
 
     Ok(canvas)
+}
+
+/// What screen readers are told the canvas is: the app, by the window's title, whose keys go to it (`application`),
+/// and not a picture, which it would be without a role. What is in it is told by the elements of the tree of the
+/// window (`accessibility`).
+fn name_canvas(canvas: &HtmlCanvasElement, title: &str) {
+    let _ = canvas.set_attribute("role", "application");
+    let _ = canvas.set_attribute("aria-label", title);
 }
 
 /// The handles that name the canvas of the window `id`, which `make_canvas` made.
@@ -677,6 +686,8 @@ impl Window for WebWindow {
         if let Ok(document) = dom::document() {
             document.set_title(title);
         }
+
+        name_canvas(&self.state.canvas, title);
     }
 
     fn show(&self) {
@@ -715,6 +726,7 @@ impl Window for WebWindow {
         let state = &self.state;
 
         state.text_input.set(true);
+        state.field.set_in_use(true);
 
         // The window keeps the keyboard it has; one that has none is not given it.
         if state.canvas_has_focus() {
@@ -726,6 +738,7 @@ impl Window for WebWindow {
         let state = &self.state;
 
         state.text_input.set(false);
+        state.field.set_in_use(false);
 
         if state.field.has_focus() {
             let _ = state.canvas.focus();
