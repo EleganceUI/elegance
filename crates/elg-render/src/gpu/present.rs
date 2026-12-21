@@ -16,6 +16,29 @@ pub type SurfaceSource = Arc<
         + Sync,
 >;
 
+/// Where the frames of a window go while they are shown in step with a change that the window system makes to it (a size
+/// that the person drags it to), where the window system takes them with the change by another way than the window's
+/// surface. The platform makes it: on Windows, a texture shared with Direct3D 11 that the thread of the window copies into
+/// a swapchain of the window's own, which the desktop window manager shows with the window's new size, where the
+/// surface's swapchain shows its images when it likes.
+pub trait StepTarget: Send + Sync {
+    /// A texture of the device of `context`, of at least `size` pixels, to draw a frame in step into, and the format of
+    /// the view to draw it through; none where frames cannot go this way with this device (they go to the surface).
+    fn texture(
+        &self,
+        context: &GpuContext,
+        size: (u32, u32),
+    ) -> Option<(wgpu::Texture, wgpu::TextureFormat)>;
+
+    /// The image that shows `size` of what was drawn into the texture, from its top left corner, once that is
+    /// submitted; the thread of the window presents it. None when it cannot be shown.
+    fn hand_over(self: Arc<Self>, context: &GpuContext, size: (u32, u32)) -> Option<HeldImage>;
+
+    /// An image was presented through the surface: what shows the surface shows it again. `configured` says that the
+    /// surface was configured since the last one, which may have given it a new swapchain.
+    fn surface_presented(&self, context: &GpuContext, configured: bool);
+}
+
 /// A window as the render thread knows it: the handles a surface is made from, which own nothing.
 /// They stay with the presenter, so a surface that is lost can be made again.
 ///
@@ -28,6 +51,7 @@ pub struct RawWindow {
     display: RawDisplayHandle,
     window: RawWindowHandle,
     source: Option<SurfaceSource>,
+    step: Option<Arc<dyn StepTarget>>,
 }
 
 impl std::fmt::Debug for RawWindow {
@@ -53,7 +77,15 @@ impl RawWindow {
             display,
             window,
             source: None,
+            step: None,
         }
+    }
+
+    /// The window with where its frames in step go, where that is not its surface.
+    pub fn with_step(mut self, step: Option<Arc<dyn StepTarget>>) -> Self {
+        self.step = step;
+
+        self
     }
 
     /// The window with how its surface is made, where its handles alone do not do it.
@@ -208,6 +240,8 @@ pub struct SurfacePresenter {
     /// The size of the last image drawn into the surface. When the image is of another size, the margin moved, and
     /// the whole surface is said to have changed, not the damage of the image alone.
     drawn_size: Option<(u32, u32)>,
+    /// The surface was configured since an image was last presented through it (`StepTarget::surface_presented`).
+    configured_unshown: bool,
 }
 
 /// The steps, in pixels, that the swapchain of a window grows by where it may be larger than the window's image
@@ -237,6 +271,7 @@ impl SurfacePresenter {
             transparent: false,
             margin: [0.0, 0.0, 0.0, 1.0],
             drawn_size: None,
+            configured_unshown: false,
         })
     }
 
@@ -333,6 +368,7 @@ impl SurfacePresenter {
 
         self.surface.configure(&context.device, &config);
         self.stale = false;
+        self.configured_unshown = true;
         // A surface configured anew holds nothing of what was drawn.
         self.drawn_size = None;
         self.configured = Some(Configured {
@@ -355,6 +391,12 @@ impl SurfacePresenter {
 
                 held.present();
 
+                if let Some(step) = &self.window.step {
+                    let configured = std::mem::take(&mut self.configured_unshown);
+
+                    step.surface_presented(context, configured);
+                }
+
                 Shown::Presented
             }
             None => Shown::Skipped,
@@ -362,7 +404,8 @@ impl SurfacePresenter {
     }
 
     /// Draws `image` into the window's next surface image as [`show`](Self::show) does, and gives it back without
-    /// presenting it; none when the surface could not be had this time.
+    /// presenting it; none when the surface could not be had this time. Where the window has a [`StepTarget`], the
+    /// image goes there, and not to the surface.
     pub fn hold(
         &mut self,
         context: &GpuContext,
@@ -371,7 +414,38 @@ impl SurfacePresenter {
     ) -> Option<HeldImage> {
         elg_core::elg_zone!("hold an image");
 
+        if let Some(step) = self.window.step.clone()
+            && let Some(held) = self.draw_into_step(step, context, image)
+        {
+            return Some(held);
+        }
+
         self.draw_into_surface(context, image, damage)
+    }
+
+    /// Draws `image` into the texture of `step`, and gives back what shows it; none where the step target cannot take
+    /// it with this device.
+    fn draw_into_step(
+        &mut self,
+        step: Arc<dyn StepTarget>,
+        context: &GpuContext,
+        image: &Target,
+    ) -> Option<HeldImage> {
+        let size = (image.width, image.height);
+        let (texture, view_format) = step.texture(context, size)?;
+        let view = texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(view_format),
+            ..Default::default()
+        });
+
+        {
+            elg_core::elg_zone!("copy to the step target");
+
+            self.blit
+                .draw(context, &image.view, &view, view_format, size, self.margin);
+        }
+
+        step.hand_over(context, size)
     }
 
     fn draw_into_surface(

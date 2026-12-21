@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 mod access;
 mod access_adapter;
 mod chrome;
+mod composition;
 mod compositor;
 mod display_clock;
 mod hosted;
@@ -128,6 +129,9 @@ struct WinitWindow {
     surface: Option<elg_render::gpu::SurfaceSource>,
     /// The resizes by hand of the window, while which its frames are shown in step with its size.
     live_resize: Option<live_resize::LiveResize>,
+    /// The visual of DirectComposition that the window's images are shown in, and the swapchain of the copy model that
+    /// its frames in step go to (Windows).
+    composition: Option<composition::Composition>,
 }
 
 /// The sizes that a program asked of its windows, in points, and have not been asked of the window system.
@@ -219,13 +223,28 @@ impl Window for WinitWindow {
     }
 
     fn hands_frames_over(&self) -> bool {
-        self.live_resize
+        let live_resize = self
+            .live_resize
             .as_ref()
-            .is_some_and(|resize| resize.active())
+            .is_some_and(|resize| resize.active());
+        let copied = live_resize::in_modal_loop(&self.window)
+            && self
+                .composition
+                .as_ref()
+                .is_some_and(|composition| composition.takes_frames());
+
+        live_resize || copied
     }
 
     fn frames_in_step(&self) -> bool {
-        live_resize::in_modal_loop(&self.window)
+        let modal = live_resize::in_modal_loop(&self.window);
+
+        // Asked at each turn and for each frame: the composition learns here that the loop is over.
+        if let Some(composition) = &self.composition {
+            composition.set_stepping(modal);
+        }
+
+        modal
             || live_resize::sync_requested(&self.window)
             || self
                 .live_resize
@@ -366,6 +385,10 @@ impl Window for WinitWindow {
             display: display.as_raw(),
             window: window.as_raw(),
             surface: self.surface.clone(),
+            step: self
+                .composition
+                .as_ref()
+                .map(|composition| composition.step()),
         })
     }
 }
@@ -621,7 +644,15 @@ impl Shared {
                     .window_handle()
                     .ok()
                     .and_then(|handle| metal_layer::layer_of(handle.as_raw()));
-                let surface = metal.as_ref().map(|metal| metal.source.clone());
+                // Windows: a visual that the images are shown in, and a way for frames in step around it.
+                let composition = composition::Composition::new(
+                    &window,
+                    desc.transparent || desc.popup.is_some(),
+                );
+                let surface = metal
+                    .as_ref()
+                    .map(|metal| metal.source.clone())
+                    .or_else(|| composition.as_ref().map(|composition| composition.source()));
 
                 // While the person resizes the window, its images are shown in the window system's transaction, which
                 // the thread of the window commits with the new size.
@@ -658,6 +689,7 @@ impl Shared {
                     controls,
                     surface,
                     live_resize,
+                    composition,
                 });
 
                 self.by_winit.borrow_mut().insert(made.window.id(), id);

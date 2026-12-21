@@ -282,10 +282,18 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   `elg-platform`'s `windowing/live_resize`), the platform asks for the frame of each new size inside its handling of the
   change (`Host::frame_in_step`), and the frame is drawn and shown before the handling ends, so that the size and the
   image are committed together. The render thread presents it, and the thread of the window waits for that; only where
-  the window system takes the image with the change from the thread of the window alone (`Window::hands_frames_over`:
-  macOS, whose Metal layer presents in AppKit's transaction, `presentsWithTransaction`, for as long as the resize lasts)
-  does the render thread hold the image (`WindowFrame::hand_over`, `HeldImage`) for that thread to present, and an image
-  presented by a turn outside the transaction is committed at once (`Platform::commit_shown`). An image of a DX12 or
+  the window system takes the image with the change from the thread of the window alone (`Window::hands_frames_over`)
+  does the render thread hold the image (`WindowFrame::hand_over`, `HeldImage`) for that thread to present. That is
+  macOS, whose Metal layer presents in AppKit's transaction (`presentsWithTransaction`) for as long as the resize lasts,
+  and an image presented by a turn outside the transaction is committed at once (`Platform::commit_shown`); and Windows,
+  where a swapchain of the flip model (DX12's only kind) gives its images to the desktop window manager when it likes,
+  with nothing that ties them to the window's size. There a window's images are shown in a visual of DirectComposition
+  that the platform lays over the window (`elg-platform`'s `windowing/composition`), and in the modal loop the render
+  thread draws each frame in step into a texture shared with Direct3D 11 (`StepTarget`, which the window's handles carry
+  to the presenter) and the window's thread copies it into a swapchain of the copy model of the window, which the window
+  manager shows with the size the window had, and takes the visual away; the first image presented through wgpu after
+  the loop puts it back. A see-through window (and a popup) has no surface of its own to copy into and keeps a
+  swapchain of the window. An image of a DX12 or
   Vulkan swapchain must be presented once it is taken, or the swapchain does not get it back: one held and dropped there
   froze the window. A held image stays until that thread takes it: a draw that the render thread makes on its own
   (`redraw_unasked`: tiles of a scroll view drawn ahead, glyphs that arrived) leaves the window alone meanwhile, as it
@@ -308,7 +316,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   stretched, where 25 of 40 were, and about 100 frames a second on a display of 120 Hz, all of them of a size the window
   had; and the components example at its smallest height, its right edge dragged fast while its scroll view overflows,
   laid out for its size in each of 40 screenshots; on Windows the first run froze (fixed since) and showed black where
-  the image was smaller, and X11 is built from the documented behaviour and not yet run.
+  the image was smaller, the second (the stepped swapchain) showed fewer bars of black and white at the edges, and the
+  copy of the modal loop and X11 are built from the documented behaviour and not yet run.
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
   drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
   then waits in the compositor) shows what it comes to.

@@ -128,6 +128,7 @@ pub(super) fn canvas_handles(id: WindowId) -> Handles {
         display: RawDisplayHandle::Web(WebDisplayHandle::new()),
         window: RawWindowHandle::Web(WebWindowHandle::new(id.0)),
         surface: None,
+        step: None,
     }
 }
 

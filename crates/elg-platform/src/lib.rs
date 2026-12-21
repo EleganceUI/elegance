@@ -239,6 +239,9 @@ pub struct Handles {
     /// How the render thread makes the surface of the window, where the system lets only the thread of the
     /// window touch what a surface is made from (macOS): made here, on that thread.
     pub surface: Option<elg_render::gpu::SurfaceSource>,
+    /// Where the frames of the window that are shown in step with a change of the window system go, where that is not
+    /// its surface (Windows).
+    pub step: Option<std::sync::Arc<dyn elg_render::gpu::StepTarget>>,
 }
 
 impl std::fmt::Debug for Handles {
@@ -248,6 +251,7 @@ impl std::fmt::Debug for Handles {
             .field("display", &self.display)
             .field("window", &self.window)
             .field("surface", &self.surface.is_some())
+            .field("step", &self.step.is_some())
             .finish()
     }
 }
@@ -262,6 +266,7 @@ impl Handles {
         // SAFETY: the caller keeps the window valid.
         unsafe { elg_render::gpu::RawWindow::new(self.display, self.window) }
             .with_source(self.surface.clone())
+            .with_step(self.step.clone())
     }
 }
 
@@ -323,7 +328,9 @@ pub trait Window {
     /// Whether, while its frames are in step ([`frames_in_step`](Self::frames_in_step)), the images of the window are
     /// given to the window system by the thread of the window and not by the render thread: where the window system
     /// takes an image with its change only from that thread (macOS, whose layer then presents in the transaction that
-    /// AppKit commits). Elsewhere the render thread presents them, and the thread of the window waits for that. A
+    /// AppKit commits; Windows, whose window manager shows an image of a swapchain of the copy model, presented in its
+    /// modal loop, with the size of the window). Elsewhere the render thread presents them, and the thread of the window
+    /// waits for that. A
     /// swapchain of DX12 or Vulkan must have every image that it gave presented, so an image is handed over only where
     /// this says so. False by default.
     fn hands_frames_over(&self) -> bool {
