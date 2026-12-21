@@ -101,14 +101,19 @@ impl Run<'_> {
 
         frame.show_again = std::mem::take(&mut live.exposed);
 
-        // While the window system changes the window and waits, the image comes back here to be shown with the change.
-        let in_step = self
+        // While the window system changes the window and waits, the frame is shown before it goes on: by the render
+        // thread, which this thread waits for, or where the window system takes it only from this thread, by this one.
+        let (in_step, hand_over) = self
             .platform
             .as_deref()
             .and_then(|platform| platform.window(id))
-            .is_some_and(|window| window.frames_in_step());
+            .map_or((false, false), |window| {
+                let in_step = window.frames_in_step();
 
-        frame.hand_over = in_step;
+                (in_step, in_step && window.hands_frames_over())
+            });
+
+        frame.hand_over = hand_over;
 
         elg_core::elg_zone!("post the frame");
 
@@ -179,7 +184,7 @@ impl Run<'_> {
         self.posted_a_frame = true;
 
         if in_step {
-            self.show_in_step(id, posted);
+            self.show_in_step(id, posted, hand_over);
         }
     }
 
@@ -188,12 +193,22 @@ impl Run<'_> {
         self.in_step_change
     }
 
-    /// Waits for the render thread to draw the frame `sequence` of the window, whose image it holds, and presents it
-    /// here, on the thread of the window, while the window system waits with the change it made.
-    fn show_in_step(&mut self, id: WindowId, sequence: u64) {
+    /// Waits for the render thread to draw and show the frame `sequence` of the window, while the window system waits
+    /// with the change it made; with `hand_over`, the render thread holds the image, and it is presented here, on the
+    /// thread of the window.
+    fn show_in_step(&mut self, id: WindowId, sequence: u64, hand_over: bool) {
         elg_core::elg_zone!("show a frame in step with the window");
 
         let drawn = self.wait_render(sequence, IN_STEP_TIMEOUT);
+
+        if !drawn {
+            elg_core::elg_zone!("count: frame in step not drawn in time");
+        }
+
+        if !hand_over {
+            return;
+        }
+
         let image = self
             .thread
             .as_ref()
@@ -206,9 +221,7 @@ impl Run<'_> {
             (None, true) => {
                 elg_core::elg_zone!("count: frame in step drawn with no image to show");
             }
-            (None, false) => {
-                elg_core::elg_zone!("count: frame in step not drawn in time");
-            }
+            (None, false) => {}
         }
 
         if let Some(image) = image {

@@ -208,6 +208,12 @@ impl Window for WinitWindow {
         self.window.set_visible(false);
     }
 
+    fn hands_frames_over(&self) -> bool {
+        self.live_resize
+            .as_ref()
+            .is_some_and(|resize| resize.active())
+    }
+
     fn frames_in_step(&self) -> bool {
         live_resize::in_modal_loop(&self.window)
             || live_resize::sync_requested(&self.window)

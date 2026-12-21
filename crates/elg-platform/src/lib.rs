@@ -308,6 +308,16 @@ pub trait Window {
         false
     }
 
+    /// Whether, while its frames are in step ([`frames_in_step`](Self::frames_in_step)), the images of the window are
+    /// given to the window system by the thread of the window and not by the render thread: where the window system
+    /// takes an image with its change only from that thread (macOS, whose layer then presents in the transaction that
+    /// AppKit commits). Elsewhere the render thread presents them, and the thread of the window waits for that. A
+    /// swapchain of DX12 or Vulkan must have every image that it gave presented, so an image is handed over only where
+    /// this says so. False by default.
+    fn hands_frames_over(&self) -> bool {
+        false
+    }
+
     /// Asks for [`Event::FrameDue`] to come when the frame that is about to be posted has been shown and the display
     /// is ready for the one after. Called before the frame is posted, so that the window system ties its answer to
     /// the present of that frame: it does nothing where the window has no clock. Only for a window that is shown

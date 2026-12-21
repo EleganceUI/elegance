@@ -59,6 +59,9 @@ impl Presenter for SurfacePresenter {
 pub struct Record {
     /// How many images were shown.
     pub count: u64,
+    /// How many of them were asked to be held for the thread of the window ([`Presenter::hold`]), which this
+    /// presenter cannot do: it shows them at once.
+    pub held: u64,
     /// The pixels of the last image, as sRGB-encoded RGBA, rows from the top.
     pub pixels: Vec<u8>,
     /// Its size.
@@ -102,6 +105,17 @@ impl OffscreenPresenter {
 }
 
 impl Presenter for OffscreenPresenter {
+    fn hold(
+        &mut self,
+        context: &GpuContext,
+        image: &Target,
+        damage: &[PixelRect],
+    ) -> Result<HeldImage, Shown> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).held += 1;
+
+        Err(self.show(context, image, damage))
+    }
+
     fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
         let mut record = self.shared.lock().unwrap_or_else(|e| e.into_inner());
 

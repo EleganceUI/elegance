@@ -82,6 +82,9 @@ pub struct WindowLog {
     /// Whether the window system is changing the window now and has its frames given in step with it, which a
     /// test says.
     pub in_step: Cell<bool>,
+    /// Whether, in step, the window system takes the window's images from the thread of the window only, which a
+    /// test says.
+    pub hands_over: Cell<bool>,
 }
 
 pub struct FakeWindow {
@@ -112,6 +115,10 @@ impl Window for FakeWindow {
 
     fn frames_in_step(&self) -> bool {
         self.log.in_step.get()
+    }
+
+    fn hands_frames_over(&self) -> bool {
+        self.log.hands_over.get()
     }
 
     fn expect_frame_due(&self) {
@@ -732,6 +739,15 @@ pub fn images_in(shown: &Shown, window: u32) -> u64 {
         .unwrap()
         .get(&elg_render::WindowId(window))
         .map_or(0, |record| record.lock().unwrap().count)
+}
+
+/// How many of the images of the window the render thread was asked to hold for the thread of the window.
+pub fn held_in(shown: &Shown, window: u32) -> u64 {
+    shown
+        .lock()
+        .unwrap()
+        .get(&elg_render::WindowId(window))
+        .map_or(0, |record| record.lock().unwrap().held)
 }
 
 /// The fonts the checked-in test files make, as the system font.

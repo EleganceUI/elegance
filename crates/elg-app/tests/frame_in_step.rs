@@ -38,6 +38,7 @@ fn a_change_that_the_window_system_waits_on_has_its_frame_built_at_once_and_a_tu
     let sizes: Rc<RefCell<Vec<(u32, u32)>>> = Rc::default();
     let built = sizes.clone();
     let seen = Rc::new(Seen::default());
+    let shown = h.shown.clone();
 
     // The window has a clock, and no tick ever comes: after its first frame a turn holds it until the time for the
     // tick is up, which is far.
@@ -79,12 +80,29 @@ fn a_change_that_the_window_system_waits_on_has_its_frame_built_at_once_and_a_tu
 
         assert_eq!(sizes.borrow().len(), before, "held for the tick");
 
-        // Changed by the system, which waits: the frame of the new size is built in its handling of the change.
+        // Changed by the system, which waits: the frame of the new size is built in its handling of the change, and
+        // shown before the handling ends. A window system that takes images from any thread has it shown by the
+        // render thread, and none is held: an image of a swapchain that is held and never presented is one that the
+        // swapchain does not get back.
         log.in_step.set(true);
         control.resize(window, (80, 40));
+
+        let images = images_in(&shown, window.0);
+
         host.frame_in_step(WindowId(window.0));
 
         assert_eq!(sizes.borrow().last(), Some(&(80, 40)), "built at once");
+        assert_eq!(images_in(&shown, window.0), images + 1, "shown in step");
+        assert_eq!(held_in(&shown, window.0), 0, "none held");
+
+        // Where the system takes the images with the change only from the thread of the window, the image is held for
+        // it.
+        log.hands_over.set(true);
+        control.resize(window, (90, 40));
+        host.frame_in_step(WindowId(window.0));
+
+        assert_eq!(sizes.borrow().last(), Some(&(90, 40)), "built at once");
+        assert_eq!(held_in(&shown, window.0), 1, "held for the window");
 
         host.finish()?;
 
