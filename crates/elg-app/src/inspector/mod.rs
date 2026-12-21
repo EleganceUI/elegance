@@ -214,7 +214,8 @@ impl Host {
 
     /// Looks at a key that came to `window`, before the window does. True when it is the inspector's
     /// and so not for the app: F12 when the key goes down, repeats included, with no Control, Alt or
-    /// Super. The key coming up is the app's.
+    /// Super. The key coming up is the app's. A repeat does nothing more: F12 held opens or closes the
+    /// inspector once, where each repeat would close what the last one opened.
     ///
     /// `inspectable` is whether the content of the window can be shown, and `modal` whether a menu is
     /// open, when F12 is left alone.
@@ -229,7 +230,7 @@ impl Host {
             pressed: true,
             key: Key::Function(12),
             modifiers,
-            ..
+            repeat,
         } = event
         else {
             return false;
@@ -237,6 +238,10 @@ impl Host {
 
         if !self.enabled || modal || modifiers.control || modifiers.alt || modifiers.super_key {
             return false;
+        }
+
+        if *repeat {
+            return true;
         }
 
         // In the inspector, or in the window that it shows, it closes it.
@@ -296,13 +301,15 @@ mod tests {
         ));
         assert_eq!(host.take_pending(), None);
 
-        // A key held down repeats, and the repeats are the inspector's too.
+        // A key held down repeats, and the repeats are the inspector's too, and ask nothing: the key
+        // held opened it once.
         assert!(host.key(
             WindowId(1),
             &key(true, Key::Function(12), Modifiers::default(), true),
             true,
             false
         ));
+        assert_eq!(host.take_pending(), None);
     }
 
     #[test]
