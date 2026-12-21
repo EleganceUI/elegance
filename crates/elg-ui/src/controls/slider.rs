@@ -341,6 +341,8 @@ impl SliderNode {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding and the range, and keep a drag that is going on.
+// Until then it is made again where its view changes.
 impl ViewNode for SliderNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();

@@ -165,6 +165,8 @@ struct TooltipNode {
     options: TooltipOptions,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the tooltip's content, and update what it is the tooltip of.
+// Until then it is made again where its view changes.
 impl ViewNode for TooltipNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let shown = State::new(false);

@@ -22,6 +22,8 @@ struct When {
     content: View,
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the condition, and update the view that is shown where it
+// is the same. Until then it is made again where its view changes.
 impl ViewNode for When {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(WhenElement { shown: true });

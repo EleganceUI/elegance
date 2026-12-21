@@ -36,6 +36,8 @@ struct Modified {
     modifier: Rc<dyn ViewModifier>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): a view modifier's body is a component's: run it again with its
+// states (as `Deferred` does) and update the elements it made. Until then it is made again where its view changes.
 impl ViewNode for Modified {
     fn lower(&self, context: &LowerContext) -> ElementId {
         self.modifier.body(self.content.clone()).lower(context)

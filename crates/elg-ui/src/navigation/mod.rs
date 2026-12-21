@@ -860,6 +860,8 @@ struct StackNode {
     behavior: Behavior,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the views of the path that stay, keeping their state and
+// the place they are scrolled to. Until then it is made again where its view changes.
 impl ViewNode for StackNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let tree = context.tree().clone();
@@ -996,6 +998,8 @@ struct StyledStack {
     pop: Rc<dyn Fn()>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the stack with the new style. Until then it is made again
+// where its view changes.
 impl ViewNode for StyledStack {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| Environment::<NavigationStackStyleKey>::new().get());

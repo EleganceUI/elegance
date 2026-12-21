@@ -643,6 +643,8 @@ struct SplitNode {
     options: SplitViewOptions,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the panes, keeping where the divider is. Until then it is
+// made again where its view changes.
 impl ViewNode for SplitNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let look = DividerLook {

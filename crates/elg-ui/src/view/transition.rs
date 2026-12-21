@@ -282,6 +282,8 @@ struct LayoutAnimationNode {
     animates: bool,
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the animation and the value it watches, and update the
+// content. Until then it is made again where its view changes.
 impl ViewNode for LayoutAnimationNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let content = self.content.lower(context);
@@ -359,6 +361,8 @@ struct ImplicitAnimationNode {
     make: Rc<dyn Fn() -> Box<dyn FnMut() -> bool>>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the animation and the value it watches, and update the
+// content. Until then it is made again where its view changes.
 impl ViewNode for ImplicitAnimationNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let implicit = Rc::new(ImplicitAnimation::new(self.animation.clone()));

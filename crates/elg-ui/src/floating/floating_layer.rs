@@ -838,6 +838,8 @@ struct WindowLayer {
     content: View,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the content, keeping what floats over it. Until then it is
+// made again where its view changes.
 impl ViewNode for WindowLayer {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let layer = FloatingLayer::new(context.tree(), false);
@@ -896,6 +898,8 @@ struct ContainerLayer {
     content: View,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the content, keeping what floats over it. Until then it is
+// made again where its view changes.
 impl ViewNode for ContainerLayer {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let layer = FloatingLayer::new(context.tree(), true);

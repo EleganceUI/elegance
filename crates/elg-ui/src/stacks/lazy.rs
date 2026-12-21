@@ -434,6 +434,8 @@ impl Lazy {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): take the new list and its settings; the rows that stay follow
+// their items already (`RowBody::follow`). Until then it is made again where its view changes.
 impl ViewNode for LazyStack {
     fn lower(&self, context: &LowerContext) -> ElementId {
         // The first list to take the selection of rows has them; what is inside its rows does not.

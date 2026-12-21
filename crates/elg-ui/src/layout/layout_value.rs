@@ -36,6 +36,8 @@ struct LayoutValueNode {
     value: Rc<dyn Any>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the value told to the layout, and update the content.
+// Until then it is made again where its view changes.
 impl ViewNode for LayoutValueNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = self.content.lower(context);

@@ -134,6 +134,8 @@ impl IntoView for Progress {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the value and the total. Until then it is made again where
+// its view changes.
 impl ViewNode for Progress {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
@@ -195,6 +197,8 @@ impl Indicator {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind what it shows. Until then it is made again where its view
+// changes.
 impl ViewNode for Indicator {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(IndicatorElement {

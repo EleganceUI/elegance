@@ -633,6 +633,8 @@ struct Effected {
     effects: Effects,
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the effect, and update the content. Until then it is made
+// again where its view changes.
 impl ViewNode for Effected {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let effects = &self.effects;

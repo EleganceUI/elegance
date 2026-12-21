@@ -550,6 +550,8 @@ impl ScrollState {
 
 type Shared = Rc<RefCell<ScrollState>>;
 
+// TODO(update): update in place (`ViewNode::update`): update the content, keeping where it is scrolled to. Until then
+// it is made again where its view changes.
 impl ViewNode for ScrollView {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let state: Shared = Rc::new(RefCell::new(ScrollState {

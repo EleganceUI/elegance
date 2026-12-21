@@ -333,6 +333,8 @@ impl IntoView for NumberInput {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding, the range and the step, and keep the text being
+// typed. Until then it is made again where its view changes.
 impl ViewNode for NumberInput {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
@@ -684,6 +686,8 @@ impl ScrubArea {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding and the range, and keep a scrub that is going
+// on. Until then it is made again where its view changes.
 impl ViewNode for ScrubArea {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let handler: HandlerRef = Rc::new(RefCell::new(ScrubHandler {

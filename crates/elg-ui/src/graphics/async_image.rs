@@ -287,6 +287,8 @@ struct AsyncImageNode {
     options: AsyncImageOptions,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the address, and keep the image while the new one loads.
+// Until then it is made again where its view changes.
 impl ViewNode for AsyncImageNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let limits = ImageLimits::new(self.options.max_pixels, self.options.max_side);

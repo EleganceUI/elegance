@@ -139,6 +139,8 @@ pub(crate) struct VideoNode {
     pub owner: Option<Rc<dyn Any>>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the feed of frames. Until then it is made again where its
+// view changes.
 impl ViewNode for VideoNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(VideoElement {

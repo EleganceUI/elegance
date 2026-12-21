@@ -72,6 +72,8 @@ impl IntoView for Separator {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): nothing is bound: give the element the new colour and thickness.
+// Until then it is made again where its view changes.
 impl ViewNode for Separator {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let thickness = self

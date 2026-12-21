@@ -346,6 +346,8 @@ struct Fragment {
     items: Items,
 }
 
+// TODO(update): update in place (`ViewNode::update`): take the new items; the rows that stay follow their items already
+// (`RowBody::follow`). Until then it is made again where its view changes.
 impl ViewNode for Fragment {
     fn is_for_each(&self) -> bool {
         true

@@ -345,6 +345,8 @@ impl ElementKind for StyledElement {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the runs of styled text. Until then it is made again where
+// its view changes.
 impl ViewNode for StyledText {
     fn is_text(&self) -> bool {
         true

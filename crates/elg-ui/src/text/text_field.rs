@@ -246,6 +246,8 @@ impl IntoView for TextField {
     }
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding and the prompt, and keep the text being edited,
+// the selection and what an input method composes. Until then it is made again where its view changes.
 impl ViewNode for TextField {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
@@ -448,6 +450,8 @@ struct Editor {
     area: bool,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding, and keep the text being edited, the selection
+// and what an input method composes. Until then it is made again where its view changes.
 impl ViewNode for Editor {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(EditorElement {

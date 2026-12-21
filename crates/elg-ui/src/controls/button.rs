@@ -198,6 +198,8 @@ struct ButtonNode {
     action: Rc<dyn Fn()>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the action and the label, and keep the pressed and hovered
+// state. Until then it is made again where its view changes.
 impl ViewNode for ButtonNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let label = self.label.clone();

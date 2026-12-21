@@ -214,6 +214,8 @@ struct MenuPanel {
     items: View,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the items, keeping the one that is highlighted. Until then
+// it is made again where its view changes.
 impl ViewNode for MenuPanel {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<MenuStyleKey>());
@@ -270,6 +272,8 @@ impl IntoView for Menu {
 /// A view made by a function that lowers it.
 struct Lowered(Box<dyn Fn(&LowerContext) -> ElementId>);
 
+// TODO(update): update in place (`ViewNode::update`): update the content of the menu. Until then it is made again where
+// its view changes.
 impl ViewNode for Lowered {
     fn lower(&self, context: &LowerContext) -> ElementId {
         (self.0)(context)

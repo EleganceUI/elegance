@@ -248,6 +248,8 @@ struct CanvasNode {
     draw: Rc<dyn Fn(&mut GraphicsContext)>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the drawing closure and draw again. Until then it is made
+// again where its view changes.
 impl ViewNode for CanvasNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         // The drawing is run when the canvas is painted, and what it reads is tracked then: when

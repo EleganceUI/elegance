@@ -167,6 +167,8 @@ struct ToggleNode {
     is_on: Binding<bool>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding and the label, and keep the switch where it is
+// in its animation. Until then it is made again where its view changes.
 impl ViewNode for ToggleNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<ToggleStyleKey>());

@@ -697,6 +697,8 @@ struct RowNode {
     content: View,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the row's tag and update its content, keeping its selection.
+// Until then it is made again where its view changes.
 impl ViewNode for RowNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let selection = self.selection.clone();
@@ -924,6 +926,8 @@ struct SelectionNode {
     make: Rc<dyn Fn(&EnvironmentValues) -> Model>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding of the selection, and update the content. Until
+// then it is made again where its view changes.
 impl ViewNode for SelectionNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let selection = Rc::new(RowSelection::new(
@@ -976,6 +980,8 @@ struct RowsScope {
     selection: Rc<RowSelection>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the selection it gives the rows, and update the content.
+// Until then it is made again where its view changes.
 impl ViewNode for RowsScope {
     fn lower(&self, context: &LowerContext) -> ElementId {
         self.content

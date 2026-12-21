@@ -258,6 +258,8 @@ struct RasterNode {
     resizable: bool,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the image, and its fit. Until then it is made again where
+// its view changes.
 impl ViewNode for RasterNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let asset = load_asset(&self.source, self.limits);

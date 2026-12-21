@@ -199,6 +199,8 @@ struct CheckboxNode {
     mixed: Prop<bool>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding and the label, and keep the mark where it is in
+// its animation. Until then it is made again where its view changes.
 impl ViewNode for CheckboxNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();

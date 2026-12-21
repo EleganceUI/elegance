@@ -21,6 +21,8 @@ struct Life {
     gone: Cell<bool>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the actions that run as the view appears and goes, without
+// running them again. Until then it is made again where its view changes.
 impl ViewNode for Lifecycle {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = self.content.lower(context);

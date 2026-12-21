@@ -152,6 +152,8 @@ struct PickerNode {
     configuration: PickerConfiguration,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the binding and the options, and keep the menu open where it
+// is. Until then it is made again where its view changes.
 impl ViewNode for PickerNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<PickerStyleKey>());

@@ -429,6 +429,8 @@ struct FloatingNode {
     kind: FloatingKind,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the anchor and the floating content, keeping it open where
+// it is. Until then it is made again where its view changes.
 impl ViewNode for FloatingNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let dismissals = State::new(0);

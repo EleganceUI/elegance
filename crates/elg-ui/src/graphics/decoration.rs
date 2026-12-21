@@ -188,6 +188,8 @@ struct Decorated {
     alignment: Alignment,
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the decoration, and update the content. Until then it is
+// made again where its view changes.
 impl ViewNode for Decorated {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(DecorationElement {

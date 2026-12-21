@@ -602,6 +602,8 @@ struct AccessibilityNode {
     spec: AccessibilitySpec,
 }
 
+// TODO(update): update in place (`ViewNode::update`): give the element the new accessibility settings, and update the
+// content. Until then it is made again where its view changes.
 impl ViewNode for AccessibilityNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(AccessibilityElement {

@@ -179,6 +179,8 @@ struct Handled {
     no_ring: bool,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the handlers, keeping what they track (a press, a drag, the
+// hover), and update the content. Until then it is made again where its view changes.
 impl ViewNode for Handled {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let handler = (self.make)(context);

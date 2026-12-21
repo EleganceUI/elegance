@@ -11,6 +11,9 @@ struct EnvironmentSet {
     set: Rc<dyn Fn(&mut EnvironmentValues)>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): the content was lowered with the environment of the old value:
+// rebind the value where the content reads it, or update the content with the new environment. Until then it is made
+// again where its view changes.
 impl ViewNode for EnvironmentSet {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let mut environment = context.environment().clone();

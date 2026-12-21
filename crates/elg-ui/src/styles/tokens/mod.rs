@@ -572,6 +572,8 @@ struct Replaced {
     set: Prop<TokenSet>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): update the view that the token stands for. Until then it is made
+// again where its view changes.
 impl ViewNode for Replaced {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let mut environment = context.environment().clone();

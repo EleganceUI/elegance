@@ -250,7 +250,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   it bound by name (`LowerContext::bind_as`) the new props (`rebind`); and a child that cannot be updated is made
   again alone, in a scope that its element owns. What else a body makes is made again on each run, in a scope that
   ends when the next run's view is shown. A view that does not implement `update` is made again, which is always
-  right; one that does must keep in step with what its `lower` binds.
+  right; one that does must keep in step with what its `lower` binds. The kinds that do not yet are marked
+  `TODO(update)`, with what their update would do.
 - **Props and tracking.** A `Prop` read inside an effect or a computed value is tracked. Read what
   must not subscribe with `untrack` or `peek`. The body of a style is made once.
 - **Reactive state.** `State`, `Computed`, `Binding` and `Signal` are `Copy` handles into an arena and live

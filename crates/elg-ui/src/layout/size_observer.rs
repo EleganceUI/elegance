@@ -53,6 +53,8 @@ struct Observed {
     action: Rc<dyn Fn(PixelSize)>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): swap the observer of the size, and update the content. Until then
+// it is made again where its view changes.
 impl ViewNode for Observed {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = self.content.lower(context);

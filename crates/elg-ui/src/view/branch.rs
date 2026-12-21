@@ -56,6 +56,8 @@ struct Shown {
     exiting: Rc<RefCell<Vec<ElementId>>>,
 }
 
+// TODO(update): update in place (`ViewNode::update`): rebind the condition, and update the branch that is shown where
+// it is the same branch. Until then it is made again where its view changes.
 impl ViewNode for If {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let shown: Rc<RefCell<Shown>> = Rc::default();
