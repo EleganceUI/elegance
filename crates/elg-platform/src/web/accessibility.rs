@@ -24,9 +24,11 @@ use web_sys::{Element, HtmlCanvasElement, HtmlElement, MouseEvent};
 /// Seen by screen readers and nothing else.
 const UNSEEN: &str = "position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;padding:0;border:0;\
     overflow:hidden;clip-path:inset(50%);white-space:nowrap;";
-/// Over the canvas, at its place, and in the way of nothing.
-const ROOT_STYLE: &str =
-    "position:fixed;margin:0;padding:0;border:0;pointer-events:none;opacity:0;overflow:hidden;";
+/// Over the canvas, at its place, and in the way of nothing. It draws nothing because its text is transparent, and not
+/// because it is: an element of `opacity: 0` is invisible to the browser's accessibility, and VoiceOver passes over the
+/// text of invisible elements (it read only the controls).
+const ROOT_STYLE: &str = "position:fixed;margin:0;padding:0;border:0;pointer-events:none;overflow:hidden;\
+    color:transparent;background:transparent;user-select:none;-webkit-user-select:none;caret-color:transparent;";
 const NODE_STYLE: &str = "position:absolute;margin:0;padding:0;border:0;overflow:hidden;";
 const ID: &str = "data-access-id";
 
