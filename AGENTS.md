@@ -103,9 +103,11 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   Accessibility goes through AccessKit's adapter of each system (`accesskit_macos`, `accesskit_windows`,
   `accesskit_unix`), which `elg-platform`'s `windowing/access_adapter` drives with the window and events of winit, so
   that no version of winit is asked for by them: `accesskit_winit` held winit at 0.30. Its winit is not the one of
-  crates.io but `third_party/winit`, as wgpu-hal is (below): the published 0.30.13, unchanged in the first commit that
-  has it, and the changes of this repository on top, each a commit of its own (`git log -- third_party/winit`),
-  marked `(Elegance)` in the code. Today there are four: on Wayland a window can be an `xdg_popup` of another
+  crates.io: the dependency is the package `eleganceui-winit` (`winit = { package = "eleganceui-winit", version = "0.30" }`
+  in `elg-platform`; its library is still named `winit`), our fork of winit 0.30.13 at
+  https://github.com/EleganceUI/elegance-winit, branch `elegance-0.30`: the published 0.30.13, unchanged in its first
+  commit, and the changes on top, each a commit of its own (`git log` there), marked `(Elegance)` in the code. Today
+  there are four: on Wayland a window can be an `xdg_popup` of another
   (`WindowAttributesExtWayland::with_popup`, moved with `WindowExtWayland::set_popup_rect`, and
   `ActiveEventLoopExtWayland::supports_popups` says whether the compositor has them), which 0.30 has no way to make; it
   follows the popups of winit 0.31. On Windows, `WindowExtWindows::is_in_size_move` says whether the window is in the
@@ -114,8 +116,9 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   counter is set when the program says the size is drawn (`WindowExtX11::ack_sync_request`), not when the request
   comes. And on Wayland files that another program drags onto a window are told as on X11 (`HoveredFile`,
   `HoveredFileCancelled`, `DroppedFile`, with `CursorMoved` for where the drag is), through the `wl_data_device` of
-  each seat (`wayland/seat/dnd.rs`), which 0.30 does not use. The version stays 0.30.13. To take another winit 0.30, extract it into `third_party/winit` and make the
-  changes again, or drop those that it has itself.
+  each seat (`wayland/seat/dnd.rs`), which 0.30 does not use. The crate's version is its own (0.30.13 is winit 0.30.13 and these changes); a change goes in the fork, is published as a
+  new version of `eleganceui-winit`, and `Cargo.lock` takes it here. To take another winit 0.30, replay the changes on it in
+  the fork, or drop those that it has itself.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.
 - Every app bundles the Latin part of Inter (upright and italic) and JetBrains Mono (subsets of the variable fonts,
@@ -143,7 +146,7 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built, and it needs the "C++ ATL" component of
   Visual Studio 2022 17.11 or later, which is why it is not on by default). To take another wgpu, extract its wgpu-hal
   into `third_party/wgpu-hal` and make the changes again,
-  or drop those that it has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit,
+  or drop those that it has itself. Do not change what is in `third_party` for anything else
   without the maintainer's agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
