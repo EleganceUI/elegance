@@ -116,6 +116,31 @@ pub mod __private {
         };
     }
 
+    /// Two values of a prop of a component, which `#[component]` compares for `Component::same_as`: by `==` where
+    /// their type has it (`SameByEq`), and as not the same where it has not (`SameNever`, which method lookup comes to
+    /// only then, as it takes one more reference).
+    pub struct Same<'a, T>(pub &'a T, pub &'a T);
+
+    pub trait SameByEq {
+        fn same(&self) -> bool;
+    }
+
+    impl<T: PartialEq> SameByEq for Same<'_, T> {
+        fn same(&self) -> bool {
+            self.0 == self.1
+        }
+    }
+
+    pub trait SameNever {
+        fn same(&self) -> bool;
+    }
+
+    impl<T> SameNever for &Same<'_, T> {
+        fn same(&self) -> bool {
+            false
+        }
+    }
+
     /// A `.name` shorthand's value, a clone of its namespace field. A function rather than
     /// `Clone::clone` in the expansion, which clippy flags as `clone_on_copy` in user code.
     #[inline]

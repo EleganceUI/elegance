@@ -220,6 +220,18 @@ struct TransitionNode {
 }
 
 impl ViewNode for TransitionNode {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<TransitionNode>())
+            .is_some_and(|other| {
+                self.transition == other.transition && self.content.same_as(&other.content)
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context
             .tree()

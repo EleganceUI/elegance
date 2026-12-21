@@ -195,6 +195,10 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
                 fn body(&self) -> impl #private::IntoView {
                     #body_fn()
                 }
+
+                fn same_as(&self, _other: &Self) -> bool {
+                    true
+                }
             }
         });
     }
@@ -276,6 +280,17 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         let field = &p.name;
         quote!(::std::clone::Clone::clone(&self.#field))
     });
+    // A prop is the same where its type compares (`==`), and never where it does not (a closure).
+    let same = props.iter().map(|p| {
+        let field = &p.name;
+        quote! {
+            {
+                #[allow(unused_imports)]
+                use #private::{SameByEq as _, SameNever as _};
+                (&#private::Same(&self.#field, &other.#field)).same()
+            }
+        }
+    });
 
     Ok(quote! {
         #[allow(non_snake_case)]
@@ -308,6 +323,10 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
         impl #private::Component for #name<#(#complete),*> {
             fn body(&self) -> impl #private::IntoView {
                 #body_fn(#(#args),*)
+            }
+
+            fn same_as(&self, other: &Self) -> bool {
+                true #(&& #same)*
             }
         }
     })

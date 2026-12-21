@@ -6,7 +6,7 @@ mod common;
 use common::{Window, square};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{ForEach, IntoView, Text, VStack, ViewExt};
+use elg_ui::{Component, ForEach, IntoView, LazyVStack, Text, VStack, ViewExt};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -330,4 +330,84 @@ fn a_list_that_follows_signals_works_again_after_the_branch_it_is_in_goes_and_co
     );
     assert_eq!(seen.borrow()[last - 1].get(), 5);
     assert_eq!(seen.borrow()[last - 3].get(), 1);
+}
+
+/// The row of a task, which shows only its title, and counts the runs of its body.
+struct TaskRow {
+    title: &'static str,
+    runs: Rc<Cell<u32>>,
+}
+
+impl Component for TaskRow {
+    fn body(&self) -> impl IntoView {
+        self.runs.set(self.runs.get() + 1);
+
+        Text::new(self.title)
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        self.title == other.title
+    }
+}
+
+type Task = (i32, &'static str, bool);
+
+/// The tasks, as rows that show their titles and not whether they are done.
+fn task_rows(tasks: State<Vec<Task>>, runs: &Rc<Cell<u32>>) -> ForEach {
+    let runs = runs.clone();
+
+    ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        move |task| TaskRow {
+            title: task.1,
+            runs: runs.clone(),
+        },
+    )
+}
+
+#[test]
+fn a_row_whose_item_changed_is_kept_with_its_body_where_the_view_it_makes_is_the_same() {
+    let tasks = State::new(vec![(1, "Read", false), (2, "Write", false)]);
+    let runs = Rc::new(Cell::new(0));
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(task_rows(tasks, &runs)));
+    let ids = |window: &Window| window.tree.children(window.tree.children(window.root)[0]);
+    let before = ids(&window);
+
+    tasks.set(vec![(1, "Read", true), (2, "Write", false)]);
+    refresh(&mut window);
+
+    assert_eq!(ids(&window), before, "the rows are the ones they were");
+    assert_eq!(runs.get(), 2, "and no body ran again");
+
+    tasks.set(vec![(1, "Read the docs", true), (2, "Write", false)]);
+    refresh(&mut window);
+
+    let after = ids(&window);
+
+    assert_ne!(
+        after[0], before[0],
+        "a row whose title changed is made again"
+    );
+    assert_eq!(after[1], before[1], "and only that one");
+    assert_eq!(runs.get(), 3);
+}
+
+#[test]
+fn a_lazy_stack_keeps_a_row_whose_item_changed_where_the_view_it_makes_is_the_same() {
+    let tasks = State::new(vec![(1, "Read", false), (2, "Write", false)]);
+    let runs = Rc::new(Cell::new(0));
+    let mut window = Window::fill(LazyVStack::new(task_rows(tasks, &runs)));
+
+    assert_eq!(runs.get(), 2);
+
+    tasks.set(vec![(1, "Read", true), (2, "Write", true)]);
+    refresh(&mut window);
+
+    assert_eq!(runs.get(), 2, "no row was made again");
+
+    tasks.set(vec![(1, "Read", true), (2, "Write it down", true)]);
+    refresh(&mut window);
+
+    assert_eq!(runs.get(), 3, "the row whose title changed was");
 }

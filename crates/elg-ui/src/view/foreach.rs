@@ -83,7 +83,9 @@ fn always(_: &dyn Any, _: &dyn Any) -> bool {
 pub(crate) type Items = Rc<dyn Fn(&EnvironmentValues) -> Vec<ForEachItem>>;
 
 /// A list of views, one for each item of a list that can change. The views of the items that are
-/// kept are kept, and only those of new items, or of items whose value changed, are made.
+/// kept are kept, and only those of new items are made. An item whose value changed is made again
+/// only where the view it makes now is not the same as the one it made (`View::same_as`): as in
+/// SwiftUI, a row is kept by its key, with its state, its focus and a screen reader's place in it.
 #[derive(Clone)]
 pub struct ForEach {
     pub(crate) items: Items,
@@ -91,7 +93,8 @@ pub struct ForEach {
 
 impl ForEach {
     /// A view for each item, as `content` makes it. An item is kept while its key is in the list and
-    /// its value is equal to what it was; one whose value changed is made again.
+    /// its value is equal to what it was, or the view `content` makes of its new value is the same as
+    /// the one it made (`View::same_as`); one whose view changed is made again.
     pub fn new<T, K, V>(
         items: impl IntoProp<Vec<T>>,
         key: impl Fn(&T) -> K + 'static,
@@ -229,6 +232,8 @@ impl<T: 'static> Drop for ItemStates<T> {
 struct Child {
     key: ItemKey,
     value: Option<Rc<dyn Any>>,
+    /// The view it was made from, which the view of a new value of its item is compared with.
+    view: View,
     element: ElementId,
     scope: Scope,
     /// Which of the items with this key it is: 0, unless keys repeat.
@@ -318,8 +323,9 @@ impl ViewNode for Fragment {
     }
 }
 
-/// Shows exactly `items`, in order. A child whose key and value are the same is kept; one that is
-/// not is made, and the children that are no longer there end.
+/// Shows exactly `items`, in order. A child whose key and value are the same is kept, and one whose
+/// value changed is kept where its view is the same (`follow`); one that is not is made, and the
+/// children that are no longer there end.
 fn set_items(
     tree: &TreeRef,
     context: &LowerContext,
@@ -346,25 +352,38 @@ fn set_items(
             );
         }
 
-        // The first item with a key can keep the child that had it, if its value is the same.
-        let kept = first
+        // The first item with a key can keep the child that had it.
+        let had = first
             .then(|| {
                 old.iter().position(|child| {
-                    child.as_ref().is_some_and(|child| {
-                        child.key == item.key && child.occurrence == 0 && same(child, item)
-                    })
+                    child
+                        .as_ref()
+                        .is_some_and(|child| child.key == item.key && child.occurrence == 0)
                 })
             })
             .flatten();
+        let made = match had {
+            Some(index) => old[index]
+                .as_ref()
+                .and_then(|child| follow(&child.value, &child.view, item))
+                .map(Some)
+                .unwrap_or_else(|| {
+                    // Kept, with the value it shows now.
+                    if let Some(mut child) = old[index].take() {
+                        child.value = item.value.clone();
+                        next.push(child);
+                    }
 
-        match kept.and_then(|index| old[index].take()) {
-            Some(child) => next.push(child),
-            None => {
-                let child = mount(context, item, if first { 0 } else { 1 });
+                    None
+                }),
+            None => Some(made(item)),
+        };
 
-                tree.transition_in(child.element, animation.as_deref());
-                next.push(child);
-            }
+        if let Some((scope, view)) = made {
+            let child = mount(context, item, scope, view, if first { 0 } else { 1 });
+
+            tree.transition_in(child.element, animation.as_deref());
+            next.push(child);
         }
     }
 
@@ -392,17 +411,48 @@ fn set_items(
     *shown.borrow_mut() = next;
 }
 
-fn same(child: &Child, item: &ForEachItem) -> bool {
-    match (&child.value, &item.value) {
+/// Whether `value`, what an item was, is what `item` is now.
+fn value_is_kept(value: &Option<Rc<dyn Any>>, item: &ForEachItem) -> bool {
+    match (value, &item.value) {
         (None, None) => true,
         (Some(old), Some(new)) => (item.equals)(old.as_ref(), new.as_ref()),
         _ => false,
     }
 }
 
-fn mount(context: &LowerContext, item: &ForEachItem, occurrence: usize) -> Child {
+/// The view of `item`, made in a scope of its own, which what it makes as it is mounted goes in too.
+pub(crate) fn made(item: &ForEachItem) -> (Scope, View) {
     let scope = Scope::new();
-    let lowered = scope.run(|| untrack(|| (item.view)().lower(context)));
+    let view = scope.run(|| untrack(|| (item.view)()));
+
+    (scope, view)
+}
+
+/// What a child made of `value`, as `view`, is to be now that its item is `item`: none where it is kept, as the
+/// value is the same or the view it makes of the new one is; else the view it is made again from, in its scope.
+pub(crate) fn follow(
+    value: &Option<Rc<dyn Any>>,
+    view: &View,
+    item: &ForEachItem,
+) -> Option<(Scope, View)> {
+    if value_is_kept(value, item) {
+        return None;
+    }
+
+    let (scope, new) = made(item);
+
+    // A view that is the same keeps the child: what was made for the comparison ends.
+    (!new.same_as(view)).then_some((scope, new))
+}
+
+fn mount(
+    context: &LowerContext,
+    item: &ForEachItem,
+    scope: Scope,
+    view: View,
+    occurrence: usize,
+) -> Child {
+    let lowered = scope.run(|| untrack(|| view.lower(context)));
     let element = context
         .tree()
         .with_transition(lowered, Transition::opacity());
@@ -410,6 +460,7 @@ fn mount(context: &LowerContext, item: &ForEachItem, occurrence: usize) -> Child
     Child {
         key: item.key.clone(),
         value: item.value.clone(),
+        view,
         element,
         scope,
         occurrence,

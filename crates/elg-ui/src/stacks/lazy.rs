@@ -10,7 +10,7 @@ use crate::layout::Layout;
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
-use crate::view::foreach::{ForEach, ForEachItem, ItemKey, Items};
+use crate::view::foreach::{ForEach, ForEachItem, ItemKey, Items, follow, made};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{
@@ -181,6 +181,8 @@ lazy_stack!(
 /// effects in.
 struct Row {
     value: Option<Rc<dyn Any>>,
+    /// The view it was made from, which the view of a new value of its item is compared with.
+    view: View,
     element: ElementId,
     scope: Scope,
 }
@@ -303,24 +305,23 @@ impl Lazy {
             self.reported_duplicate = true;
         }
 
-        let gone: Vec<RowKey> = self
-            .rows
-            .iter()
-            .filter(|((key, occurrence), row)| {
-                let Some(&index) = first_with_key.get(key) else {
-                    return true;
-                };
-                let item = &items[index];
+        // A row goes with its item, and one whose item changed goes where its view is not the same (`follow`).
+        let mut gone: Vec<RowKey> = Vec::new();
 
-                *occurrence > 0
-                    || match (&row.value, &item.value) {
-                        (None, None) => false,
-                        (Some(old), Some(new)) => !(item.equals)(old.as_ref(), new.as_ref()),
-                        _ => true,
+        for ((key, occurrence), row) in &mut self.rows {
+            let item = first_with_key.get(key).map(|&index| &items[index]);
+
+            match item {
+                Some(item) if *occurrence == 0 => {
+                    if follow(&row.value, &row.view, item).is_some() {
+                        gone.push((key.clone(), *occurrence));
+                    } else {
+                        row.value = item.value.clone();
                     }
-            })
-            .map(|(key, _)| key.clone())
-            .collect();
+                }
+                _ => gone.push((key.clone(), *occurrence)),
+            }
+        }
 
         for key in gone {
             if let Some(row) = self.rows.remove(&key) {
@@ -403,14 +404,15 @@ impl Lazy {
                 continue;
             }
 
-            let scope = Scope::new();
-            let element = scope.run(|| untrack(|| (item.view)().lower(&context)));
+            let (scope, view) = made(item);
+            let element = scope.run(|| untrack(|| view.lower(&context)));
 
             tree.attach(holder, element);
             self.rows.insert(
                 key,
                 Row {
                     value: item.value.clone(),
+                    view,
                     element,
                     scope,
                 },

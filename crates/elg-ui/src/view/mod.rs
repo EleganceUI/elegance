@@ -17,6 +17,7 @@ use elg_animation::{Animation, current_animation};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::Axis;
 use elg_reactive::{Scope, effect, has_scope, on_scope_end, untrack};
+use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
@@ -177,6 +178,19 @@ pub trait ViewNode {
     fn as_for_each(&self) -> Option<crate::view::foreach::ForEach> {
         None
     }
+
+    /// Whether this view makes what `other`, a view of any kind, made: the same kind of view, with values that are
+    /// the same. Elements that `other` made can then stand for this view, and are kept, with what they hold (their
+    /// state, the focus, the place of a screen reader), where a view that changed would be made again: as SwiftUI does
+    /// not touch a view that is equal to the one it shows. False where that is not known, which is always right.
+    fn same_as(&self, _other: &dyn ViewNode) -> bool {
+        false
+    }
+
+    /// The view as `Any`, for `same_as` to look at a view of its own kind: none for one that is never the same.
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
+    }
 }
 
 /// An immutable description of what to show. Cheap to copy and to mount any number of times.
@@ -206,7 +220,17 @@ impl View {
     pub fn component(body: impl Fn() -> View + 'static) -> Self {
         Self::new(Deferred {
             body: Rc::new(body),
+            compared: None,
         })
+    }
+
+    /// Whether this view makes what `other` made (`ViewNode::same_as`): the same view, or one with the same values.
+    pub fn same_as(&self, other: &View) -> bool {
+        match (&self.node, &other.node) {
+            (None, None) => true,
+            (Some(node), Some(other)) => Rc::ptr_eq(node, other) || node.same_as(other.as_ref()),
+            _ => false,
+        }
     }
 
     /// Whether the view is a `Text` itself, and not a view around one.
@@ -265,13 +289,43 @@ impl<V: IntoView> IntoView for Option<V> {
 /// A view made of other views: the `body` runs once for each mount and says what it shows.
 pub trait Component: 'static {
     fn body(&self) -> impl IntoView;
+
+    /// Whether this component shows what `other` shows: what its body is made from, its props, is the same. A list
+    /// keeps the row of an item that changed where the new row is the same as the old (`ViewNode::same_as`). False
+    /// unless it is known; `#[component]` compares the props.
+    fn same_as(&self, _other: &Self) -> bool
+    where
+        Self: Sized,
+    {
+        false
+    }
 }
 
 impl<C: Component> IntoView for C {
     fn into_view(self) -> View {
         let component = Rc::new(self);
+        let body = component.clone();
 
-        View::component(move || component.body().into_view())
+        View::new(Deferred {
+            body: Rc::new(move || body.body().into_view()),
+            compared: Some(Compared {
+                value: component,
+                same: same_component::<C>,
+            }),
+        })
+    }
+}
+
+/// A component's value, and how it is compared with another component's.
+struct Compared {
+    value: Rc<dyn Any>,
+    same: fn(&dyn Any, &dyn Any) -> bool,
+}
+
+fn same_component<C: Component>(one: &dyn Any, other: &dyn Any) -> bool {
+    match (one.downcast_ref::<C>(), other.downcast_ref::<C>()) {
+        (Some(one), Some(other)) => one.same_as(other),
+        _ => false,
     }
 }
 
@@ -299,9 +353,29 @@ impl ElementKind for BodyFailed {
 
 struct Deferred {
     body: Rc<dyn Fn() -> View>,
+    /// The component the body is of: none for a body alone, which is never the same as another.
+    compared: Option<Compared>,
 }
 
 impl ViewNode for Deferred {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        let other = other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<Deferred>());
+
+        match (
+            &self.compared,
+            other.and_then(|other| other.compared.as_ref()),
+        ) {
+            (Some(one), Some(other)) => (one.same)(one.value.as_ref(), other.value.as_ref()),
+            _ => false,
+        }
+    }
+
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         if !has_scope() {
             throw_usage("a view is mounted inside a scope that owns what it makes");

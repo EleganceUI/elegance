@@ -37,6 +37,19 @@ impl<T: Clone + 'static> Clone for Prop<T> {
     }
 }
 
+/// Plain values are equal where they are; a prop that is read is equal only to itself (a clone of it), as what it
+/// reads is not known.
+impl<T: PartialEq + 'static> PartialEq for Prop<T> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Value(one), Self::Value(other)) => one == other,
+            (Self::Reactive(one), Self::Reactive(other)) => Rc::ptr_eq(one, other),
+            (Self::FromEnvironment(one), Self::FromEnvironment(other)) => Rc::ptr_eq(one, other),
+            _ => false,
+        }
+    }
+}
+
 impl<T: 'static> Prop<T> {
     /// A prop that is read by calling `function`, which is a tracked read.
     pub fn from_fn(function: impl Fn() -> T + 'static) -> Self {
