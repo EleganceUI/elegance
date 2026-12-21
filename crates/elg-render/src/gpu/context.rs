@@ -208,6 +208,30 @@ async fn pick_adapter_async(
         }
     }
 
+    // The best of the adapters that can show the window, of a system's graphics APIs. A page has none of them, and
+    // its browser gives the one adapter it has to a request (to which a listing would make another, without the
+    // preference for performance).
+    let system_apis = wgpu::Backends::VULKAN | wgpu::Backends::METAL | wgpu::Backends::DX12;
+    let listed = if wgpu::Instance::enabled_backend_features().intersects(system_apis) {
+        instance.enumerate_adapters(wgpu::Backends::all()).await
+    } else {
+        Vec::new()
+    };
+    let best = listed
+        .into_iter()
+        .filter(|adapter| {
+            presents(adapter) && adapter.get_info().device_type != wgpu::DeviceType::Cpu
+        })
+        .min_by_key(|adapter| {
+            let info = adapter.get_info();
+
+            adapter_rank(info.device_type, info.backend)
+        });
+
+    if let Some(adapter) = best {
+        return Ok(adapter);
+    }
+
     let request = wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         compatible_surface: surface,
@@ -218,6 +242,28 @@ async fn pick_adapter_async(
         .request_adapter(&request)
         .await
         .map_err(|e| Error::gpu(format!("no graphics adapter: {e}")))
+}
+
+/// How an adapter ranks, lowest first: a GPU of its own before one that shares the processor's memory, and of the
+/// same GPU, the graphics API of the system before the one that every system has. wgpu would try Vulkan first, and a
+/// Windows machine whose driver has Vulkan drew with it: its swapchain shows black where an image is not the window's
+/// size, and the interop of GPU images is DX12's there. `WGPU_BACKEND` still chooses an API.
+fn adapter_rank(device_type: wgpu::DeviceType, backend: wgpu::Backend) -> (u8, u8) {
+    let device = match device_type {
+        wgpu::DeviceType::DiscreteGpu => 0,
+        wgpu::DeviceType::IntegratedGpu => 1,
+        wgpu::DeviceType::VirtualGpu => 2,
+        wgpu::DeviceType::Other => 3,
+        wgpu::DeviceType::Cpu => 4,
+    };
+    let api = match backend {
+        wgpu::Backend::Metal | wgpu::Backend::Dx12 | wgpu::Backend::BrowserWebGpu => 0,
+        wgpu::Backend::Vulkan => 1,
+        wgpu::Backend::Gl => 2,
+        wgpu::Backend::Noop => 3,
+    };
+
+    (device, api)
 }
 
 /// Opens a device on `adapter` whose errors and loss are recorded in `errors`.
@@ -630,6 +676,21 @@ impl GpuContext {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn of_one_gpu_the_systems_own_api_is_chosen_and_a_gpu_of_its_own_before_any_api() {
+        use wgpu::{Backend, DeviceType};
+
+        let discrete = DeviceType::DiscreteGpu;
+        let integrated = DeviceType::IntegratedGpu;
+
+        // A Windows machine whose driver has both: DX12, not Vulkan.
+        assert!(adapter_rank(discrete, Backend::Dx12) < adapter_rank(discrete, Backend::Vulkan));
+        assert!(adapter_rank(discrete, Backend::Metal) < adapter_rank(discrete, Backend::Vulkan));
+        assert!(adapter_rank(discrete, Backend::Vulkan) < adapter_rank(discrete, Backend::Gl));
+        // The kind of GPU comes first: a discrete one on Vulkan before an integrated one on DX12.
+        assert!(adapter_rank(discrete, Backend::Vulkan) < adapter_rank(integrated, Backend::Dx12));
+    }
     use wgpu::{
         TextureFormatFeatureFlags as Flags, TextureFormatFeatures, TextureUsages as Usages,
     };
