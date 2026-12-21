@@ -447,13 +447,22 @@ impl Worker {
     fn redraw_unasked(&mut self) -> Vec<FrameResult> {
         let mut answers = Vec::new();
 
+        // A window whose image is held for its thread waits: a draw lets go of the held image first, and one that
+        // then has nothing new to show (tiles drawn ahead, glyphs for what is not on the screen) would leave the
+        // thread none to present, and the change of the window that it is waiting for would show nothing.
+        let held: Vec<WindowId> = self
+            .held
+            .lock()
+            .map(|held| held.keys().copied().collect())
+            .unwrap_or_default();
+
         // Why each window is drawn again, which a recording names: it is a frame that no frame of the UI
         // thread asked for.
         let due: Vec<(WindowId, &'static str)> = self
             .windows
             .iter()
             .filter_map(|(id, w)| {
-                if !(w.visible && w.last.is_some()) {
+                if !(w.visible && w.last.is_some()) || held.contains(id) {
                     return None;
                 }
 

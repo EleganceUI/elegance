@@ -92,17 +92,24 @@ unsafe impl Sync for RawWindow {}
 /// of the window gives it ([`present`](Self::present)), so that it is shown in step with a change that the window
 /// system makes to the window there (a size that the person drags it to). One that is dropped is not shown.
 pub struct HeldImage {
-    texture: wgpu::SurfaceTexture,
-    queue: wgpu::Queue,
-    damage: Vec<wgpu::Rect<u32>>,
+    present: Box<dyn FnOnce() + Send>,
 }
 
 impl HeldImage {
+    /// An image that `present` gives to the window system, which a presenter makes ([`Presenter::hold`]).
+    ///
+    /// [`Presenter::hold`]: crate::Presenter::hold
+    pub fn new(present: impl FnOnce() + Send + 'static) -> Self {
+        Self {
+            present: Box::new(present),
+        }
+    }
+
     /// Gives the image to the window system, on the thread that calls this.
     pub fn present(self) {
         elg_core::elg_zone!("present a held image");
 
-        self.queue.present_with_damage(self.texture, &self.damage);
+        (self.present)();
     }
 }
 
@@ -431,11 +438,11 @@ impl SurfacePresenter {
             })
             .collect();
 
-        Some(HeldImage {
-            texture,
-            queue: context.queue.clone(),
-            damage: rects,
-        })
+        let queue = context.queue.clone();
+
+        Some(HeldImage::new(move || {
+            queue.present_with_damage(texture, &rects);
+        }))
     }
 }
 

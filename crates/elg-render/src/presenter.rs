@@ -59,8 +59,8 @@ impl Presenter for SurfacePresenter {
 pub struct Record {
     /// How many images were shown.
     pub count: u64,
-    /// How many of them were asked to be held for the thread of the window ([`Presenter::hold`]), which this
-    /// presenter cannot do: it shows them at once.
+    /// How many images were held for the thread of the window ([`Presenter::hold`]). One is kept when it is held
+    /// (`pixels`) and counted as shown (`count`) when it is presented.
     pub held: u64,
     /// The pixels of the last image, as sRGB-encoded RGBA, rows from the top.
     pub pixels: Vec<u8>,
@@ -111,12 +111,41 @@ impl Presenter for OffscreenPresenter {
         image: &Target,
         damage: &[PixelRect],
     ) -> Result<HeldImage, Shown> {
-        self.shared.lock().unwrap_or_else(|e| e.into_inner()).held += 1;
+        match self.keep(context, image, damage) {
+            Shown::Presented => {
+                self.shared.lock().unwrap_or_else(|e| e.into_inner()).held += 1;
 
-        Err(self.show(context, image, damage))
+                let shared = self.shared.clone();
+
+                Ok(HeldImage::new(move || {
+                    shared.lock().unwrap_or_else(|e| e.into_inner()).count += 1;
+                }))
+            }
+            skipped => Err(skipped),
+        }
     }
 
     fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
+        let shown = self.keep(context, image, damage);
+
+        if shown == Shown::Presented {
+            self.shared.lock().unwrap_or_else(|e| e.into_inner()).count += 1;
+        }
+
+        shown
+    }
+
+    fn surfaces_made(&self) -> u64 {
+        self.shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .surfaces
+    }
+}
+
+impl OffscreenPresenter {
+    /// Keeps `image` in the record as an image that is shown, without counting it, or says why it is not.
+    fn keep(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
         let mut record = self.shared.lock().unwrap_or_else(|e| e.into_inner());
 
         if record.lose_surface {
@@ -143,7 +172,6 @@ impl Presenter for OffscreenPresenter {
         record.pixels = image.read_pixels(context);
         record.size = (image.width, image.height);
         record.damage = damage.to_vec();
-        record.count += 1;
 
         let delay = record.show_delay;
 
@@ -154,12 +182,5 @@ impl Presenter for OffscreenPresenter {
         }
 
         Shown::Presented
-    }
-
-    fn surfaces_made(&self) -> u64 {
-        self.shared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .surfaces
     }
 }

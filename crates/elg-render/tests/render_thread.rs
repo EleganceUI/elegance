@@ -1253,3 +1253,59 @@ fn an_exposed_frame_of_a_scroll_view_is_shown_once_and_not_again_for_each_round_
         count(&record)
     );
 }
+
+/// A window of 100 by 100 with a scroll view whose content, 700 by 800, reaches far past it: the render thread has
+/// tiles of it to draw ahead, with nothing new from the UI thread.
+fn overflowing_scroll() -> Arc<Scene> {
+    let rows = (0..40)
+        .map(|row| {
+            Command::Rect(RectCommand {
+                rect: Rect::new(0.0, 20.0 * row as f32, 700.0, 16.0),
+                radii: CornerRadii::default(),
+                fill: ShapeStyle::Color(red()),
+                border: Color::CLEAR,
+                border_width: 0.0,
+            })
+        })
+        .collect();
+    let scroll = Command::Scroll(elg_render::display::Scroll {
+        id: 8,
+        viewport: Rect::new(0.0, 0.0, 100.0, 100.0),
+        offset: elg_geometry::Point::new(0.0, 0.0),
+        children: rows,
+    });
+
+    Arc::new(Scene {
+        size: Size::new(100.0, 100.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![scroll],
+    })
+}
+
+#[test]
+fn an_image_held_for_the_windows_thread_is_kept_until_taken_while_tiles_are_drawn_ahead() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let scene = overflowing_scroll();
+    let mut frame = WindowFrame::new(WindowId(1), (100, 100), 1.0, scene);
+
+    frame.hand_over = true;
+
+    let sequence = h.mailbox.post_frame(frame);
+
+    h.wait(sequence);
+
+    // The thread draws the tiles ahead on its own meanwhile; the image it holds is still there.
+    std::thread::sleep(Duration::from_millis(300));
+
+    let held = h.thread.take_held(WindowId(1));
+
+    assert!(held.is_some(), "the image is held");
+    assert_eq!(count(&record), 0, "not shown until presented");
+
+    held.unwrap().present();
+
+    assert_eq!(count(&record), 1);
+    assert_eq!(h.thread.error(), None);
+}
