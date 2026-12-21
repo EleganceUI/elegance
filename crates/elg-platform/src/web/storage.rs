@@ -15,8 +15,17 @@ fn address(name: &str) -> String {
     format!("elegance-kept/{name}")
 }
 
+/// The browser's cache of the page. None outside a secure context, where `window.caches` is undefined: web-sys gives
+/// that as a `CacheStorage` without a word, and a call on it throws, which ends the program.
 async fn store() -> Option<Cache> {
-    let caches = web_sys::window()?.caches().ok()?;
+    let window = web_sys::window()?;
+
+    if !window.is_secure_context() {
+        return None;
+    }
+
+    let caches = js_sys::Reflect::get(&window, &"caches".into()).ok()?;
+    let caches: web_sys::CacheStorage = caches.dyn_into().ok()?;
 
     JsFuture::from(caches.open(STORE))
         .await
