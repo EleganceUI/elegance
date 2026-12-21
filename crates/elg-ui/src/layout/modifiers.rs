@@ -6,6 +6,7 @@ use crate::environment::prop::{IntoProp, Prop};
 use crate::graphics::paint::DisplayList;
 use crate::layout::{Layout, aligned_position};
 use crate::tree::{Change, ElementId, ElementKind};
+use crate::view::update::update_only_child;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, EdgeInsets, Edges, Point, ProposedSize, Rect, Size};
@@ -253,6 +254,34 @@ impl ViewNode for Modified {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
+    /// Takes the new modifier, of whatever kind, and updates the content.
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Modified>()) else {
+            return false;
+        };
+
+        if !self.modifier.same_as(old.any.as_ref()) {
+            let modifier = self.modifier.clone();
+
+            context
+                .tree()
+                .update_kind::<LayoutModifierElement>(id, |element| {
+                    element.modifier = modifier;
+                    element.failed = false;
+
+                    Change::Layout
+                });
+        }
+
+        update_only_child(&self.content, &old.content, id, context)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(LayoutModifierElement {
             modifier: self.modifier.clone(),
@@ -289,6 +318,22 @@ impl ViewNode for SizedFrame {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        old.as_any()
+            .and_then(|old| old.downcast_ref::<SizedFrame>())
+            .filter(|old| old.alignment == self.alignment)
+            .is_some_and(|old| {
+                context.rebind::<LayoutModifierElement, Size>(id, "size", self.size.clone())
+                    && update_only_child(&self.content, &old.content, id, context)
+            })
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(LayoutModifierElement {
             modifier: Rc::new(FrameModifier::default()),
@@ -296,8 +341,9 @@ impl ViewNode for SizedFrame {
         });
         let alignment = self.alignment;
 
-        context.bind(
+        context.bind_as(
             id,
+            "size",
             self.size.clone(),
             move |element: &mut LayoutModifierElement, size| {
                 let length = |length: f32| {
@@ -462,13 +508,29 @@ impl ViewNode for Padded {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        old.as_any()
+            .and_then(|old| old.downcast_ref::<Padded>())
+            .is_some_and(|old| {
+                context.rebind::<PaddingElement, EdgeInsets>(id, "insets", self.insets.clone())
+                    && update_only_child(&self.content, &old.content, id, context)
+            })
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(PaddingElement {
             insets: EdgeInsets::default(),
         });
 
-        context.bind(
+        context.bind_as(
             id,
+            "insets",
             self.insets.clone(),
             |padding: &mut PaddingElement, insets| {
                 if padding.insets == insets {

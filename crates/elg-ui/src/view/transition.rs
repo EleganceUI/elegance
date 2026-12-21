@@ -232,6 +232,23 @@ impl ViewNode for TransitionNode {
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
+    /// The transition is how the element comes and goes, which an element that is shown has done: only the
+    /// content is updated, and a transition that changed makes it again.
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        old.as_any()
+            .and_then(|old| old.downcast_ref::<TransitionNode>())
+            .filter(|old| old.transition == self.transition)
+            .is_some_and(|old| {
+                crate::view::update::update_only_child(&self.content, &old.content, id, context)
+            })
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context
             .tree()

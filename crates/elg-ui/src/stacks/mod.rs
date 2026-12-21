@@ -8,7 +8,7 @@ use crate::environment::prop::Number;
 use crate::layout::container::{ContainerLayout, container};
 use crate::layout::modifiers::LayoutChild;
 use crate::layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
-use crate::tree::{ElementId, ElementKind};
+use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{
     Alignment, Axis, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
@@ -679,6 +679,28 @@ impl ViewNode for Spacer {
             min_length: self.min_length,
             axis: context.spacer_axis(),
         })
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let min_length = self.min_length;
+
+        old.as_any()
+            .and_then(|old| old.downcast_ref::<Spacer>())
+            .is_some()
+            && context
+                .tree()
+                .update_kind::<SpacerElement>(id, |spacer| {
+                    spacer.min_length = min_length;
+
+                    Change::Layout
+                })
+                .is_some()
     }
 }
 

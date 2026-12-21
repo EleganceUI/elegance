@@ -10,7 +10,9 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Transition, current_animation};
 use elg_core::log_warning;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_reactive::{Scope, Signal, State, effect, on_scope_end, untrack, without_scope};
+use elg_reactive::{
+    KeptStates, Scope, Signal, State, effect, on_scope_end, untrack, without_scope,
+};
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -232,12 +234,103 @@ impl<T: 'static> Drop for ItemStates<T> {
 struct Child {
     key: ItemKey,
     value: Option<Rc<dyn Any>>,
-    /// The view it was made from, which the view of a new value of its item is compared with.
-    view: View,
+    body: RowBody,
+    /// The element that comes and goes, around the one its view made.
     element: ElementId,
-    scope: Scope,
     /// Which of the items with this key it is: 0, unless keys repeat.
     occurrence: usize,
+}
+
+/// What a row of a list is made of: the view of its item, the element the view made, and what they need. They end
+/// in the order of the fields: the effects of the elements, then what the last run of the item's view made, then
+/// the states it keeps.
+pub(crate) struct RowBody {
+    /// Owns the effects of the elements.
+    scope: Scope,
+    /// Owns what the last run of the item's view made, which the view reads.
+    run: Scope,
+    /// The states that the item's view makes, which last from run to run.
+    kept: KeptStates,
+    /// The view the row shows, which the view of a new value of its item is compared with.
+    view: View,
+    pub(crate) element: ElementId,
+}
+
+impl RowBody {
+    /// The row of `item`.
+    pub(crate) fn make(item: &ForEachItem, context: &LowerContext) -> Self {
+        let kept = KeptStates::new();
+        let built = run_view(&kept, item);
+
+        Self::made_with(kept, built, context)
+    }
+
+    /// The row of the view that [`follow`](Self::follow) built and could not update this one to, made again in
+    /// place of this one, with the states this one keeps. This one is left to be ended.
+    pub(crate) fn again(&self, built: Built, context: &LowerContext) -> Self {
+        Self::made_with(self.kept.clone(), built, context)
+    }
+
+    fn made_with(kept: KeptStates, (run, view): Built, context: &LowerContext) -> Self {
+        let scope = Scope::new();
+        let element = scope.run(|| untrack(|| view.lower(context)));
+
+        Self {
+            scope,
+            run,
+            kept,
+            view,
+            element,
+        }
+    }
+
+    /// Brings the row from `value`, what its item was, to `item`: none where it shows it now, as the value or the
+    /// view it makes of it are the same, or the view updates its elements in place (`View::update`); else the view,
+    /// which the row is to be made again from ([`again`](Self::again)).
+    pub(crate) fn follow(
+        &mut self,
+        value: &Option<Rc<dyn Any>>,
+        item: &ForEachItem,
+        context: &LowerContext,
+    ) -> Option<Built> {
+        if value_is_kept(value, item) {
+            return None;
+        }
+
+        let (run, view) = run_view(&self.kept, item);
+
+        // A view that is the same keeps the row: what was made for the comparison ends.
+        if view.same_as(&self.view) {
+            return None;
+        }
+
+        let updated = self
+            .scope
+            .run(|| untrack(|| view.update(&self.view, self.element, 0, context)));
+
+        if !updated {
+            return Some((run, view));
+        }
+
+        // What the last run made ends once nothing that is shown reads it.
+        let last = std::mem::replace(&mut self.run, run);
+
+        self.view = view;
+        drop(last);
+
+        None
+    }
+}
+
+/// A view of an item, and the scope of what the run that made it made.
+pub(crate) type Built = (Scope, View);
+
+/// The view of `item`, made in a scope of its own, with its states kept in `kept`.
+fn run_view(kept: &KeptStates, item: &ForEachItem) -> Built {
+    let scope = Scope::new();
+    let view = scope.run(|| untrack(|| kept.run(|| (item.view)())));
+
+    (scope, view)
 }
 
 /// What a list remembers between changes of its items.
@@ -315,7 +408,7 @@ impl ViewNode for Fragment {
             let ended: Vec<Child> = ending.borrow_mut().drain(..).collect();
 
             for child in ended {
-                drop(child.scope);
+                drop(child.body);
             }
         });
 
@@ -362,12 +455,10 @@ fn set_items(
                 })
             })
             .flatten();
-        let made = match had {
-            Some(index) => old[index]
-                .as_ref()
-                .and_then(|child| follow(&child.value, &child.view, item))
-                .map(Some)
-                .unwrap_or_else(|| {
+        let made = match had.and_then(|index| old[index].as_mut().map(|child| (index, child))) {
+            Some((index, child)) => match child.body.follow(&child.value, item, context) {
+                Some(built) => Some(child.body.again(built, context)),
+                None => {
                     // Kept, with the value it shows now.
                     if let Some(mut child) = old[index].take() {
                         child.value = item.value.clone();
@@ -375,12 +466,13 @@ fn set_items(
                     }
 
                     None
-                }),
-            None => Some(made(item)),
+                }
+            },
+            None => Some(RowBody::make(item, context)),
         };
 
-        if let Some((scope, view)) = made {
-            let child = mount(context, item, scope, view, if first { 0 } else { 1 });
+        if let Some(body) = made {
+            let child = mount(context, item, body, if first { 0 } else { 1 });
 
             tree.transition_in(child.element, animation.as_deref());
             next.push(child);
@@ -389,7 +481,7 @@ fn set_items(
 
     // What is not kept ends: its effects first, then its elements, which stay while they leave.
     for child in old.into_iter().flatten() {
-        drop(child.scope);
+        drop(child.body);
 
         if tree.transition_out(child.element, animation.as_deref()) {
             exiting.borrow_mut().push(child.element);
@@ -420,49 +512,17 @@ fn value_is_kept(value: &Option<Rc<dyn Any>>, item: &ForEachItem) -> bool {
     }
 }
 
-/// The view of `item`, made in a scope of its own, which what it makes as it is mounted goes in too.
-pub(crate) fn made(item: &ForEachItem) -> (Scope, View) {
-    let scope = Scope::new();
-    let view = scope.run(|| untrack(|| (item.view)()));
-
-    (scope, view)
-}
-
-/// What a child made of `value`, as `view`, is to be now that its item is `item`: none where it is kept, as the
-/// value is the same or the view it makes of the new one is; else the view it is made again from, in its scope.
-pub(crate) fn follow(
-    value: &Option<Rc<dyn Any>>,
-    view: &View,
-    item: &ForEachItem,
-) -> Option<(Scope, View)> {
-    if value_is_kept(value, item) {
-        return None;
-    }
-
-    let (scope, new) = made(item);
-
-    // A view that is the same keeps the child: what was made for the comparison ends.
-    (!new.same_as(view)).then_some((scope, new))
-}
-
-fn mount(
-    context: &LowerContext,
-    item: &ForEachItem,
-    scope: Scope,
-    view: View,
-    occurrence: usize,
-) -> Child {
-    let lowered = scope.run(|| untrack(|| view.lower(context)));
+/// The child of `item`, made of `body`, in an element that comes and goes around it.
+fn mount(context: &LowerContext, item: &ForEachItem, body: RowBody, occurrence: usize) -> Child {
     let element = context
         .tree()
-        .with_transition(lowered, Transition::opacity());
+        .with_transition(body.element, Transition::opacity());
 
     Child {
         key: item.key.clone(),
         value: item.value.clone(),
-        view,
+        body,
         element,
-        scope,
         occurrence,
     }
 }

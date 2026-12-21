@@ -8,8 +8,8 @@ use elg_geometry::{ProposedSize, Rect, Size};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    Component, ContainerLayout, ForEach, HStack, IntoView, Layout, LayoutChild, LazyVStack, Spacer,
-    Text, VStack, ViewExt,
+    AccessRole, Component, ContainerLayout, ForEach, HStack, IntoView, Layout, LayoutChild,
+    LazyVStack, Spacer, Text, VStack, ViewExt, build_accessibility_tree,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -31,6 +31,28 @@ fn tops(window: &Window) -> Vec<f32> {
 fn refresh(window: &mut Window) {
     window.frame();
     window.relayout();
+}
+
+/// The texts the window shows, as a screen reader is told them, in order.
+fn texts(window: &Window) -> Vec<String> {
+    let tree = build_accessibility_tree(
+        &window.tree,
+        window.root,
+        "Test",
+        elg_geometry::Size::new(100.0, 100.0),
+        None,
+    );
+
+    tree.nodes
+        .iter()
+        .filter(|node| node.info.role == AccessRole::Label)
+        .map(|node| node.info.label.clone())
+        .collect()
+}
+
+/// The elements of the rows of the list at the top of the window.
+fn rows(window: &Window) -> Vec<elg_ui::ElementId> {
+    window.tree.children(window.tree.children(window.root)[0])
 }
 
 #[test]
@@ -371,30 +393,29 @@ fn task_rows(tasks: State<Vec<Task>>, runs: &Rc<Cell<u32>>) -> ForEach {
 }
 
 #[test]
-fn a_row_whose_item_changed_is_kept_with_its_body_where_the_view_it_makes_is_the_same() {
+fn a_row_whose_item_changed_runs_its_body_again_only_where_its_view_changed_and_keeps_its_elements()
+{
     let tasks = State::new(vec![(1, "Read", false), (2, "Write", false)]);
     let runs = Rc::new(Cell::new(0));
     let mut window = Window::fill(VStack::new().spacing(0.0).child(task_rows(tasks, &runs)));
-    let ids = |window: &Window| window.tree.children(window.tree.children(window.root)[0]);
-    let before = ids(&window);
+    let before = rows(&window);
 
     tasks.set(vec![(1, "Read", true), (2, "Write", false)]);
     refresh(&mut window);
 
-    assert_eq!(ids(&window), before, "the rows are the ones they were");
+    assert_eq!(rows(&window), before, "the rows are the ones they were");
     assert_eq!(runs.get(), 2, "and no body ran again");
 
     tasks.set(vec![(1, "Read the docs", true), (2, "Write", false)]);
     refresh(&mut window);
 
-    let after = ids(&window);
-
-    assert_ne!(
-        after[0], before[0],
-        "a row whose title changed is made again"
+    assert_eq!(
+        rows(&window),
+        before,
+        "a row whose title changed is updated in place"
     );
-    assert_eq!(after[1], before[1], "and only that one");
-    assert_eq!(runs.get(), 3);
+    assert_eq!(runs.get(), 3, "by its body, which ran again");
+    assert_eq!(texts(&window), ["Read the docs", "Write"]);
 }
 
 #[test]
@@ -451,13 +472,12 @@ fn a_row_of_stacks_text_and_padding_is_kept_where_what_it_shows_is_the_same() {
     tasks.set(vec![(1, "Read", true), (2, "Write it down", true)]);
     refresh(&mut window);
 
-    let after = ids(&window);
-
-    assert_eq!(after[0], before[0]);
-    assert_ne!(
-        after[1], before[1],
-        "the row whose text changed is made again"
+    assert_eq!(
+        ids(&window),
+        before,
+        "the row whose text changed is updated in place"
     );
+    assert_eq!(texts(&window), ["Read", "Write it down"]);
 }
 
 /// A layout of an app's own, which says nothing of whether it is the same as another.
@@ -472,18 +492,139 @@ impl ContainerLayout for Column {
 }
 
 #[test]
-fn a_row_laid_out_by_a_layout_that_does_not_compare_is_made_again_when_its_item_changes() {
+fn a_row_laid_out_by_a_layout_of_an_apps_own_is_updated_in_place_with_the_layout_it_has_now() {
     let tasks = State::new(vec![(1, "Read", false)]);
     let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
         tasks,
         |task: &Task| task.0,
         |task| Column.view(vec![Text::new(task.1).into_view()]),
     )));
-    let ids = |window: &Window| window.tree.children(window.tree.children(window.root)[0]);
-    let before = ids(&window);
+    let before = rows(&window);
+
+    tasks.set(vec![(1, "Read it", true)]);
+    refresh(&mut window);
+
+    assert_eq!(rows(&window), before);
+    assert_eq!(texts(&window), ["Read it"]);
+}
+
+#[test]
+fn a_row_whose_view_is_of_another_kind_now_is_made_again() {
+    let tasks = State::new(vec![(1, "Read", false)]);
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        |task| {
+            if task.2 {
+                square().into_view()
+            } else {
+                Text::new(task.1).into_view()
+            }
+        },
+    )));
+    let before = rows(&window);
 
     tasks.set(vec![(1, "Read", true)]);
     refresh(&mut window);
 
-    assert_ne!(ids(&window), before);
+    assert_ne!(rows(&window), before);
+    assert!(texts(&window).is_empty());
+}
+
+#[test]
+fn a_child_that_cannot_be_updated_is_made_again_alone() {
+    let tasks = State::new(vec![(1, "Read", false)]);
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        |task| {
+            let mark = if task.2 {
+                square().into_view()
+            } else {
+                Text::new("to do").into_view()
+            };
+
+            HStack::new().child(Text::new(task.1)).child(mark)
+        },
+    )));
+    // Each row is in an element that comes and goes, around the stack.
+    let row = rows(&window)[0];
+    let stack = window.tree.children(row)[0];
+    let before = window.tree.children(stack);
+
+    tasks.set(vec![(1, "Read it", true)]);
+    refresh(&mut window);
+
+    let after = window.tree.children(stack);
+
+    assert_eq!(rows(&window), [row], "the row is kept");
+    assert_eq!(after[0], before[0], "and its text, updated");
+    assert_ne!(
+        after[1], before[1],
+        "and the child of another kind is made again"
+    );
+    assert_eq!(texts(&window), ["Read it"]);
+}
+
+#[test]
+fn a_text_of_a_closure_follows_the_closure_of_the_view_that_updates_it() {
+    let tasks = State::new(vec![(1, "Read", false)]);
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        |task| {
+            let (title, done) = (task.1, task.2);
+
+            Text::new(move || format!("{title}{}", if done { " (done)" } else { "" }))
+        },
+    )));
+    let before = rows(&window);
+
+    tasks.set(vec![(1, "Read", true)]);
+    refresh(&mut window);
+
+    assert_eq!(rows(&window), before);
+    assert_eq!(texts(&window), ["Read (done)"]);
+}
+
+/// The row of a task that counts how often it was opened, in a state of its own.
+struct CountingRow {
+    title: &'static str,
+    opened: Rc<RefCell<Option<State<i32>>>>,
+}
+
+impl Component for CountingRow {
+    fn body(&self) -> impl IntoView {
+        let opened = State::new(0);
+
+        self.opened.replace(Some(opened));
+
+        Text::new(self.title)
+    }
+}
+
+#[test]
+fn a_body_that_runs_again_keeps_the_states_it_made() {
+    let tasks = State::new(vec![(1, "Read", false)]);
+    let opened = Rc::new(RefCell::new(None));
+    let seen = opened.clone();
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        move |task| CountingRow {
+            title: task.1,
+            opened: seen.clone(),
+        },
+    )));
+    let first = opened.borrow().unwrap();
+
+    first.set(3);
+    tasks.set(vec![(1, "Read it", false)]);
+    refresh(&mut window);
+
+    let again = opened.borrow().unwrap();
+
+    assert_eq!(texts(&window), ["Read it"], "the body ran again");
+    assert_eq!(again, first, "and got back its state");
+    assert_eq!(again.get(), 3);
 }

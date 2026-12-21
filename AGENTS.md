@@ -243,6 +243,14 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   left hovered, and is not hovered again from where the pointer was as the window is laid out anew), and a press there
   closes it. Content for a popup is made in `EnvironmentValues::for_popup()`, which leaves what belongs to
   the opener's window behind.
+- **Updating in place.** A row of a list whose item changed is kept where the view it makes now is the same as the
+  one it made (`ViewNode::same_as`), and else updated in place (`ViewNode::update`, `View::update`): a component runs
+  its body again, and `State::new` gives back the states it made, known by where in the source they are made
+  (`elg-reactive`'s `KeptStates`, so a state made in an `if` takes no other's place); a view gives the properties
+  it bound by name (`LowerContext::bind_as`) the new props (`rebind`); and a child that cannot be updated is made
+  again alone, in a scope that its element owns. What else a body makes is made again on each run, in a scope that
+  ends when the next run's view is shown. A view that does not implement `update` is made again, which is always
+  right; one that does must keep in step with what its `lower` binds.
 - **Props and tracking.** A `Prop` read inside an effect or a computed value is tracked. Read what
   must not subscribe with `untrack` or `peek`. The body of a style is made once.
 - **Reactive state.** `State`, `Computed`, `Binding` and `Signal` are `Copy` handles into an arena and live

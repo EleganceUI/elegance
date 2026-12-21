@@ -910,6 +910,42 @@ impl ViewNode for Shape {
         crate::view::same_kind(self, other)
     }
 
+    /// Gives the shape its new fill and colour of its line. Its outline and the width and style of the line are not
+    /// bound, and have to be the same, or the shape is made again.
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Shape>()) else {
+            return false;
+        };
+        let same_line = match (&self.stroke, &old.stroke) {
+            (Some(one), Some(other)) => {
+                one.width == other.width
+                    && one.centered == other.centered
+                    && one.style == other.style
+            }
+            (None, None) => true,
+            _ => false,
+        };
+
+        if self.kind != old.kind || !same_line || self.fill.is_some() != old.fill.is_some() {
+            return false;
+        }
+
+        let filled = self.fill.as_ref().is_none_or(|fill| {
+            context.rebind::<ShapeElement, ShapeStyle>(id, "fill", fill.clone())
+        });
+        let stroked = self.stroke.as_ref().is_none_or(|stroke| {
+            context.rebind::<ShapeElement, Color>(id, "stroke", stroke.color.clone())
+        });
+
+        filled && stroked
+    }
+
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
@@ -939,12 +975,13 @@ impl ViewNode for Shape {
             };
 
         if let Some(fill) = &self.fill {
-            context.bind_animated(id, fill.clone(), set_fill);
+            context.bind_animated_as(id, "fill", fill.clone(), set_fill);
         }
 
         if let Some(stroke) = &self.stroke {
-            context.bind_animated(
+            context.bind_animated_as(
                 id,
+                "stroke",
                 stroke.color.clone(),
                 |shape: &mut ShapeElement, color, animation| {
                     crate::graphics::effects::glide(&mut shape.stroke_color, color, animation)

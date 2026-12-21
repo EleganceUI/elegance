@@ -3,7 +3,7 @@
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::layout::modifiers::LayoutChild;
-use crate::tree::{ElementId, ElementKind};
+use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
 use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
@@ -292,7 +292,82 @@ impl ViewNode for Container {
             host: self.layout.host(),
             failed: false,
         });
+        let contexts = self.child_contexts(context);
 
+        for child in &self.children {
+            let child = child.lower(contexts.of(child));
+
+            context.tree().attach(id, child);
+        }
+
+        id
+    }
+
+    /// Takes the new layout, which lays the children out from then on, and updates the children one by one.
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Container>()) else {
+            return false;
+        };
+        let elements = context.tree().children(id);
+
+        // Each child made one element; where there are others (or fewer), which child made which is not known.
+        if self.children.len() != old.children.len() || elements.len() != self.children.len() {
+            return false;
+        }
+
+        if !self.layout.same_as(old.layout.as_ref()) {
+            let host = self.layout.host();
+
+            context
+                .tree()
+                .update_kind::<ContainerElement>(id, |element| {
+                    element.host = host;
+                    element.failed = false;
+
+                    Change::Layout
+                });
+        }
+
+        let contexts = self.child_contexts(context);
+
+        for ((child, old_child), element) in self.children.iter().zip(&old.children).zip(elements) {
+            child.update_child(old_child, id, element, contexts.of(child));
+        }
+
+        true
+    }
+}
+
+/// What the children of a container are lowered with.
+struct ChildContexts {
+    /// For a child that takes the selection of rows, if one does.
+    inner: LowerContext,
+    /// For the others.
+    others: LowerContext,
+    has_rows: bool,
+    for_each: bool,
+}
+
+impl ChildContexts {
+    fn of(&self, child: &View) -> &LowerContext {
+        // A layout with no rows takes none of the selection into its children, and a stack with a list among them
+        // takes it for the list only.
+        if !self.has_rows || (self.for_each && !child.is_for_each()) {
+            &self.others
+        } else {
+            &self.inner
+        }
+    }
+}
+
+impl Container {
+    fn child_contexts(&self, context: &LowerContext) -> ChildContexts {
         // Spacers directly among the children grow along the layout's axis. The answer is app
         // code: a panic is reported and counts as no axis.
         let mut axis = None;
@@ -307,22 +382,12 @@ impl ViewNode for Container {
 
         run_app_code(AppCode::Layout, || has_rows = self.layout.has_rows());
 
-        let for_each = has_rows && self.children.iter().any(View::is_for_each);
-        let others = inner.with_rows(None);
-
-        for child in &self.children {
-            // A layout with no rows takes none of the selection into its children, and a stack
-            // with a list among them takes it for the list only.
-            let child = child.lower(if !has_rows || (for_each && !child.is_for_each()) {
-                &others
-            } else {
-                &inner
-            });
-
-            context.tree().attach(id, child);
+        ChildContexts {
+            for_each: has_rows && self.children.iter().any(View::is_for_each),
+            others: inner.with_rows(None),
+            inner,
+            has_rows,
         }
-
-        id
     }
 }
 

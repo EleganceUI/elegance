@@ -202,11 +202,32 @@ pub(crate) struct Content {
     /// What the view says to the layout it is a child of, by the name of the key and the type of
     /// the value.
     pub(crate) layout_values: Vec<(String, std::any::TypeId, Rc<dyn Any>)>,
+    /// The bindings of its properties that a view of its kind gives new props when it updates it in place, by name
+    /// (`LowerContext::bind_as`).
+    pub(crate) bindings: Bindings,
+    /// What the components that it stands for keep to run their bodies again, the outermost first: a component
+    /// is the element that its body makes, so one element can be several, one inside the other.
+    pub(crate) components: Vec<Rc<dyn Any>>,
+    /// What its view made, where it was made apart from what is around it (a child that an update made again): it
+    /// ends with the element.
+    pub(crate) owned: Option<elg_reactive::Scope>,
 }
 
 struct Slot {
     generation: u32,
     content: Option<Content>,
+}
+
+/// The bindings an element keeps, by name (`Content::bindings`).
+pub(crate) type Bindings = Vec<(&'static str, Rc<dyn Any>)>;
+
+/// What is taken out of the tree with a subtree, to be dropped outside the borrow of the tree.
+#[derive(Default)]
+struct Taken {
+    scopes: Vec<elg_reactive::Scope>,
+    kinds: Vec<Box<dyn ElementKind>>,
+    /// The bindings and the components of each element.
+    held: Vec<(Bindings, Vec<Rc<dyn Any>>)>,
 }
 
 /// The arena. Use it through a [`TreeRef`].
@@ -285,6 +306,9 @@ impl Tree {
             children: Vec::new(),
             layout: LayoutState::default(),
             layout_values: Vec::new(),
+            bindings: Vec::new(),
+            components: Vec::new(),
+            owned: None,
         };
 
         let id = if let Some(index) = self.free.pop() {
@@ -363,7 +387,7 @@ impl Tree {
     }
 
     /// Takes `id` and everything below it out of the tree, children before their parents.
-    fn take_subtree(&mut self, id: ElementId) -> Vec<Box<dyn ElementKind>> {
+    fn take_subtree(&mut self, id: ElementId) -> Taken {
         let parent = self.get(id).and_then(|content| content.parent);
 
         if let Some(parent) = parent.and_then(|parent| self.get_mut(parent)) {
@@ -381,7 +405,7 @@ impl Tree {
             }
         }
 
-        let mut kinds = Vec::new();
+        let mut taken = Taken::default();
 
         for id in order.into_iter().rev() {
             let slot = &mut self.slots[id.index as usize];
@@ -389,7 +413,9 @@ impl Tree {
             if let Some(content) = slot.content.take() {
                 self.after_paint.remove(&id);
                 self.size_observers.remove(&id);
-                kinds.extend(content.kind);
+                taken.scopes.extend(content.owned);
+                taken.kinds.extend(content.kind);
+                taken.held.push((content.bindings, content.components));
                 slot.generation = slot.generation.wrapping_add(1);
                 self.free.push(id.index);
             }
@@ -402,7 +428,7 @@ impl Tree {
 
         self.changed = true;
 
-        kinds
+        taken
     }
 
     /// Runs `f` with the element's behaviour taken out of the tree, so that it can be given the
@@ -1111,7 +1137,7 @@ impl TreeRef {
     /// Removes the element and what is below it. While an event is dispatched this waits until
     /// the dispatch has ended.
     pub fn remove(&self, id: ElementId) {
-        let kinds = {
+        let taken = {
             let mut tree = self.borrow_mut();
 
             if tree.dispatching > 0 {
@@ -1123,8 +1149,89 @@ impl TreeRef {
             tree.take_subtree(id)
         };
 
-        // What the elements held is dropped outside the borrow.
+        // What the elements held is dropped outside the borrow: what they made apart first, as a scope ends
+        // before the elements it made are gone, and then the elements.
+        let Taken {
+            scopes,
+            kinds,
+            held,
+        } = taken;
+
+        for scope in scopes.into_iter().rev() {
+            drop(scope);
+        }
+
+        drop(held);
         drop(kinds);
+    }
+
+    /// Keeps `binding` with the element under `name`, in place of one it had of that name.
+    pub(crate) fn keep_binding(&self, id: ElementId, name: &'static str, binding: Rc<dyn Any>) {
+        if let Some(content) = self.borrow_mut().get_mut(id) {
+            content.bindings.retain(|(kept, _)| *kept != name);
+            content.bindings.push((name, binding));
+        }
+    }
+
+    /// The binding the element keeps under `name`.
+    pub(crate) fn binding(&self, id: ElementId, name: &'static str) -> Option<Rc<dyn Any>> {
+        self.borrow()
+            .get(id)?
+            .bindings
+            .iter()
+            .find(|(kept, _)| *kept == name)
+            .map(|(_, binding)| binding.clone())
+    }
+
+    /// Notes that the element is (also) the component that keeps `mount`, inside the components it already is.
+    pub(crate) fn add_component(&self, id: ElementId, mount: Rc<dyn Any>) {
+        if let Some(content) = self.borrow_mut().get_mut(id) {
+            content.components.insert(0, mount);
+        }
+    }
+
+    /// What the component the element is keeps, `depth` components inside the outermost.
+    pub(crate) fn component(&self, id: ElementId, depth: usize) -> Option<Rc<dyn Any>> {
+        self.borrow().get(id)?.components.get(depth).cloned()
+    }
+
+    /// Gives the element the scope that what its view made is in, which ends when it is removed.
+    pub(crate) fn own_scope(&self, id: ElementId, scope: elg_reactive::Scope) {
+        let replaced = self
+            .borrow_mut()
+            .get_mut(id)
+            .and_then(|content| content.owned.replace(scope));
+
+        drop(replaced);
+    }
+
+    /// Puts `new`, which has no parent, where `old` is among the children of `parent`, and removes `old`.
+    pub(crate) fn replace_child(&self, parent: ElementId, old: ElementId, new: ElementId) {
+        {
+            let mut tree = self.borrow_mut();
+            let index = tree
+                .get(parent)
+                .and_then(|content| content.children.iter().position(|child| *child == old));
+            let free = tree
+                .get(new)
+                .is_some_and(|content| content.parent.is_none());
+
+            let (Some(index), true) = (index, free) else {
+                return;
+            };
+
+            if let Some(content) = tree.get_mut(new) {
+                content.parent = Some(parent);
+            }
+
+            if let Some(content) = tree.get_mut(parent) {
+                content.children.insert(index, new);
+            }
+
+            tree.invalidate_layout(parent);
+        }
+
+        self.remove(old);
     }
 
     /// Marks the start of an event dispatch: elements are not removed until the guard is dropped.

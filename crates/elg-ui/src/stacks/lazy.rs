@@ -10,14 +10,14 @@ use crate::layout::Layout;
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
-use crate::view::foreach::{ForEach, ForEachItem, ItemKey, Items, follow, made};
+use crate::view::foreach::{ForEach, ForEachItem, ItemKey, Items, RowBody};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{
     Axis, CornerRadii, HorizontalAlignment, Point, ProposedSize, Rect, Size, VerticalAlignment,
 };
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::{Scope, effect, on_scope_end, untrack};
+use elg_reactive::{effect, on_scope_end, untrack};
 use elg_render::display::{Command, RectCommand};
 use std::any::Any;
 use std::cell::RefCell;
@@ -177,14 +177,10 @@ lazy_stack!(
     "Like a horizontal stack of a list, but only the views of the items in or near the visible part of the scroll view around are made; the sizes of the rest are estimated from those seen."
 );
 
-/// A row that is made: what its item was, its element, and the scope that its views made their
-/// effects in.
+/// A row that is made: what its item was, and what it is made of.
 struct Row {
     value: Option<Rc<dyn Any>>,
-    /// The view it was made from, which the view of a new value of its item is compared with.
-    view: View,
-    element: ElementId,
-    scope: Scope,
+    body: RowBody,
 }
 
 /// A row's key: the item's, and which item with that key it is.
@@ -305,18 +301,19 @@ impl Lazy {
             self.reported_duplicate = true;
         }
 
-        // A row goes with its item, and one whose item changed goes where its view is not the same (`follow`).
+        // A row goes with its item, and one whose item changed goes where it cannot follow it (`RowBody::follow`).
         let mut gone: Vec<RowKey> = Vec::new();
+        let context = self.context.clone();
 
         for ((key, occurrence), row) in &mut self.rows {
             let item = first_with_key.get(key).map(|&index| &items[index]);
 
-            match item {
-                Some(item) if *occurrence == 0 => {
-                    if follow(&row.value, &row.view, item).is_some() {
-                        gone.push((key.clone(), *occurrence));
-                    } else {
-                        row.value = item.value.clone();
+            match (item, &context) {
+                (Some(item), Some(context)) if *occurrence == 0 => {
+                    match row.body.follow(&row.value, item, context) {
+                        // Made again where it comes into the window.
+                        Some(_) => gone.push((key.clone(), *occurrence)),
+                        None => row.value = item.value.clone(),
                     }
                 }
                 _ => gone.push((key.clone(), *occurrence)),
@@ -329,10 +326,12 @@ impl Lazy {
                     self.sizes.remove(&key.0);
                 }
 
-                drop(row.scope);
+                let element = row.body.element;
+
+                drop(row.body);
 
                 if let Some(tree) = &tree {
-                    tree.remove(row.element);
+                    tree.remove(element);
                 }
             }
         }
@@ -389,8 +388,10 @@ impl Lazy {
 
         for key in gone {
             if let Some(row) = self.rows.remove(&key) {
-                drop(row.scope);
-                tree.remove(row.element);
+                let element = row.body.element;
+
+                drop(row.body);
+                tree.remove(element);
             }
         }
 
@@ -404,17 +405,14 @@ impl Lazy {
                 continue;
             }
 
-            let (scope, view) = made(item);
-            let element = scope.run(|| untrack(|| view.lower(&context)));
+            let body = RowBody::make(item, &context);
 
-            tree.attach(holder, element);
+            tree.attach(holder, body.element);
             self.rows.insert(
                 key,
                 Row {
                     value: item.value.clone(),
-                    view,
-                    element,
-                    scope,
+                    body,
                 },
             );
         }
@@ -427,7 +425,7 @@ impl Lazy {
             .filter_map(|index| {
                 let key = (self.items[*index].key.clone(), self.occurrences[*index]);
 
-                self.rows.get(&key).map(|row| row.element)
+                self.rows.get(&key).map(|row| row.body.element)
             })
             .collect();
 
@@ -527,7 +525,7 @@ impl ViewNode for LazyStack {
                 .collect();
 
             for row in rows {
-                drop(row.scope);
+                drop(row.body);
             }
         });
 
@@ -632,7 +630,7 @@ impl ElementKind for LazyElement {
 
                 let key = (lazy.items[index].key.clone(), lazy.occurrences[index]);
 
-                if let Some(element) = lazy.rows.get(&key).map(|row| row.element) {
+                if let Some(element) = lazy.rows.get(&key).map(|row| row.body.element) {
                     let actual = layout.size_that_fits(element, proposal);
                     let along = lazy.main_of(actual);
 

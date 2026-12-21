@@ -572,8 +572,9 @@ impl ViewNode for Text {
 
         data.borrow_mut().id = Some(id);
 
-        context.bind(
+        context.bind_as(
             id,
+            "content",
             self.content.clone(),
             |text: &mut TextElement, content| {
                 let mut data = text.data.borrow_mut();
@@ -590,8 +591,91 @@ impl ViewNode for Text {
             },
         );
 
+        context.bind_as(
+            id,
+            "font",
+            self.font_prop(),
+            |text: &mut TextElement, font| relayout(&mut text.data.borrow_mut().font, font),
+        );
+
+        context.bind_animated_as(
+            id,
+            "color",
+            self.color_prop(),
+            |text: &mut TextElement, color, animation| {
+                let mut data = text.data.borrow_mut();
+
+                crate::graphics::effects::glide(&mut data.color, color, animation)
+            },
+        );
+
+        self.bind_selection(context, id);
+
+        id
+    }
+
+    /// Gives the text its new content, font, colour and selectability. What is not bound (the limit of lines, the
+    /// alignment, whether it can be selected at all) has to be the same, or the text is made again.
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Text>()) else {
+            return false;
+        };
+
+        if self.line_limit != old.line_limit
+            || self.alignment != old.alignment
+            || self.selectable.is_some() != old.selectable.is_some()
+        {
+            return false;
+        }
+
+        let mut updated =
+            context.rebind::<TextElement, String>(id, "content", self.content.clone());
+
+        if self.font != old.font || self.weight != old.weight {
+            updated &= context.rebind::<TextElement, Font>(id, "font", self.font_prop());
+        }
+
+        if self.foreground != old.foreground {
+            updated &= context.rebind::<TextElement, Color>(id, "color", self.color_prop());
+        }
+
+        if let Some(own) = self
+            .selectable
+            .as_ref()
+            .filter(|_| self.selectable != old.selectable)
+        {
+            updated &= context.rebind::<TextElement, bool>(id, "selectable", selectable_prop(own));
+        }
+
+        updated
+    }
+}
+
+/// Whether the text can be selected, where `own` says it can be.
+fn selectable_prop(own: &Prop<bool>) -> Prop<bool> {
+    let own = own.clone();
+
+    Prop::from_environment(move |environment: &EnvironmentValues| {
+        own.get(environment)
+            && !environment.get::<DisabledKey>()
+            && !environment.get::<InControlKey>()
+    })
+}
+
+#[crate::dot_helpers]
+impl Text {
+    /// Ties what makes the text selectable, and how a selection looks, to the environment.
+    /// The font: the text's own, or the environment's, of the text's own weight.
+    fn font_prop(&self) -> Prop<Font> {
         let (own_font, weight) = (self.font.clone(), self.weight.clone());
-        let font = Prop::from_environment(move |environment: &EnvironmentValues| {
+
+        Prop::from_environment(move |environment: &EnvironmentValues| {
             let mut font = match &own_font {
                 Some(font) => font.get(environment),
                 None => environment.get::<FontKey>(),
@@ -602,60 +686,44 @@ impl ViewNode for Text {
             }
 
             font
-        });
-
-        context.bind(id, font, |text: &mut TextElement, font| {
-            relayout(&mut text.data.borrow_mut().font, font)
-        });
-
-        let own_color = self.foreground.clone();
-        let color =
-            Prop::from_environment(move |environment: &EnvironmentValues| match &own_color {
-                Some(color) => color.get(environment),
-                None => environment.get::<ForegroundKey>(),
-            });
-
-        context.bind_animated(id, color, |text: &mut TextElement, color, animation| {
-            let mut data = text.data.borrow_mut();
-
-            crate::graphics::effects::glide(&mut data.color, color, animation)
-        });
-
-        self.bind_selection(context, id);
-
-        id
+        })
     }
-}
 
-#[crate::dot_helpers]
-impl Text {
-    /// Ties what makes the text selectable, and how a selection looks, to the environment.
+    /// The colour: the text's own, or the environment's foreground.
+    fn color_prop(&self) -> Prop<Color> {
+        let own_color = self.foreground.clone();
+
+        Prop::from_environment(move |environment: &EnvironmentValues| match &own_color {
+            Some(color) => color.get(environment),
+            None => environment.get::<ForegroundKey>(),
+        })
+    }
+
     fn bind_selection(&self, context: &LowerContext, id: ElementId) {
-        let Some(own) = self.selectable.clone() else {
+        let Some(own) = self.selectable.as_ref() else {
             return;
         };
 
-        let selectable = Prop::from_environment(move |environment: &EnvironmentValues| {
-            own.get(environment)
-                && !environment.get::<DisabledKey>()
-                && !environment.get::<InControlKey>()
-        });
+        context.bind_as(
+            id,
+            "selectable",
+            selectable_prop(own),
+            |text: &mut TextElement, selectable| {
+                let mut data = text.data.borrow_mut();
 
-        context.bind(id, selectable, |text: &mut TextElement, selectable| {
-            let mut data = text.data.borrow_mut();
+                if data.selectable == selectable {
+                    return Change::None;
+                }
 
-            if data.selectable == selectable {
-                return Change::None;
-            }
+                data.selectable = selectable;
 
-            data.selectable = selectable;
+                if !selectable {
+                    data.clear_selection();
+                }
 
-            if !selectable {
-                data.clear_selection();
-            }
-
-            Change::Paint
-        });
+                Change::Paint
+            },
+        );
 
         context.bind(
             id,
