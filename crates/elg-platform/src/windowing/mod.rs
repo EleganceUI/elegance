@@ -28,6 +28,7 @@ mod access_adapter;
 mod background;
 mod chrome;
 mod cloak;
+mod color_scheme;
 mod composition;
 mod compositor;
 mod display_clock;
@@ -91,6 +92,9 @@ enum Wake {
         window: Option<WindowId>,
         id: u32,
     },
+    /// The system's colour scheme changed, where winit does not say so (`color_scheme`): whether it is the dark one
+    /// now.
+    DarkMode(bool),
 }
 
 struct WinitWindow {
@@ -239,6 +243,7 @@ impl Window for WinitWindow {
         self.window
             .theme()
             .map(|theme| theme == winit::window::Theme::Dark)
+            .or_else(color_scheme::dark)
     }
 
     fn set_title(&self, title: &str) {
@@ -627,6 +632,18 @@ impl Shared {
 
     /// An item of the menus was chosen: told to the window it was chosen in, where the system says, and otherwise to
     /// the one that has the keyboard. With no window, there is nothing to tell it to.
+    /// The system's colour scheme changed where winit does not say so: every window is told, as winit tells each of
+    /// a change of its theme.
+    fn dark_mode_changed(&self, dark: bool) {
+        let windows: Vec<WindowId> = self.windows.borrow().keys().copied().collect();
+
+        self.events.borrow_mut().extend(
+            windows
+                .into_iter()
+                .map(|window| Event::DarkModeChanged { window, dark }),
+        );
+    }
+
     fn menu_chosen(&self, window: Option<WindowId>, id: u32) {
         let window = window
             .or(self.focused.get())
@@ -944,6 +961,7 @@ impl ApplicationHandler<Wake> for Handler {
             Wake::Tick => self.0.tick(),
             Wake::Access(event) => self.0.access_event(event),
             Wake::Menu { window, id } => self.0.menu_chosen(window, id),
+            Wake::DarkMode(dark) => self.0.dark_mode_changed(dark),
         }
 
         self.0.serve(event_loop);
@@ -1199,6 +1217,13 @@ impl WinitPlatform {
         let proxy = event_loop.create_proxy();
         let display = DisplayFacts::of(&event_loop);
         let chooser = std::sync::Mutex::new(proxy.clone());
+        let scheme = std::sync::Mutex::new(proxy.clone());
+
+        color_scheme::follow(move |dark| {
+            if let Ok(proxy) = scheme.lock() {
+                let _ = proxy.send_event(Wake::DarkMode(dark));
+            }
+        });
 
         native_menus::set_chooser(Rc::new(move |window, id| {
             if let Ok(proxy) = chooser.lock() {
