@@ -466,7 +466,7 @@ impl super::Device {
         }
 
         // (Elegance) A shader that an earlier run compiled is taken from what the app gave back of it.
-        let stored_key = stored_shader_key(self.compiler_container.name(), &key);
+        let stored_key = stored_shader_key(&self.stored_compiler(), &key);
         let stored = self.stored_shaders.lock().get(&stored_key).cloned();
 
         let compiled_shader = match stored {
@@ -522,6 +522,24 @@ impl super::Device {
 
     pub fn raw_device(&self) -> &Direct3D12::ID3D12Device {
         &self.raw
+    }
+
+    /// (Elegance) What compiles the shaders of this device, in the key of a stored shader: the compiler, and
+    /// whether it compiles them for debugging (`InstanceFlags::DEBUG`, as a debug build of wgpu does), without its
+    /// optimizations, which makes other bytecode.
+    fn stored_compiler(&self) -> String {
+        let name = self.compiler_container.name();
+
+        if self
+            .shared
+            .private_caps
+            .instance_flags
+            .contains(wgt::InstanceFlags::DEBUG)
+        {
+            format!("{name} debug")
+        } else {
+            String::from(name)
+        }
     }
 
     /// (Elegance) The shaders this device compiled or was given, for an app to keep and give a
