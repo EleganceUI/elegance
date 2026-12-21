@@ -4,11 +4,11 @@
 //!
 //! - macOS: AppKit's live resize, told by the notifications of the window. The loop of the program still turns in it.
 //! - Windows: the modal loop of a move or a resize (`WM_ENTERSIZEMOVE` to `WM_EXITSIZEMOVE`), which winit keeps and
-//!   says (an `(Elegance)` change of `third_party/winit`). The loop of the program does not turn in it: what winit
+//!   says (an `(Elegance)` change of `eleganceui-winit`). The loop of the program does not turn in it: what winit
 //!   delivers comes from inside Windows' loop, and the platform runs the program's turns from there
 //!   (`in_modal_loop`).
 //! - X11: the window manager asks the window to say when it has drawn the size it is given (`_NET_WM_SYNC_REQUEST`,
-//!   which winit keeps and gives back as an `(Elegance)` change of `third_party/winit`), and waits for it before it
+//!   which winit keeps and gives back as an `(Elegance)` change of `eleganceui-winit`), and waits for it before it
 //!   gives the next. While a request waits, the frame of the new size is shown in step with it, and the request is
 //!   answered once it is (`answer_sync_request`).
 

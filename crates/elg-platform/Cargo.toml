@@ -14,7 +14,7 @@ elg-paint.workspace = true
 raw-window-handle.workspace = true
 # What `system` brings: the window system (winit), the clipboard and the tree for screen readers.
 arboard = { workspace = true, optional = true }
-winit = { version = "0.30", optional = true }
+winit = { package = "eleganceui-winit", version = "0.30", optional = true }
 # The tree for screen readers: AccessKit, with the adapter of each system below (windowing/access_adapter), which are
 # not tied to a version of winit.
 accesskit = { version = "0.25", optional = true }

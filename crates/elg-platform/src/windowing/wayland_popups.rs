@@ -1,6 +1,6 @@
 //! Popups as windows of their own on Wayland.
 //!
-//! winit's Wayland backend (`third_party/winit`, see AGENTS.md) can make a window an `xdg_popup` of another:
+//! winit's Wayland backend (`eleganceui-winit`, see AGENTS.md) can make a window an `xdg_popup` of another:
 //! the compositor places it, relative to its parent, from a rectangle in the parent's own points, since a
 //! Wayland client has no position on the screen. That is the one thing that differs from X11, where a
 //! popup is put at a place of the screen.
