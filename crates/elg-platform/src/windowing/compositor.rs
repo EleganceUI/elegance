@@ -1,4 +1,4 @@
-//! Whether the X server has a compositing manager, which popups as windows of their own need.
+//! Whether the X server has a compositing manager, which popups as windows of their own need, and what is asked of it.
 //!
 //! A popup is a window with an alpha channel, so that its margin shows what is behind it. Where nothing
 //! composites the windows of the screen that does not work: a window with a 32 bit visual has its
@@ -29,31 +29,30 @@ pub(super) fn forced(value: Option<&str>) -> Option<bool> {
     }
 }
 
-/// A connection to the X server of the display, made when it is first asked.
-#[derive(Default)]
-pub(super) struct Compositor {
-    #[cfg(target_os = "linux")]
-    connection: std::cell::OnceCell<Option<(RustConnection, usize)>>,
+#[cfg(target_os = "linux")]
+thread_local! {
+    /// A connection to the X server of the display, and the number of its screen, made when it is first asked: on the
+    /// thread of the windows, which is the one that asks.
+    static CONNECTION: std::cell::OnceCell<Option<(RustConnection, usize)>> = const { std::cell::OnceCell::new() };
 }
 
-impl Compositor {
-    /// Whether popups may be windows of their own: a compositing manager runs, or the server cannot
-    /// be asked, which is how it was before this was asked.
-    pub(super) fn allows_popup_windows(&self) -> bool {
-        if let Some(forced) = forced(std::env::var("ELG_POPUP_WINDOWS").ok().as_deref()) {
-            return forced;
-        }
-
-        self.manager_runs().unwrap_or(true)
-    }
-
-    #[cfg(target_os = "linux")]
-    fn manager_runs(&self) -> Option<bool> {
-        let (connection, screen) = self
-            .connection
+/// Calls `ask` with the connection to the X server of the display. None where there is none.
+#[cfg(target_os = "linux")]
+fn with_connection<R>(ask: impl FnOnce(&RustConnection, usize) -> Option<R>) -> Option<R> {
+    CONNECTION.with(|connection| {
+        let (connection, screen) = connection
             .get_or_init(|| RustConnection::connect(None).ok())
             .as_ref()?;
-        let name = selection_name(*screen);
+
+        ask(connection, *screen)
+    })
+}
+
+/// Whether a compositing manager runs on the X server of the display. None where it cannot be asked.
+#[cfg(target_os = "linux")]
+pub(super) fn manager_runs() -> Option<bool> {
+    with_connection(|connection, screen| {
+        let name = selection_name(screen);
         let atom = connection
             .intern_atom(false, name.as_bytes())
             .ok()?
@@ -68,12 +67,56 @@ impl Compositor {
             .owner;
 
         Some(owner != x11rb::NONE)
+    })
+}
+
+/// Has the compositing manager draw the X window `window` fully see-through (`clear`), or as it is
+/// (`_NET_WM_WINDOW_OPACITY`, which compositing managers follow). The request has reached the server when this returns,
+/// so a request that another connection makes after it (winit's mapping of the window) comes after it. False where the
+/// server cannot be asked.
+#[cfg(target_os = "linux")]
+pub(super) fn set_clear(window: u32, clear: bool) -> bool {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::{AtomEnum, PropMode};
+    use x11rb::wrapper::ConnectionExt as _;
+
+    with_connection(|connection, _| {
+        let atom = connection
+            .intern_atom(false, b"_NET_WM_WINDOW_OPACITY")
+            .ok()?
+            .reply()
+            .ok()?
+            .atom;
+
+        if clear {
+            connection
+                .change_property32(PropMode::REPLACE, window, atom, AtomEnum::CARDINAL, &[0])
+                .ok()?;
+        } else {
+            connection.delete_property(window, atom).ok()?;
+        }
+
+        // A request with a reply: the server has done what came before it.
+        connection.get_input_focus().ok()?.reply().ok()?;
+        connection.flush().ok()?;
+
+        Some(())
+    })
+    .is_some()
+}
+
+/// Whether popups may be windows of their own on X11: a compositing manager runs, or the server cannot be asked,
+/// which is how it was before this was asked.
+pub(super) fn allows_popup_windows() -> bool {
+    if let Some(forced) = forced(std::env::var("ELG_POPUP_WINDOWS").ok().as_deref()) {
+        return forced;
     }
 
+    #[cfg(target_os = "linux")]
+    return manager_runs().unwrap_or(true);
+
     #[cfg(not(target_os = "linux"))]
-    fn manager_runs(&self) -> Option<bool> {
-        None
-    }
+    true
 }
 
 #[cfg(test)]
@@ -103,6 +146,6 @@ mod tests {
             return;
         }
 
-        assert!(Compositor::default().manager_runs().is_some());
+        assert!(manager_runs().is_some());
     }
 }

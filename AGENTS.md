@@ -282,6 +282,14 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink), and Windows
   (a thread that waits for each composition of the desktop window manager, `DwmFlush`); X11 has none yet, and a
   window there is paced by the app as it was, with `RESIZE_PACE` while it is resized.
+- A window is never seen without its content. It is drawn in while it is hidden and shown once its first frame is in
+  what the window system shows (two refreshes of the display after it is drawn), so that it comes up with its content
+  in the window system's animation of a window that opens; a window that closes is hidden, in the animation of one that
+  closes, before the render thread lets go of its surface (`take_down` in `elg-app`'s `run/render_thread.rs`). X11
+  keeps nothing that is drawn in a window that is not mapped: there `Window::show_unseen`, which the app calls before
+  the first frame, maps the window and has the compositing manager draw it see-through until it is shown
+  (`elg-platform`'s `windowing/cloak`); elsewhere it does nothing. Without that, the window systems showed a new window
+  blank and white for some frames.
 - A window that the person resizes is shown in step with its size: while the window system changes the window and waits
   (`Window::frames_in_step`: AppKit's live resize on macOS, the modal loop of a move or a resize on Windows, in
   `elg-platform`'s `windowing/live_resize`), the platform asks for the frame of each new size inside its handling of the

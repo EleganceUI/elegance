@@ -113,10 +113,6 @@ impl Platform for WebPlatform {
         Arc::new(request_turn)
     }
 
-    fn shows_before_first_frame(&self) -> bool {
-        false
-    }
-
     fn can_wait(&self) -> bool {
         false
     }

@@ -129,6 +129,11 @@ impl Run<'_> {
 
         set_frame_time(seconds_now());
 
+        // On the screen and unseen, so that the first frame is drawn in a window that is there, and seen once it is.
+        if let Some(window) = self.platform().window(id) {
+            window.show_unseen();
+        }
+
         self.post_frame(index);
 
         // Shown once its first frame is drawn, so that it does not appear blank.

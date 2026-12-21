@@ -50,6 +50,8 @@ pub struct WindowLog {
     pub shown_count: Cell<u32>,
     /// How many images had been shown in it when it was shown.
     pub images_when_shown: Cell<Option<u64>>,
+    /// How many images had been shown in it when it was put on the screen unseen.
+    pub images_when_put_up_unseen: Cell<Option<u64>>,
     /// The requests to be fullscreen or not, as the app made them.
     pub fullscreen_requests: RefCell<Vec<bool>>,
     /// What the title bar was asked to do: minimize or toggle maximize; and the icon, to ask for attention.
@@ -157,6 +159,12 @@ impl Window for FakeWindow {
 
         if let Some(images) = self.images.borrow().as_ref() {
             self.log.images_when_shown.set(Some(images()));
+        }
+    }
+
+    fn show_unseen(&self) {
+        if let Some(images) = self.images.borrow().as_ref() {
+            self.log.images_when_put_up_unseen.set(Some(images()));
         }
     }
 
@@ -579,10 +587,6 @@ impl Platform for FakePlatform {
         Some(Rc::new(FakeClipboard {
             control: self.control.clone(),
         }))
-    }
-
-    fn shows_before_first_frame(&self) -> bool {
-        false
     }
 }
 

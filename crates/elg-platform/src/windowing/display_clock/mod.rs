@@ -102,6 +102,19 @@ impl DisplayClock {
         self.paced.set(*ticks);
     }
 
+    /// Waits until the display has refreshed `count` times, or `timeout` has gone by: for what was presented to be in
+    /// what the window system shows.
+    pub(super) fn wait_refreshes(&self, count: u64, timeout: Duration) {
+        self.want();
+
+        let (ticks, came) = &*self.count;
+        let ticks = ticks.lock().unwrap_or_else(PoisonError::into_inner);
+        let until = *ticks + count;
+        let _ = came
+            .wait_timeout_while(ticks, timeout, |ticks| *ticks < until)
+            .unwrap_or_else(PoisonError::into_inner);
+    }
+
     /// The loop took a tick. `waited`: whether a window was waiting for it. A tick that no window waited for stops
     /// the source until one does.
     pub(super) fn ticked(&self, waited: bool) {

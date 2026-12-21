@@ -233,12 +233,9 @@ fn run() -> Result<(), String> {
         Err(error) => return Err(error.to_string()),
     };
 
-    // 1. The first frame is presented, before the window is shown where the window system allows
-    // it and after where it does not; then the window is shown.
-    if platform.shows_before_first_frame() {
-        platform.window(window).ok_or("no window")?.show();
-        pump(&mut platform, Duration::from_millis(300));
-    }
+    // 1. The window is put on the screen unseen, its first frame is presented, and then it is shown.
+    platform.window(window).ok_or("no window")?.show_unseen();
+    pump(&mut platform, Duration::from_millis(300));
 
     expect(
         "the first frame",

@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 mod access;
 mod access_adapter;
 mod chrome;
+mod cloak;
 mod composition;
 mod compositor;
 mod display_clock;
@@ -95,6 +96,8 @@ struct WinitWindow {
     window: winit::window::Window,
     /// Whether the program has shown the window, as winit cannot always say.
     shown: Cell<bool>,
+    /// Whether the window is on the screen and kept from being seen (`cloak`) until its first frame is shown.
+    cloaked: Cell<bool>,
     /// Where a request to close the window is put, to be told as the user's is.
     closes: Rc<RefCell<Vec<WindowId>>>,
     /// Whether the window system says the window is covered or otherwise cannot be seen.
@@ -132,6 +135,29 @@ struct WinitWindow {
     /// The visual of DirectComposition that the window's images are shown in, and the swapchain of the copy model that
     /// its frames in step go to (Windows).
     composition: Option<composition::Composition>,
+}
+
+impl WinitWindow {
+    /// Waits until what was presented for the window is in what the window system shows: two refreshes of the display,
+    /// by its clock where it has one, and by its rate (or 60 a second) where not.
+    fn wait_until_composed(&self) {
+        const REFRESHES: u32 = 2;
+
+        if let Some(ticks) = &self.ticks {
+            ticks.wait_refreshes(u64::from(REFRESHES), std::time::Duration::from_millis(100));
+
+            return;
+        }
+
+        let millihertz = self
+            .refresh_millihertz()
+            .filter(|rate| *rate >= 1_000)
+            .unwrap_or(60_000);
+
+        std::thread::sleep(std::time::Duration::from_secs_f64(
+            f64::from(REFRESHES) * 1_000.0 / f64::from(millihertz),
+        ));
+    }
 }
 
 /// The sizes that a program asked of its windows, in points, and have not been asked of the window system.
@@ -213,12 +239,46 @@ impl Window for WinitWindow {
     }
 
     fn show(&self) {
+        // Put on the screen unseen, and drawn in since: it is let be seen.
+        if self.cloaked.replace(false) {
+            self.wait_until_composed();
+            cloak::set_cloaked(&self.window, false);
+
+            return;
+        }
+
+        if self.shown.replace(true) {
+            return;
+        }
+
+        // What was drawn in it while it was hidden reaches the window system before it is shown, so that it comes up
+        // with it, in the window system's animation of a window that opens.
+        if !cloak::shown_with_its_frame(&self.window) {
+            self.wait_until_composed();
+        }
+
+        self.window.set_visible(true);
+    }
+
+    fn show_unseen(&self) {
+        // Where what is drawn in a hidden window is kept, it is drawn in hidden, and nothing is done here.
+        if self.shown.get() || !cloak::draws_only_on_the_screen(&self.window) {
+            return;
+        }
+
         self.shown.set(true);
+        self.cloaked.set(cloak::set_cloaked(&self.window, true));
         self.window.set_visible(true);
     }
 
     fn hide(&self) {
         self.shown.set(false);
+
+        if self.cloaked.replace(false) {
+            cloak::set_cloaked(&self.window, false);
+        }
+
+        // In the window system's animation of a window that closes: it is hidden before what it shows is let go of.
         self.window.set_visible(false);
     }
 
@@ -674,6 +734,7 @@ impl Shared {
                     id,
                     window,
                     shown: Cell::new(false),
+                    cloaked: Cell::new(false),
                     closes: self.closes.clone(),
                     occluded: Cell::new(false),
                     fullscreen_told: Cell::new(false),
@@ -1016,8 +1077,6 @@ pub struct WinitPlatform {
     clipboard: Option<Rc<WinitClipboard>>,
     /// What the display is, asked when the loop was made.
     display: DisplayFacts,
-    /// Asked of the X server when popups are first asked for.
-    compositor: compositor::Compositor,
     _made: Rc<Made>,
 }
 
@@ -1093,7 +1152,6 @@ impl WinitPlatform {
             next_id: 1,
             clipboard: None,
             display,
-            compositor: compositor::Compositor::default(),
             _made: made,
         };
 
@@ -1305,7 +1363,7 @@ impl Platform for WinitPlatform {
         // compositing manager makes the see-through window of a popup what it is (without one the panels
         // are in the window), and on Wayland, where the compositor can move a popup.
         if self.display.x11 {
-            self.compositor.allows_popup_windows()
+            compositor::allows_popup_windows()
         } else {
             self.display.wayland && self.display.wayland_popups
         }
@@ -1368,11 +1426,6 @@ impl Platform for WinitPlatform {
             (f64::from(size.width) / scale) as f32,
             (f64::from(size.height) / scale) as f32,
         ))
-    }
-
-    fn shows_before_first_frame(&self) -> bool {
-        // A window on Wayland has no surface to draw in until it is shown.
-        self.display.wayland
     }
 
     fn can_wait(&self) -> bool {

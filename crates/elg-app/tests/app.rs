@@ -51,6 +51,8 @@ fn the_first_frame_is_in_the_window_before_it_is_shown_and_the_run_ends_when_the
         "shown with an image in it: {:?}",
         log.images_when_shown.get()
     );
+    // On the screen before its first image, so that the image is drawn in a window that is there.
+    assert_eq!(log.images_when_put_up_unseen.get(), Some(0));
     assert_eq!(*h.control.destroyed.borrow(), vec![WindowId(1)]);
 }
 

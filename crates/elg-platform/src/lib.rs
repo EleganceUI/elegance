@@ -302,9 +302,16 @@ pub trait Window {
 
     fn set_title(&self, title: &str);
 
-    /// Shows the window. Windows are made hidden, and shown once their first frame is ready, so
-    /// that none appears blank.
+    /// Shows the window. Windows are made hidden, drawn in, and shown once their first frame is in what the window
+    /// system shows, so that none appears blank and a window comes up with its content in the window system's
+    /// animation of a window that opens. A window that was put on the screen unseen
+    /// ([`show_unseen`](Self::show_unseen)) is let be seen.
     fn show(&self);
+
+    /// Called before the first frame of a window is drawn. Where the window system keeps nothing that is drawn in a
+    /// window that is not on the screen (X11), the window is put there, unseen where the window system can keep it so,
+    /// and [`show`](Self::show) lets it be seen. Nothing elsewhere: the window is drawn in while it is hidden.
+    fn show_unseen(&self) {}
 
     fn hide(&self);
 
@@ -500,10 +507,6 @@ pub trait Platform {
     fn usable_area(&self, _window: WindowId) -> Option<(f32, f32, f32, f32)> {
         None
     }
-
-    /// Whether a window must be shown before its first frame is drawn, as on window systems that
-    /// give a window no surface to draw in before it is.
-    fn shows_before_first_frame(&self) -> bool;
 
     /// Whether [`wait_event`](Self::wait_event) can wait. It cannot where the host runs the loop of
     /// the program itself and calls it a turn at a time, as a page does: a thread that waited there

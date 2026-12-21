@@ -145,10 +145,8 @@ impl Run<'_> {
             self.mailbox.post_command(command);
         }
 
-        // A window that has no surface to draw in until it is shown is shown first.
-        if self.platform().shows_before_first_frame() {
-            self.show_all();
-        }
+        // On the screen and unseen, so that the first frames are drawn in windows that are there.
+        self.show_all_unseen();
 
         set_frame_time(seconds_now());
 
@@ -172,6 +170,16 @@ impl Run<'_> {
         self.settle();
 
         Ok(())
+    }
+
+    pub(super) fn show_all_unseen(&mut self) {
+        let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
+
+        for id in ids {
+            if let Some(window) = self.platform().window(id) {
+                window.show_unseen();
+            }
+        }
     }
 
     pub(super) fn show_all(&mut self) {
