@@ -148,11 +148,12 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   root `Cargo.toml`; `third_party` is excluded from the workspace, so it is not formatted, linted or tested as
   ours): the published 31.0.1, unchanged in the first commit that has it, and the changes of this repository on top,
   each a commit of its own (`git log -- third_party/wgpu-hal`). They are marked `(Elegance)` in the code. Today there
-  is one: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
-  device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized). To take
-  another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again, or drop those that it
-  has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit, without the maintainer's
-  agreement.
+  are two: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
+  device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized); and the DX12
+  swapchain of a window shows an image that is not the window's size at its own size (`DXGI_SCALING_NONE`), where
+  it was stretched. To take another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again,
+  or drop those that it has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit,
+  without the maintainer's agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
   that depends on unwinding.

@@ -1179,13 +1179,21 @@ impl crate::Surface for Surface {
                 raw
             }
             None => {
-                let desc = auxil::dxgi::swapchain::swap_chain_descriptor(
+                let mut desc = auxil::dxgi::swapchain::swap_chain_descriptor(
                     non_srgb_format,
                     config.extent,
                     swap_chain_buffer,
                     auxil::dxgi::conv::map_acomposite_alpha_mode(config.composite_alpha_mode),
                     flags,
                 );
+
+                // (Elegance) An image that is not the size of the window (one drawn before the window was resized)
+                // is shown at its own size from the top left corner, and not stretched to the window, which makes
+                // the content sway while the window is resized. Only a swapchain of a window has that: one made for
+                // composition takes stretching alone.
+                if let SurfaceTarget::WndHandle(_) = self.target {
+                    desc.Scaling = Dxgi::DXGI_SCALING_NONE;
+                }
                 let swap_chain1 = match self.target {
                     SurfaceTarget::Visual(_)
                     | SurfaceTarget::VisualFromWndHandle { .. }
