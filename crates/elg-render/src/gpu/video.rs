@@ -271,8 +271,17 @@ impl VideoTextures {
         if entry.frame_id != Some(frame.frame_id) {
             match external {
                 Some(imported) => {
-                    self.blit
-                        .draw(context, &imported.view, &entry.image.view, TARGET_FORMAT);
+                    // The whole image, which is the size of the frame: no margin shows.
+                    let area = (entry.image.width, entry.image.height);
+
+                    self.blit.draw(
+                        context,
+                        &imported.view,
+                        &entry.image.view,
+                        TARGET_FORMAT,
+                        area,
+                        [0.0; 4],
+                    );
 
                     entry.frame_id = Some(frame.frame_id);
                 }

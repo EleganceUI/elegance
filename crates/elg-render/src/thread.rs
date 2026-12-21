@@ -370,6 +370,8 @@ impl Worker {
 
         let started = seconds_now();
 
+        window.presenter.set_margin(frame.scene.background);
+
         // An image held for the thread of the window and not taken yet is let go of before the next is drawn: the next
         // replaces it, and a surface is not made again while one of its images is out.
         if let Ok(mut held) = self.held.lock() {

@@ -202,7 +202,17 @@ pub struct SurfacePresenter {
     blit: Blit,
     /// Whether the window is see-through.
     transparent: bool,
+    /// What the part of a surface image past the window's image is filled with (linear, premultiplied): the window's
+    /// background.
+    margin: [f32; 4],
+    /// The size of the last image drawn into the surface. When the image is of another size, the margin moved, and
+    /// the whole surface is said to have changed, not the damage of the image alone.
+    drawn_size: Option<(u32, u32)>,
 }
+
+/// The steps, in pixels, that the swapchain of a window grows by where it may be larger than the window's image
+/// (`SurfacePresenter::surface_size`).
+const SURFACE_STEP: u32 = 256;
 
 impl SurfacePresenter {
     /// A presenter for `window`. `surface` is the one `GpuContext::new_for_surface` made for it, if
@@ -225,6 +235,8 @@ impl SurfacePresenter {
             surfaces_made: 1,
             blit: Blit::default(),
             transparent: false,
+            margin: [0.0, 0.0, 0.0, 1.0],
+            drawn_size: None,
         })
     }
 
@@ -234,6 +246,35 @@ impl SurfacePresenter {
         self.transparent = transparent;
 
         self
+    }
+
+    /// Fills the part of a surface image past the window's image with `background`, the window's.
+    pub fn set_margin(&mut self, background: elg_paint::Color) {
+        self.margin = super::quads::clear_color(background);
+    }
+
+    /// The size the surface is made at for a window's image of `size`. A swapchain of DX12 shows an image that is
+    /// larger than the window from its top left corner, not stretched (`DXGI_SCALING_NONE`, a change of
+    /// `third_party/wgpu-hal`), so there the surface is the next multiple of `SURFACE_STEP` in each direction: a window
+    /// that is resized makes its swapchain again only when that changes (and DX12 waits for the GPU at each), and where
+    /// a window grows faster than its frames, what shows past the image is the window's background, not black. Every
+    /// other surface is the image's size: Vulkan's must be the window's, and Metal's layer shows what is not its size
+    /// from the corner itself. A see-through window keeps its size, as its swapchain may be one for composition, which
+    /// stretches.
+    fn surface_size(&self, context: &GpuContext, size: (u32, u32)) -> (u32, u32) {
+        if self.transparent || context.info().backend != wgpu::Backend::Dx12 {
+            return size;
+        }
+
+        let largest = context.device.limits().max_texture_dimension_2d;
+        let up = |side: u32| {
+            side.div_ceil(SURFACE_STEP)
+                .saturating_mul(SURFACE_STEP)
+                .min(largest)
+                .max(side)
+        };
+
+        (up(size.0), up(size.1))
     }
 
     /// The window's surface, for choosing a device that can present to it.
@@ -292,6 +333,8 @@ impl SurfacePresenter {
 
         self.surface.configure(&context.device, &config);
         self.stale = false;
+        // A surface configured anew holds nothing of what was drawn.
+        self.drawn_size = None;
         self.configured = Some(Configured {
             size,
             generation: context.generation(),
@@ -337,7 +380,7 @@ impl SurfacePresenter {
         image: &Target,
         damage: &[PixelRect],
     ) -> Option<HeldImage> {
-        let size = (image.width, image.height);
+        let size = self.surface_size(context, (image.width, image.height));
 
         let prepared = {
             elg_core::elg_zone!("swapchain configure");
@@ -425,9 +468,20 @@ impl SurfacePresenter {
         {
             elg_core::elg_zone!("copy to the surface");
 
-            self.blit.draw(context, &image.view, &view, view_format);
+            self.blit.draw(
+                context,
+                &image.view,
+                &view,
+                view_format,
+                (image.width, image.height),
+                self.margin,
+            );
         }
 
+        let size = (image.width, image.height);
+        let resized = self.drawn_size.replace(size) != Some(size);
+        // No rectangle: all of it changed.
+        let damage = if resized { &[][..] } else { damage };
         let rects: Vec<wgpu::Rect<u32>> = damage
             .iter()
             .map(|rect| wgpu::Rect {

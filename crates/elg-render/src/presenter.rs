@@ -18,6 +18,10 @@ pub trait Presenter: Send {
         None
     }
 
+    /// What fills the part of the window's surface past its image, where a surface may be larger than the image (see
+    /// `SurfacePresenter::surface_size`): the window's background. Nothing to do by default.
+    fn set_margin(&mut self, _background: elg_paint::Color) {}
+
     /// Draws `image` as [`show`](Self::show) does without giving it to the window system: the image comes back to be
     /// presented by the thread of the window. A presenter that cannot hold an image shows it at once, and says so
     /// with `Err`, as it does an image that could not be shown.
@@ -32,6 +36,10 @@ pub trait Presenter: Send {
 }
 
 impl Presenter for SurfacePresenter {
+    fn set_margin(&mut self, background: elg_paint::Color) {
+        SurfacePresenter::set_margin(self, background);
+    }
+
     fn hold(
         &mut self,
         context: &GpuContext,

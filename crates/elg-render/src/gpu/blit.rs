@@ -104,13 +104,17 @@ impl Blit {
         pipeline
     }
 
-    /// Draws all of `source` into `target`, which has the size of `source` and a view of `format`.
+    /// Draws all of `source`, which is `area` pixels wide and high, into the top left corner of `target`, a view of
+    /// `format` at least that size, one pixel to a pixel, and fills the rest of `target` with `margin` (linear,
+    /// premultiplied).
     pub fn draw(
         &mut self,
         context: &GpuContext,
         source: &wgpu::TextureView,
         target: &wgpu::TextureView,
         format: wgpu::TextureFormat,
+        area: (u32, u32),
+        margin: [f32; 4],
     ) {
         // What was made for a device that has been replaced is of no use.
         if self.generation != context.generation() {
@@ -147,7 +151,12 @@ impl Blit {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: f64::from(margin[0]),
+                            g: f64::from(margin[1]),
+                            b: f64::from(margin[2]),
+                            a: f64::from(margin[3]),
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -157,6 +166,7 @@ impl Blit {
                 multiview_mask: None,
             });
 
+            pass.set_viewport(0.0, 0.0, area.0 as f32, area.1 as f32, 0.0, 1.0);
             pass.set_pipeline(&pipeline);
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);

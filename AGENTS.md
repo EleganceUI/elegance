@@ -277,21 +277,38 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink), and Windows
   (a thread that waits for each composition of the desktop window manager, `DwmFlush`); X11 has none yet, and a
   window there is paced by the app as it was, with `RESIZE_PACE` while it is resized.
-- A window that the person resizes is shown in step with its size: while the window system changes the window and
-  waits (`Window::frames_in_step`: AppKit's live resize on macOS, the modal loop of a move or a resize on Windows, in
-  `elg-platform`'s `windowing/live_resize`), the platform asks for the frame of each new size inside its handling of
-  the change (`Host::frame_in_step`), the render thread draws it and holds the image (`WindowFrame::hand_over`,
-  `HeldImage`), and the thread of the window presents it there, so that the size and the image are committed together
-  (on macOS the Metal layer presents in AppKit's transaction, `presentsWithTransaction`, for as long as the resize
-  lasts, and an image presented by a turn outside it is committed at once, `Platform::commit_shown`). An image that
-  still is not the window's size is shown at its own size from the top left corner, never stretched (`contentsGravity`
-  on macOS, `DXGI_SCALING_NONE` on Windows). The loop of the program does not turn inside Windows' modal loop, so the
-  platform runs its turns there as what winit delivers comes (a tick of the display, a wake, a redraw), and what
-  animates goes on while a window is moved or resized. On X11 a window takes part in the window manager's sync of a resize:
-  while a request waits, the frame of the new size is shown in step, and the request is answered once it is, or at the
-  end of the turn at the latest, so that the window manager never waits on one that no frame answers. Checked on macOS
-  by dragging a real window with synthetic input and measuring the screenshots: none stretched, where 25 of 40 were;
-  on Windows and X11 built from the documented behaviour and not yet run.
+- A window that the person resizes is shown in step with its size: while the window system changes the window and waits
+  (`Window::frames_in_step`: AppKit's live resize on macOS, the modal loop of a move or a resize on Windows, in
+  `elg-platform`'s `windowing/live_resize`), the platform asks for the frame of each new size inside its handling of the
+  change (`Host::frame_in_step`), and the frame is drawn and shown before the handling ends, so that the size and the
+  image are committed together. The render thread presents it, and the thread of the window waits for that; only where
+  the window system takes the image with the change from the thread of the window alone (`Window::hands_frames_over`:
+  macOS, whose Metal layer presents in AppKit's transaction, `presentsWithTransaction`, for as long as the resize lasts)
+  does the render thread hold the image (`WindowFrame::hand_over`, `HeldImage`) for that thread to present, and an image
+  presented by a turn outside the transaction is committed at once (`Platform::commit_shown`). An image of a DX12 or
+  Vulkan swapchain must be presented once it is taken, or the swapchain does not get it back: one held and dropped there
+  froze the window. A held image stays until that thread takes it: a draw that the render thread makes on its own
+  (`redraw_unasked`: tiles of a scroll view drawn ahead, glyphs that arrived) leaves the window alone meanwhile, as it
+  would let go of the image and might have none to give. After the frame is shown, the platform holds the window system
+  until a refresh of the display came since the last change went on (where it has a clock: `DisplayClock::pace_change`),
+  at once where one did, so that a drag gives one size for each refresh and not one for each move of the pointer, and a
+  change that was late is not held for one more refresh (which halved the rate); and a turn builds no frame of its own
+  between them (`IN_STEP_QUIET`). An image that still is not the window's size is shown at its own size from the top
+  left corner, never stretched (`contentsGravity` on macOS, `DXGI_SCALING_NONE` on Windows); a DX12 swapchain is made
+  larger than the image, in steps of 256 pixels, and what is past the image is the window's background, so that a window
+  that grows faster than its frames shows its background there and not black, and the swapchain (each change of which
+  DX12 waits for the GPU) changes size only at a step. On Windows the renderer draws with DX12 where the driver has
+  Vulkan too: of one GPU, the graphics API of the system is chosen first (`adapter_rank` in `elg-render`'s
+  `gpu/context.rs`), as the importers of GPU images there are DX12's. The loop of the program does not turn inside
+  Windows' modal loop, so the platform runs its turns there as what winit delivers comes (a tick of the display, a wake,
+  a redraw), and what animates goes on while a window is moved or resized. On X11 a window takes part in the window
+  manager's sync of a resize: while a request waits, the frame of the new size is shown in step, and the request is
+  answered once it is, or at the end of the turn at the latest, so that the window manager never waits on one that no
+  frame answers. Checked on macOS by dragging a real window with synthetic input and measuring the screenshots: none
+  stretched, where 25 of 40 were, and about 100 frames a second on a display of 120 Hz, all of them of a size the window
+  had; and the components example at its smallest height, its right edge dragged fast while its scroll view overflows,
+  laid out for its size in each of 40 screenshots; on Windows the first run froze (fixed since) and showed black where
+  the image was smaller, and X11 is built from the documented behaviour and not yet run.
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
   drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
   then waits in the compositor) shows what it comes to.

@@ -14,11 +14,20 @@ fn target_in(
     like: &Target,
     format: wgpu::TextureFormat,
 ) -> Target {
+    target_sized(context, (like.width, like.height), format)
+}
+
+/// An image of `size`, in `format`, as the target of a blit.
+fn target_sized(
+    context: &elg_render::gpu::GpuContext,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+) -> Target {
     let texture = context.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("blit target"),
         size: wgpu::Extent3d {
-            width: like.width,
-            height: like.height,
+            width: size.0,
+            height: size.1,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -34,8 +43,8 @@ fn target_in(
     Target {
         texture,
         view,
-        width: like.width,
-        height: like.height,
+        width: size.0,
+        height: size.1,
     }
 }
 
@@ -64,7 +73,14 @@ fn an_image_copied_into_a_target_of_its_own_format_is_the_same_image() {
     let image = picture(&context);
     let copy = target_in(&context, &image, TARGET_FORMAT);
 
-    Blit::default().draw(&context, &image.view, &copy.view, TARGET_FORMAT);
+    Blit::default().draw(
+        &context,
+        &image.view,
+        &copy.view,
+        TARGET_FORMAT,
+        (image.width, image.height),
+        [0.0; 4],
+    );
 
     assert_eq!(copy.read_pixels(&context), image.read_pixels(&context));
     assert_eq!(
@@ -86,6 +102,8 @@ fn an_image_copied_into_a_bgra_target_has_its_red_and_blue_swapped_and_nothing_e
         &image.view,
         &bgra.view,
         wgpu::TextureFormat::Bgra8UnormSrgb,
+        (image.width, image.height),
+        [0.0; 4],
     );
 
     let before = image.read_pixels(&context);
@@ -139,6 +157,8 @@ fn a_target_that_is_not_srgb_is_drawn_into_through_an_srgb_view_with_the_same_by
         &image.view,
         &view,
         wgpu::TextureFormat::Bgra8UnormSrgb,
+        (image.width, image.height),
+        [0.0; 4],
     );
 
     let plain = Target {
@@ -173,7 +193,14 @@ fn a_blit_goes_on_working_after_the_device_is_replaced() {
     let image = picture(&context);
     let copy = target_in(&context, &image, TARGET_FORMAT);
 
-    blit.draw(&context, &image.view, &copy.view, TARGET_FORMAT);
+    blit.draw(
+        &context,
+        &image.view,
+        &copy.view,
+        TARGET_FORMAT,
+        (image.width, image.height),
+        [0.0; 4],
+    );
 
     context.lose_device();
     assert!(context.recover().unwrap());
@@ -182,9 +209,64 @@ fn a_blit_goes_on_working_after_the_device_is_replaced() {
     let image = picture(&context);
     let copy = target_in(&context, &image, TARGET_FORMAT);
 
-    blit.draw(&context, &image.view, &copy.view, TARGET_FORMAT);
+    blit.draw(
+        &context,
+        &image.view,
+        &copy.view,
+        TARGET_FORMAT,
+        (image.width, image.height),
+        [0.0; 4],
+    );
 
     assert_eq!(copy.read_pixels(&context), image.read_pixels(&context));
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn an_image_copied_into_a_larger_target_is_in_its_top_left_corner_unscaled_with_the_margin_around_it()
+ {
+    let Some(context) = context() else { return };
+    let image = picture(&context);
+    let size = (image.width + 7, image.height + 5);
+    let larger = target_sized(&context, size, TARGET_FORMAT);
+    // Opaque green, linear and premultiplied: its bytes in an sRGB image are 0, 255, 0, 255.
+    let margin = [0.0, 1.0, 0.0, 1.0];
+
+    Blit::default().draw(
+        &context,
+        &image.view,
+        &larger.view,
+        TARGET_FORMAT,
+        (image.width, image.height),
+        margin,
+    );
+
+    let before = image.read_pixels(&context);
+    let after = larger.read_pixels(&context);
+    let pixel = |bytes: &[u8], width: u32, x: u32, y: u32| {
+        let at = ((y * width + x) * 4) as usize;
+
+        [bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]]
+    };
+
+    for y in 0..size.1 {
+        for x in 0..size.0 {
+            let inside = x < image.width && y < image.height;
+            let expected = if inside {
+                pixel(&before, image.width, x, y)
+            } else {
+                [0, 255, 0, 255]
+            };
+
+            assert_eq!(pixel(&after, size.0, x, y), expected, "at {x}, {y}");
+        }
+    }
+
     assert_eq!(
         context.errors().count(),
         0,
