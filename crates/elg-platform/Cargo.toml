@@ -15,9 +15,9 @@ raw-window-handle.workspace = true
 # What `system` brings: the window system (winit), the clipboard and the tree for screen readers.
 arboard = { workspace = true, optional = true }
 winit = { version = "0.30", optional = true }
-# The tree for screen readers: through the winit adapter, which needs the winit of this crate.
+# The tree for screen readers: AccessKit, with the adapter of each system below (windowing/access_adapter), which are
+# not tied to a version of winit.
 accesskit = { version = "0.25", optional = true }
-accesskit_winit = { version = "0.34", optional = true }
 # Frames in GPU memory (gpu_image): the device of the renderer, which the importer of each system (Vulkan, Metal,
 # DX12) hands a texture to.
 wgpu = { workspace = true, optional = true }
@@ -54,6 +54,8 @@ web-sys = { workspace = true, features = [
 
 # Dialogs, notifications, tray icon and the bus of the desktop (desktop::native).
 [target.'cfg(target_os = "linux")'.dependencies]
+# The screen readers of the desktop, over AT-SPI (windowing/access_adapter), with its own executor (async-io).
+accesskit_unix = { version = "0.24.2", optional = true, default-features = false, features = ["async-io"] }
 zbus = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
 ksni = { workspace = true, optional = true }
@@ -72,6 +74,8 @@ x11rb = { version = "0.13", default-features = false, optional = true, features 
 # a window that the system draws over its content where they are asked to go (winit has no call for it).
 # The versions are those that accesskit_macos and arboard already use.
 [target.'cfg(target_os = "macos")'.dependencies]
+# VoiceOver (windowing/access_adapter): the adapter that subclasses the view of the window.
+accesskit_macos = { version = "0.27.3", optional = true }
 objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSResponder", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSUserDefaults"] }
@@ -91,6 +95,9 @@ objc2-metal = { version = "0.3.2", optional = true, features = ["objc2-io-surfac
 # The accent colour that the settings of Windows keep (a value of the registry): the one call of its Win32
 # API that is needed, and the version that is in the lock already (winit uses it).
 [target.'cfg(windows)'.dependencies]
+# Narrator and the other screen readers of UI Automation (windowing/access_adapter): the adapter that subclasses the
+# window.
+accesskit_windows = { version = "0.35.3", optional = true }
 windows-sys = { version = "0.59", default-features = false, optional = true, features = ["Win32_System_Registry"] }
 # Frames in GPU memory (gpu_image): the shared texture and fence of a producer, opened on the device of the
 # renderer. The version is the one that wgpu-hal's DX12 backend uses, whose types are passed to it.
@@ -103,7 +110,9 @@ system = [
     "dep:arboard",
     "dep:winit",
     "dep:accesskit",
-    "dep:accesskit_winit",
+    "dep:accesskit_unix",
+    "dep:accesskit_macos",
+    "dep:accesskit_windows",
     "dep:zbus",
     "dep:rfd",
     "dep:ksni",

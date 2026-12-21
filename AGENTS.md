@@ -121,7 +121,9 @@ Do not reopen these in a change; if one is in the way, say so and ask.
 
 - No C API. Rust is the only public surface.
 - Windowing is winit 0.30, with small per-OS crates for menus, tray, notifications and dialogs.
-  Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30. Its winit is not the one of
+  Accessibility goes through AccessKit's adapter of each system (`accesskit_macos`, `accesskit_windows`,
+  `accesskit_unix`), which `elg-platform`'s `windowing/access_adapter` drives with the window and events of winit, so
+  that no version of winit is asked for by them: `accesskit_winit` held winit at 0.30. Its winit is not the one of
   crates.io but `third_party/winit`, as wgpu-hal is (below): the published 0.30.13, unchanged in the first commit that
   has it, and the changes of this repository on top, each a commit of its own (`git log -- third_party/winit`),
   marked `(Elegance)` in the code. Today there are three: on Wayland a window can be an `xdg_popup` of another
@@ -131,8 +133,8 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   modal loop of a move or a resize, which winit keeps and did not say. And on X11 a window takes part in the window
   manager's sync of a resize (`_NET_WM_SYNC_REQUEST` and its XSync counter, as winit 0.31 has it), except that the
   counter is set when the program says the size is drawn (`WindowExtX11::ack_sync_request`), not when the request
-  comes. The version stays 0.30.13, so `accesskit_winit` builds from it too. To take another winit 0.30, extract it
-  into `third_party/winit` and make the changes again, or drop those that it has itself.
+  comes. The version stays 0.30.13. To take another winit 0.30, extract it into `third_party/winit` and make the
+  changes again, or drop those that it has itself.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.
 - Every app bundles the Latin part of Inter (upright and italic) and JetBrains Mono (subsets of the variable fonts,

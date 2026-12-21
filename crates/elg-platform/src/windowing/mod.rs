@@ -24,6 +24,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 mod access;
+mod access_adapter;
 mod chrome;
 mod compositor;
 mod display_clock;
@@ -75,13 +76,7 @@ enum Wake {
     Plain,
     /// The display refreshed: the windows that wait for the tick of the display clock are told.
     Tick,
-    Access(accesskit_winit::Event),
-}
-
-impl From<accesskit_winit::Event> for Wake {
-    fn from(event: accesskit_winit::Event) -> Self {
-        Self::Access(event)
-    }
+    Access(access_adapter::AccessEvent),
 }
 
 struct WinitWindow {
@@ -108,7 +103,7 @@ struct WinitWindow {
     text_input: Cell<bool>,
     /// What gives the tree of the window to the screen readers of the system.
     /// None for a popup, which screen readers are not told of.
-    access: Option<RefCell<accesskit_winit::Adapter>>,
+    access: Option<RefCell<access_adapter::AccessAdapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
     /// Whether the window has a clock: the window system's own (a Wayland compositor's frame callbacks), or else the
@@ -447,23 +442,23 @@ impl Shared {
     }
 
     /// What a screen reader did, as events of the program.
-    fn access_event(&self, event: accesskit_winit::Event) {
-        let Some(window) = self.by_winit.borrow().get(&event.window_id).copied() else {
+    fn access_event(&self, event: access_adapter::AccessEvent) {
+        let Some(window) = self.by_winit.borrow().get(&event.window).copied() else {
             return;
         };
 
-        match event.window_event {
-            accesskit_winit::WindowEvent::InitialTreeRequested => {
+        match event.request {
+            access_adapter::AccessRequest::InitialTree => {
                 self.events
                     .borrow_mut()
                     .push_back(Event::AccessibilityRequested(window));
             }
-            accesskit_winit::WindowEvent::AccessibilityDeactivated => {
+            access_adapter::AccessRequest::Deactivated => {
                 self.events
                     .borrow_mut()
                     .push_back(Event::AccessibilityEnded(window));
             }
-            accesskit_winit::WindowEvent::ActionRequested(request) => {
+            access_adapter::AccessRequest::Action(request) => {
                 if let Some((target, action)) = access::action_of(&request) {
                     self.events.borrow_mut().push_back(Event::AccessRequested {
                         window,
@@ -532,9 +527,7 @@ impl Shared {
                     .proxy
                     .clone()
                     .filter(|_| desc.popup.is_none())
-                    .map(|proxy| {
-                        accesskit_winit::Adapter::with_event_loop_proxy(event_loop, &window, proxy)
-                    });
+                    .and_then(|proxy| access_adapter::AccessAdapter::new(&window, proxy));
 
                 // The content of this window covers its title bar, and the system's controls are
                 // over it: they are put where they were asked to go.

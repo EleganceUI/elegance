@@ -172,7 +172,7 @@ debug = "line-tables-only"
 #
 # winit 0.30.13 as published (`third_party/winit`, the same way, upstream commit in its `.cargo_vcs_info.json`), with
 # the changes of this repository on top, each its own commit: `git log -- third_party/winit` lists them. Its version
-# stays 0.30.13, so `elg-platform` and `accesskit_winit` (which asks for winit 0.30) both build from it. To take
+# stays 0.30.13, so whatever else in the build asks for winit 0.30 builds from it too. To take
 # another release of winit 0.30, extract it here and make the changes again, or drop them where it has its own.
 [patch.crates-io]
 wgpu-hal = { path = "third_party/wgpu-hal" }
