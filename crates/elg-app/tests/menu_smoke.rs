@@ -1,4 +1,5 @@
-//! A context menu in a window of its own on a virtual X server, chosen with a real pointer.
+//! A context menu in a window of its own (on a virtual X server, or the screen of macOS or Windows), chosen with a real
+//! pointer.
 //!
 //! Elegance's own `SyntheticInput` right-clicks near the right edge of the window, moves the pointer into the
 //! menu, which reaches past the window of the app, and clicks its first item. That the item ran shows that the
@@ -6,9 +7,8 @@
 //! chooses the item.
 //!
 //! One program, as winit makes one event loop to a process and wants it on the main thread. With no display, a
-//! window system that shows a program no windows of other programs or makes no input (popups are still panels in
-//! the window on macOS and Windows, a gap with the C++ original, and a Wayland session shows and takes nothing) it
-//! says so and ends well. Run it with `ELG_GPU_SOFTWARE=1`.
+//! window system that shows a program no windows of other programs or makes no input (a Wayland session shows and
+//! takes nothing) it says so and ends well. Run it with `ELG_GPU_SOFTWARE=1`.
 
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;

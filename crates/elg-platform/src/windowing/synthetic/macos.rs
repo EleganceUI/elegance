@@ -1,14 +1,20 @@
 //! Input through the events of Quartz, which the system takes for those of the devices when they are posted
 //! where the devices' are. The system may ask the program for the permission to control the computer first.
 
-use super::{SyntheticKey, failed, unsupported};
+use super::{SyntheticKey, failed};
 use crate::PointerButton;
 use elg_core::Error;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{ClassType, msg_send};
+use objc2_app_kit::{NSWindow, NSWindowStyleMask};
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
-    CGDisplayCopyDisplayMode, CGDisplayMode, CGEvent, CGEventFlags, CGEventTapLocation,
-    CGEventType, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess, CGScrollEventUnit,
+    CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGEvent, CGEventFlags,
+    CGEventTapLocation, CGEventType, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess,
+    CGScrollEventUnit, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use std::cell::Cell;
 
 const KEY_SHIFT: u16 = 56;
@@ -206,27 +212,141 @@ impl Input {
     }
 }
 
-/// Popups are panels in the window on this system, and the screen is not shown to a program.
-pub(super) struct Screen;
+/// What the window server shows of the windows of this program, through its list of windows (which needs no
+/// permission for a program's own) and AppKit's answer to which window a press would reach. Places are in pixels of
+/// the main display from its top left corner, as the input takes them, and windows are named by their number on the
+/// window server.
+pub(super) struct Screen {
+    pixels_per_point: f64,
+}
+
+/// A window of this program on the screen, as the window server lists it.
+struct Listed {
+    number: u32,
+    name: String,
+    /// The frame, in points from the top left corner of the main display.
+    frame: (f64, f64, f64, f64),
+}
+
+/// The number for `key` in `dictionary`, if it has one.
+fn number_in(dictionary: &NSDictionary<NSString, AnyObject>, key: &str) -> Option<f64> {
+    let value = dictionary.objectForKey(&NSString::from_str(key))?;
+
+    value
+        .downcast::<NSNumber>()
+        .ok()
+        .map(|number| number.doubleValue())
+}
+
+/// The windows of this program that are on the screen, the frontmost first.
+fn listed() -> Vec<Listed> {
+    let Some(list) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else {
+        return Vec::new();
+    };
+    // SAFETY: a CFArray of CFDictionaries is an NSArray of NSDictionaries (they are bridged without a copy).
+    let list: &NSArray<NSDictionary<NSString, AnyObject>> = unsafe {
+        &*(CFRetained::as_ptr(&list).as_ptr() as *const NSArray<NSDictionary<NSString, AnyObject>>)
+    };
+    let process = f64::from(std::process::id());
+
+    list.iter()
+        .filter(|window| number_in(window, "kCGWindowOwnerPID") == Some(process))
+        .filter_map(|window| {
+            let window = &*window;
+            let bounds = window.objectForKey(&NSString::from_str("kCGWindowBounds"))?;
+            let bounds = bounds.downcast::<NSDictionary>().ok()?;
+            // SAFETY: the bounds of a window are a dictionary of numbers by the names of their sides.
+            let bounds: &NSDictionary<NSString, AnyObject> =
+                unsafe { &*(Retained::as_ptr(&bounds).cast()) };
+            let name = window
+                .objectForKey(&NSString::from_str("kCGWindowName"))
+                .and_then(|name| name.downcast::<NSString>().ok())
+                .map(|name| name.to_string())
+                .unwrap_or_default();
+
+            Some(Listed {
+                number: number_in(window, "kCGWindowNumber")? as u32,
+                name,
+                frame: (
+                    number_in(bounds, "X")?,
+                    number_in(bounds, "Y")?,
+                    number_in(bounds, "Width")?,
+                    number_in(bounds, "Height")?,
+                ),
+            })
+        })
+        .collect()
+}
+
+/// How far below the top of a window with a title bar of the system its content begins, in points.
+fn title_bar_height(frame: (f64, f64, f64, f64)) -> f64 {
+    let (x, y, width, height) = frame;
+    let mask = NSWindowStyleMask::Titled
+        | NSWindowStyleMask::Closable
+        | NSWindowStyleMask::Miniaturizable
+        | NSWindowStyleMask::Resizable;
+    let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+    // SAFETY: a class method of NSWindow that computes a rectangle and touches no window, so it may be asked from the
+    // thread of a test.
+    let content: NSRect =
+        unsafe { msg_send![NSWindow::class(), contentRectForFrameRect: rect, styleMask: mask] };
+
+    (height - content.size.height).max(0.0)
+}
 
 impl Screen {
     pub(super) fn new() -> Result<Self, Error> {
-        Err(unsupported())
+        let mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+        let pixels = CGDisplayMode::pixel_width(mode.as_deref());
+        let points = CGDisplayMode::width(mode.as_deref());
+        let pixels_per_point = if points > 0 && pixels > 0 {
+            pixels as f64 / points as f64
+        } else {
+            1.0
+        };
+
+        Ok(Self { pixels_per_point })
     }
 
-    pub(super) fn find_by_title(&self, _: &str) -> Result<Option<u32>, Error> {
-        Err(unsupported())
+    pub(super) fn find_by_title(&self, title: &str) -> Result<Option<u32>, Error> {
+        Ok(listed()
+            .into_iter()
+            .find(|window| window.name == title)
+            .map(|window| window.number))
     }
 
-    pub(super) fn origin_of(&self, _: u32) -> Result<(i32, i32), Error> {
-        Err(unsupported())
+    /// The top left corner of the content: below the title bar of a window that has one (one with a title).
+    pub(super) fn origin_of(&self, number: u32) -> Result<(i32, i32), Error> {
+        let window = listed()
+            .into_iter()
+            .find(|window| window.number == number)
+            .ok_or_else(|| failed("the screen", format!("no window {number} is on it")))?;
+        let (x, y, _, _) = window.frame;
+        let title_bar = if window.name.is_empty() {
+            0.0
+        } else {
+            title_bar_height(window.frame)
+        };
+        let pixels = |points: f64| (points * self.pixels_per_point).round() as i32;
+
+        Ok((pixels(x), pixels(y + title_bar)))
     }
 
     pub(super) fn windows_on_screen(&self) -> Result<usize, Error> {
-        Err(unsupported())
+        Ok(listed().len())
     }
 
+    /// The window that a press where the pointer is would reach: one that lets the pointer through is not it.
     pub(super) fn window_under_pointer(&self) -> Result<u32, Error> {
-        Err(unsupported())
+        let at = CGEvent::location(CGEvent::new(None).as_deref());
+        // AppKit's places on the screen go up from the bottom of the main display.
+        let height = CGDisplayBounds(CGMainDisplayID()).size.height;
+        let point = NSPoint::new(at.x, height - at.y);
+        // SAFETY: a class method of NSWindow that asks the window server and touches no window.
+        let number: isize = unsafe {
+            msg_send![NSWindow::class(), windowNumberAtPoint: point, belowWindowWithWindowNumber: 0isize]
+        };
+
+        Ok(number.max(0) as u32)
     }
 }

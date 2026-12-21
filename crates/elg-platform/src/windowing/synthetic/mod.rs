@@ -170,7 +170,7 @@ impl SyntheticInput {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 fn unsupported() -> Error {
     Error::new(
         ErrorKind::Platform,
@@ -184,9 +184,10 @@ fn failed(what: &str, why: impl std::fmt::Display) -> Error {
     Error::new(ErrorKind::Platform, format!("{what}: {why}"))
 }
 
-/// What the screen of an X server shows of the windows on it, for the tests of popups that are windows of their own
-/// (which they are on X11 and Wayland, and not yet on macOS and Windows; the screen of Wayland is not shown to a
-/// program). Windows are named by their number on the server. Where it is not shown `new` says so.
+/// What the screen shows of the windows on it, for the tests of popups that are windows of their own: on X11 the
+/// windows of the server, named by their numbers there; on macOS and Windows the windows of this program, named by
+/// their numbers on the window server and by their handles. The screen of Wayland is not shown to a program: there
+/// `new` says so.
 pub struct ScreenView {
     inner: imp::Screen,
 }
@@ -203,18 +204,19 @@ impl ScreenView {
         self.inner.find_by_title(title)
     }
 
-    /// Where the corner of the window is on the screen.
+    /// Where the top left corner of the content of the window is on the screen, in pixels.
     pub fn origin_of(&self, window: u32) -> Result<(i32, i32), Error> {
         self.inner.origin_of(window)
     }
 
-    /// How many windows are children of the screen's root: the programs' and, while a popup of a window of its own
-    /// shows, the popup's.
+    /// How many windows are on the screen (children of the root on X11, this program's elsewhere): one more while a
+    /// popup of a window of its own shows.
     pub fn windows_on_screen(&self) -> Result<usize, Error> {
         self.inner.windows_on_screen()
     }
 
-    /// The window of the screen's root that the pointer is in.
+    /// The window of the top level that a press where the pointer is would reach: one that lets the pointer through
+    /// (a tooltip) is not it.
     pub fn window_under_pointer(&self) -> Result<u32, Error> {
         self.inner.window_under_pointer()
     }

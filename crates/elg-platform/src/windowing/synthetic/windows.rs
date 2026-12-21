@@ -1,9 +1,10 @@
 //! Input through `SendInput` of Windows, which puts it in the queue of the system as the devices do.
 
-use super::{SyntheticKey, failed, unsupported};
+use super::{SyntheticKey, failed};
 use crate::PointerButton;
 use elg_core::Error;
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, POINT};
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC,
     MOUSE_EVENT_FLAGS, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEDOWN,
@@ -11,7 +12,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY,
     VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
 };
-use windows::Win32::UI::WindowsAndMessaging::{SetCursorPos, SetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GA_ROOT, GetAncestor, GetCursorPos, GetWindowTextW, GetWindowThreadProcessId,
+    IsWindowVisible, SetCursorPos, SetForegroundWindow, WindowFromPoint,
+};
+use windows::core::BOOL;
 
 /// The distance that one notch of the wheel is.
 const WHEEL_DELTA: i32 = 120;
@@ -135,27 +140,92 @@ impl Input {
     }
 }
 
-/// Popups are panels in the window on this system, and the screen is not shown to a program.
+/// What the screen shows of the windows of this program: its visible windows of the top level (a popup is one, owned
+/// by the window it is a popup of), in pixels of the screen, named by their handles.
 pub(super) struct Screen;
+
+/// The handle of a window as a number, and back.
+fn number_of(window: HWND) -> u32 {
+    window.0 as usize as u32
+}
+
+fn window_of(number: u32) -> HWND {
+    HWND(number as usize as *mut std::ffi::c_void)
+}
+
+/// The visible windows of the top level that this program has.
+fn own_windows() -> Vec<HWND> {
+    unsafe extern "system" fn each(window: HWND, found: LPARAM) -> BOOL {
+        let mut process = 0;
+
+        // SAFETY: a window that the system is listing, and the list of this call, which `found` points to.
+        unsafe {
+            GetWindowThreadProcessId(window, Some(&mut process));
+
+            if process == std::process::id() && IsWindowVisible(window).as_bool() {
+                (*(found.0 as *mut Vec<HWND>)).push(window);
+            }
+        }
+
+        BOOL(1)
+    }
+
+    let mut found: Vec<HWND> = Vec::new();
+
+    // SAFETY: the list lives for the call, which calls back on this thread only.
+    let _ = unsafe { EnumWindows(Some(each), LPARAM(&mut found as *mut Vec<HWND> as isize)) };
+
+    found
+}
+
+fn title_of(window: HWND) -> String {
+    let mut title = [0u16; 512];
+    // SAFETY: a window of this program, and room for the title that the call is told of.
+    let length = unsafe { GetWindowTextW(window, &mut title) };
+
+    String::from_utf16_lossy(&title[..length.max(0) as usize])
+}
 
 impl Screen {
     pub(super) fn new() -> Result<Self, Error> {
-        Err(unsupported())
+        Ok(Self)
     }
 
-    pub(super) fn find_by_title(&self, _: &str) -> Result<Option<u32>, Error> {
-        Err(unsupported())
+    pub(super) fn find_by_title(&self, title: &str) -> Result<Option<u32>, Error> {
+        Ok(own_windows()
+            .into_iter()
+            .find(|window| title_of(*window) == title)
+            .map(number_of))
     }
 
-    pub(super) fn origin_of(&self, _: u32) -> Result<(i32, i32), Error> {
-        Err(unsupported())
+    /// The top left corner of the content of the window.
+    pub(super) fn origin_of(&self, number: u32) -> Result<(i32, i32), Error> {
+        let mut origin = POINT::default();
+
+        // SAFETY: a call of the system with a point that lives for it; a handle that names no window fails.
+        if unsafe { ClientToScreen(window_of(number), &mut origin) }.as_bool() {
+            Ok((origin.x, origin.y))
+        } else {
+            Err(failed("the screen", format!("no window {number} is on it")))
+        }
     }
 
     pub(super) fn windows_on_screen(&self) -> Result<usize, Error> {
-        Err(unsupported())
+        Ok(own_windows().len())
     }
 
+    /// The window of the top level that a press where the pointer is would reach: one that lets the pointer through
+    /// is not it.
     pub(super) fn window_under_pointer(&self) -> Result<u32, Error> {
-        Err(unsupported())
+        let mut at = POINT::default();
+
+        // SAFETY: calls of the system with a point that lives for them.
+        unsafe {
+            GetCursorPos(&mut at).map_err(|error| failed("the pointer", error))?;
+
+            let window = GetAncestor(WindowFromPoint(at), GA_ROOT);
+
+            Ok(number_of(window))
+        }
     }
 }

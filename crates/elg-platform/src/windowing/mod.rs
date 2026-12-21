@@ -12,11 +12,11 @@
 //!   runs the turn. The platform handle of such a run has no loop.
 
 use crate::{
-    Clipboard, Cursor, DropEvent, Event, Handles, InputEvent, Platform, PopupSpec, ResizeEdge,
-    TitleBar, Waker, Window, WindowDesc, WindowId,
+    Clipboard, Cursor, DropEvent, Event, Handles, InputEvent, Platform, ResizeEdge, TitleBar,
+    Waker, Window, WindowDesc, WindowId,
 };
 use elg_core::{Error, ErrorKind};
-use raw_window_handle::{HasDisplayHandle, HasWindowHandle, RawDisplayHandle};
+use raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use std::cell::{Cell, RefCell, RefMut};
 use std::collections::{HashMap, VecDeque};
 use std::ptr::NonNull;
@@ -38,6 +38,7 @@ mod live_resize;
 mod main_thread;
 mod metal_layer;
 mod native_menus;
+mod popup_window;
 #[doc(hidden)]
 pub mod synthetic;
 mod system_controls;
@@ -126,6 +127,8 @@ struct WinitWindow {
     access: Option<RefCell<access_adapter::AccessAdapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
+    /// What the window system keeps of a popup of its own (`popup_window`).
+    popup: Option<popup_window::PopupWindow>,
     /// Whether the window has a clock: the window system's own (a Wayland compositor's frame callbacks), or else the
     /// display's (`ticks`).
     frame_clock: bool,
@@ -151,6 +154,13 @@ struct WinitWindow {
 impl WinitWindow {
     /// Waits until what was presented for the window is in what the window system shows: two refreshes of the display,
     /// by its clock where it has one, and by its rate (or 60 a second) where not.
+    /// Whether the window is maximized. A popup never is, and winit is not asked of one: on macOS it answers for a
+    /// window without a frame by giving it a title bar and a border for a moment, which moves its content by the
+    /// height of the title bar and back each time and cuts off a press that AppKit follows, whose release was lost.
+    fn maximized(&self) -> bool {
+        self.popup_parent.is_none() && self.window.is_maximized()
+    }
+
     fn wait_until_composed(&self) {
         const REFRESHES: u32 = 2;
 
@@ -273,6 +283,10 @@ impl Window for WinitWindow {
 
         self.window.set_visible(true);
         background::shown(&self.window);
+
+        if let Some(popup) = &self.popup {
+            popup.shown();
+        }
     }
 
     fn set_background(&self, color: elg_paint::Color) {
@@ -391,11 +405,11 @@ impl Window for WinitWindow {
     }
 
     fn request_toggle_maximize(&self) {
-        self.window.set_maximized(!self.window.is_maximized());
+        self.window.set_maximized(!self.maximized());
     }
 
     fn is_maximized(&self) -> bool {
-        self.window.is_maximized()
+        self.maximized()
     }
 
     fn request_drag_move(&self) {
@@ -714,21 +728,25 @@ impl Shared {
             attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
         }
 
-        // A popup has no frame and shows through, as it is its own kind of window below.
-        if let Some(popup) = desc.popup {
-            attributes = popup_attributes(attributes, popup, event_loop);
-
-            if wayland_popups::is_wayland_active(event_loop) {
-                let parent = self
-                    .windows
+        // A popup has no frame and shows through, as it is its own kind of window (`popup_window`).
+        let parent = match desc.popup {
+            Some(popup) => Some(
+                self.windows
                     .borrow()
                     .get(&popup.parent)
-                    .map(|parent| parent.window.id())
+                    .cloned()
                     .ok_or_else(|| {
                         Error::gpu("the parent of a popup is not a window".to_string())
-                    })?;
+                    })?,
+            ),
+            None => None,
+        };
 
-                attributes = wayland_popups::attributes(attributes, parent, desc.size);
+        if let (Some(popup), Some(parent)) = (desc.popup, &parent) {
+            attributes = popup_window::attributes(attributes, popup, &parent.window, event_loop);
+
+            if wayland_popups::is_wayland_active(event_loop) {
+                attributes = wayland_popups::attributes(attributes, parent.window.id(), desc.size);
             }
         } else {
             attributes = chrome::apply(attributes, desc);
@@ -741,6 +759,10 @@ impl Shared {
                 if desc.popup.is_some_and(|popup| popup.tooltip) {
                     let _ = window.set_cursor_hittest(false);
                 }
+
+                let popup = parent
+                    .as_ref()
+                    .map(|parent| popup_window::PopupWindow::made(&window, &parent.window));
 
                 // Before the window is shown; it is not, and nothing is asked of a screen reader
                 // until it asks.
@@ -801,6 +823,7 @@ impl Shared {
                     text_input: Cell::new(false),
                     access: access.map(RefCell::new),
                     popup_parent: desc.popup.map(|popup| popup.parent),
+                    popup,
                     frame_clock: wayland || ticks.is_some(),
                     ticks,
                     expecting_frame: Cell::new(false),
@@ -908,7 +931,7 @@ impl Shared {
         let mut changes: Vec<(WindowId, bool)> = Vec::new();
 
         for (id, window) in self.windows.borrow().iter() {
-            let now = window.window.is_maximized();
+            let now = window.maximized();
 
             if window.maximized_told.replace(now) != now {
                 changes.push((*id, now));
@@ -1154,7 +1177,6 @@ pub struct WinitPlatform {
 #[derive(Debug, Clone, Copy)]
 struct DisplayFacts {
     wayland: bool,
-    x11: bool,
     /// Wayland popups can be windows of their own: the compositor has `xdg_wm_base` 3 or later and
     /// `ELG_POPUP_WINDOWS` does not say no.
     wayland_popups: bool,
@@ -1164,10 +1186,6 @@ impl DisplayFacts {
     fn of(event_loop: &EventLoop<Wake>) -> Self {
         Self {
             wayland: wayland_popups::is_wayland(event_loop),
-            x11: matches!(
-                event_loop.display_handle().map(|h| h.as_raw()),
-                Ok(RawDisplayHandle::Xlib(_) | RawDisplayHandle::Xcb(_))
-            ),
             wayland_popups: wayland_popups::allowed(event_loop),
         }
     }
@@ -1463,13 +1481,14 @@ impl Platform for WinitPlatform {
     }
 
     fn supports_popups(&self) -> bool {
-        // Where a window can be a popup of another, which the window system places: on X11, where a
-        // compositing manager makes the see-through window of a popup what it is (without one the panels
-        // are in the window), and on Wayland, where the compositor can move a popup.
-        if self.display.x11 {
-            compositor::allows_popup_windows()
+        // Where a window can be a popup of another (`popup_window`): on Wayland where the compositor can move a
+        // popup; on X11 where a compositing manager makes the see-through window of a popup what it is (without one
+        // the panels are in the window); and on macOS and Windows. `ELG_POPUP_WINDOWS` says otherwise
+        // (`compositor`).
+        if self.display.wayland {
+            self.display.wayland_popups
         } else {
-            self.display.wayland && self.display.wayland_popups
+            popup_window::SUPPORTED && compositor::allows_popup_windows()
         }
     }
 
@@ -1518,12 +1537,16 @@ impl Platform for WinitPlatform {
 
     fn usable_area(&self, window: WindowId) -> Option<(f32, f32, f32, f32)> {
         let known = self.windows.get(&window)?;
+
+        if let Some(area) = popup_window::work_area(&known.window) {
+            return Some(area);
+        }
         let origin = known.window.inner_position().ok()?;
         let monitor = known.window.current_monitor()?;
         let scale = known.window.scale_factor();
         let (at, size) = (monitor.position(), monitor.size());
 
-        // The whole monitor: winit does not say where panels and docks are.
+        // The whole monitor where the system does not say where its panels and docks are.
         Some((
             ((f64::from(at.x) - f64::from(origin.x)) / scale) as f32,
             ((f64::from(at.y) - f64::from(origin.y)) / scale) as f32,
@@ -1536,51 +1559,6 @@ impl Platform for WinitPlatform {
         // The loop that runs the program waits for it: a turn does not.
         self.event_loop.is_some()
     }
-}
-
-/// What makes a window a popup: no border, see-through, above its parent, and not made the active
-/// window. On X11 it is also a window that the window manager leaves alone, which is placed exactly
-/// where it is put, and says what sort of popup it is.
-fn popup_attributes(
-    attributes: winit::window::WindowAttributes,
-    popup: PopupSpec,
-    event_loop: &ActiveEventLoop,
-) -> winit::window::WindowAttributes {
-    let attributes = attributes
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_resizable(false)
-        .with_active(false)
-        .with_window_level(winit::window::WindowLevel::AlwaysOnTop);
-
-    #[cfg(all(
-        unix,
-        not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "android",
-            target_os = "redox"
-        ))
-    ))]
-    {
-        use winit::platform::x11::{ActiveEventLoopExtX11, WindowAttributesExtX11, WindowType};
-
-        if event_loop.is_x11() {
-            let kind = if popup.tooltip {
-                WindowType::Tooltip
-            } else {
-                WindowType::PopupMenu
-            };
-
-            return attributes
-                .with_override_redirect(true)
-                .with_x11_window_type(vec![kind]);
-        }
-    }
-
-    let _ = (popup, event_loop);
-
-    attributes
 }
 
 #[cfg(test)]

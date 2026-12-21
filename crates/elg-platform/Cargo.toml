@@ -81,8 +81,8 @@ x11rb = { version = "0.13", default-features = false, optional = true, features 
 # VoiceOver (windowing/access_adapter): the adapter that subclasses the view of the window.
 accesskit_macos = { version = "0.27.3", optional = true }
 objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSBox", "NSButton", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSArray", "NSBundle", "NSGeometry", "NSNotification", "NSOperation", "NSSet", "NSString", "NSUserDefaults"] }
+objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSBox", "NSButton", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSArray", "NSBundle", "NSDictionary", "NSGeometry", "NSNotification", "NSOperation", "NSSet", "NSString", "NSUserDefaults", "NSValue"] }
 block2 = { version = "0.6", optional = true }
 # Frames in GPU memory (gpu_image): the IOSurface of a producer as a Metal texture. The versions are those
 # that wgpu-hal's Metal backend uses.
@@ -93,7 +93,7 @@ objc2-io-surface = { version = "0.3.2", optional = true }
 raw-window-metal = { version = "1.1", optional = true }
 # Real input for the tests of what a window is told (windowing/synthetic): the events of the system that a person
 # makes. The version is the one that winit uses.
-objc2-core-graphics = { version = "0.3.2", default-features = false, optional = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGDirectDisplay"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, optional = true, features = ["std", "CGEvent", "CGEventTypes", "CGEventSource", "CGRemoteOperation", "CGDirectDisplay", "CGWindow"] }
 objc2-metal = { version = "0.3.2", optional = true, features = ["objc2-io-surface"] }
 
 # The accent colour that the settings of Windows keep (a value of the registry): the one call of its Win32

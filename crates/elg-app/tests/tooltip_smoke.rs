@@ -1,13 +1,11 @@
-//! A tooltip in a window of its own on a virtual X server: it shows when the pointer rests on its
-//! view, and the pointer goes through it, so that what is under the pointer is still the window of
+//! A tooltip in a window of its own (on a virtual X server, or the screen of macOS or Windows): it shows when the
+//! pointer rests on its view, and the pointer goes through it, so that what is under the pointer is still the window of
 //! the app where the tooltip overlaps the view.
 //!
 //! One program, as winit makes one event loop to a process and wants it on the main thread. With no display, a
-//! window system that shows a program no windows of other programs or makes no input (popups are still panels in
-//! the window on macOS and Windows, a gap with the C++ original, and a Wayland session shows and takes nothing) it
-//! says so and ends well. The pointer
-//! and the count of the windows are Elegance's own (`SyntheticInput` and `ScreenView`). Run it with
-//! `ELG_GPU_SOFTWARE=1`.
+//! window system that shows a program no windows of other programs or makes no input (a Wayland session shows and
+//! takes nothing) it says so and ends well. The pointer and the count of the windows are Elegance's own
+//! (`SyntheticInput` and `ScreenView`). Run it with `ELG_GPU_SOFTWARE=1`.
 
 use elg_app::{App, ViewContent, WindowDesc};
 use elg_core::ErrorKind;
