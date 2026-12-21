@@ -120,16 +120,11 @@ fn added_area(a: PixelRect, b: PixelRect) -> u64 {
     a.union(b).area().saturating_sub(a.area() + b.area())
 }
 
-/// The pair of rectangles that adds the least area when merged. With `only_cheap`, only pairs whose
-/// bounding box is at most twice the area of the two count.
-fn cheapest_pair(rects: &[PixelRect], only_cheap: bool) -> Option<(usize, usize)> {
+/// The pair of rectangles that adds the least area when merged.
+fn cheapest_pair(rects: &[PixelRect]) -> Option<(usize, usize)> {
     let mut best: Option<(usize, usize, u64)> = None;
     for i in 0..rects.len() {
         for j in i + 1..rects.len() {
-            let both = rects[i].area() + rects[j].area();
-            if only_cheap && rects[i].union(rects[j]).area() > 2 * both {
-                continue;
-            }
             let added = added_area(rects[i], rects[j]);
             if best.is_none_or(|(_, _, least)| added < least) {
                 best = Some((i, j, added));
@@ -139,19 +134,62 @@ fn cheapest_pair(rects: &[PixelRect], only_cheap: bool) -> Option<(usize, usize)
     best.map(|(i, j, _)| (i, j))
 }
 
-/// Merges rectangles. Any pair whose bounding box is at most twice the area of the two may merge,
-/// and does; then, while more than four are left, the pair that adds the least area merges.
+/// Whether two rectangles merge at no great cost: their bounding box is at most twice the area of the two.
+fn cheap_to_merge(a: PixelRect, b: PixelRect) -> bool {
+    a.union(b).area() <= 2 * (a.area() + b.area())
+}
+
+/// Merges every pair that is cheap to merge, as it finds them, until no pair is left that is. A rectangle that
+/// grew is looked at again against the rest. Each pass is quadratic in the rectangles, and a merge leaves one
+/// fewer, where looking for the cheapest pair before each merge would be cubic: many small changes next to each
+/// other (the rows of a list that moves, the bars of a graph) are hundreds of rectangles.
+fn merge_cheap(rects: &mut Vec<PixelRect>) {
+    let mut merged_any = true;
+
+    while merged_any {
+        merged_any = false;
+
+        let mut i = 0;
+
+        while i < rects.len() {
+            let mut j = i + 1;
+
+            while j < rects.len() {
+                if cheap_to_merge(rects[i], rects[j]) {
+                    rects[i] = rects[i].union(rects[j]);
+                    rects.swap_remove(j);
+                    merged_any = true;
+                    j = i + 1;
+                } else {
+                    j += 1;
+                }
+            }
+
+            i += 1;
+        }
+    }
+}
+
+/// How many rectangles that are far apart are merged a pair at a time, the cheapest first; past it they are one
+/// rectangle around them all, as so many changes over the window are nearly all of it anyway.
+const MOST_MERGED_BY_PAIRS: usize = 64;
+
+/// Merges rectangles. Any pair whose bounding box is at most twice the area of the two merges; then, while more
+/// than four are left, the pair that adds the least area merges.
 fn merge(mut rects: Vec<PixelRect>) -> Vec<PixelRect> {
     fn merge_pair(rects: &mut Vec<PixelRect>, (i, j): (usize, usize)) {
         let merged = rects[i].union(rects[j]);
         rects.swap_remove(j);
         rects[i] = merged;
     }
-    while let Some(pair) = cheapest_pair(&rects, true) {
-        merge_pair(&mut rects, pair);
+    merge_cheap(&mut rects);
+    if rects.len() > MOST_MERGED_BY_PAIRS {
+        let around = rects.iter().copied().reduce(PixelRect::union);
+
+        return around.into_iter().collect();
     }
     while rects.len() > 4 {
-        let Some(pair) = cheapest_pair(&rects, false) else {
+        let Some(pair) = cheapest_pair(&rects) else {
             break;
         };
         merge_pair(&mut rects, pair);
@@ -513,6 +551,29 @@ mod tests {
         assert_eq!(two.len(), 2, "far apart rectangles stay separate");
         let near = merge(vec![px(0, 0, 10, 10), px(12, 0, 10, 10)]);
         assert_eq!(near, [px(0, 0, 22, 10)]);
+    }
+
+    #[test]
+    fn hundreds_of_changes_side_by_side_merge_into_the_area_they_cover() {
+        // The bars of a graph that moves along at every frame: each is a change of its own, next to the one before.
+        let bars: Vec<PixelRect> = (0..600).map(|i| px(10 + i, 20, 1, 40)).collect();
+        let merged = merge(bars.clone());
+
+        assert_eq!(merged, [px(10, 20, 600, 40)]);
+
+        // And as many far apart from each other: they are covered, in four rectangles at most.
+        let scattered: Vec<PixelRect> = (0..600)
+            .map(|i| px(i * 37 % 4000, i * 53 % 3000, 2, 2))
+            .collect();
+        let merged = merge(scattered.clone());
+
+        assert!(merged.len() <= 4, "{merged:?}");
+        for change in scattered {
+            assert!(
+                merged.iter().any(|m| m.union(change) == *m),
+                "{change:?} in {merged:?}"
+            );
+        }
     }
 
     #[test]
