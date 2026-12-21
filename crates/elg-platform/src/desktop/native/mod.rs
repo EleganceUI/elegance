@@ -49,6 +49,28 @@ fn shown_progress(fraction: Option<f64>, state: crate::desktop::ProgressState) -
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+/// Flips the check box with this number, wherever it is in the menu, and says what it became.
+fn flip(entries: &mut [crate::desktop::TrayEntry], id: u32) -> Option<bool> {
+    for entry in entries {
+        match &mut entry.kind {
+            crate::desktop::TrayEntryKind::Check { checked } if entry.id == id => {
+                *checked = !*checked;
+
+                return Some(*checked);
+            }
+            crate::desktop::TrayEntryKind::Submenu(inner) => {
+                if let Some(now) = flip(inner, id) {
+                    return Some(now);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub mod testing {

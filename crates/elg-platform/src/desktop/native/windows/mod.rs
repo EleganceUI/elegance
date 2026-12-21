@@ -1,9 +1,13 @@
 //! Windows: the services of the desktop through Win32 and the shell. Dialogs are `rfd`'s, which shows the common
-//! item dialog; the badge and the bar of progress are the taskbar buttons'.
+//! item dialog; the badge and the bar of progress are the taskbar buttons'; tray icons are icons of the notification
+//! area.
 
 mod taskbar;
+mod tray;
 
-use crate::desktop::{DesktopBackend, DialogRequest, Done, ProgressState};
+use crate::desktop::{
+    DesktopBackend, DialogRequest, Done, ProgressState, TrayConfig, TrayEntry, TrayEvents, TrayId,
+};
 use std::path::PathBuf;
 
 /// What this system gives for the desktop. What it makes belongs to the thread of the windows, which is the UI thread
@@ -22,5 +26,25 @@ impl DesktopBackend for WindowsDesktop {
 
     fn set_progress(&self, fraction: Option<f64>, state: ProgressState) {
         taskbar::set_progress(fraction, state);
+    }
+
+    fn create_tray(&self, id: TrayId, config: TrayConfig, events: TrayEvents) {
+        tray::create(id, config, events);
+    }
+
+    fn set_tray_tooltip(&self, id: TrayId, tooltip: String) {
+        tray::set_tooltip(id, tooltip);
+    }
+
+    fn set_tray_menu(&self, id: TrayId, menu: Vec<TrayEntry>) {
+        tray::set_menu(id, menu);
+    }
+
+    fn remove_tray(&self, id: TrayId) {
+        tray::remove(id);
+    }
+
+    fn end_session(&self) {
+        tray::remove_all();
     }
 }

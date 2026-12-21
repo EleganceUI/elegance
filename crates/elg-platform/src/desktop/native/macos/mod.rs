@@ -1,9 +1,12 @@
 //! macOS: the services of the desktop through AppKit. Dialogs are `rfd`'s, which shows the panels of AppKit; the
-//! badge and the bar of progress are the Dock tile's.
+//! badge and the bar of progress are the Dock tile's; tray icons are items of the status bar.
 
 mod dock;
+mod tray;
 
-use crate::desktop::{DesktopBackend, DialogRequest, Done, ProgressState};
+use crate::desktop::{
+    DesktopBackend, DialogRequest, Done, ProgressState, TrayConfig, TrayEntry, TrayEvents, TrayId,
+};
 use std::path::PathBuf;
 
 /// What this system gives for the desktop. AppKit's objects belong to the main thread, which is the UI thread of an
@@ -22,5 +25,25 @@ impl DesktopBackend for MacDesktop {
 
     fn set_progress(&self, fraction: Option<f64>, state: ProgressState) {
         dock::set_progress(fraction, state);
+    }
+
+    fn create_tray(&self, id: TrayId, config: TrayConfig, events: TrayEvents) {
+        tray::create(id, config, events);
+    }
+
+    fn set_tray_tooltip(&self, id: TrayId, tooltip: String) {
+        tray::set_tooltip(id, tooltip);
+    }
+
+    fn set_tray_menu(&self, id: TrayId, menu: Vec<TrayEntry>) {
+        tray::set_menu(id, menu);
+    }
+
+    fn remove_tray(&self, id: TrayId) {
+        tray::remove(id);
+    }
+
+    fn end_session(&self) {
+        tray::remove_all();
     }
 }

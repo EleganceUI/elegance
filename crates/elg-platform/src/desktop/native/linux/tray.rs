@@ -4,6 +4,7 @@
 //! which is not for the UI thread to do, and it is that thread that owns the service until the icon
 //! is removed.
 
+use super::super::flip;
 use crate::desktop::{TrayConfig, TrayEntry, TrayEntryKind, TrayEvent, TrayEvents, TrayId};
 use elg_core::log_warning;
 use ksni::blocking::TrayMethods;
@@ -209,27 +210,6 @@ fn items_of(entries: &[TrayEntry]) -> Vec<MenuItem<Model>> {
             }
         })
         .collect()
-}
-
-/// Flips the check box with this number, wherever it is in the menu, and says what it became.
-pub fn flip(entries: &mut [TrayEntry], id: u32) -> Option<bool> {
-    for entry in entries {
-        match &mut entry.kind {
-            TrayEntryKind::Check { checked } if entry.id == id => {
-                *checked = !*checked;
-
-                return Some(*checked);
-            }
-            TrayEntryKind::Submenu(inner) => {
-                if let Some(now) = flip(inner, id) {
-                    return Some(now);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    None
 }
 
 /// The picture as the service takes it: ARGB32, in network byte order, so alpha first.
