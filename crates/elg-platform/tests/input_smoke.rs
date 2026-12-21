@@ -151,7 +151,11 @@ fn run(input: &SyntheticInput) -> Result<(), String> {
         .collect();
 
     if counts != vec![(true, 1), (false, 1), (true, 2), (false, 2)] {
-        return Err(format!("the clicks were told as {counts:?}"));
+        let screen = elg_platform::windowing::synthetic::ScreenView::new()
+            .map(|screen| screen.describe_pointer())
+            .unwrap_or_default();
+
+        return Err(format!("the clicks were told as {counts:?}; {screen}"));
     }
 
     // The wheel up and down: each is told, the two the opposite ways, and scrolling down is toward the end, which is

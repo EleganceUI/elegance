@@ -1041,25 +1041,49 @@ fn fitted(rect: Rect, frame: &VideoFrame, mode: ContentMode) -> Rect {
     )
 }
 
+/// Whether two rectangles are the same to within a hundredth of a pixel.
+fn same_rect(a: Rect, b: Rect) -> bool {
+    let close = |x: f32, y: f32| (x - y).abs() < 0.01;
+
+    close(a.x, b.x) && close(a.y, b.y) && close(a.width, b.width) && close(a.height, b.height)
+}
+
 /// The clip of what is inside `rect`, in the clip `outer`; `None` when nothing of it can show.
+///
+/// Only one shape is analytic (rounded in the shader) and the rest is a scissor rectangle, as in the
+/// C++ (`push_clip` of its frame plan). A square clip only narrows the scissor, so the enclosing
+/// rounded shape stays; a rounded clip becomes the shape, with the enclosing shape's rectangle
+/// joining the scissor, unless it holds the enclosing rounded shape (the same rectangle too), which
+/// then stays. That is an approximation where both are rounded: the enclosing corners are cut as its
+/// rectangle, or the new clip's corners are not cut, near a corner they share.
 fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> Option<ClipState> {
-    // The enclosing shape's rectangle joins the scissor; the new shape becomes the analytic one.
-    let scissor = outer.scissor.intersection(outer.shape);
+    let enclosed = outer.scissor.intersection(outer.shape);
 
     // Content clipped to an empty shape draws nothing.
-    if rect.is_empty() || scissor.intersection(rect).is_empty() {
+    if rect.is_empty() || enclosed.intersection(rect).is_empty() {
         return None;
+    }
+
+    if radii == [0.0; 4] {
+        return Some(ClipState {
+            scissor: outer.scissor.intersection(rect),
+            shift,
+            ..*outer
+        });
+    }
+
+    let outer_is_rounded = outer.radii != [0.0; 4];
+
+    if outer_is_rounded && same_rect(rect.intersection(outer.shape), outer.shape) {
+        return Some(ClipState { shift, ..*outer });
     }
 
     Some(ClipState {
         shape: rect,
         radii,
-        scissor: scissor.intersection(outer.scissor),
+        scissor: enclosed,
         shift,
-        origin: outer.origin,
-        image: outer.image,
-        region: outer.region,
-        tileable: outer.tileable,
+        ..*outer
     })
 }
 

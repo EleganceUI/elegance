@@ -770,3 +770,51 @@ fn a_list_keeps_the_earliest_time_a_frame_was_asked_for() {
 
     assert_eq!(list.wake_at, Some(3.0));
 }
+
+#[test]
+fn a_path_clip_keeps_its_mask_while_its_size_and_the_scale_stay_and_makes_it_again_when_the_scale_changes()
+ {
+    let triangle = Shape::custom(
+        |r| {
+            let mut path = Path::new();
+
+            path.move_to(Point::new(r.width / 2.0, 0.0))
+                .line_to(Point::new(r.width, r.height))
+                .line_to(Point::new(0.0, r.height))
+                .close();
+
+            path
+        },
+        FillRule::NonZero,
+    );
+    let view = Rectangle.fill(red()).frame(40.0, 30.0).clip_shape(triangle);
+    let tree = TreeRef::new();
+    let mounted = Mount::new(&tree, &view, EnvironmentValues::new());
+    let proposal = ProposedSize::unspecified();
+
+    tree.size_that_fits(mounted.root(), proposal);
+    tree.place(mounted.root(), Point::default(), proposal);
+
+    let polygons = |scale: f32| {
+        let commands = tree.paint(mounted.root(), scale).commands;
+        let Command::Layer(layer) = &commands[0] else {
+            panic!("a layer");
+        };
+        let Some([Command::Path(mask)]) = layer.mask.as_deref() else {
+            panic!("a path mask");
+        };
+
+        mask.polygons.clone()
+    };
+
+    let first = polygons(1.0);
+
+    assert!(
+        std::sync::Arc::ptr_eq(&first, &polygons(1.0)),
+        "same frame, same mask"
+    );
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &polygons(2.0)),
+        "another scale, another mask"
+    );
+}

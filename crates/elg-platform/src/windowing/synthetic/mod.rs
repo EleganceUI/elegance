@@ -220,4 +220,20 @@ impl ScreenView {
     pub fn window_under_pointer(&self) -> Result<u32, Error> {
         self.inner.window_under_pointer()
     }
+
+    /// Where the pointer is and what is under it, in words, for a test that says why it failed.
+    pub fn describe_pointer(&self) -> String {
+        #[cfg(target_os = "macos")]
+        {
+            self.inner.describe_pointer()
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            format!(
+                "the window under the pointer is {:?}",
+                self.window_under_pointer()
+            )
+        }
+    }
 }

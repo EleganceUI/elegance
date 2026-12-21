@@ -478,6 +478,38 @@ impl AreaCache {
     }
 }
 
+/// The mask that a path shape makes for its frame, kept for the size and scale it was made for, as
+/// the same path is drawn again each frame.
+#[derive(Default)]
+pub(crate) struct MaskCache {
+    key: Option<(Size, f32)>,
+    mask: Option<PathCommand>,
+}
+
+impl MaskCache {
+    /// The mask of `shape` in `frame` for `scale`, made again only when the frame's size or the scale
+    /// changed: the flattened polygons are shared, and only where the mask goes is set.
+    pub(crate) fn mask(
+        &mut self,
+        shape: &ShapeKind,
+        frame: Rect,
+        scale: f32,
+    ) -> Option<PathCommand> {
+        let key = (frame.size(), scale);
+
+        if self.key != Some(key) {
+            self.mask = shape.mask(Rect::new(0.0, 0.0, frame.width, frame.height), scale);
+            self.key = Some(key);
+        }
+
+        let mut mask = self.mask.clone()?;
+
+        mask.offset = Point::new(frame.x, frame.y);
+
+        Some(mask)
+    }
+}
+
 impl ShapeKind {
     /// For a path, what covers it in `frame` as a command that masks, flattened for `scale`;
     /// `None` for the rounded rectangles, which clip analytically, and for an empty path.

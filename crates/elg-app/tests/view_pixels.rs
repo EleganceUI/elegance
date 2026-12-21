@@ -7,8 +7,8 @@ use elg_geometry::{Alignment, FillRule, Path, Point, Size, StrokeStyle};
 use elg_paint::{Color, linear_to_srgb, srgb_to_linear};
 use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
 use elg_ui::{
-    DecorationExt, EffectsExt, EnvironmentValues, IntoShape, IntoView, Mount, Rectangle, Shape,
-    ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
+    DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape, IntoView, Mount, Rectangle,
+    ScrollView, Shape, ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
 };
 
 mod common;
@@ -552,4 +552,104 @@ fn a_button_is_drawn_as_a_rounded_fill_with_its_label_on_it() {
         .count();
 
     assert!(whites > 40, "only {whites} pixels of the label are light");
+}
+
+#[test]
+fn a_corner_radius_holds_when_a_clip_is_nested_in_it() {
+    let Some(context) = context() else {
+        return;
+    };
+    let square = Rectangle.fill(red()).frame(40.0, 40.0);
+    let plain = render(&context, &square.clone().clipped().corner_radius(14.0));
+    let rounder = render(&context, &square.corner_radius(4.0).corner_radius(14.0));
+
+    // The square is from (12, 4) to (52, 44).
+    assert_colour(
+        &plain,
+        13,
+        5,
+        background(),
+        "the corner, inside a plain clip",
+    );
+    assert_colour(
+        &rounder,
+        13,
+        5,
+        background(),
+        "the corner, inside a smaller radius",
+    );
+    assert_colour(&rounder, 32, 24, rgb(red()), "the middle");
+}
+
+#[test]
+fn a_square_clip_over_part_of_a_rounded_clip_keeps_its_rounded_corner() {
+    let Some(context) = context() else {
+        return;
+    };
+    let half = Rectangle.fill(red()).frame(20.0, 40.0).clipped();
+    let view = HStack::new()
+        .spacing(0.0)
+        .child(half)
+        .child(Rectangle.fill(red()).frame(20.0, 40.0))
+        .corner_radius(14.0);
+    let pixels = render(&context, &view);
+
+    // The row is from (12, 4) to (52, 44); the left half is its own square clip.
+    assert_colour(
+        &pixels,
+        13,
+        5,
+        background(),
+        "the corner, under the half's square clip",
+    );
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
+}
+
+#[test]
+fn a_scroll_view_with_a_corner_radius_is_cut_at_its_corners() {
+    let Some(context) = context() else {
+        return;
+    };
+    let content = Rectangle.fill(red()).frame(40.0, 120.0);
+    let view = ScrollView::new(content)
+        .frame(40.0, 40.0)
+        .corner_radius(14.0);
+    let pixels = render(&context, &view);
+
+    // The scroll view is from (12, 4) to (52, 44).
+    assert_colour(&pixels, 13, 5, background(), "the corner");
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
+}
+
+#[test]
+fn a_scroll_view_inset_in_a_rounded_card_leaves_the_cards_corner_to_the_card() {
+    let Some(context) = context() else {
+        return;
+    };
+    let content = Rectangle.fill(red()).frame(40.0, 120.0);
+    let view = ScrollView::new(content)
+        .frame(40.0, 40.0)
+        .background(blue())
+        .corner_radius(14.0);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 13, 5, background(), "the corner of the card");
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
+}
+
+#[test]
+fn the_same_rectangle_clipped_twice_keeps_the_enclosing_radius_as_the_c_plus_plus_does() {
+    let Some(context) = context() else {
+        return;
+    };
+    let view = Rectangle
+        .fill(red())
+        .frame(40.0, 40.0)
+        .corner_radius(14.0)
+        .corner_radius(4.0);
+    let pixels = render(&context, &view);
+
+    // The square is from (12, 4) to (52, 44): (14, 6) is inside a corner of 4 and outside one of 14.
+    assert_colour(&pixels, 14, 6, rgb(red()), "inside the enclosing radius");
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
 }

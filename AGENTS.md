@@ -10,75 +10,43 @@ change; they say what is settled, how the code is built, and how work gets check
 - The Rust workspace is this repository. The C++ original and the older Rust bindings to it, whose
   `elg!` macro and ergonomics the public API follows, are separate repositories; check them out
   next to this one when you need them.
-- `cargo xtask ci` is the one gate: formatting, `clippy -D warnings`, every test, and the checks of
-  the generated files. Before every commit run `cargo fmt` and `cargo clippy --workspace --all-targets -- -D warnings`
-  (read the exit code of each); before every push run `cargo xtask ci` on the commit that is the tip, and push only
-  when it exits 0. Read the exit code itself; do not trust the tail of the log. A commit in between is not tested
-  on its own. A tip whose changes since the last tip that passed are only comments or markdown needs no new gate.
-- `.github/workflows/ci.yml` runs the checks on GitHub for each push to `main` and each pull request: Linux, macOS and
-  Windows run the same `cargo xtask ci` (Windows with the test threads of its matrix entry, see below), with no step
-  of their own but the system packages of Linux. The window tests of `ci` run on all three: Linux in a virtual display
-  (`xvfb-run`, left out with a line that says so where it is not installed), macOS and Windows in the session of the
-  runner. A change that breaks one of them is not done, whatever passes here. The Windows job runs the tests of each
-  program that has the test harness one at a time (`test-threads` of its matrix entry, which sets `RUST_TEST_THREADS`;
-  a program with its own `main`, as the window tests have, is not affected): the shader compiler of WARP, the software
-  adapter of that image, crashes in `d3d10warp.dll` when several devices compile at once in a process, which the test
-  programs of the renderer do by making a device in each test thread (`quads` crashed in 28 runs of 100 in parallel
-  and in none of 400 one test at a time). The renderer of an app has one device; a test program that makes devices in
-  several threads must not run in parallel on WARP. A runner has one adapter (the software one, or the one GPU of
-  macOS, which a request for the software adapter falls back to), so the workflow sets `ELG_ONE_ADAPTER=1`, and `ci`
-  leaves out its steps that run the tests of the renderer and the app again on the software adapter, with a line that
-  says so. What the dependencies build to is cached for each system (`Swatinem/rust-cache`), by the toolchain and
-  `Cargo.lock`.
-- `App::run()` is called on the process's main thread, which winit requires of its event loop on every system; off it
-  the call returns a `Usage` error (`elg-platform`'s `windowing/main_thread.rs`) and does not panic. A test that runs an
-  app is a program of its own (`harness = false`) for that reason.
-- `cargo xtask wasm-check` builds the layers an app is made of for the browser (`wasm32-unknown-unknown`, which
-  `rustup target add` installs). It is not in `ci`: run it when a change could bring in what the web has not
-  (a thread to wait on, `Instant`, a library of the desktop). The web build has no unwinding: a panic ends it.
-  Lint it too: `cargo clippy --target wasm32-unknown-unknown -p elg-platform -p elg-app -- -D warnings`.
-- `cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]` builds an example (default
-  `counter`) for the browser. It is the same program as on a desktop: an app is written once, `App::run()`
-  starts it on every platform (in a page it goes to the element `app`, which is made where there is none,
-  and the call returns), and no example is written for the web. The task makes the modules with
-  `wasm-bindgen` (the CLI, of the version `Cargo.lock` has for the library) and writes the folder that a host
-  serves, `target/web/<example>/` (`dist`): `gpu/` (WebGPU alone) and `webgl/` (the `webgl` feature, about 0.8 MB
-  more gzipped; `--no-webgl` leaves it out) with a hash of their content in their file names, `assets/` (fonts
-  that the program fetches: the extended fonts), `fonts/` (the complete Latin fonts, with a hash of their content in
-  their names and kept for a year like `gpu/`; the page fetches them at once, all three or the ones that `early-fonts` of
-  the example names, see `outlines.rs`), `file.br` and `file.gz` copies (the `brotli` and `gzip` programs; the build says so
-  when one is missing), `manifest.json`, `_headers` and a `Caddyfile` (the cache headers a host should send), and **`index.html`, which the build writes** (`xtask/src/web/page.rs`
-  and `loader.js`; there is no template to edit): the title and language come from `[package.metadata.web.<example>]`
-  in `examples/Cargo.toml`, the colours from `classic.color.background` of the token files, and the loader, inlined,
-  loads the build that the browser can run (WebGL only where WebGPU gives no adapter). `--serve` serves that folder
-  on `localhost` as a host would (compressed copies, cache headers, ETags). Both builds draw on a canvas with the
-  one renderer (a CPU renderer for browsers with neither is not written). There is no thread, so the page runs the
-  loop a turn at a time (`SteppedRun`, `NextTurn`). The window follows the system's colour scheme
-  (`Window::dark_mode`, `Event::DarkModeChanged`) on every platform, and `WindowHandle::set_title` sets its title
-  (the tab of the page on the web).
-  The decoders of image files are features, because each is code that a page downloads: PNG is always built, and
-  `image-jpeg`, `image-gif`, `image-webp`, `image-bmp`, `image-tiff` and `image-ico` of `elg-media` (forwarded by
-  `elegance`, whose `image-formats` is in its `default`) are the rest. A crate takes `elg-media` without its defaults,
-  or the formats would come back through it; a test that needs one names it in its dev-dependencies. An example
-  names the features of `elegance` that its page has (`features = [...]` in `[package.metadata.web.<example>]`, the
-  formats and `inspector`); `cargo xtask web` then builds with those and no others, and without the key with the defaults.
-  To try a change in a browser without a GUI, drive headless Chromium over its debugging port and
-  take a screenshot. `cargo xtask web-perf [EXAMPLE] [--webgl] [--cpu 4] [--kbps 1600] [--rtt 150]
-  [--scheme dark]` loads the page cold and warm on a slowed network and CPU and prints the marks of the page, the
-  time of each zone of work of the first frame (`elg_zone!`) and what came over the wire; it needs Node and a
-  Chromium, is not in `ci`, and its numbers compare one change with the next, they are not a phone's.
-- On Linux the build links with `ld.lld` (the Debian package `lld`), and on Windows with `rust-lld`, which the
-  toolchain ships, as `.cargo/config.toml` says, and debug builds keep only line tables, which is what keeps a test
-  binary small and its link fast.
-- `cargo xtask dx12-shaders`, on Windows, compiles the renderer's shaders with FXC and writes them to
-  `crates/elg-platform/src/gpu_image/dx12/shaders.bin`, which the program ships so that no device compiles them (for a
-  debug and a release build of wgpu, which compile them differently). That file is generated: run the task when a
-  shader, a layout of the renderer or wgpu changes. The test `dx12_built_in_shaders`, which it runs, fails on Windows
-  (and in its CI) while a shader that the renderer makes is not in the file (`elg_render::gpu::make_every_pipeline`
-  makes them all).
-- `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token
-  files in `assets/tokens/`. That file is generated: change the JSON and run the task, never edit the
-  table.
+- `cargo xtask ci` is the one check: formatting, `clippy -D warnings`, every test, and the checks of the
+  generated files. Work goes in through pull requests, and `.github/workflows/ci.yml` runs it on Linux, macOS and
+  Windows for each pull request and each push to `main`; a change is done when those pass. Run `cargo fmt` and
+  `cargo clippy --workspace --all-targets -- -D warnings` before a commit, and the tests of the crates you changed;
+  the full `ci` locally is optional.
+- Window tests run in a virtual display on Linux (`xvfb-run`) and in the session of the runner elsewhere. The
+  Windows job runs each test program one at a time (`test-threads` in its matrix entry): WARP, the software adapter
+  there, crashes when several devices compile at once, which the renderer's tests do by making a device in each
+  test thread. A runner has one adapter, so the workflow sets `ELG_ONE_ADAPTER=1` and `ci` skips its second run
+  of the renderer and app tests on the software adapter.
+- `App::run()` must be called on the process's main thread (winit requires it); off it the call returns a `Usage`
+  error and does not panic. A test that runs an app is a program of its own (`harness = false`).
+- `cargo xtask wasm-check` builds the layers an app is made of for `wasm32-unknown-unknown`. It is not in `ci`: run it
+  (and `cargo clippy --target wasm32-unknown-unknown -p elg-platform -p elg-app -- -D warnings`) when a change could
+  bring in what the web has not: a thread to wait on, `Instant`, a desktop-only library. The web build has no
+  unwinding: a panic ends it.
+- `cargo xtask web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]` builds an example (default `counter`) for the
+  browser into `target/web/<example>/`. An app is written once and `App::run()` starts it on every platform; no
+  example is written for the web. The task writes `index.html` itself (`xtask/src/web/page.rs`, `loader.js`; there is no
+  template), with the title and language from `[package.metadata.web.<example>]` in `examples/Cargo.toml` and the
+  colours from the token files. It builds `gpu/` (WebGPU) and `webgl/` (the `webgl` feature, which `--no-webgl`
+  leaves out), `assets/` and `fonts/` that the page fetches, compressed copies, `manifest.json`, `_headers` and a
+  `Caddyfile`. The page runs the loop a turn at a time (`SteppedRun`). Image decoders are features of `elg-media`
+  (`image-jpeg`, `image-gif`, ...; PNG is always built): a crate takes `elg-media` without its defaults, and an
+  example names the `elegance` features its page has (`features = [...]` in its `[package.metadata.web.<example>]`).
+  `cargo xtask web-perf` loads the page on a slowed network and CPU and prints marks and zones (needs Node and a
+  Chromium; its numbers compare one change with the next). The `wasm-bindgen` CLI must be the version `Cargo.lock` has
+  for the library. The window follows the system's colour scheme (`Window::dark_mode`, `Event::DarkModeChanged`) and
+  `WindowHandle::set_title` sets the tab's title. To try a change in a browser without a GUI, drive headless Chromium over
+  its debugging port and take a screenshot.
+- On Linux the build links with `ld.lld` (Debian package `lld`), on Windows with `rust-lld`, as `.cargo/config.toml`
+  says; debug builds keep only line tables.
+- Generated files, never edited by hand: `cargo xtask dx12-shaders` (on Windows) writes the renderer's FXC-compiled
+  shaders to `crates/elg-platform/src/gpu_image/dx12/shaders.bin`; run it when a shader, a renderer layout or wgpu
+  changes (the test `dx12_built_in_shaders` fails on Windows while it is stale). `cargo xtask design-tokens` writes
+  `crates/elg-ui/src/styles/tokens/default_tokens.rs` from `assets/tokens/`; change the JSON and run the task.
+
 
 ## The crates, from the bottom up
 
@@ -217,32 +185,23 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - **Leaving elements.** What is going away in an animated change (`If`, `ForEach`, popups) stays
   under its parent as an exiting child: layouts skip it, painting draws it, and a registered sync
   removes it when its animation is over.
-- **The menu bar.** The app's menus (`App::menu_bar`, `elg-ui`'s `MenuBar`) are shown by the system where it has
-  menus of its own (`Platform::shows_menus`: the menu bar of the screen on macOS, of each window on Windows, in
-  `elg-platform`'s `windowing/native_menus`), which says what was chosen (`Event::MenuChosen`), and are a bar drawn at
-  the top of the window elsewhere. On macOS they start as the standard menus of a Mac app (the app menu, File, Edit,
-  View, Window and Help, `menus/standard.rs`), which the app's are added to; `App::standard_menus(false)` turns them
-  off, and only then is an app with no menus of its own left with none. An item that the system does by itself
-  (hiding the app, minimizing, full screen) is left to it where the app gives it no action.
-- **Floating content.** Popovers, tooltips and menus are asked of the host of popups in the
-  environment (`PopupHostKey`) when there is one, and then they are windows of their own
-  (`elg-app`'s `run/popups.rs`: `open_popup`, `fit_popup`, and `run/menus.rs`, the modal menu stack); where there is none (X11
-  without a compositing manager, a Wayland compositor with `xdg_wm_base` older than 3, `ELG_POPUP_WINDOWS=0`), they
-  are panels of the window's floating layer. Both paths must keep working. What makes a window a popup on each system
-  is `elg-platform`'s `windowing/popup_window`: on macOS a window that never becomes the key window (winit's class has
-  its answer replaced for popups), a child window of its parent once it is shown; on Windows one owned by its parent
-  that a click does not activate. winit is never asked whether a popup is maximized: on macOS it answers for a window
-  without a frame by giving it a title bar for a moment, which moved the popup and lost the release of a press in it. On Wayland a popup window is an
-  `xdg_popup` of its parent (see winit, above): the app gives its place in the parent's points
-  (`Platform::set_popup_frame`), the compositor moves it onto the screen if it would be off it and does not flip it,
-  it has no grab, and where it is on the screen is not known (`usable_area` is none). Dismissal
-  only sets the binding false. A popup is never given the keyboard: the app routes keys and text to
-  the deepest popup, and the windows of a popup are made of its panel and 14 points of room around
-  it. A popup that a press outside closes is modal: while one is open the pointer in the app's other
-  windows is not delivered to what is under it (but that the pointer left a window is, so what was hovered is not
-  left hovered, and is not hovered again from where the pointer was as the window is laid out anew), and a press there
-  closes it. Content for a popup is made in `EnvironmentValues::for_popup()`, which leaves what belongs to
-  the opener's window behind.
+- **The menu bar.** `App::menu_bar` (`elg-ui`'s `MenuBar`) is the system's menu where it has one
+  (`Platform::shows_menus`: macOS screen menu, per-window on Windows; `Event::MenuChosen` says what was chosen) and a
+  bar at the top of the window elsewhere. On macOS the standard menus (`menus/standard.rs`) are added to;
+  `App::standard_menus(false)` turns them off, and only then is an app with no menus left with none. An item the system
+  does by itself (hiding, minimizing, full screen) is left to it where the app gives no action.
+- **Floating content.** Popovers, tooltips and menus are windows of their own when the environment has a host of popups
+  (`PopupHostKey`; `elg-app`'s `run/popups.rs`, `run/menus.rs`), and panels of the window's floating layer where it has
+  none (X11 without a compositing manager, Wayland `xdg_wm_base` older than 3, `ELG_POPUP_WINDOWS=0`). Both paths must
+  keep working. What makes a window a popup is `elg-platform`'s `windowing/popup_window` (on Wayland an `xdg_popup` of
+  its parent, see winit above: the app gives its place in the parent's points, `Platform::set_popup_frame`; the
+  compositor places it and `usable_area` is none; on macOS a window that never becomes key and is a child of its parent
+  once shown, with winit's answer replaced; on Windows one owned by its parent that a click does not activate). Never ask
+  winit whether a popup is maximized: on macOS it gives a window without a frame a title bar for a moment, which moved
+  the popup and lost the release of a press in it. A popup's windows are its panel and 14 points of room around it. Dismissal only sets the binding false.
+  A popup is never given the keyboard: the app routes keys and text to the deepest popup. A popup that a press outside
+  closes is modal: the pointer in the app's other windows is not delivered to what is under it (that it left a window
+  is), and a press there closes it. Content for a popup is made in `EnvironmentValues::for_popup()`.
 - **Updating in place.** A row of a list whose item changed is kept where the view it makes now is the same as the
   one it made (`ViewNode::same_as`), and else updated in place (`ViewNode::update`, `View::update`): a component runs
   its body again, and `State::new` gives back the states it made, known by where in the source they are made
@@ -284,137 +243,84 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 
 - Test the behaviour a person or an app sees, in the crate that owns it. Name a test for what it
   shows, in a sentence.
-- GPU tests skip when there is no adapter; set `ELG_GPU_REQUIRED=1` to make that a failure. Real
-  window tests (one program each, which `elg_platform::system_has_display()` lets run) run on every system: under
-  `xvfb-run` on the software adapter at scales 1 and 1.5 on Linux, in the session of the user elsewhere;
-  `cargo xtask ci` does that. The real input that they make is Elegance's own (`elg-platform`'s
-  `windowing::synthetic`: XTest on X11, `SendInput` on Windows, Quartz events on macOS): no test needs a tool of
-  another system, and `ELG_INPUT_REQUIRED=1` makes a test that cannot make input fail. A Wayland session takes
-  no input from a program, and there those tests say so and end well. Popups are windows of their own on X11 only
-  where a compositing manager runs, and the virtual display has none: the tests set `ELG_POPUP_WINDOWS=1` (`0` forces
-  panels in the window). On macOS and Windows popups are windows of their own, and `menu_smoke` and `tooltip_smoke` look at
-  the program's own windows there (`ScreenView`: the window server's list on macOS, the windows of the top level on
-  Windows).
-- F7 (or Ctrl+F12, which some desktops take) shows or hides the performance overlay in every window of an app (`elg-app/src/perf_overlay/`): a graph of the
-  last frame times, the rate, the median, 1 % and 0.1 % lows, the worst frame, the jitter and the late frames, frames built
-  against shown, what each stage took (the UI build, the render thread's submit and present, and the GPU's drawing of
-  the frame where the device has timestamps: `elg-render`'s `gpu/timer.rs`, a span from a mark before the drawing to
-  one after it, read back a frame or two later without waiting), the process's CPU and memory (Linux, macOS and
-  Windows), and the adapter. The render thread stamps each image it shows with its times (`FrameResult::timings`). The
-  numbers and their text change four times a second, and are shaped once for each change, not for each frame.
-  `ELG_PERF_OVERLAY=1` has it on from the start.
-- `ELG_PROFILE=1` makes a desktop app say on stderr, each second and for each thread, how often its zones (`elg_zone!`:
-  `turn`, `build frame`, `layout`, `paint`, `render round`, `present`, ...) ran and for how long in all, and the longest.
-  Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow. Each second a thread's line shows its eight longest zones and, after them, every zone whose name begins with
-  `count: `: those are counters (`elg_zone!("count: ...")` where something happens, however short), as the gate of a
-  window that its display's clock paces counts what let each frame through.
-- `ELG_FRAME_CLOCK=legacy` turns the window's clock off. By default a window that has one is built once for each tick
-  of its display, and not when the app's own timer says (`elg-app`'s `run/gate.rs`); a frame that shows nothing, or the
-  frame of a window that is not shown, waits for no tick, and a tick that does not come is waited for a tenth of a
-  second. The clock is the window system's where it has one (Wayland: the frame callbacks of the compositor, asked for
-  with winit's `pre_present_notify` and told by `RedrawRequested`), and elsewhere the display's (`elg-platform`'s
-  `windowing/display_clock`: a source of the system that ticks at each refresh, on a thread of its own, and runs only
-  while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink), Windows
-  (a thread that waits for each composition of the desktop window manager, `DwmFlush`), and X11 (a thread that the
-  server tells of each vertical blank, with Present; a server whose refreshes are fake, as Xvfb's, is not asked after a
-  few slow answers, and the thread ticks at 60 Hz). An X server without Present has none, and a window there is paced
-  by the app, with `RESIZE_PACE` while it is resized.
-- A window is never seen without its content. It is drawn in while it is hidden and shown once its first frame is in
-  what the window system shows (two refreshes of the display after it is drawn), so that it comes up with its content
-  in the window system's animation of a window that opens; a window that closes is hidden, in the animation of one that
-  closes, before the render thread lets go of its surface (`take_down` in `elg-app`'s `run/render_thread.rs`). X11
-  keeps nothing that is drawn in a window that is not mapped: there `Window::show_unseen`, which the app calls before
-  the first frame, maps the window and has the compositing manager draw it see-through until it is shown
-  (`elg-platform`'s `windowing/cloak`); elsewhere it does nothing. The window system is told the colour of the window's
-  frames (`Window::set_background`, `windowing/background`: the class's brush on Windows, `backgroundColor` on macOS,
-  the background pixel on X11), which it shows where the window has no frame. On Windows, which shows the window's own
-  surface and not the visual of its frames as it composes a window it opens, the first frame is held by the render
-  thread (`Window::hands_first_frame_over`) and copied into that surface as the window is shown (the copy of the modal
-  loop, below). Without that, Windows showed a new window and one that closed white.
-- A window that the person resizes is shown in step with its size: while the window system changes the window and waits
-  (`Window::frames_in_step`: AppKit's live resize on macOS, the modal loop of a move or a resize on Windows, in
-  `elg-platform`'s `windowing/live_resize`), the platform asks for the frame of each new size inside its handling of the
-  change (`Host::frame_in_step`), and the frame is drawn and shown before the handling ends, so that the size and the
-  image are committed together. The render thread presents it, and the thread of the window waits for that; only where
-  the window system takes the image with the change from the thread of the window alone (`Window::hands_frames_over`)
-  does the render thread hold the image (`WindowFrame::hand_over`, `HeldImage`) for that thread to present. That is
-  macOS, whose Metal layer presents in AppKit's transaction (`presentsWithTransaction`) for as long as the resize lasts,
-  and an image presented by a turn outside the transaction is committed at once (`Platform::commit_shown`); and Windows,
-  where a swapchain of the flip model (DX12's only kind) gives its images to the desktop window manager when it likes,
-  with nothing that ties them to the window's size. There a window's images are shown in a visual of DirectComposition
-  that the platform lays over the window (`elg-platform`'s `windowing/composition`), and in the modal loop the render
-  thread draws each frame in step into a texture shared with Direct3D 11 (`StepTarget`, which the window's handles carry
-  to the presenter) and the window's thread copies it into a swapchain of the copy model of the window, which the window
-  manager shows with the size the window had, and takes the visual away; the first image presented through wgpu after
-  the loop puts it back. A see-through window (and a popup) is shown in a visual too, as only a swapchain
-  made for composition is blended by its alpha (one of the window showed what is clear as black), but it has no surface
-  of its own to copy into, and its frames are never copied; it is of a window class of its own, which no background
-  brush is set on (winit makes every window of one class, whose brush the last window set). An image of a DX12 or
-  Vulkan swapchain must be presented once it is taken, or the swapchain does not get it back: one held and dropped there
-  froze the window. A held image stays until that thread takes it: a draw that the render thread makes on its own
-  (`redraw_unasked`: tiles of a scroll view drawn ahead, glyphs that arrived) leaves the window alone meanwhile, as it
-  would let go of the image and might have none to give. After the frame is shown, the platform holds the window system
-  until a refresh of the display came since the last change went on (where it has a clock: `DisplayClock::pace_change`),
-  at once where one did, so that a drag gives one size for each refresh and not one for each move of the pointer, and a
-  change that was late is not held for one more refresh (which halved the rate); and a turn builds no frame of its own
-  between them (`IN_STEP_QUIET`). An image that still is not the window's size is shown at its own size from the top
-  left corner, never stretched (`contentsGravity` on macOS, `DXGI_SCALING_NONE` on Windows); a DX12 swapchain is made
-  larger than the image, in steps of 256 pixels, and what is past the image is the window's background, so that a window
-  that grows faster than its frames shows its background there and not black, and the swapchain (each change of which
-  DX12 waits for the GPU) changes size only at a step. On Windows the renderer draws with DX12 where the driver has
-  Vulkan too: of one GPU, the graphics API of the system is chosen first (`adapter_rank` in `elg-render`'s
-  `gpu/context.rs`), as the importers of GPU images there are DX12's. The loop of the program does not turn inside
-  Windows' modal loop, so the platform runs its turns there as what winit delivers comes (a tick of the display, a wake,
-  a redraw), and what animates goes on while a window is moved or resized. On X11 a window takes part in the window
-  manager's sync of a resize: while a request waits, the frame of the new size is shown in step, and the request is
-  answered once it is, or at the end of the turn at the latest, so that the window manager never waits on one that no
-  frame answers. Checked on macOS by dragging a real window with synthetic input and measuring the screenshots: none
-  stretched, where 25 of 40 were, and about 100 frames a second on a display of 120 Hz, all of them of a size the window
-  had; and the components example at its smallest height, its right edge dragged fast while its scroll view overflows,
-  laid out for its size in each of 40 screenshots; on Windows the first run froze (fixed since) and showed black where
-  the image was smaller, the second (the stepped swapchain) showed fewer bars of black and white at the edges, and the
-  copy of the modal loop and X11 are built from the documented behaviour and not yet run.
-- `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
-  drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
-  then waits in the compositor) shows what it comes to.
-- `ELG_RESIZE_PACE=start` counts the wait after a frame of a new size from when the frame began, not from when it was
-  shown (see `RESIZE_PACE` in `elg-render/src/thread.rs`); for comparing the two with `ELG_PROFILE=1`.
-- `ELG_GPU_CHECKPOINTS=1` makes the renderer wait for the GPU after each piece of work it submits and say on
-  stderr whether the device is lost, to find the work that loses it (run the test with `--nocapture`).
-- `ELG_SWAPCHAIN_RETIRE=0` makes every Vulkan swapchain that is replaced wait for the device to go idle, as wgpu-hal
-  did before `third_party/wgpu-hal` was changed: for comparing the two on a driver (some have been reported to stop
-  giving images when a swapchain is made from another). The change is in the Vulkan backend only.
-- `ELG_GLYPH_CACHE=<folder>|off` moves the disk cache of glyph fields (by default `$XDG_CACHE_HOME/elegance/glyphs` or
-  `~/.cache/elegance/glyphs`, `~/Library/Caches/Elegance/GlyphCache`, `%LOCALAPPDATA%\Elegance\GlyphCache`) or turns it
-  off. An app reads it when it starts; the tests that run an app write to the default folder like the app does, and
-  the render thread's own tests do not use a cache unless they are given one.
-- `ELG_PIPELINE_CACHE=<folder>|off` moves the cache of compiled pipelines (by default the program's own folder under
-  the system's cache folder: `elg-render`'s `gpu/pipeline_settings.rs`) or turns it off, and `ELG_PIPELINE_CACHE_LIMIT`
-  limits it (32 MiB by default). An app keeps it from its first frame (`RenderCommand::SetPipelineCache`); what is in it
-  depends on the graphics API: wgpu's pipeline cache on Vulkan, and on DX12, of which wgpu keeps none, the device's
-  compiled shaders, which `elg-platform`'s backend of DX12 reads out and gives back (`ExternalBackend::keeps_shaders`,
-  `stored_shaders`). Metal and the browsers keep their own caches of compiled shaders, and there it is not used.
-- One glyph atlas serves every window of the render thread (`elg-render`'s `SharedAtlas`): a window's renderer is a
-  `Member`, told of what arrives for it on its own. A change to the atlas must keep that: a notice for one window is
-  not taken or forgotten when another looks at the atlas or starts the page over.
-- Some state is shared between tests. The UI task queue is global to the process, so a test that
-  waits for pixels or a fetch takes the mutex of its file. Frame time and the reactive runtime belong
-  to the thread; a test that moves the clock puts it back (`set_frame_time(0.0)` at its end).
-- Drive the window the way the app does. In `elg-ui` tests, call `window.frame()` between pointer
-  events when effects must run, and put an animated layout under `LayoutAnimationScope` the way the
-  run loop does.
-- A test that cannot fail is not a test. When you add one for a bug, check that it fails without the
-  fix.
+- GPU tests skip when there is no adapter; set `ELG_GPU_REQUIRED=1` to make that a failure. Real window tests (one
+  program each, which `elg_platform::system_has_display()` lets run) are described under "Windows, resizing and frames".
+- Some state is shared between tests. The UI task queue is global to the process, so a test that waits for pixels or a
+  fetch takes the mutex of its file. Frame time and the reactive runtime belong to the thread; a test that moves the
+  clock puts it back (`set_frame_time(0.0)` at its end).
+- Drive the window the way the app does. In `elg-ui` tests, call `window.frame()` between pointer events when effects
+  must run, and put an animated layout under `LayoutAnimationScope` as the run loop does.
+- A test that cannot fail is not a test. When you add one for a bug, check that it fails without the fix.
 
-## Commits
+### Running the app: switches
 
-- One logical change in a commit, with the tests that show it. A commit builds and is clippy-clean; the tests pass at
-  the tip that is pushed (see the gate above).
-- Size is a recommendation: about 1000 changed lines is a good size, and up to about 1400 is fine when
-  splitting would make the change harder to review. Do not count blank lines, generated files or lock
-  files. A change that is far larger than that usually wants to be two.
-- The subject is a short imperative line. The body says what changed and why it was built that way, in
-  terms of the code, so a reader can check each statement against the diff.
+The perf overlay (F7 or Ctrl+F12) and these variables are for finding where time goes; the files named hold the details.
+
+- `ELG_PERF_OVERLAY=1` shows the overlay from the start (`elg-app/src/perf_overlay/`): frame times, lows, stage costs
+  (UI build, render submit and present, GPU time where there are timestamps), CPU, memory and the adapter.
+- `ELG_PROFILE=1` prints, each second and for each thread, how often the zones (`elg_zone!`) ran, for how long and the
+  longest; zones whose name begins with `count: ` are counters. It tells the UI thread from the render thread.
+- `ELG_FRAME_CLOCK=legacy` turns the window's frame clock off (`elg-app`'s `run/gate.rs`). By default a window builds
+  one frame for each tick of its display (Wayland: the compositor's frame callbacks; macOS CVDisplayLink; Windows
+  `DwmFlush`; X11 Present, with 60 Hz where the server's refreshes are fake; an X server without Present has none and
+  the app paces the window). A frame that shows nothing, or one of a window that is not shown, waits for no tick, and a
+  tick that does not come is waited for a tenth of a second. See `elg-platform`'s `windowing/display_clock`.
+- `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2). `ELG_RESIZE_PACE=start` counts
+  the wait after a frame of a new size from its start (`RESIZE_PACE` in `elg-render/src/thread.rs`).
+- `ELG_GPU_CHECKPOINTS=1` waits for the GPU after each submit and reports a lost device; `ELG_SWAPCHAIN_RETIRE=0` makes
+  a replaced Vulkan swapchain wait for the device to go idle, as wgpu-hal did before our patch.
+- `ELG_GLYPH_CACHE=<folder>|off` and `ELG_PIPELINE_CACHE=<folder>|off` (with `ELG_PIPELINE_CACHE_LIMIT`, 32 MiB) move or
+  turn off the disk caches of glyph fields and compiled pipelines. Tests that run an app write to the default folders.
+- One glyph atlas serves every window of the render thread (`elg-render`'s `SharedAtlas`; a window's renderer is a
+  `Member`). A change to it must keep that: a notice for one window is not taken or forgotten when another looks at it.
+
+### Windows, resizing and frames
+
+How a window is shown is subtle and each system differs; read the code named before changing it.
+
+- A window is never seen without its content: it is drawn while hidden and shown once its first frame is in what the
+  window system shows; one that closes is hidden before the render thread lets go of its surface (`take_down` in
+  `elg-app`'s `run/render_thread.rs`). X11 keeps nothing of an unmapped window, so `Window::show_unseen`
+  (`windowing/cloak`) maps it see-through first. `Window::set_background` tells the system the window's colour. On
+  Windows the first frame is held by the render thread (`Window::hands_first_frame_over`) and copied into the window
+  as it is shown (Windows showed new and closing windows white without that). winit makes every window of one class and
+  the last window's brush wins, so a see-through window has a class of its own.
+- A window that the person resizes is shown in step with its size (`Window::frames_in_step`: AppKit's live resize on
+  macOS, the modal loop on Windows, `windowing/live_resize`): the platform asks for the frame of each new size inside
+  its handling of the change (`Host::frame_in_step`) and it is drawn and shown before that handling ends.
+  Where the window system takes the image only from the window's thread (`Window::hands_frames_over`: macOS, Windows)
+  the render thread holds the image (`WindowFrame::hand_over`, `HeldImage`) for that thread to present, and a draw it
+  makes on its own (`redraw_unasked`) leaves the window alone meanwhile. An image of a DX12 or Vulkan swapchain must
+  be presented once it is taken, or the swapchain does not get it back. On macOS the Metal layer presents in AppKit's
+  transaction (`presentsWithTransaction`) while a resize lasts, and an image presented by a turn outside it is committed
+  at once (`Platform::commit_shown`).
+- Windows: DX12 swapchains are of the flip model and give no tie to the window's size, so images are shown in a
+  DirectComposition visual (`windowing/composition`); in the modal loop each frame is drawn in step into a texture
+  shared with Direct3D 11 (`StepTarget`) and copied into a copy-model swapchain; the first image presented through wgpu after the loop puts the visual back. See-through windows and popups are
+  shown in a visual too and have a window class of their own. The swapchain is made larger than the image in steps of
+  256 pixels, since each change of it waits for the GPU. The renderer prefers DX12 over Vulkan there (`adapter_rank` in
+  `elg-render`'s `gpu/context.rs`). The program's loop does not turn inside the modal loop, so the platform runs its
+  turns there as events come.
+- An image that is not the window's size is shown at its own size from the top left, never stretched
+  (`contentsGravity` on macOS, `DXGI_SCALING_NONE` on Windows). After a frame is shown the platform waits for a refresh
+  (`DisplayClock::pace_change`) so a drag gives one size per refresh, and a turn builds no frame of its own between
+  them (`IN_STEP_QUIET`). On X11 a window takes part in the window manager's resize sync, answered once the frame is
+  shown or at the end of the turn.
+- Tests cover real windows under `xvfb-run` (scales 1 and 1.5) with Elegance's own synthetic input
+  (`windowing::synthetic`: XTest, `SendInput`, Quartz); `ELG_INPUT_REQUIRED=1` makes a test that cannot make input fail,
+  and a Wayland session takes none. Popups are windows of their own on X11 only with a compositing manager, so the
+  tests set `ELG_POPUP_WINDOWS=1` (or `0` for panels). `menu_smoke` and `tooltip_smoke` look at the program's own
+  windows on macOS and Windows (`ScreenView`).
+
+## Commits and pull requests
+
+- One logical change in a commit, with the tests that show it. A commit builds and is clippy-clean.
+- Size is a recommendation: about 1000 changed lines is a good size, up to about 1400 when splitting would make the change
+  harder to review. Do not count blank lines, generated files or lock files; a far larger change wants to be two.
+- The subject is a short imperative line. The body says what changed and why it was built that way, in terms of the
+  code, so a reader can check each statement against the diff.
+- Work goes to `main` through a pull request from a branch; the checks of CI are the gate (see above).
 - No attribution to an AI tool or a vendor in commit messages, pull requests or comments.
-- Do not push, open, merge or close a pull request, or rewrite published history without the
-  maintainer's permission. Permission for one action is not permission for another.
+- Do not merge or close a pull request, push to `main`, or rewrite published history without the maintainer's
+  permission. Permission for one action is not permission for another.
+

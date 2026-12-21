@@ -131,7 +131,10 @@ fn drive(screen: &ScreenView, input: &SyntheticInput) -> Result<(), String> {
     }
 
     if under != id {
-        return Err(format!("the window under the pointer is {under}, not {id}"));
+        return Err(format!(
+            "the window under the pointer is {under}, not {id}: {}",
+            screen.describe_pointer()
+        ));
     }
 
     Ok(())
