@@ -248,7 +248,11 @@ fn capture(request: &CameraRequest, host: &EngineHost, stop: &AtomicBool) {
     // With no camera there is nothing to ask permission for, and where nobody can answer the question
     // (a machine with no one at it) asking would wait for ever.
     let Some(device) = device_for(request) else {
-        return fail(host, "no camera was found".to_owned());
+        if !stop.load(Ordering::Acquire) {
+            fail(host, "no camera was found".to_owned());
+        }
+
+        return;
     };
 
     if !allowed(stop) {

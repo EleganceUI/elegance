@@ -10,7 +10,7 @@ use objc2::{ClassType, msg_send};
 use objc2_app_kit::{NSWindow, NSWindowStyleMask};
 use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
-    CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGEvent, CGEventFlags,
+    CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGError, CGEvent, CGEventFlags,
     CGEventTapLocation, CGEventType, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess,
     CGScrollEventUnit, CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
@@ -131,7 +131,14 @@ impl Input {
 
         // The cursor itself goes there too: a posted move does not always take it along, and what is
         // under the cursor (`ScreenView::window_under_pointer`) is read from the cursor.
-        let _ = CGWarpMouseCursorPosition(self.point());
+        let warped = CGWarpMouseCursorPosition(self.point());
+
+        if warped != CGError::Success {
+            return Err(failed(
+                "the pointer",
+                format!("the cursor was not moved: {warped:?}"),
+            ));
+        }
 
         post(CGEvent::new_mouse_event(
             None,
@@ -341,6 +348,20 @@ impl Screen {
     }
 
     /// The window that a press where the pointer is would reach: one that lets the pointer through is not it.
+    /// Where the real cursor is and what is under it (its owner, name, layer and frame), for a test that
+    /// failed to say why.
+    pub(super) fn describe_pointer(&self) -> String {
+        let at = CGEvent::location(CGEvent::new(None).as_deref());
+        let under = self.window_under_pointer().unwrap_or_default();
+
+        format!(
+            "the cursor is at {:.0}, {:.0}; the window under it is {under}: {}",
+            at.x,
+            at.y,
+            describe_window(under)
+        )
+    }
+
     pub(super) fn window_under_pointer(&self) -> Result<u32, Error> {
         let at = CGEvent::location(CGEvent::new(None).as_deref());
         // AppKit's places on the screen go up from the bottom of the main display.
@@ -353,4 +374,37 @@ impl Screen {
 
         Ok(number.max(0) as u32)
     }
+}
+
+/// The owner, name, layer and frame of a window of any program that is on the screen.
+fn describe_window(number: u32) -> String {
+    let Some(list) = CGWindowListCopyWindowInfo(CGWindowListOption::OptionOnScreenOnly, 0) else {
+        return "the list of windows is not there".to_owned();
+    };
+    // SAFETY: a CFArray of CFDictionaries is an NSArray of NSDictionaries (they are bridged without a copy).
+    let list: &NSArray<NSDictionary<NSString, AnyObject>> = unsafe {
+        &*(CFRetained::as_ptr(&list).as_ptr() as *const NSArray<NSDictionary<NSString, AnyObject>>)
+    };
+    let text = |window: &NSDictionary<NSString, AnyObject>, key: &str| {
+        window
+            .objectForKey(&NSString::from_str(key))
+            .and_then(|value| value.downcast::<NSString>().ok())
+            .map(|value| value.to_string())
+            .unwrap_or_default()
+    };
+
+    for window in list.iter() {
+        if number_in(&window, "kCGWindowNumber") != Some(f64::from(number)) {
+            continue;
+        }
+
+        return format!(
+            "owner {:?}, name {:?}, layer {:?}",
+            text(&window, "kCGWindowOwnerName"),
+            text(&window, "kCGWindowName"),
+            number_in(&window, "kCGWindowLayer"),
+        );
+    }
+
+    "it is not in the list of windows".to_owned()
 }
