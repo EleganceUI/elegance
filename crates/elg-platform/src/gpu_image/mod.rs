@@ -267,6 +267,12 @@ impl ExternalBackend for ByApi {
             .open_device(adapter, descriptor)
     }
 
+    fn device_made(&self, adapter: &wgpu::Adapter, device: &wgpu::Device) {
+        if let Some(backend) = self.of(adapter.get_info().backend) {
+            backend.device_made(adapter, device);
+        }
+    }
+
     fn keeps_shaders(
         &self,
         adapter: &wgpu::Adapter,

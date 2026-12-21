@@ -217,3 +217,19 @@ fn settings_put_the_cache_in_their_folder_or_leave_it_out() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn every_pipeline_of_the_renderer_is_made_without_an_error() {
+    let Some(context) = context() else {
+        return;
+    };
+
+    elg_render::gpu::make_every_pipeline(&context);
+
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}

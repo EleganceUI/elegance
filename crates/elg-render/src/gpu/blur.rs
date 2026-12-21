@@ -122,6 +122,21 @@ impl Blur {
         })
     }
 
+    /// Makes each pipeline that blurs are drawn with: for each kind of channels, downsampled or not.
+    pub(crate) fn make_every_pipeline(
+        &mut self,
+        context: &GpuContext,
+        image_layout: &wgpu::BindGroupLayout,
+    ) {
+        self.shared(context, image_layout);
+
+        for channels in [Channels::Color, Channels::Alpha, Channels::InverseAlpha] {
+            for downsample in [false, true] {
+                self.pipeline(context, channels.format(), downsample);
+            }
+        }
+    }
+
     fn pipeline(
         &mut self,
         context: &GpuContext,

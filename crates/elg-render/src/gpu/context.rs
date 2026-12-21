@@ -332,6 +332,8 @@ async fn open_device_async(
         }
     });
 
+    super::external::device_made(adapter, &device);
+
     Ok((device, queue))
 }
 

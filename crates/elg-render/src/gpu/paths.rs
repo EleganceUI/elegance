@@ -147,6 +147,26 @@ impl PathMasks {
         })
     }
 
+    /// Makes each pipeline that masks are drawn with, as paths of every kind would.
+    pub(crate) fn make_every_pipeline(&mut self, context: &GpuContext) {
+        for even_odd in [false, true] {
+            self.pipeline(
+                context,
+                Step::Stencil {
+                    even_odd,
+                    samples: MASK_SAMPLES,
+                },
+            );
+        }
+
+        self.pipeline(
+            context,
+            Step::Cover {
+                samples: MASK_SAMPLES,
+            },
+        );
+    }
+
     fn pipeline(&mut self, context: &GpuContext, step: Step) -> &wgpu::RenderPipeline {
         if !self.pipelines.contains_key(&step) {
             let shared = self.shared(context);

@@ -70,6 +70,12 @@ change; they say what is settled, how the code is built, and how work gets check
 - On Linux the build links with `ld.lld` (the Debian package `lld`), and on Windows with `rust-lld`, which the
   toolchain ships, as `.cargo/config.toml` says, and debug builds keep only line tables, which is what keeps a test
   binary small and its link fast.
+- `cargo xtask dx12-shaders`, on Windows, compiles the renderer's shaders with FXC and writes them to
+  `crates/elg-platform/src/gpu_image/dx12/shaders.bin`, which the program ships so that no device compiles them (for a
+  debug and a release build of wgpu, which compile them differently). That file is generated: run the task when a
+  shader, a layout of the renderer or wgpu changes. The test `dx12_built_in_shaders`, which it runs, fails on Windows
+  (and in its CI) while a shader that the renderer makes is not in the file (`elg_render::gpu::make_every_pipeline`
+  makes them all).
 - `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token
   files in `assets/tokens/`. That file is generated: change the JSON and run the task, never edit the
   table.
@@ -159,12 +165,14 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized); the DX12
   swapchain of a window shows an image that is not the window's size at its own size (`DXGI_SCALING_NONE`), where
   it was stretched; and a DX12 device keeps the shaders it compiled for an app to save and give back to a device of a
-  later run (`Device::stored_shaders`, `add_stored_shaders`), as wgpu keeps no pipeline cache there. On Windows the
-  shaders are compiled with FXC, the compiler that Windows has, which took a second over the renderer's main shader;
-  the `dxc` feature of `elegance` compiles them with DXC linked in (wgpu's `static-dxc`: the crate `mach-dxcompiler-rs`,
-  which wgpu-hal names, downloads it as it is built, and it needs the "C++ ATL" component of Visual Studio 2022 17.11
-  or later, which is why it is not on by default). To take another wgpu, extract its wgpu-hal into
-  `third_party/wgpu-hal` and make the changes again,
+  later run (`Device::stored_shaders`, `add_stored_shaders`), as wgpu keeps no pipeline cache there, each under all
+  that its bytecode was made from, the compiler and whether it compiled for debugging included. On Windows the shaders
+  are compiled with FXC, the compiler that Windows has, which took a second over the renderer's main shader: the
+  renderer's own come compiled in the program (`elg-platform`'s `gpu_image/dx12/shaders.bin`, given to each device as
+  it is made), and the `dxc` feature of `elegance` compiles the rest with DXC linked in (wgpu's `static-dxc`: the crate
+  `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built, and it needs the "C++ ATL" component of
+  Visual Studio 2022 17.11 or later, which is why it is not on by default). To take another wgpu, extract its wgpu-hal
+  into `third_party/wgpu-hal` and make the changes again,
   or drop those that it has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit,
   without the maintainer's agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.

@@ -97,6 +97,10 @@ pub trait ExternalBackend: Send + Sync {
         None
     }
 
+    /// Told of each device that a context makes, before anything is made with it: what the backend gives every
+    /// device of its graphics API (the shaders of Direct3D 12 that Elegance ships compiled) is given here.
+    fn device_made(&self, _adapter: &wgpu::Adapter, _device: &wgpu::Device) {}
+
     /// Gives `device` the compiled shaders that [`ExternalBackend::stored_shaders`] read out of a
     /// device of an earlier run (`data`, none when nothing was kept), for a graphics API whose
     /// pipelines wgpu keeps no cache of (DX12), and says whether the backend keeps them for this
@@ -123,6 +127,13 @@ static BACKEND: Mutex<Option<Arc<dyn ExternalBackend>>> = Mutex::new(None);
 /// Sets the backend of the process, or takes it away.
 pub fn set_external_backend(backend: Option<Arc<dyn ExternalBackend>>) {
     *BACKEND.lock().unwrap_or_else(|e| e.into_inner()) = backend;
+}
+
+/// Tells the backend of the process, if there is one, of a device that a context made.
+pub(crate) fn device_made(adapter: &wgpu::Adapter, device: &wgpu::Device) {
+    if let Some(backend) = backend() {
+        backend.device_made(adapter, device);
+    }
 }
 
 /// The backend of the process, if there is one.

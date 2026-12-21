@@ -22,6 +22,12 @@ use windows::Win32::Graphics::Dxgi::Common::{
 
 type Hal = wgpu::hal::api::Dx12;
 
+/// The shaders of the renderer compiled with FXC, as wgpu-hal reads them out (`stored_shaders`), so that no
+/// device compiles them: FXC took a second over the main one. Written by `cargo xtask dx12-shaders` on Windows,
+/// and checked by the test `dx12_shaders`, which fails when a shader that they do not have is compiled. A device
+/// with another compiler (DXC) finds none of them and compiles as it would.
+const BUILT_IN_SHADERS: &[u8] = include_bytes!("shaders.bin");
+
 /// Makes the importer for the device of a context: one that imports when it is a Direct3D 12 one, and
 /// answers `Unsupported` when it is not.
 pub(super) struct Dx12Backend;
@@ -31,6 +37,17 @@ impl ExternalBackend for Dx12Backend {
         match Dx12Importer::new(context) {
             Ok(importer) => Some(Arc::new(importer)),
             Err(error) => Some(Arc::new(Refuses(error))),
+        }
+    }
+
+    fn device_made(&self, adapter: &wgpu::Adapter, device: &wgpu::Device) {
+        if adapter.get_info().backend != wgpu::Backend::Dx12 {
+            return;
+        }
+
+        // SAFETY: the device is only read, while the guard is held.
+        if let Some(hal) = unsafe { device.as_hal::<Hal>() } {
+            hal.add_stored_shaders(BUILT_IN_SHADERS);
         }
     }
 

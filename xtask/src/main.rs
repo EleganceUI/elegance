@@ -347,6 +347,35 @@ fn ci() -> bool {
     failed.is_empty()
 }
 
+/// Compiles the renderer's shaders with FXC on the Direct3D 12 adapter of this machine and writes them to the file
+/// that Elegance ships (`crates/elg-platform/src/gpu_image/dx12/shaders.bin`), for a debug build and for a release
+/// build of wgpu, which compile them differently: the test `dx12_built_in_shaders`, told to write. Run it on Windows
+/// when a shader, a layout of the renderer or wgpu changes; the test fails until it is.
+fn dx12_shaders() -> bool {
+    if std::env::consts::OS != "windows" {
+        eprintln!("xtask: dx12-shaders compiles with the Direct3D 12 of Windows: run it there");
+
+        return false;
+    }
+
+    let write = [("ELG_WRITE_DX12_SHADERS", "1")];
+    let test = [
+        "test",
+        "-p",
+        "elg-platform",
+        "--features",
+        "system",
+        "--test",
+        "dx12_built_in_shaders",
+    ];
+    let release: Vec<&str> = test.iter().copied().chain(["--release"]).collect();
+
+    let debug_written = run_with("cargo", &test, &write);
+    let release_written = debug_written && run_with("cargo", &release, &write);
+
+    release_written && run("cargo", &test)
+}
+
 fn main() -> ExitCode {
     let command = std::env::args().nth(1).unwrap_or_default();
     let ok = match command.as_str() {
@@ -354,12 +383,13 @@ fn main() -> ExitCode {
         "wasm-check" => wasm_check(),
         "web" => web::web(&std::env::args().skip(2).collect::<Vec<_>>()),
         "web-perf" => web::perf(&std::env::args().skip(2).collect::<Vec<_>>()),
+        "dx12-shaders" => dx12_shaders(),
         "design-tokens" => {
             tokens::design_tokens(std::env::args().nth(2).as_deref() == Some("--check"))
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]|dx12-shaders>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }

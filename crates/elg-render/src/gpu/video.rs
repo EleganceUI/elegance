@@ -133,6 +133,11 @@ impl VideoTextures {
         self.entries.get(&source).map(|entry| &entry.image)
     }
 
+    /// Makes the pipeline that frames are converted with.
+    pub(crate) fn make_pipeline(&mut self, context: &GpuContext) {
+        self.shared(context);
+    }
+
     fn shared(&mut self, context: &GpuContext) -> &Shared {
         self.shared.get_or_insert_with(|| {
             let device = &context.device;

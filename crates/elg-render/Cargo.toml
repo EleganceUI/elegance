@@ -30,7 +30,8 @@ webgl = ["wgpu/webgl"]
 puffin = ["elg-core/puffin", "dep:profiling"]
 # On Windows, compiles shaders with DXC linked into the program (wgpu's `static-dxc`) and not with FXC, the compiler
 # that Windows has. The library of DXC is downloaded as the program is built and needs the "C++ ATL" component of
-# Visual Studio 2022 17.11 or later.
+# Visual Studio 2022 17.11 or later. Elegance's own shaders come compiled with FXC in the program; what this
+# speeds up is the first compile of an app's own shaders.
 dxc = ["wgpu/static-dxc"]
 
 [dev-dependencies]

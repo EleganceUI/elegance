@@ -216,3 +216,9 @@ required-features = ["system"]
 [[test]]
 name = "dx12_shaders"
 required-features = ["system"]
+
+# The shaders of the renderer that Elegance ships compiled for Direct3D 12 (Windows only); `cargo xtask dx12-shaders`
+# writes them with it.
+[[test]]
+name = "dx12_built_in_shaders"
+required-features = ["system"]

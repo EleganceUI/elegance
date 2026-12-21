@@ -57,6 +57,11 @@ impl Blit {
         })
     }
 
+    /// Makes the pipeline that copies into `format`: its shaders are those of every format.
+    pub(crate) fn make_pipeline(&mut self, context: &GpuContext, format: wgpu::TextureFormat) {
+        self.pipeline(context, format);
+    }
+
     fn pipeline(
         &mut self,
         context: &GpuContext,

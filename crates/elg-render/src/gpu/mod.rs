@@ -3,6 +3,7 @@
 mod blit;
 mod blur;
 mod context;
+mod every_pipeline;
 mod external;
 mod frame;
 mod glyphs;
@@ -67,6 +68,7 @@ pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{
     AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions, best_adapter,
 };
+pub use every_pipeline::make_every_pipeline;
 pub use external::{
     ExternalBackend, ImportedTexture, Retire, announce_importer, set_external_backend,
     withdraw_importer,
