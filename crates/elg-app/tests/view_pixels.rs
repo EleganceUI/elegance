@@ -8,7 +8,7 @@ use elg_paint::{Color, linear_to_srgb, srgb_to_linear};
 use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
 use elg_ui::{
     DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape, IntoView, Mount, Rectangle,
-    Shape, ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
+    ScrollView, Shape, ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
 };
 
 mod common;
@@ -602,5 +602,37 @@ fn a_square_clip_over_part_of_a_rounded_clip_keeps_its_rounded_corner() {
         background(),
         "the corner, under the half's square clip",
     );
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
+}
+
+#[test]
+fn a_scroll_view_with_a_corner_radius_is_cut_at_its_corners() {
+    let Some(context) = context() else {
+        return;
+    };
+    let content = Rectangle.fill(red()).frame(40.0, 120.0);
+    let view = ScrollView::new(content)
+        .frame(40.0, 40.0)
+        .corner_radius(14.0);
+    let pixels = render(&context, &view);
+
+    // The scroll view is from (12, 4) to (52, 44).
+    assert_colour(&pixels, 13, 5, background(), "the corner");
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
+}
+
+#[test]
+fn a_scroll_view_inset_in_a_rounded_card_leaves_the_cards_corner_to_the_card() {
+    let Some(context) = context() else {
+        return;
+    };
+    let content = Rectangle.fill(red()).frame(40.0, 120.0);
+    let view = ScrollView::new(content)
+        .frame(40.0, 40.0)
+        .background(blue())
+        .corner_radius(14.0);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 13, 5, background(), "the corner of the card");
     assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
 }

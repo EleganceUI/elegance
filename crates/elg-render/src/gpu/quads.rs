@@ -1053,8 +1053,9 @@ fn same_rect(a: Rect, b: Rect) -> bool {
 /// Only one shape is analytic (rounded in the shader) and the rest is a scissor rectangle, as in the
 /// C++ (`push_clip` of its frame plan). A square clip only narrows the scissor, so the enclosing
 /// rounded shape stays; a rounded clip becomes the shape, with the enclosing shape's rectangle
-/// joining the scissor, unless it holds the enclosing rounded shape, which then stays. That is exact
-/// except where both are rounded and overlap near the enclosing corners.
+/// joining the scissor, unless it holds the enclosing rounded shape, which then stays. That is an
+/// approximation where both are rounded: the enclosing corners are cut as its rectangle, or the new
+/// clip's corners are not cut, near a corner they share.
 fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> Option<ClipState> {
     let enclosed = outer.scissor.intersection(outer.shape);
 
