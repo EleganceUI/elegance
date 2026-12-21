@@ -101,6 +101,11 @@ impl TextField {
         let _ = self.element.focus();
     }
 
+    /// Gives the keyboard back to the page.
+    pub(super) fn blur(&self) {
+        let _ = self.element.blur();
+    }
+
     /// Empties it, once what it held was given to the app.
     pub(super) fn clear(&self) {
         self.element.set_value("");

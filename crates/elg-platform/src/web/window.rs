@@ -49,6 +49,12 @@ struct State {
     /// Something is dragged over the canvas from outside the page.
     dragging: Cell<bool>,
     clicks: RefCell<Clicks>,
+    /// The window has the keyboard (`keyboard_is_ours`), as it was last told.
+    has_keyboard: Cell<bool>,
+    /// The page has the keyboard of the system: from the browser's window having it, or a press or a key in the page,
+    /// until the browser's window loses it. Not `Document::has_focus`, which is false in a tab of a browser that runs
+    /// without a window, where presses and keys still come.
+    page_focused: Cell<bool>,
 }
 
 pub(super) struct WebWindow {
@@ -82,13 +88,15 @@ impl WebWindow {
         let document = dom::document()?;
 
         document.set_title(&desc.title);
-        name_canvas(&canvas, &desc.title);
+        hide_canvas(&canvas);
 
         let field = TextField::make(&canvas)?;
         let access = PageAccess::make(id, &canvas, shared.clone());
         let state = Rc::new(State::new(id, canvas, field, shared, desc.size));
         let listeners = state.listen(&document)?;
         let observer = state.observe()?;
+
+        state.refresh_keyboard();
 
         Ok(Self {
             state,
@@ -123,15 +131,10 @@ pub(super) fn make_canvas(
         .dyn_into()
         .map_err(|_| Error::new(ErrorKind::Platform, "a canvas is not a canvas"))?;
 
-    // The handle that wgpu finds the canvas by, and the keyboard.
-    for (name, value) in [
-        ("data-raw-handle", id.0.to_string()),
-        ("tabindex", "0".into()),
-    ] {
-        canvas
-            .set_attribute(name, &value)
-            .map_err(|error| js_error("the canvas was refused an attribute", error))?;
-    }
+    // The handle that wgpu finds the canvas by. The canvas never has the keyboard (see `keyboard_is_ours`).
+    canvas
+        .set_attribute("data-raw-handle", &id.0.to_string())
+        .map_err(|error| js_error("the canvas was refused an attribute", error))?;
 
     canvas.style().set_css_text(CANVAS_STYLE);
     mount
@@ -141,12 +144,12 @@ pub(super) fn make_canvas(
     Ok(canvas)
 }
 
-/// What screen readers are told the canvas is: the app, by the window's title, whose keys go to it (`application`),
-/// and not a picture, which it would be without a role. What is in it is told by the elements of the tree of the
-/// window (`accessibility`).
-fn name_canvas(canvas: &HtmlCanvasElement, title: &str) {
-    let _ = canvas.set_attribute("role", "application");
-    let _ = canvas.set_attribute("aria-label", title);
+/// Takes the canvas out of what screen readers are told: what is in it is told by the elements of the window's tree
+/// (`accessibility`), laid over it. As a picture, or an application, it was one more thing that covered the whole
+/// page, which VoiceOver stopped on and asked to be gone into, where its content was not. A browser tells of the
+/// element that has the keyboard whatever hides it, which is why the canvas never has it.
+fn hide_canvas(canvas: &HtmlCanvasElement) {
+    let _ = canvas.set_attribute("aria-hidden", "true");
 }
 
 /// The handles that name the canvas of the window `id`, which `make_canvas` made.
@@ -201,6 +204,10 @@ impl State {
             field,
             dragging: Cell::new(false),
             clicks: RefCell::new(Clicks::default()),
+            has_keyboard: Cell::new(false),
+            page_focused: Cell::new(
+                dom::document().is_ok_and(|document| document.has_focus().unwrap_or(false)),
+            ),
         }
     }
 
@@ -229,20 +236,78 @@ impl State {
         });
     }
 
-    /// Whether `target` is the canvas.
-    fn is_canvas(&self, target: Option<EventTarget>) -> bool {
-        let canvas: &wasm_bindgen::JsValue = self.canvas.as_ref();
+    /// Whether the window has the keyboard: the page has it, and in the page nothing has it (its body has it) but the
+    /// window's text field. The keys of the window are the page's, then, and an element of a page that the app is
+    /// part of keeps the keys it has.
+    fn keyboard_is_ours(&self) -> bool {
+        let Ok(document) = dom::document() else {
+            return false;
+        };
 
-        target.is_some_and(|target| AsRef::<wasm_bindgen::JsValue>::as_ref(&target) == canvas)
+        if !self.page_focused.get() {
+            return false;
+        }
+
+        match document.active_element() {
+            Some(active) => self.is_the_page(&active) || self.field.is(Some(active.into())),
+            None => true,
+        }
     }
 
-    fn canvas_has_focus(&self) -> bool {
+    /// Whether `element` is the page itself: what has the keyboard where no element has it.
+    fn is_the_page(&self, element: &web_sys::Element) -> bool {
+        let Ok(document) = dom::document() else {
+            return false;
+        };
+        let element: &wasm_bindgen::JsValue = element.as_ref();
+        let is = |other: Option<&wasm_bindgen::JsValue>| other == Some(element);
+
+        is(document.body().as_ref().map(AsRef::as_ref))
+            || is(document.document_element().as_ref().map(AsRef::as_ref))
+    }
+
+    /// Tells the app whether the window has the keyboard, where that changed.
+    fn refresh_keyboard(&self) {
+        let ours = self.keyboard_is_ours();
+
+        if self.has_keyboard.replace(ours) != ours {
+            self.focus_changed(ours);
+        }
+    }
+
+    /// Gives the window the keyboard, as a press on it does: an element of the page that has it lets go of it.
+    fn take_keyboard(&self) {
         let active = dom::document()
             .ok()
-            .and_then(|document| document.active_element())
-            .map(EventTarget::from);
+            .and_then(|document| document.active_element());
 
-        self.is_canvas(active)
+        self.page_focused.set(true);
+
+        if let Some(active) = active
+            && !self.is_the_page(&active)
+            && !self.field.is(Some(active.clone().into()))
+            && let Ok(active) = active.dyn_into::<web_sys::HtmlElement>()
+        {
+            let _ = active.blur();
+        }
+
+        self.refresh_keyboard();
+    }
+
+    /// A key of the page: the window's while the keyboard is (the keys of the text field are taken by its own).
+    fn page_key(&self, event: &KeyboardEvent, pressed: bool) {
+        let on_the_page = event
+            .target()
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
+            .is_some_and(|target| self.is_the_page(&target));
+
+        if on_the_page && !self.page_focused.replace(true) {
+            self.refresh_keyboard();
+        }
+
+        if on_the_page && self.has_keyboard.get() {
+            self.key(event, pressed, false);
+        }
     }
 
     /// Brings the size and the scale in line with the page, and tells of what changed.
@@ -308,7 +373,7 @@ impl State {
         if pressed {
             // The keyboard goes where the user pressed, and the pointer is the canvas's until the
             // release, wherever it goes.
-            let _ = self.canvas.focus();
+            self.take_keyboard();
             let _ = self.canvas.set_pointer_capture(event.pointer_id());
         }
 
@@ -468,24 +533,28 @@ impl State {
         // The menu of the browser is not what a right press is for.
         on!(canvas, "contextmenu", false, |_s, e: web_sys::Event| e
             .prevent_default());
-        on!(canvas, "keydown", false, |s, e: KeyboardEvent| s
-            .key(&e, true, false));
-        on!(canvas, "keyup", false, |s, e: KeyboardEvent| s
-            .key(&e, false, false));
-        // The keyboard going between the canvas and the text field stays in the window.
-        on!(canvas, "focus", true, |s, e: FocusEvent| {
-            if s.text_input.get() {
-                s.field.focus();
-            }
+        // A press leaves the keyboard where `take_keyboard` put it, and does not select the page's text.
+        on!(canvas, "mousedown", false, |_s, e: MouseEvent| e
+            .prevent_default());
+        on!(page, "keydown", false, |s, e: KeyboardEvent| s
+            .page_key(&e, true));
+        on!(page, "keyup", false, |s, e: KeyboardEvent| s
+            .page_key(&e, false));
+        on!(page, "focusin", true, |s, _e: FocusEvent| s
+            .refresh_keyboard());
+        on!(page, "focusout", true, |s, _e: FocusEvent| s
+            .refresh_keyboard());
 
-            if !s.field.is(e.related_target()) {
-                s.focus_changed(true);
-            }
+        let browser = dom::window()?;
+        let browser: &EventTarget = browser.as_ref();
+
+        on!(browser, "focus", true, |s, _e: FocusEvent| {
+            s.page_focused.set(true);
+            s.refresh_keyboard();
         });
-        on!(canvas, "blur", true, |s, e: FocusEvent| {
-            if !s.field.is(e.related_target()) {
-                s.focus_changed(false);
-            }
+        on!(browser, "blur", true, |s, _e: FocusEvent| {
+            s.page_focused.set(false);
+            s.refresh_keyboard();
         });
 
         let field: &EventTarget = self.field.target();
@@ -494,16 +563,6 @@ impl State {
             .key(&e, true, true));
         on!(field, "keyup", false, |s, e: KeyboardEvent| s
             .key(&e, false, true));
-        on!(field, "focus", true, |s, e: FocusEvent| {
-            if !s.is_canvas(e.related_target()) {
-                s.focus_changed(true);
-            }
-        });
-        on!(field, "blur", true, |s, e: FocusEvent| {
-            if !s.is_canvas(e.related_target()) {
-                s.focus_changed(false);
-            }
-        });
         on!(
             field,
             "compositionstart",
@@ -686,8 +745,6 @@ impl Window for WebWindow {
         if let Ok(document) = dom::document() {
             document.set_title(title);
         }
-
-        name_canvas(&self.state.canvas, title);
     }
 
     fn show(&self) {
@@ -729,7 +786,7 @@ impl Window for WebWindow {
         state.field.set_in_use(true);
 
         // The window keeps the keyboard it has; one that has none is not given it.
-        if state.canvas_has_focus() {
+        if state.has_keyboard.get() {
             state.field.focus();
         }
     }
@@ -741,7 +798,7 @@ impl Window for WebWindow {
         state.field.set_in_use(false);
 
         if state.field.has_focus() {
-            let _ = state.canvas.focus();
+            state.field.blur();
         }
     }
 
