@@ -7,9 +7,42 @@
 //!   says (an `(Elegance)` change of `third_party/winit`). The loop of the program does not turn in it: what winit
 //!   delivers comes from inside Windows' loop, and the platform runs the program's turns from there
 //!   (`in_modal_loop`).
-//! - X11 (the sync request of the window manager) is to follow.
+//! - X11: the window manager asks the window to say when it has drawn the size it is given (`_NET_WM_SYNC_REQUEST`,
+//!   which winit keeps and gives back as an `(Elegance)` change of `third_party/winit`), and waits for it before it
+//!   gives the next. While a request waits, the frame of the new size is shown in step with it, and the request is
+//!   answered once it is (`answer_sync_request`).
 
 pub(super) use imp::{LiveResize, commit_shown};
+
+/// Whether the window manager waits to be told that the new size of `window` is drawn (X11's sync request).
+pub(super) fn sync_requested(window: &winit::window::Window) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::x11::WindowExtX11;
+
+        window.sync_request_pending()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+
+        false
+    }
+}
+
+/// Tells the window manager that the size of `window` that it asked for is drawn, where it waits for that.
+pub(super) fn answer_sync_request(window: &winit::window::Window) {
+    #[cfg(target_os = "linux")]
+    {
+        use winit::platform::x11::WindowExtX11;
+
+        window.ack_sync_request();
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
+}
 
 /// Whether the window system runs a loop of its own for `window` now (a move or a resize by hand) in which the loop of
 /// the program does not turn, so that the platform has to run its turns from inside it.

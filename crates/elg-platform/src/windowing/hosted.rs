@@ -171,6 +171,7 @@ impl ApplicationHandler<Wake> for HostedHandler<'_> {
             && let Some(id) = self.inner.0.in_step(window)
         {
             self.call(event_loop, |host| host.frame_in_step(id));
+            self.inner.0.answer_sync_requests();
         } else if redraw {
             self.turn_in_modal_loop(event_loop);
         }
@@ -210,7 +211,11 @@ impl HostedHandler<'_> {
             return;
         }
 
-        match self.call(event_loop, |host| host.turn()) {
+        let step = self.call(event_loop, |host| host.turn());
+
+        self.inner.0.answer_sync_requests();
+
+        match step {
             Some(HostStep::Next(next)) => {
                 event_loop.set_control_flow(control_flow_for(next, seconds_now(), Instant::now()));
             }

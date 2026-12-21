@@ -210,6 +210,7 @@ impl Window for WinitWindow {
 
     fn frames_in_step(&self) -> bool {
         live_resize::in_modal_loop(&self.window)
+            || live_resize::sync_requested(&self.window)
             || self
                 .live_resize
                 .as_ref()
@@ -439,6 +440,15 @@ impl Shared {
         let window = self.windows.borrow().get(&id).cloned()?;
 
         window.frames_in_step().then_some(id)
+    }
+
+    /// Tells the window manager, of each window whose new size it waits to be told of, that it is drawn: after the frame
+    /// of the size was shown in step, and at the end of each turn, so that it never waits on a request that no frame
+    /// answers.
+    fn answer_sync_requests(&self) {
+        for window in self.windows.borrow().values() {
+            live_resize::answer_sync_request(&window.window);
+        }
     }
 
     /// Whether the window system runs a loop of its own for one of the windows now (a move or a resize by hand), in which

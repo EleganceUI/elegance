@@ -287,9 +287,11 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   still is not the window's size is shown at its own size from the top left corner, never stretched (`contentsGravity`
   on macOS, `DXGI_SCALING_NONE` on Windows). The loop of the program does not turn inside Windows' modal loop, so the
   platform runs its turns there as what winit delivers comes (a tick of the display, a wake, a redraw), and what
-  animates goes on while a window is moved or resized. X11 is to follow. Checked on macOS by dragging a real window with
-  synthetic input and measuring the screenshots: none stretched, where 25 of 40 were; on Windows built from the
-  documented behaviour and not yet run.
+  animates goes on while a window is moved or resized. On X11 a window takes part in the window manager's sync of a resize:
+  while a request waits, the frame of the new size is shown in step, and the request is answered once it is, or at the
+  end of the turn at the latest, so that the window manager never waits on one that no frame answers. Checked on macOS
+  by dragging a real window with synthetic input and measuring the screenshots: none stretched, where 25 of 40 were;
+  on Windows and X11 built from the documented behaviour and not yet run.
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
   drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
   then waits in the compositor) shows what it comes to.
