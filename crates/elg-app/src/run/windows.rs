@@ -94,13 +94,9 @@ impl Run<'_> {
             return;
         }
 
-        if !self.remove_from_render_thread(window) {
-            // The render thread may still draw in it: it is hidden, and left to the end of the run,
-            // when the render thread is stopped before any window is destroyed.
-            if let Some(platform_window) = self.platform().window(window) {
-                platform_window.hide();
-            }
-
+        if !self.take_down(window) {
+            // The render thread may still draw in it: it is left hidden to the end of the run, when the render thread
+            // is stopped before any window is destroyed.
             return;
         }
 

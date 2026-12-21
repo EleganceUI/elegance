@@ -306,6 +306,50 @@ fn closing_a_window_that_is_not_the_last_removes_it_and_the_app_goes_on() {
 }
 
 #[test]
+fn a_window_that_closes_is_hidden_before_what_it_shows_is_let_go_of() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let control = h.control.clone();
+
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |_, request| {
+            request.window.request_frame();
+
+            if control.destroyed.borrow().contains(&WindowId(2)) {
+                handle.quit();
+            }
+
+            false
+        }),
+    );
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), |number, request| {
+            if number == 1 {
+                request.window.close();
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+
+    let closed = h.control.log(WindowId(2));
+
+    // It was shown, and then hidden before it went: a window whose surface goes while it is shown shows the window
+    // system's blank until it is destroyed.
+    assert_eq!(closed.shown_count.get(), 1);
+    assert!(!closed.shown.get());
+}
+
+#[test]
 fn closing_the_last_window_ends_the_run_and_calls_its_callbacks() {
     if !have_gpu() {
         return;

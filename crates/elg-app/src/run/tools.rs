@@ -130,12 +130,8 @@ impl Run<'_> {
         self.live[index].closed = true;
         self.live[index].state.open.set(false);
 
-        if !self.remove_from_render_thread(window) {
-            // The render thread may still draw in it: it is hidden, and left to the end of the run.
-            if let Some(platform_window) = self.platform().window(window) {
-                platform_window.hide();
-            }
-
+        if !self.take_down(window) {
+            // The render thread may still draw in it: it is left hidden to the end of the run.
             return;
         }
 

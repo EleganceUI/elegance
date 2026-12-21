@@ -4,6 +4,18 @@ use super::*;
 
 impl Run<'_> {
     /// Whether the render thread has removed the window, which it is waited for.
+    /// Takes a window that goes off the screen and off the render thread: hidden first, so that nothing of it is seen
+    /// after what it showed is let go of (a window whose surface went first showed the window system's blank, white,
+    /// for the frames until it was destroyed). True when the render thread let go of it and it may be destroyed; false
+    /// when it may still draw in it, and the window is left hidden to the end of the run.
+    pub(super) fn take_down(&mut self, window: WindowId) -> bool {
+        if let Some(platform_window) = self.platform().window(window) {
+            platform_window.hide();
+        }
+
+        self.remove_from_render_thread(window)
+    }
+
     pub(super) fn remove_from_render_thread(&mut self, window: WindowId) -> bool {
         let sequence = self
             .mailbox
