@@ -137,14 +137,16 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   that no version of winit is asked for by them: `accesskit_winit` held winit at 0.30. Its winit is not the one of
   crates.io but `third_party/winit`, as wgpu-hal is (below): the published 0.30.13, unchanged in the first commit that
   has it, and the changes of this repository on top, each a commit of its own (`git log -- third_party/winit`),
-  marked `(Elegance)` in the code. Today there are three: on Wayland a window can be an `xdg_popup` of another
+  marked `(Elegance)` in the code. Today there are four: on Wayland a window can be an `xdg_popup` of another
   (`WindowAttributesExtWayland::with_popup`, moved with `WindowExtWayland::set_popup_rect`, and
   `ActiveEventLoopExtWayland::supports_popups` says whether the compositor has them), which 0.30 has no way to make; it
   follows the popups of winit 0.31. On Windows, `WindowExtWindows::is_in_size_move` says whether the window is in the
   modal loop of a move or a resize, which winit keeps and did not say. And on X11 a window takes part in the window
   manager's sync of a resize (`_NET_WM_SYNC_REQUEST` and its XSync counter, as winit 0.31 has it), except that the
   counter is set when the program says the size is drawn (`WindowExtX11::ack_sync_request`), not when the request
-  comes. The version stays 0.30.13. To take another winit 0.30, extract it into `third_party/winit` and make the
+  comes. And on Wayland files that another program drags onto a window are told as on X11 (`HoveredFile`,
+  `HoveredFileCancelled`, `DroppedFile`, with `CursorMoved` for where the drag is), through the `wl_data_device` of
+  each seat (`wayland/seat/dnd.rs`), which 0.30 does not use. The version stays 0.30.13. To take another winit 0.30, extract it into `third_party/winit` and make the
   changes again, or drop those that it has itself.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.

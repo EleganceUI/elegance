@@ -27,9 +27,10 @@ use sctk::subcompositor::SubcompositorState;
 use crate::platform_impl::wayland::event_loop::sink::EventSink;
 use crate::platform_impl::wayland::output::MonitorHandle;
 use crate::platform_impl::wayland::seat::{
-    PointerConstraintsState, RelativePointerState, TextInputState, WinitPointerData,
+    Drag, PointerConstraintsState, RelativePointerState, TextInputState, WinitPointerData,
     WinitPointerDataExt, WinitSeatState,
 };
+use sctk::data_device_manager::DataDeviceManagerState;
 use crate::platform_impl::wayland::types::kwin_blur::KWinBlurManager;
 use crate::platform_impl::wayland::types::wp_fractional_scaling::FractionalScalingManager;
 use crate::platform_impl::wayland::types::wp_viewporter::ViewporterState;
@@ -116,6 +117,12 @@ pub struct WinitState {
     /// Whether we have dispatched events to the user thus we want to
     /// send `AboutToWait` and normally wakeup the user.
     pub dispatched_events: bool,
+
+    /// (Elegance) What gives each seat its data device, where the compositor has one.
+    pub data_device_manager: Option<DataDeviceManagerState>,
+
+    /// (Elegance) The drag from another client that is over a window.
+    pub drag: Option<Drag>,
 }
 
 impl WinitState {
@@ -143,10 +150,12 @@ impl WinitState {
         let monitors = output_state.outputs().map(MonitorHandle::new).collect();
 
         let seat_state = SeatState::new(globals, queue_handle);
+        let data_device_manager = DataDeviceManagerState::bind(globals, queue_handle).ok();
 
         let mut seats = AHashMap::default();
         for seat in seat_state.seats() {
-            seats.insert(seat.id(), WinitSeatState::new());
+            let state = WinitSeatState::new(&seat, data_device_manager.as_ref(), queue_handle);
+            seats.insert(seat.id(), state);
         }
 
         let (viewporter_state, fractional_scaling_manager) =
@@ -193,6 +202,8 @@ impl WinitState {
             loop_handle,
             // Make it true by default.
             dispatched_events: true,
+            data_device_manager,
+            drag: None,
         })
     }
 
@@ -483,3 +494,5 @@ sctk::delegate_shm!(WinitState);
 sctk::delegate_xdg_shell!(WinitState);
 sctk::delegate_xdg_window!(WinitState);
 sctk::delegate_xdg_popup!(WinitState);
+// (Elegance) Files dropped on a window.
+sctk::delegate_data_device!(WinitState);

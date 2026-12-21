@@ -19,11 +19,14 @@ use crate::event::WindowEvent;
 use crate::keyboard::ModifiersState;
 use crate::platform_impl::wayland::state::WinitState;
 
+// (Elegance) Files dropped on a window.
+mod dnd;
 mod keyboard;
 mod pointer;
 mod text_input;
 mod touch;
 
+pub use dnd::Drag;
 pub use pointer::relative_pointer::RelativePointerState;
 pub use pointer::{PointerConstraintsState, WinitPointerData, WinitPointerDataExt};
 pub use text_input::{TextInputState, ZwpTextInputV3Ext};
@@ -57,11 +60,23 @@ pub struct WinitSeatState {
 
     /// Whether we have pending modifiers.
     modifiers_pending: bool,
+
+    /// (Elegance) The data device of the seat, which tells of what is dragged over a window: kept, as dropping it
+    /// releases it.
+    _data_device: Option<sctk::data_device_manager::data_device::DataDevice>,
 }
 
 impl WinitSeatState {
-    pub fn new() -> Self {
-        Default::default()
+    /// (Elegance) With the data device of `seat`, where the compositor has a data device manager.
+    pub fn new(
+        seat: &WlSeat,
+        manager: Option<&sctk::data_device_manager::DataDeviceManagerState>,
+        queue_handle: &QueueHandle<WinitState>,
+    ) -> Self {
+        Self {
+            _data_device: manager.map(|manager| manager.get_data_device(queue_handle, seat)),
+            ..Default::default()
+        }
     }
 }
 
@@ -202,10 +217,13 @@ impl SeatHandler for WinitState {
     fn new_seat(
         &mut self,
         _connection: &Connection,
-        _queue_handle: &QueueHandle<Self>,
+        queue_handle: &QueueHandle<Self>,
         seat: WlSeat,
     ) {
-        self.seats.insert(seat.id(), WinitSeatState::new());
+        let seat_state =
+            WinitSeatState::new(&seat, self.data_device_manager.as_ref(), queue_handle);
+
+        self.seats.insert(seat.id(), seat_state);
     }
 
     fn remove_seat(
