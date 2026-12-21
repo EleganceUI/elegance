@@ -7,8 +7,8 @@ use elg_geometry::{Alignment, FillRule, Path, Point, Size, StrokeStyle};
 use elg_paint::{Color, linear_to_srgb, srgb_to_linear};
 use elg_render::gpu::{EffectsSetting, GpuContext, GpuOptions, Renderer, Target};
 use elg_ui::{
-    DecorationExt, EffectsExt, EnvironmentValues, IntoShape, IntoView, Mount, Rectangle, Shape,
-    ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
+    DecorationExt, EffectsExt, EnvironmentValues, HStack, IntoShape, IntoView, Mount, Rectangle,
+    Shape, ShapeExt, ThemeColor, TreeRef, VStack, View, ViewExt, build_frame,
 };
 
 mod common;
@@ -579,4 +579,28 @@ fn a_corner_radius_holds_when_a_clip_is_nested_in_it() {
         "the corner, inside a smaller radius",
     );
     assert_colour(&rounder, 32, 24, rgb(red()), "the middle");
+}
+
+#[test]
+fn a_square_clip_over_part_of_a_rounded_clip_keeps_its_rounded_corner() {
+    let Some(context) = context() else {
+        return;
+    };
+    let half = Rectangle.fill(red()).frame(20.0, 40.0).clipped();
+    let view = HStack::new()
+        .spacing(0.0)
+        .child(half)
+        .child(Rectangle.fill(red()).frame(20.0, 40.0))
+        .corner_radius(14.0);
+    let pixels = render(&context, &view);
+
+    // The row is from (12, 4) to (52, 44); the left half is its own square clip.
+    assert_colour(
+        &pixels,
+        13,
+        5,
+        background(),
+        "the corner, under the half's square clip",
+    );
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
 }

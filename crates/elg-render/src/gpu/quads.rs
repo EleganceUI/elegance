@@ -1049,38 +1049,51 @@ fn same_rect(a: Rect, b: Rect) -> bool {
 }
 
 /// The clip of what is inside `rect`, in the clip `outer`; `None` when nothing of it can show.
+///
+/// Only one shape is analytic (rounded in the shader) and the rest is a scissor rectangle, as in the
+/// C++ (`push_clip` of its frame plan). A square clip only narrows the scissor, so the enclosing
+/// rounded shape stays; a rounded clip becomes the shape, with the enclosing shape's rectangle
+/// joining the scissor, unless it holds the enclosing rounded shape, which then stays. That is exact
+/// except where both are rounded and overlap near the enclosing corners.
 fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> Option<ClipState> {
-    // The enclosing shape's rectangle joins the scissor; the new shape becomes the analytic one.
-    let scissor = outer.scissor.intersection(outer.shape);
+    let enclosed = outer.scissor.intersection(outer.shape);
 
     // Content clipped to an empty shape draws nothing.
-    if rect.is_empty() || scissor.intersection(rect).is_empty() {
+    if rect.is_empty() || enclosed.intersection(rect).is_empty() {
         return None;
     }
 
-    // A square clip that holds the whole of the enclosing shape cuts nothing more: the enclosing
-    // shape, with its rounded corners, stays the analytic one. Only the innermost clip is
-    // analytic, so replacing it would square the corners of a view clipped to a rounded rectangle.
-    if radii == [0.0; 4] && same_rect(rect.intersection(outer.shape), outer.shape) {
-        return Some(ClipState { shift, ..*outer });
+    if radii == [0.0; 4] {
+        return Some(ClipState {
+            scissor: outer.scissor.intersection(rect),
+            shift,
+            ..*outer
+        });
     }
 
+    let outer_is_rounded = outer.radii != [0.0; 4];
+
     // The same rectangle clipped twice is cut by the larger radius at each corner.
-    let radii = if same_rect(rect, outer.shape) {
-        std::array::from_fn(|i| radii[i].max(outer.radii[i]))
-    } else {
-        radii
-    };
+    if outer_is_rounded && same_rect(rect, outer.shape) {
+        let radii = std::array::from_fn(|i| radii[i].max(outer.radii[i]));
+
+        return Some(ClipState {
+            radii,
+            shift,
+            ..*outer
+        });
+    }
+
+    if outer_is_rounded && same_rect(rect.intersection(outer.shape), outer.shape) {
+        return Some(ClipState { shift, ..*outer });
+    }
 
     Some(ClipState {
         shape: rect,
         radii,
-        scissor: scissor.intersection(outer.scissor),
+        scissor: enclosed,
         shift,
-        origin: outer.origin,
-        image: outer.image,
-        region: outer.region,
-        tileable: outer.tileable,
+        ..*outer
     })
 }
 
