@@ -167,7 +167,11 @@ fn a_shortcut_is_the_first_enabled_item_that_has_it_and_is_written_with_its_modi
                 super_key: false
             }
         }),
-        "Ctrl+Alt+Shift+F5"
+        if elg_platform::apple_keys() {
+            "⌃⌥⇧F5"
+        } else {
+            "Ctrl+Alt+Shift+F5"
+        }
     );
     assert_eq!(
         shortcut_text(&KeyboardShortcut {

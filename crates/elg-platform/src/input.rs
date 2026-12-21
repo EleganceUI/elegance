@@ -12,9 +12,16 @@ pub struct Modifiers {
     pub super_key: bool,
 }
 
-/// The modifier that the shortcuts of the system are made with: Command on macOS, Control elsewhere.
+/// Whether the keyboard is used as on Apple's systems: Command makes shortcuts, Option moves by words, and shortcuts
+/// are written with Apple's symbols. It is on macOS, and in a page in a browser on a Mac, an iPhone or an iPad, as the
+/// browser says; a program for the web is the same on every system, so a build cannot say.
+pub fn apple_keys() -> bool {
+    cfg!(target_os = "macos") || crate::web::on_apple_system()
+}
+
+/// The modifier that the shortcuts of the system are made with: Command with Apple's keys, Control elsewhere.
 pub fn primary_modifier() -> Modifiers {
-    if cfg!(target_os = "macos") {
+    if apple_keys() {
         Modifiers {
             super_key: true,
             ..Modifiers::default()
@@ -27,9 +34,9 @@ pub fn primary_modifier() -> Modifiers {
     }
 }
 
-/// The modifier that moves by words and deletes them in text: Option on macOS, Control elsewhere.
+/// The modifier that moves by words and deletes them in text: Option with Apple's keys, Control elsewhere.
 pub fn word_modifier() -> Modifiers {
-    if cfg!(target_os = "macos") {
+    if apple_keys() {
         Modifiers {
             alt: true,
             ..Modifiers::default()

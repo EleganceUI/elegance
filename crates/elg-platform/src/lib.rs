@@ -51,8 +51,8 @@ pub use system::{
 pub use usage::{ProcessUsage, process_usage};
 
 pub use input::{
-    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier,
-    word_modifier,
+    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, apple_keys,
+    primary_modifier, word_modifier,
 };
 
 use elg_core::Error;

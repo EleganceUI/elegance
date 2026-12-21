@@ -352,8 +352,18 @@ fn key_name(key: Key) -> String {
     }
 }
 
-/// A shortcut as it is written next to an item: `Ctrl+Shift+Z`.
+/// A shortcut as it is written next to an item: `Ctrl+Shift+Z`, and `⇧⌘Z` with Apple's keys (a page in a browser
+/// on a Mac: macOS shows its menus itself).
 pub fn shortcut_text(shortcut: &KeyboardShortcut) -> String {
+    shortcut_text_for(shortcut, elg_platform::apple_keys())
+}
+
+/// A shortcut as it is written with Apple's keys or the others'.
+fn shortcut_text_for(shortcut: &KeyboardShortcut, apple: bool) -> String {
+    if apple {
+        return apple_shortcut_text(shortcut);
+    }
+
     let mut text = String::new();
     let held = &shortcut.modifiers;
 
@@ -376,6 +386,26 @@ pub fn shortcut_text(shortcut: &KeyboardShortcut) -> String {
             "Super+"
         });
     }
+
+    text.push_str(&key_name(shortcut.key));
+
+    text
+}
+
+/// A shortcut with Apple's symbols, in Apple's order: Control, Option, Shift, Command, then the key.
+fn apple_shortcut_text(shortcut: &KeyboardShortcut) -> String {
+    let held = &shortcut.modifiers;
+    let marks = [
+        (held.control, '⌃'),
+        (held.alt, '⌥'),
+        (held.shift, '⇧'),
+        (held.super_key, '⌘'),
+    ];
+    let mut text: String = marks
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, mark)| mark)
+        .collect();
 
     text.push_str(&key_name(shortcut.key));
 
@@ -904,4 +934,40 @@ pub fn menu_bar_view(
             ..Default::default()
         })
         .background(ThemeColor::Surface)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shortcut(
+        key: Key,
+        control: bool,
+        alt: bool,
+        shift: bool,
+        super_key: bool,
+    ) -> KeyboardShortcut {
+        KeyboardShortcut {
+            key,
+            modifiers: Modifiers {
+                shift,
+                control,
+                alt,
+                super_key,
+            },
+        }
+    }
+
+    #[test]
+    fn a_shortcut_is_written_with_apples_symbols_in_apples_order_or_with_words() {
+        let redo = shortcut(Key::Letter('Z'), false, false, true, true);
+        let every = shortcut(Key::Function(5), true, true, true, true);
+
+        assert_eq!(shortcut_text_for(&redo, true), "⇧⌘Z");
+        assert_eq!(shortcut_text_for(&every, true), "⌃⌥⇧⌘F5");
+        assert_eq!(
+            shortcut_text_for(&every, false).replace("Win+", "Super+"),
+            "Ctrl+Alt+Shift+Super+F5"
+        );
+    }
 }
