@@ -1,5 +1,7 @@
-//! Dialogs for files: the portal of the desktop (`org.freedesktop.portal.FileChooser`) through `rfd`,
-//! one dialog at a time on a thread of its own, as it waits for the person.
+//! Dialogs for files through `rfd`, which shows the system's own: the portal of the desktop on Linux
+//! (`org.freedesktop.portal.FileChooser`), the open and save panels of AppKit on macOS (which it runs on the main
+//! thread), the common item dialog on Windows. One dialog at a time is asked for on a thread of its own, as it waits
+//! for the person.
 
 use crate::desktop::{DialogFilter, DialogKind, DialogRequest, Done};
 use elg_core::log_warning;
@@ -44,9 +46,9 @@ fn ask(request: &DialogRequest) -> Vec<PathBuf> {
     chosen.unwrap_or_default()
 }
 
-/// The filters as the portal takes them. Its patterns are globs that tell small and capital letters
-/// apart, and a file is `PHOTO.PNG` as often as `photo.png`, so each extension is given in both.
-/// A filter of all files is no filter.
+/// The filters as the dialog takes them. The portal's patterns are globs that tell small and capital letters
+/// apart, and a file is `PHOTO.PNG` as often as `photo.png`, so each extension is given in both (the other systems
+/// match either). A filter of all files is no filter.
 pub fn portal_filters(filters: &[DialogFilter]) -> Vec<(String, Vec<String>)> {
     filters
         .iter()

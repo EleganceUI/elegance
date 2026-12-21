@@ -49,6 +49,12 @@ path = "effects.rs"
 name = "text"
 path = "text.rs"
 
+# The services of the desktop: dialogs for files, a notification, the badge and progress on the app's icon, a tray
+# icon.
+[[example]]
+name = "desktop"
+path = "desktop.rs"
+
 # Icons, whose fonts are fetched when the first is made where they are not in the program (the web).
 [[example]]
 name = "icons"

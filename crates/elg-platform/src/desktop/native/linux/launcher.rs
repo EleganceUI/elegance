@@ -44,10 +44,7 @@ impl Launcher {
 
     /// The fraction is shown full while the state is indeterminate, as the C++ documents.
     pub fn set_progress(&mut self, fraction: Option<f64>, state: ProgressState) -> Update {
-        self.progress = match (fraction, state) {
-            (_, ProgressState::Indeterminate) => Some(1.0),
-            (fraction, _) => fraction,
-        };
+        self.progress = super::super::shown_progress(fraction, state);
 
         self.update()
     }

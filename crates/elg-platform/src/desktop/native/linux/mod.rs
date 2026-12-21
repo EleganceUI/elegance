@@ -1,12 +1,12 @@
 //! Linux: the services of the desktop over D-Bus.
 
 mod app_id;
-mod dialogs;
 mod launcher;
 mod notifications;
 mod tray;
 mod worker;
 
+use super::dialogs;
 use crate::desktop::{
     DesktopBackend, DialogRequest, Done, NotificationOutcome, NotificationRequest, ProgressState,
     TrayConfig, TrayEntry, TrayEvents, TrayId,

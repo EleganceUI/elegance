@@ -2,24 +2,50 @@
 //! progress, and tray icon are made of.
 //!
 //! The parent module has the interface ([`DesktopBackend`]) and what is the same everywhere; this
-//! module is where code that belongs to one system lives. `App::new` asks for [`backend`].
+//! module is where code that belongs to one system lives, a folder for each. `App::new` asks for [`backend`].
 
 use crate::desktop::DesktopBackend;
 use std::sync::Arc;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod dialogs;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
 
-/// The backend of this system, or none where there is nothing to give yet.
+/// The backend of this system, or none where there is nothing to give.
 pub fn backend() -> Option<Arc<dyn DesktopBackend>> {
     #[cfg(target_os = "linux")]
     {
         Some(Arc::new(linux::LinuxDesktop::new()))
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        Some(Arc::new(macos::MacDesktop))
+    }
+
+    #[cfg(windows)]
+    {
+        Some(Arc::new(windows::WindowsDesktop))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         None
+    }
+}
+
+/// How full a bar of progress is shown, from what was asked: none where there is no bar, and full for one that is
+/// busy with no fraction, where the system has no bar that says so (Windows has one).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn shown_progress(fraction: Option<f64>, state: crate::desktop::ProgressState) -> Option<f64> {
+    match state {
+        crate::desktop::ProgressState::Indeterminate => Some(1.0),
+        _ => fraction,
     }
 }
 
