@@ -7,9 +7,10 @@
 //! window of a compositor is, and the app builds its frames at the pace of the display and in step with it, not on a
 //! timer of its own that beats against it.
 //!
-//! The source is the system's: CVDisplayLink on macOS, and on Windows a thread that waits for each composition of the
-//! desktop window manager (`DwmFlush`). Where there is none yet (X11), a window has no clock, and whoever builds its
-//! frames keeps the pace.
+//! The source is the system's: CVDisplayLink on macOS; on Windows a thread that waits for each composition of the
+//! desktop window manager (`DwmFlush`); and on X11 a thread that the server tells of each vertical blank (Present).
+//! Where there is none (an X server without Present), a window has no clock, and whoever builds its frames keeps the
+//! pace.
 //!
 //! The source runs only while a window waits: a tick that finds no window waiting stops it, so that an app that
 //! draws nothing is not woken at the rate of the display.
@@ -21,15 +22,19 @@ use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 mod macos;
-
-#[cfg(target_os = "macos")]
-use macos::Source;
-
+#[cfg(any(windows, target_os = "linux"))]
+mod thread;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "linux")]
+mod x11;
 
+#[cfg(target_os = "macos")]
+use macos::{Source, source};
 #[cfg(windows)]
-use windows::Source;
+use windows::{Source, source};
+#[cfg(target_os = "linux")]
+use x11::{Source, source};
 
 /// What is called on the thread of the source at each refresh of the display.
 type Tick = Box<dyn Fn() + Send + Sync>;
@@ -57,7 +62,7 @@ impl DisplayClock {
         let sent = queued.clone();
         let count = Arc::new((Mutex::new(0_u64), Condvar::new()));
         let counted = count.clone();
-        let source = Source::new(Box::new(move || {
+        let source = source(Box::new(move || {
             let (ticks, came) = &*counted;
 
             *ticks.lock().unwrap_or_else(PoisonError::into_inner) += 1;
@@ -127,16 +132,17 @@ impl DisplayClock {
 }
 
 /// Where the system has no source of ticks: there is no clock.
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 struct Source;
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 impl Source {
-    fn new(_: Tick) -> Option<Self> {
-        None
-    }
-
     fn start(&self) {}
 
     fn stop(&self) {}
+}
+
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
+fn source(_: Tick) -> Option<Source> {
+    None
 }

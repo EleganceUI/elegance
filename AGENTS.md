@@ -303,9 +303,11 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   second. The clock is the window system's where it has one (Wayland: the frame callbacks of the compositor, asked for
   with winit's `pre_present_notify` and told by `RedrawRequested`), and elsewhere the display's (`elg-platform`'s
   `windowing/display_clock`: a source of the system that ticks at each refresh, on a thread of its own, and runs only
-  while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink), and Windows
-  (a thread that waits for each composition of the desktop window manager, `DwmFlush`); X11 has none yet, and a
-  window there is paced by the app as it was, with `RESIZE_PACE` while it is resized.
+  while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink), Windows
+  (a thread that waits for each composition of the desktop window manager, `DwmFlush`), and X11 (a thread that the
+  server tells of each vertical blank, with Present; a server whose refreshes are fake, as Xvfb's, is not asked after a
+  few slow answers, and the thread ticks at 60 Hz). An X server without Present has none, and a window there is paced
+  by the app, with `RESIZE_PACE` while it is resized.
 - A window is never seen without its content. It is drawn in while it is hidden and shown once its first frame is in
   what the window system shows (two refreshes of the display after it is drawn), so that it comes up with its content
   in the window system's animation of a window that opens; a window that closes is hidden, in the animation of one that

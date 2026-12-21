@@ -530,8 +530,16 @@ struct Shared {
     active: Cell<Option<NonNull<ActiveEventLoop>>>,
 }
 
-/// The clock of the display, whose ticks wake the loop through `proxy`; none where the system has no source of them.
-fn display_clock(proxy: &EventLoopProxy<Wake>) -> Option<Rc<display_clock::DisplayClock>> {
+/// The clock of the display, whose ticks wake the loop through `proxy`; none where the system has no source of them,
+/// and none on Wayland, whose compositor tells each window when to draw (its frame callbacks).
+fn display_clock(
+    proxy: &EventLoopProxy<Wake>,
+    wayland: bool,
+) -> Option<Rc<display_clock::DisplayClock>> {
+    if wayland {
+        return None;
+    }
+
     let proxy = std::sync::Mutex::new(proxy.clone());
 
     display_clock::DisplayClock::new(move || {
@@ -1253,7 +1261,7 @@ impl WinitPlatform {
             windows: HashMap::new(),
             shared: Rc::new(Shared {
                 proxy: Some(proxy.clone()),
-                display_clock: display_clock(&proxy),
+                display_clock: display_clock(&proxy, display.wayland),
                 ..Shared::default()
             }),
             event_loop: None,

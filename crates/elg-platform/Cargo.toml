@@ -83,9 +83,10 @@ gstreamer-app = { workspace = true, optional = true }
 gstreamer-video = { workspace = true, optional = true }
 # Frames in GPU memory (gpu_image): Vulkan to import into the device of the renderer.
 ash = { workspace = true, optional = true }
-# Whether the X server has a compositing manager (windows/compositor.rs), which popups as windows need. The
-# version that winit uses, which is in the lock already.
-x11rb = { version = "0.13", default-features = false, optional = true, features = ["xtest"] }
+# Whether the X server has a compositing manager (windows/compositor.rs), which popups as windows need, and the ticks
+# of the display (Present, windowing/display_clock/x11.rs; x11rb's `present` needs `dri3` to build). The version that
+# winit uses, which is in the lock already.
+x11rb = { version = "0.13", default-features = false, optional = true, features = ["dri3", "present", "xtest"] }
 
 # The window system's own objects, reached through the handle that winit gives, for what winit has no call for: the
 # controls of a window that the system draws over its content, the app's menus, and the services of the desktop

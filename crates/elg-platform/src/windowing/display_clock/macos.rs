@@ -111,3 +111,7 @@ impl Drop for Source {
         }
     }
 }
+
+pub(super) fn source(tick: Tick) -> Option<Source> {
+    Source::new(tick)
+}
