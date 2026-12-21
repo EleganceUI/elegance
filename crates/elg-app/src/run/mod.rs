@@ -374,6 +374,11 @@ fn begin<'a>(
         return Err(error);
     }
 
+    // `ELG_PERF_OVERLAY=1` has the overlay of frame times on from the first frame, as F7 would.
+    if crate::perf_overlay::wanted_from_env() {
+        run.toggle_perf_overlay();
+    }
+
     Ok((session, run))
 }
 

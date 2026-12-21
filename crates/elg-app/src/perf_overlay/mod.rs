@@ -26,6 +26,11 @@ const REFRESH_EVERY: f64 = 0.25;
 /// How often the processor time and memory are read, in seconds.
 const USAGE_EVERY: f64 = 0.5;
 
+/// Whether `ELG_PERF_OVERLAY` asks for the overlay to be on when the app starts: set, and not to `0`.
+pub(crate) fn wanted_from_env() -> bool {
+    std::env::var("ELG_PERF_OVERLAY").is_ok_and(|value| !value.is_empty() && value != "0")
+}
+
 /// What is known of the frames of one window.
 #[derive(Default)]
 struct History {
@@ -85,6 +90,19 @@ pub(crate) struct PerfOverlay {
     refresh_frames: HashSet<(u32, u64)>,
     /// For each frame posted since an event came, when the oldest of the events came, in seconds.
     posted_since: BTreeMap<(u32, u64), f64>,
+    /// The lines of numbers as they were shaped at the last refresh, by window, scale and what the panel was
+    /// shown with. Shaping text is most of what drawing the panel costs, and the numbers change only at a refresh,
+    /// so a frame that is built between two refreshes takes these instead of shaping them again.
+    panel_text: HashMap<PanelKey, PanelText>,
+}
+
+/// Which shaped text of the panel is for: the window, its scale and refresh rate (as bits), and whether there are fonts.
+type PanelKey = (u32, u32, u32, bool);
+
+/// The shaped lines of the panel: their count, which sets its height, and what draws them at the panel's origin.
+struct PanelText {
+    lines: usize,
+    commands: Vec<elg_render::display::Command>,
 }
 
 impl PerfOverlay {
@@ -108,6 +126,7 @@ impl PerfOverlay {
         self.refresh_frames.clear();
         self.posted_since.clear();
         self.usage = Usage::default();
+        self.panel_text.clear();
         self.next_refresh = now;
     }
 
@@ -307,6 +326,8 @@ impl PerfOverlay {
 
         self.next_refresh = now + REFRESH_EVERY;
         self.read_usage(now);
+        // The numbers change only here, so the text is shaped again for the frames after this.
+        self.panel_text.clear();
 
         true
     }

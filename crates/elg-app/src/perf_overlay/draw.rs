@@ -1,7 +1,7 @@
 //! The panel: a translucent plate in the top left corner of the window, a graph of the last frame
 //! times, and lines of numbers.
 
-use super::{GRAPH_BARS, PerfOverlay, summarize};
+use super::{GRAPH_BARS, PanelText, PerfOverlay, summarize};
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Command, GlyphRun, RectCommand};
@@ -28,7 +28,7 @@ impl PerfOverlay {
     /// The commands that draw the panel for `window` at `scale`, on a screen that refreshes `refresh_hz`
     /// times a second. The text is left out where there are no `fonts`.
     pub fn commands(
-        &self,
+        &mut self,
         window: u32,
         fonts: Option<&Fonts>,
         scale: f32,
@@ -40,8 +40,21 @@ impl PerfOverlay {
         }
 
         let interval = 1000.0 / refresh_hz.max(1.0);
-        let lines = self.lines(window, refresh_hz, now);
-        let height = PADDING * 2.0 + GRAPH_HEIGHT + 6.0 + LINE * lines.len() as f32;
+        let key = (
+            window,
+            scale.to_bits(),
+            refresh_hz.to_bits(),
+            fonts.is_some(),
+        );
+
+        if !self.panel_text.contains_key(&key) {
+            let text = self.shaped_panel(window, fonts, scale, refresh_hz, now);
+
+            self.panel_text.insert(key, text);
+        }
+
+        let text = &self.panel_text[&key];
+        let height = PADDING * 2.0 + GRAPH_HEIGHT + 6.0 + LINE * text.lines as f32;
         let mut commands = vec![rect(
             Rect::new(MARGIN, MARGIN, WIDTH, height),
             CornerRadii::all(8.0),
@@ -49,16 +62,31 @@ impl PerfOverlay {
         )];
 
         commands.extend(self.graph(window, interval));
+        commands.extend(text.commands.iter().cloned());
 
+        commands
+    }
+
+    /// The lines of numbers shaped where the panel's text is drawn, as the panel is at this moment.
+    fn shaped_panel(
+        &self,
+        window: u32,
+        fonts: Option<&Fonts>,
+        scale: f32,
+        refresh_hz: f32,
+        now: f64,
+    ) -> PanelText {
+        let lines = self.lines(window, refresh_hz, now);
         let left = MARGIN + PADDING;
         let mut top = MARGIN + PADDING + GRAPH_HEIGHT + 6.0;
+        let mut commands = Vec::new();
 
-        for (text, color) in lines {
+        for (text, color) in &lines {
             if let Some(fonts) = fonts {
                 commands.extend(text_commands(
                     fonts,
-                    &text,
-                    color,
+                    text,
+                    *color,
                     Point::new(left, top),
                     scale,
                 ));
@@ -67,7 +95,10 @@ impl PerfOverlay {
             top += LINE;
         }
 
-        commands
+        PanelText {
+            lines: lines.len(),
+            commands,
+        }
     }
 
     /// The bars of the last frame times and the line of one refresh.
@@ -328,13 +359,13 @@ mod tests {
         assert!(all.contains("late 0"), "{all}");
         assert!(all.contains("ui build 0.40 ms"), "{all}");
         assert!(all.contains("present 4.2"), "{all}");
-        assert!(all.contains("gpu n/a"), "{all}");
+        assert!(all.contains("gpu draw n/a"), "{all}");
         assert!(all.contains("Test GPU (Vulkan)"), "{all}");
     }
 
     #[test]
     fn the_panel_is_a_plate_and_a_bar_for_each_frame_and_nothing_when_it_is_off() {
-        let overlay = overlay_with_frames(13_333, 100);
+        let mut overlay = overlay_with_frames(13_333, 100);
         let commands = overlay.commands(1, None, 1.0, 75.0, 99.0 * 0.0133);
         // The plate, 99 bars, and the line of one refresh.
         let rects = commands
@@ -349,5 +380,22 @@ mod tests {
         off.toggle(1.0);
 
         assert!(off.commands(1, None, 1.0, 75.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn the_text_of_the_panel_is_shaped_once_for_each_refresh_and_not_for_each_frame() {
+        let mut overlay = overlay_with_frames(13_333, 10);
+
+        overlay.commands(1, None, 1.0, 75.0, 0.1);
+
+        assert_eq!(overlay.panel_text.len(), 1, "shaped for the first frame");
+
+        overlay.commands(1, None, 1.0, 75.0, 0.11);
+
+        assert_eq!(overlay.panel_text.len(), 1, "the next frame takes it");
+
+        assert!(overlay.tick(1.0));
+
+        assert!(overlay.panel_text.is_empty(), "a refresh shapes it again");
     }
 }
