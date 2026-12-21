@@ -291,10 +291,11 @@ pub trait Window {
 
     fn hide(&self);
 
-    /// Whether the window system gives this window a clock of its own: it says when the display is ready for the
-    /// next frame of the window ([`Event::FrameDue`]), once for each frame that was asked for with
-    /// [`expect_frame_due`](Self::expect_frame_due). Where it does not (the default), whoever builds the frames
-    /// keeps the pace.
+    /// Whether the window has a clock: it says when the display is ready for the next frame of the window
+    /// ([`Event::FrameDue`]), once for each frame that was asked for with [`expect_frame_due`](Self::expect_frame_due).
+    /// The clock is the window system's where it gives one (a Wayland compositor's frame callbacks), and otherwise the
+    /// display's refresh where the system lets a program hear it. Where there is none (the default), whoever builds
+    /// the frames keeps the pace.
     fn has_frame_clock(&self) -> bool {
         false
     }

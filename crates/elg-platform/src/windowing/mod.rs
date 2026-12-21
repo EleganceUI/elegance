@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 mod access;
 mod chrome;
 mod compositor;
+mod display_clock;
 mod hosted;
 mod input;
 mod main_thread;
@@ -72,6 +73,8 @@ const TIME_TO_MAKE_A_WINDOW: Duration = Duration::from_secs(5);
 /// What another thread sends the loop: a wake, or what a screen reader did.
 enum Wake {
     Plain,
+    /// The display refreshed: the windows that wait for the tick of the display clock are told.
+    Tick,
     Access(accesskit_winit::Event),
 }
 
@@ -108,8 +111,11 @@ struct WinitWindow {
     access: Option<RefCell<accesskit_winit::Adapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
-    /// Whether the window system gives this window a clock of its own (a Wayland compositor's frame callbacks).
+    /// Whether the window has a clock: the window system's own (a Wayland compositor's frame callbacks), or else the
+    /// display's (`ticks`).
     frame_clock: bool,
+    /// The clock of the display that ticks for the window, where the window system gives it none of its own.
+    ticks: Option<Rc<display_clock::DisplayClock>>,
     /// A frame was asked for with `expect_frame_due` and the clock has not ticked: the next redraw that winit delivers
     /// is that tick, and not the window being exposed.
     expecting_frame: Cell<bool>,
@@ -213,10 +219,18 @@ impl Window for WinitWindow {
             return;
         }
 
+        self.expecting_frame.set(true);
+
+        // The display's clock ticks at its next refresh, and the window is told then.
+        if let Some(ticks) = &self.ticks {
+            ticks.want();
+
+            return;
+        }
+
         // winit asks the compositor for a frame callback with the next commit of the surface, which the render thread
         // makes with the frame that is posted after this, and delivers the redraw that is asked for only after the
         // callback has come: that redraw is the tick.
-        self.expecting_frame.set(true);
         self.window.pre_present_notify();
         self.window.request_redraw();
     }
@@ -357,9 +371,24 @@ struct Shared {
     translator: RefCell<Translator>,
     /// How the screen readers reach the loop.
     proxy: Option<EventLoopProxy<Wake>>,
+    /// The clock of the display, for the windows that the window system gives no clock of its own; none where the
+    /// system has no source of ticks.
+    display_clock: Option<Rc<display_clock::DisplayClock>>,
     /// The loop of the callback that is running, for as long as it runs (see `hosted::ActiveScope`): a
     /// program that is run by the loop makes its windows with it.
     active: Cell<Option<NonNull<ActiveEventLoop>>>,
+}
+
+/// The clock of the display, whose ticks wake the loop through `proxy`; none where the system has no source of them.
+fn display_clock(proxy: &EventLoopProxy<Wake>) -> Option<Rc<display_clock::DisplayClock>> {
+    let proxy = std::sync::Mutex::new(proxy.clone());
+
+    display_clock::DisplayClock::new(move || {
+        if let Ok(proxy) = proxy.lock() {
+            let _ = proxy.send_event(Wake::Tick);
+        }
+    })
+    .map(Rc::new)
 }
 
 /// What winit calls into: the shared parts, and nothing of its own.
@@ -397,6 +426,26 @@ impl Shared {
 }
 
 impl Shared {
+    /// The display refreshed: each window that waited for the tick is told that its next frame is due.
+    fn tick(&self) {
+        let Some(clock) = &self.display_clock else {
+            return;
+        };
+
+        let due: Vec<WindowId> = self
+            .windows
+            .borrow()
+            .iter()
+            .filter(|(_, window)| window.ticks.is_some() && window.expecting_frame.replace(false))
+            .map(|(id, _)| *id)
+            .collect();
+
+        clock.ticked(!due.is_empty());
+        self.events
+            .borrow_mut()
+            .extend(due.into_iter().map(Event::FrameDue));
+    }
+
     /// What a screen reader did, as events of the program.
     fn access_event(&self, event: accesskit_winit::Event) {
         let Some(window) = self.by_winit.borrow().get(&event.window_id).copied() else {
@@ -500,6 +549,14 @@ impl Shared {
                     .ok()
                     .and_then(|handle| metal_layer::source_of(handle.as_raw()));
 
+                // A compositor's frame callbacks are the clock of a window of Wayland; elsewhere the display's is.
+                let wayland = wayland_popups::is_wayland_active(event_loop);
+                let ticks = if wayland {
+                    None
+                } else {
+                    self.display_clock.clone()
+                };
+
                 let made = Rc::new(WinitWindow {
                     id,
                     window,
@@ -512,7 +569,8 @@ impl Shared {
                     text_input: Cell::new(false),
                     access: access.map(RefCell::new),
                     popup_parent: desc.popup.map(|popup| popup.parent),
-                    frame_clock: wayland_popups::is_wayland_active(event_loop),
+                    frame_clock: wayland || ticks.is_some(),
+                    ticks,
                     expecting_frame: Cell::new(false),
                     deferred_sizes: self.pumped.get().then(|| self.size_requests.clone()),
                     controls,
@@ -666,6 +724,7 @@ impl ApplicationHandler<Wake> for Handler {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Wake) {
         match event {
             Wake::Plain => self.0.events.borrow_mut().push_back(Event::Wake),
+            Wake::Tick => self.0.tick(),
             Wake::Access(event) => self.0.access_event(event),
         }
 
@@ -726,12 +785,12 @@ impl ApplicationHandler<Wake> for Handler {
                     visible: !occluded,
                 })
             }
-            // The redraw that follows a frame that was asked for is the display's tick; any other is the window
-            // being exposed.
+            // The redraw that follows a frame that was asked for is the compositor's tick; any other is the window
+            // being exposed. A window that the display's clock ticks for is told of the tick on its own.
             WindowEvent::RedrawRequested => {
-                let ticked = known
-                    .as_ref()
-                    .is_some_and(|known| known.expecting_frame.replace(false));
+                let ticked = known.as_ref().is_some_and(|known| {
+                    known.ticks.is_none() && known.expecting_frame.replace(false)
+                });
 
                 Some(if ticked {
                     Event::FrameDue(window)
@@ -911,6 +970,7 @@ impl WinitPlatform {
             windows: HashMap::new(),
             shared: Rc::new(Shared {
                 proxy: Some(proxy.clone()),
+                display_clock: display_clock(&proxy),
                 ..Shared::default()
             }),
             event_loop: None,

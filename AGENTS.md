@@ -266,11 +266,14 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow. Each second a thread's line shows its eight longest zones and, after them, every zone whose name begins with
   `count: `: those are counters (`elg_zone!("count: ...")` where something happens, however short), as the gate of a
   window that its display's clock paces counts what let each frame through.
-- `ELG_FRAME_CLOCK=legacy` turns the window system's clock off. By default a window that has one (Wayland: the frame
-  callbacks of the compositor, asked for with winit's `pre_present_notify` and told by `RedrawRequested`) is built once
-  for each tick of its display, and not when the app's own timer says (`elg-app`'s `run/gate.rs`); a frame that shows
-  nothing, or the frame of a window that is not shown, waits for no tick, and a tick that does not come is waited for
-  a tenth of a second. A window on X11, Windows or macOS has no such clock and is paced by the app as it was.
+- `ELG_FRAME_CLOCK=legacy` turns the window's clock off. By default a window that has one is built once for each tick
+  of its display, and not when the app's own timer says (`elg-app`'s `run/gate.rs`); a frame that shows nothing, or the
+  frame of a window that is not shown, waits for no tick, and a tick that does not come is waited for a tenth of a
+  second. The clock is the window system's where it has one (Wayland: the frame callbacks of the compositor, asked for
+  with winit's `pre_present_notify` and told by `RedrawRequested`), and elsewhere the display's (`elg-platform`'s
+  `windowing/display_clock`: a source of the system that ticks at each refresh, on a thread of its own, and runs only
+  while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink); Windows and
+  X11 have none yet, and a window there is paced by the app as it was, with `RESIZE_PACE` while it is resized.
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
   drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
   then waits in the compositor) shows what it comes to.

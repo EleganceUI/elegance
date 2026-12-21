@@ -1,0 +1,89 @@
+//! The clock of the display, for the windows whose window system gives none of its own.
+//!
+//! A Wayland compositor says when a window may draw again (its frame callbacks, which winit delivers as a redraw);
+//! the other window systems do not, but the display's refresh can still be heard: a source of the system ticks once
+//! for each refresh of the display, on a thread of its own, and wakes the loop. Each window that asked for a tick
+//! ([`Window::expect_frame_due`](crate::Window::expect_frame_due)) is then told that its next frame is due, the way a
+//! window of a compositor is, and the app builds its frames at the pace of the display and in step with it, not on a
+//! timer of its own that beats against it.
+//!
+//! The source is the system's: CVDisplayLink on macOS. Where there is none yet (Windows and X11), a window has no
+//! clock, and whoever builds its frames keeps the pace.
+//!
+//! The source runs only while a window waits: a tick that finds no window waiting stops it, so that an app that
+//! draws nothing is not woken at the rate of the display.
+
+use std::cell::Cell;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+#[cfg(target_os = "macos")]
+use macos::Source;
+
+/// What is called on the thread of the source at each refresh of the display.
+type Tick = Box<dyn Fn() + Send + Sync>;
+
+/// The ticks of the display, while a window waits for them.
+pub(super) struct DisplayClock {
+    source: Source,
+    /// A tick was sent to the loop and the loop has not taken it: no other is sent until it has, so that ticks do
+    /// not pile up behind a loop that is busy.
+    queued: Arc<AtomicBool>,
+    /// Whether the source was started and not stopped since.
+    running: Cell<bool>,
+}
+
+impl DisplayClock {
+    /// A clock that calls `wake` from the thread of its source at each refresh while it runs. None where the system
+    /// has no source to give.
+    pub(super) fn new(wake: impl Fn() + Send + Sync + 'static) -> Option<Self> {
+        let queued = Arc::new(AtomicBool::new(false));
+        let sent = queued.clone();
+        let source = Source::new(Box::new(move || {
+            if !sent.swap(true, Ordering::AcqRel) {
+                wake();
+            }
+        }))?;
+
+        Some(Self {
+            source,
+            queued,
+            running: Cell::new(false),
+        })
+    }
+
+    /// A window waits for the next tick: the source runs, if it was stopped.
+    pub(super) fn want(&self) {
+        if !self.running.replace(true) {
+            self.source.start();
+        }
+    }
+
+    /// The loop took a tick. `waited`: whether a window was waiting for it. A tick that no window waited for stops
+    /// the source until one does.
+    pub(super) fn ticked(&self, waited: bool) {
+        self.queued.store(false, Ordering::Release);
+
+        if !waited && self.running.replace(false) {
+            self.source.stop();
+        }
+    }
+}
+
+/// Where the system has no source of ticks: there is no clock.
+#[cfg(not(target_os = "macos"))]
+struct Source;
+
+#[cfg(not(target_os = "macos"))]
+impl Source {
+    fn new(_: Tick) -> Option<Self> {
+        None
+    }
+
+    fn start(&self) {}
+
+    fn stop(&self) {}
+}
