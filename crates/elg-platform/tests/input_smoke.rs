@@ -154,8 +154,12 @@ fn run(input: &SyntheticInput) -> Result<(), String> {
         return Err(format!("the clicks were told as {counts:?}"));
     }
 
-    // The wheel up and down; scrolling down is toward the end, which is positive.
-    for (name, notches, down) in [("up", -1, false), ("down", 1, true)] {
+    // The wheel up and down: each is told, the two the opposite ways, and scrolling down is toward the end, which is
+    // positive, where the system does not turn the wheel round. macOS may, as it does a device's where scrolling is
+    // "natural" (`SyntheticInput::wheel`), so there the way of each is the system's.
+    let mut scrolled_by = Vec::new();
+
+    for (name, notches) in [("up", -1), ("down", 1)] {
         let scrolled = act(&mut platform, || input.wheel(notches))?;
 
         println!("wheel {name}: {scrolled:?}");
@@ -168,9 +172,18 @@ fn run(input: &SyntheticInput) -> Result<(), String> {
             })
             .sum();
 
-        if (dy > 0.0) != down || dy == 0.0 {
-            return Err(format!("the wheel {name} scrolled by {dy}"));
+        if dy == 0.0 {
+            return Err(format!("the wheel {name} did not scroll"));
         }
+
+        scrolled_by.push(dy);
+    }
+
+    let (up, down) = (scrolled_by[0], scrolled_by[1]);
+    let either_way = cfg!(target_os = "macos");
+
+    if up.signum() == down.signum() || (!either_way && down < 0.0) {
+        return Err(format!("the wheel scrolled by {up} up and by {down} down"));
     }
 
     // Keys: the key by its meaning, and the text it made.

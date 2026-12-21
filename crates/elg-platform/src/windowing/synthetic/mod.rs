@@ -133,7 +133,10 @@ impl SyntheticInput {
         Ok(())
     }
 
-    /// Turns the wheel by notches: positive toward the end of the content, which is down.
+    /// Turns the wheel by notches: positive is down, which moves the content toward its end. macOS may turn a wheel
+    /// event that a program posts round, as it does a device's where scrolling is "natural", and then the content
+    /// moves toward its start: whether it does follows the devices of the Mac (one with a trackpad did, a virtual
+    /// machine with none did not), not a setting that a program can read.
     pub fn wheel(&self, notches: i32) -> Result<(), Error> {
         self.inner.wheel(notches)
     }

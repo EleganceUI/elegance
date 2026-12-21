@@ -76,18 +76,6 @@ fn digit_code(digit: u8) -> Option<u16> {
     })
 }
 
-/// Whether the system turns the wheel round for the content ("natural" scrolling, in the settings of the trackpad and
-/// the mouse), which it does to the events that a program posts as to those of the devices. It is a setting of the
-/// global domain; where it was never set, it is the system's default, which is natural.
-fn scrolling_is_natural() -> bool {
-    use objc2_foundation::{NSUserDefaults, ns_string};
-
-    let defaults = NSUserDefaults::standardUserDefaults();
-    let key = ns_string!("com.apple.swipescrolldirection");
-
-    defaults.objectForKey(key).is_none() || defaults.boolForKey(key)
-}
-
 fn post(event: Option<CFRetained<CGEvent>>) -> Result<(), Error> {
     let event = event.ok_or_else(|| failed("input", "the system made no event"))?;
 
@@ -171,19 +159,12 @@ impl Input {
     }
 
     pub(super) fn wheel(&self, notches: i32) -> Result<(), Error> {
-        // A positive distance of the wheel is up, which moves the content toward its start; where the system turns the
-        // wheel round ("natural" scrolling), it moves it toward the end, which is what the notches say.
-        let distance = if scrolling_is_natural() {
-            notches
-        } else {
-            notches.saturating_neg()
-        };
-
+        // A positive distance is up, which is the other way from the notches.
         post(CGEvent::new_scroll_wheel_event2(
             None,
             CGScrollEventUnit::Line,
             1,
-            distance,
+            notches.saturating_neg(),
             0,
             0,
         ))
