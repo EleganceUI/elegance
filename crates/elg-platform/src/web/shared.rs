@@ -1,6 +1,7 @@
 //! What the listeners of the page and the platform share: the events that wait for a turn, and the
 //! way to ask for one.
 
+use super::clipboard::WebClipboard;
 use super::queue::EventQueue;
 use crate::Event;
 use std::cell::RefCell;
@@ -12,6 +13,8 @@ use std::rc::Rc;
 #[derive(Default)]
 pub(super) struct Shared {
     queue: RefCell<EventQueue>,
+    /// The page's clipboard, which the text fields of its windows give the text of a paste.
+    clipboard: Rc<WebClipboard>,
 }
 
 impl Shared {
@@ -24,6 +27,10 @@ impl Shared {
 
     pub(super) fn pop(&self) -> Option<Event> {
         self.queue.borrow_mut().pop()
+    }
+
+    pub(super) fn clipboard(&self) -> Rc<WebClipboard> {
+        self.clipboard.clone()
     }
 }
 

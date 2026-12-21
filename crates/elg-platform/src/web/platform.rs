@@ -2,7 +2,7 @@
 
 use super::shared::{Shared, request_turn};
 use super::window::{WebWindow, canvas_handles, make_canvas};
-use crate::{Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
+use crate::{Clipboard, Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
 use elg_core::{Error, ErrorKind};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -107,6 +107,10 @@ impl Platform for WebPlatform {
         }
 
         self.shared.pop()
+    }
+
+    fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
+        Some(self.shared.clipboard())
     }
 
     fn waker(&self) -> Waker {

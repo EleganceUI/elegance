@@ -156,9 +156,88 @@ pub fn keeps_key_from_browser(key: Key, modifiers: Modifiers) -> bool {
     )
 }
 
+/// Whether the browser is kept from what it does with a key that comes to the text field of a window (the hidden
+/// `<textarea>` that has the keyboard while text is typed): only Tab, which would take the keyboard out of the
+/// window. What it does with the others is the field's text, which is how a space, a dead key or an IME's text comes.
+pub fn field_keeps_key(key: Key) -> bool {
+    key == Key::Tab
+}
+
+/// The text that an `input` event of the text field puts in, by its `inputType`: typed text and text that a
+/// suggestion replaced. A pasted text comes with its `paste` event, and new lines and deletions with their keys.
+pub fn text_of_input(input_type: &str, data: Option<String>) -> Option<String> {
+    let typed = matches!(input_type, "insertText" | "insertReplacementText");
+
+    data.filter(|text| typed && !text.is_empty())
+}
+
+/// Where the `index`th code unit of UTF-16 is in `text`, in bytes: the browser counts in UTF-16, and the app in
+/// bytes. An index past the end, or inside a character, is the end of what comes before it.
+pub fn byte_of_utf16(text: &str, index: u32) -> usize {
+    let mut units = 0;
+
+    for (byte, character) in text.char_indices() {
+        units += character.len_utf16() as u32;
+
+        if units > index {
+            return byte;
+        }
+    }
+
+    text.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_text_field_keeps_only_tab_from_the_browser() {
+        assert!(field_keeps_key(Key::Tab));
+
+        for key in [
+            Key::Space,
+            Key::Backspace,
+            Key::Enter,
+            Key::Left,
+            Key::Letter('A'),
+        ] {
+            assert!(!field_keeps_key(key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn typed_and_replaced_text_is_taken_and_the_rest_is_left_to_its_keys_and_events() {
+        assert_eq!(
+            text_of_input("insertText", Some("é".into())),
+            Some("é".into())
+        );
+        assert_eq!(
+            text_of_input("insertReplacementText", Some("word".into())),
+            Some("word".into())
+        );
+        assert_eq!(
+            text_of_input("insertFromPaste", Some("pasted".into())),
+            None
+        );
+        assert_eq!(text_of_input("insertLineBreak", None), None);
+        assert_eq!(text_of_input("deleteContentBackward", None), None);
+        assert_eq!(text_of_input("insertText", Some(String::new())), None);
+    }
+
+    #[test]
+    fn a_place_in_utf16_is_found_in_bytes() {
+        // "a", "é" (2 bytes, 1 unit), "😀" (4 bytes, 2 units), "b".
+        let text = "aé😀b";
+
+        assert_eq!(byte_of_utf16(text, 0), 0);
+        assert_eq!(byte_of_utf16(text, 1), 1);
+        assert_eq!(byte_of_utf16(text, 2), 3);
+        assert_eq!(byte_of_utf16(text, 3), 3);
+        assert_eq!(byte_of_utf16(text, 4), 7);
+        assert_eq!(byte_of_utf16(text, 5), 8);
+        assert_eq!(byte_of_utf16(text, 99), 8);
+    }
 
     #[test]
     fn a_letter_is_told_by_what_it_means_and_a_digit_by_where_it_is() {

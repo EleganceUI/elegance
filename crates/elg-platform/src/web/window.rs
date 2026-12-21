@@ -3,13 +3,15 @@
 use super::dom::{self, js_error};
 use super::listen::Listener;
 use super::shared::{Shared, request_turn};
+use super::text_field::TextField;
 use super::translate::{
-    altgr_text, button_from_dom, keeps_key_from_browser, key_from_dom, modifiers_from, text_of_key,
-    wheel_points,
+    altgr_text, button_from_dom, field_keeps_key, keeps_key_from_browser, key_from_dom,
+    modifiers_from, text_of_input, text_of_key, wheel_points,
 };
 use crate::translate::{Clicks, key_events};
 use crate::{
-    Cursor, Event, GesturePhase, Handles, InputEvent, Modifiers, Window, WindowDesc, WindowId,
+    Cursor, Event, GesturePhase, Handles, InputEvent, Key, Modifiers, Window, WindowDesc, WindowId,
+    primary_modifier,
 };
 use elg_core::{Error, ErrorKind, seconds_now};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WebDisplayHandle, WebWindowHandle};
@@ -18,7 +20,8 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
-    EventTarget, FocusEvent, HtmlCanvasElement, KeyboardEvent, MouseEvent, PointerEvent, WheelEvent,
+    ClipboardEvent, CompositionEvent, EventTarget, FocusEvent, HtmlCanvasElement, KeyboardEvent,
+    MouseEvent, PointerEvent, WheelEvent,
 };
 
 /// The look of a canvas that is a window: as large as the element it is in, kept from scrolling the
@@ -39,6 +42,8 @@ struct State {
     shown: Cell<bool>,
     /// Whether keys make text, which is when something that takes text has the focus.
     text_input: Cell<bool>,
+    /// What has the keyboard while text is typed.
+    field: TextField,
     clicks: RefCell<Clicks>,
 }
 
@@ -73,7 +78,8 @@ impl WebWindow {
 
         document.set_title(&desc.title);
 
-        let state = Rc::new(State::new(id, canvas, shared, desc.size));
+        let field = TextField::make(&canvas)?;
+        let state = Rc::new(State::new(id, canvas, field, shared, desc.size));
         let listeners = state.listen(&document)?;
         let observer = state.observe()?;
 
@@ -143,6 +149,7 @@ impl State {
     fn new(
         id: WindowId,
         canvas: HtmlCanvasElement,
+        field: TextField,
         shared: Rc<Shared>,
         wanted: (f32, f32),
     ) -> Self {
@@ -170,6 +177,7 @@ impl State {
             tab_visible: Cell::new(!dom::tab_hidden()),
             shown: Cell::new(true),
             text_input: Cell::new(false),
+            field,
             clicks: RefCell::new(Clicks::default()),
         }
     }
@@ -179,6 +187,29 @@ impl State {
             window: self.id,
             event,
         });
+    }
+
+    fn focus_changed(&self, focused: bool) {
+        self.shared.push(Event::FocusChanged {
+            window: self.id,
+            focused,
+        });
+    }
+
+    /// Whether `target` is the canvas.
+    fn is_canvas(&self, target: Option<EventTarget>) -> bool {
+        let canvas: &wasm_bindgen::JsValue = self.canvas.as_ref();
+
+        target.is_some_and(|target| AsRef::<wasm_bindgen::JsValue>::as_ref(&target) == canvas)
+    }
+
+    fn canvas_has_focus(&self) -> bool {
+        let active = dom::document()
+            .ok()
+            .and_then(|document| document.active_element())
+            .map(EventTarget::from);
+
+        self.is_canvas(active)
     }
 
     /// Brings the size and the scale in line with the page, and tells of what changed.
@@ -301,7 +332,13 @@ impl State {
         });
     }
 
-    fn key(&self, event: &KeyboardEvent, pressed: bool) {
+    /// A key, of the canvas or of the text field (`in_field`), whose text comes with its own events instead.
+    fn key(&self, event: &KeyboardEvent, pressed: bool, in_field: bool) {
+        // The keys of an input method that composes are its own.
+        if in_field && (event.is_composing() || event.key() == "Process") {
+            return;
+        }
+
         let modifiers = modifiers_from(
             event.shift_key(),
             event.ctrl_key(),
@@ -309,13 +346,26 @@ impl State {
             event.meta_key(),
         );
         let key = key_from_dom(&event.code(), &event.key());
+        let kept = if in_field {
+            field_keeps_key(key)
+        } else {
+            keeps_key_from_browser(key, modifiers)
+        };
 
-        if keeps_key_from_browser(key, modifiers) {
+        if kept {
             event.prevent_default();
         }
 
+        if in_field && pressed && key == Key::Letter('V') && modifiers == primary_modifier() {
+            self.field.paste_by_keys.set(true);
+        }
+
         let key_text = event.key();
-        let text = text_of_key(&key_text);
+        let text = if in_field {
+            None
+        } else {
+            text_of_key(&key_text)
+        };
         let events = key_events(
             pressed,
             key,
@@ -333,6 +383,7 @@ impl State {
         let altgr = event.get_modifier_state("AltGraph");
 
         if pressed
+            && !in_field
             && self.text_input.get()
             && let Some(text) = altgr_text(altgr, modifiers, text)
         {
@@ -373,20 +424,97 @@ impl State {
         on!(canvas, "contextmenu", false, |_s, e: web_sys::Event| e
             .prevent_default());
         on!(canvas, "keydown", false, |s, e: KeyboardEvent| s
-            .key(&e, true));
+            .key(&e, true, false));
         on!(canvas, "keyup", false, |s, e: KeyboardEvent| s
-            .key(&e, false));
-        on!(canvas, "focus", true, |s, _e: FocusEvent| {
-            s.shared.push(Event::FocusChanged {
-                window: s.id,
-                focused: true,
-            });
+            .key(&e, false, false));
+        // The keyboard going between the canvas and the text field stays in the window.
+        on!(canvas, "focus", true, |s, e: FocusEvent| {
+            if s.text_input.get() {
+                s.field.focus();
+            }
+
+            if !s.field.is(e.related_target()) {
+                s.focus_changed(true);
+            }
         });
-        on!(canvas, "blur", true, |s, _e: FocusEvent| {
-            s.shared.push(Event::FocusChanged {
-                window: s.id,
-                focused: false,
+        on!(canvas, "blur", true, |s, e: FocusEvent| {
+            if !s.field.is(e.related_target()) {
+                s.focus_changed(false);
+            }
+        });
+
+        let field: &EventTarget = self.field.target();
+
+        on!(field, "keydown", false, |s, e: KeyboardEvent| s
+            .key(&e, true, true));
+        on!(field, "keyup", false, |s, e: KeyboardEvent| s
+            .key(&e, false, true));
+        on!(field, "focus", true, |s, e: FocusEvent| {
+            if !s.is_canvas(e.related_target()) {
+                s.focus_changed(true);
+            }
+        });
+        on!(field, "blur", true, |s, e: FocusEvent| {
+            if !s.is_canvas(e.related_target()) {
+                s.focus_changed(false);
+            }
+        });
+        on!(
+            field,
+            "compositionstart",
+            true,
+            |s, _e: CompositionEvent| s.field.composing.set(true)
+        );
+        on!(
+            field,
+            "compositionupdate",
+            true,
+            |s, e: CompositionEvent| {
+                let text = e.data().unwrap_or_default();
+                let cursor = s.field.composition_cursor(&text);
+
+                s.push(InputEvent::TextComposition { text, cursor });
+            }
+        );
+        on!(field, "compositionend", true, |s, e: CompositionEvent| {
+            s.field.composing.set(false);
+            s.push(InputEvent::TextComposition {
+                text: String::new(),
+                cursor: 0,
             });
+
+            if let Some(text) = e.data().filter(|text| !text.is_empty()) {
+                s.push(InputEvent::TextCommit(text));
+            }
+
+            s.field.clear();
+        });
+        on!(field, "input", true, |s, e: web_sys::InputEvent| {
+            if e.is_composing() || s.field.composing.get() {
+                return;
+            }
+
+            if let Some(text) = text_of_input(&e.input_type(), e.data()) {
+                s.push(InputEvent::TextCommit(text));
+            }
+
+            s.field.clear();
+        });
+        // The text of a paste is the clipboard's; the app pastes it with its keys, and a paste from the browser's
+        // menu, which has none, is typed.
+        on!(field, "paste", false, |s, e: ClipboardEvent| {
+            e.prevent_default();
+
+            let text = e
+                .clipboard_data()
+                .and_then(|data| data.get_data("text/plain").ok())
+                .unwrap_or_default();
+
+            s.shared.clipboard().received(text.clone());
+
+            if !s.field.paste_by_keys.replace(false) && !text.is_empty() {
+                s.push(InputEvent::TextCommit(text));
+            }
         });
         // Zooming the page changes the scale of the display and no element is resized by it.
         let window = dom::window()?;
@@ -548,14 +676,33 @@ impl Window for WebWindow {
     }
 
     fn start_text_input(&self, _secure: bool) {
-        self.state.text_input.set(true);
+        let state = &self.state;
+
+        state.text_input.set(true);
+
+        // The window keeps the keyboard it has; one that has none is not given it.
+        if state.canvas_has_focus() {
+            state.field.focus();
+        }
     }
 
     fn stop_text_input(&self) {
-        self.state.text_input.set(false);
+        let state = &self.state;
+
+        state.text_input.set(false);
+
+        if state.field.has_focus() {
+            let _ = state.canvas.focus();
+        }
     }
 
-    fn set_text_input_area(&self, _area: (f32, f32, f32, f32), _cursor: f32) {}
+    fn set_text_input_area(&self, area: (f32, f32, f32, f32), cursor: f32) {
+        let rect = self.state.canvas.get_bounding_client_rect();
+
+        self.state
+            .field
+            .place((rect.left(), rect.top()), area, cursor);
+    }
 
     fn request_close(&self) {
         self.state.shared.push(Event::CloseRequested(self.state.id));

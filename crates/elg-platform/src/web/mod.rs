@@ -54,6 +54,8 @@ mod tests {
 
 // What talks to the browser, which only a page has.
 #[cfg(target_arch = "wasm32")]
+mod clipboard;
+#[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(target_arch = "wasm32")]
 mod init;
@@ -65,6 +67,8 @@ mod platform;
 mod schedule;
 #[cfg(target_arch = "wasm32")]
 mod shared;
+#[cfg(target_arch = "wasm32")]
+mod text_field;
 #[cfg(target_arch = "wasm32")]
 mod window;
 
