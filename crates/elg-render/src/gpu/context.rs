@@ -302,6 +302,8 @@ async fn open_device_async(
         ..Default::default()
     };
 
+    let _zone = elg_core::profile::Zone::new("make the GPU device");
+
     // The backend of the platform may open the device, to enable what it imports frames with.
     let (device, queue) = match super::external::open_device(adapter, &descriptor) {
         Some(opened) => opened,
@@ -434,10 +436,18 @@ impl GpuContext {
         options: GpuOptions,
         make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
     ) -> Result<(Self, Option<wgpu::Surface<'static>>), Error> {
-        let instance = new_instance().await;
+        let instance = {
+            let _zone = elg_core::profile::Zone::new("make the GPU instance");
+
+            new_instance().await
+        };
 
         let surface = make_surface(&instance);
-        let adapter = pick_adapter_async(&instance, options, surface.as_ref()).await?;
+        let adapter = {
+            let _zone = elg_core::profile::Zone::new("pick the GPU adapter");
+
+            pick_adapter_async(&instance, options, surface.as_ref()).await?
+        };
         let info = adapter.get_info();
 
         let errors = Arc::new(ErrorLog::default());
