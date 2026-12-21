@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 fn Counter() -> impl IntoView {

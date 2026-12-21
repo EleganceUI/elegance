@@ -1,8 +1,8 @@
-//! Video and cameras, to try on each system: `cargo run -p elegance-examples --example media [VIDEO]`. The video is
+//! Video and cameras, to try on each system: `cargo run -p eleganceui-examples --example media [VIDEO]`. The video is
 //! the file given, or the second of video that the platform's tests play; the camera starts when it is asked to,
 //! which asks the person for the permission to use it the first time on macOS.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 /// The video to play: the path given to the program, or the test video of `elg-platform`.
 fn video_path() -> String {

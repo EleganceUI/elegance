@@ -1,6 +1,6 @@
 //! What an example says of its page, in the `[package.metadata.web.<example>]` table of its
 //! `Cargo.toml` (`title`, `lang`, `icon`, `background-light`, `background-dark`, and `features`, the
-//! features of `elegance` that the build has instead of its defaults, and `early-fonts`, the complete
+//! features of `eleganceui` that the build has instead of its defaults, and `early-fonts`, the complete
 //! Latin fonts that the page fetches before the program starts), read from what
 //! `cargo metadata` prints. What it does not say is taken from the example's name and from the
 //! design tokens, which are the colours of the app.
@@ -29,7 +29,7 @@ pub fn meta_of(example: &str) -> Result<Meta, String> {
     })
 }
 
-/// The features of `elegance` that `features` of the example names, when it names any: the build then has
+/// The features of `eleganceui` that `features` of the example names, when it names any: the build then has
 /// these and no others. Without the key the build has the defaults.
 pub fn features_of(example: &str) -> Option<Vec<String>> {
     let table = web_table(example)?;

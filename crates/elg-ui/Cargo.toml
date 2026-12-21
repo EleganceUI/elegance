@@ -8,7 +8,7 @@ rust-version.workspace = true
 [dependencies]
 elg-animation.workspace = true
 elg-core.workspace = true
-elegance-macros.workspace = true
+eleganceui-macros.workspace = true
 elg-geometry.workspace = true
 elg-render.workspace = true
 elg-media.workspace = true

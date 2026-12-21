@@ -1,6 +1,6 @@
-//! A counter, in a window: `cargo run -p elegance-examples --example counter`.
+//! A counter, in a window: `cargo run -p eleganceui-examples --example counter`.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 fn Counter() -> impl IntoView {

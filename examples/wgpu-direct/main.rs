@@ -1,7 +1,7 @@
 // Pure-Rust direct GPU cube: drag to rotate, scroll to zoom. The cube is drawn into memory that
 // Elegance's renderer shares, with no copy through the CPU.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 use std::{cell::Cell, process::ExitCode, rc::Rc};
 
 mod renderer;

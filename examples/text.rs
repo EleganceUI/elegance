@@ -1,8 +1,8 @@
 //! The bundled fonts: Inter, its italic, JetBrains Mono, and Greek and Cyrillic, which are not in the
 //! program: on the web the page fetches them when the first of these characters is drawn.
-//! `cargo run -p elegance-examples --example text`, or `cargo xtask web text --serve`.
+//! `cargo run -p eleganceui-examples --example text`, or `cargo xtask web text --serve`.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 fn Text_() -> impl IntoView {

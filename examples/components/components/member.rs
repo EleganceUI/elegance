@@ -1,7 +1,7 @@
 // One person on the team: a component built from other components (Avatar, Badge), with a
 // callback prop (`on_remove`) the parent uses to change its list.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 use super::{Action, Avatar, Badge, Density, Tone};
 

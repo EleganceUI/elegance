@@ -1,6 +1,6 @@
 // A person's name and role beside an avatar with their initials, and its previews.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 fn initials(name: &str) -> String {
     name.split_whitespace()
