@@ -5,6 +5,7 @@
 //! keys, buttons and the wheel of the DOM are told ([`translate`]), how events are kept for the next
 //! turn ([`queue`]), and when the next turn is to be run ([`plan`]).
 
+pub mod aria;
 pub mod plan;
 pub mod queue;
 pub mod translate;
@@ -53,6 +54,8 @@ mod tests {
 }
 
 // What talks to the browser, which only a page has.
+#[cfg(target_arch = "wasm32")]
+mod accessibility;
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]

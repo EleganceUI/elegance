@@ -1,5 +1,6 @@
 //! A window of a page: a canvas that fills what is given it, and what the user does over it.
 
+use super::accessibility::PageAccess;
 use super::dom::{self, js_error};
 use super::listen::Listener;
 use super::shared::{Shared, request_turn};
@@ -49,6 +50,7 @@ struct State {
 
 pub(super) struct WebWindow {
     state: Rc<State>,
+    access: PageAccess,
     _listeners: Vec<Listener>,
     _observer: Observer,
 }
@@ -79,15 +81,22 @@ impl WebWindow {
         document.set_title(&desc.title);
 
         let field = TextField::make(&canvas)?;
+        let access = PageAccess::make(id, &canvas, shared.clone())?;
         let state = Rc::new(State::new(id, canvas, field, shared, desc.size));
         let listeners = state.listen(&document)?;
         let observer = state.observe()?;
 
         Ok(Self {
             state,
+            access,
             _listeners: listeners,
             _observer: observer,
         })
+    }
+
+    /// Gives the screen readers of the page the tree of the window.
+    pub(super) fn update_accessibility(&self, tree: &crate::AccessSnapshot) {
+        self.access.update(tree);
     }
 
     /// Looks for a change of the size of the canvas or the scale of the display, which tells of it

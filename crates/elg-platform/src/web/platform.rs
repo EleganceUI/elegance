@@ -109,6 +109,12 @@ impl Platform for WebPlatform {
         self.shared.pop()
     }
 
+    fn update_accessibility(&mut self, window: WindowId, tree: &crate::AccessSnapshot) {
+        if let Some(own) = self.window.as_ref().filter(|w| w.id() == window) {
+            own.update_accessibility(tree);
+        }
+    }
+
     fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
         Some(self.shared.clipboard())
     }
