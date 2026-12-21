@@ -347,21 +347,26 @@ impl Screen {
         Ok(listed().len())
     }
 
-    /// The window that a press where the pointer is would reach: one that lets the pointer through is not it.
     /// Where the real cursor is and what is under it (its owner, name, layer and frame), for a test that
     /// failed to say why.
     pub(super) fn describe_pointer(&self) -> String {
         let at = CGEvent::location(CGEvent::new(None).as_deref());
-        let under = self.window_under_pointer().unwrap_or_default();
 
-        format!(
-            "the cursor is at {:.0}, {:.0}; the window under it is {under}: {}",
-            at.x,
-            at.y,
-            describe_window(under)
-        )
+        match self.window_under_pointer() {
+            Ok(under) => format!(
+                "the cursor is at {:.0}, {:.0}; the window under it is {under}: {}",
+                at.x,
+                at.y,
+                describe_window(under)
+            ),
+            Err(error) => format!(
+                "the cursor is at {:.0}, {:.0}; the window under it is not known: {error}",
+                at.x, at.y
+            ),
+        }
     }
 
+    /// The window that a press where the pointer is would reach: one that lets the pointer through is not it.
     pub(super) fn window_under_pointer(&self) -> Result<u32, Error> {
         let at = CGEvent::location(CGEvent::new(None).as_deref());
         // AppKit's places on the screen go up from the bottom of the main display.
