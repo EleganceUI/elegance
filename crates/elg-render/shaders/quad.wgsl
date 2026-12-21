@@ -255,7 +255,8 @@ fn backdrop_color(in: Varyings, p: vec2f) -> vec4f {
     return color;
 }
 
-fn fill_color(in: Varyings) -> vec4f {
+// What a rectangle or a path is filled with, except a material's backdrop (`fill_color`).
+fn fill_color_basic(in: Varyings) -> vec4f {
     let p = in.position.xy;
     let paint = in.params.z;
     if (paint == kLinear) {
@@ -277,18 +278,23 @@ fn fill_color(in: Varyings) -> vec4f {
         angle = angle - floor(angle / kTau) * kTau;  // 0...2pi past the start
         return gradient_color(in, angle / max(in.gradient.w - in.gradient.z, 1e-6));
     }
-    if (paint == kBackdrop) {
-        return backdrop_color(in, p);
-    }
     return in.color;
 }
 
-fn shade_rect(in: Varyings) -> vec4f {
+fn fill_color(in: Varyings) -> vec4f {
+    if (in.params.z == kBackdrop) {
+        return backdrop_color(in, in.position.xy);
+    }
+    return fill_color_basic(in);
+}
+
+// A rounded rectangle filled with `fill`, with its border.
+fn shade_rect_with(in: Varyings, fill: vec4f) -> vec4f {
     let d = rounded_box_distance(in.local, in.half_size, in.shape);
     // Analytic anti-aliasing: coverage ramps over one pixel centered on the edge.
     let coverage = clamp(0.5 - d, 0.0, 1.0);
 
-    var color = fill_color(in);
+    var color = fill;
     let border_width = in.params.x;
     if (border_width > 0.0) {
         // Offsetting the distance gives the inner edge, with radii shrunk by the border width.
@@ -296,6 +302,10 @@ fn shade_rect(in: Varyings) -> vec4f {
         color = mix(in.border_color, color, inside_border);
     }
     return color * coverage;
+}
+
+fn shade_rect(in: Varyings) -> vec4f {
+    return shade_rect_with(in, fill_color(in));
 }
 
 // Textures other than images have a single level, so sampling level 0 is exact; it also keeps
@@ -566,6 +576,15 @@ fn clip_coverage(in: Varyings) -> f32 {
     return shape * scissor;
 }
 
+// An image, drawn as `kImage` says: straight alpha filtered by hand, or sampled with mipmaps.
+fn shade_image(in: Varyings, uv_dx: vec2f, uv_dy: vec2f) -> vec4f {
+    if (in.params.x > 0.5) {
+        return sample_straight(in.uv) * in.color.a;
+    }
+    // Linear (sRGB texture) and premultiplied, mipmaps too.
+    return textureSampleGrad(image, image_sampler, in.uv, uv_dx, uv_dy) * in.color.a;
+}
+
 @fragment
 fn fs_main(in: Varyings) -> @location(0) vec4f {
     // Images are mipmapped: their level of detail comes from derivatives, which must be taken in
@@ -586,18 +605,35 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
     } else if (kind == kPath) {
         color = fill_color(in) * sample_texels(in.uv).r;
     } else if (kind == kImage) {
-        if (in.params.x > 0.5) {
-            color = sample_straight(in.uv) * in.color.a;
-        } else {
-            // Linear (sRGB texture) and premultiplied, mipmaps too.
-            color = textureSampleGrad(image, image_sampler, in.uv, uv_dx, uv_dy) * in.color.a;
-        }
+        color = shade_image(in, uv_dx, uv_dy);
     } else if (kind == kInnerShadow) {
         color = shade_inner_shadow(in);
     } else if (kind == kLayerInnerShadow) {
         color = shade_layer_inner_shadow(in);
     } else {
         color = shade_box_shadow(in);
+    }
+    return color * clip_coverage(in);
+}
+
+// The same as `fs_main` for a draw of rectangles, text, paths and images only, with no material's
+// backdrop: what the shaders of the other kinds need is not in it, which keeps what the first frame
+// of an app compiles small. A draw with any other kind or paint uses `fs_main`.
+@fragment
+fn fs_basic(in: Varyings) -> @location(0) vec4f {
+    let uv_dx = dpdx(in.uv);
+    let uv_dy = dpdy(in.uv);
+
+    let kind = in.params.y;
+    var color: vec4f;
+    if (kind == kRect) {
+        color = shade_rect_with(in, fill_color_basic(in));
+    } else if (kind == kGlyph) {
+        color = shade_glyph(in);
+    } else if (kind == kPath) {
+        color = fill_color_basic(in) * sample_texels(in.uv).r;
+    } else {
+        color = shade_image(in, uv_dx, uv_dy);
     }
     return color * clip_coverage(in);
 }

@@ -156,8 +156,12 @@ fn stops_texture(context: &GpuContext, stops: &[[f32; 4]]) -> wgpu::TextureView 
 
 /// The pipeline, created when the first frame needs it.
 pub struct QuadPipeline {
-    pipeline: wgpu::RenderPipeline,
-    masking: wgpu::RenderPipeline,
+    /// For draws of rectangles, text, paths and images (`fs_basic`): what a first frame needs, with much
+    /// less shader to compile than `full`.
+    basic: Variants,
+    /// For every other draw (`fs_main`), made when one first needs it.
+    full: OnceLock<Variants>,
+    maker: Maker,
     /// Layout of group 0 and group 2: a texture and a sampler.
     pub image_layout: wgpu::BindGroupLayout,
     /// Layout of group 1: gradient stops and the frame uniform.
@@ -165,6 +169,127 @@ pub struct QuadPipeline {
     image: wgpu::BindGroup,
     /// The trilinear sampler images are drawn with.
     pub sampler: wgpu::Sampler,
+}
+
+/// The pipelines of one fragment shader: drawing over the destination, and masking it.
+pub struct Variants {
+    pipeline: wgpu::RenderPipeline,
+    masking: wgpu::RenderPipeline,
+}
+
+impl Variants {
+    fn get(&self, masking: bool) -> &wgpu::RenderPipeline {
+        if masking {
+            &self.masking
+        } else {
+            &self.pipeline
+        }
+    }
+}
+
+/// What is needed to make the pipelines of another fragment shader of the quad module.
+struct Maker {
+    module: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+    attributes: Vec<wgpu::VertexAttribute>,
+}
+
+impl Maker {
+    /// The pipelines of the fragment shader `entry_point`.
+    fn variants(&self, context: &GpuContext, entry_point: &str) -> Variants {
+        context.note_pipeline_made();
+
+        let over = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+        // Masking keeps the destination's share that the source's alpha leaves.
+        let keep = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::SrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
+
+        Variants {
+            pipeline: self.make(
+                context,
+                entry_point,
+                "quad",
+                wgpu::BlendState {
+                    color: over,
+                    alpha: over,
+                },
+            ),
+            masking: self.make(
+                context,
+                entry_point,
+                "quad masking",
+                wgpu::BlendState {
+                    color: keep,
+                    alpha: keep,
+                },
+            ),
+        }
+    }
+
+    fn make(
+        &self,
+        context: &GpuContext,
+        entry_point: &str,
+        label: &'static str,
+        blend: wgpu::BlendState,
+    ) -> wgpu::RenderPipeline {
+        context
+            .device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&self.layout),
+                vertex: wgpu::VertexState {
+                    module: &self.module,
+                    entry_point: Some("vs_main"),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: std::mem::size_of::<QuadInstance>() as u64,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &self.attributes,
+                    })],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.module,
+                    entry_point: Some(entry_point),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: TARGET_FORMAT,
+                        blend: Some(blend),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleStrip,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: context.pipeline_cache(),
+            })
+    }
+}
+
+/// Whether drawing `instances` needs the whole fragment shader: some instance is of a kind that the basic one
+/// leaves out, or fills with a material's backdrop. An instance that is not known is drawn by the whole one.
+fn needs_full(instances: &[QuadInstance]) -> bool {
+    instances.iter().any(|instance| {
+        let kind = instance.params[1];
+        let paint = instance.params[2];
+
+        let basic_kind = [Kind::Rect, Kind::Glyph, Kind::Path, Kind::Image]
+            .into_iter()
+            .any(|basic| kind == basic as u32 as f32);
+
+        !basic_kind || paint == Paint::Backdrop as u32 as f32
+    })
 }
 
 fn image_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -242,66 +367,12 @@ impl QuadPipeline {
                 shader_location: i as u32,
             })
             .collect();
-        let over = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-            operation: wgpu::BlendOperation::Add,
+        let maker = Maker {
+            module,
+            layout,
+            attributes,
         };
-        let make = |label: &'static str, blend: wgpu::BlendState| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<QuadInstance>() as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &attributes,
-                    })],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: TARGET_FORMAT,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: context.pipeline_cache(),
-            })
-        };
-        context.note_pipeline_made();
-        let pipeline = make(
-            "quad",
-            wgpu::BlendState {
-                color: over,
-                alpha: over,
-            },
-        );
-        // Masking keeps the destination's share that the source's alpha leaves.
-        let keep = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::Zero,
-            dst_factor: wgpu::BlendFactor::SrcAlpha,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let masking = make(
-            "quad masking",
-            wgpu::BlendState {
-                color: keep,
-                alpha: keep,
-            },
-        );
+        let basic = maker.variants(context, "fs_basic");
         // Groups 0 and 2 hold a transparent texel until a primitive needs a real image.
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("quad blank"),
@@ -340,13 +411,28 @@ impl QuadPipeline {
             ],
         });
         Self {
-            pipeline,
-            masking,
+            basic,
+            full: OnceLock::new(),
+            maker,
             image_layout,
             frame_layout,
             sampler,
             image,
         }
+    }
+
+    /// The pipelines of the whole fragment shader, made when this is first asked.
+    pub fn full(&self, context: &GpuContext) -> &Variants {
+        self.full.get_or_init(|| {
+            elg_core::elg_zone!("pipeline quad (whole shader)");
+
+            self.maker.variants(context, "fs_main")
+        })
+    }
+
+    /// Whether the pipelines of the whole fragment shader have been made.
+    pub fn is_full_created(&self) -> bool {
+        self.full.get().is_some()
     }
 
     /// Draws `instances` in order into `target`, after clearing it to `clear` (linear, premultiplied)
@@ -440,11 +526,13 @@ impl QuadPipeline {
                 pass.set_scissor_rect(x, y, w, h);
             }
             if let Some(buffer) = &instance_buffer {
-                pass.set_pipeline(if masking {
-                    &self.masking
+                let variants = if needs_full(instances) {
+                    self.full(context)
                 } else {
-                    &self.pipeline
-                });
+                    &self.basic
+                };
+
+                pass.set_pipeline(variants.get(masking));
                 pass.set_bind_group(1, &frame_group, &[]);
                 pass.set_bind_group(2, second.unwrap_or(&self.image), &[]);
                 pass.set_vertex_buffer(0, buffer.slice(..));
@@ -481,5 +569,72 @@ impl LazyQuadPipeline {
     /// Whether the pipeline has been created yet.
     pub fn is_created(&self) -> bool {
         self.0.get().is_some()
+    }
+
+    /// Whether the pipelines of the whole fragment shader have been made (a frame of rectangles, text, paths
+    /// and images does not need them).
+    pub fn is_full_created(&self) -> bool {
+        self.0.get().is_some_and(QuadPipeline::is_full_created)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KINDS: [Kind; 9] = [
+        Kind::Rect,
+        Kind::Glyph,
+        Kind::Layer,
+        Kind::LayerShadow,
+        Kind::BoxShadow,
+        Kind::Path,
+        Kind::Image,
+        Kind::InnerShadow,
+        Kind::LayerInnerShadow,
+    ];
+    const PAINTS: [Paint; 6] = [
+        Paint::Solid,
+        Paint::Linear,
+        Paint::Radial,
+        Paint::Elliptical,
+        Paint::Angular,
+        Paint::Backdrop,
+    ];
+
+    #[test]
+    fn only_rectangles_glyphs_paths_and_images_without_a_backdrop_are_drawn_by_the_basic_shader() {
+        for kind in KINDS {
+            for paint in PAINTS {
+                let instance = QuadInstance::new(kind).with_paint(paint, 0, 0);
+                let basic = matches!(kind, Kind::Rect | Kind::Glyph | Kind::Path | Kind::Image)
+                    && paint != Paint::Backdrop;
+
+                assert_eq!(
+                    needs_full(&[instance]),
+                    !basic,
+                    "{kind:?} filled with {paint:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn one_instance_that_needs_the_whole_shader_makes_the_draw_use_it() {
+        let rect = QuadInstance::new(Kind::Rect);
+        let shadow = QuadInstance::new(Kind::BoxShadow);
+
+        assert!(!needs_full(&[]));
+        assert!(!needs_full(&[rect, rect]));
+        assert!(needs_full(&[rect, shadow, rect]));
+    }
+
+    #[test]
+    fn a_kind_the_shader_does_not_know_is_drawn_by_the_whole_one() {
+        let mut unknown = QuadInstance::new(Kind::Rect);
+
+        unknown.params[1] = 42.0;
+
+        assert!(needs_full(&[unknown]));
     }
 }

@@ -15,6 +15,8 @@ pub fn make_every_pipeline(context: &GpuContext) {
 
     let quad = QuadPipeline::new(context);
 
+    quad.full(context);
+
     MipPipeline::new(context, &quad.image_layout);
     PathMasks::default().make_every_pipeline(context);
     Blur::default().make_every_pipeline(context, &quad.image_layout);

@@ -66,9 +66,13 @@ impl Frame {
 }
 
 fn draw(context: &GpuContext, scene: &Scene) -> Frame {
+    draw_with(context, &mut Renderer::new(), scene)
+}
+
+fn draw_with(context: &GpuContext, renderer: &mut Renderer, scene: &Scene) -> Frame {
     let (w, h) = (scene.size.width as u32, scene.size.height as u32);
     let target = Target::offscreen(context, w, h);
-    let report = Renderer::new().render(context, scene, &target);
+    let report = renderer.render(context, scene, &target);
     assert_eq!(report.unsupported, 0);
     let frame = Frame {
         pixels: target.read_pixels(context),
@@ -296,6 +300,92 @@ fn no_pipeline_exists_before_the_first_frame() {
     let target = Target::offscreen(&context, 4, 4);
     renderer.render(&context, &scene(4, 4, vec![]), &target);
     assert!(renderer.has_quad_pipeline());
+}
+
+/// A black shadow on the black background, away from the other rectangles: it changes no pixel, and makes the draw
+/// that holds it use the whole quad shader (a clear one is not drawn at all).
+fn invisible_box_shadow() -> Command {
+    Command::BoxShadow(BoxShadowCommand {
+        rect: Rect::new(94.0, 40.0, 4.0, 4.0),
+        radii: CornerRadii::default(),
+        color: Color::BLACK,
+        radius: 1.0,
+    })
+}
+
+fn rectangles_with_a_gradient_a_border_and_a_clip() -> Vec<Command> {
+    let gradient = ShapeStyle::Linear(LinearGradient {
+        stops: Stops::evenly(&[Color::BLACK, Color::WHITE]),
+        start: UnitPoint::LEADING,
+        end: UnitPoint::TRAILING,
+    });
+    let bordered = Command::Rect(RectCommand {
+        rect: Rect::new(4.0, 20.0, 40.0, 20.0),
+        radii: CornerRadii::all(6.0),
+        fill: ShapeStyle::Color(Color::rgb(0.0, 0.5, 1.0)),
+        border: Color::rgb(1.0, 0.0, 0.0),
+        border_width: 2.0,
+    });
+    let clip = Command::Clip(Clip {
+        rect: Rect::new(60.0, 4.0, 30.0, 40.0),
+        radii: CornerRadii::all(12.0),
+        children: vec![rect(
+            Rect::new(50.0, 0.0, 60.0, 48.0),
+            CornerRadii::default(),
+            Color::WHITE,
+        )],
+    });
+
+    vec![
+        rect(
+            Rect::new(0.0, 0.0, 100.0, 12.0),
+            CornerRadii::default(),
+            gradient,
+        ),
+        bordered,
+        clip,
+    ]
+}
+
+#[test]
+fn a_frame_of_rectangles_does_not_make_the_pipelines_of_the_whole_quad_shader() {
+    let Some(context) = context() else { return };
+    let mut renderer = Renderer::new();
+    let target = Target::offscreen(&context, 100, 48);
+
+    renderer.render(
+        &context,
+        &scene(100, 48, rectangles_with_a_gradient_a_border_and_a_clip()),
+        &target,
+    );
+
+    assert!(renderer.has_quad_pipeline());
+    assert!(!renderer.has_full_quad_pipeline());
+
+    let mut commands = rectangles_with_a_gradient_a_border_and_a_clip();
+
+    commands.push(invisible_box_shadow());
+    renderer.render(&context, &scene(100, 48, commands), &target);
+
+    assert!(renderer.has_full_quad_pipeline());
+}
+
+#[test]
+fn the_basic_quad_shader_draws_what_the_whole_one_does() {
+    let Some(context) = context() else { return };
+    let plain = rectangles_with_a_gradient_a_border_and_a_clip();
+    let mut with_shadow = rectangles_with_a_gradient_a_border_and_a_clip();
+
+    with_shadow.push(invisible_box_shadow());
+
+    let mut basic = Renderer::new();
+    let mut whole = Renderer::new();
+    let basic_frame = draw_with(&context, &mut basic, &scene(100, 48, plain));
+    let whole_frame = draw_with(&context, &mut whole, &scene(100, 48, with_shadow));
+
+    assert!(!basic.has_full_quad_pipeline());
+    assert!(whole.has_full_quad_pipeline());
+    assert_eq!(basic_frame.pixels, whole_frame.pixels);
 }
 
 /// An opaque white texel beside transparent red ones (or a checkerboard of them). Filtered with

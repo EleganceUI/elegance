@@ -165,6 +165,12 @@ impl Renderer {
         self.quads.is_created()
     }
 
+    /// Whether the pipelines of the quad shader that draws every kind exist yet: a frame of rectangles, text,
+    /// paths and images does not make them.
+    pub fn has_full_quad_pipeline(&self) -> bool {
+        self.quads.is_full_created()
+    }
+
     /// The images that have textures on the GPU.
     pub fn textures(&self) -> &TextureCache {
         &self.textures
