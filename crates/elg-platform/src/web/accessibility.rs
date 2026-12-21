@@ -3,11 +3,18 @@
 //!
 //! A page cannot tell that a screen reader runs, so the tree is always there: the window asks the app for it as it is
 //! made (`Event::AccessibilityRequested`), and the app keeps it up to date as it does for a screen reader of a desktop,
-//! no more often than its interval, and only the elements of nodes that changed are touched. A screen reader's click
-//! on an element is a click on its node (`Event::AccessRequested`). The keyboard stays with the canvas, so where the
-//! focus goes is said in a live region.
+//! no more often than its interval, and only the elements of nodes that changed are touched: an element, or its text,
+//! that was made again would lose a screen reader's place in it. A screen reader's click on an element is a click on
+//! its node (`Event::AccessRequested`).
+//!
+//! The focus of the page is the app's: the element of the node that has the app's focus has the page's (where the
+//! page has the keyboard), so that a screen reader that follows the focus is where the app is, and one that moves the
+//! focus to an element moves the app's there. A node that takes text gives the focus to the window's text field
+//! instead, named for it. A focus that no element can take is said in a live region.
 
-use super::aria::{aria_attributes, aria_role, element_text, focus_announcement};
+use super::aria::{
+    aria_attributes, aria_role, element_text, field_attributes, focus_announcement, takes_text,
+};
 use super::dom::{self, js_error};
 use super::listen::Listener;
 use super::shared::Shared;
@@ -15,11 +22,11 @@ use crate::{
     AccessNode, AccessSnapshot, AccessibilityAction, AccessibilityActionKind, Event, WindowId,
 };
 use elg_core::{Error, ErrorKind};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
-use web_sys::{Element, HtmlCanvasElement, HtmlElement, MouseEvent};
+use web_sys::{Element, FocusEvent, FocusOptions, HtmlCanvasElement, HtmlElement, MouseEvent};
 
 /// Seen by screen readers and nothing else.
 const UNSEEN: &str = "position:fixed;left:0;top:0;width:1px;height:1px;margin:-1px;padding:0;border:0;\
@@ -29,13 +36,18 @@ const UNSEEN: &str = "position:fixed;left:0;top:0;width:1px;height:1px;margin:-1
 /// text of invisible elements (it read only the controls).
 const ROOT_STYLE: &str = "position:fixed;margin:0;padding:0;border:0;pointer-events:none;overflow:hidden;\
     color:transparent;background:transparent;user-select:none;-webkit-user-select:none;caret-color:transparent;";
-const NODE_STYLE: &str = "position:absolute;margin:0;padding:0;border:0;overflow:hidden;";
+const NODE_STYLE: &str =
+    "position:absolute;margin:0;padding:0;border:0;overflow:hidden;outline:none;";
 const ID: &str = "data-access-id";
+/// Marks the root of the tree, with the id of the window: what is in it has the window's keyboard.
+pub(super) const ROOT: &str = "data-access-root";
 
 pub(super) struct PageAccess {
     id: WindowId,
     shared: Rc<Shared>,
     canvas: HtmlCanvasElement,
+    /// The window's text field, which has the focus for a node that takes text.
+    field: HtmlElement,
     mirror: RefCell<Option<Mirror>>,
 }
 
@@ -45,8 +57,11 @@ struct Mirror {
     live: HtmlElement,
     /// The element of each node that is shown, and the node and the corner of its parent as they were given last.
     elements: HashMap<u64, Shown>,
-    focus: u64,
+    field: HtmlElement,
+    /// The node that has the focus, as the tree said last or as an element took it.
+    focus: Rc<Cell<u64>>,
     _click: Listener,
+    _focus_in: Listener,
 }
 
 struct Shown {
@@ -69,13 +84,19 @@ fn element(tag: &str, style: &str) -> Result<HtmlElement, Error> {
 
 impl PageAccess {
     /// The tree of the window `id`, which the app is asked for at once: the next turn gives it.
-    pub(super) fn make(id: WindowId, canvas: &HtmlCanvasElement, shared: Rc<Shared>) -> Self {
+    pub(super) fn make(
+        id: WindowId,
+        canvas: &HtmlCanvasElement,
+        field: &HtmlElement,
+        shared: Rc<Shared>,
+    ) -> Self {
         shared.push(Event::AccessibilityRequested(id));
 
         Self {
             id,
             shared,
             canvas: canvas.clone(),
+            field: field.clone(),
             mirror: RefCell::new(None),
         }
     }
@@ -90,6 +111,7 @@ impl PageAccess {
             .ok_or_else(|| Error::new(ErrorKind::Platform, "the canvas is not in the page"))?;
 
         let _ = live.set_attribute("aria-live", "polite");
+        let _ = root.set_attribute(ROOT, &self.id.0.to_string());
 
         for made in [&root, &live] {
             parent.append_child(made).map_err(|error| {
@@ -99,14 +121,7 @@ impl PageAccess {
 
         let (id, shared) = (self.id, self.shared.clone());
         let click = Listener::new(root.as_ref(), "click", true, move |event: MouseEvent| {
-            let node = event
-                .target()
-                .and_then(|target| target.dyn_into::<Element>().ok())
-                .and_then(|target| target.closest(&format!("[{ID}]")).ok().flatten())
-                .and_then(|target| target.get_attribute(ID))
-                .and_then(|id| id.parse().ok());
-
-            if let Some(target) = node {
+            if let Some(target) = node_of(event.target()) {
                 shared.push(Event::AccessRequested {
                     window: id,
                     target,
@@ -115,12 +130,31 @@ impl PageAccess {
             }
         })?;
 
+        // A screen reader that moves the focus to an element moves the app's to its node.
+        let focus = Rc::new(Cell::new(AccessSnapshot::ROOT));
+        let (shared, focused) = (self.shared.clone(), focus.clone());
+        let focus_in = Listener::new(root.as_ref(), "focusin", true, move |event: FocusEvent| {
+            let Some(target) = node_of(event.target()) else {
+                return;
+            };
+
+            if focused.replace(target) != target {
+                shared.push(Event::AccessRequested {
+                    window: id,
+                    target,
+                    action: AccessibilityAction::new(AccessibilityActionKind::Focus),
+                });
+            }
+        })?;
+
         Ok(Mirror {
             root,
             live,
             elements: HashMap::new(),
-            focus: AccessSnapshot::ROOT,
+            field: self.field.clone(),
+            focus,
             _click: click,
+            _focus_in: focus_in,
         })
     }
 
@@ -149,6 +183,32 @@ impl PageAccess {
 
         mirror.update(tree);
     }
+}
+
+/// Gives `element` the attribute `name` with `value`, or takes it away for none, where that is a change: a browser
+/// makes the accessible object of an element again when its role is set, the same or not, and a screen reader on it
+/// loses its place.
+fn set_attribute(element: &HtmlElement, name: &str, value: Option<&str>) {
+    let now = element.get_attribute(name);
+
+    match value {
+        Some(value) if now.as_deref() != Some(value) => {
+            let _ = element.set_attribute(name, value);
+        }
+        None if now.is_some() => {
+            let _ = element.remove_attribute(name);
+        }
+        _ => {}
+    }
+}
+
+/// The node of the element `target` is in.
+fn node_of(target: Option<web_sys::EventTarget>) -> Option<u64> {
+    target
+        .and_then(|target| target.dyn_into::<Element>().ok())
+        .and_then(|target| target.closest(&format!("[{ID}]")).ok().flatten())
+        .and_then(|target| target.get_attribute(ID))
+        .and_then(|id| id.parse().ok())
 }
 
 /// The nodes of `tree` that are shown, with the parent of each: not one that is hidden or inside one, nor inside one
@@ -254,26 +314,26 @@ impl Mirror {
             }
         }
 
-        match aria_role(info.role, !info.label.is_empty()) {
-            Some(role) => {
-                let _ = element.set_attribute("role", role);
-            }
-            None => {
-                let _ = element.remove_attribute("role");
-            }
-        }
+        set_attribute(
+            &element,
+            "role",
+            aria_role(info.role, !info.label.is_empty()),
+        );
 
         for (name, value) in &attributes {
-            let _ = element.set_attribute(name, value);
+            set_attribute(&element, name, Some(value));
         }
 
-        // The text of one that has elements inside would take their place; `order` puts them back.
+        set_attribute(&element, "tabindex", info.can_focus.then_some("-1"));
+
+        // The text of one that has elements inside would take their place; `order` puts them back. A text that is the
+        // same is left: one made again would lose a screen reader's place in it.
         let leaf = !node.children.iter().any(|child| shown.contains_key(child));
         let text = element_text(info);
 
-        if leaf {
+        if leaf && element.text_content().as_deref() != Some(text) {
             element.set_text_content(Some(text));
-        } else if was.is_some_and(|was| !element_text(&was.info).is_empty()) {
+        } else if !leaf && was.is_some_and(|was| !element_text(&was.info).is_empty()) {
             element.set_text_content(None);
         }
 
@@ -330,16 +390,71 @@ impl Mirror {
         }
     }
 
-    /// Says what has the focus, when it moved.
+    /// Gives the focus of the page to the node that has the app's, when it moved.
     fn tell_focus(&mut self, tree: &AccessSnapshot) {
-        if tree.focus == self.focus {
+        if self.focus.replace(tree.focus) == tree.focus {
             return;
         }
 
-        self.focus = tree.focus;
+        let node = tree.nodes.iter().find(|node| node.id == tree.focus);
 
-        if let Some(said) = focus_announcement(tree) {
+        // The window gives the field the keyboard as the app asks for text.
+        if let Some(node) = node.filter(|node| takes_text(node.info.role)) {
+            for (name, value) in field_attributes(&node.info) {
+                let _ = self.field.set_attribute(name, &value);
+            }
+
+            return;
+        }
+
+        if !self.keyboard_in_page() {
+            return;
+        }
+
+        if let Some(shown) = self.elements.get(&tree.focus) {
+            let options = FocusOptions::new();
+
+            options.set_prevent_scroll(true);
+            let _ = shown.element.focus_with_options(&options);
+            return;
+        }
+
+        if tree.focus == AccessSnapshot::ROOT {
+            self.let_go_of_focus();
+        } else if let Some(said) = focus_announcement(tree) {
             self.live.set_text_content(Some(&said));
+        }
+    }
+
+    /// Whether the keyboard is the window's: in the page, nothing but the page, the window's text field or an element
+    /// of the tree has it.
+    fn keyboard_in_page(&self) -> bool {
+        let Some(active) = dom::document()
+            .ok()
+            .and_then(|document| document.active_element())
+        else {
+            return true;
+        };
+        let active_node: &web_sys::Node = active.as_ref();
+        let field: &web_sys::Node = self.field.as_ref();
+
+        active.tag_name().eq_ignore_ascii_case("body")
+            || active.tag_name().eq_ignore_ascii_case("html")
+            || active_node == field
+            || self.root.contains(Some(active_node))
+    }
+
+    /// The element of the tree that has the focus gives it back to the page.
+    fn let_go_of_focus(&self) {
+        let active = dom::document()
+            .ok()
+            .and_then(|document| document.active_element());
+
+        if let Some(active) = active
+            && self.root.contains(Some(active.as_ref()))
+            && let Ok(active) = active.dyn_into::<HtmlElement>()
+        {
+            let _ = active.blur();
         }
     }
 }

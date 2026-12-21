@@ -131,6 +131,30 @@ pub fn element_text(info: &AccessibilityInfo) -> &str {
     }
 }
 
+/// Whether a node of `role` takes typed text: the window's text field types into it while it has the focus.
+pub fn takes_text(role: AccessRole) -> bool {
+    matches!(
+        role,
+        AccessRole::TextField | AccessRole::TextArea | AccessRole::PasswordField
+    )
+}
+
+/// What the text field of the window is told while it types into the node `info`, which takes text: its name (its
+/// placeholder where it has none), and whether it has lines.
+pub fn field_attributes(info: &AccessibilityInfo) -> Vec<(&'static str, String)> {
+    let name = if info.label.is_empty() {
+        &info.placeholder
+    } else {
+        &info.label
+    };
+    let multiline = info.role == AccessRole::TextArea;
+
+    vec![
+        ("aria-label", name.clone()),
+        ("aria-multiline", multiline.to_string()),
+    ]
+}
+
 /// What is said when the focus moves to the node `focus` of `tree`: its name, and its value where it has one; none
 /// for the window or a node it does not have.
 pub fn focus_announcement(tree: &AccessSnapshot) -> Option<String> {
@@ -208,6 +232,32 @@ mod tests {
         assert!(slider.contains(&("aria-valuenow", "0.5".to_owned())));
         assert!(slider.contains(&("aria-valuemax", "0".to_owned())));
         assert!(slider.contains(&("aria-valuetext", "50 %".to_owned())));
+    }
+
+    #[test]
+    fn the_text_field_that_types_is_named_by_the_field_it_types_into() {
+        let mut named = info(AccessRole::TextArea, "Notes");
+        let mut unnamed = info(AccessRole::TextField, "");
+
+        named.placeholder = "Write here".into();
+        unnamed.placeholder = "What needs doing?".into();
+
+        assert!(takes_text(AccessRole::PasswordField));
+        assert!(!takes_text(AccessRole::Button));
+        assert_eq!(
+            field_attributes(&named),
+            vec![
+                ("aria-label", "Notes".to_string()),
+                ("aria-multiline", "true".to_string())
+            ]
+        );
+        assert_eq!(
+            field_attributes(&unnamed),
+            vec![
+                ("aria-label", "What needs doing?".to_string()),
+                ("aria-multiline", "false".to_string())
+            ]
+        );
     }
 
     #[test]

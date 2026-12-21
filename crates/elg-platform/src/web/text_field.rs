@@ -68,6 +68,10 @@ impl TextField {
         })
     }
 
+    pub(super) fn element(&self) -> &web_sys::HtmlElement {
+        &self.element
+    }
+
     pub(super) fn target(&self) -> &EventTarget {
         self.element.as_ref()
     }

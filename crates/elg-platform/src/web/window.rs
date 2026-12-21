@@ -1,6 +1,6 @@
 //! A window of a page: a canvas that fills what is given it, and what the user does over it.
 
-use super::accessibility::PageAccess;
+use super::accessibility::{self, PageAccess};
 use super::dom::{self, js_error};
 use super::drops;
 use super::listen::Listener;
@@ -91,7 +91,7 @@ impl WebWindow {
         hide_canvas(&canvas);
 
         let field = TextField::make(&canvas)?;
-        let access = PageAccess::make(id, &canvas, shared.clone());
+        let access = PageAccess::make(id, &canvas, field.element(), shared.clone());
         let state = Rc::new(State::new(id, canvas, field, shared, desc.size));
         let listeners = state.listen(&document)?;
         let observer = state.observe()?;
@@ -249,7 +249,7 @@ impl State {
         }
 
         match document.active_element() {
-            Some(active) => self.is_the_page(&active) || self.field.is(Some(active.into())),
+            Some(active) => self.is_ours(&active),
             None => true,
         }
     }
@@ -264,6 +264,16 @@ impl State {
 
         is(document.body().as_ref().map(AsRef::as_ref))
             || is(document.document_element().as_ref().map(AsRef::as_ref))
+    }
+
+    /// Whether `element` having the keyboard is the window having it: the page itself, the window's text field, or an
+    /// element of its tree for screen readers.
+    fn is_ours(&self, element: &web_sys::Element) -> bool {
+        let tree = format!("[{}=\"{}\"]", accessibility::ROOT, self.id.0);
+
+        self.is_the_page(element)
+            || self.field.is(Some(element.clone().into()))
+            || element.closest(&tree).ok().flatten().is_some()
     }
 
     /// Tells the app whether the window has the keyboard, where that changed.
@@ -284,8 +294,7 @@ impl State {
         self.page_focused.set(true);
 
         if let Some(active) = active
-            && !self.is_the_page(&active)
-            && !self.field.is(Some(active.clone().into()))
+            && !self.is_ours(&active)
             && let Ok(active) = active.dyn_into::<web_sys::HtmlElement>()
         {
             let _ = active.blur();
@@ -294,12 +303,14 @@ impl State {
         self.refresh_keyboard();
     }
 
-    /// A key of the page: the window's while the keyboard is (the keys of the text field are taken by its own).
+    /// A key of the page, or of an element of the window's tree: the window's while the keyboard is (the keys of the
+    /// text field are taken by its own).
     fn page_key(&self, event: &KeyboardEvent, pressed: bool) {
-        let on_the_page = event
+        let target = event
             .target()
-            .and_then(|target| target.dyn_into::<web_sys::Element>().ok())
-            .is_some_and(|target| self.is_the_page(&target));
+            .and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+        let in_field = self.field.is(target.clone().map(Into::into));
+        let on_the_page = !in_field && target.is_some_and(|target| self.is_ours(&target));
 
         if on_the_page && !self.page_focused.replace(true) {
             self.refresh_keyboard();
