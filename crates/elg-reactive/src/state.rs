@@ -50,8 +50,15 @@ impl<T: 'static> Clone for State<T> {
 impl<T: 'static> Copy for State<T> {}
 
 impl<T: 'static> State<T> {
-    /// A new state holding `value`.
+    /// A new state holding `value`; or, while a body whose states are kept runs again (a view's, see
+    /// [`KeptStates`](crate::KeptStates)), the state it made here before, which keeps its value.
+    #[track_caller]
     pub fn new(value: T) -> Self {
+        crate::kept::kept_or(std::panic::Location::caller(), || Self::made(value))
+    }
+
+    /// A new state, whatever runs.
+    fn made(value: T) -> Self {
         let id = with_runtime(|rt| rt.new_node(Kind::Signal, None, None, false));
         let inner = Rc::new(StateInner {
             id,

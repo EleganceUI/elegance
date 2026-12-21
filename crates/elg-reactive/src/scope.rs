@@ -153,11 +153,13 @@ pub fn has_scope() -> bool {
 /// Runs `f` with no scope current: what it makes with [`State::new`](crate::State::new) and the
 /// like belongs to no view, and lasts until it is disposed of or the thread ends. For what is
 /// shared by views that come and go, such as an image that is kept for as long as one shows it.
+///
+/// It is not kept by a body that runs again either (see [`KeptStates`](crate::KeptStates)): each run makes it anew.
 pub fn without_scope<R>(f: impl FnOnce() -> R) -> R {
     let previous = with_runtime(|rt| rt.scope.replace(None));
     let _restore = ScopeGuard { previous };
 
-    f()
+    crate::kept::without_kept(f)
 }
 
 /// Gives the current scope, if there is one, the handle, which ends with the scope.

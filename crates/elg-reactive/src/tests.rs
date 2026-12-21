@@ -901,3 +901,134 @@ fn a_binding_is_made_of_a_state_changes_in_place_and_adds_and_subtracts() {
 
     assert_eq!(fixed.get(), 7);
 }
+
+mod kept {
+    use super::*;
+
+    /// A body that makes a state for each flag, in order: `true` makes one at the first place, the next at the
+    /// second.
+    fn body(first: bool) -> (Option<State<i32>>, State<i32>) {
+        let maybe = first.then(|| State::new(1));
+        let always = State::new(2);
+
+        (maybe, always)
+    }
+
+    #[test]
+    fn a_body_run_again_gets_back_the_states_it_made_with_their_values() {
+        let _owner = owner();
+        let kept = KeptStates::new();
+        let (_, count) = kept.run(|| body(false));
+
+        count.set(7);
+
+        let (_, again) = kept.run(|| body(false));
+
+        assert_eq!(again, count);
+        assert_eq!(again.get(), 7);
+    }
+
+    #[test]
+    fn a_state_made_only_on_some_runs_does_not_take_the_place_of_another() {
+        let _owner = owner();
+        let kept = KeptStates::new();
+        let (_, always) = kept.run(|| body(false));
+
+        always.set(7);
+
+        let (maybe, again) = kept.run(|| body(true));
+
+        assert_eq!(again.get(), 7, "the state after the `if` is still its own");
+        assert_eq!(maybe.map(|maybe| maybe.get()), Some(1));
+
+        let (_, last) = kept.run(|| body(false));
+
+        assert_eq!(last.get(), 7);
+        assert!(
+            !maybe.unwrap().is_alive(),
+            "a state that a run did not make ends"
+        );
+    }
+
+    #[test]
+    fn states_made_at_one_place_come_back_in_the_order_they_are_made() {
+        let _owner = owner();
+        let kept = KeptStates::new();
+        let make = |count: i32| (0..count).map(State::new).collect::<Vec<_>>();
+        let first = kept.run(|| make(3));
+
+        first[1].set(10);
+
+        let again = kept.run(|| make(2));
+
+        assert_eq!(again, first[..2]);
+        assert_eq!(again[1].get(), 10);
+        assert!(!first[2].is_alive());
+    }
+
+    #[test]
+    fn states_of_another_type_at_the_same_place_are_others() {
+        let _owner = owner();
+        let kept = KeptStates::new();
+
+        fn make<T: 'static>(value: T) -> State<T> {
+            State::new(value)
+        }
+
+        let (number, text) = kept.run(|| (make(1), make("a")));
+
+        number.set(5);
+
+        let (again, other) = kept.run(|| (make(1), make("b")));
+
+        assert_eq!(again.get(), 5);
+        assert_eq!(other, text);
+    }
+
+    #[test]
+    fn a_body_that_panics_forgets_none_of_its_states() {
+        let _owner = owner();
+        let kept = KeptStates::new();
+        let (_, count) = kept.run(|| body(false));
+
+        let failed = catch_unwind(AssertUnwindSafe(|| {
+            kept.run(|| {
+                State::new(0);
+                panic!("the body failed");
+            })
+        }));
+
+        assert!(failed.is_err());
+        assert!(count.is_alive());
+        assert_eq!(kept.run(|| body(false)).1, count);
+    }
+
+    #[test]
+    fn states_end_with_the_store_and_not_with_the_scope_that_is_current() {
+        let kept = KeptStates::new();
+        let scope = Scope::new();
+        let (_, count) = scope.run(|| kept.run(|| body(false)));
+
+        drop(scope);
+
+        assert!(count.is_alive());
+
+        drop(kept);
+
+        assert!(!count.is_alive());
+    }
+
+    #[test]
+    fn a_state_made_outside_any_scope_is_new_on_each_run() {
+        let _owner = owner();
+        let kept = KeptStates::new();
+        let make = || without_scope(|| State::new(0));
+        let first = kept.run(make);
+        let second = kept.run(make);
+
+        assert_ne!(first, second);
+
+        first.dispose();
+        second.dispose();
+    }
+}
