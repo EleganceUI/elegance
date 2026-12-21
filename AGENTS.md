@@ -159,11 +159,12 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized); the DX12
   swapchain of a window shows an image that is not the window's size at its own size (`DXGI_SCALING_NONE`), where
   it was stretched; and a DX12 device keeps the shaders it compiled for an app to save and give back to a device of a
-  later run (`Device::stored_shaders`, `add_stored_shaders`), as wgpu keeps no pipeline cache there. wgpu is built with
-  its `static-dxc` feature: on Windows the shaders are compiled with DXC, linked into the program (the crate
-  `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built and needs Visual Studio 2022 17.11 or later),
-  and not with FXC, the compiler that Windows has, which took a second over the renderer's main shader. To take another
-  wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again,
+  later run (`Device::stored_shaders`, `add_stored_shaders`), as wgpu keeps no pipeline cache there. On Windows the
+  shaders are compiled with FXC, the compiler that Windows has, which took a second over the renderer's main shader;
+  the `dxc` feature of `elegance` compiles them with DXC linked in (wgpu's `static-dxc`: the crate `mach-dxcompiler-rs`,
+  which wgpu-hal names, downloads it as it is built, and it needs the "C++ ATL" component of Visual Studio 2022 17.11
+  or later, which is why it is not on by default). To take another wgpu, extract its wgpu-hal into
+  `third_party/wgpu-hal` and make the changes again,
   or drop those that it has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit,
   without the maintainer's agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.

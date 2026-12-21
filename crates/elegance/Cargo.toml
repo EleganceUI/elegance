@@ -40,6 +40,10 @@ puffin = ["elg-app/puffin"]
 webgl = ["elg-app/webgl"]
 # On the web, embeds the built-in icon fonts: without it they are fetched when the first icon is made.
 embedded-icons = ["elg-app/embedded-icons"]
+# On Windows, compiles the shaders of the app's own wgpu drawing with DXC linked into the program, not with FXC, the
+# compiler that Windows has (see the feature of `elg-render`). Building it needs the "C++ ATL" component of Visual
+# Studio 2022 17.11 or later.
+dxc = ["elg-app/dxc"]
 
 [lints]
 workspace = true

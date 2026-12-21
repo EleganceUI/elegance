@@ -41,6 +41,8 @@ webgl = ["elg-render/webgl"]
 hotreload = ["dep:subsecond", "dep:dioxus-devtools"]
 # `ELG_PROFILE=puffin` serves the zones of the app on 127.0.0.1:8585 to `puffin_viewer`. Desktop only.
 puffin = ["elg-core/puffin", "elg-render/puffin", "dep:puffin_http"]
+# On Windows, compiles shaders with DXC linked in (see the feature of `elg-render`).
+dxc = ["elg-render/dxc"]
 
 [lints]
 workspace = true

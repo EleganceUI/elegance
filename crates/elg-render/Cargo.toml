@@ -28,6 +28,10 @@ webgl = ["wgpu/webgl"]
 # The zones of elg-core and wgpu's own marks of its work (a submit, a wait for the device, the making of a
 # swapchain) go to the `puffin` profiler, inside the zones of the render thread they happen in.
 puffin = ["elg-core/puffin", "dep:profiling"]
+# On Windows, compiles shaders with DXC linked into the program (wgpu's `static-dxc`) and not with FXC, the compiler
+# that Windows has. The library of DXC is downloaded as the program is built and needs the "C++ ATL" component of
+# Visual Studio 2022 17.11 or later.
+dxc = ["wgpu/static-dxc"]
 
 [dev-dependencies]
 # `gvar-alloc`: a glyph with more than 32 variation tuples, as those of San Francisco have, is read
