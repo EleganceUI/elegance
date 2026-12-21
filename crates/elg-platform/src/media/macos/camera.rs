@@ -245,6 +245,12 @@ fn format_for(device: &AnyObject, request: &CameraRequest) -> Option<Retained<An
 
 /// Opens the camera, runs its session until `stop`, and stops it. What goes wrong is told to `host`.
 fn capture(request: &CameraRequest, host: &EngineHost, stop: &AtomicBool) {
+    // With no camera there is nothing to ask permission for, and where nobody can answer the question
+    // (a machine with no one at it) asking would wait for ever.
+    let Some(device) = device_for(request) else {
+        return fail(host, "no camera was found".to_owned());
+    };
+
     if !allowed(stop) {
         if !stop.load(Ordering::Acquire) {
             fail(
@@ -257,9 +263,6 @@ fn capture(request: &CameraRequest, host: &EngineHost, stop: &AtomicBool) {
         return;
     }
 
-    let Some(device) = device_for(request) else {
-        return fail(host, "no camera was found".to_owned());
-    };
     let frames = Frames::new(host.clone());
     let session = match running_session(&device, request, &frames) {
         Ok(session) => session,

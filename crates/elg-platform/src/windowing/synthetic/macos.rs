@@ -12,7 +12,7 @@ use objc2_core_foundation::{CFRetained, CGPoint};
 use objc2_core_graphics::{
     CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGEvent, CGEventFlags,
     CGEventTapLocation, CGEventType, CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess,
-    CGScrollEventUnit, CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGScrollEventUnit, CGWarpMouseCursorPosition, CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSPoint, NSRect, NSSize, NSString};
 use std::cell::Cell;
@@ -128,6 +128,10 @@ impl Input {
             f64::from(x) / self.pixels_per_point,
             f64::from(y) / self.pixels_per_point,
         ));
+
+        // The cursor itself goes there too: a posted move does not always take it along, and what is
+        // under the cursor (`ScreenView::window_under_pointer`) is read from the cursor.
+        let _ = CGWarpMouseCursorPosition(self.point());
 
         post(CGEvent::new_mouse_event(
             None,
