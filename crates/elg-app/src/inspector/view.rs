@@ -95,7 +95,11 @@ pub(crate) fn view(model: &Rc<Model>) -> View {
         .child(bar)
         .child(costs)
         .child(passes)
-        .child(tree.into_view().padding(4).background(ThemeColor::Surface))
+        .child(
+            tree.into_view()
+                .padding(4)
+                .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0)),
+        )
         .child(details(model))
         .into_view()
         .padding(12)
@@ -222,7 +226,7 @@ fn details(model: &Rc<Model>) -> View {
         ))
         .into_view()
         .padding(8)
-        .background(ThemeColor::Surface)
+        .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0))
 }
 
 #[cfg(test)]
