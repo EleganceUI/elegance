@@ -1105,6 +1105,59 @@ fn a_window_showing_a_source_of_video_is_drawn_again_when_the_source_has_a_new_f
     assert!(h.results().is_empty(), "nothing was asked for the redraw");
 }
 
+#[test]
+fn a_source_with_more_frames_than_the_screen_shows_has_its_window_drawn_once_a_refresh_at_most() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let source = Wakes::new();
+
+    // A screen of 50 Hz: a refresh every 20 ms.
+    h.mailbox.post_command(RenderCommand::SetRefreshRate {
+        window: WindowId(1),
+        millihertz: 50_000,
+    });
+    source.show(1, 0);
+
+    let scene = Arc::new(Scene {
+        size: Size::new(16.0, 16.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![Command::Video(elg_render::display::VideoCommand {
+            rect: Rect::new(0.0, 0.0, 16.0, 16.0),
+            uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+            source: source.clone(),
+            frame_version: 1,
+            opacity: 1.0,
+            content_mode: None,
+        })],
+    });
+    let sequence = h.post(1, &scene, false);
+
+    h.wait(sequence);
+
+    // A new frame each millisecond for 400 ms, with nothing from the UI thread.
+    let before = record.lock().unwrap().count;
+    let began = Instant::now();
+    let mut frame = 2;
+
+    while began.elapsed() < Duration::from_millis(400) {
+        source.show(frame, (frame % 200) as u8);
+        frame += 1;
+        std::thread::sleep(Duration::from_millis(1));
+    }
+
+    let elapsed = began.elapsed().as_secs_f64();
+    let shown = record.lock().unwrap().count - before;
+    let refreshes = (elapsed / 0.020).ceil() as u64;
+
+    // Drawn again for the new frames, and no more often than the screen refreshes.
+    assert!(shown >= 2, "drawn for the new frames: {shown}");
+    assert!(
+        shown <= refreshes + 1,
+        "{shown} images in {refreshes} refreshes"
+    );
+}
+
 /// A scene of the given width, so that a window that is shown it has a new size.
 fn wide(width: f32) -> Arc<Scene> {
     Arc::new(Scene {

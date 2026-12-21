@@ -113,6 +113,12 @@ struct Window {
     sources: Vec<(Arc<dyn crate::display::FrameSource>, u64)>,
     /// The sources that were asked to wake the thread, by their numbers.
     watching: std::collections::HashSet<u64>,
+    /// When an image of the window was last shown, in seconds of `seconds_now`, and whether a frame of the UI thread
+    /// showed it: what paces the window's redraws for the new frames of its sources (`source_due`).
+    shown_at: Option<f64>,
+    shown_by_ui: bool,
+    /// A new frame of a source waits to be drawn until then, and the thread wakes for it.
+    source_wait_until: Option<f64>,
 }
 
 /// The images that the render thread drew and holds for the thread of each window to present
@@ -151,7 +157,30 @@ fn pace_from_start() -> bool {
 /// The longest the thread waits for a window to be due.
 const LONGEST_PACE: Duration = Duration::from_millis(40);
 
+/// After a frame of the UI thread, how many refreshes the new frame of a source waits for the next one, which draws it
+/// with what changed, before it is drawn on its own: a little over one, as the frames of a UI thread that is drawing
+/// come about one refresh apart.
+const UI_FRAME_FOLLOWS: f64 = 1.5;
+
 impl Window {
+    /// When the window is next drawn again for the new frame of a source, which is never sooner than a refresh after
+    /// an image was shown: the window shows one image for each refresh at most, and two shown within one wait for the
+    /// screen, which holds up the frames of the UI thread behind them (a video that is drawn while the UI thread moves
+    /// something, such as a slider, showed both at half the rate of the screen). None to draw it now.
+    fn source_due(&self) -> Option<f64> {
+        let interval = 1000.0 / f64::from(self.refresh_millihertz.max(1));
+        let shown = self.shown_at?;
+
+        // While the UI thread is drawing, its next frame draws the source's new one with it.
+        let wait = if self.shown_by_ui {
+            UI_FRAME_FOLLOWS * interval
+        } else {
+            interval
+        };
+
+        Some(shown + wait)
+    }
+
     /// Notes that an image of `size` was shown, and where it is not the size of the one before, that the
     /// next one is not due until a little over a refresh from now.
     fn pace_if_resized(&mut self, size: (u32, u32), started: f64) {
@@ -269,6 +298,9 @@ impl Worker {
                 unanswered: None,
                 sources: Vec::new(),
                 watching: std::collections::HashSet::new(),
+                shown_at: None,
+                shown_by_ui: false,
+                source_wait_until: None,
             },
         );
     }
@@ -458,6 +490,10 @@ impl Worker {
             .map(|held| held.keys().copied().collect())
             .unwrap_or_default();
 
+        let now = seconds_now();
+        // The windows whose sources' new frames wait, and until when.
+        let mut deferred: Vec<(WindowId, f64)> = Vec::new();
+
         // Why each window is drawn again, which a recording names: it is a frame that no frame of the UI
         // thread asked for.
         let due: Vec<(WindowId, &'static str)> = self
@@ -481,6 +517,12 @@ impl Worker {
                     .iter()
                     .any(|(source, drawn)| source.version() != *drawn)
                 {
+                    if let Some(due) = w.source_due().filter(|due| *due > now) {
+                        deferred.push((*id, due));
+
+                        return None;
+                    }
+
                     "redraw unasked: a video or image source has a new frame"
                 } else {
                     return None;
@@ -489,6 +531,18 @@ impl Worker {
                 Some((*id, reason))
             })
             .collect();
+
+        for window in self.windows.values_mut() {
+            window.source_wait_until = None;
+        }
+
+        for (id, until) in deferred {
+            elg_core::elg_zone!("count: new frame of a source left to the next refresh");
+
+            if let Some(window) = self.windows.get_mut(&id) {
+                window.source_wait_until = Some(until);
+            }
+        }
 
         for (id, reason) in due {
             let _why = elg_core::profile::Zone::new(reason);
@@ -508,6 +562,10 @@ impl Worker {
                 self.draw(id, &frame)
             };
 
+            if let Some(window) = self.windows.get_mut(&id) {
+                window.shown_by_ui = false;
+            }
+
             // An image held for the window's thread is shown only when that thread looks: it is told.
             if frame.hand_over && outcome == Some(FrameOutcome::Presented) {
                 self.mailbox.wake_results();
@@ -524,6 +582,25 @@ impl Worker {
         self.windows
             .values()
             .any(|w| w.visible && w.owes_show && w.last.is_some())
+    }
+
+    /// How long the thread may wait for work before it has something of its own to do: an image to try showing again,
+    /// or a source's new frame that waited for its window's next refresh. None when nothing waits.
+    fn own_wait(&self) -> Option<Duration> {
+        let retry = self.retry_pending().then_some(RETRY_AFTER);
+        let now = seconds_now();
+        let source = self
+            .windows
+            .values()
+            .filter(|w| w.visible)
+            .filter_map(|w| w.source_wait_until)
+            .map(|until| Duration::from_secs_f64((until - now).max(0.0)))
+            .min();
+
+        match (retry, source) {
+            (Some(retry), Some(source)) => Some(retry.min(source)),
+            (retry, source) => retry.or(source),
+        }
     }
 
     fn rest_pending(&self) -> bool {
@@ -665,8 +742,8 @@ impl Worker {
 
                 if self.rest_pending() {
                     self.mailbox.take_for(Duration::ZERO)
-                } else if self.retry_pending() {
-                    self.mailbox.take_for(RETRY_AFTER)
+                } else if let Some(wait) = self.own_wait() {
+                    self.mailbox.take_for(wait)
                 } else {
                     self.mailbox.take()
                 }
@@ -712,6 +789,8 @@ impl Worker {
             };
 
             if let Some(window) = self.windows.get_mut(&id) {
+                window.shown_by_ui = outcome == Some(FrameOutcome::Presented);
+
                 // Kept to be drawn again when something of the thread's own asks for it (glyphs that came, tiles
                 // to draw ahead). That is not an exposure of the window, which this frame may have been: drawn
                 // again with the flag, an image that has not changed is shown again at every one of those draws,
@@ -774,8 +853,8 @@ impl Worker {
 
         if self.rest_pending() || glyphs {
             RenderWake::Now
-        } else if self.retry_pending() {
-            RenderWake::After(RETRY_AFTER)
+        } else if let Some(wait) = self.own_wait() {
+            RenderWake::After(wait)
         } else {
             RenderWake::Idle
         }
@@ -844,6 +923,7 @@ fn show(
     match shown {
         Shown::Presented => {
             window.owes_show = false;
+            window.shown_at = Some(seconds_now());
 
             Some(FrameOutcome::Presented)
         }
