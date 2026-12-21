@@ -158,7 +158,10 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   are two: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
   device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized); and the DX12
   swapchain of a window shows an image that is not the window's size at its own size (`DXGI_SCALING_NONE`), where
-  it was stretched. To take another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again,
+  it was stretched. wgpu is built with its `static-dxc` feature: on Windows the shaders are compiled with DXC, linked into
+  the program (the crate `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built and needs Visual Studio
+  2022 17.11 or later), and not with FXC, the compiler that Windows has, which took a second over the renderer's main
+  shader. To take another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again,
   or drop those that it has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit,
   without the maintainer's agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
