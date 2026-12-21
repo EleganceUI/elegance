@@ -1,5 +1,5 @@
 //! What the process uses of the machine: the processor time it has had and the memory it holds.
-//! Where the system tells it, which is Linux for now; elsewhere there is no answer.
+//! Where the system tells it, which is Linux, macOS and Windows; elsewhere (the web) there is no answer.
 
 /// What the process has used so far.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -23,9 +23,172 @@ pub fn process_usage() -> Option<ProcessUsage> {
         })
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        macos::usage()
+    }
+
+    #[cfg(windows)]
+    {
+        windows::usage()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         None
+    }
+}
+
+/// The times of the process and its working set, from `kernel32`, which every program on Windows is linked with.
+#[cfg(windows)]
+mod windows {
+    use super::ProcessUsage;
+    use std::ffi::c_void;
+
+    /// `FILETIME`: hundreds of nanoseconds, in two halves.
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+
+    impl FileTime {
+        fn seconds(&self) -> f64 {
+            ((u64::from(self.high) << 32) | u64::from(self.low)) as f64 / 10_000_000.0
+        }
+    }
+
+    /// `PROCESS_MEMORY_COUNTERS`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct MemoryCounters {
+        size: u32,
+        page_faults: u32,
+        peak_working_set: usize,
+        working_set: usize,
+        quota_peak_paged_pool: usize,
+        quota_paged_pool: usize,
+        quota_peak_non_paged_pool: usize,
+        quota_non_paged_pool: usize,
+        pagefile: usize,
+        peak_pagefile: usize,
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentProcess() -> *mut c_void;
+        fn GetProcessTimes(
+            process: *mut c_void,
+            creation: *mut FileTime,
+            exit: *mut FileTime,
+            kernel: *mut FileTime,
+            user: *mut FileTime,
+        ) -> i32;
+        fn K32GetProcessMemoryInfo(
+            process: *mut c_void,
+            counters: *mut MemoryCounters,
+            size: u32,
+        ) -> i32;
+    }
+
+    pub(super) fn usage() -> Option<ProcessUsage> {
+        let (mut creation, mut exit, mut kernel, mut user) = Default::default();
+        let mut counters = MemoryCounters {
+            size: size_of::<MemoryCounters>() as u32,
+            ..MemoryCounters::default()
+        };
+
+        // SAFETY: the handle is the pseudo-handle of this process, which needs no closing, and the structures are the
+        // system's, which the calls fill; the size of the counters is given in them and as the last argument.
+        let read = unsafe {
+            let process = GetCurrentProcess();
+
+            GetProcessTimes(process, &mut creation, &mut exit, &mut kernel, &mut user) != 0
+                && K32GetProcessMemoryInfo(process, &mut counters, counters.size) != 0
+        };
+
+        read.then(|| ProcessUsage {
+            cpu_seconds: kernel.seconds() + user.seconds(),
+            resident_bytes: counters.working_set as u64,
+        })
+    }
+}
+
+/// The time from `getrusage` and the resident memory from the kernel's basic information of the task, both of the
+/// system's C library, which every program on macOS is linked with.
+#[cfg(target_os = "macos")]
+mod macos {
+    use super::ProcessUsage;
+
+    /// `struct timeval`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct TimeVal {
+        seconds: i64,
+        microseconds: i32,
+    }
+
+    /// `struct rusage`: the two times, and fourteen counters that are not read.
+    #[repr(C)]
+    #[derive(Default)]
+    struct ResourceUsage {
+        user: TimeVal,
+        system: TimeVal,
+        counters: [i64; 14],
+    }
+
+    /// `struct mach_task_basic_info`.
+    #[repr(C)]
+    #[derive(Default)]
+    struct TaskBasicInfo {
+        virtual_size: u64,
+        resident_size: u64,
+        resident_size_max: u64,
+        user_time: [i32; 2],
+        system_time: [i32; 2],
+        policy: i32,
+        suspend_count: i32,
+    }
+
+    const RUSAGE_SELF: i32 = 0;
+    const MACH_TASK_BASIC_INFO: u32 = 20;
+    /// The size of `TaskBasicInfo` in 32-bit words, which `task_info` is given and fills up to.
+    const BASIC_INFO_WORDS: u32 = (size_of::<TaskBasicInfo>() / size_of::<i32>()) as u32;
+
+    unsafe extern "C" {
+        fn getrusage(who: i32, usage: *mut ResourceUsage) -> i32;
+        /// The port of this task, which `mach_task_self()` reads.
+        static mach_task_self_: u32;
+        fn task_info(task: u32, flavor: u32, info: *mut TaskBasicInfo, count: *mut u32) -> i32;
+    }
+
+    pub(super) fn usage() -> Option<ProcessUsage> {
+        let mut times = ResourceUsage::default();
+
+        // SAFETY: the structure is the system's `rusage`, which the call fills.
+        if unsafe { getrusage(RUSAGE_SELF, &mut times) } != 0 {
+            return None;
+        }
+
+        let mut info = TaskBasicInfo::default();
+        let mut count = BASIC_INFO_WORDS;
+
+        // SAFETY: the port is this task's, and the structure is `mach_task_basic_info`, of `count` words.
+        let read =
+            unsafe { task_info(mach_task_self_, MACH_TASK_BASIC_INFO, &mut info, &mut count) };
+
+        if read != 0 {
+            return None;
+        }
+
+        let seconds =
+            |time: &TimeVal| time.seconds as f64 + f64::from(time.microseconds) / 1_000_000.0;
+
+        Some(ProcessUsage {
+            cpu_seconds: seconds(&times.user) + seconds(&times.system),
+            resident_bytes: info.resident_size,
+        })
     }
 }
 
@@ -69,12 +232,21 @@ mod tests {
         assert_eq!(cpu_seconds_of("garbage"), None);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn a_running_process_has_used_some_time_and_holds_some_memory() {
-        let usage = process_usage().expect("Linux says");
+        // Some work, so that the time is more than none however coarse the clock of the system is.
+        let mut sum = 0_u64;
+
+        for index in 0..20_000_000_u64 {
+            sum = sum.wrapping_add(std::hint::black_box(index));
+        }
+
+        std::hint::black_box(sum);
+
+        let usage = process_usage().expect("the system says");
 
         assert!(usage.resident_bytes > 100_000);
-        assert!(usage.cpu_seconds >= 0.0);
+        assert!(usage.cpu_seconds > 0.0, "{usage:?}");
     }
 }

@@ -256,9 +256,9 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - F7 (or Ctrl+F12, which some desktops take) shows or hides the performance overlay in every window of an app (`elg-app/src/perf_overlay/`): a graph of the
   last frame times, the rate, the median, 1 % and 0.1 % lows, the worst frame, the jitter and the late frames, frames built
   against shown, what each stage took (the UI build, the render thread's submit and present, the GPU where the adapter
-  says), the process's CPU and memory (Linux), and the adapter. The render thread stamps each image it shows with its times
-  (`FrameResult::timings`). The numbers and their text change four times a second, and are shaped once for each change,
-  not for each frame. `ELG_PERF_OVERLAY=1` has it on from the start.
+  says), the process's CPU and memory (Linux, macOS and Windows), and the adapter. The render thread stamps each image
+  it shows with its times (`FrameResult::timings`). The numbers and their text change four times a second, and are
+  shaped once for each change, not for each frame. `ELG_PERF_OVERLAY=1` has it on from the start.
 - `ELG_PROFILE=1` makes a desktop app say on stderr, each second and for each thread, how often its zones (`elg_zone!`:
   `turn`, `build frame`, `layout`, `paint`, `render round`, `present`, ...) ran and for how long in all, and the longest.
   Zones are inclusive. It is how to tell the UI thread from the render thread when something is slow. Each second a thread's line shows its eight longest zones and, after them, every zone whose name begins with
