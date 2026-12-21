@@ -13,6 +13,8 @@ mod linux;
 mod macos;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod nv12;
+#[cfg(windows)]
+mod windows;
 
 /// The backend of this system, or none where there is nothing to give yet.
 pub fn backend() -> Option<Arc<dyn MediaBackend>> {
@@ -26,7 +28,12 @@ pub fn backend() -> Option<Arc<dyn MediaBackend>> {
         Some(Arc::new(macos::MacMedia))
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    #[cfg(windows)]
+    {
+        Some(Arc::new(windows::WindowsMedia))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     {
         None
     }

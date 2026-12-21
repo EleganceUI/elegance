@@ -1,7 +1,9 @@
-//! Videos played by the system's own player (AVFoundation on macOS), through the backend of this system: a file of a
-//! second with sound (`support/media/second.mp4`, H.264 and AAC, 64 by 48 pixels at 15 pictures a second, which the
-//! system decodes without anything installed), played to its end, looped, and files that fail. Linux plays videos
-//! with GStreamer, which `video_playback` tests with files it makes.
+//! Videos played by the system's own player (AVFoundation on macOS, Media Foundation on Windows), through the backend
+//! of this system: a file of a second with sound (`support/media/second.mp4`, H.264 and AAC, 64 by 48 pixels at 15
+//! pictures a second, which both systems decode without anything installed), played to its end, looped, and files
+//! that fail. Linux plays videos with GStreamer, which `video_playback` tests with files it makes. Where Media
+//! Foundation is not installed (an N edition of Windows, Windows Server without its feature) the tests say so and end
+//! well, and fail when `ELG_MEDIA_REQUIRED=1`.
 //!
 //! One program that runs its tests in turn on the main thread, and runs the main thread's loop while it waits, as an
 //! app's main thread does: AVFoundation tells what becomes of a player on the main queue.
@@ -83,12 +85,16 @@ fn a_video_opens_paused_and_knows_its_length_and_the_size_of_its_picture() {
         player.duration()
     );
 
-    // The first picture is there, as NV12, though it has not been played.
+    // The first picture is there, though it has not been played: NV12 from AVFoundation, BGRA from Media Foundation.
     let frame = player.feed().source().frame().expect("the first picture");
+    let length = match frame.format {
+        PixelFormat::Nv12 => 64 * 48 + 64 * 24,
+        PixelFormat::Bgra => 64 * 48 * 4,
+        other => panic!("a picture of {other:?}"),
+    };
 
-    assert_eq!(frame.format, PixelFormat::Nv12);
     assert_eq!((frame.width, frame.height), (64, 48));
-    assert_eq!(frame.pixels.len(), 64 * 48 + 64 * 24);
+    assert_eq!(frame.pixels.len(), length);
 }
 
 fn a_video_plays_to_its_end_and_stops_and_can_be_played_again() {
@@ -232,8 +238,33 @@ const TESTS: &[Test] = &[
     ),
 ];
 
-#[cfg(target_os = "macos")]
+/// Whether the system has its player: Windows may not have Media Foundation.
+fn has_a_player() -> bool {
+    let player = open(&second());
+
+    pump_until(20, || player.is_ready() || !player.error().is_empty());
+
+    let missing = player
+        .error()
+        .contains("Media Foundation is not on this system");
+
+    if missing && std::env::var_os("ELG_MEDIA_REQUIRED").is_some() {
+        panic!("ELG_MEDIA_REQUIRED is set and {}", player.error());
+    }
+
+    if missing {
+        println!("video_files: {}, skipping", player.error());
+    }
+
+    !missing
+}
+
+#[cfg(any(target_os = "macos", windows))]
 fn main() {
+    if !has_a_player() {
+        return;
+    }
+
     let mut failed = 0;
 
     for (name, test) in TESTS {
@@ -253,9 +284,9 @@ fn main() {
 }
 
 /// Linux plays videos with GStreamer, which `video_playback` tests.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 fn main() {
-    let _ = TESTS;
+    let _ = (TESTS, has_a_player);
 
-    println!("video_files: the system's own player is tested on macOS");
+    println!("video_files: the system's own player is tested on macOS and Windows");
 }
