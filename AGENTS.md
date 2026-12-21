@@ -34,7 +34,7 @@ change; they say what is settled, how the code is built, and how work gets check
   leaves out), `assets/` and `fonts/` that the page fetches, compressed copies, `manifest.json`, `_headers` and a
   `Caddyfile`. The page runs the loop a turn at a time (`SteppedRun`). Image decoders are features of `elg-media`
   (`image-jpeg`, `image-gif`, ...; PNG is always built): a crate takes `elg-media` without its defaults, and an
-  example names the `elegance` features its page has (`features = [...]` in its `[package.metadata.web.<example>]`).
+  example names the `eleganceui` features its page has (`features = [...]` in its `[package.metadata.web.<example>]`).
   `cargo xtask web-perf` loads the page on a slowed network and CPU and prints marks and zones (needs Node and a
   Chromium; its numbers compare one change with the next). The `wasm-bindgen` CLI must be the version `Cargo.lock` has
   for the library. The window follows the system's colour scheme (`Window::dark_mode`, `Event::DarkModeChanged`) and
@@ -67,14 +67,14 @@ cycle or an upward dependency is a design error to fix, not to work around.
 | `elg-platform` | the platform: the interface of windows and input, `desktop` (file dialogs, notifications, badge and progress, tray icon, behind a `DesktopBackend`), and with the `system` feature what talks to each system: `windowing` (winit), `desktop::native` and `media` (cameras and video, behind `elg-media`'s `MediaBackend`) |
 | `elg-ui` | elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | the app, windows and the run loop |
-| `elegance-wgpu` | a companion of the facade, above `elegance`: shows what an app draws with wgpu in a `GpuImageView`, through memory that the app's device and the renderer's share. A core that knows no graphics API, and a backend for each (Vulkan, Metal, DX12) that makes the shareable image and the payload that the importers of `elg-platform`'s `gpu_image` take |
+| `eleganceui-wgpu` | a companion of the facade, above `eleganceui`: shows what an app draws with wgpu in a `GpuImageView`, through memory that the app's device and the renderer's share. A core that knows no graphics API, and a backend for each (Vulkan, Metal, DX12) that makes the shareable image and the payload that the importers of `elg-platform`'s `gpu_image` take |
 
-`elegance-macros` depends on no crate of this workspace, so any crate may use its attributes: `elg-ui` marks its
+`eleganceui-macros` depends on no crate of this workspace, so any crate may use its attributes: `elg-ui` marks its
 extension traits and builders with `#[crate::dot_helpers]`, which makes the typed helpers (`__elg_dot_<method>_<index>`)
 that `elg!` asks for the type of a leading-dot argument; a new extension trait of `elg-ui` needs the attribute and a
-place in `__private::traits` of the facade (`crates/elegance-macros/tests/helper_coverage.rs` checks both).
+place in `__private::traits` of the facade (`crates/eleganceui-macros/tests/helper_coverage.rs` checks both).
 
-Beside them, `elegance` is the facade that apps use, `elegance-macros` holds its macros, and `examples/` is a
+Beside them, `eleganceui` is the facade that apps use, `eleganceui-macros` holds its macros, and `examples/` is a
 package of apps (`counter`, `hotpatch`, and the ports of the examples repository, such as `wgpu-direct`) for the tests and the tools; nothing depends on it, which `dx` needs.
 Hot reload is hot patching: an app built with the `hotreload` feature of `elg-app` is patched while it runs
 by `dx serve --hot-patch` (`subsecond`), and there is no module that is loaded again.
@@ -89,7 +89,7 @@ seams of `elg-core` (and its check that unwinding is on, which the web has not),
 `graphics/icons.rs` (embedded everywhere but the web, where they are fetched unless `embedded-icons` is on) and of the
 extended Inter and JetBrains Mono in `text/bundled.rs` (fetched on the web, where the system has no fonts for them; the Latin fonts there are the ones without outlines), and in
 `elg-app`, where `lib.rs` leaves out the modules of the desktop (`native`, `fonts`) and `web.rs` is the page's.
-`elegance-wgpu`, the producer side of what `elg-platform`'s `gpu_image` imports, is the one other crate that names an operating
+`eleganceui-wgpu`, the producer side of what `elg-platform`'s `gpu_image` imports, is the one other crate that names an operating
 system, in one file: `backends/mod.rs` says which of its backends (one module for each graphics API) are built for which target,
 and everything else in the crate follows the API of the adapter at run time. `elg-platform`'s `gpu_image/mod.rs` does the same for
 the importers.
@@ -139,7 +139,7 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   that its bytecode was made from, the compiler and whether it compiled for debugging included. On Windows the shaders
   are compiled with FXC, the compiler that Windows has, which took a second over the renderer's main shader: the
   renderer's own come compiled in the program (`elg-platform`'s `gpu_image/dx12/shaders.bin`, given to each device as
-  it is made), and the `dxc` feature of `elegance` compiles the rest with DXC linked in (wgpu's `static-dxc`: the crate
+  it is made), and the `dxc` feature of `eleganceui` compiles the rest with DXC linked in (wgpu's `static-dxc`: the crate
   `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built, and it needs the "C++ ATL" component of
   Visual Studio 2022 17.11 or later, which is why it is not on by default). To take another wgpu, extract its wgpu-hal
   into `third_party/wgpu-hal` and make the changes again,

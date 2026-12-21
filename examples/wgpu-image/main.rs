@@ -1,6 +1,6 @@
 // Pure-Rust CPU-readback cube: drag to rotate, scroll to zoom.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 use std::{cell::Cell, process::ExitCode, rc::Rc};
 
 mod renderer;

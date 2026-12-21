@@ -42,9 +42,9 @@ fn wasm_check() -> bool {
             "--target",
             target,
             "-p",
-            "elegance",
+            "eleganceui",
             "-p",
-            "elegance-examples",
+            "eleganceui-examples",
         ],
     );
 

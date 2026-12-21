@@ -1,6 +1,6 @@
 //! The witnesses that `elg!` asks for the type a leading-dot name is looked up in. They are here, at
 //! the bottom, so that every crate that has modifiers can say what its parameters take (see
-//! `elegance_macros::dot_helpers`); what makes the names is in the `elegance` crate.
+//! `eleganceui_macros::dot_helpers`); what makes the names is in the `eleganceui` crate.
 
 /// A zero-sized argument-type witness used to resolve leading-dot namespaces.
 ///

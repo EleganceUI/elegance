@@ -4,8 +4,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use elegance::{Error, ErrorKind, GpuImage, PixelSize};
-use elegance_wgpu::{
+use eleganceui::{Error, ErrorKind, GpuImage, PixelSize};
+use eleganceui_wgpu::{
     Bridge, Config, Error as BridgeError, GpuImageError, GpuImageOrigin, RenderAttachments,
     request_adapter, wgpu,
 };

@@ -16,8 +16,8 @@
 // builder methods of `Highlight`, the options `highlighted_with` takes. It works where the
 // expression is still a `Card`: put it before modifiers that make the card a plain `View`.
 
-use elegance::dsl::ElgChildren;
-use elegance::prelude::*;
+use eleganceui::dsl::ElgChildren;
+use eleganceui::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, DotValues)]
 pub enum Density {

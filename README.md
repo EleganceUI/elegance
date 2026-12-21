@@ -29,7 +29,7 @@ This repository is the pure-Rust rewrite of the C++ framework of the same name. 
 workspace with one crate for each layer, and its goal is feature parity with the original.
 
 ```rust
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 fn Counter() -> impl IntoView {
@@ -78,7 +78,7 @@ An app is written once. `App::run()` starts it on every platform; in a page it g
   dialogs, notifications, a tray icon, and a native menu bar on macOS and Windows.
 - **Accessibility.** Screen reader support through [AccessKit](https://accesskit.dev) on each
   system.
-- **wgpu interop.** [`elegance-wgpu`](crates/elegance-wgpu) shows what your own wgpu code draws in
+- **wgpu interop.** [`eleganceui-wgpu`](crates/eleganceui-wgpu) shows what your own wgpu code draws in
   a view, through memory that your device and the renderer share, without a copy through the CPU.
 - **Hot patching.** `dx serve --hot-patch` swaps the code of a running app.
 - **Tools built in.** An inspector (F12) and a performance overlay (F7).
@@ -104,7 +104,7 @@ The [`examples/`](examples) package holds apps to start from, from the smallest 
 and `wgpu-direct`. Run one with:
 
 ```sh
-cargo run -p elegance-examples --example counter
+cargo run -p eleganceui-examples --example counter
 ```
 
 To see one in a browser:
@@ -170,9 +170,9 @@ The crates depend only on those above them in this table.
 | `elg-ui` | Elements, layout, events, focus, views, styles, accessibility |
 | `elg-app` | The app, its windows and the run loop |
 
-Beside them, [`elegance`](crates/elegance) is the facade that apps use,
-[`elegance-macros`](crates/elegance-macros) holds `elg!` and the attributes,
-[`elegance-wgpu`](crates/elegance-wgpu) shows your own wgpu rendering in a view, `examples/` holds the
+Beside them, [`eleganceui`](crates/eleganceui) is the facade that apps use,
+[`eleganceui-macros`](crates/eleganceui-macros) holds `elg!` and the attributes,
+[`eleganceui-wgpu`](crates/eleganceui-wgpu) shows your own wgpu rendering in a view, `examples/` holds the
 sample apps, `xtask/` the build tasks, and `third_party/` the patched `wgpu-hal` and `winit` that
 the build uses.
 

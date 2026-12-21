@@ -2,7 +2,7 @@
 
 use std::process::ExitCode;
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[derive(Clone, PartialEq)]
 struct Game {

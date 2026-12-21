@@ -1,7 +1,7 @@
 // A circle with someone's initials. `size` defaults to a number; `color` is an `Option`, which
 // defaults to `None` by itself, and callers pass a plain `Color` (it converts into `Some`).
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 pub fn Avatar(

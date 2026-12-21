@@ -1,6 +1,6 @@
 // The page: owns the state, and passes it down to the components as props.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 use crate::components::{Badge, Card, Density, Member, MemberRow, Outlined, Role, SettingRow};
 

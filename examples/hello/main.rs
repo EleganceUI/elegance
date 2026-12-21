@@ -5,7 +5,7 @@ mod root;
 
 use std::process::ExitCode;
 
-use elegance::{App, Error, WindowDesc};
+use eleganceui::{App, Error, WindowDesc};
 
 fn main() -> Result<ExitCode, Error> {
     App::new()

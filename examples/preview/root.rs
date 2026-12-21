@@ -1,6 +1,6 @@
 // The root component: the whole window's content.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 use crate::components::ProfileCard;
 

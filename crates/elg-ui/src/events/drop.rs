@@ -32,7 +32,7 @@ impl DropOptions {
         Self::default()
     }
 
-    /// Takes files that are dropped on the view. `elegance::desktop::read_file` reads them on every platform: in a
+    /// Takes files that are dropped on the view. `eleganceui::desktop::read_file` reads them on every platform: in a
     /// page, which is given a dropped file's bytes and not where it is, a path is one of the page's own.
     pub fn files(mut self, action: impl FnMut(&[PathBuf], Point) + 'static) -> Self {
         let action = RefCell::new(action);

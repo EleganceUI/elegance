@@ -11,7 +11,7 @@ mod root;
 
 use std::process::ExitCode;
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 fn main() -> Result<ExitCode, Error> {
     let previews = std::env::args().nth(1).as_deref() == Some("previews");

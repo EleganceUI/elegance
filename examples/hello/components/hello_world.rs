@@ -1,6 +1,6 @@
 // A component with a prop (`msg`) and some state of its own (`count`).
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 pub fn HelloWorld(msg: String) -> impl IntoView {

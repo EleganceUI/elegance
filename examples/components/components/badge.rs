@@ -5,7 +5,7 @@
 // - `tone` is optional, defaulting to `.neutral`. `Tone` derives `DotValues`, so callers write
 //   `tone: .success` instead of `tone: Tone::Success`.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, DotValues)]
 pub enum Tone {
