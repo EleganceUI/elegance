@@ -419,12 +419,22 @@ impl Shared {
         let text_input = known.as_ref().is_some_and(|w| w.text_input.get());
 
         match event {
-            WindowEvent::KeyboardInput { event: key, .. } => {
+            WindowEvent::KeyboardInput {
+                event: key,
+                is_synthetic,
+                ..
+            } => {
+                let pressed = key.state == ElementState::Pressed;
+
+                if !crate::translate::key_is_told(pressed, *is_synthetic) {
+                    return Vec::new();
+                }
+
                 let location = key.location;
                 let by_meaning = key.key_without_modifiers();
 
                 key_events(
-                    key.state == ElementState::Pressed,
+                    pressed,
                     key_of(&by_meaning, location),
                     key.repeat,
                     key.text.as_deref(),
