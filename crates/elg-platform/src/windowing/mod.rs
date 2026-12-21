@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 mod access;
 mod access_adapter;
+mod background;
 mod chrome;
 mod cloak;
 mod composition;
@@ -258,6 +259,19 @@ impl Window for WinitWindow {
         }
 
         self.window.set_visible(true);
+        background::shown(&self.window);
+    }
+
+    fn set_background(&self, color: elg_paint::Color) {
+        background::set(&self.window, color);
+    }
+
+    fn hands_first_frame_over(&self) -> bool {
+        !self.shown.get()
+            && self
+                .composition
+                .as_ref()
+                .is_some_and(|composition| composition.copies_frames())
     }
 
     fn show_unseen(&self) {

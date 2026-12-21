@@ -57,6 +57,70 @@ fn the_first_frame_is_in_the_window_before_it_is_shown_and_the_run_ends_when_the
 }
 
 #[test]
+fn a_window_that_hands_its_first_frame_over_is_shown_and_then_given_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+
+    h.control.initial_hands_first_frame_over.set(true);
+    h.app.window(
+        desc(),
+        Counting::new(Rc::default(), move |_, _| {
+            handle.quit();
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+
+    let log = h.control.log(WindowId(1));
+
+    // Held by the render thread, not presented while the window was hidden, and presented once it was shown.
+    assert_eq!(held_in(&h.shown, 1), 1);
+    assert_eq!(log.images_when_shown.get(), Some(0));
+    assert!(h.images(1) >= 1);
+}
+
+#[test]
+fn the_window_system_is_told_the_colour_of_the_frames_before_the_window_is_shown() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let handle = h.app.handle();
+    let color = elg_paint::Color::new(0.2, 0.3, 0.4, 1.0);
+
+    h.app.window(
+        desc().background(color),
+        Counting::new(Rc::default(), move |_, _| {
+            handle.quit();
+
+            false
+        }),
+    );
+    h.app.window(
+        desc().transparent(true),
+        Counting::new(Rc::default(), |_, _| false),
+    );
+
+    assert!(h.run().is_ok());
+
+    // Once, as it does not change; and a window that shows what is behind it has no colour to tell.
+    assert_eq!(
+        *h.control.log(WindowId(1)).backgrounds.borrow(),
+        vec![color]
+    );
+    assert!(h.control.log(WindowId(2)).backgrounds.borrow().is_empty());
+}
+
+#[test]
 fn a_window_that_changes_size_gets_a_frame_of_the_size_it_has() {
     if !have_gpu() {
         return;

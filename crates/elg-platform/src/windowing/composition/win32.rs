@@ -107,6 +107,13 @@ impl Composition {
         self.shared.composing.load(Ordering::Relaxed) && !self.shared.broken.load(Ordering::Relaxed)
     }
 
+    /// Whether a frame handed over can be copied into the window's own surface: nothing has failed. The surface may not
+    /// be made yet; where it is not made from the visual (a backend other than DX12), what is handed over is an image of
+    /// the swapchain of the window, presented as it would have been.
+    pub(in super::super) fn copies_frames(&self) -> bool {
+        !self.shared.broken.load(Ordering::Relaxed)
+    }
+
     /// Says whether Windows' modal loop of a move or a resize is running for the window: while it is, an image
     /// presented through wgpu (one that the render thread draws of its own, as the tiles of a scroll view drawn ahead)
     /// does not put the visual back.

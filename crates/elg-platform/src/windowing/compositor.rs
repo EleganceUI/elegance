@@ -105,6 +105,28 @@ pub(super) fn set_clear(window: u32, clear: bool) -> bool {
     .is_some()
 }
 
+/// Makes `rgb` the background pixel of the X window `window`, with which the server paints what of it nothing else
+/// draws, and paints it with it now. The pixel is the colour's in the 24 bits of a true-colour visual (red in the high
+/// byte), which an opaque window of winit has.
+#[cfg(target_os = "linux")]
+pub(super) fn set_background(window: u32, [r, g, b]: [u8; 3]) {
+    use x11rb::connection::Connection;
+    use x11rb::protocol::xproto::ChangeWindowAttributesAux;
+
+    let pixel = u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b);
+
+    let _ = with_connection(|connection, _| {
+        connection
+            .change_window_attributes(
+                window,
+                &ChangeWindowAttributesAux::new().background_pixel(pixel),
+            )
+            .ok()?;
+        connection.clear_area(false, window, 0, 0, 0, 0).ok()?;
+        connection.flush().ok()
+    });
+}
+
 /// Whether popups may be windows of their own on X11: a compositing manager runs, or the server cannot be asked,
 /// which is how it was before this was asked.
 pub(super) fn allows_popup_windows() -> bool {

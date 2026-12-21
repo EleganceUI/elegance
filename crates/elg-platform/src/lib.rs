@@ -313,6 +313,20 @@ pub trait Window {
     /// and [`show`](Self::show) lets it be seen. Nothing elsewhere: the window is drawn in while it is hidden.
     fn show_unseen(&self) {}
 
+    /// The colour that the window system shows in the window where the app has no frame: before the first frame is
+    /// shown, while the window opens and closes, and past a frame that is smaller than the window. A colour that is not
+    /// opaque is not taken: a window that shows what is behind it has none. Nothing where the window system shows
+    /// nothing of a window without a frame.
+    fn set_background(&self, _color: elg_paint::Color) {}
+
+    /// Whether the first frame of the window, drawn while it is hidden, is held for the thread of the window to present
+    /// as the window is shown (`hand_over` of the render thread's frame), and not presented by the render thread. Where
+    /// the window system shows the window's own surface, and not the app's, as it composes a window that it shows anew
+    /// (Windows, where the frame is copied into that surface), the window then comes up with its first frame in it.
+    fn hands_first_frame_over(&self) -> bool {
+        false
+    }
+
     fn hide(&self);
 
     /// Whether the window has a clock: it says when the display is ready for the next frame of the window

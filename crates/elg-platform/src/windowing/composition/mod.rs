@@ -48,6 +48,10 @@ impl Composition {
         match *self {}
     }
 
+    pub(super) fn copies_frames(&self) -> bool {
+        match *self {}
+    }
+
     pub(super) fn set_stepping(&self, _stepping: bool) {
         match *self {}
     }

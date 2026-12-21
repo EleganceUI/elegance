@@ -52,6 +52,11 @@ pub struct WindowLog {
     pub images_when_shown: Cell<Option<u64>>,
     /// How many images had been shown in it when it was put on the screen unseen.
     pub images_when_put_up_unseen: Cell<Option<u64>>,
+    /// The colours that the window system was told to show where the window has no frame, in order.
+    pub backgrounds: RefCell<Vec<elg_paint::Color>>,
+    /// Whether the window's first frame is held for the thread of the window to present as it is shown, which a test
+    /// says.
+    pub hands_first_frame_over: Cell<bool>,
     /// The requests to be fullscreen or not, as the app made them.
     pub fullscreen_requests: RefCell<Vec<bool>>,
     /// What the title bar was asked to do: minimize or toggle maximize; and the icon, to ask for attention.
@@ -168,6 +173,14 @@ impl Window for FakeWindow {
         }
     }
 
+    fn set_background(&self, color: elg_paint::Color) {
+        self.log.backgrounds.borrow_mut().push(color);
+    }
+
+    fn hands_first_frame_over(&self) -> bool {
+        self.log.hands_first_frame_over.get() && !self.log.shown.get()
+    }
+
     fn hide(&self) {
         self.log.shown.set(false);
     }
@@ -267,6 +280,9 @@ pub struct Control {
     /// Whether a window made from now on has a clock of the window system's own: it is told of its ticks only
     /// when a test sends `Event::FrameDue`.
     pub initial_frame_clock: Cell<bool>,
+    /// Whether a window made from now on has its first frame held for the thread of the window to present as it is
+    /// shown.
+    pub initial_hands_first_frame_over: Cell<bool>,
     /// The accent colour that the fake system has, and how many times the app asked for it.
     pub accent: Cell<Option<Color>>,
     pub accent_asked: Cell<u32>,
@@ -477,6 +493,8 @@ impl Platform for FakePlatform {
             .set(self.control.initial_refresh_millihertz.get());
         log.has_frame_clock
             .set(self.control.initial_frame_clock.get());
+        log.hands_first_frame_over
+            .set(self.control.initial_hands_first_frame_over.get());
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let position = Rc::new(Cell::new(desc.position));
@@ -668,7 +686,8 @@ impl WindowContent for Counting {
             scene: Scene {
                 size: request.size,
                 scale: request.scale,
-                background: Color::BLACK,
+                // The window's colour where it was asked for one, as a view's content draws it.
+                background: request.background.unwrap_or(Color::BLACK),
                 commands: vec![bar],
             },
             animating,

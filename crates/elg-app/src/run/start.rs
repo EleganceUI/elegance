@@ -72,6 +72,7 @@ impl Run<'_> {
             see_through: desc.transparent || popup_made,
             draws_clear: desc.transparent || popup_made,
             background: None,
+            background_told: None,
             opacity: 1.0,
             frame: CustomFrame::new(desc.title_bar, desc.resizable, elg_core::Os::current()),
             pointer: None,
@@ -186,9 +187,7 @@ impl Run<'_> {
         let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();
 
         for id in ids {
-            if let Some(window) = self.platform().window(id) {
-                window.show();
-            }
+            self.show_window(id);
         }
     }
 }

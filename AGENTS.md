@@ -288,8 +288,12 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   closes, before the render thread lets go of its surface (`take_down` in `elg-app`'s `run/render_thread.rs`). X11
   keeps nothing that is drawn in a window that is not mapped: there `Window::show_unseen`, which the app calls before
   the first frame, maps the window and has the compositing manager draw it see-through until it is shown
-  (`elg-platform`'s `windowing/cloak`); elsewhere it does nothing. Without that, the window systems showed a new window
-  blank and white for some frames.
+  (`elg-platform`'s `windowing/cloak`); elsewhere it does nothing. The window system is told the colour of the window's
+  frames (`Window::set_background`, `windowing/background`: the class's brush on Windows, `backgroundColor` on macOS,
+  the background pixel on X11), which it shows where the window has no frame. On Windows, which shows the window's own
+  surface and not the visual of its frames as it composes a window it opens, the first frame is held by the render
+  thread (`Window::hands_first_frame_over`) and copied into that surface as the window is shown (the copy of the modal
+  loop, below). Without that, Windows showed a new window and one that closed white.
 - A window that the person resizes is shown in step with its size: while the window system changes the window and waits
   (`Window::frames_in_step`: AppKit's live resize on macOS, the modal loop of a move or a resize on Windows, in
   `elg-platform`'s `windowing/live_resize`), the platform asks for the frame of each new size inside its handling of the

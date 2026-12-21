@@ -88,6 +88,8 @@ impl Run<'_> {
             built.scene.commands.extend(commands);
         }
 
+        self.tell_background(index, built.scene.background);
+
         let live = &mut self.live[index];
 
         live.animating = built.animating;
@@ -109,8 +111,10 @@ impl Run<'_> {
             .and_then(|platform| platform.window(id))
             .map_or((false, false), |window| {
                 let in_step = window.frames_in_step();
+                // The first frame of a window that is not shown yet is held where the window shows it as it is shown.
+                let first = window.hands_first_frame_over();
 
-                (in_step, in_step && window.hands_frames_over())
+                (in_step, (in_step && window.hands_frames_over()) || first)
             });
 
         frame.hand_over = hand_over;
@@ -231,6 +235,42 @@ impl Run<'_> {
             if !self.in_change() {
                 self.platform().commit_shown();
             }
+        }
+    }
+
+    /// Tells the window system the colour of the window's frames, when it changed, for it to show where the window has
+    /// no frame (as it opens and closes). Not of a window that shows what is behind it.
+    fn tell_background(&mut self, index: usize, background: elg_paint::Color) {
+        let live = &mut self.live[index];
+
+        if live.see_through || live.background_told == Some(background) {
+            return;
+        }
+
+        live.background_told = Some(background);
+
+        let id = live.id;
+
+        if let Some(window) = self.platform().window(id) {
+            window.set_background(background);
+        }
+    }
+
+    /// Shows a window, and presents the first frame that the render thread held for it to be shown with
+    /// (`Window::hands_first_frame_over`) at once after, before the window system composes it.
+    pub(super) fn show_window(&mut self, id: WindowId) {
+        let held = self
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.take_held(render_id(id)));
+
+        if let Some(window) = self.platform().window(id) {
+            window.show();
+        }
+
+        if let Some(image) = held {
+            image.present();
+            self.platform().commit_shown();
         }
     }
 

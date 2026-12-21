@@ -140,10 +140,7 @@ impl Run<'_> {
         let last = self.live[index].last_frame;
 
         self.wait_render(last, self.app.first_frame_timeout.get());
-
-        if let Some(window) = self.platform().window(id) {
-            window.show();
-        }
+        self.show_window(id);
     }
 
     /// Takes the window of a popup away, as its views asked.

@@ -207,6 +207,8 @@ struct Live {
     draws_clear: bool,
     /// The colour the window was asked to have where no view draws.
     background: Option<elg_paint::Color>,
+    /// The colour of its frames that the window system was last told, to show where the window has no frame.
+    background_told: Option<elg_paint::Color>,
     /// How opaque the whole window is.
     opacity: f32,
     /// What presses in the window do before they are the content's, where the app gives it a frame.
