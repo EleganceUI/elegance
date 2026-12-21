@@ -17,7 +17,7 @@ symphonia.workspace = true
 [features]
 # What an app that has no use for the formats leaves out: a decoder of each is code that the page of a
 # web app downloads. PNG is always there. The crates above take this one without the default, and
-# `elegance` turns the formats on again (its `default`).
+# `eleganceui` turns the formats on again (its `default`).
 default = ["image-jpeg", "image-gif", "image-webp", "image-bmp", "image-tiff", "image-ico"]
 image-jpeg = ["image/jpeg"]
 image-gif = ["image/gif"]

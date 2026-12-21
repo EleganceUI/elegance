@@ -260,7 +260,7 @@ fn feature_args(named: Option<&[String]>, webgl: bool) -> Vec<String> {
     if let Some(names) = named {
         args.push("--no-default-features".to_owned());
 
-        features.extend(names.iter().map(|name| format!("elegance/{name}")));
+        features.extend(names.iter().map(|name| format!("eleganceui/{name}")));
     }
 
     if webgl {
@@ -298,7 +298,7 @@ fn build_variant(options: &Options, variant: &Variant, target: &Path, out: &Path
     let profile = if options.release { "web" } else { "debug" };
     let mut cargo = Command::new("cargo");
 
-    cargo.args(["build", "--target", TARGET, "-p", "elegance-examples"]);
+    cargo.args(["build", "--target", TARGET, "-p", "eleganceui-examples"]);
     cargo.args(["--example", &options.example]);
 
     if options.release {
@@ -427,14 +427,18 @@ mod tests {
 
         assert_eq!(
             feature_args(Some(&inspector), false),
-            ["--no-default-features", "--features", "elegance/inspector"]
+            [
+                "--no-default-features",
+                "--features",
+                "eleganceui/inspector"
+            ]
         );
         assert_eq!(
             feature_args(Some(&inspector), true),
             [
                 "--no-default-features",
                 "--features",
-                "elegance/inspector,webgl"
+                "eleganceui/inspector,webgl"
             ]
         );
         assert_eq!(

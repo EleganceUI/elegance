@@ -1097,10 +1097,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
-name = "elegance"
+name = "eleganceui"
 version = "0.1.0"
 dependencies = [
- "elegance-macros",
+ "eleganceui-macros",
  "elg-animation",
  "elg-app",
  "elg-core",
@@ -1113,11 +1113,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "elegance-examples"
+name = "eleganceui-examples"
 version = "0.1.0"
 dependencies = [
- "elegance",
- "elegance-wgpu",
+ "eleganceui",
+ "eleganceui-wgpu",
  "elg-geometry",
  "elg-paint",
  "pollster 0.4.0",
@@ -1125,7 +1125,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "elegance-macros"
+name = "eleganceui-macros"
 version = "0.1.0"
 dependencies = [
  "proc-macro2",
@@ -1134,11 +1134,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "elegance-wgpu"
+name = "eleganceui-wgpu"
 version = "0.1.0"
 dependencies = [
  "ash",
- "elegance",
+ "eleganceui",
  "elg-core",
  "elg-geometry",
  "elg-paint",
@@ -1368,7 +1368,7 @@ dependencies = [
 name = "elg-ui"
 version = "0.1.0"
 dependencies = [
- "elegance-macros",
+ "eleganceui-macros",
  "elg-animation",
  "elg-core",
  "elg-geometry",

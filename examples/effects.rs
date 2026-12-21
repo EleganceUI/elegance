@@ -1,8 +1,8 @@
 //! Gradients, shadows, blur, a path and a rotation: what the renderer has beyond rectangles and text,
-//! to see on a desktop (`cargo run -p elegance-examples --example effects`) and in a page
+//! to see on a desktop (`cargo run -p eleganceui-examples --example effects`) and in a page
 //! (`cargo xtask web effects --serve`, with `?effects=full` in the address for all of them).
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 use elg_geometry::{FillRule, Path, Point};
 use elg_paint::{Color, GradientStop, LinearGradient, RadialGradient, Shadow, ShapeStyle, Stops};
 

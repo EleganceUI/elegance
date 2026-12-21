@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 fn Editor(name: State<String>, shared: State<bool>, editing: State<bool>) -> impl IntoView {

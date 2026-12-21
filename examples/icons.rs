@@ -1,8 +1,8 @@
-//! Icons: `cargo run -p elegance-examples --example icons`, or `cargo xtask web icons --serve`. On the
+//! Icons: `cargo run -p eleganceui-examples --example icons`, or `cargo xtask web icons --serve`. On the
 //! web the fonts of the icons are not in the program: the page fetches them when the first icon is made,
 //! and they appear when they have come.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[component]
 fn Icons() -> impl IntoView {

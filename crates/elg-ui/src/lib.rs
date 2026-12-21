@@ -4,7 +4,7 @@
 // The attribute names `::elg_ui`, the crate it is used in.
 extern crate self as elg_ui;
 
-use elegance_macros::dot_helpers;
+use eleganceui_macros::dot_helpers;
 
 mod accessibility;
 mod controls;

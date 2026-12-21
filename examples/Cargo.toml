@@ -1,5 +1,5 @@
 [package]
-name = "elegance-examples"
+name = "eleganceui-examples"
 description = "Apps that show how Elegance is used, and that its tests and tools run"
 version.workspace = true
 edition.workspace = true
@@ -10,8 +10,8 @@ publish = false
 autoexamples = false
 
 [dependencies]
-elegance.workspace = true
-elegance-wgpu.workspace = true
+eleganceui.workspace = true
+eleganceui-wgpu.workspace = true
 elg-geometry.workspace = true
 elg-paint.workspace = true
 # For the examples that draw with wgpu themselves (`wgpu-image`, `wgpu-direct`).
@@ -19,15 +19,15 @@ wgpu.workspace = true
 pollster = "0.4"
 
 [features]
-# What `elegance` has on by default: a build for the web names the features of an example instead (its
+# What `eleganceui` has on by default: a build for the web names the features of an example instead (its
 # `features` in `[package.metadata.web.<example>]`) and turns these off.
-default = ["elegance/inspector", "elegance/image-formats"]
+default = ["eleganceui/inspector", "eleganceui/image-formats"]
 # For the example that is patched while it runs, which `dx` builds: `--features hotreload`.
-hotreload = ["elegance/hotreload"]
+hotreload = ["eleganceui/hotreload"]
 # For the profiler: `--features puffin`, then `ELG_PROFILE=puffin` and `puffin_viewer`.
-puffin = ["elegance/puffin"]
+puffin = ["eleganceui/puffin"]
 # For the pages of the web: WebGL where the browser has no WebGPU (`cargo xtask web` builds both).
-webgl = ["elegance/webgl"]
+webgl = ["eleganceui/webgl"]
 
 # A counter, the smallest app.
 [[example]]
@@ -131,7 +131,7 @@ workspace = true
 # What the page of each example says of itself (`cargo xtask web`); the colours are those of the theme.
 [package.metadata.web.counter]
 title = "Counter"
-# The features of `elegance` that the page has: the counter shows no image, so it has none of the
+# The features of `eleganceui` that the page has: the counter shows no image, so it has none of the
 # decoders of image files (PNG is always there), and keeps the inspector.
 features = ["inspector"]
 # The complete fonts that the page fetches before the program starts. The program fetches all three when it

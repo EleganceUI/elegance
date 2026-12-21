@@ -3,7 +3,7 @@
 
 use std::process::ExitCode;
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 // Something colorful to put effects over.
 fn backdrop() -> impl IntoView {

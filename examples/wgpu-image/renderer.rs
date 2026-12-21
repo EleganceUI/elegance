@@ -5,7 +5,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use elegance::{Error, ErrorKind, FeedSender, PixelFormat, PixelSize, VideoFeed};
+use eleganceui::{Error, ErrorKind, FeedSender, PixelFormat, PixelSize, VideoFeed};
 use pollster::block_on;
 use wgpu::util::DeviceExt;
 

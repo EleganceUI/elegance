@@ -9,7 +9,7 @@
 // builder methods are the names. `#[elg_builder]` lets `.outline` resolve for `color` (which
 // takes exactly a `ThemeColor`) and gives editor completion.
 
-use elegance::prelude::*;
+use eleganceui::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct Outline {
