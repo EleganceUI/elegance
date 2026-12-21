@@ -274,17 +274,22 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   second. The clock is the window system's where it has one (Wayland: the frame callbacks of the compositor, asked for
   with winit's `pre_present_notify` and told by `RedrawRequested`), and elsewhere the display's (`elg-platform`'s
   `windowing/display_clock`: a source of the system that ticks at each refresh, on a thread of its own, and runs only
-  while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink); Windows and
-  X11 have none yet, and a window there is paced by the app as it was, with `RESIZE_PACE` while it is resized.
+  while a window waits; each system's source is a file of its own there). macOS has one (CVDisplayLink), and Windows
+  (a thread that waits for each composition of the desktop window manager, `DwmFlush`); X11 has none yet, and a
+  window there is paced by the app as it was, with `RESIZE_PACE` while it is resized.
 - A window that the person resizes is shown in step with its size: while the window system changes the window and
-  waits (`Window::frames_in_step`: AppKit's live resize on macOS, in `elg-platform`'s `windowing/live_resize`), the
-  platform asks for the frame of each new size inside its handling of the change (`Host::frame_in_step`), the render
-  thread draws it and holds the image (`WindowFrame::hand_over`, `HeldImage`), and the thread of the window presents
-  it there, so that the size and the image are committed together (on macOS the Metal layer presents in AppKit's
-  transaction, `presentsWithTransaction`, for as long as the resize lasts, and an image presented by a turn outside
-  it is committed at once, `Platform::commit_shown`). An image that still is not the window's size is shown at its
-  own size from the top left corner, never stretched (`contentsGravity`). Windows and X11 are to follow. Checked
-  by dragging a real window with synthetic input and measuring the screenshots: none stretched, where 25 of 40 were.
+  waits (`Window::frames_in_step`: AppKit's live resize on macOS, the modal loop of a move or a resize on Windows, in
+  `elg-platform`'s `windowing/live_resize`), the platform asks for the frame of each new size inside its handling of
+  the change (`Host::frame_in_step`), the render thread draws it and holds the image (`WindowFrame::hand_over`,
+  `HeldImage`), and the thread of the window presents it there, so that the size and the image are committed together
+  (on macOS the Metal layer presents in AppKit's transaction, `presentsWithTransaction`, for as long as the resize
+  lasts, and an image presented by a turn outside it is committed at once, `Platform::commit_shown`). An image that
+  still is not the window's size is shown at its own size from the top left corner, never stretched (`contentsGravity`
+  on macOS, `DXGI_SCALING_NONE` on Windows). The loop of the program does not turn inside Windows' modal loop, so the
+  platform runs its turns there as what winit delivers comes (a tick of the display, a wake, a redraw), and what
+  animates goes on while a window is moved or resized. X11 is to follow. Checked on macOS by dragging a real window with
+  synthetic input and measuring the screenshots: none stretched, where 25 of 40 were; on Windows built from the
+  documented behaviour and not yet run.
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2): fewer is less time from
   drawing to the screen; the overlay's `event to present` line (from the event to the image handed to the window system: not the time it
   then waits in the compositor) shows what it comes to.

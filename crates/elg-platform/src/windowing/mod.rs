@@ -209,9 +209,11 @@ impl Window for WinitWindow {
     }
 
     fn frames_in_step(&self) -> bool {
-        self.live_resize
-            .as_ref()
-            .is_some_and(|resize| resize.active())
+        live_resize::in_modal_loop(&self.window)
+            || self
+                .live_resize
+                .as_ref()
+                .is_some_and(|resize| resize.active())
     }
 
     fn has_frame_clock(&self) -> bool {
@@ -437,6 +439,15 @@ impl Shared {
         let window = self.windows.borrow().get(&id).cloned()?;
 
         window.frames_in_step().then_some(id)
+    }
+
+    /// Whether the window system runs a loop of its own for one of the windows now (a move or a resize by hand), in which
+    /// the program's loop does not turn: its turns are then run as what is delivered comes.
+    fn in_modal_loop(&self) -> bool {
+        self.windows
+            .borrow()
+            .values()
+            .any(|window| live_resize::in_modal_loop(&window.window))
     }
 
     /// The display refreshed: each window that waited for the tick is told that its next frame is due.

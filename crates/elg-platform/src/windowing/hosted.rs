@@ -149,6 +149,7 @@ impl ApplicationHandler<Wake> for HostedHandler<'_> {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: Wake) {
         self.inner.user_event(event_loop, event);
+        self.turn_in_modal_loop(event_loop);
     }
 
     fn window_event(
@@ -158,6 +159,7 @@ impl ApplicationHandler<Wake> for HostedHandler<'_> {
         event: WindowEvent,
     ) {
         let resized = matches!(event, WindowEvent::Resized(_));
+        let redraw = matches!(event, WindowEvent::RedrawRequested);
 
         self.inner.window_event(event_loop, window, event);
 
@@ -169,6 +171,8 @@ impl ApplicationHandler<Wake> for HostedHandler<'_> {
             && let Some(id) = self.inner.0.in_step(window)
         {
             self.call(event_loop, |host| host.frame_in_step(id));
+        } else if redraw {
+            self.turn_in_modal_loop(event_loop);
         }
     }
 
@@ -186,7 +190,22 @@ impl ApplicationHandler<Wake> for HostedHandler<'_> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.inner.about_to_wait(event_loop);
+        self.turn(event_loop);
+    }
+}
 
+impl HostedHandler<'_> {
+    /// While the window system runs a loop of its own (a move or a resize by hand on Windows), winit is never about to
+    /// wait, and the program's turns are run as what is delivered comes: a wake (the display's tick, a timer of the
+    /// render thread) or a redraw.
+    fn turn_in_modal_loop(&mut self, event_loop: &ActiveEventLoop) {
+        if self.inner.0.in_modal_loop() {
+            self.turn(event_loop);
+        }
+    }
+
+    /// Runs a turn of the program, as winit is about to wait, or from inside a loop of the window system's own.
+    fn turn(&mut self, event_loop: &ActiveEventLoop) {
         if !self.started || self.over {
             return;
         }

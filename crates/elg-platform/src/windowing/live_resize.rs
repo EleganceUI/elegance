@@ -1,11 +1,33 @@
 //! Whether the person is resizing a window by hand, while the window system runs a loop of its own for it and changes
-//! the window at every move of the pointer. On macOS that is AppKit's live resize, told by the notifications of the
-//! window: while it lasts, the frames of the window are shown in step with its size (`Window::frames_in_step`).
+//! the window at every move of the pointer: while it lasts, the frames of the window are shown in step with its size
+//! (`Window::frames_in_step`).
 //!
-//! Elsewhere there is none yet: Windows (the modal loop of a size or a move) and X11 (the sync request of the window
-//! manager) are to follow, each in a module of its own here.
+//! - macOS: AppKit's live resize, told by the notifications of the window. The loop of the program still turns in it.
+//! - Windows: the modal loop of a move or a resize (`WM_ENTERSIZEMOVE` to `WM_EXITSIZEMOVE`), which winit keeps and
+//!   says (an `(Elegance)` change of `third_party/winit`). The loop of the program does not turn in it: what winit
+//!   delivers comes from inside Windows' loop, and the platform runs the program's turns from there
+//!   (`in_modal_loop`).
+//! - X11 (the sync request of the window manager) is to follow.
 
 pub(super) use imp::{LiveResize, commit_shown};
+
+/// Whether the window system runs a loop of its own for `window` now (a move or a resize by hand) in which the loop of
+/// the program does not turn, so that the platform has to run its turns from inside it.
+pub(super) fn in_modal_loop(window: &winit::window::Window) -> bool {
+    #[cfg(windows)]
+    {
+        use winit::platform::windows::WindowExtWindows;
+
+        window.is_in_size_move()
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+
+        false
+    }
+}
 
 #[cfg(target_os = "macos")]
 mod imp {

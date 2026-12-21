@@ -7,8 +7,9 @@
 //! window of a compositor is, and the app builds its frames at the pace of the display and in step with it, not on a
 //! timer of its own that beats against it.
 //!
-//! The source is the system's: CVDisplayLink on macOS. Where there is none yet (Windows and X11), a window has no
-//! clock, and whoever builds its frames keeps the pace.
+//! The source is the system's: CVDisplayLink on macOS, and on Windows a thread that waits for each composition of the
+//! desktop window manager (`DwmFlush`). Where there is none yet (X11), a window has no clock, and whoever builds its
+//! frames keeps the pace.
 //!
 //! The source runs only while a window waits: a tick that finds no window waiting stops it, so that an app that
 //! draws nothing is not woken at the rate of the display.
@@ -22,6 +23,12 @@ mod macos;
 
 #[cfg(target_os = "macos")]
 use macos::Source;
+
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+use windows::Source;
 
 /// What is called on the thread of the source at each refresh of the display.
 type Tick = Box<dyn Fn() + Send + Sync>;
@@ -74,10 +81,10 @@ impl DisplayClock {
 }
 
 /// Where the system has no source of ticks: there is no clock.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 struct Source;
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 impl Source {
     fn new(_: Tick) -> Option<Self> {
         None
