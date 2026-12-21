@@ -233,8 +233,9 @@ async fn open_device_async(
     adapter: &wgpu::Adapter,
     errors: &Arc<ErrorLog>,
 ) -> Result<(wgpu::Device, wgpu::Queue), Error> {
-    // Pipeline caches are optional: asked for when the adapter has them.
-    let wanted = wgpu::Features::PIPELINE_CACHE;
+    // Pipeline caches are optional, and so are timestamps (the GPU time of a frame, for the overlay): asked for when
+    // the adapter has them.
+    let wanted = wgpu::Features::PIPELINE_CACHE | wgpu::Features::TIMESTAMP_QUERY;
 
     let descriptor = wgpu::DeviceDescriptor {
         label: Some("elegance"),

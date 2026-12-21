@@ -18,6 +18,7 @@ mod retention;
 mod shared_atlas;
 mod target;
 mod tiles;
+mod timer;
 mod video;
 
 /// A buffer that holds `contents`: the size is rounded up to the copy alignment and the contents are
@@ -87,4 +88,5 @@ pub use retention::{Idle, Limits, Retained, Stamp, evict, share_budget};
 pub use shared_atlas::{Member, SharedAtlas};
 pub use target::{TARGET_FORMAT, Target};
 pub use tiles::{TILE_SIDE, TileCache, TileKey, TileLookup, TileUse};
+pub use timer::GpuTimer;
 pub use video::VideoTextures;

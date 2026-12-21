@@ -210,8 +210,9 @@ impl PerfOverlay {
             )
         };
         let gpu = match timings.gpu_micros {
-            0 => "gpu n/a".to_owned(),
-            micros => format!("gpu {:.2} ms", micros as f32 / 1000.0),
+            // The device has no timestamps (WebGL, some drivers), or none has been read yet.
+            0 => "gpu draw n/a".to_owned(),
+            micros => format!("gpu draw {:.2} ms", micros as f32 / 1000.0),
         };
         let usage = match (self.usage.cpu_percent, self.usage.resident_bytes) {
             (Some(cpu), Some(bytes)) => {

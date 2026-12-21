@@ -97,6 +97,8 @@ struct Window {
     clocked: bool,
     /// What the last image shown of the window took.
     timings: crate::FrameTimings,
+    /// The GPU time of the window's frames, where the device tells it.
+    gpu_timer: Option<crate::gpu::GpuTimer>,
     /// The newest frame the UI thread posted, for drawing again without a new one.
     last: Option<WindowFrame>,
     /// The surfaces the presenter had when the window was last drawn.
@@ -252,6 +254,7 @@ impl Worker {
                 paced_until: None,
                 clocked: false,
                 timings: crate::FrameTimings::default(),
+                gpu_timer: None,
                 last: None,
                 surfaces,
                 owes_show: false,
@@ -359,28 +362,64 @@ impl Worker {
 
         let started = seconds_now();
 
+        if window
+            .gpu_timer
+            .as_ref()
+            .is_none_or(|timer| !timer.fits(context))
+        {
+            window.gpu_timer = crate::gpu::GpuTimer::new(context);
+        }
+
+        if let Some(timer) = &mut window.gpu_timer {
+            timer.begin(context);
+        }
+
         match window.renderer.render_sized(context, &frame.scene, pixels) {
             Drew::Drawn(damage) => {
                 let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
                 let rects: &[PixelRect] = if whole { &[] } else { &damage.rects };
                 let submitted = seconds_now();
+
+                if let Some(timer) = &mut window.gpu_timer {
+                    timer.end(context);
+                }
+
                 let outcome = show(window, context, rects);
                 let shown = seconds_now();
+                let gpu_micros = window
+                    .gpu_timer
+                    .as_mut()
+                    .map_or(0, |timer| timer.last_micros(context));
+
+                if gpu_micros > 0 {
+                    elg_core::profile::plot(
+                        "gpu draw of a frame (microseconds)",
+                        i64::from(gpu_micros),
+                    );
+                }
 
                 if outcome == Some(FrameOutcome::Presented) {
                     window.timings = crate::FrameTimings {
                         shown_at_micros: micros(shown),
                         submit_micros: micros((submitted - started).max(0.0)) as u32,
                         present_micros: micros((shown - submitted).max(0.0)) as u32,
-                        gpu_micros: 0,
+                        gpu_micros,
                     };
                     window.pace_if_resized(pixels, started);
                 }
 
                 outcome
             }
-            Drew::NoDamage if show_again => show(window, context, &[]),
-            Drew::NoDamage => Some(FrameOutcome::NoDamage),
+            Drew::NoDamage if show_again => {
+                cancel_timing(window);
+
+                show(window, context, &[])
+            }
+            Drew::NoDamage => {
+                cancel_timing(window);
+
+                Some(FrameOutcome::NoDamage)
+            }
         }
     }
 
@@ -735,6 +774,13 @@ pub enum RenderWake {
     Now,
     /// After this long: what could not be shown is tried again.
     After(Duration),
+}
+
+/// A frame that drew nothing is not timed: the mark written before it is let go of.
+fn cancel_timing(window: &mut Window) {
+    if let Some(timer) = &mut window.gpu_timer {
+        timer.cancel();
+    }
 }
 
 /// Shows the window's image, and what that came to.
