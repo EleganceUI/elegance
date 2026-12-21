@@ -7,6 +7,7 @@ use crate::tree::{ElementId, ElementKind};
 use crate::view::{LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
 use elg_geometry::{Axis, Point, ProposedSize, Rect, Size};
+use std::any::Any;
 use std::rc::Rc;
 
 /// Arranges the children of a view: what size they take together, and where each goes.
@@ -55,6 +56,12 @@ pub trait ContainerLayout: 'static {
         false
     }
 
+    /// Whether this layout lays out as `other`, a layout of any kind, does: what keeps the elements of a view that
+    /// is laid out by it (`ViewNode::same_as`). False unless it is known.
+    fn same_as(&self, _other: &dyn Any) -> bool {
+        false
+    }
+
     /// A view that arranges `children` with this layout.
     fn view(self, children: Vec<View>) -> View
     where
@@ -95,9 +102,16 @@ trait HostFactory {
     fn spacer_axis(&self) -> Option<Axis>;
 
     fn has_rows(&self) -> bool;
+
+    /// The layout, for the `same_as` of a layout of its kind.
+    fn layout(&self) -> &dyn Any;
+
+    /// Whether the layout lays out as that of `other` does.
+    fn same_as(&self, other: &dyn HostFactory) -> bool;
 }
 
-struct PlainFactory(Rc<dyn ContainerLayout>);
+/// A layout, and the same as `Any`.
+struct PlainFactory(Rc<dyn ContainerLayout>, Rc<dyn Any>);
 
 struct PlainHost(Rc<dyn ContainerLayout>);
 
@@ -131,6 +145,14 @@ impl Host for PlainHost {
 impl HostFactory for PlainFactory {
     fn host(&self) -> Box<dyn Host> {
         Box::new(PlainHost(self.0.clone()))
+    }
+
+    fn layout(&self) -> &dyn Any {
+        self.1.as_ref()
+    }
+
+    fn same_as(&self, other: &dyn HostFactory) -> bool {
+        self.0.same_as(other.layout())
     }
 
     fn spacer_axis(&self) -> Option<Axis> {
@@ -245,6 +267,26 @@ struct Container {
 }
 
 impl ViewNode for Container {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        let Some(other) = other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<Container>())
+        else {
+            return false;
+        };
+
+        self.layout.same_as(other.layout.as_ref())
+            && self.children.len() == other.children.len()
+            && self
+                .children
+                .iter()
+                .zip(&other.children)
+                .all(|(child, other)| child.same_as(other))
+    }
+
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(ContainerElement {
             host: self.layout.host(),
@@ -286,8 +328,10 @@ impl ViewNode for Container {
 
 /// A view that arranges `children` with `layout`.
 pub fn container(layout: impl ContainerLayout, children: Vec<View>) -> View {
+    let layout = Rc::new(layout);
+
     View::new(Container {
-        layout: Rc::new(PlainFactory(Rc::new(layout))),
+        layout: Rc::new(PlainFactory(layout.clone(), layout)),
         children,
     })
 }
@@ -355,6 +399,12 @@ pub trait CachedLayout: 'static {
     /// Whether the cells of a list among the children are rows (see
     /// [`ContainerLayout::has_rows`]).
     fn has_rows(&self) -> bool {
+        false
+    }
+
+    /// Whether this layout lays out as `other`, a layout of any kind, does: what keeps the elements of a view that
+    /// is laid out by it (`ViewNode::same_as`). False unless it is known.
+    fn same_as(&self, _other: &dyn Any) -> bool {
         false
     }
 
@@ -431,6 +481,14 @@ impl<L: CachedLayout> Host for CachedHost<L> {
 }
 
 impl<L: CachedLayout> HostFactory for CachedFactory<L> {
+    fn layout(&self) -> &dyn Any {
+        self.0.as_ref()
+    }
+
+    fn same_as(&self, other: &dyn HostFactory) -> bool {
+        self.0.same_as(other.layout())
+    }
+
     fn host(&self) -> Box<dyn Host> {
         Box::new(CachedHost {
             layout: self.0.clone(),

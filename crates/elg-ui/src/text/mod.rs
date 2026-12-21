@@ -39,7 +39,7 @@ pub use elg_text::TextAlignment;
 
 /// A run of text in the font and the foreground colour of its environment, unless it is given
 /// others.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Text {
     content: Prop<String>,
     font: Option<Prop<Font>>,
@@ -525,6 +525,14 @@ fn relayout<T: PartialEq>(slot: &mut T, value: T) -> Change {
 }
 
 impl ViewNode for Text {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        crate::view::same_kind(self, other)
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn is_text(&self) -> bool {
         true
     }

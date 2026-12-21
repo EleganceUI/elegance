@@ -66,6 +66,12 @@ pub trait LayoutModifier: 'static {
         short.strip_suffix("Modifier").unwrap_or(short).to_owned()
     }
 
+    /// Whether this modifier lays out as `other`, a modifier of any kind, does: what keeps the elements of a view
+    /// that it modifies (`ViewNode::same_as`). False unless it is known.
+    fn same_as(&self, _other: &dyn std::any::Any) -> bool {
+        false
+    }
+
     /// The size of the modified view for `proposal`, usually from measuring `content`.
     fn size_that_fits(
         &self,
@@ -230,9 +236,23 @@ impl ElementKind for LayoutModifierElement {
 struct Modified {
     content: View,
     modifier: Rc<dyn LayoutModifier>,
+    /// The modifier as `Any`, for the `same_as` of a modifier of its kind.
+    any: Rc<dyn std::any::Any>,
 }
 
 impl ViewNode for Modified {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<Modified>())
+            .is_some_and(|other| {
+                self.modifier.same_as(other.any.as_ref()) && self.content.same_as(&other.content)
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(LayoutModifierElement {
             modifier: self.modifier.clone(),
@@ -255,6 +275,20 @@ struct SizedFrame {
 }
 
 impl ViewNode for SizedFrame {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<SizedFrame>())
+            .is_some_and(|other| {
+                self.size == other.size
+                    && self.alignment == other.alignment
+                    && self.content.same_as(&other.content)
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(LayoutModifierElement {
             modifier: Rc::new(FrameModifier::default()),
@@ -416,6 +450,18 @@ struct Padded {
 }
 
 impl ViewNode for Padded {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<Padded>())
+            .is_some_and(|other| {
+                self.insets == other.insets && self.content.same_as(&other.content)
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(PaddingElement {
             insets: EdgeInsets::default(),
@@ -550,7 +596,7 @@ impl FrameOptions {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 struct FrameModifier {
     options: FrameOptions,
 }
@@ -565,6 +611,10 @@ impl FrameModifier {
 }
 
 impl LayoutModifier for FrameModifier {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -662,6 +712,7 @@ fn resolve_length(
     }
 }
 
+#[derive(PartialEq)]
 struct FlexibleFrameModifier {
     options: FlexibleFrameOptions,
 }
@@ -678,6 +729,10 @@ impl FlexibleFrameModifier {
 }
 
 impl LayoutModifier for FlexibleFrameModifier {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -724,6 +779,7 @@ impl LayoutModifier for FlexibleFrameModifier {
 }
 
 /// Offers nothing on the axes it fixes, so the content takes its ideal size there.
+#[derive(PartialEq)]
 struct FixedSizeModifier {
     horizontal: bool,
     vertical: bool,
@@ -743,6 +799,10 @@ impl FixedSizeModifier {
 }
 
 impl LayoutModifier for FixedSizeModifier {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -864,6 +924,7 @@ impl AspectRatioOptions {
 pub use elg_render::display::ContentMode;
 
 /// Offers the content a size at an aspect ratio.
+#[derive(PartialEq)]
 struct AspectRatioModifier {
     /// Width divided by height; unset: that of the content's ideal size.
     ratio: Option<f32>,
@@ -926,6 +987,10 @@ impl AspectRatioModifier {
 }
 
 impl LayoutModifier for AspectRatioModifier {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -951,11 +1016,16 @@ impl LayoutModifier for AspectRatioModifier {
 }
 
 /// Gives the view a layout priority, and lays it out as it is.
+#[derive(PartialEq)]
 struct LayoutPriorityModifier {
     priority: f32,
 }
 
 impl LayoutModifier for LayoutPriorityModifier {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -985,9 +1055,12 @@ impl LayoutModifier for LayoutPriorityModifier {
 pub trait ViewExt: IntoView + Sized {
     /// A modifier of your own that takes part in layout.
     fn layout_modifier(self, modifier: impl LayoutModifier) -> View {
+        let modifier = Rc::new(modifier);
+
         View::new(Modified {
             content: self.into_view(),
-            modifier: Rc::new(modifier),
+            modifier: modifier.clone(),
+            any: modifier,
         })
     }
 

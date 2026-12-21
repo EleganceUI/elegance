@@ -305,6 +305,10 @@ pub struct VStackLayout {
 }
 
 impl ContainerLayout for VStackLayout {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn has_rows(&self) -> bool {
         true
     }
@@ -351,6 +355,10 @@ pub struct HStackLayout {
 }
 
 impl ContainerLayout for HStackLayout {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn has_rows(&self) -> bool {
         true
     }
@@ -431,6 +439,10 @@ fn z_stack_sizing(
 }
 
 impl ContainerLayout for ZStackLayout {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -654,6 +666,14 @@ impl Default for Spacer {
 }
 
 impl ViewNode for Spacer {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        crate::view::same_kind(self, other)
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         context.tree().insert(SpacerElement {
             min_length: self.min_length,

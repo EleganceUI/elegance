@@ -263,6 +263,21 @@ impl View {
     }
 }
 
+/// Whether `other`, a view of any kind, is of the kind of `one` and equal to it: `ViewNode::same_as` of a view whose
+/// fields compare.
+pub(crate) fn same_kind<T: PartialEq + 'static>(one: &T, other: &dyn ViewNode) -> bool {
+    other
+        .as_any()
+        .and_then(|other| other.downcast_ref::<T>())
+        .is_some_and(|other| one == other)
+}
+
+/// Whether `other`, a value of any kind, is of the kind of `one` and equal to it: the `same_as` of a layout or a
+/// modifier whose fields compare.
+pub(crate) fn same_value<T: PartialEq + 'static>(one: &T, other: &dyn Any) -> bool {
+    other.downcast_ref::<T>().is_some_and(|other| one == other)
+}
+
 /// What can be made into a view.
 pub trait IntoView {
     fn into_view(self) -> View;

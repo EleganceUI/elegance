@@ -4,9 +4,13 @@
 mod common;
 
 use common::{Window, square};
+use elg_geometry::{ProposedSize, Rect, Size};
 use elg_reactive::State;
 use elg_render::display::Command;
-use elg_ui::{Component, ForEach, IntoView, LazyVStack, Text, VStack, ViewExt};
+use elg_ui::{
+    Component, ContainerLayout, ForEach, HStack, IntoView, Layout, LayoutChild, LazyVStack, Spacer,
+    Text, VStack, ViewExt,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -410,4 +414,76 @@ fn a_lazy_stack_keeps_a_row_whose_item_changed_where_the_view_it_makes_is_the_sa
     refresh(&mut window);
 
     assert_eq!(runs.get(), 3, "the row whose title changed was");
+}
+
+/// Rows of tasks made of stacks, text, a spacer and padding, which show the titles and not whether the tasks are done.
+fn stacked_rows(tasks: State<Vec<Task>>, made: &Rc<Cell<u32>>) -> ForEach {
+    let made = made.clone();
+
+    ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        move |task| {
+            made.set(made.get() + 1);
+
+            HStack::new()
+                .child(Text::new(task.1))
+                .child(Spacer::new())
+                .child(square().frame(10.0, 10.0))
+                .padding(4.0)
+        },
+    )
+}
+
+#[test]
+fn a_row_of_stacks_text_and_padding_is_kept_where_what_it_shows_is_the_same() {
+    let tasks = State::new(vec![(1, "Read", false), (2, "Write", false)]);
+    let made = Rc::new(Cell::new(0));
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(stacked_rows(tasks, &made)));
+    let ids = |window: &Window| window.tree.children(window.tree.children(window.root)[0]);
+    let before = ids(&window);
+
+    tasks.set(vec![(1, "Read", true), (2, "Write", true)]);
+    refresh(&mut window);
+
+    assert_eq!(ids(&window), before, "both rows are kept");
+
+    tasks.set(vec![(1, "Read", true), (2, "Write it down", true)]);
+    refresh(&mut window);
+
+    let after = ids(&window);
+
+    assert_eq!(after[0], before[0]);
+    assert_ne!(
+        after[1], before[1],
+        "the row whose text changed is made again"
+    );
+}
+
+/// A layout of an app's own, which says nothing of whether it is the same as another.
+struct Column;
+
+impl ContainerLayout for Column {
+    fn size_that_fits(&self, _: &mut Layout<'_>, _: ProposedSize, _: &[LayoutChild]) -> Size {
+        Size::default()
+    }
+
+    fn place_children(&self, _: &mut Layout<'_>, _: Rect, _: ProposedSize, _: &[LayoutChild]) {}
+}
+
+#[test]
+fn a_row_laid_out_by_a_layout_that_does_not_compare_is_made_again_when_its_item_changes() {
+    let tasks = State::new(vec![(1, "Read", false)]);
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        |task| Column.view(vec![Text::new(task.1).into_view()]),
+    )));
+    let ids = |window: &Window| window.tree.children(window.tree.children(window.root)[0]);
+    let before = ids(&window);
+
+    tasks.set(vec![(1, "Read", true)]);
+    refresh(&mut window);
+
+    assert_ne!(ids(&window), before);
 }

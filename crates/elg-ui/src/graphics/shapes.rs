@@ -40,8 +40,22 @@ pub(crate) enum ShapeKind {
     Path(Rc<ShapePath>),
 }
 
+/// A path is the same only as itself.
+impl PartialEq for ShapeKind {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Rectangle, Self::Rectangle)
+            | (Self::Capsule, Self::Capsule)
+            | (Self::Circle, Self::Circle) => true,
+            (Self::RoundedRectangle(one), Self::RoundedRectangle(other)) => one == other,
+            (Self::Path(one), Self::Path(other)) => Rc::ptr_eq(one, other),
+            _ => false,
+        }
+    }
+}
+
 /// A line along the edge of a shape.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct ShapeStroke {
     color: Prop<Color>,
     width: f32,
@@ -63,7 +77,7 @@ pub struct PathShapeOptions {
 
 /// A shape that fills the frame it is given: the whole proposal, and 10 points in a dimension the
 /// proposal leaves open. It is an immutable description: filling or stroking it makes another.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub struct Shape {
     kind: ShapeKind,
     fill: Option<Prop<ShapeStyle>>,
@@ -892,6 +906,14 @@ impl ElementKind for ShapeElement {
 }
 
 impl ViewNode for Shape {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        crate::view::same_kind(self, other)
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(ShapeElement {
             kind: self.kind.clone(),
