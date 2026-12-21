@@ -1041,6 +1041,13 @@ fn fitted(rect: Rect, frame: &VideoFrame, mode: ContentMode) -> Rect {
     )
 }
 
+/// Whether two rectangles are the same to within a hundredth of a pixel.
+fn same_rect(a: Rect, b: Rect) -> bool {
+    let close = |x: f32, y: f32| (x - y).abs() < 0.01;
+
+    close(a.x, b.x) && close(a.y, b.y) && close(a.width, b.width) && close(a.height, b.height)
+}
+
 /// The clip of what is inside `rect`, in the clip `outer`; `None` when nothing of it can show.
 fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> Option<ClipState> {
     // The enclosing shape's rectangle joins the scissor; the new shape becomes the analytic one.
@@ -1050,6 +1057,20 @@ fn child_clip(rect: Rect, radii: [f32; 4], outer: &ClipState, shift: Point) -> O
     if rect.is_empty() || scissor.intersection(rect).is_empty() {
         return None;
     }
+
+    // A square clip that holds the whole of the enclosing shape cuts nothing more: the enclosing
+    // shape, with its rounded corners, stays the analytic one. Only the innermost clip is
+    // analytic, so replacing it would square the corners of a view clipped to a rounded rectangle.
+    if radii == [0.0; 4] && same_rect(rect.intersection(outer.shape), outer.shape) {
+        return Some(ClipState { shift, ..*outer });
+    }
+
+    // The same rectangle clipped twice is cut by the larger radius at each corner.
+    let radii = if same_rect(rect, outer.shape) {
+        std::array::from_fn(|i| radii[i].max(outer.radii[i]))
+    } else {
+        radii
+    };
 
     Some(ClipState {
         shape: rect,

@@ -553,3 +553,30 @@ fn a_button_is_drawn_as_a_rounded_fill_with_its_label_on_it() {
 
     assert!(whites > 40, "only {whites} pixels of the label are light");
 }
+
+#[test]
+fn a_corner_radius_holds_when_a_clip_is_nested_in_it() {
+    let Some(context) = context() else {
+        return;
+    };
+    let square = Rectangle.fill(red()).frame(40.0, 40.0);
+    let plain = render(&context, &square.clone().clipped().corner_radius(14.0));
+    let rounder = render(&context, &square.corner_radius(4.0).corner_radius(14.0));
+
+    // The square is from (12, 4) to (52, 44).
+    assert_colour(
+        &plain,
+        13,
+        5,
+        background(),
+        "the corner, inside a plain clip",
+    );
+    assert_colour(
+        &rounder,
+        13,
+        5,
+        background(),
+        "the corner, inside a smaller radius",
+    );
+    assert_colour(&rounder, 32, 24, rgb(red()), "the middle");
+}
