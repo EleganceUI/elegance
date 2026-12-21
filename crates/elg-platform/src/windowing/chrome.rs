@@ -40,8 +40,12 @@ fn system_frame(attributes: WindowAttributes, desc: &WindowDesc) -> WindowAttrib
 fn system_frame(attributes: WindowAttributes, desc: &WindowDesc) -> WindowAttributes {
     use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
 
+    if desc.transparent {
+        return super::background::see_through(attributes);
+    }
+
     // A window with no frame keeps its shadow and its round corners, as in the C++.
-    if desc.title_bar == TitleBar::Hidden && !desc.transparent {
+    if desc.title_bar == TitleBar::Hidden {
         attributes
             .with_undecorated_shadow(true)
             .with_corner_preference(CornerPreference::Round)

@@ -52,13 +52,12 @@ pub(in super::super) struct Composition {
 }
 
 impl Composition {
-    /// Lays a visual over `window` that its images will be shown in. None for a see-through window (`see_through`),
-    /// which has no surface of its own to copy frames into, and where DirectComposition is not there.
+    /// Lays a visual over `window` that its images will be shown in. None where DirectComposition is not there.
+    ///
+    /// A see-through window (`see_through`, a popup) is shown in one too: a swapchain made for composition is the
+    /// only one that Windows blends by its alpha, and one of the window shows what is clear as black. It has no
+    /// surface of its own to copy frames into, so its frames are never copied (`takes_frames`, `copies_frames`).
     pub(in super::super) fn new(window: &winit::window::Window, see_through: bool) -> Option<Self> {
-        if see_through {
-            return None;
-        }
-
         let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
             return None;
         };
@@ -67,6 +66,7 @@ impl Composition {
             Ok(visual) => Some(Self {
                 shared: Arc::new(Shared {
                     window: handle.hwnd,
+                    see_through,
                     composing: AtomicBool::new(false),
                     stepping: AtomicBool::new(false),
                     broken: AtomicBool::new(false),
@@ -104,14 +104,14 @@ impl Composition {
     /// Whether the window's frames in step can go to the swapchain of the copy model: the surface was made from the
     /// visual, and nothing has failed.
     pub(in super::super) fn takes_frames(&self) -> bool {
-        self.shared.composing.load(Ordering::Relaxed) && !self.shared.broken.load(Ordering::Relaxed)
+        self.shared.copies() && self.shared.composing.load(Ordering::Relaxed)
     }
 
     /// Whether a frame handed over can be copied into the window's own surface: nothing has failed. The surface may not
     /// be made yet; where it is not made from the visual (a backend other than DX12), what is handed over is an image of
     /// the swapchain of the window, presented as it would have been.
     pub(in super::super) fn copies_frames(&self) -> bool {
-        !self.shared.broken.load(Ordering::Relaxed)
+        self.shared.copies()
     }
 
     /// Says whether Windows' modal loop of a move or a resize is running for the window: while it is, an image
@@ -125,6 +125,8 @@ impl Composition {
 /// What the render thread and the thread of the window both reach.
 struct Shared {
     window: NonZeroIsize,
+    /// The window shows what is behind it, and has no surface of its own that frames are copied into.
+    see_through: bool,
     /// The surface of the window was made from the visual.
     composing: AtomicBool,
     /// See `Composition::set_stepping`.
@@ -262,6 +264,11 @@ impl Shared {
 
         // SAFETY: the window stays until every surface made from it has gone (`RawWindow::new`).
         unsafe { instance.create_surface_unsafe(target) }
+    }
+
+    /// Whether frames can be copied into the window's own surface: it has one, and nothing has failed.
+    fn copies(&self) -> bool {
+        !self.see_through && !self.broken.load(Ordering::Relaxed)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
@@ -406,7 +413,7 @@ impl StepTarget for Shared {
     ) -> Option<(wgpu::Texture, wgpu::TextureFormat)> {
         let usable = context.info().backend == wgpu::Backend::Dx12
             && self.composing.load(Ordering::Relaxed)
-            && !self.broken.load(Ordering::Relaxed);
+            && self.copies();
 
         if !usable || size.0 == 0 || size.1 == 0 {
             return None;

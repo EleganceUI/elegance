@@ -346,8 +346,10 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   thread draws each frame in step into a texture shared with Direct3D 11 (`StepTarget`, which the window's handles carry
   to the presenter) and the window's thread copies it into a swapchain of the copy model of the window, which the window
   manager shows with the size the window had, and takes the visual away; the first image presented through wgpu after
-  the loop puts it back. A see-through window (and a popup) has no surface of its own to copy into and keeps a
-  swapchain of the window. An image of a DX12 or
+  the loop puts it back. A see-through window (and a popup) is shown in a visual too, as only a swapchain
+  made for composition is blended by its alpha (one of the window showed what is clear as black), but it has no surface
+  of its own to copy into, and its frames are never copied; it is of a window class of its own, which no background
+  brush is set on (winit makes every window of one class, whose brush the last window set). An image of a DX12 or
   Vulkan swapchain must be presented once it is taken, or the swapchain does not get it back: one held and dropped there
   froze the window. A held image stays until that thread takes it: a draw that the render thread makes on its own
   (`redraw_unasked`: tiles of a scroll view drawn ahead, glyphs that arrived) leaves the window alone meanwhile, as it

@@ -13,6 +13,9 @@ use elg_paint::Color;
 mod macos;
 #[cfg(windows)]
 mod windows;
+
+#[cfg(windows)]
+pub(super) use windows::see_through;
 #[cfg(target_os = "linux")]
 mod x11;
 

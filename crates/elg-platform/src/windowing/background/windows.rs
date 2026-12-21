@@ -10,6 +10,18 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::UI::WindowsAndMessaging::{
     GCLP_HBRBACKGROUND, GetClassLongPtrW, GetClientRect, SetClassLongPtrW,
 };
+use winit::platform::windows::WindowAttributesExtWindows;
+use winit::window::WindowAttributes;
+
+/// The class of the windows that show what is behind them. winit makes every window of one class, whose brush is the
+/// one the last window set (`set`): a see-through window of that class was painted with the colour of another window
+/// where it is clear. This class is never given a brush.
+const SEE_THROUGH_CLASS: &str = "Elegance see-through window";
+
+/// The attributes of a window that shows what is behind it, which nothing paints the background of.
+pub(in super::super) fn see_through(attributes: WindowAttributes) -> WindowAttributes {
+    attributes.with_class_name(SEE_THROUGH_CLASS)
+}
 
 fn hwnd(window: RawWindowHandle) -> Option<HWND> {
     let RawWindowHandle::Win32(handle) = window else {

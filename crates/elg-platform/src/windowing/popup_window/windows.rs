@@ -25,7 +25,8 @@ fn hwnd(window: &Window) -> Option<HWND> {
 }
 
 pub(super) fn attributes(attributes: WindowAttributes, parent: &Window) -> WindowAttributes {
-    let attributes = attributes.with_corner_preference(CornerPreference::DoNotRound);
+    let attributes = super::super::background::see_through(attributes)
+        .with_corner_preference(CornerPreference::DoNotRound);
 
     match hwnd(parent) {
         Some(parent) => attributes.with_owner_window(parent.0 as isize),
