@@ -213,6 +213,11 @@ required-features = ["system"]
 name = "video_playback"
 required-features = ["system"]
 
+[[test]]
+name = "video_files"
+harness = false
+required-features = ["system"]
+
 # The import of frames in GPU memory, with a second Vulkan device standing in for the producer.
 [[test]]
 name = "gpu_image_vulkan"

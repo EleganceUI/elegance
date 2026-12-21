@@ -1,4 +1,4 @@
-//! The media of each operating system: what captures from cameras, and later what plays video.
+//! The media of each operating system: what captures from cameras and what plays video.
 //!
 //! This module is where media code that belongs to one system lives; `elg-media` has only the
 //! interface ([`MediaBackend`]) and what is the same everywhere. The app installs what
@@ -9,6 +9,10 @@ use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+mod nv12;
 
 /// The backend of this system, or none where there is nothing to give yet.
 pub fn backend() -> Option<Arc<dyn MediaBackend>> {
@@ -17,7 +21,12 @@ pub fn backend() -> Option<Arc<dyn MediaBackend>> {
         Some(Arc::new(linux::LinuxMedia))
     }
 
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        Some(Arc::new(macos::MacMedia))
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         None
     }

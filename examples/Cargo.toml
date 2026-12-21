@@ -55,6 +55,11 @@ path = "text.rs"
 name = "desktop"
 path = "desktop.rs"
 
+# Video and cameras: a video that loops, with its controls, and the first camera, started by a button.
+[[example]]
+name = "media"
+path = "media.rs"
+
 # Icons, whose fonts are fetched when the first is made where they are not in the program (the web).
 [[example]]
 name = "icons"
