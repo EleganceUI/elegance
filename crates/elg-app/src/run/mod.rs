@@ -612,20 +612,24 @@ impl Run<'_> {
     /// thousand times a second would otherwise have a frame built for each report, and only the
     /// newest is ever shown. None when it may be built now.
     fn held_until(&self, window: &Live) -> Option<f64> {
+        self.frame_due(window).filter(|due| *due > seconds_now())
+    }
+
+    /// When a frame of the window may be built, whether that is still to come or has just passed; none when
+    /// nothing holds it back. The time of a wait comes from this and not from [`held_until`](Self::held_until): a
+    /// time that passes between the look at whether a window may be built now and the reckoning of how long to
+    /// wait is a wait of nothing, and not a wait for an event that might never come.
+    fn frame_due(&self, window: &Live) -> Option<f64> {
         if !self.cap_frames {
             return None;
         }
 
         // The window system's clock: a frame for each tick, or when the time for the tick is up.
         if window.display_clock {
-            return window
-                .gate
-                .held_until(seconds_now(), self.app.gate_timeout.get().as_secs_f64());
+            return window.gate.due(self.app.gate_timeout.get().as_secs_f64());
         }
 
-        let due = window.last_built? + frame_spacing(window);
-
-        (due > seconds_now()).then_some(due)
+        Some(window.last_built? + frame_spacing(window))
     }
 
     /// Whether something needs doing at once, so that a turn does not wait for an event.
@@ -671,7 +675,7 @@ impl Run<'_> {
             .live
             .iter()
             .filter(|w| !w.closed && (w.dirty || w.animating || w.state.frame_requested.get()))
-            .filter_map(|w| self.held_until(w));
+            .filter_map(|w| self.frame_due(w));
 
         next_timer_due()
             .into_iter()

@@ -64,15 +64,22 @@ impl FrameGate {
         };
     }
 
-    /// When a frame may be built, if it may not be now; none when it may. `timeout` is in seconds.
-    pub(super) fn held_until(&self, now: f64, timeout: f64) -> Option<f64> {
-        let due = match self.state {
-            State::Open => return None,
-            State::WaitingForTick { since } => since + timeout,
-            State::Spaced { until } => until,
-        };
+    /// When a frame may be built, whether that is still to come or has passed: none when the gate is open.
+    /// `timeout` is in seconds.
+    pub(super) fn due(&self, timeout: f64) -> Option<f64> {
+        match self.state {
+            State::Open => None,
+            State::WaitingForTick { since } => Some(since + timeout),
+            State::Spaced { until } => Some(until),
+        }
+    }
+}
 
-        (due > now).then_some(due)
+#[cfg(test)]
+impl FrameGate {
+    /// When a frame may be built, if it may not be at `now`; none when it may. As the run asks it.
+    fn held_until(&self, now: f64, timeout: f64) -> Option<f64> {
+        self.due(timeout).filter(|due| *due > now)
     }
 }
 
@@ -86,6 +93,23 @@ mod tests {
     fn a_gate_that_was_not_closed_lets_a_frame_through() {
         assert_eq!(FrameGate::default().held_until(5.0, TIMEOUT), None);
         assert!(!FrameGate::default().is_waiting());
+    }
+
+    #[test]
+    fn the_time_a_frame_is_due_is_still_said_once_it_has_passed_so_that_a_wait_for_it_is_not_a_wait_for_ever()
+     {
+        let mut gate = FrameGate::default();
+
+        assert_eq!(gate.due(TIMEOUT), None, "open: nothing to wait for");
+
+        gate.close(5.0);
+        gate.space(5.002, 0.012);
+
+        // Held at 5.010; by 5.020 the time has passed, and a loop that reckons its wait then still learns of it,
+        // where `held_until` says nothing.
+        assert_eq!(gate.held_until(5.010, TIMEOUT), Some(5.002 + 0.012));
+        assert_eq!(gate.held_until(5.020, TIMEOUT), None);
+        assert_eq!(gate.due(TIMEOUT), Some(5.002 + 0.012));
     }
 
     #[test]
