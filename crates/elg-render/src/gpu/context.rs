@@ -135,10 +135,12 @@ pub struct GpuContext {
     pipelines: PipelineCaching,
 }
 
-/// The pipeline cache of a device, when one is asked for and the device can have one.
+/// The pipeline cache of a device, when one is asked for and the device can have one: wgpu's (Vulkan), or
+/// where wgpu keeps none, the compiled shaders that the backend of the platform keeps (DX12).
 struct PipelineCaching {
     store: Option<PipelineCacheStore>,
     cache: Option<wgpu::PipelineCache>,
+    shaders: Option<Arc<dyn super::external::ExternalBackend>>,
     /// Set when a pipeline was made since the cache was last saved.
     dirty: AtomicBool,
     /// Set once a failure to save has been logged, so a run logs only the first.
@@ -152,6 +154,7 @@ impl PipelineCaching {
         Self {
             store: None,
             cache: None,
+            shaders: None,
             dirty: AtomicBool::new(false),
             failure_logged: AtomicBool::new(false),
             loaded_bytes: 0,
@@ -547,7 +550,7 @@ impl GpuContext {
             .contains(wgpu::Features::PIPELINE_CACHE);
 
         if !supported {
-            self.pipelines = PipelineCaching::none();
+            self.keep_shaders_with_backend(store);
 
             return;
         }
@@ -569,6 +572,32 @@ impl GpuContext {
             loaded_bytes: stored.map_or(0, |data| data.len()),
             store: Some(store),
             cache: Some(cache),
+            shaders: None,
+            dirty: AtomicBool::new(false),
+            failure_logged: AtomicBool::new(false),
+        };
+    }
+
+    /// Keeps the compiled shaders of a device that has no pipeline cache in `store`, where the backend of the
+    /// platform keeps them for its graphics API, and nothing otherwise.
+    fn keep_shaders_with_backend(&mut self, store: PipelineCacheStore) {
+        self.pipelines = PipelineCaching::none();
+
+        let Some(backend) = super::external::backend() else {
+            return;
+        };
+
+        let stored = store.load();
+
+        if !backend.keeps_shaders(&self.adapter, &self.device, stored.as_deref()) {
+            return;
+        }
+
+        self.pipelines = PipelineCaching {
+            loaded_bytes: stored.map_or(0, |data| data.len()),
+            store: Some(store),
+            cache: None,
+            shaders: Some(backend),
             dirty: AtomicBool::new(false),
             failure_logged: AtomicBool::new(false),
         };
@@ -617,17 +646,27 @@ impl GpuContext {
     /// Writes the pipeline cache to disk if pipelines were made since it was last written.
     /// Returns whether anything was written.
     pub fn save_pipeline_cache(&self) -> bool {
-        let (Some(store), Some(cache)) = (&self.pipelines.store, &self.pipelines.cache) else {
+        let Some(store) = &self.pipelines.store else {
             return false;
         };
+
+        if self.pipelines.cache.is_none() && self.pipelines.shaders.is_none() {
+            return false;
+        }
 
         if !self.pipelines.dirty.swap(false, Ordering::Relaxed) {
             return false;
         }
 
+        let data = match (&self.pipelines.cache, &self.pipelines.shaders) {
+            (Some(cache), _) => cache.get_data(),
+            (None, Some(backend)) => backend.stored_shaders(&self.adapter, &self.device),
+            (None, None) => None,
+        };
+
         // Not tried again until another pipeline is made: a folder that cannot be written would
         // otherwise cost a write attempt every frame.
-        let saved = cache.get_data().is_some_and(|data| store.store(&data));
+        let saved = data.is_some_and(|data| store.store(&data));
 
         if !saved && !self.pipelines.failure_logged.swap(true, Ordering::Relaxed) {
             log_error(&format!(

@@ -266,6 +266,21 @@ impl ExternalBackend for ByApi {
         self.of(adapter.get_info().backend)?
             .open_device(adapter, descriptor)
     }
+
+    fn keeps_shaders(
+        &self,
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        data: Option<&[u8]>,
+    ) -> bool {
+        self.of(adapter.get_info().backend)
+            .is_some_and(|backend| backend.keeps_shaders(adapter, device, data))
+    }
+
+    fn stored_shaders(&self, adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<Vec<u8>> {
+        self.of(adapter.get_info().backend)?
+            .stored_shaders(adapter, device)
+    }
 }
 
 #[cfg(test)]

@@ -1106,6 +1106,44 @@ fn a_window_showing_a_source_of_video_is_drawn_again_when_the_source_has_a_new_f
 }
 
 #[test]
+fn pipelines_go_to_the_folder_that_the_pipeline_cache_is_set_to() {
+    // Only a device with a pipeline cache of wgpu's keeps one here: the render thread has no backend of a
+    // platform, which keeps the shaders of Direct3D 12.
+    let Ok(probe) = GpuContext::new(GpuOptions::from_env()) else {
+        return;
+    };
+
+    if !probe
+        .device
+        .features()
+        .contains(wgpu::Features::PIPELINE_CACHE)
+    {
+        eprintln!("skipping: {:?} has no pipeline cache", probe.info().backend);
+        return;
+    }
+
+    drop(probe);
+
+    let Some(h) = start() else { return };
+    let dir = std::env::temp_dir().join(format!("elg-thread-pipelines-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    h.mailbox.post_command(RenderCommand::SetPipelineCache(
+        elg_render::gpu::PipelineCacheSettings::in_folder(&dir),
+    ));
+    let _record = h.add(1);
+    let sequence = h.post(1, &bar(0.0, Color::WHITE), false);
+
+    h.wait(sequence);
+
+    let files = std::fs::read_dir(&dir).map_or(0, |entries| entries.count());
+
+    assert_eq!(files, 1, "the pipelines of the frame were kept");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_source_with_more_frames_than_the_screen_shows_has_its_window_drawn_once_a_refresh_at_most() {
     let Some(h) = start() else { return };
     let record = h.add(1);

@@ -96,6 +96,26 @@ pub trait ExternalBackend: Send + Sync {
     ) -> Option<Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError>> {
         None
     }
+
+    /// Gives `device` the compiled shaders that [`ExternalBackend::stored_shaders`] read out of a
+    /// device of an earlier run (`data`, none when nothing was kept), for a graphics API whose
+    /// pipelines wgpu keeps no cache of (DX12), and says whether the backend keeps them for this
+    /// device. The data was checked against the adapter, driver and versions it was made for before
+    /// it got here; data that the backend cannot read is ignored.
+    fn keeps_shaders(
+        &self,
+        _adapter: &wgpu::Adapter,
+        _device: &wgpu::Device,
+        _data: Option<&[u8]>,
+    ) -> bool {
+        false
+    }
+
+    /// The compiled shaders of `device` to keep for a later run, where
+    /// [`ExternalBackend::keeps_shaders`] said that the backend keeps them.
+    fn stored_shaders(&self, _adapter: &wgpu::Adapter, _device: &wgpu::Device) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 static BACKEND: Mutex<Option<Arc<dyn ExternalBackend>>> = Mutex::new(None);
@@ -103,6 +123,11 @@ static BACKEND: Mutex<Option<Arc<dyn ExternalBackend>>> = Mutex::new(None);
 /// Sets the backend of the process, or takes it away.
 pub fn set_external_backend(backend: Option<Arc<dyn ExternalBackend>>) {
     *BACKEND.lock().unwrap_or_else(|e| e.into_inner()) = backend;
+}
+
+/// The backend of the process, if there is one.
+pub(crate) fn backend() -> Option<Arc<dyn ExternalBackend>> {
+    BACKEND.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// The device that the backend of the process opens for `adapter`, if there is a backend and it

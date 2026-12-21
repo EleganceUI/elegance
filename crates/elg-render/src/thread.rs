@@ -65,6 +65,9 @@ pub enum RenderCommand {
     /// Says where the fields of glyphs are kept on the disk between runs, for every window, or that they are
     /// not: a field that is there is read, not made again.
     SetGlyphCache(Option<elg_text::GlyphCache>),
+    /// Keeps compiled pipelines between runs as the settings say. Posted before the first frame, so
+    /// that the pipelines of that frame are read from what an earlier run kept.
+    SetPipelineCache(crate::gpu::PipelineCacheSettings),
 }
 
 impl RenderCommand {
@@ -340,6 +343,9 @@ impl Worker {
                 }
                 RenderCommand::SetFonts(fonts) => self.atlas.set_fonts(fonts),
                 RenderCommand::SetGlyphCache(cache) => self.atlas.set_cache(cache),
+                RenderCommand::SetPipelineCache(settings) => {
+                    self.context.apply_pipeline_cache_settings(&settings)
+                }
             }
         }
     }

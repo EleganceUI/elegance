@@ -354,6 +354,12 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   `~/.cache/elegance/glyphs`, `~/Library/Caches/Elegance/GlyphCache`, `%LOCALAPPDATA%\Elegance\GlyphCache`) or turns it
   off. An app reads it when it starts; the tests that run an app write to the default folder like the app does, and
   the render thread's own tests do not use a cache unless they are given one.
+- `ELG_PIPELINE_CACHE=<folder>|off` moves the cache of compiled pipelines (by default the program's own folder under
+  the system's cache folder: `elg-render`'s `gpu/pipeline_settings.rs`) or turns it off, and `ELG_PIPELINE_CACHE_LIMIT`
+  limits it (32 MiB by default). An app keeps it from its first frame (`RenderCommand::SetPipelineCache`); what is in it
+  depends on the graphics API: wgpu's pipeline cache on Vulkan, and on DX12, of which wgpu keeps none, the device's
+  compiled shaders, which `elg-platform`'s backend of DX12 reads out and gives back (`ExternalBackend::keeps_shaders`,
+  `stored_shaders`). Metal and the browsers keep their own caches of compiled shaders, and there it is not used.
 - One glyph atlas serves every window of the render thread (`elg-render`'s `SharedAtlas`): a window's renderer is a
   `Member`, told of what arrives for it on its own. A change to the atlas must keep that: a notice for one window is
   not taken or forgotten when another looks at the atlas or starts the page over.

@@ -33,6 +33,42 @@ impl ExternalBackend for Dx12Backend {
             Err(error) => Some(Arc::new(Refuses(error))),
         }
     }
+
+    /// wgpu keeps no pipeline cache on Direct3D 12, and compiling the renderer's shaders there takes up to
+    /// a second (FXC, the compiler that Windows has): the device's compiled shaders are kept instead,
+    /// which wgpu-hal reads out and takes back (`stored_shaders`, `add_stored_shaders`).
+    fn keeps_shaders(
+        &self,
+        adapter: &wgpu::Adapter,
+        device: &wgpu::Device,
+        data: Option<&[u8]>,
+    ) -> bool {
+        if adapter.get_info().backend != wgpu::Backend::Dx12 {
+            return false;
+        }
+
+        // SAFETY: the device is only read, while the guard is held.
+        let Some(hal) = (unsafe { device.as_hal::<Hal>() }) else {
+            return false;
+        };
+
+        if let Some(data) = data {
+            hal.add_stored_shaders(data);
+        }
+
+        true
+    }
+
+    fn stored_shaders(&self, adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<Vec<u8>> {
+        if adapter.get_info().backend != wgpu::Backend::Dx12 {
+            return None;
+        }
+
+        // SAFETY: the device is only read, while the guard is held.
+        let hal = unsafe { device.as_hal::<Hal>() }?;
+
+        Some(hal.stored_shaders())
+    }
 }
 
 struct Dx12Importer {

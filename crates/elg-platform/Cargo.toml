@@ -211,3 +211,8 @@ required-features = ["system"]
 [[test]]
 name = "gpu_image_vulkan"
 required-features = ["system"]
+
+# The compiled shaders of a Direct3D 12 device kept between runs; skips on any other graphics API.
+[[test]]
+name = "dx12_shaders"
+required-features = ["system"]

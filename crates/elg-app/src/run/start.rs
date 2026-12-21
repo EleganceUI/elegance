@@ -129,6 +129,15 @@ impl Run<'_> {
                 .post_command(RenderCommand::SetGlyphCache(Some(cache)));
         }
 
+        // The pipelines that an earlier run compiled are read from the disk too, before the first frame makes
+        // any: compiling the shaders of the renderer takes a second on some systems.
+        let pipelines = elg_render::gpu::PipelineCacheSettings::from_environment();
+
+        if pipelines.folder.is_some() {
+            self.mailbox
+                .post_command(RenderCommand::SetPipelineCache(pipelines));
+        }
+
         for index in 1..self.live.len() {
             let id = self.live[index].id;
             let command = {
