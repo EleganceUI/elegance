@@ -301,6 +301,12 @@ impl Window {
         window_state.window_flags.contains(WindowFlags::RESIZABLE)
     }
 
+    /// (Elegance) Whether the window is in Windows' modal loop of a move or a resize.
+    #[inline]
+    pub fn is_in_size_move(&self) -> bool {
+        self.window_state_lock().window_flags().contains(WindowFlags::MARKER_IN_SIZE_MOVE)
+    }
+
     #[inline]
     pub fn set_enabled_buttons(&self, buttons: WindowButtons) {
         let window = self.window;

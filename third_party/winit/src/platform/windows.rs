@@ -356,12 +356,22 @@ pub trait WindowExtWindows {
     unsafe fn window_handle_any_thread(
         &self,
     ) -> Result<rwh_06::WindowHandle<'_>, rwh_06::HandleError>;
+
+    /// (Elegance) Whether the window is in the modal loop that Windows runs while the person moves or resizes it (from
+    /// `WM_ENTERSIZEMOVE` to `WM_EXITSIZEMOVE`). Inside it, the loop of the program does not run: what it delivers is
+    /// delivered from inside Windows' own loop, which goes on as soon as each message is answered.
+    fn is_in_size_move(&self) -> bool;
 }
 
 impl WindowExtWindows for Window {
     #[inline]
     fn set_enable(&self, enabled: bool) {
         self.window.set_enable(enabled)
+    }
+
+    #[inline]
+    fn is_in_size_move(&self) -> bool {
+        self.window.is_in_size_move()
     }
 
     #[inline]
