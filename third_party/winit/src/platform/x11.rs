@@ -137,9 +137,37 @@ impl<T> EventLoopBuilderExtX11 for EventLoopBuilder<T> {
 }
 
 /// Additional methods on [`Window`] that are specific to X11.
-pub trait WindowExtX11 {}
+pub trait WindowExtX11 {
+    /// (Elegance) Whether the window manager asked the window for a new size and waits to be told that it is drawn
+    /// (`_NET_WM_SYNC_REQUEST`), and nothing has told it yet. False on Wayland, and where the server has no XSync.
+    fn sync_request_pending(&self) -> bool;
 
-impl WindowExtX11 for Window {}
+    /// (Elegance) Tells the window manager that the size it asked for is drawn, so that it goes on with the next. Does
+    /// nothing where no request waits.
+    fn ack_sync_request(&self);
+}
+
+impl WindowExtX11 for Window {
+    #[inline]
+    fn sync_request_pending(&self) -> bool {
+        #[allow(clippy::single_match)]
+        match &self.window {
+            crate::platform_impl::Window::X(window) => window.sync_request_pending(),
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(_) => false,
+        }
+    }
+
+    #[inline]
+    fn ack_sync_request(&self) {
+        #[allow(clippy::single_match)]
+        match &self.window {
+            crate::platform_impl::Window::X(window) => window.ack_sync_request(),
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(_) => (),
+        }
+    }
+}
 
 /// Additional methods on [`WindowAttributes`] that are specific to X11.
 pub trait WindowAttributesExtX11 {

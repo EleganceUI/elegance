@@ -124,13 +124,15 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   Accessibility goes through `accesskit_winit`, which is why winit stays on 0.30. Its winit is not the one of
   crates.io but `third_party/winit`, as wgpu-hal is (below): the published 0.30.13, unchanged in the first commit that
   has it, and the changes of this repository on top, each a commit of its own (`git log -- third_party/winit`),
-  marked `(Elegance)` in the code. Today there are two: on Wayland a window can be an `xdg_popup` of another
+  marked `(Elegance)` in the code. Today there are three: on Wayland a window can be an `xdg_popup` of another
   (`WindowAttributesExtWayland::with_popup`, moved with `WindowExtWayland::set_popup_rect`, and
   `ActiveEventLoopExtWayland::supports_popups` says whether the compositor has them), which 0.30 has no way to make; it
-  follows the popups of winit 0.31. And on Windows, `WindowExtWindows::is_in_size_move` says whether the window is in
-  the modal loop of a move or a resize, which winit keeps and did not say. The version stays 0.30.13, so
-  `accesskit_winit` builds from it too. To take another winit 0.30, extract it into `third_party/winit` and make the
-  changes again, or drop those that it has itself.
+  follows the popups of winit 0.31. On Windows, `WindowExtWindows::is_in_size_move` says whether the window is in the
+  modal loop of a move or a resize, which winit keeps and did not say. And on X11 a window takes part in the window
+  manager's sync of a resize (`_NET_WM_SYNC_REQUEST` and its XSync counter, as winit 0.31 has it), except that the
+  counter is set when the program says the size is drawn (`WindowExtX11::ack_sync_request`), not when the request
+  comes. The version stays 0.30.13, so `accesskit_winit` builds from it too. To take another winit 0.30, extract it
+  into `third_party/winit` and make the changes again, or drop those that it has itself.
 - Text is pure Rust: `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
   multi-channel distance fields of glyphs. No HarfBuzz, FreeType or msdfgen.
 - Every app bundles the Latin part of Inter (upright and italic) and JetBrains Mono (subsets of the variable fonts,

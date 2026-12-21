@@ -425,6 +425,19 @@ impl EventProcessor {
             return;
         }
 
+        // (Elegance) The window manager asks to be told when the size it is about to give the window has been drawn: the
+        // value is kept for the program to give back (`WindowExtX11::ack_sync_request`).
+        if xev.data.get_long(0) as xproto::Atom == wt.net_wm_sync_request {
+            let value = x11rb::protocol::sync::Int64 {
+                lo: (xev.data.get_long(2) & 0xffff_ffff) as u32,
+                hi: (xev.data.get_long(3) & 0xffff_ffff) as u32 as i32,
+            };
+
+            self.with_window(window, |window| window.note_sync_request(value));
+
+            return;
+        }
+
         if xev.data.get_long(0) as xproto::Atom == wt.net_wm_ping {
             let client_msg = xproto::ClientMessageEvent {
                 response_type: xproto::CLIENT_MESSAGE_EVENT,

@@ -6,10 +6,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::{cmp, env};
 
 use tracing::{debug, info, warn};
-use x11rb::connection::Connection;
+use x11rb::connection::{Connection, RequestConnection};
 use x11rb::properties::{WmHints, WmSizeHints, WmSizeHintsSpecification};
 use x11rb::protocol::shape::{ConnectionExt as ShapeExt, SK, SO};
 use x11rb::protocol::xproto::{self, ClipOrdering, ConnectionExt as _, Rectangle};
+use x11rb::protocol::sync::{ConnectionExt as SyncExt, Int64};
 use x11rb::protocol::{randr, xinput};
 
 use crate::cursor::{Cursor, CustomCursor as RootCustomCursor};
@@ -124,6 +125,11 @@ pub struct UnownedWindow {
     pub shared_state: Mutex<SharedState>,
     redraw_sender: WakeSender<WindowId>,
     activation_sender: WakeSender<super::ActivationToken>,
+    /// (Elegance) The XSync counter that the window manager waits on after it asks the window for a new size
+    /// (`_NET_WM_SYNC_REQUEST`), where the server has the extension.
+    sync_counter: Option<u32>,
+    /// (Elegance) The value of the last such request that has not been answered.
+    sync_request: Mutex<Option<Int64>>,
 }
 
 macro_rules! leap {
@@ -351,6 +357,8 @@ impl UnownedWindow {
             shared_state: SharedState::new(guessed_monitor, &window_attrs),
             redraw_sender: event_loop.redraw_sender.clone(),
             activation_sender: event_loop.activation_sender.clone(),
+            sync_counter: None,
+            sync_request: Mutex::new(None),
         };
 
         // Title must be set before mapping. Some tiling window managers (i.e. i3) use the window
@@ -474,18 +482,43 @@ impl UnownedWindow {
                 leap!(window.set_icon_inner(icon.inner)).ignore_error();
             }
 
-            // Opt into handling window close
+            // (Elegance) A counter for the window manager to wait on while it resizes the window, which the window
+            // sets once it has drawn the size asked for, where the server has the XSync extension. As winit 0.31 has
+            // it, except for when the counter is set: there at once, here when the program says the size is drawn.
+            if leap!(xconn.xcb_connection().extension_information("SYNC")).is_some() {
+                let counter = leap!(xconn.xcb_connection().generate_id());
+
+                leap!(xconn.xcb_connection().sync_create_counter(counter, Int64::default()))
+                    .ignore_error();
+                leap!(xconn.xcb_connection().change_property(
+                    xproto::PropMode::REPLACE,
+                    window.xwindow,
+                    atoms[_NET_WM_SYNC_REQUEST_COUNTER],
+                    xproto::AtomEnum::CARDINAL,
+                    32,
+                    1,
+                    bytemuck::cast_slice::<u32, u8>(&[counter]),
+                ))
+                .ignore_error();
+                window.sync_counter = Some(counter);
+            }
+
+            // Opt into handling window close, and (Elegance) resizes in step with the window manager where there is
+            // a counter for it
+            let mut protocols = vec![atoms[WM_DELETE_WINDOW], atoms[_NET_WM_PING]];
+
+            if window.sync_counter.is_some() {
+                protocols.push(atoms[_NET_WM_SYNC_REQUEST]);
+            }
+
             let result = xconn.xcb_connection().change_property(
                 xproto::PropMode::REPLACE,
                 window.xwindow,
                 atoms[WM_PROTOCOLS],
                 xproto::AtomEnum::ATOM,
                 32,
-                2,
-                bytemuck::cast_slice::<xproto::Atom, u8>(&[
-                    atoms[WM_DELETE_WINDOW],
-                    atoms[_NET_WM_PING],
-                ]),
+                protocols.len() as u32,
+                bytemuck::cast_slice::<xproto::Atom, u8>(&protocols),
             );
             leap!(result).ignore_error();
 
@@ -1934,5 +1967,33 @@ fn cast_size_to_hint(size: Size, scale_factor: f64) -> (i32, i32) {
     match size {
         Size::Physical(size) => cast_physical_size_to_hint(size),
         Size::Logical(size) => size.to_physical::<i32>(scale_factor).into(),
+    }
+}
+
+/// (Elegance) The requests of the window manager to say when a new size has been drawn (`_NET_WM_SYNC_REQUEST`).
+impl UnownedWindow {
+    /// Keeps the value of a request, to be given to the counter once the size is drawn.
+    pub(crate) fn note_sync_request(&self, value: Int64) {
+        *self.sync_request.lock().unwrap() = Some(value);
+    }
+
+    /// Whether a request has come that has not been answered.
+    pub fn sync_request_pending(&self) -> bool {
+        self.sync_request.lock().unwrap().is_some()
+    }
+
+    /// Tells the window manager that the size it asked for is drawn: the counter takes the value of the request.
+    /// Nothing is done where no request waits.
+    pub fn ack_sync_request(&self) {
+        let (Some(counter), Some(value)) = (self.sync_counter, self.sync_request.lock().unwrap().take())
+        else {
+            return;
+        };
+
+        if let Ok(cookie) = self.xconn.xcb_connection().sync_set_counter(counter, value) {
+            cookie.ignore_error();
+        }
+
+        let _ = self.xconn.flush_requests();
     }
 }
