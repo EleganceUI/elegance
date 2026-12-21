@@ -264,6 +264,13 @@ impl<'a> Layout<'a> {
         self.tree.get(id).is_some()
     }
 
+    /// Whether something in the element changed since it was last laid out, and the next layout is to lay it out again.
+    pub fn needs_arrange(&self, id: ElementId) -> bool {
+        self.tree
+            .get(id)
+            .is_some_and(|content| content.layout.needs_arrange)
+    }
+
     /// How far what is drawn inside the element is from where it was laid out: the offsets of the
     /// elements above it, as [`TreeRef::drawn_shift`](crate::tree::TreeRef::drawn_shift) gives them.
     pub fn drawn_shift(&self, id: ElementId) -> Point {

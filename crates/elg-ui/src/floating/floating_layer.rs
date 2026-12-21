@@ -609,7 +609,18 @@ impl FloatingLayerElement {
 impl FloatingLayerElement {
     /// Puts what is shown where its anchor is now. The anchors are where they are drawn, which a
     /// scrolling view moves without a layout, so this also runs when the layer is painted and hit.
-    fn follow_anchors(&self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect) {
+    ///
+    /// Outside a layout (`in_layout` false: a hit test between frames), a panel whose content changed is left where it
+    /// is: placing it would lay out what changed in it there and then, without the animation that the change was made
+    /// in, which the layout of the next frame applies. What moves in the panel would jump to its end, as a toggle in a
+    /// popover did when the pointer moved after the press that flipped it, before the frame.
+    fn follow_anchors(
+        &self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        in_layout: bool,
+    ) {
         // The anchors are where they are drawn, and what is shown here is drawn moved by what moves
         // this layer, so it is put that much back.
         let moved = layout.drawn_shift(id);
@@ -630,7 +641,7 @@ impl FloatingLayerElement {
             .collect();
 
         for (element, anchor, placement, anchor_rect) in panels {
-            if !layout.contains(anchor) {
+            if !layout.contains(anchor) || (!in_layout && layout.needs_arrange(element)) {
                 continue;
             }
 
@@ -694,13 +705,14 @@ impl ElementKind for FloatingLayerElement {
             layout.place(content, Point::new(bounds.x, bounds.y), proposal);
         }
 
-        self.follow_anchors(layout, id, bounds);
+        self.follow_anchors(layout, id, bounds, true);
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let bounds = layout.frame_of(id);
 
-        self.follow_anchors(layout, id, bounds);
+        // A frame is painted after its layout.
+        self.follow_anchors(layout, id, bounds, true);
 
         if let Some(content) = Self::content(layout, id) {
             layout.paint(content, list);
@@ -757,7 +769,7 @@ impl ElementKind for FloatingLayerElement {
     ) -> bool {
         let bounds = layout.frame_of(id);
 
-        self.follow_anchors(layout, id, bounds);
+        self.follow_anchors(layout, id, bounds, false);
 
         // The newest is in front.
         for (element, interactive) in self.layer.shown().into_iter().rev() {

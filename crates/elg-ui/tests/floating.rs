@@ -661,3 +661,77 @@ fn options_set_by_name_move_the_content_the_way_the_struct_would() {
     window.click(110.0, 160.0);
     assert_eq!(clicks.get(), 1);
 }
+
+#[test]
+fn what_moves_in_floating_content_glides_when_the_pointer_moves_before_the_frame() {
+    use elg_animation::{
+        Animation, LayoutAnimationScope, set_frame_time, take_flush_animation, with_animation,
+    };
+
+    set_frame_time(100.0);
+
+    let shown = State::new(true);
+    let width = State::new(0.0_f32);
+    let grown = width;
+    let mut window = layered(
+        square()
+            .frame(50.0, 20.0)
+            .floating(
+                shown.binding(),
+                move || {
+                    square()
+                        .frame(10.0, 10.0)
+                        .padding_edges(
+                            elg_geometry::Edges::LEADING,
+                            elg_ui::Prop::from_fn(move || grown.get()),
+                        )
+                        .frame(80.0, 40.0)
+                },
+                FloatingOptions {
+                    boundary: FloatingBoundary::Window,
+                    ..FloatingOptions::default()
+                },
+            )
+            .offset(100.0, 100.0),
+    );
+    // What the app does for a frame: the effects, then the layout under the animation they ran in.
+    let frame = |window: &mut Window| {
+        window.frame();
+
+        let scope = LayoutAnimationScope::new(take_flush_animation());
+
+        window.relayout();
+        drop(scope);
+        elg_reactive::end_update();
+    };
+
+    frame(&mut window);
+
+    // The square, in the middle of the content until what is left of it grows.
+    let moving = *window.path_at(140.0, 140.0).last().expect("the square");
+    let before = window.tree.frame(moving).unwrap().x;
+
+    // A press flips something in the content in an animation, and the pointer moves before the frame is built (Windows
+    // tells of a move after a press where the pointer did not move).
+    with_animation(Animation::linear(1.0), || width.set(60.0));
+    // The app runs the effects of an event once it is handled.
+    elg_reactive::flush_effects();
+    window.move_to(5.0, 5.0);
+    frame(&mut window);
+
+    set_frame_time(100.5);
+
+    let halfway = window.tree.frame(moving).unwrap().x;
+
+    set_frame_time(101.5);
+
+    let after = window.tree.frame(moving).unwrap().x;
+
+    set_frame_time(0.0);
+
+    assert!((after - before - 30.0).abs() < 0.01, "{before} to {after}");
+    assert!(
+        (halfway - before - 15.0).abs() < 0.01,
+        "half way it is at {halfway}, from {before} to {after}"
+    );
+}
