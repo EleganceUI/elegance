@@ -86,16 +86,6 @@ impl Clicks {
     }
 }
 
-/// Whether a key event of the window system is told to the window at all. A press that the window system made up
-/// (`made_up`: winit's `is_synthetic`, on Windows and X11) is not: it is made for each key that is held when the window
-/// gets the keyboard, and the key was pressed in another window, or before the window was there. Told as a press, a key
-/// held while one window opens another would be pressed again in each that the keyboard goes to (F12, held while the
-/// inspector opened, closed it and opened it again until the key came up). A release that it made up is told: the
-/// window that loses the keyboard does not keep a key down that it saw go down.
-pub(crate) fn key_is_told(pressed: bool, made_up: bool) -> bool {
-    !(pressed && made_up)
-}
-
 /// What a key press or release is told as: the key, and the text it made if text is being taken. A
 /// key held with Control or the Super key makes no text, and nor does one that made control
 /// characters.
@@ -133,18 +123,6 @@ mod tests {
 
     const LEFT: PointerButton = PointerButton::Left;
     const WINDOW: WindowId = WindowId(1);
-
-    #[test]
-    fn a_press_that_the_window_system_made_up_is_not_told_and_a_release_it_made_up_is() {
-        // Real presses and releases are told.
-        assert!(key_is_told(true, false));
-        assert!(key_is_told(false, false));
-
-        // A key held as the window got the keyboard was not pressed in it.
-        assert!(!key_is_told(true, true));
-        // One that was let go of as it lost the keyboard is up.
-        assert!(key_is_told(false, true));
-    }
 
     #[test]
     fn presses_close_together_in_time_and_place_count_up_and_a_release_says_what_its_press_did() {

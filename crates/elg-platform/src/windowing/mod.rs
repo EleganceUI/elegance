@@ -426,7 +426,7 @@ impl Shared {
             } => {
                 let pressed = key.state == ElementState::Pressed;
 
-                if !crate::translate::key_is_told(pressed, *is_synthetic) {
+                if !input::key_is_told(pressed, *is_synthetic) {
                     return Vec::new();
                 }
 
