@@ -9,7 +9,7 @@ use std::num::NonZeroIsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
-use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HMODULE, HWND};
+use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HMODULE, HWND, LUID};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
@@ -143,8 +143,9 @@ unsafe impl Sync for Shared {}
 
 struct State {
     visual: Visual,
-    /// The device of Direct3D 11 of the adapter of the renderer's device, and that device's generation.
-    copier: Option<Copier>,
+    /// The device of Direct3D 11 of the adapter of the renderer's device, and that device's generation: the app's one
+    /// (`shared_copier`).
+    copier: Option<Arc<Copier>>,
     texture: Option<SharedTexture>,
     /// The swapchain of the copy model of the window, and the size of its buffer.
     swapchain: Option<(IDXGISwapChain1, (u32, u32))>,
@@ -211,6 +212,16 @@ struct Copier {
     device: ID3D11Device,
     context: ID3D11DeviceContext,
 }
+
+// SAFETY: a device of Direct3D 11 may be used from any thread. Its immediate context may not be used from two at once:
+// it copies only on the thread of the windows (`copy_and_present`), which is one.
+unsafe impl Send for Copier {}
+// SAFETY: as above.
+unsafe impl Sync for Copier {}
+
+/// The app's device of Direct3D 11 for copies, which its windows share: making one takes long (tens of milliseconds,
+/// and more on some drivers), and each window made one as its first frame was shown.
+static SHARED_COPIER: Mutex<Option<Arc<Copier>>> = Mutex::new(None);
 
 /// A texture of the renderer's device that Direct3D 11 opened too, which frames in step are drawn into.
 struct SharedTexture {
@@ -290,7 +301,7 @@ impl State {
             // What was of the device before goes with it.
             self.swapchain = None;
             self.texture = None;
-            self.copier = Some(copier_for(context)?);
+            self.copier = Some(shared_copier(luid_of(context)?, context.generation())?);
         }
 
         Ok(self.copier.as_ref().expect("made"))
@@ -414,6 +425,24 @@ impl StepTarget for Shared {
         }
     }
 
+    fn prepare(&self, context: &GpuContext) {
+        if self.broken.load(Ordering::Relaxed) {
+            return;
+        }
+
+        // The device for copies is made while the first frame is laid out and drawn, and not as it is handed over.
+        let Ok(luid) = luid_of(context) else {
+            return;
+        };
+        let generation = context.generation();
+
+        let _ = std::thread::Builder::new()
+            .name("Elegance copier".into())
+            .spawn(move || {
+                let _ = shared_copier(luid, generation);
+            });
+    }
+
     fn hand_over(self: Arc<Self>, context: &GpuContext, size: (u32, u32)) -> Option<HeldImage> {
         let texture = self.lock().texture.as_ref()?.texture.clone();
         let mut encoder = context
@@ -433,6 +462,8 @@ impl StepTarget for Shared {
         );
 
         let submitted = context.queue.submit([encoder.finish()]);
+        let _waiting =
+            elg_core::profile::Zone::new("wait for the GPU before a frame is handed over");
         let drawn = context.device.poll(wgpu::PollType::Wait {
             submission_index: submitted,
             timeout: Some(DRAWN_TIMEOUT),
@@ -476,16 +507,38 @@ fn hwnd(window: NonZeroIsize) -> HWND {
     HWND(window.get() as *mut std::ffi::c_void)
 }
 
-/// Direct3D 11's device of the adapter of the renderer's device.
-fn copier_for(context: &GpuContext) -> windows::core::Result<Copier> {
-    let luid = {
-        // SAFETY: the device is only read, while the guard is held.
-        let hal = unsafe { context.device.as_hal::<Hal>() }
-            .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
+/// The identifier of the adapter of the renderer's device.
+fn luid_of(context: &GpuContext) -> windows::core::Result<LUID> {
+    // SAFETY: the device is only read, while the guard is held.
+    let hal = unsafe { context.device.as_hal::<Hal>() }
+        .ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
 
-        // SAFETY: a live device.
-        unsafe { hal.raw_device().GetAdapterLuid() }
-    };
+    // SAFETY: a live device.
+    Ok(unsafe { hal.raw_device().GetAdapterLuid() })
+}
+
+/// The app's device of Direct3D 11 for the adapter `luid` of the renderer's device of `generation`: the one made
+/// before, or a new one for a device of another generation. A thread that asks while another makes it waits for it.
+fn shared_copier(luid: LUID, generation: u64) -> windows::core::Result<Arc<Copier>> {
+    let mut shared = SHARED_COPIER.lock().unwrap_or_else(PoisonError::into_inner);
+
+    if let Some(copier) = shared
+        .as_ref()
+        .filter(|copier| copier.generation == generation)
+    {
+        return Ok(copier.clone());
+    }
+
+    let made = Arc::new(make_copier(luid, generation)?);
+
+    *shared = Some(made.clone());
+
+    Ok(made)
+}
+
+/// Direct3D 11's device of the adapter `luid`.
+fn make_copier(luid: LUID, generation: u64) -> windows::core::Result<Copier> {
+    elg_core::elg_zone!("make the device of Direct3D 11 that copies frames");
 
     // SAFETY: a factory of DXGI, and the adapter it has of the identifier of the device's.
     let adapter: IDXGIAdapter = unsafe {
@@ -515,7 +568,7 @@ fn copier_for(context: &GpuContext) -> windows::core::Result<Copier> {
     let failed = || windows::core::Error::from(windows::Win32::Foundation::E_FAIL);
 
     Ok(Copier {
-        generation: context.generation(),
+        generation,
         device: device.ok_or_else(failed)?,
         context: device_context.ok_or_else(failed)?,
     })
@@ -660,6 +713,8 @@ fn swapchain_for(
     window: HWND,
     size: (u32, u32),
 ) -> windows::core::Result<IDXGISwapChain1> {
+    elg_core::elg_zone!("make the swapchain that frames are copied to");
+
     // SAFETY: the factory is the one of the device's adapter, as a swapchain of the device needs.
     let factory: IDXGIFactory2 = unsafe {
         let dxgi: IDXGIDevice = device.cast()?;

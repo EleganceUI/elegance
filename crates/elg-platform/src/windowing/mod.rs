@@ -255,6 +255,8 @@ impl Window for WinitWindow {
         // What was drawn in it while it was hidden reaches the window system before it is shown, so that it comes up
         // with it, in the window system's animation of a window that opens.
         if !cloak::shown_with_its_frame(&self.window) {
+            elg_core::elg_zone!("wait until the window system has the first frame");
+
             self.wait_until_composed();
         }
 

@@ -22,6 +22,10 @@ pub type SurfaceSource = Arc<
 /// a swapchain of the window's own, which the desktop window manager shows with the window's new size, where the
 /// surface's swapchain shows its images when it likes.
 pub trait StepTarget: Send + Sync {
+    /// The window's presenter was made on the device of `context`: what takes long to make for frames that go this way
+    /// may be started, so that it is there by the time one is drawn.
+    fn prepare(&self, _context: &GpuContext) {}
+
     /// A texture of the device of `context`, of at least `size` pixels, to draw a frame in step into, and the format of
     /// the view to draw it through; none where frames cannot go this way with this device (they go to the surface).
     fn texture(
@@ -260,6 +264,10 @@ impl SurfacePresenter {
             Some(surface) => surface,
             None => make_surface(context, &window)?,
         };
+
+        if let Some(step) = &window.step {
+            step.prepare(context);
+        }
 
         Ok(Self {
             window,
