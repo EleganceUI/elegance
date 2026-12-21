@@ -1,11 +1,14 @@
 //! macOS: the services of the desktop through AppKit. Dialogs are `rfd`'s, which shows the panels of AppKit; the
-//! badge and the bar of progress are the Dock tile's; tray icons are items of the status bar.
+//! badge and the bar of progress are the Dock tile's; tray icons are items of the status bar; notifications are the
+//! UserNotifications framework's.
 
 mod dock;
+mod notifications;
 mod tray;
 
 use crate::desktop::{
-    DesktopBackend, DialogRequest, Done, ProgressState, TrayConfig, TrayEntry, TrayEvents, TrayId,
+    DesktopBackend, DialogRequest, Done, NotificationOutcome, NotificationRequest, ProgressState,
+    TrayConfig, TrayEntry, TrayEvents, TrayId,
 };
 use std::path::PathBuf;
 
@@ -17,6 +20,10 @@ pub struct MacDesktop;
 impl DesktopBackend for MacDesktop {
     fn choose(&self, request: DialogRequest, done: Done<Vec<PathBuf>>) {
         super::dialogs::choose(request, done);
+    }
+
+    fn notify(&self, request: NotificationRequest, done: Option<Done<NotificationOutcome>>) {
+        notifications::show(request, done);
     }
 
     fn set_badge(&self, text: Option<String>) {

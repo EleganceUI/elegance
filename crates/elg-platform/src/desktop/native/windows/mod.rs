@@ -1,12 +1,14 @@
 //! Windows: the services of the desktop through Win32 and the shell. Dialogs are `rfd`'s, which shows the common
 //! item dialog; the badge and the bar of progress are the taskbar buttons'; tray icons are icons of the notification
-//! area.
+//! area; notifications are toasts.
 
+mod notifications;
 mod taskbar;
 mod tray;
 
 use crate::desktop::{
-    DesktopBackend, DialogRequest, Done, ProgressState, TrayConfig, TrayEntry, TrayEvents, TrayId,
+    DesktopBackend, DialogRequest, Done, NotificationOutcome, NotificationRequest, ProgressState,
+    TrayConfig, TrayEntry, TrayEvents, TrayId,
 };
 use std::path::PathBuf;
 
@@ -18,6 +20,10 @@ pub struct WindowsDesktop;
 impl DesktopBackend for WindowsDesktop {
     fn choose(&self, request: DialogRequest, done: Done<Vec<PathBuf>>) {
         super::dialogs::choose(request, done);
+    }
+
+    fn notify(&self, request: NotificationRequest, done: Option<Done<NotificationOutcome>>) {
+        notifications::show(request, done);
     }
 
     fn set_badge(&self, text: Option<String>) {
