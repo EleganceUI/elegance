@@ -636,3 +636,20 @@ fn a_scroll_view_inset_in_a_rounded_card_leaves_the_cards_corner_to_the_card() {
     assert_colour(&pixels, 13, 5, background(), "the corner of the card");
     assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
 }
+
+#[test]
+fn the_same_rectangle_clipped_twice_keeps_the_enclosing_radius_as_the_c_plus_plus_does() {
+    let Some(context) = context() else {
+        return;
+    };
+    let view = Rectangle
+        .fill(red())
+        .frame(40.0, 40.0)
+        .corner_radius(14.0)
+        .corner_radius(4.0);
+    let pixels = render(&context, &view);
+
+    // The square is from (12, 4) to (52, 44): (14, 6) is inside a corner of 4 and outside one of 14.
+    assert_colour(&pixels, 14, 6, rgb(red()), "inside the enclosing radius");
+    assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
+}
