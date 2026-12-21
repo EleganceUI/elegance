@@ -111,3 +111,70 @@ fn a_change_that_the_window_system_waits_on_has_its_frame_built_at_once_and_a_tu
 
     outcome.expect("the run ends well");
 }
+
+#[test]
+fn while_frames_are_in_step_a_turn_builds_one_of_its_own_only_after_two_refreshes_with_none() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let control = h.control.clone();
+    let sizes: Rc<RefCell<Vec<(u32, u32)>>> = Rc::default();
+    let built = sizes.clone();
+    let seen = Rc::new(Seen::default());
+
+    // No clock: the app paces the window, by its screen, which refreshes once a second.
+    h.control.initial_refresh_millihertz.set(Some(1000));
+    h.control.hosted.set(true);
+
+    h.app.window(
+        WindowDesc::new("in step").size(60, 40),
+        Counting::new(seen, move |_, request| {
+            built.borrow_mut().push(request.pixel_size);
+
+            false
+        }),
+    );
+
+    let outcome = h.run_on_loop(move |host| {
+        host.start()?;
+
+        let long = Duration::from_secs(10);
+
+        turn_until(host, long, || !sizes.borrow().is_empty());
+
+        let window = control.created.borrow()[0].0;
+        let log = control.log(window);
+
+        turn_until(host, long, || log.shown.get());
+
+        // A frame in step with a change, then a change that the window system does not wait on.
+        log.in_step.set(true);
+        control.resize(window, (70, 40));
+        host.frame_in_step(WindowId(window.0));
+        control.resize(window, (75, 40));
+
+        let started = Instant::now();
+
+        // Past the spacing of frames that the app keeps (0.9 of a refresh), not yet two refreshes.
+        turn_until(host, Duration::from_millis(1400), || false);
+
+        assert_eq!(sizes.borrow().last(), Some(&(70, 40)), "no frame of a turn");
+
+        turn_until(host, long, || sizes.borrow().last() == Some(&(75, 40)));
+
+        assert_eq!(sizes.borrow().last(), Some(&(75, 40)), "built in the end");
+        assert!(
+            started.elapsed() >= Duration::from_millis(1900),
+            "after two refreshes"
+        );
+
+        host.finish()?;
+
+        Ok(ExitCode::SUCCESS)
+    });
+
+    outcome.expect("the run ends well");
+}

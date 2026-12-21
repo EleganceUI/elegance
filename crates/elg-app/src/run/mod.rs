@@ -284,10 +284,19 @@ struct Run<'a> {
 /// The least time between two builds of a window that nothing paces but the app: a refresh of its screen, a little less,
 /// so that one is not missed.
 fn frame_spacing(window: &Live) -> f64 {
+    0.9 * refresh_period(window)
+}
+
+/// The time of one refresh of the window's screen, in seconds.
+fn refresh_period(window: &Live) -> f64 {
     let hertz = f64::from(window.refresh_told.unwrap_or(60_000)) / 1000.0;
 
-    0.9 / hertz.max(1.0)
+    1.0 / hertz.max(1.0)
 }
+
+/// How many refreshes go by with no frame in step with a change of the window before a turn builds one
+/// (`Run::frame_due`).
+const IN_STEP_QUIET: f64 = 2.0;
 
 impl Drop for Run<'_> {
     /// A run that ends by a panic is still taken down in order, as the render thread holds the
@@ -661,12 +670,28 @@ impl Run<'_> {
             return None;
         }
 
+        // While the window system changes the window and waits, each change has its frame at once
+        // (`Host::frame_in_step`), at most one for each refresh: a turn builds one only where none came for
+        // `IN_STEP_QUIET` refreshes, for what animates while the person holds still. A turn that built in the gaps
+        // between them would show frames that no refresh shows.
+        if self.frames_in_step(window.id) {
+            return Some(window.last_built? + IN_STEP_QUIET * refresh_period(window));
+        }
+
         // The window system's clock: a frame for each tick, or when the time for the tick is up.
         if window.display_clock {
             return window.gate.due(self.app.gate_timeout.get().as_secs_f64());
         }
 
         Some(window.last_built? + frame_spacing(window))
+    }
+
+    /// Whether the window system is changing the window and waits for its frames (`Window::frames_in_step`).
+    fn frames_in_step(&self, id: WindowId) -> bool {
+        self.platform
+            .as_deref()
+            .and_then(|platform| platform.window(id))
+            .is_some_and(|window| window.frames_in_step())
     }
 
     /// Whether something needs doing at once, so that a turn does not wait for an event.

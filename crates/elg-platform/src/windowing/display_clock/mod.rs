@@ -15,8 +15,9 @@
 //! draws nothing is not woken at the rate of the display.
 
 use std::cell::Cell;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -41,6 +42,11 @@ pub(super) struct DisplayClock {
     queued: Arc<AtomicBool>,
     /// Whether the source was started and not stopped since.
     running: Cell<bool>,
+    /// How many ticks have come, for the pace of the changes of a window on the thread of the loop
+    /// (`pace_change`).
+    count: Arc<(Mutex<u64>, Condvar)>,
+    /// How many ticks had come when the last change was let go on.
+    paced: Cell<u64>,
 }
 
 impl DisplayClock {
@@ -49,7 +55,14 @@ impl DisplayClock {
     pub(super) fn new(wake: impl Fn() + Send + Sync + 'static) -> Option<Self> {
         let queued = Arc::new(AtomicBool::new(false));
         let sent = queued.clone();
+        let count = Arc::new((Mutex::new(0_u64), Condvar::new()));
+        let counted = count.clone();
         let source = Source::new(Box::new(move || {
+            let (ticks, came) = &*counted;
+
+            *ticks.lock().unwrap_or_else(PoisonError::into_inner) += 1;
+            came.notify_all();
+
             if !sent.swap(true, Ordering::AcqRel) {
                 wake();
             }
@@ -59,6 +72,8 @@ impl DisplayClock {
             source,
             queued,
             running: Cell::new(false),
+            count,
+            paced: Cell::new(0),
         })
     }
 
@@ -67,6 +82,24 @@ impl DisplayClock {
         if !self.running.replace(true) {
             self.source.start();
         }
+    }
+
+    /// Lets a change that the window system makes to a window (a resize by hand) go on no sooner than one refresh of
+    /// the display after the last one did: at once where a tick came since, and otherwise at the next tick, or after
+    /// `timeout`. A change that took longer than a refresh is not held for another, so the changes go at the rate of
+    /// the display where they can, and as fast as they can where they cannot, never at half of it.
+    pub(super) fn pace_change(&self, timeout: Duration) {
+        self.want();
+
+        let (ticks, came) = &*self.count;
+        let ticks = ticks.lock().unwrap_or_else(PoisonError::into_inner);
+        let paced = self.paced.get();
+        let ticks = came
+            .wait_timeout_while(ticks, timeout, |ticks| *ticks <= paced)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+
+        self.paced.set(*ticks);
     }
 
     /// The loop took a tick. `waited`: whether a window was waiting for it. A tick that no window waited for stops

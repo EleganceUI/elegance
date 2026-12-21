@@ -72,6 +72,10 @@ static MADE: AtomicBool = AtomicBool::new(false);
 /// serves the request.
 const TIME_TO_MAKE_A_WINDOW: Duration = Duration::from_secs(5);
 
+/// The longest that a change of a window is held for the next refresh of the display (`Shared::wait_for_refresh`): a
+/// refresh of 30 Hz, for a tick that does not come.
+const REFRESH_WAIT: Duration = Duration::from_millis(33);
+
 /// What another thread sends the loop: a wake, or what a screen reader did.
 enum Wake {
     Plain,
@@ -454,6 +458,16 @@ impl Shared {
     fn answer_sync_requests(&self) {
         for window in self.windows.borrow().values() {
             live_resize::answer_sync_request(&window.window);
+        }
+    }
+
+    /// After a frame was shown in step with a change of a window, holds the window system until a refresh of the
+    /// display came since the last change went on (`DisplayClock::pace_change`): it then gives no more than one change
+    /// for each refresh, and the frames of the others, which no refresh would show, are not drawn. Where the display
+    /// has no clock here (Wayland, X11), nothing waits.
+    fn wait_for_refresh(&self) {
+        if let Some(clock) = &self.display_clock {
+            clock.pace_change(REFRESH_WAIT);
         }
     }
 

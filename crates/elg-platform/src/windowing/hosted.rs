@@ -172,6 +172,7 @@ impl ApplicationHandler<Wake> for HostedHandler<'_> {
         {
             self.call(event_loop, |host| host.frame_in_step(id));
             self.inner.0.answer_sync_requests();
+            self.inner.0.wait_for_refresh();
         } else if redraw {
             self.turn_in_modal_loop(event_loop);
         }
