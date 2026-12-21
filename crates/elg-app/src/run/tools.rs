@@ -29,9 +29,11 @@ impl Run<'_> {
             "" => "Window".to_owned(),
             title => title.to_owned(),
         };
+        let place = self.inspector.place();
         let desc = elg_platform::WindowDesc {
             title: format!("Inspector — {name}"),
-            size: (480.0, 720.0),
+            size: place.map_or((480.0, 720.0), |place| place.size),
+            position: place.and_then(|place| place.position),
             ..elg_platform::WindowDesc::default()
         };
         let Some(tree) = self.live[index].content.inspected() else {
@@ -53,7 +55,11 @@ impl Run<'_> {
             return;
         };
 
-        self.inspector.closed();
+        match self.platform().window(tool).map(place_of) {
+            Some(place) => self.inspector.closed_at(place),
+            None => self.inspector.closed(),
+        }
+
         self.close_tool_window(tool);
     }
 
@@ -138,5 +144,22 @@ impl Run<'_> {
         drop(gone);
 
         self.platform().destroy_window(window);
+    }
+}
+
+/// Where a window is, to open the inspector there again.
+fn place_of(window: &dyn elg_platform::Window) -> crate::inspector::Place {
+    let (width, height) = window.pixel_size();
+    let scale = window.scale();
+    // A window that says no scale is taken as one of a point to a pixel.
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+
+    crate::inspector::Place {
+        position: window.position(),
+        size: (width as f32 / scale, height as f32 / scale),
     }
 }

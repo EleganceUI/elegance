@@ -157,6 +157,7 @@ impl WindowDesc {
             title: self.title.clone(),
             size: (self.width.max(1) as f32, self.height.max(1) as f32),
             min_size: self.min_size.map(|size| (size.width, size.height)),
+            position: None,
             resizable: self.resizable,
             fullscreen: self.fullscreen,
             popup: None,

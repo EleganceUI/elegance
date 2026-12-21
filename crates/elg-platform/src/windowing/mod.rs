@@ -184,6 +184,12 @@ impl Window for WinitWindow {
         self.window.scale_factor() as f32
     }
 
+    fn position(&self) -> Option<(i32, i32)> {
+        let at = self.window.outer_position().ok()?;
+
+        Some((at.x, at.y))
+    }
+
     fn refresh_millihertz(&self) -> Option<u32> {
         self.window.current_monitor()?.refresh_rate_millihertz()
     }
@@ -560,6 +566,11 @@ impl Shared {
         if let Some((width, height)) = desc.min_size {
             attributes = attributes
                 .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
+        }
+
+        // What `outer_position` said of a window, given back as it was.
+        if let Some((x, y)) = desc.position {
+            attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
         }
 
         // A popup has no frame and shows through, as it is its own kind of window below.

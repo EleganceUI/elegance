@@ -90,6 +90,8 @@ pub struct WindowLog {
 pub struct FakeWindow {
     id: WindowId,
     pub pixel_size: Cell<(u32, u32)>,
+    /// Where the window is on the fake desktop: where it was asked to be, and moved by `FakeControl::move_window`.
+    position: Rc<Cell<Option<(i32, i32)>>>,
     pub scale: Cell<f32>,
     pub log: Rc<WindowLog>,
     /// What counts how many images the window has been shown, for `images_when_shown`.
@@ -103,6 +105,10 @@ impl Window for FakeWindow {
 
     fn pixel_size(&self) -> (u32, u32) {
         self.pixel_size.get()
+    }
+
+    fn position(&self) -> Option<(i32, i32)> {
+        self.position.get()
     }
 
     fn scale(&self) -> f32 {
@@ -281,6 +287,7 @@ pub struct Control {
 struct FakeWindowShared {
     id: WindowId,
     pixel_size: Cell<(u32, u32)>,
+    position: Rc<Cell<Option<(i32, i32)>>>,
     scale: Cell<f32>,
     log: Rc<WindowLog>,
 }
@@ -319,6 +326,13 @@ impl Control {
         }
 
         self.send(Event::Resized { window, pixel_size });
+    }
+
+    /// Moves a window on the fake desktop, as the person would; the window system tells the app nothing of it.
+    pub fn move_window(&self, window: WindowId, position: (i32, i32)) {
+        if let Some(shared) = self.windows.borrow().iter().find(|w| w.id == window) {
+            shared.position.set(Some(position));
+        }
     }
 
     pub fn log(&self, window: WindowId) -> Rc<WindowLog> {
@@ -457,9 +471,11 @@ impl Platform for FakePlatform {
             .set(self.control.initial_frame_clock.get());
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
+        let position = Rc::new(Cell::new(desc.position));
         let shared = Rc::new(FakeWindowShared {
             id,
             pixel_size: Cell::new(pixel_size),
+            position: position.clone(),
             scale: Cell::new(1.0),
             log: log.clone(),
         });
@@ -480,6 +496,7 @@ impl Platform for FakePlatform {
             FakeWindow {
                 id,
                 pixel_size: Cell::new(pixel_size),
+                position,
                 scale: Cell::new(1.0),
                 log,
                 images: RefCell::new(Some(images)),

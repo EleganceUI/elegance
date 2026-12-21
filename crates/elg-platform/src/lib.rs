@@ -132,6 +132,11 @@ pub struct WindowDesc {
     pub size: (f32, f32),
     /// The smallest the window may be made, if it has one.
     pub min_size: Option<(f32, f32)>,
+    /// Where the top left corner of the window's frame goes on the desktop, as [`Window::position`] says where one
+    /// was: in the window system's own units, to be given back and not worked out. None: where the window system puts
+    /// a new window (Windows puts each a little lower and to the right of the last). A window system that places the
+    /// windows itself (Wayland, the web) leaves it.
+    pub position: Option<(i32, i32)>,
     pub resizable: bool,
     /// Whether to ask once, as the window is made, for it to be fullscreen. Whether it is is told by
     /// [`Event::FullscreenChanged`].
@@ -159,6 +164,7 @@ impl Default for WindowDesc {
             title: "Elegance".into(),
             size: (1280.0, 720.0),
             min_size: None,
+            position: None,
             resizable: true,
             fullscreen: false,
             popup: None,
@@ -265,6 +271,12 @@ pub trait Window {
 
     /// The size of the content in pixels.
     fn pixel_size(&self) -> (u32, u32);
+
+    /// Where the top left corner of the window's frame is on the desktop, for [`WindowDesc::position`] to put a window
+    /// there again; none where the window system does not say (Wayland, the web).
+    fn position(&self) -> Option<(i32, i32)> {
+        None
+    }
 
     /// Pixels to a point.
     fn scale(&self) -> f32;

@@ -175,6 +175,56 @@ fn f12_opens_the_inspector_for_the_window_and_f12_again_closes_it_and_the_app_se
     assert_eq!(*keys.borrow(), [(false, Key::Function(12))]);
 }
 
+#[cfg(feature = "inspector")]
+#[test]
+fn the_inspector_opens_again_where_it_was_moved_and_at_the_size_it_was_made() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let frames = Rc::new(Cell::new(0));
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let mut step = 0;
+
+    h.app.window(
+        desc("Notes"),
+        Spy::new(&keys, &frames, move |n| {
+            let made = control.created.borrow().len();
+            let closed = control.destroyed.borrow().contains(&WindowId(2));
+
+            if n == 1 {
+                control.send(f12(1, true));
+            } else if step == 0 && made == 2 {
+                step = 1;
+                control.move_window(WindowId(2), (300, 200));
+                control.resize(WindowId(2), (500, 600));
+                control.send(f12(1, true));
+            } else if step == 1 && closed {
+                step = 2;
+                control.send(f12(1, true));
+            }
+
+            if made == 3 || n > LIMIT {
+                handle.quit();
+            }
+        }),
+    );
+
+    assert!(h.run().is_ok());
+
+    let descs = h.control.descs.borrow().clone();
+
+    assert_eq!(descs.len(), 3, "the inspector opened twice");
+    // The first time it is where the window system puts it.
+    assert_eq!(descs[1].position, None);
+    assert_eq!(descs[2].position, Some((300, 200)));
+    assert_eq!(descs[2].size, (500.0, 600.0));
+}
+
 #[test]
 fn an_app_that_does_not_let_it_open_gets_f12_as_any_key_and_no_window_is_made() {
     if !have_gpu() {

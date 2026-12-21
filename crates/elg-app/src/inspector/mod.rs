@@ -30,6 +30,15 @@ pub(crate) fn make(title: &str, tree: InspectedTree) -> (View, Rc<Model>) {
     (view::view(&model), model)
 }
 
+/// Where the window of the inspector is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Place {
+    /// As `Window::position` says, where the window system says.
+    pub position: Option<(i32, i32)>,
+    /// The size of its content, in points.
+    pub size: (f32, f32),
+}
+
 /// What the run keeps of the inspector.
 pub(crate) struct Host {
     /// Whether the app lets it open. F12 is the app's when it does not.
@@ -38,6 +47,9 @@ pub(crate) struct Host {
     pending: Option<Toggle>,
     /// The window of the inspector, and the window it shows, while it is open.
     open: Option<(WindowId, WindowId)>,
+    /// Where the window of the inspector was when it last closed, and its size in points: it opens there again, and
+    /// not where the window system puts a new window (Windows puts each lower and to the right of the last).
+    place: Option<Place>,
     /// What the inspector window reads.
     model: Option<Rc<Model>>,
     /// When the tree and the numbers of the frame are next read, in seconds: each is not read oftener
@@ -59,6 +71,7 @@ impl Host {
             enabled,
             pending: None,
             open: None,
+            place: None,
             model: None,
             next_rows: 0.0,
             next_stats: 0.0,
@@ -80,6 +93,17 @@ impl Host {
     pub fn opened(&mut self, tool: WindowId, target: WindowId, model: Rc<Model>) {
         self.open = Some((tool, target));
         self.model = Some(model);
+    }
+
+    /// Where the window of the inspector opens: where it last was.
+    pub fn place(&self) -> Option<Place> {
+        self.place
+    }
+
+    /// The window of the inspector closes from `place`.
+    pub fn closed_at(&mut self, place: Place) {
+        self.place = Some(place);
+        self.closed();
     }
 
     pub fn closed(&mut self) {
