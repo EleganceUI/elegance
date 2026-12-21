@@ -6,7 +6,7 @@ use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::graphics::paint::{
     DisplayList, contains_scroll, draw_bounds, filtered, is_clear, scaled, translate, with_opacity,
 };
-use crate::graphics::shapes::{AreaCache, IntoShape, Shape, ShapeKind, shape_outline};
+use crate::graphics::shapes::{AreaCache, IntoShape, MaskCache, Shape, ShapeKind, shape_outline};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -153,6 +153,7 @@ struct EffectElement {
     compositing_group: bool,
     anchor: UnitPoint,
     clip_area: AreaCache,
+    clip_mask: MaskCache,
     content_area: AreaCache,
     /// What changes with time when it is bound to something that changes in an animation: the
     /// value that is drawn is read at the frame it is drawn at (see [`Shown`]).
@@ -529,7 +530,7 @@ impl ElementKind for EffectElement {
 
                 inner.absorb(&clipped);
 
-                match shape.mask(frame, list.scale) {
+                match self.clip_mask.mask(shape, frame, list.scale) {
                     Some(mask) => {
                         let bounds = Rect::new(
                             frame.x + mask.bounds.x,
@@ -651,6 +652,7 @@ impl ViewNode for Effected {
             compositing_group: effects.compositing_group,
             anchor: effects.anchor,
             clip_area: AreaCache::default(),
+            clip_mask: MaskCache::default(),
             content_area: AreaCache::default(),
             offset_x: Animated::new(0.0),
             offset_y: Animated::new(0.0),
