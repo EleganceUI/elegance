@@ -43,6 +43,16 @@ pub(super) enum GetContainerError {
 }
 
 impl CompilerContainer {
+    /// (Elegance) Which compiler this is, in the key of a stored shader: bytecode of one is not
+    /// taken for another.
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            CompilerContainer::Fxc(..) => "fxc",
+            CompilerContainer::DynamicDxc(..) => "dxc",
+            CompilerContainer::StaticDxc(..) => "static dxc",
+        }
+    }
+
     pub(super) fn new_fxc() -> Result<Self, GetContainerError> {
         FxcLib::new_dynamic().map(|fxc| Self::Fxc(CompilerFxc { fxc }))
     }

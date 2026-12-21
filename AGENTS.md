@@ -155,13 +155,15 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   root `Cargo.toml`; `third_party` is excluded from the workspace, so it is not formatted, linted or tested as
   ours): the published 31.0.1, unchanged in the first commit that has it, and the changes of this repository on top,
   each a commit of its own (`git log -- third_party/wgpu-hal`). They are marked `(Elegance)` in the code. Today there
-  are two: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
-  device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized); and the DX12
+  are three: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
+  device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized); the DX12
   swapchain of a window shows an image that is not the window's size at its own size (`DXGI_SCALING_NONE`), where
-  it was stretched. wgpu is built with its `static-dxc` feature: on Windows the shaders are compiled with DXC, linked into
-  the program (the crate `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built and needs Visual Studio
-  2022 17.11 or later), and not with FXC, the compiler that Windows has, which took a second over the renderer's main
-  shader. To take another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again,
+  it was stretched; and a DX12 device keeps the shaders it compiled for an app to save and give back to a device of a
+  later run (`Device::stored_shaders`, `add_stored_shaders`), as wgpu keeps no pipeline cache there. wgpu is built with
+  its `static-dxc` feature: on Windows the shaders are compiled with DXC, linked into the program (the crate
+  `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built and needs Visual Studio 2022 17.11 or later),
+  and not with FXC, the compiler that Windows has, which took a second over the renderer's main shader. To take another
+  wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again,
   or drop those that it has itself. Do not change what is in `third_party` for anything else, wgpu-hal or winit,
   without the maintainer's agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.

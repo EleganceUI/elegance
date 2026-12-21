@@ -36,6 +36,55 @@ use crate::{
 // this has to match Naga's HLSL backend, and also needs to be null-terminated
 const NAGA_LOCATION_SEMANTIC: &[u8] = c"LOC".to_bytes();
 
+/// (Elegance) What the data of [`super::Device::stored_shaders`] begins with.
+const STORED_SHADERS_MAGIC: &[u8; 8] = b"ELGDXSH1";
+
+/// (Elegance) The most shaders a device keeps to be stored: the shaders of an app are far fewer.
+const MAX_STORED_SHADERS: usize = 512;
+
+/// (Elegance) The key of a stored shader: every part of what it was compiled from, each after its
+/// length, so that no two different sets of parts make the same bytes.
+fn stored_shader_key(compiler: &str, key: &ShaderCacheKey) -> Vec<u8> {
+    let stage = format!("{:?}", key.stage);
+    let parts = [
+        compiler,
+        stage.as_str(),
+        key.shader_model.to_str(),
+        key.entry_point.as_str(),
+        key.source.as_str(),
+    ];
+    let mut bytes = Vec::with_capacity(key.source.len() + 64);
+
+    for part in parts {
+        bytes.extend_from_slice(&(part.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(part.as_bytes());
+    }
+
+    bytes
+}
+
+fn take_stored_u32(rest: &mut &[u8]) -> Option<u32> {
+    let (bytes, after) = rest.split_first_chunk::<4>()?;
+
+    *rest = after;
+
+    Some(u32::from_le_bytes(*bytes))
+}
+
+fn take_stored_part<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let len = take_stored_u32(rest)? as usize;
+
+    if len > rest.len() {
+        return None;
+    }
+
+    let (part, after) = rest.split_at(len);
+
+    *rest = after;
+
+    Some(part)
+}
+
 impl super::Device {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
@@ -226,6 +275,7 @@ impl super::Device {
             mem_allocator,
             compiler_container,
             shader_cache: Default::default(),
+            stored_shaders: Default::default(),
             counters: Default::default(),
             limits: limits.clone(),
         })
@@ -415,22 +465,39 @@ impl super::Device {
             }
         }
 
-        let source_name = stage.module.raw_name.as_deref();
+        // (Elegance) A shader that an earlier run compiled is taken from what the app gave back of it.
+        let stored_key = stored_shader_key(self.compiler_container.name(), &key);
+        let stored = self.stored_shaders.lock().get(&stored_key).cloned();
 
-        let full_stage = format!(
-            "{}_{}",
-            naga::back::hlsl::shader_stage_to_hlsl_str(naga_stage),
-            key.shader_model.to_str()
-        );
+        let compiled_shader = match stored {
+            Some(shader) => shader,
+            None => {
+                let source_name = stage.module.raw_name.as_deref();
 
-        let compiled_shader = self.compiler_container.compile(
-            self,
-            &key.source,
-            source_name,
-            &key.entry_point,
-            stage_bit,
-            &full_stage,
-        )?;
+                let full_stage = format!(
+                    "{}_{}",
+                    naga::back::hlsl::shader_stage_to_hlsl_str(naga_stage),
+                    key.shader_model.to_str()
+                );
+
+                let compiled_shader = self.compiler_container.compile(
+                    self,
+                    &key.source,
+                    source_name,
+                    &key.entry_point,
+                    stage_bit,
+                    &full_stage,
+                )?;
+
+                let mut stored = self.stored_shaders.lock();
+
+                if stored.len() < MAX_STORED_SHADERS {
+                    stored.insert(stored_key, compiled_shader.clone());
+                }
+
+                compiled_shader
+            }
+        };
 
         {
             let mut shader_cache = self.shader_cache.lock();
@@ -455,6 +522,59 @@ impl super::Device {
 
     pub fn raw_device(&self) -> &Direct3D12::ID3D12Device {
         &self.raw
+    }
+
+    /// (Elegance) The shaders this device compiled or was given, for an app to keep and give a
+    /// device of a later run with [`Device::add_stored_shaders`], so that it does not compile them
+    /// again: wgpu keeps no pipeline cache on DX12. Each is kept with all that its bytecode was made
+    /// from (the HLSL, the entry point, the stage, the shader model and the compiler), and the data
+    /// says nothing of the device, which the app checks the data against itself.
+    pub fn stored_shaders(&self) -> Vec<u8> {
+        let stored = self.stored_shaders.lock();
+        let mut data = Vec::from(STORED_SHADERS_MAGIC.as_slice());
+
+        data.extend_from_slice(&(stored.len() as u32).to_le_bytes());
+
+        for (key, shader) in stored.iter() {
+            for part in [key.as_slice(), &shader.0] {
+                data.extend_from_slice(&(part.len() as u32).to_le_bytes());
+                data.extend_from_slice(part);
+            }
+        }
+
+        data
+    }
+
+    /// (Elegance) Gives the device shaders that [`Device::stored_shaders`] of another device read
+    /// out, and returns how many it took. Data that is not of that form is ignored, from where it
+    /// stops being; a shader compiled with another compiler or for another shader model is never
+    /// asked for. The bytecode itself is not checked: the app gives back only what it kept.
+    pub fn add_stored_shaders(&self, data: &[u8]) -> usize {
+        let Some(mut rest) = data.strip_prefix(STORED_SHADERS_MAGIC.as_slice()) else {
+            return 0;
+        };
+        let Some(count) = take_stored_u32(&mut rest) else {
+            return 0;
+        };
+
+        let mut stored = self.stored_shaders.lock();
+        let mut taken = 0;
+
+        for _ in 0..count.min(MAX_STORED_SHADERS as u32) {
+            let (Some(key), Some(shader)) = (take_stored_part(&mut rest), take_stored_part(&mut rest))
+            else {
+                break;
+            };
+
+            if stored.len() >= MAX_STORED_SHADERS || shader.is_empty() {
+                break;
+            }
+
+            stored.insert(key.to_vec(), super::CompiledShader(shader.into()));
+            taken += 1;
+        }
+
+        taken
     }
 
     pub fn raw_queue(&self) -> &Direct3D12::ID3D12CommandQueue {

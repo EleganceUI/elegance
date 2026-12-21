@@ -471,6 +471,8 @@ pub struct Device {
     mem_allocator: Allocator,
     compiler_container: Arc<shader_compilation::CompilerContainer>,
     shader_cache: Mutex<ShaderCache>,
+    /// (Elegance) Compiled shaders that an app keeps between runs: see [`Device::stored_shaders`].
+    stored_shaders: Mutex<HashMap<Vec<u8>, CompiledShader>>,
     counters: Arc<wgt::HalCounters>,
     limits: wgt::Limits,
 }
