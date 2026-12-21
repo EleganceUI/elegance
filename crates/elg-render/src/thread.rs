@@ -115,6 +115,10 @@ struct Window {
     watching: std::collections::HashSet<u64>,
 }
 
+/// The images that the render thread drew and holds for the thread of each window to present
+/// ([`WindowFrame::hand_over`]): the newest of each window, which replaces one that was not taken.
+type HeldImages = Mutex<HashMap<WindowId, crate::gpu::HeldImage>>;
+
 /// How long a frame that asks for glyphs the page does not have waits for them before it is drawn
 /// without the ones that are not made, so that new text is not drawn a frame or two late.
 const GLYPH_FRAME_HOLD: Duration = Duration::from_millis(50);
@@ -173,6 +177,8 @@ impl Window {
 struct Worker {
     // Fields are dropped in this order: the windows, with their surfaces, go before the device.
     windows: HashMap<WindowId, Window>,
+    /// The images held for the threads of the windows; they are images of the windows' surfaces, so they go with them.
+    held: Arc<HeldImages>,
     mailbox: Arc<FrameMailbox<RenderCommand>>,
     /// The glyph atlas that every window draws its text from: the fields of a glyph are made once for the
     /// device, with the fonts and the disk cache it was given.
@@ -203,6 +209,7 @@ impl Worker {
         turns: Arc<AtomicU64>,
         device_errors: Arc<AtomicUsize>,
         effects: Arc<DeviceFacts>,
+        held: Arc<HeldImages>,
     ) -> Self {
         // A device lost while nothing is happening is replaced at once.
         let waking = mailbox.clone();
@@ -224,6 +231,7 @@ impl Worker {
             context,
             mailbox,
             windows: HashMap::new(),
+            held,
             atlas,
             video_wake,
             fruitless: 0,
@@ -362,6 +370,12 @@ impl Worker {
 
         let started = seconds_now();
 
+        // An image held for the thread of the window and not taken yet is let go of before the next is drawn: the next
+        // replaces it, and a surface is not made again while one of its images is out.
+        if let Ok(mut held) = self.held.lock() {
+            held.remove(&id);
+        }
+
         if window
             .gpu_timer
             .as_ref()
@@ -384,7 +398,8 @@ impl Worker {
                     timer.end(context);
                 }
 
-                let outcome = show(window, context, rects);
+                let keep = frame.hand_over.then_some((&*self.held, id));
+                let outcome = show(window, context, rects, keep);
                 let shown = seconds_now();
                 let gpu_micros = window
                     .gpu_timer
@@ -413,7 +428,9 @@ impl Worker {
             Drew::NoDamage if show_again => {
                 cancel_timing(window);
 
-                show(window, context, &[])
+                let keep = frame.hand_over.then_some((&*self.held, id));
+
+                show(window, context, &[], keep)
             }
             Drew::NoDamage => {
                 cancel_timing(window);
@@ -479,6 +496,11 @@ impl Worker {
 
                 self.draw(id, &frame)
             };
+
+            // An image held for the window's thread is shown only when that thread looks: it is told.
+            if frame.hand_over && outcome == Some(FrameOutcome::Presented) {
+                self.mailbox.wake_results();
+            }
 
             answers.extend(self.answer_unanswered(id, outcome));
         }
@@ -783,11 +805,32 @@ fn cancel_timing(window: &mut Window) {
     }
 }
 
-/// Shows the window's image, and what that came to.
-fn show(window: &mut Window, context: &GpuContext, damage: &[PixelRect]) -> Option<FrameOutcome> {
+/// Shows the window's image, or with `keep` holds it in the store for the thread of the window, by the window's id.
+/// An image that is held counts as presented: it is, when that thread gives it.
+fn show(
+    window: &mut Window,
+    context: &GpuContext,
+    damage: &[PixelRect],
+    keep: Option<(&HeldImages, WindowId)>,
+) -> Option<FrameOutcome> {
     let image = window.renderer.image()?;
 
-    match window.presenter.show(context, image, damage) {
+    let shown = match keep {
+        None => window.presenter.show(context, image, damage),
+        Some((held, id)) => match window.presenter.hold(context, image, damage) {
+            Ok(image) => {
+                // A newer image replaces one that was not taken, which is dropped and never shown.
+                if let Ok(mut held) = held.lock() {
+                    held.insert(id, image);
+                }
+
+                Shown::Presented
+            }
+            Err(shown) => shown,
+        },
+    };
+
+    match shown {
         Shown::Presented => {
             window.owes_show = false;
 
@@ -810,6 +853,8 @@ pub struct RenderThread {
     turns: Arc<AtomicU64>,
     device_errors: Arc<AtomicUsize>,
     effects: Arc<DeviceFacts>,
+    /// The images that the render thread holds for the windows' thread to present.
+    held: Arc<HeldImages>,
     /// The renderer of one that has no thread: it is driven by the one that posts to it. None while
     /// the renderer runs on a thread of its own, and once an inline one has ended.
     inline: Option<RefCell<Option<Worker>>>,
@@ -829,12 +874,14 @@ impl RenderThread {
         let turns = Arc::new(AtomicU64::new(0));
         let device_errors = Arc::new(AtomicUsize::new(0));
         let effects = Arc::new(DeviceFacts::default());
+        let held = Arc::new(HeldImages::default());
         let mut worker = Worker::new(
             prepared.context,
             mailbox.clone(),
             turns.clone(),
             device_errors.clone(),
             effects.clone(),
+            held.clone(),
         );
 
         worker.recover = recover_lost_device;
@@ -853,6 +900,7 @@ impl RenderThread {
             turns,
             device_errors,
             effects,
+            held,
             inline: Some(RefCell::new(Some(worker))),
         })
     }
@@ -935,16 +983,18 @@ impl RenderThread {
         let turns = Arc::new(AtomicU64::new(0));
         let device_errors = Arc::new(AtomicUsize::new(0));
         let effects = Arc::new(DeviceFacts::default());
+        let held = Arc::new(HeldImages::default());
         let (ready, started) = std::sync::mpsc::channel::<Result<(), Error>>();
 
         let spawned = {
-            let (mailbox, finished, failure, turns, errors, drawn) = (
+            let (mailbox, finished, failure, turns, errors, drawn, kept) = (
                 mailbox.clone(),
                 finished.clone(),
                 failure.clone(),
                 turns.clone(),
                 device_errors.clone(),
                 effects.clone(),
+                held.clone(),
             );
 
             std::thread::Builder::new()
@@ -952,7 +1002,14 @@ impl RenderThread {
                 .stack_size(STACK_SIZE)
                 .spawn(move || {
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        run_thread(&mailbox, make_context, &ready, &turns, &errors, &drawn)
+                        let shared = Shared {
+                            turns: &turns,
+                            device_errors: &errors,
+                            effects: &drawn,
+                            held: &kept,
+                        };
+
+                        run_thread(&mailbox, make_context, &ready, shared)
                     }));
 
                     let error = match outcome {
@@ -988,6 +1045,7 @@ impl RenderThread {
                 turns,
                 device_errors,
                 effects,
+                held,
                 inline: None,
             }),
             Ok(Err(error)) => {
@@ -1064,6 +1122,20 @@ impl RenderThread {
 
     pub fn mailbox(&self) -> &Arc<FrameMailbox<RenderCommand>> {
         &self.mailbox
+    }
+
+    /// The image of `window` that the render thread drew for a frame it was to hand over
+    /// ([`WindowFrame::hand_over`]), and holds: the caller presents it. None when it holds none.
+    pub fn take_held(&self, window: WindowId) -> Option<crate::gpu::HeldImage> {
+        self.held.lock().ok()?.remove(&window)
+    }
+
+    /// Every image that the render thread holds, with its window.
+    pub fn take_all_held(&self) -> Vec<(WindowId, crate::gpu::HeldImage)> {
+        self.held
+            .lock()
+            .map(|mut held| held.drain().collect())
+            .unwrap_or_default()
     }
 
     /// The error the thread ended with, if it did.
@@ -1230,14 +1302,20 @@ fn publish_effects(published: &DeviceFacts, context: &GpuContext) {
     );
 }
 
+/// What the render thread shares with the UI thread's [`RenderThread`].
+struct Shared<'a> {
+    turns: &'a Arc<AtomicU64>,
+    device_errors: &'a Arc<AtomicUsize>,
+    effects: &'a Arc<DeviceFacts>,
+    held: &'a Arc<HeldImages>,
+}
+
 /// The thread's whole life. Returns the error it ended with, if any.
 fn run_thread(
     mailbox: &Arc<FrameMailbox<RenderCommand>>,
     make_context: impl FnOnce() -> Result<Prepared, Error>,
     ready: &std::sync::mpsc::Sender<Result<(), Error>>,
-    turns: &Arc<AtomicU64>,
-    device_errors: &Arc<AtomicUsize>,
-    effects: &Arc<DeviceFacts>,
+    shared: Shared<'_>,
 ) -> Option<Error> {
     let prepared = match make_context() {
         Ok(prepared) => prepared,
@@ -1251,9 +1329,10 @@ fn run_thread(
     let mut worker = Worker::new(
         prepared.context,
         mailbox.clone(),
-        turns.clone(),
-        device_errors.clone(),
-        effects.clone(),
+        shared.turns.clone(),
+        shared.device_errors.clone(),
+        shared.effects.clone(),
+        shared.held.clone(),
     );
 
     if let Some((id, presenter)) = prepared.first {

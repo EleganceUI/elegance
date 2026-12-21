@@ -30,6 +30,7 @@ mod compositor;
 mod display_clock;
 mod hosted;
 mod input;
+mod live_resize;
 mod main_thread;
 mod metal_layer;
 #[doc(hidden)]
@@ -121,6 +122,8 @@ struct WinitWindow {
     /// surface is made from. Made once, as the window is, on that thread: a layer is added to the view each time one
     /// is asked for, and a view with several lies under the one that is drawn in.
     surface: Option<elg_render::gpu::SurfaceSource>,
+    /// The resizes by hand of the window, while which its frames are shown in step with its size.
+    live_resize: Option<live_resize::LiveResize>,
 }
 
 /// The sizes that a program asked of its windows, in points, and have not been asked of the window system.
@@ -203,6 +206,12 @@ impl Window for WinitWindow {
     fn hide(&self) {
         self.shown.set(false);
         self.window.set_visible(false);
+    }
+
+    fn frames_in_step(&self) -> bool {
+        self.live_resize
+            .as_ref()
+            .is_some_and(|resize| resize.active())
     }
 
     fn has_frame_clock(&self) -> bool {
@@ -421,6 +430,15 @@ impl Shared {
 }
 
 impl Shared {
+    /// The program's id of the window that winit names, if its frames are shown in step with what the window system
+    /// changes of it now.
+    fn in_step(&self, winit_id: winit::window::WindowId) -> Option<WindowId> {
+        let id = self.by_winit.borrow().get(&winit_id).copied()?;
+        let window = self.windows.borrow().get(&id).cloned()?;
+
+        window.frames_in_step().then_some(id)
+    }
+
     /// The display refreshed: each window that waited for the tick is told that its next frame is due.
     fn tick(&self) {
         let Some(clock) = &self.display_clock else {
@@ -537,10 +555,19 @@ impl Shared {
                     })
                     .flatten();
 
-                let surface = window
+                let metal = window
                     .window_handle()
                     .ok()
-                    .and_then(|handle| metal_layer::source_of(handle.as_raw()));
+                    .and_then(|handle| metal_layer::layer_of(handle.as_raw()));
+                let surface = metal.as_ref().map(|metal| metal.source.clone());
+
+                // While the person resizes the window, its images are shown in the window system's transaction, which
+                // the thread of the window commits with the new size.
+                let live_resize = metal.and_then(|metal| {
+                    live_resize::LiveResize::new(&window, move |resizing| {
+                        metal.present_with_window(resizing)
+                    })
+                });
 
                 // A compositor's frame callbacks are the clock of a window of Wayland; elsewhere the display's is.
                 let wayland = wayland_popups::is_wayland_active(event_loop);
@@ -568,6 +595,7 @@ impl Shared {
                     deferred_sizes: self.pumped.get().then(|| self.size_requests.clone()),
                     controls,
                     surface,
+                    live_resize,
                 });
 
                 self.by_winit.borrow_mut().insert(made.window.id(), id);
@@ -1151,6 +1179,10 @@ impl Platform for WinitPlatform {
                 .borrow_mut()
                 .update_if_active(|| access::convert(tree, scale));
         }
+    }
+
+    fn commit_shown(&mut self) {
+        live_resize::commit_shown();
     }
 
     fn waker(&self) -> Waker {

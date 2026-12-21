@@ -1,0 +1,95 @@
+//! A window that the window system changes and waits on (a size that the person drags it to) has the frame of its new
+//! size built inside the system's handling of the change, whatever would hold the frame back in a turn, so that the
+//! change and the frame are shown together.
+
+mod common;
+
+use common::*;
+use elg_app::WindowDesc;
+use elg_platform::{Host, HostStep, WindowId};
+use std::cell::RefCell;
+use std::process::ExitCode;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+/// Turns the host until `done` says so, or for at most `limit`.
+fn turn_until(host: &mut dyn Host, limit: Duration, mut done: impl FnMut() -> bool) {
+    let deadline = Instant::now() + limit;
+
+    while !done() && Instant::now() < deadline {
+        if let HostStep::Finished = host.turn() {
+            return;
+        }
+
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_change_that_the_window_system_waits_on_has_its_frame_built_at_once_and_a_turn_alone_does_not()
+{
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let control = h.control.clone();
+    let sizes: Rc<RefCell<Vec<(u32, u32)>>> = Rc::default();
+    let built = sizes.clone();
+    let seen = Rc::new(Seen::default());
+
+    // The window has a clock, and no tick ever comes: after its first frame a turn holds it until the time for the
+    // tick is up, which is far.
+    h.control.initial_frame_clock.set(true);
+    h.app.set_gate_timeout(Duration::from_secs(600));
+    h.control.hosted.set(true);
+
+    h.app.window(
+        WindowDesc::new("in step").size(60, 40),
+        Counting::new(seen, move |_, request| {
+            built.borrow_mut().push(request.pixel_size);
+
+            false
+        }),
+    );
+
+    let outcome = h.run_on_loop(move |host| {
+        host.start()?;
+
+        let long = Duration::from_secs(10);
+
+        turn_until(host, long, || !sizes.borrow().is_empty());
+
+        let window = control.created.borrow()[0].0;
+        let log = control.log(window);
+
+        // The first frame is built before the window is shown, and waits for no tick; one of the window shown does.
+        turn_until(host, long, || log.shown.get());
+        control.resize(window, (65, 40));
+        turn_until(host, long, || sizes.borrow().last() == Some(&(65, 40)));
+
+        assert!(log.frames_expected.get() > 0, "a tick is waited for");
+
+        // Changed, outside a change that the system waits on: the turns hold the frame for the tick.
+        let before = sizes.borrow().len();
+
+        control.resize(window, (70, 40));
+        turn_until(host, Duration::from_secs(1), || false);
+
+        assert_eq!(sizes.borrow().len(), before, "held for the tick");
+
+        // Changed by the system, which waits: the frame of the new size is built in its handling of the change.
+        log.in_step.set(true);
+        control.resize(window, (80, 40));
+        host.frame_in_step(WindowId(window.0));
+
+        assert_eq!(sizes.borrow().last(), Some(&(80, 40)), "built at once");
+
+        host.finish()?;
+
+        Ok(ExitCode::SUCCESS)
+    });
+
+    outcome.expect("the run ends well");
+}

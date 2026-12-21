@@ -1,0 +1,159 @@
+//! Whether the person is resizing a window by hand, while the window system runs a loop of its own for it and changes
+//! the window at every move of the pointer. On macOS that is AppKit's live resize, told by the notifications of the
+//! window: while it lasts, the frames of the window are shown in step with its size (`Window::frames_in_step`).
+//!
+//! Elsewhere there is none yet: Windows (the modal loop of a size or a move) and X11 (the sync request of the window
+//! manager) are to follow, each in a module of its own here.
+
+pub(super) use imp::{LiveResize, commit_shown};
+
+#[cfg(target_os = "macos")]
+mod imp {
+    use block2::RcBlock;
+    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2_app_kit::{
+        NSView, NSWindowDidEndLiveResizeNotification, NSWindowWillStartLiveResizeNotification,
+    };
+    use objc2_foundation::{
+        NSNotification, NSNotificationCenter, NSNotificationName, NSObjectProtocol,
+    };
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::cell::Cell;
+    use std::ptr::NonNull;
+    use std::rc::Rc;
+
+    /// The live resizes of one window, for as long as this is kept.
+    pub(in super::super) struct LiveResize {
+        active: Rc<Cell<bool>>,
+        observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    }
+
+    impl LiveResize {
+        /// Follows the live resizes of `window`, calling `changed` on the main thread with true as one begins and
+        /// false as it ends. None where the window is not AppKit's, or this is not the main thread.
+        pub(in super::super) fn new(
+            window: &winit::window::Window,
+            changed: impl Fn(bool) + 'static,
+        ) -> Option<Self> {
+            MainThreadMarker::new()?;
+
+            let RawWindowHandle::AppKit(handle) = window.window_handle().ok()?.as_raw() else {
+                return None;
+            };
+            // SAFETY: winit's handle names a view of this window that it keeps alive, and this is the main thread.
+            let view: Retained<NSView> =
+                unsafe { Retained::retain(handle.ns_view.as_ptr().cast()) }?;
+            let window = view.window()?;
+            let active = Rc::new(Cell::new(false));
+            let changed: Rc<dyn Fn(bool)> = Rc::new(changed);
+            // SAFETY: the statics are the names of notifications, which AppKit defines.
+            let (begins, ends) = unsafe {
+                (
+                    NSWindowWillStartLiveResizeNotification,
+                    NSWindowDidEndLiveResizeNotification,
+                )
+            };
+
+            let observers = [(begins, true), (ends, false)]
+                .into_iter()
+                .map(|(name, now)| observe(name, &window, &active, &changed, now))
+                .collect();
+
+            Some(Self { active, observers })
+        }
+
+        /// Whether a live resize of the window is going on.
+        pub(in super::super) fn active(&self) -> bool {
+            self.active.get()
+        }
+    }
+
+    fn observe(
+        name: &NSNotificationName,
+        window: &objc2_app_kit::NSWindow,
+        active: &Rc<Cell<bool>>,
+        changed: &Rc<dyn Fn(bool)>,
+        now: bool,
+    ) -> Retained<ProtocolObject<dyn NSObjectProtocol>> {
+        let active = Rc::downgrade(active);
+        let changed = changed.clone();
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            // AppKit tells of its windows from the main thread; anything else is not looked at.
+            if MainThreadMarker::new().is_none() {
+                return;
+            }
+
+            if let Some(active) = active.upgrade()
+                && active.replace(now) != now
+            {
+                changed(now);
+            }
+        });
+
+        // SAFETY: the block is not `Send`, which AppKit asks of one that may run on another thread. It is made on the
+        // main thread, and with no queue it runs on the thread that posts: the main thread, for the notifications of
+        // windows, and it does nothing on another. It is removed on the main thread when `LiveResize` is dropped.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(name),
+                Some(window.as_ref()),
+                None,
+                &block,
+            )
+        }
+    }
+
+    /// Commits the transaction of Core Animation that this thread has open (`[CATransaction flush]`): the images of
+    /// the windows presented in it are shown with the windows as they are now.
+    pub(in super::super) fn commit_shown() {
+        use objc2::msg_send;
+        use objc2::runtime::AnyClass;
+
+        if MainThreadMarker::new().is_none() {
+            return;
+        }
+
+        // QuartzCore is linked for the layers of the windows' surfaces.
+        if let Some(class) = AnyClass::get(c"CATransaction") {
+            // SAFETY: `+[CATransaction flush]` takes nothing and returns nothing.
+            unsafe {
+                let _: () = msg_send![class, flush];
+            }
+        }
+    }
+
+    impl Drop for LiveResize {
+        fn drop(&mut self) {
+            let center = NSNotificationCenter::defaultCenter();
+
+            for observer in self.observers.drain(..) {
+                // SAFETY: the observer is the one that was added, and is removed once.
+                unsafe { center.removeObserver(observer.as_ref()) };
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod imp {
+    /// No live resize is told on this system yet.
+    pub(in super::super) struct LiveResize;
+
+    impl LiveResize {
+        pub(in super::super) fn new(
+            _window: &winit::window::Window,
+            _changed: impl Fn(bool) + 'static,
+        ) -> Option<Self> {
+            None
+        }
+
+        pub(in super::super) fn active(&self) -> bool {
+            false
+        }
+    }
+
+    /// Nothing is held back for the end of the loop's turn on this system.
+    pub(in super::super) fn commit_shown() {}
+}

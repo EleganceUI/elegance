@@ -79,6 +79,9 @@ pub struct WindowLog {
     pub has_frame_clock: Cell<bool>,
     /// How many ticks of the clock the app asked for, one before each frame it posted.
     pub frames_expected: Cell<u32>,
+    /// Whether the window system is changing the window now and has its frames given in step with it, which a
+    /// test says.
+    pub in_step: Cell<bool>,
 }
 
 pub struct FakeWindow {
@@ -105,6 +108,10 @@ impl Window for FakeWindow {
 
     fn has_frame_clock(&self) -> bool {
         self.log.has_frame_clock.get()
+    }
+
+    fn frames_in_step(&self) -> bool {
+        self.log.in_step.get()
     }
 
     fn expect_frame_due(&self) {
@@ -687,6 +694,21 @@ impl Harness {
         let backend = self.backend.take().expect("run once");
 
         self.app.run_with(Box::new(platform), Box::new(backend))
+    }
+
+    /// Runs the app as the loop of a window system does, with `drive` as that loop: it is given the host, and calls it.
+    pub fn run_on_loop(
+        &mut self,
+        drive: impl FnOnce(&mut dyn elg_platform::Host) -> Result<ExitCode, Error> + 'static,
+    ) -> Result<ExitCode, Error> {
+        let platform = self.platform.take().expect("run once");
+        let backend = self.backend.take().expect("run once");
+
+        self.app.run_on_loop(
+            elg_platform::SystemLoop::new(drive),
+            Box::new(platform),
+            Box::new(backend),
+        )
     }
 
     /// Runs on this graphics backend instead of the offscreen one.

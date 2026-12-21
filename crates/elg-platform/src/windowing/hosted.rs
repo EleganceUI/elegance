@@ -157,7 +157,19 @@ impl ApplicationHandler<Wake> for HostedHandler<'_> {
         window: winit::window::WindowId,
         event: WindowEvent,
     ) {
+        let resized = matches!(event, WindowEvent::Resized(_));
+
         self.inner.window_event(event_loop, window, event);
+
+        // The window system resizes the window and waits: the frame of the new size is built and shown before it goes
+        // on, inside its handling of the change, so that both are seen together.
+        if resized
+            && self.started
+            && !self.over
+            && let Some(id) = self.inner.0.in_step(window)
+        {
+            self.call(event_loop, |host| host.frame_in_step(id));
+        }
     }
 
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {

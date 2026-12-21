@@ -178,6 +178,16 @@ impl<C> FrameMailbox<C> {
         self.lock().waiting = wanted;
     }
 
+    /// Calls the waker of the results, whether or not the caller of `take_results` said it waits: for what the render
+    /// thread did of its own that the UI thread must see to (an image it holds for it).
+    pub fn wake_results(&self) {
+        let waker = self.lock().results_waker.clone();
+
+        if let Some(waker) = waker {
+            waker();
+        }
+    }
+
     /// Sets what is called, on the render thread and with no lock held, when `mark_done` is given
     /// results while the caller of `take_results` said it waits. It should only wake the UI thread.
     pub fn set_results_waker(&self, waker: Arc<dyn Fn() + Send + Sync>) {

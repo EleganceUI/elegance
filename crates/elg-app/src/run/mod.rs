@@ -276,6 +276,9 @@ struct Run<'a> {
     posted_a_frame: bool,
     /// What the update that is going on waits for before it ends.
     update_wait: update::UpdateWait,
+    /// Inside the window system's handling of a change of a window (`Host::frame_in_step`), which commits what is
+    /// shown at its end.
+    in_step_change: bool,
 }
 
 /// The least time between two builds of a window that nothing paces but the app: a refresh of its screen, a little less,
@@ -358,6 +361,7 @@ fn begin<'a>(
         cap_frames: false,
         posted_a_frame: false,
         update_wait: update::UpdateWait::default(),
+        in_step_change: false,
         inspector: crate::inspector::Host::new(app.inspector.get()),
         perf: crate::perf_overlay::PerfOverlay::default(),
     };
@@ -405,6 +409,7 @@ impl Run<'_> {
         // What the render thread reported is known before the turn; callbacks asked while callbacks
         // were called join it.
         self.collect_results();
+        self.present_held();
         self.check_render_thread();
 
         let presented_due = self.presented_pending();
@@ -610,6 +615,33 @@ impl Run<'_> {
         }
 
         self.next_turn()
+    }
+
+    /// The window system changed the window and waits for a frame of it (`Host::frame_in_step`): what it told is
+    /// taken in, and the frame is built and shown now, whatever would hold it back in a turn.
+    pub(crate) fn frame_in_step(&mut self, window: WindowId) {
+        elg_core::elg_zone!("frame in step with the window system");
+
+        while let Some(event) = self.platform().poll_event() {
+            self.deliver(event);
+        }
+
+        flush_effects();
+
+        let Some(index) = self.live_index(window) else {
+            return;
+        };
+
+        if self.live[index].closed || !self.live[index].wants_a_frame() {
+            return;
+        }
+
+        let animation = self.live[index].layout_animation.take();
+        let _animated = LayoutAnimationScope::new(animation);
+
+        self.in_step_change = true;
+        self.post_frame(index);
+        self.in_step_change = false;
     }
 
     /// When a frame may be built for the window next, if it is only changed or animating: a

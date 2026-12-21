@@ -88,6 +88,24 @@ unsafe impl Send for RawWindow {}
 // SAFETY: as above.
 unsafe impl Sync for RawWindow {}
 
+/// An image of a window that was drawn into the window's surface and not yet given to the window system: the thread
+/// of the window gives it ([`present`](Self::present)), so that it is shown in step with a change that the window
+/// system makes to the window there (a size that the person drags it to). One that is dropped is not shown.
+pub struct HeldImage {
+    texture: wgpu::SurfaceTexture,
+    queue: wgpu::Queue,
+    damage: Vec<wgpu::Rect<u32>>,
+}
+
+impl HeldImage {
+    /// Gives the image to the window system, on the thread that calls this.
+    pub fn present(self) {
+        elg_core::elg_zone!("present a held image");
+
+        self.queue.present_with_damage(self.texture, &self.damage);
+    }
+}
+
 /// What became of an image that was to be shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
@@ -281,6 +299,37 @@ impl SurfacePresenter {
     pub fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
         elg_core::elg_zone!("present");
 
+        match self.draw_into_surface(context, image, damage) {
+            Some(held) => {
+                elg_core::elg_zone!("queue present");
+
+                held.present();
+
+                Shown::Presented
+            }
+            None => Shown::Skipped,
+        }
+    }
+
+    /// Draws `image` into the window's next surface image as [`show`](Self::show) does, and gives it back without
+    /// presenting it; none when the surface could not be had this time.
+    pub fn hold(
+        &mut self,
+        context: &GpuContext,
+        image: &Target,
+        damage: &[PixelRect],
+    ) -> Option<HeldImage> {
+        elg_core::elg_zone!("hold an image");
+
+        self.draw_into_surface(context, image, damage)
+    }
+
+    fn draw_into_surface(
+        &mut self,
+        context: &GpuContext,
+        image: &Target,
+        damage: &[PixelRect],
+    ) -> Option<HeldImage> {
         let size = (image.width, image.height);
 
         let prepared = {
@@ -290,7 +339,7 @@ impl SurfacePresenter {
         };
 
         if !prepared {
-            return Shown::Skipped;
+            return None;
         }
 
         // A second try, after what the first one's fault asked for.
@@ -303,23 +352,23 @@ impl SurfacePresenter {
 
             match acquired {
                 wgpu::CurrentSurfaceTexture::Success(texture) => {
-                    return self.present(context, texture, image, damage);
+                    return self.draw(context, texture, image, damage);
                 }
                 wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                     // Shown now, and configured again for the next.
                     self.stale = true;
 
-                    return self.present(context, texture, image, damage);
+                    return self.draw(context, texture, image, damage);
                 }
                 failed => {
                     let fault = fault_of(&failed);
 
                     if attempt == 1 || fault == Fault::Skip {
-                        return Shown::Skipped;
+                        return None;
                     }
 
                     if fault == Fault::NewSurface && !self.replace_surface(context) {
-                        return Shown::Skipped;
+                        return None;
                     }
 
                     self.stale = true;
@@ -327,11 +376,11 @@ impl SurfacePresenter {
             }
 
             if !self.prepare(context, size) {
-                return Shown::Skipped;
+                return None;
             }
         }
 
-        Shown::Skipped
+        None
     }
 
     fn replace_surface(&mut self, context: &GpuContext) -> bool {
@@ -351,16 +400,15 @@ impl SurfacePresenter {
         }
     }
 
-    fn present(
+    /// Copies `image` into the surface image `texture`, which is then ready to be presented.
+    fn draw(
         &mut self,
         context: &GpuContext,
         texture: wgpu::SurfaceTexture,
         image: &Target,
         damage: &[PixelRect],
-    ) -> Shown {
-        let Some(view_format) = self.configured.as_ref().map(|c| c.view_format) else {
-            return Shown::Skipped;
-        };
+    ) -> Option<HeldImage> {
+        let view_format = self.configured.as_ref().map(|c| c.view_format)?;
 
         let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(view_format),
@@ -383,13 +431,11 @@ impl SurfacePresenter {
             })
             .collect();
 
-        {
-            elg_core::elg_zone!("queue present");
-
-            context.queue.present_with_damage(texture, &rects);
-        }
-
-        Shown::Presented
+        Some(HeldImage {
+            texture,
+            queue: context.queue.clone(),
+            damage: rects,
+        })
     }
 }
 

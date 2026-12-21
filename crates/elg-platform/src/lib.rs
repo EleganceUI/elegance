@@ -300,6 +300,14 @@ pub trait Window {
         false
     }
 
+    /// Whether the window system is changing the window now (the person drags it to a new size) and has each frame of
+    /// it given by the thread of the window, so that the frame and the change are shown together: while it is, a frame
+    /// of the window is built at once for each change ([`Host::frame_in_step`]) and its image is handed back to this
+    /// thread to be presented, not presented by the render thread. False by default, and where the system does not.
+    fn frames_in_step(&self) -> bool {
+        false
+    }
+
     /// Asks for [`Event::FrameDue`] to come when the frame that is about to be posted has been shown and the display
     /// is ready for the one after. Called before the frame is posted, so that the window system ties its answer to
     /// the present of that frame: it does nothing where the window has no clock. Only for a window that is shown
@@ -419,6 +427,12 @@ pub trait Platform {
 
     /// What wakes [`wait_event`](Self::wait_event) from another thread.
     fn waker(&self) -> Waker;
+
+    /// Gives the window system now what this thread gave it (an image of a window whose frames are in step,
+    /// [`Window::frames_in_step`]), where it would otherwise keep it until the end of the loop's turn, by when it may
+    /// have changed the window again. Not called from inside its handling of a change ([`Host::frame_in_step`]),
+    /// which gives both at its end. Nothing to do by default.
+    fn commit_shown(&mut self) {}
 
     /// The system clipboard, which is the same one each time it is asked for. None where there is
     /// no clipboard.

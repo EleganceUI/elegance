@@ -1,7 +1,7 @@
 //! How the render thread shows a window's image, and a stand-in that shows it nowhere.
 
 use crate::display::PixelRect;
-use crate::gpu::{GpuContext, Shown, SurfacePresenter, Target};
+use crate::gpu::{GpuContext, HeldImage, Shown, SurfacePresenter, Target};
 use std::sync::{Arc, Mutex};
 
 /// Shows the image of one window. The render thread owns it, and so every GPU object it holds.
@@ -17,9 +17,30 @@ pub trait Presenter: Send {
     fn compatible_surface(&self) -> Option<&wgpu::Surface<'static>> {
         None
     }
+
+    /// Draws `image` as [`show`](Self::show) does without giving it to the window system: the image comes back to be
+    /// presented by the thread of the window. A presenter that cannot hold an image shows it at once, and says so
+    /// with `Err`, as it does an image that could not be shown.
+    fn hold(
+        &mut self,
+        context: &GpuContext,
+        image: &Target,
+        damage: &[PixelRect],
+    ) -> Result<HeldImage, Shown> {
+        Err(self.show(context, image, damage))
+    }
 }
 
 impl Presenter for SurfacePresenter {
+    fn hold(
+        &mut self,
+        context: &GpuContext,
+        image: &Target,
+        damage: &[PixelRect],
+    ) -> Result<HeldImage, Shown> {
+        SurfacePresenter::hold(self, context, image, damage).ok_or(Shown::Skipped)
+    }
+
     fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
         SurfacePresenter::show(self, context, image, damage)
     }

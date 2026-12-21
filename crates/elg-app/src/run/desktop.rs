@@ -63,6 +63,12 @@ impl Host for DesktopHost<'_> {
         }
     }
 
+    fn frame_in_step(&mut self, window: elg_platform::WindowId) {
+        if let Some(started) = self.started.as_mut() {
+            started.run.frame_in_step(window);
+        }
+    }
+
     fn abandon(&mut self) {
         // The run is dropped, which takes it down in order, windows included, as a run that panics always is.
         self.started = None;

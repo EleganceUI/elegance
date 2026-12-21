@@ -27,6 +27,10 @@ pub struct WindowFrame {
     pub sequence: u64,
     /// Immutable, and shared with the renderer's record of the window's last frame.
     pub scene: Arc<Scene>,
+    /// The image is not given to the window system by the render thread: it is held for the thread of the window
+    /// ([`RenderThread::take_held`](crate::RenderThread::take_held)), which gives it in step with a change that the
+    /// window system is making to the window there. The image of a redraw of the frame is held too.
+    pub hand_over: bool,
 }
 
 impl WindowFrame {
@@ -39,6 +43,7 @@ impl WindowFrame {
             background: None,
             sequence: 0,
             scene,
+            hand_over: false,
         }
     }
 }

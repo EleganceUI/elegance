@@ -6,6 +6,11 @@ use super::*;
 /// seconds.
 const REFRESH_ASK_INTERVAL: f64 = 1.0;
 
+/// How long the thread of a window waits for the image of a frame that it is to show in step with a change of the
+/// window (`Window::frames_in_step`), while the window system waits for it in turn. Past it the image is shown when it
+/// comes, in a later turn, and the window system goes on with the image it has.
+const IN_STEP_TIMEOUT: Duration = Duration::from_millis(50);
+
 impl Run<'_> {
     /// Builds the frame of a window and posts it.
     pub(super) fn post_frame(&mut self, index: usize) {
@@ -96,6 +101,15 @@ impl Run<'_> {
 
         frame.show_again = std::mem::take(&mut live.exposed);
 
+        // While the window system changes the window and waits, the image comes back here to be shown with the change.
+        let in_step = self
+            .platform
+            .as_deref()
+            .and_then(|platform| platform.window(id))
+            .is_some_and(|window| window.frames_in_step());
+
+        frame.hand_over = in_step;
+
         elg_core::elg_zone!("post the frame");
 
         // A window that the display's clock paces asks for its next tick before the frame is posted, so that the
@@ -147,6 +161,8 @@ impl Run<'_> {
         live.frame_before = live.last_frame;
         live.last_frame = self.mailbox.post_frame(frame);
 
+        let posted = live.last_frame;
+
         // Answered, or replaced by a newer frame that is answered, within a few frames.
         live.posted_sizes
             .push_back((live.last_frame, request.pixel_size));
@@ -161,6 +177,68 @@ impl Run<'_> {
         live.state.presentation.borrow_mut().posted(live.last_frame);
 
         self.posted_a_frame = true;
+
+        if in_step {
+            self.show_in_step(id, posted);
+        }
+    }
+
+    /// Whether this is the window system's handling of a change of a window, which commits what was shown at its end.
+    fn in_change(&self) -> bool {
+        self.in_step_change
+    }
+
+    /// Waits for the render thread to draw the frame `sequence` of the window, whose image it holds, and presents it
+    /// here, on the thread of the window, while the window system waits with the change it made.
+    fn show_in_step(&mut self, id: WindowId, sequence: u64) {
+        elg_core::elg_zone!("show a frame in step with the window");
+
+        let drawn = self.wait_render(sequence, IN_STEP_TIMEOUT);
+        let image = self
+            .thread
+            .as_ref()
+            .and_then(|thread| thread.take_held(render_id(id)));
+
+        match (&image, drawn) {
+            (Some(_), _) => {
+                elg_core::elg_zone!("count: frame in step shown with the window");
+            }
+            (None, true) => {
+                elg_core::elg_zone!("count: frame in step drawn with no image to show");
+            }
+            (None, false) => {
+                elg_core::elg_zone!("count: frame in step not drawn in time");
+            }
+        }
+
+        if let Some(image) = image {
+            image.present();
+
+            // Outside the window system's handling of a change, the image is committed now, with the window as it is.
+            if !self.in_change() {
+                self.platform().commit_shown();
+            }
+        }
+    }
+
+    /// Presents what the render thread holds for the windows and nothing waited for: an image that came after its wait
+    /// was over, or that the render thread drew again of its own for a window whose frames are handed over.
+    pub(super) fn present_held(&mut self) {
+        let Some(thread) = self.thread.as_ref() else {
+            return;
+        };
+
+        let held = thread.take_all_held();
+
+        if held.is_empty() {
+            return;
+        }
+
+        for (_, image) in held {
+            image.present();
+        }
+
+        self.platform().commit_shown();
     }
 
     /// Tells the render thread how often the screen of the window refreshes, when that has changed, so

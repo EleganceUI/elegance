@@ -28,6 +28,12 @@ pub trait Host {
     /// platform included, without calling the program's code, while the loop is still there. The panic is raised
     /// again when the loop has ended.
     fn abandon(&mut self) {}
+
+    /// The window system changed `window` (gave it a new size) and goes on only once this returns: a frame of the
+    /// window as it is now is to be built and shown before then, so that the change and the frame are seen together.
+    /// Called from inside the window system's handling of the change, where a turn is not; what happened since the
+    /// last turn is known (the change among it). By default nothing is done, and the next turn builds the frame.
+    fn frame_in_step(&mut self, _window: crate::WindowId) {}
 }
 
 /// What a turn of a [`Host`] came to.
@@ -47,11 +53,10 @@ pub struct SystemLoop {
 }
 
 impl SystemLoop {
-    /// Without `system` there is no loop to make.
-    #[cfg_attr(not(feature = "system"), allow(dead_code))]
-    pub(crate) fn new(
-        run: impl FnOnce(&mut dyn Host) -> Result<ExitCode, Error> + 'static,
-    ) -> Self {
+    /// A loop that `run` is: what the window system's loop does with a host. Made by the platform of each system;
+    /// public for a test that runs a host the way a loop does.
+    #[doc(hidden)]
+    pub fn new(run: impl FnOnce(&mut dyn Host) -> Result<ExitCode, Error> + 'static) -> Self {
         Self { run: Box::new(run) }
     }
 
