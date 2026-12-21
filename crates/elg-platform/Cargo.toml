@@ -29,6 +29,7 @@ wasm-bindgen-futures.workspace = true
 js-sys.workspace = true
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions",
+    "Blob",
     "Clipboard",
     "ClipboardEvent",
     "CompositionEvent",
@@ -37,8 +38,11 @@ web-sys = { workspace = true, features = [
     "Document",
     "DataTransfer",
     "DomRect",
+    "DragEvent",
     "Element",
     "Event",
+    "File",
+    "FileList",
     "EventTarget",
     "FocusEvent",
     "HtmlCanvasElement",

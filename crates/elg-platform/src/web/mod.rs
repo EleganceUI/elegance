@@ -61,6 +61,8 @@ mod clipboard;
 #[cfg(target_arch = "wasm32")]
 mod dom;
 #[cfg(target_arch = "wasm32")]
+mod drops;
+#[cfg(target_arch = "wasm32")]
 mod init;
 #[cfg(target_arch = "wasm32")]
 mod listen;

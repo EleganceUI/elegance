@@ -9,6 +9,7 @@ mod backend;
 mod callbacks;
 mod dialogs;
 mod files;
+mod given;
 mod launcher;
 mod notify;
 mod session;
@@ -27,6 +28,7 @@ pub use files::{
     ChooseFolderOptions, DialogFilter, FileFilter, OpenFilesOptions, SaveFileOptions,
     normalise_filters, save_file_name,
 };
+pub use given::{KEPT_BYTES, keep_given_file, read_file};
 pub use launcher::{ProgressState, clamp_progress, set_badge, set_progress};
 pub use notify::Notification;
 pub use session::{begin_session, end_session};

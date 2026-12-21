@@ -2,6 +2,7 @@
 
 use super::accessibility::PageAccess;
 use super::dom::{self, js_error};
+use super::drops;
 use super::listen::Listener;
 use super::shared::{Shared, request_turn};
 use super::text_field::TextField;
@@ -11,8 +12,8 @@ use super::translate::{
 };
 use crate::translate::{Clicks, key_events};
 use crate::{
-    Cursor, Event, GesturePhase, Handles, InputEvent, Key, Modifiers, Window, WindowDesc, WindowId,
-    primary_modifier,
+    Cursor, DropEvent, Event, GesturePhase, Handles, InputEvent, Key, Modifiers, Window,
+    WindowDesc, WindowId, primary_modifier,
 };
 use elg_core::{Error, ErrorKind, seconds_now};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle, WebDisplayHandle, WebWindowHandle};
@@ -21,8 +22,8 @@ use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use web_sys::{
-    ClipboardEvent, CompositionEvent, EventTarget, FocusEvent, HtmlCanvasElement, KeyboardEvent,
-    MouseEvent, PointerEvent, WheelEvent,
+    ClipboardEvent, CompositionEvent, DragEvent, EventTarget, FocusEvent, HtmlCanvasElement,
+    KeyboardEvent, MouseEvent, PointerEvent, WheelEvent,
 };
 
 /// The look of a canvas that is a window: as large as the element it is in, kept from scrolling the
@@ -45,6 +46,8 @@ struct State {
     text_input: Cell<bool>,
     /// What has the keyboard while text is typed.
     field: TextField,
+    /// Something is dragged over the canvas from outside the page.
+    dragging: Cell<bool>,
     clicks: RefCell<Clicks>,
 }
 
@@ -187,6 +190,7 @@ impl State {
             shown: Cell::new(true),
             text_input: Cell::new(false),
             field,
+            dragging: Cell::new(false),
             clicks: RefCell::new(Clicks::default()),
         }
     }
@@ -196,6 +200,17 @@ impl State {
             window: self.id,
             event,
         });
+    }
+
+    /// A drag over the canvas: it begins, and is where it is.
+    fn drag_over(&self, event: &DragEvent) {
+        drops::allow_drop(event);
+
+        if !self.dragging.replace(true) {
+            self.push(InputEvent::Drop(DropEvent::Begin));
+        }
+
+        self.push(InputEvent::Drop(DropEvent::Position(self.position(event))));
     }
 
     fn focus_changed(&self, focused: bool) {
@@ -417,6 +432,18 @@ impl State {
 
         on!(canvas, "pointermove", true, |s, e: PointerEvent| s
             .pointer_moved(&e));
+        on!(canvas, "dragenter", false, |s, e: DragEvent| s
+            .drag_over(&e));
+        on!(canvas, "dragover", false, |s, e: DragEvent| s.drag_over(&e));
+        on!(canvas, "dragleave", true, |s, _e: DragEvent| {
+            if s.dragging.replace(false) {
+                s.push(InputEvent::Drop(DropEvent::Cancelled));
+            }
+        });
+        on!(canvas, "drop", false, |s, e: DragEvent| {
+            s.dragging.set(false);
+            drops::dropped(&e, s.position(&e), s.shared.clone(), s.id);
+        });
         on!(canvas, "pointerdown", true, |s, e: PointerEvent| s
             .pointer_button(&e, true));
         on!(canvas, "pointerup", true, |s, e: PointerEvent| s

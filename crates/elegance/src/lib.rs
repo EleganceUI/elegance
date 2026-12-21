@@ -69,7 +69,7 @@ pub mod desktop {
     pub use elg_platform::desktop::{
         ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
         SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
-        choose_save_file, notify, set_badge, set_progress,
+        choose_save_file, notify, read_file, set_badge, set_progress,
     };
 }
 
