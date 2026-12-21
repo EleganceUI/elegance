@@ -3,12 +3,18 @@
 //! A cached field is used only if it was made with the same settings: the same font data, glyph,
 //! kind of field, size and range. Anything unreadable counts as missing and is removed, and an
 //! error writing never stops text from being drawn.
+//!
+//! Where there is no folder (a page), the cache is kept in memory instead (`GlyphCache::in_memory`), in the same
+//! format: what a run made is packed into one blob that the page keeps in the browser's storage, and the next run
+//! starts from it.
 
 use crate::{FIELD_EM_PIXELS, FIELD_RANGE, FieldKind, GlyphField};
 use elg_core::cache_folder::{self, Lookup, Os, Switch};
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 /// Changes when the generator's output changes, so old files are not matched.
 const FORMAT_VERSION: u32 = 2;
@@ -70,16 +76,96 @@ pub fn stable_hash(bytes: &[u8]) -> u64 {
 /// The variable that moves the cache, or ends it with `off` (or nothing).
 const FOLDER_VARIABLE: &str = "ELG_GLYPH_CACHE";
 
-/// A directory of cached fields.
+/// What the fields of a cache in memory may come to (32 MiB): the fields made after are not kept.
+const MEMORY_BYTES: usize = 32 * 1024 * 1024;
+
+const PACKED_MAGIC: &[u8; 8] = b"ELGGLYPK";
+
+/// A directory of cached fields, or the same in memory.
 #[derive(Debug, Clone)]
 pub struct GlyphCache {
     dir: PathBuf,
+    /// The files of a cache in memory, by name; shared by its clones.
+    memory: Option<Arc<Mutex<Memory>>>,
+}
+
+#[derive(Debug, Default)]
+struct Memory {
+    files: HashMap<String, Vec<u8>>,
+    bytes: usize,
+    /// A field was stored since the cache was last packed.
+    changed: bool,
 }
 
 impl GlyphCache {
     /// A cache in `dir`, which is made when the first field is stored.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
-        Self { dir: dir.into() }
+        Self {
+            dir: dir.into(),
+            memory: None,
+        }
+    }
+
+    /// A cache in memory, which starts with the fields of `packed` (what [`pack`](Self::pack) gave a run before):
+    /// for a page, which has no folder. A blob that is damaged or of another version starts it empty.
+    pub fn in_memory(packed: Option<&[u8]>) -> Self {
+        let memory = Memory {
+            files: packed.and_then(unpack).unwrap_or_default(),
+            ..Memory::default()
+        };
+        let bytes = memory.files.values().map(Vec::len).sum();
+
+        Self {
+            dir: PathBuf::new(),
+            memory: Some(Arc::new(Mutex::new(Memory { bytes, ..memory }))),
+        }
+    }
+
+    /// The fields of a cache in memory as one blob, when one was stored since the last time: what
+    /// [`in_memory`](Self::in_memory) starts the next run from. None for a cache in a folder.
+    pub fn pack(&self) -> Option<Vec<u8>> {
+        let mut memory = self.memory.as_ref()?.lock().ok()?;
+
+        if !std::mem::take(&mut memory.changed) {
+            return None;
+        }
+
+        let mut packed = PACKED_MAGIC.to_vec();
+
+        packed.extend_from_slice(&FORMAT_VERSION.to_le_bytes());
+        packed.extend_from_slice(&(memory.files.len() as u32).to_le_bytes());
+
+        for (name, file) in &memory.files {
+            packed.extend_from_slice(&(name.len() as u32).to_le_bytes());
+            packed.extend_from_slice(name.as_bytes());
+            packed.extend_from_slice(&(file.len() as u32).to_le_bytes());
+            packed.extend_from_slice(file);
+        }
+
+        Some(packed)
+    }
+
+    /// The bytes of the file `name`, in the folder or in memory.
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        match &self.memory {
+            Some(memory) => memory.lock().ok()?.files.get(name).cloned(),
+            None => fs::read(self.dir.join(name)).ok(),
+        }
+    }
+
+    fn remove(&self, name: &str) {
+        match &self.memory {
+            Some(memory) => {
+                if let Ok(mut memory) = memory.lock()
+                    && let Some(file) = memory.files.remove(name)
+                {
+                    memory.bytes -= file.len();
+                }
+            }
+            None => {
+                let _ = fs::remove_file(self.dir.join(name));
+            }
+        }
     }
 
     /// The cache an app has on this system, which `ELG_GLYPH_CACHE` moves to a folder or turns off: none
@@ -121,14 +207,14 @@ impl GlyphCache {
     /// The field stored for `key`, or `None` when there is none, it was made with other settings,
     /// or the file is damaged (a damaged file is removed).
     pub fn load(&self, key: CacheKey) -> Option<GlyphField> {
-        let path = self.dir.join(key.file_name());
-        let bytes = fs::read(&path).ok()?;
+        let name = key.file_name();
+        let bytes = self.read(&name)?;
 
         let field = Self::parse(key, &bytes);
 
         if field.is_none() {
             // Whatever it is, it is no use to anyone.
-            let _ = fs::remove_file(&path);
+            self.remove(&name);
         }
 
         field
@@ -171,7 +257,7 @@ impl GlyphCache {
     /// Stores `field` for `key`. Written to a temporary file and renamed, so another run reading at
     /// the same time sees all of it or none. Failing is not an error: the field is just not kept.
     pub fn store(&self, key: CacheKey, field: &GlyphField) -> bool {
-        if fs::create_dir_all(&self.dir).is_err() {
+        if self.memory.is_none() && fs::create_dir_all(&self.dir).is_err() {
             return false;
         }
 
@@ -188,6 +274,10 @@ impl GlyphCache {
         let checksum = stable_hash(covered);
 
         bytes.extend_from_slice(&checksum.to_le_bytes());
+
+        if let Some(memory) = &self.memory {
+            return Self::keep(memory, key.file_name(), bytes);
+        }
 
         let target = self.dir.join(key.file_name());
         // Another run may store the same field at the same moment, from a thread of the same number.
@@ -209,6 +299,65 @@ impl GlyphCache {
 
         true
     }
+}
+
+impl GlyphCache {
+    /// Keeps `bytes` as the file `name` of a cache in memory, while there is room.
+    fn keep(memory: &Mutex<Memory>, name: String, bytes: Vec<u8>) -> bool {
+        let Ok(mut memory) = memory.lock() else {
+            return false;
+        };
+        let before = memory.files.get(&name).map_or(0, Vec::len);
+
+        if memory.bytes - before + bytes.len() > MEMORY_BYTES {
+            return false;
+        }
+
+        memory.bytes = memory.bytes - before + bytes.len();
+        memory.changed = true;
+        memory.files.insert(name, bytes);
+
+        true
+    }
+}
+
+/// The files of a packed cache, or none for a blob that is damaged or of another version. Each file is checked as it
+/// is loaded, as one of a folder is.
+fn unpack(packed: &[u8]) -> Option<HashMap<String, Vec<u8>>> {
+    let mut rest = packed.strip_prefix(PACKED_MAGIC.as_slice())?;
+    let mut take = |length: usize| -> Option<&[u8]> {
+        let (taken, after) = rest.split_at_checked(length)?;
+
+        rest = after;
+
+        Some(taken)
+    };
+    let mut number = || Some(u32::from_le_bytes(take(4)?.try_into().ok()?));
+
+    if number()? != FORMAT_VERSION {
+        return None;
+    }
+
+    let count = number()?;
+    let mut files = HashMap::new();
+    let mut bytes = 0_usize;
+
+    for _ in 0..count {
+        let length = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let name = String::from_utf8(take(length)?.to_vec()).ok()?;
+        let length = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let file = take(length)?.to_vec();
+
+        bytes += file.len();
+
+        if bytes > MEMORY_BYTES {
+            break;
+        }
+
+        files.insert(name, file);
+    }
+
+    Some(files)
 }
 
 #[cfg(test)]
@@ -302,6 +451,58 @@ mod tests {
             glyph: 42,
             kind: FieldKind::Multi,
         }
+    }
+
+    #[test]
+    fn a_cache_in_memory_starts_the_next_run_from_what_it_packed() {
+        let first = GlyphCache::in_memory(None);
+
+        assert!(first.pack().is_none(), "nothing was stored");
+        assert!(first.store(key(), &field()));
+
+        let packed = first.pack().expect("a field was stored");
+
+        assert!(first.pack().is_none(), "nothing was stored since");
+
+        let second = GlyphCache::in_memory(Some(&packed));
+
+        assert_eq!(second.load(key()), Some(field()));
+        assert!(second.pack().is_none(), "what it started with is not new");
+    }
+
+    #[test]
+    fn a_damaged_blob_or_field_in_memory_counts_as_missing() {
+        let first = GlyphCache::in_memory(None);
+
+        first.store(key(), &field());
+
+        let mut packed = first.pack().unwrap();
+
+        assert!(
+            GlyphCache::in_memory(Some(&packed[..20]))
+                .load(key())
+                .is_none()
+        );
+
+        // The last byte is of the field's checksum.
+        let last = packed.len() - 1;
+
+        packed[last] ^= 0xff;
+
+        let damaged = GlyphCache::in_memory(Some(&packed));
+
+        assert!(damaged.load(key()).is_none());
+        assert!(
+            damaged
+                .memory
+                .as_ref()
+                .unwrap()
+                .lock()
+                .unwrap()
+                .files
+                .is_empty(),
+            "it was removed"
+        );
     }
 
     #[test]

@@ -30,6 +30,8 @@ js-sys.workspace = true
 web-sys = { workspace = true, features = [
     "AddEventListenerOptions",
     "Blob",
+    "Cache",
+    "CacheStorage",
     "Clipboard",
     "ClipboardEvent",
     "CompositionEvent",
@@ -58,6 +60,7 @@ web-sys = { workspace = true, features = [
     "Node",
     "Performance",
     "PointerEvent",
+    "Response",
     "ResizeObserver",
     "Window",
     "WheelEvent",

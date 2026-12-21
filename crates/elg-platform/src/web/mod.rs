@@ -73,6 +73,8 @@ mod schedule;
 #[cfg(target_arch = "wasm32")]
 mod shared;
 #[cfg(target_arch = "wasm32")]
+mod storage;
+#[cfg(target_arch = "wasm32")]
 mod text_field;
 #[cfg(target_arch = "wasm32")]
 mod window;
@@ -85,3 +87,5 @@ pub use init::{
 pub use platform::WebPlatform;
 #[cfg(target_arch = "wasm32")]
 pub use schedule::Scheduler;
+#[cfg(target_arch = "wasm32")]
+pub use storage::{keep, read_kept};

@@ -135,8 +135,10 @@ impl Run<'_> {
         }
 
         // The fields of glyphs that an earlier run made are read from the disk, and what this run makes is kept
-        // for the next: a system with no cache folder has none.
-        if let Some(cache) = elg_text::GlyphCache::from_environment() {
+        // for the next: a system with no cache folder has none, and a page gives one it keeps in memory.
+        let given = self.app.glyph_cache.borrow_mut().take();
+
+        if let Some(cache) = given.or_else(elg_text::GlyphCache::from_environment) {
             self.mailbox
                 .post_command(RenderCommand::SetGlyphCache(Some(cache)));
         }

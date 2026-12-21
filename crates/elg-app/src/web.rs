@@ -2,11 +2,16 @@
 //! the turns of the loop itself, so the app is started and handed to it.
 
 use crate::{App, InlineBackend, Step};
-use elg_core::{Error, ErrorKind, log_error};
+use elg_core::{Error, ErrorKind, log_error, seconds_now};
 use elg_platform::web::{
-    Scheduler, WebPlatform, default_mount, explain_missing_webgpu, init, mark, mark_state,
-    query_param, show_failure,
+    Scheduler, WebPlatform, default_mount, explain_missing_webgpu, init, keep, mark, mark_state,
+    query_param, read_kept, show_failure,
 };
+
+/// The name that the page keeps the fields of its glyphs under, for its next visit.
+const KEPT_GLYPHS: &str = "glyph-fields";
+/// How often, in seconds, the fields that were made since are kept.
+const KEEP_GLYPHS_EVERY: f64 = 5.0;
 use elg_render::gpu::{EffectsSetting, GpuOptions};
 use elg_ui::Fonts;
 use std::cell::RefCell;
@@ -28,6 +33,7 @@ impl App {
             frame_clock: std::cell::Cell::new(self.frame_clock.get()),
             gate_timeout: std::cell::Cell::new(self.gate_timeout.get()),
             stop_timeout: std::cell::Cell::new(self.stop_timeout.get()),
+            glyph_cache: RefCell::new(self.glyph_cache.take()),
         }
     }
 
@@ -76,6 +82,11 @@ impl App {
             *self.fonts.borrow_mut() = Some(Fonts::bundled(elg_text::FontLibrary::new(), None));
         }
 
+        // The glyphs that a visit before made are not made again: the page kept their fields.
+        let glyphs = elg_text::GlyphCache::in_memory(read_kept(KEPT_GLYPHS).await.as_deref());
+
+        *self.glyph_cache.borrow_mut() = Some(glyphs.clone());
+
         // The canvas is made first: the graphics are chosen for it.
         let platform = WebPlatform::new(mount)?;
         let handles = platform.first_window_handles().ok_or_else(|| {
@@ -102,9 +113,19 @@ impl App {
 
         let mut told = false;
         let mut first = true;
+        let mut kept_at = seconds_now();
 
         Scheduler::start(move || match run.step() {
             Step::Next(next) => {
+                // What was made since is kept, a few seconds at a time: not after each glyph.
+                if seconds_now() - kept_at >= KEEP_GLYPHS_EVERY {
+                    kept_at = seconds_now();
+
+                    if let Some(packed) = glyphs.pack() {
+                        keep(KEPT_GLYPHS, packed);
+                    }
+                }
+
                 // The first turn makes the first frame.
                 if first {
                     first = false;

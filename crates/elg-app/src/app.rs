@@ -38,6 +38,8 @@ pub struct App {
     pub(crate) gate_timeout: std::cell::Cell<std::time::Duration>,
     /// How long the end of a run waits for the render thread to finish what it is drawing and stop.
     pub(crate) stop_timeout: std::cell::Cell<std::time::Duration>,
+    /// The cache of glyph fields that the run is given in place of the system's: a page's, kept in memory.
+    pub(crate) glyph_cache: RefCell<Option<elg_text::GlyphCache>>,
 }
 
 /// What paces the building of the frames of a window that is changed or animating.
@@ -151,6 +153,7 @@ impl App {
             frame_clock: std::cell::Cell::new(FrameClock::from_environment()),
             gate_timeout: std::cell::Cell::new(crate::run::GATE_TIMEOUT),
             stop_timeout: std::cell::Cell::new(elg_render::STOP_TIMEOUT),
+            glyph_cache: RefCell::new(None),
         }
     }
 
