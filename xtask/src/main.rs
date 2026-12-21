@@ -163,6 +163,22 @@ fn window_test(virtual_display: bool, package: &str, test: &str, scale: &str) ->
     )
 }
 
+/// Runs cargo with `args` on the software adapter (`ELG_GPU_SOFTWARE=1`), unless `ELG_ONE_ADAPTER=1` says that the
+/// machine has one adapter (a runner of CI): the tests ran on it already, and would run on it again, as a request for
+/// the software adapter falls back to the one there is. True when it passed or was left out.
+fn on_the_software_adapter(args: &[&str]) -> bool {
+    if std::env::var("ELG_ONE_ADAPTER").is_ok_and(|value| value == "1") {
+        println!(
+            "xtask: ELG_ONE_ADAPTER=1, so `cargo {}` on the software adapter is left out: it ran on the one adapter",
+            args.join(" ")
+        );
+
+        return true;
+    }
+
+    run_with("cargo", args, &[("ELG_GPU_SOFTWARE", "1")])
+}
+
 /// What `cargo xtask ci` runs. Formatting, the generated files and clippy come first and end the run when they fail:
 /// they are quick, and tests of code that does not pass them are not worth the time they take. Every other step then
 /// runs, whatever fails before it, and the run says which failed: a system that has not run some of them before
@@ -206,19 +222,11 @@ fn ci() -> bool {
             // The renderer's tests again on the CPU adapter, where effects are checked at full
             // strength and fewer effects are checked on the adapter they are meant for.
             "the tests of elg-render on the software adapter",
-            run_with(
-                "cargo",
-                &["test", "-p", "elg-render", "--no-fail-fast"],
-                &[("ELG_GPU_SOFTWARE", "1")],
-            ),
+            on_the_software_adapter(&["test", "-p", "elg-render", "--no-fail-fast"]),
         ),
         (
             "the tests of elg-app on the software adapter",
-            run_with(
-                "cargo",
-                &["test", "-p", "elg-app", "--no-fail-fast"],
-                &[("ELG_GPU_SOFTWARE", "1")],
-            ),
+            on_the_software_adapter(&["test", "-p", "elg-app", "--no-fail-fast"]),
         ),
         (
             // Frames of another Vulkan device imported into the renderer's, on the CPU adapter, which

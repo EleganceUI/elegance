@@ -23,6 +23,10 @@ env:
   # A fresh checkout builds everything once; incremental data would only fill the disk.
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
+  # A runner has one adapter, the software one or (macOS) the one GPU, which a request for the software adapter falls
+  # back to: the steps of `cargo xtask ci` that run tests again on the software adapter would run the same tests on
+  # the same adapter, and are left out (saying so).
+  ELG_ONE_ADAPTER: "1"
 
 jobs:
   ci:
@@ -75,14 +79,11 @@ jobs:
       - name: Install the toolchain of rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
 
-      - uses: actions/cache@v4
+      # The crates that were downloaded and what was built of the dependencies, for each system, kept by the toolchain
+      # and `Cargo.lock` (the crates of the workspace are built anew): a run builds what changed, not everything.
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-registry-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
-          restore-keys: cargo-registry-${{ runner.os }}-
+          cache-on-failure: true
 
       # `test-threads` is set for Windows only, and a test program refuses an empty `RUST_TEST_THREADS`, so the
       # variable is put before the command only where there is a number.

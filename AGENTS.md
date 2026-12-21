@@ -25,7 +25,11 @@ change; they say what is settled, how the code is built, and how work gets check
   adapter of that image, crashes in `d3d10warp.dll` when several devices compile at once in a process, which the test
   programs of the renderer do by making a device in each test thread (`quads` crashed in 28 runs of 100 in parallel
   and in none of 400 one test at a time). The renderer of an app has one device; a test program that makes devices in
-  several threads must not run in parallel on WARP.
+  several threads must not run in parallel on WARP. A runner has one adapter (the software one, or the one GPU of
+  macOS, which a request for the software adapter falls back to), so the workflow sets `ELG_ONE_ADAPTER=1`, and `ci`
+  leaves out its steps that run the tests of the renderer and the app again on the software adapter, with a line that
+  says so. What the dependencies build to is cached for each system (`Swatinem/rust-cache`), by the toolchain and
+  `Cargo.lock`.
 - `App::run()` is called on the process's main thread, which winit requires of its event loop on every system; off it
   the call returns a `Usage` error (`elg-platform`'s `windowing/main_thread.rs`) and does not panic. A test that runs an
   app is a program of its own (`harness = false`) for that reason.
@@ -63,8 +67,9 @@ change; they say what is settled, how the code is built, and how work gets check
   [--scheme dark]` loads the page cold and warm on a slowed network and CPU and prints the marks of the page, the
   time of each zone of work of the first frame (`elg_zone!`) and what came over the wire; it needs Node and a
   Chromium, is not in `ci`, and its numbers compare one change with the next, they are not a phone's.
-- On Linux the build links with `ld.lld` (the Debian package `lld`), as `.cargo/config.toml` says, and
-  debug builds keep only line tables, which is what keeps a test binary small and its link fast.
+- On Linux the build links with `ld.lld` (the Debian package `lld`), and on Windows with `rust-lld`, which the
+  toolchain ships, as `.cargo/config.toml` says, and debug builds keep only line tables, which is what keeps a test
+  binary small and its link fast.
 - `cargo xtask design-tokens` writes `crates/elg-ui/src/styles/tokens/default_tokens.rs` from the token
   files in `assets/tokens/`. That file is generated: change the JSON and run the task, never edit the
   table.

@@ -6,6 +6,11 @@ xtask = "run --package xtask --"
 [target.x86_64-unknown-linux-gnu]
 rustflags = ["-C", "link-arg=-fuse-ld=lld"]
 
+# The same on Windows, where Microsoft's linker took most of the time of a build of the tests: the lld that the
+# toolchain of Rust ships (`rust-lld`), which rustup installs with it.
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld.exe"
+
 # The web has the stack that the module says: 8 MiB, which is what a thread of the desktop has, and not
 # the 1 MiB that is the default.
 [target.wasm32-unknown-unknown]
