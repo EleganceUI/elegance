@@ -438,7 +438,8 @@ fn run() -> Result<(), String> {
             | Event::Input { window: w, .. }
             | Event::AccessibilityRequested(w)
             | Event::AccessibilityEnded(w)
-            | Event::AccessRequested { window: w, .. } => Some(w),
+            | Event::AccessRequested { window: w, .. }
+            | Event::MenuChosen { window: w, .. } => Some(w),
             Event::Quit | Event::Wake => None,
         };
 

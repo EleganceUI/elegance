@@ -215,6 +215,13 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
 - **Leaving elements.** What is going away in an animated change (`If`, `ForEach`, popups) stays
   under its parent as an exiting child: layouts skip it, painting draws it, and a registered sync
   removes it when its animation is over.
+- **The menu bar.** The app's menus (`App::menu_bar`, `elg-ui`'s `MenuBar`) are shown by the system where it has
+  menus of its own (`Platform::shows_menus`: the menu bar of the screen on macOS, of each window on Windows, in
+  `elg-platform`'s `windowing/native_menus`), which says what was chosen (`Event::MenuChosen`), and are a bar drawn at
+  the top of the window elsewhere. On macOS they start as the standard menus of a Mac app (the app menu, File, Edit,
+  View, Window and Help, `menus/standard.rs`), which the app's are added to; `App::standard_menus(false)` turns them
+  off, and only then is an app with no menus of its own left with none. An item that the system does by itself
+  (hiding the app, minimizing, full screen) is left to it where the app gives it no action.
 - **Floating content.** Popovers, tooltips and menus are asked of the host of popups in the
   environment (`PopupHostKey`) when there is one, and then they are windows of their own
   (`elg-app`'s `run/popups.rs`: `open_popup`, `fit_popup`, and `run/menus.rs`, the modal menu stack); where there is none (X11

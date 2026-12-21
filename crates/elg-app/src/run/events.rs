@@ -103,6 +103,7 @@ impl Run<'_> {
                 target,
                 action,
             } => self.perform_accessibility(window, target, &action),
+            Event::MenuChosen { window, id } => self.menu_chosen(window, id),
         }
     }
 

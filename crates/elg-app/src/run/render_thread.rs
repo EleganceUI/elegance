@@ -40,6 +40,7 @@ impl Run<'_> {
                 live.dirty = true;
             }
         }
+        self.sync_menus();
     }
 
     /// A render thread that has ended while the run goes on ends the run: nothing more is drawn.

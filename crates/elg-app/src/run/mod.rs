@@ -42,6 +42,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 mod accessibility;
+mod app_menus;
 mod desktop;
 mod events;
 mod frames;
@@ -220,6 +221,9 @@ struct Live {
     layout_animation: Option<Rc<elg_animation::Animation>>,
     /// The window system's clock paces the window: it has one, and the app was asked to use it.
     display_clock: bool,
+    /// The system shows the app's menus for this window (`Platform::set_menus`): one of the app's own windows, on a
+    /// system that shows them.
+    native_menus: bool,
     /// Whether the next frame may be built, for a window that the clock paces.
     gate: gate::FrameGate,
     /// The render thread was told that the clock paces the window.
@@ -281,6 +285,9 @@ struct Run<'a> {
     /// Inside the window system's handling of a change of a window (`Host::frame_in_step`), which commits what is
     /// shown at its end.
     in_step_change: bool,
+    /// The menus that the system shows: the revision of the menu bar they are, and what they were made from, which
+    /// the ids of what is chosen in them name items of.
+    native_menus: app_menus::Given,
 }
 
 /// The least time between two builds of a window that nothing paces but the app: a refresh of its screen, a little less,
@@ -375,6 +382,7 @@ fn begin<'a>(
         in_step_change: false,
         inspector: crate::inspector::Host::new(app.inspector.get()),
         perf: crate::perf_overlay::PerfOverlay::default(),
+        native_menus: app_menus::Given::default(),
     };
 
     // Before the windows are made, so that what the system answers at once is what their first frame has.

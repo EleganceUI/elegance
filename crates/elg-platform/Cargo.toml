@@ -77,7 +77,7 @@ x11rb = { version = "0.13", default-features = false, optional = true, features 
 # VoiceOver (windowing/access_adapter): the adapter that subclasses the view of the window.
 accesskit_macos = { version = "0.27.3", optional = true }
 objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSButton", "NSColor", "NSColorSpace", "NSControl", "NSResponder", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSEvent", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSGeometry", "NSNotification", "NSOperation", "NSString", "NSUserDefaults"] }
 block2 = { version = "0.6", optional = true }
 # Frames in GPU memory (gpu_image): the IOSurface of a producer as a Metal texture. The versions are those
@@ -101,7 +101,7 @@ accesskit_windows = { version = "0.35.3", optional = true }
 windows-sys = { version = "0.59", default-features = false, optional = true, features = ["Win32_System_Registry"] }
 # Frames in GPU memory (gpu_image): the shared texture and fence of a producer, opened on the device of the
 # renderer. The version is the one that wgpu-hal's DX12 backend uses, whose types are passed to it.
-windows = { version = "0.62", default-features = false, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D12", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", default-features = false, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D12", "Win32_Graphics_DirectComposition", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [features]
 # What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and

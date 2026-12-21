@@ -20,7 +20,7 @@ use elg_core::Os;
 use elg_geometry::EdgeInsets;
 use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_reactive::State;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -73,6 +73,10 @@ pub enum MenuRole {
     Minimize,
     Zoom,
     ToggleFullscreen,
+    /// The menu that the system fills with the services that take what is selected (macOS).
+    Services,
+    CloseWindow,
+    BringAllToFront,
 }
 
 /// An item of the menu bar: a menu, with items in it, or one of those, or a separator.
@@ -214,7 +218,12 @@ impl PartialEq for MenuItemShown {
 fn macos_only(role: MenuRole) -> bool {
     matches!(
         role,
-        MenuRole::Hide | MenuRole::HideOthers | MenuRole::ShowAll | MenuRole::ToggleFullscreen
+        MenuRole::Hide
+            | MenuRole::HideOthers
+            | MenuRole::ShowAll
+            | MenuRole::ToggleFullscreen
+            | MenuRole::Services
+            | MenuRole::BringAllToFront
     )
 }
 
@@ -260,6 +269,15 @@ fn standard_title(role: MenuRole, macos: bool) -> &'static str {
             }
         }
         MenuRole::ToggleFullscreen => "Enter Full Screen",
+        MenuRole::Services => "Services",
+        MenuRole::CloseWindow => {
+            if macos {
+                "Close Window"
+            } else {
+                "Close"
+            }
+        }
+        MenuRole::BringAllToFront => "Bring All to Front",
         MenuRole::Window => "Window",
         MenuRole::Help => "Help",
         _ => "",
@@ -284,6 +302,7 @@ pub fn standard_shortcut(role: MenuRole) -> Option<KeyboardShortcut> {
         MenuRole::Copy => Some(KeyboardShortcut::primary(letter('C'))),
         MenuRole::Paste => Some(KeyboardShortcut::primary(letter('V'))),
         MenuRole::SelectAll => Some(KeyboardShortcut::primary(letter('A'))),
+        MenuRole::CloseWindow => Some(KeyboardShortcut::primary(letter('W'))),
         MenuRole::Minimize if (Os::current() == Os::MacOs) => {
             Some(KeyboardShortcut::primary(letter('M')))
         }
@@ -552,6 +571,7 @@ pub enum MenuRequest {
     Quit,
     Minimize,
     Zoom,
+    CloseWindow,
     /// The key to give the view with focus.
     Key(KeyboardShortcut),
 }
@@ -566,6 +586,10 @@ struct BarState {
     shown_checks: State<HashMap<u32, bool>>,
     requests: RefCell<Vec<MenuRequest>>,
     macos: bool,
+    /// Whether the system's standard menus are shown with the app's (`standard`).
+    standard: Cell<bool>,
+    /// Counts the changes to what is shown, the marks included.
+    revision: Cell<u64>,
 }
 
 /// The menu bar of an app, shared by its windows.
@@ -582,33 +606,74 @@ impl Default for MenuBar {
 
 impl MenuBar {
     pub fn new() -> Self {
-        let source: MenuSource = Rc::default();
-
-        Self {
+        let macos = Os::current() == Os::MacOs;
+        let bar = Self {
             state: Rc::new(BarState {
                 menus: RefCell::new(Vec::new()),
                 checks: RefCell::new(HashMap::new()),
-                shown: State::new(resolve_menus(&source, Os::current() == Os::MacOs)),
-                source: RefCell::new(source),
+                shown: State::new(Vec::new()),
+                source: RefCell::new(Rc::default()),
                 shown_checks: State::new(HashMap::new()),
                 requests: RefCell::new(Vec::new()),
-                macos: Os::current() == Os::MacOs,
+                macos,
+                standard: Cell::new(macos),
+                revision: Cell::new(0),
             }),
+        };
+
+        bar.show();
+
+        bar
+    }
+
+    /// Gives the menus, which are added to the system's standard menus where it has them (macOS) unless they are
+    /// turned off. The marks that were chosen so far are forgotten.
+    pub fn set(&self, menus: Vec<MenuBarItem>) {
+        *self.state.menus.borrow_mut() = menus;
+
+        self.show();
+    }
+
+    /// Whether the system's standard menus are shown, with the app's added to them: on macOS the app menu, File,
+    /// Edit, View, Window and Help, which are there unless this turns them off; other systems have none. With them
+    /// off, the app's menus are all there is, and none is none.
+    pub fn set_standard(&self, standard: bool) {
+        if self.state.standard.replace(standard) != standard {
+            self.show();
         }
     }
 
-    /// Gives the menus. The marks that were chosen so far are forgotten.
-    pub fn set(&self, menus: Vec<MenuBarItem>) {
+    /// Shows the menus that were given, with the standard ones where they are on.
+    fn show(&self) {
         let state = &self.state;
-
-        *state.menus.borrow_mut() = menus.clone();
-        state.checks.borrow_mut().clear();
-
+        let given = state.menus.borrow().clone();
+        let menus = if state.standard.get() && state.macos {
+            super::standard::with_standard(&given)
+        } else {
+            given
+        };
         let source: MenuSource = Rc::new(menus);
 
+        state.checks.borrow_mut().clear();
         *state.source.borrow_mut() = source.clone();
         state.shown.set(resolve_menus(&source, state.macos));
         state.shown_checks.set(HashMap::new());
+        state.revision.set(state.revision.get() + 1);
+    }
+
+    /// A number that changes when what is shown changes, the marks of the items included.
+    pub fn revision(&self) -> u64 {
+        self.state.revision.get()
+    }
+
+    /// The menus as they are shown, with the marks that choosing gave, for a system that shows them itself.
+    pub fn native_menus(&self) -> Vec<elg_platform::MenuEntry> {
+        let state = &self.state;
+        let shown = elg_reactive::untrack(|| state.shown.get());
+        let checks = state.checks.borrow();
+        let source = state.source.borrow();
+
+        super::native::entries(&shown, &checks, &source)
     }
 
     /// The menus that the shown items came from.
@@ -643,6 +708,7 @@ impl MenuBar {
 
                 state.checks.borrow_mut().insert(id, now);
                 state.shown_checks.set(state.checks.borrow().clone());
+                state.revision.set(state.revision.get() + 1);
 
                 if let Some(toggled) = &item.toggled {
                     toggled(now);
@@ -664,6 +730,7 @@ impl MenuBar {
             MenuRole::Quit => Some(MenuRequest::Quit),
             MenuRole::Minimize => Some(MenuRequest::Minimize),
             MenuRole::Zoom => Some(MenuRequest::Zoom),
+            MenuRole::CloseWindow => Some(MenuRequest::CloseWindow),
             role => edit_key(role).map(MenuRequest::Key),
         };
 
@@ -685,11 +752,6 @@ impl MenuBar {
         self.choose(&source, id);
 
         true
-    }
-
-    /// Whether the menus are drawn in the windows: where the system does not draw them.
-    pub fn draws_in_content() -> bool {
-        !cfg!(any(target_os = "macos", windows))
     }
 
     /// The bar for the top of a window, and `content` under it.

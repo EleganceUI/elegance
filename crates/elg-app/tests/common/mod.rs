@@ -298,6 +298,9 @@ pub struct Control {
     pub clipboard_fails: Cell<bool>,
     /// Whether the platform can make popups of windows.
     pub popups_supported: Cell<bool>,
+    /// Whether the fake system shows the app's menus itself, and what it was given for each window, in order.
+    pub shows_menus: Cell<bool>,
+    pub menus: RefCell<Vec<(WindowId, Vec<elg_platform::MenuEntry>)>>,
     /// Whether the host runs the turns, so that the platform cannot wait for events.
     pub hosted: Cell<bool>,
     /// The popups that were made, with the window that each is a popup of.
@@ -441,6 +444,17 @@ impl Platform for FakePlatform {
 
     fn supports_popups(&self) -> bool {
         self.control.popups_supported.get()
+    }
+
+    fn shows_menus(&self) -> bool {
+        self.control.shows_menus.get()
+    }
+
+    fn set_menus(&mut self, window: WindowId, menus: &[elg_platform::MenuEntry]) {
+        self.control
+            .menus
+            .borrow_mut()
+            .push((window, menus.to_vec()));
     }
 
     fn set_popup_frame(&self, popup: WindowId, frame: (f32, f32, f32, f32)) {

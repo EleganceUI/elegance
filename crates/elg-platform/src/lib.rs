@@ -20,6 +20,7 @@ mod host;
 mod input;
 #[cfg(feature = "system")]
 pub mod media;
+mod menus;
 mod system;
 // What the window system and the web platform share of how input is told.
 mod translate;
@@ -42,6 +43,7 @@ pub use fonts::{
 };
 
 pub use host::{Host, HostStep, SystemLoop};
+pub use menus::{MenuEntry, MenuShortcut, SystemMenuRole, app_item_title};
 pub use system::{
     system_desktop, system_desktop_backend, system_has_display, system_media_backend,
     system_platform,
@@ -225,6 +227,9 @@ pub enum Event {
         target: u64,
         action: AccessibilityAction,
     },
+    /// The person chose the item of the menus that has this id (`MenuEntry::id`), in this window: the one that had
+    /// the keyboard, where the menus are the app's and not a window's.
+    MenuChosen { window: WindowId, id: u32 },
 }
 
 /// What wakes the loop from another thread. Calling it makes the waiting call return with
@@ -521,6 +526,16 @@ pub trait Platform {
     fn usable_area(&self, _window: WindowId) -> Option<(f32, f32, f32, f32)> {
         None
     }
+
+    /// Whether the system shows the app's menus ([`set_menus`](Self::set_menus)): where it does not, the app draws
+    /// them in its windows.
+    fn shows_menus(&self) -> bool {
+        false
+    }
+
+    /// Shows `menus` as the menus of `window`; on a system whose menu bar is the app's and not a window's (macOS),
+    /// as the app's. Where the system shows none, nothing is done.
+    fn set_menus(&mut self, _window: WindowId, _menus: &[MenuEntry]) {}
 
     /// Whether [`wait_event`](Self::wait_event) can wait. It cannot where the host runs the loop of
     /// the program itself and calls it a turn at a time, as a page does: a thread that waited there

@@ -41,6 +41,8 @@ pub struct ViewContent {
     color_scheme: State<elg_ui::ColorScheme>,
     /// The menu bar of the app, and what ends its run.
     menu_bar: Option<(MenuBar, AppHandle)>,
+    /// The menu bar is drawn at the top of the window: the system shows none.
+    menu_bar_drawn: bool,
     /// The tree a screen reader was last given: what the actions it asks for are done by.
     access: Option<elg_ui::AccessTree>,
     /// Whether nothing is drawn behind the view: the window is see-through where the view is not.
@@ -158,6 +160,7 @@ impl ViewContent {
             fewer_effects: without_scope(|| State::new(false)),
             color_scheme,
             menu_bar: None,
+            menu_bar_drawn: false,
             access: None,
             transparent: false,
             menu_navigation: false,
@@ -316,7 +319,7 @@ impl ViewContent {
         // What floats, such as a popover, is shown in a layer above the view.
         // The menus of the app are a bar in the window where the system has none.
         let content = match &self.menu_bar {
-            Some((bar, _)) if MenuBar::draws_in_content() => bar.wrap(self.view.clone()),
+            Some((bar, _)) if self.menu_bar_drawn => bar.wrap(self.view.clone()),
             _ => self.view.clone(),
         };
         let view = window_layer(content);
@@ -334,16 +337,27 @@ impl ViewContent {
         root
     }
 
-    /// What the items that were chosen ask of the app and of this window.
-    fn serve_menu_requests(&mut self, window: &WindowHandle) -> bool {
-        let Some((bar, app)) = &self.menu_bar else {
+    /// What the items that were chosen in the bar ask of the app and of this window.
+    fn serve_bar_requests(&mut self, window: &WindowHandle) -> bool {
+        let Some((bar, _)) = &self.menu_bar else {
             return false;
         };
+        let requests = bar.take_requests();
+
+        self.serve_requests(window, requests)
+    }
+
+    /// What `requests` ask of the app and of this window.
+    fn serve_requests(&mut self, window: &WindowHandle, requests: Vec<MenuRequest>) -> bool {
         let mut redraw = false;
 
-        for request in bar.take_requests() {
+        for request in requests {
             match request {
-                MenuRequest::Quit => app.quit(),
+                MenuRequest::Quit => {
+                    if let Some((_, app)) = &self.menu_bar {
+                        app.quit();
+                    }
+                }
                 // The key goes to the view with focus, as if it were typed: not as a shortcut again.
                 MenuRequest::Key(shortcut) => {
                     if let Some(events) = &mut self.events {
@@ -359,6 +373,7 @@ impl ViewContent {
                 }
                 MenuRequest::Minimize => window.minimize(),
                 MenuRequest::Zoom => window.toggle_maximized(),
+                MenuRequest::CloseWindow => window.close(),
             }
         }
 
@@ -514,7 +529,7 @@ impl WindowContent for ViewContent {
             window.set_clipboard_text(&text);
         }
 
-        redraw |= self.serve_menu_requests(window);
+        redraw |= self.serve_bar_requests(window);
 
         redraw
     }
@@ -634,8 +649,13 @@ impl WindowContent for ViewContent {
         )
     }
 
-    fn attach_menu_bar(&mut self, bar: &MenuBar, app: &AppHandle) {
+    fn attach_menu_bar(&mut self, bar: &MenuBar, app: &AppHandle, drawn: bool) {
         self.menu_bar = Some((bar.clone(), app.clone()));
+        self.menu_bar_drawn = drawn;
+    }
+
+    fn serve_menu_requests(&mut self, window: &WindowHandle, requests: Vec<MenuRequest>) -> bool {
+        self.serve_requests(window, requests)
     }
 
     fn changed(&mut self) -> bool {

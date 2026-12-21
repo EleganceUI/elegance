@@ -184,6 +184,9 @@ fn choosing_an_item_runs_its_action_and_flips_its_mark_and_says_what_a_role_asks
     let (acted, toggled) = (log.clone(), log.clone());
     let bar = MenuBar::new();
 
+    // Only the menus given, which the ids count over: not the system's standard ones as well.
+    bar.set_standard(false);
+
     bar.set(vec![
         MenuBarItem::new("View").submenu([
             MenuBarItem::new("Grid")
@@ -227,6 +230,9 @@ fn the_bar_has_a_button_for_each_menu_and_choosing_in_one_runs_the_item() {
     let ran = Rc::new(Cell::new(0));
     let counted = ran.clone();
     let bar = MenuBar::new();
+
+    // Only the menus given, which the ids count over: not the system's standard ones as well.
+    bar.set_standard(false);
 
     bar.set(vec![
         MenuBarItem::new("File").submenu([MenuBarItem::new("Open")
@@ -284,4 +290,39 @@ fn the_bar_has_a_button_for_each_menu_and_choosing_in_one_runs_the_item() {
     assert!(bar.choose_shortcut(&KeyboardShortcut::primary(Key::Letter('O'))));
     assert_eq!(ran.get(), 2);
     assert!(!bar.choose_shortcut(&KeyboardShortcut::primary(Key::Letter('P'))));
+}
+
+#[test]
+fn with_the_standard_menus_off_an_app_that_gives_none_has_none() {
+    let bar = MenuBar::new();
+
+    bar.set_standard(false);
+    bar.set(Vec::new());
+
+    assert!(bar.native_menus().is_empty());
+
+    bar.set(vec![
+        MenuBarItem::new("Tools").submenu([MenuBarItem::new("Run")]),
+    ]);
+
+    let menus = bar.native_menus();
+
+    assert_eq!(menus.len(), 1);
+    assert_eq!(menus[0].title, "Tools");
+}
+
+#[test]
+fn an_item_that_the_system_can_do_is_left_to_it_only_where_the_app_has_no_action_for_it() {
+    let bar = MenuBar::new();
+
+    bar.set_standard(false);
+    bar.set(vec![MenuBarItem::new("Window").submenu([
+        MenuBarItem::of_role(MenuRole::Minimize),
+        MenuBarItem::of_role(MenuRole::Zoom).action(|| {}),
+    ])]);
+
+    let window = &bar.native_menus()[0];
+
+    assert!(window.submenu[0].by_system);
+    assert!(!window.submenu[1].by_system);
 }

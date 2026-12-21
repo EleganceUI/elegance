@@ -36,6 +36,7 @@ mod input;
 mod live_resize;
 mod main_thread;
 mod metal_layer;
+mod native_menus;
 #[doc(hidden)]
 pub mod synthetic;
 mod system_controls;
@@ -85,6 +86,11 @@ enum Wake {
     /// The display refreshed: the windows that wait for the tick of the display clock are told.
     Tick,
     Access(access_adapter::AccessEvent),
+    /// An item of the menus that the system shows was chosen, in this window where the system says which.
+    Menu {
+        window: Option<WindowId>,
+        id: u32,
+    },
 }
 
 struct WinitWindow {
@@ -496,6 +502,10 @@ struct Shared {
     /// The clock of the display, for the windows that the window system gives no clock of its own; none where the
     /// system has no source of ticks.
     display_clock: Option<Rc<display_clock::DisplayClock>>,
+    /// The window that has the keyboard, which an item of the app's menus is chosen in, and the last that was given
+    /// menus, where none has it.
+    focused: Cell<Option<WindowId>>,
+    menus_of: Cell<Option<WindowId>>,
     /// The loop of the callback that is running, for as long as it runs (see `hosted::ActiveScope`): a
     /// program that is run by the loop makes its windows with it.
     active: Cell<Option<NonNull<ActiveEventLoop>>>,
@@ -613,6 +623,21 @@ impl Shared {
         self.events
             .borrow_mut()
             .extend(due.into_iter().map(Event::FrameDue));
+    }
+
+    /// An item of the menus was chosen: told to the window it was chosen in, where the system says, and otherwise to
+    /// the one that has the keyboard. With no window, there is nothing to tell it to.
+    fn menu_chosen(&self, window: Option<WindowId>, id: u32) {
+        let window = window
+            .or(self.focused.get())
+            .or(self.menus_of.get())
+            .filter(|window| self.windows.borrow().contains_key(window));
+
+        if let Some(window) = window {
+            self.events
+                .borrow_mut()
+                .push_back(Event::MenuChosen { window, id });
+        }
     }
 
     /// What a screen reader did, as events of the program.
@@ -918,6 +943,7 @@ impl ApplicationHandler<Wake> for Handler {
             Wake::Plain => self.0.events.borrow_mut().push_back(Event::Wake),
             Wake::Tick => self.0.tick(),
             Wake::Access(event) => self.0.access_event(event),
+            Wake::Menu { window, id } => self.0.menu_chosen(window, id),
         }
 
         self.0.serve(event_loop);
@@ -966,7 +992,15 @@ impl ApplicationHandler<Wake> for Handler {
             }),
             WindowEvent::Moved(_) => Some(Event::Moved(window)),
             WindowEvent::CloseRequested => Some(Event::CloseRequested(window)),
-            WindowEvent::Focused(focused) => Some(Event::FocusChanged { window, focused }),
+            WindowEvent::Focused(focused) => {
+                if focused {
+                    shared.focused.set(Some(window));
+                } else if shared.focused.get() == Some(window) {
+                    shared.focused.set(None);
+                }
+
+                Some(Event::FocusChanged { window, focused })
+            }
             WindowEvent::Occluded(occluded) => {
                 if let Some(known) = &known {
                     known.occluded.set(occluded);
@@ -1028,7 +1062,8 @@ fn event_window(event: &Event) -> Option<WindowId> {
         | Event::Input { window, .. }
         | Event::AccessibilityRequested(window)
         | Event::AccessibilityEnded(window)
-        | Event::AccessRequested { window, .. } => Some(*window),
+        | Event::AccessRequested { window, .. }
+        | Event::MenuChosen { window, .. } => Some(*window),
     }
 }
 
@@ -1150,12 +1185,27 @@ impl WinitPlatform {
         // winit does where it is made on the wrong thread.
         let made = Rc::new(Made);
 
-        let event_loop = EventLoop::<Wake>::with_user_event()
+        let mut builder = EventLoop::<Wake>::with_user_event();
+
+        // The app's menus are made by the platform (native_menus): winit's own, which it puts up as the app starts,
+        // would take their place.
+        #[cfg(target_os = "macos")]
+        winit::platform::macos::EventLoopBuilderExtMacOS::with_default_menu(&mut builder, false);
+
+        let event_loop = builder
             .build()
             .map_err(|error| Error::gpu(format!("could not start the event loop: {error}")))?;
 
         let proxy = event_loop.create_proxy();
         let display = DisplayFacts::of(&event_loop);
+        let chooser = std::sync::Mutex::new(proxy.clone());
+
+        native_menus::set_chooser(Rc::new(move |window, id| {
+            if let Ok(proxy) = chooser.lock() {
+                let _ = proxy.send_event(Wake::Menu { window, id });
+            }
+        }));
+
         let platform = Self {
             windows: HashMap::new(),
             shared: Rc::new(Shared {
@@ -1351,6 +1401,19 @@ impl Platform for WinitPlatform {
 
     fn commit_shown(&mut self) {
         live_resize::commit_shown();
+    }
+
+    fn shows_menus(&self) -> bool {
+        native_menus::SHOWN
+    }
+
+    fn set_menus(&mut self, window: WindowId, menus: &[crate::MenuEntry]) {
+        let Some(known) = self.windows.get(&window) else {
+            return;
+        };
+
+        native_menus::set(&known.window, window, menus);
+        self.shared.menus_of.set(Some(window));
     }
 
     fn waker(&self) -> Waker {

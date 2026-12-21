@@ -78,6 +78,7 @@ impl Run<'_> {
             pointer: None,
             layout_animation: None,
             display_clock,
+            native_menus: false,
             gate: gate::FrameGate::default(),
             clock_told: false,
         });
@@ -87,15 +88,26 @@ impl Run<'_> {
 
     /// Opens the windows, starts the render thread, and draws and shows the first frames.
     pub(super) fn start(&mut self, pending: Vec<PendingWindow>) -> Result<(), Error> {
+        let native_menus = self
+            .platform
+            .as_deref()
+            .is_some_and(|platform| platform.shows_menus());
+
         for PendingWindow { desc, mut content } in pending {
-            content.attach_menu_bar(&self.app.menu_bar, &self.app.handle());
+            // The app's menus are a bar in the window where the system shows none.
+            content.attach_menu_bar(&self.app.menu_bar, &self.app.handle(), !native_menus);
 
             let index = self.make_live(&desc.for_platform(), content, None)?;
+
+            self.live[index].native_menus = native_menus;
 
             self.live[index].background = desc.background;
             self.live[index].draws_clear = desc.transparent;
             self.live[index].opacity = desc.opacity;
         }
+
+        // Before the first frames: a bar that a window is given takes its height from the content (Windows).
+        self.sync_menus();
 
         let first = self.live[0].id;
         let mailbox = self.mailbox.clone();

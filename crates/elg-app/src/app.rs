@@ -226,6 +226,16 @@ impl App {
         self
     }
 
+    /// Whether the system's standard menus are there, with the menus that [`menu_bar`](Self::menu_bar) gives added to
+    /// them: on macOS, where every app has them, the app menu, File, Edit, View, Window and Help, which are on unless
+    /// this turns them off; other systems have none. Off, the app's own menus are all there is, and an app that gives
+    /// none has none.
+    pub fn standard_menus(&self, standard: bool) -> &Self {
+        self.menu_bar.set_standard(standard);
+
+        self
+    }
+
     /// Adds a window, which is opened when the app runs. A run uses up the windows it opens.
     pub fn window(&self, desc: WindowDesc, content: impl WindowContent + 'static) -> &Self {
         self.windows.borrow_mut().push(PendingWindow {

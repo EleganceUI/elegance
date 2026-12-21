@@ -291,9 +291,21 @@ pub trait WindowContent {
         false
     }
 
-    /// Gives the content the menu bar of the app and a way to end the run, before the window opens.
-    /// Content that draws the bar in its window, or hears the shortcuts of its items, takes it.
-    fn attach_menu_bar(&mut self, _bar: &elg_ui::MenuBar, _app: &crate::AppHandle) {}
+    /// Gives the content the menu bar of the app and a way to end the run, before the window opens: to draw in its
+    /// window where `drawn` (the system shows no menus), and to hear the shortcuts of its items. Content that does
+    /// either takes it.
+    fn attach_menu_bar(&mut self, _bar: &elg_ui::MenuBar, _app: &crate::AppHandle, _drawn: bool) {}
+
+    /// Does what the items chosen in the menus that the system shows ask of this window, which they were chosen in:
+    /// the keys of editing, for the view with focus, and minimizing, zooming and closing it. Whether a frame is
+    /// wanted.
+    fn serve_menu_requests(
+        &mut self,
+        _window: &WindowHandle,
+        _requests: Vec<elg_ui::MenuRequest>,
+    ) -> bool {
+        false
+    }
 
     /// Whether something changed that a frame has to show, since this was last asked. It is asked
     /// at the start of each turn and again before the frames of the turn are made, so a change that

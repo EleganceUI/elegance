@@ -1,0 +1,244 @@
+//! The app's menus as the main menu of AppKit, which the menu bar of the screen shows. An item that the app is told
+//! of sends `chosen:` to an object of this module with its id as its tag; one that AppKit does by itself
+//! (`MenuEntry::by_system`) sends its own action up the responder chain, as the menus of Xcode's template do. The
+//! keys of an item's shortcut are its key equivalent: AppKit chooses the item for them before the window sees them.
+
+use crate::{Key, MenuEntry, MenuShortcut, SystemMenuRole, app_item_title};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::{
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu,
+    NSMenuItem, NSRunningApplication,
+};
+use objc2_foundation::NSString;
+use std::cell::OnceCell;
+
+define_class!(
+    // SAFETY: NSObject has no rules for a subclass, and this has no `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ElgMenuTarget"]
+    struct MenuTarget;
+
+    impl MenuTarget {
+        /// An item of the app's was chosen: its tag is its id.
+        #[unsafe(method(chosen:))]
+        fn chosen(&self, item: &NSMenuItem) {
+            if let Ok(id) = u32::try_from(item.tag()) {
+                super::chosen(None, id);
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for MenuTarget {}
+);
+
+impl MenuTarget {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(());
+
+        // SAFETY: `init` of NSObject, on an object of a subclass that adds nothing to set up.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+thread_local! {
+    /// What the app's items send their action to. An item does not keep its target: this does, for as long as the
+    /// thread lives.
+    static TARGET: OnceCell<Retained<MenuTarget>> = const { OnceCell::new() };
+}
+
+/// Makes `menus` the main menu of the app. Not on the main thread, which AppKit's menus belong to, nothing is done.
+pub(super) fn set(menus: &[MenuEntry]) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    let target = TARGET.with(|cell| cell.get_or_init(|| MenuTarget::new(mtm)).clone());
+    let name = app_name(mtm);
+    let maker = Maker {
+        mtm,
+        app: &app,
+        target: &target,
+        name: &name,
+    };
+    let bar = NSMenu::new(mtm);
+
+    bar.setAutoenablesItems(false);
+
+    for entry in menus {
+        bar.addItem(&maker.item(entry));
+    }
+
+    app.setMainMenu(Some(&bar));
+}
+
+/// The name that the app goes by: the bundle's where it has one, its program's file name where it has not.
+fn app_name(mtm: MainThreadMarker) -> String {
+    let _ = mtm;
+
+    NSRunningApplication::currentApplication()
+        .localizedName()
+        .map(|name| name.to_string())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "App".to_owned())
+}
+
+/// What the items of one menu bar are made with.
+struct Maker<'a> {
+    mtm: MainThreadMarker,
+    app: &'a NSApplication,
+    target: &'a MenuTarget,
+    name: &'a str,
+}
+
+impl Maker<'_> {
+    fn item(&self, entry: &MenuEntry) -> Retained<NSMenuItem> {
+        if entry.separator {
+            return NSMenuItem::separatorItem(self.mtm);
+        }
+
+        let title = self.title(entry);
+        let (key, modifiers) = entry
+            .shortcut
+            .map(key_equivalent)
+            .unwrap_or((String::new(), NSEventModifierFlags::empty()));
+        let action = self.action(entry);
+        // SAFETY: the selector is one of AppKit's actions or `chosen:` of the target, and the strings are AppKit's.
+        let item = unsafe {
+            NSMenuItem::initWithTitle_action_keyEquivalent(
+                NSMenuItem::alloc(self.mtm),
+                &NSString::from_str(&title),
+                action,
+                &NSString::from_str(&key),
+            )
+        };
+
+        item.setKeyEquivalentModifierMask(modifiers);
+        item.setEnabled(entry.enabled);
+        item.setTag(entry.id as isize);
+        item.setState(match entry.checked {
+            Some(true) => NSControlStateValueOn,
+            _ => NSControlStateValueOff,
+        });
+
+        if action == Some(sel!(chosen:)) {
+            let target: &AnyObject = self.target.as_ref();
+
+            // SAFETY: the target is kept by this module for as long as the thread lives, and answers `chosen:`.
+            unsafe { item.setTarget(Some(target)) };
+        }
+
+        if entry.submenu.is_empty() && !is_menu(entry.role) {
+            return item;
+        }
+
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(self.mtm), &NSString::from_str(&title));
+
+        menu.setAutoenablesItems(false);
+
+        for child in &entry.submenu {
+            menu.addItem(&self.item(child));
+        }
+
+        match entry.role {
+            SystemMenuRole::Services => self.app.setServicesMenu(Some(&menu)),
+            SystemMenuRole::Window => self.app.setWindowsMenu(Some(&menu)),
+            SystemMenuRole::Help => self.app.setHelpMenu(Some(&menu)),
+            _ => {}
+        }
+
+        item.setSubmenu(Some(&menu));
+
+        item
+    }
+
+    fn title(&self, entry: &MenuEntry) -> String {
+        if !entry.title.is_empty() {
+            return entry.title.clone();
+        }
+
+        app_item_title(entry.role, self.name).unwrap_or_default()
+    }
+
+    /// What choosing the item sends: AppKit's own action for what it does by itself, `chosen:` for an item of the
+    /// app's, and nothing for a menu.
+    fn action(&self, entry: &MenuEntry) -> Option<Sel> {
+        if !entry.submenu.is_empty() || is_menu(entry.role) {
+            return None;
+        }
+
+        if entry.by_system
+            && let Some(action) = system_action(entry.role)
+        {
+            return Some(action);
+        }
+
+        (entry.id != 0).then_some(sel!(chosen:))
+    }
+}
+
+/// Whether an item of the role is a menu, which has items even where it was given none (the services).
+fn is_menu(role: SystemMenuRole) -> bool {
+    matches!(
+        role,
+        SystemMenuRole::App
+            | SystemMenuRole::Services
+            | SystemMenuRole::Window
+            | SystemMenuRole::Help
+    )
+}
+
+/// The action of AppKit that does what the role says, sent to the first responder that takes it.
+fn system_action(role: SystemMenuRole) -> Option<Sel> {
+    Some(match role {
+        SystemMenuRole::About => sel!(orderFrontStandardAboutPanel:),
+        SystemMenuRole::Hide => sel!(hide:),
+        SystemMenuRole::HideOthers => sel!(hideOtherApplications:),
+        SystemMenuRole::ShowAll => sel!(unhideAllApplications:),
+        SystemMenuRole::CloseWindow => sel!(performClose:),
+        SystemMenuRole::Minimize => sel!(performMiniaturize:),
+        SystemMenuRole::Zoom => sel!(performZoom:),
+        SystemMenuRole::ToggleFullscreen => sel!(toggleFullScreen:),
+        SystemMenuRole::BringAllToFront => sel!(arrangeInFront:),
+        _ => return None,
+    })
+}
+
+/// The key equivalent of a shortcut: the character that AppKit matches, and the modifiers held with it.
+fn key_equivalent(shortcut: MenuShortcut) -> (String, NSEventModifierFlags) {
+    let function = |code: u32| char::from_u32(code).map(String::from).unwrap_or_default();
+    let key = match shortcut.key {
+        Key::Letter(c) => c.to_lowercase().collect(),
+        Key::Digit(d) => char::from_digit(u32::from(d), 10)
+            .map(String::from)
+            .unwrap_or_default(),
+        Key::Function(n @ 1..=35) => function(0xF704 + u32::from(n) - 1),
+        Key::Function(_) | Key::Menu | Key::Unknown => String::new(),
+        Key::Enter => "\r".to_owned(),
+        Key::Escape => "\u{1b}".to_owned(),
+        Key::Backspace => "\u{8}".to_owned(),
+        Key::Tab => "\t".to_owned(),
+        Key::Space => " ".to_owned(),
+        Key::Delete => function(0xF728),
+        Key::Insert => function(0xF727),
+        Key::Home => function(0xF729),
+        Key::End => function(0xF72B),
+        Key::PageUp => function(0xF72C),
+        Key::PageDown => function(0xF72D),
+        Key::Up => function(0xF700),
+        Key::Down => function(0xF701),
+        Key::Left => function(0xF702),
+        Key::Right => function(0xF703),
+    };
+    let held = shortcut.modifiers;
+    let mut flags = NSEventModifierFlags::empty();
+
+    flags.set(NSEventModifierFlags::Command, held.super_key);
+    flags.set(NSEventModifierFlags::Control, held.control);
+    flags.set(NSEventModifierFlags::Option, held.alt);
+    flags.set(NSEventModifierFlags::Shift, held.shift);
+
+    (key, flags)
+}
