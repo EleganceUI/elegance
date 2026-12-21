@@ -66,12 +66,13 @@ pub fn fallback_font_candidates() -> Vec<PathBuf> {
 
 /// The files with colour emoji, in the order they are tried before the fallbacks: fonts that draw
 /// colour with layers of flat colours or paints (COLR), and those that have the emoji as pictures
-/// (Noto Color Emoji as CBDT). macOS has none listed: Apple Color Emoji is a file of some 180 MB,
-/// which is all read when an emoji is first drawn.
+/// (Noto Color Emoji as CBDT, Apple Color Emoji as sbix). A file is read when an emoji is first
+/// drawn; one as large as Apple's (some 180 MB, each emoji at nine sizes) is read with the pictures
+/// of one size (`elg-text`'s `font_file`).
 pub fn emoji_font_candidates() -> Vec<PathBuf> {
     match Os::current() {
         Os::Windows => vec![windows_fonts_dir().join("seguiemj.ttf")],
-        Os::MacOs => Vec::new(),
+        Os::MacOs => paths(&["/System/Library/Fonts/Apple Color Emoji.ttc"]),
         Os::Linux => paths(&[
             "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
             "/usr/share/fonts/noto/NotoColorEmoji.ttf",

@@ -374,18 +374,24 @@ mod tests {
     }
 
     #[test]
-    fn the_noto_color_emoji_of_the_system_draws_an_emoji_as_a_picture_of_the_size_of_the_text() {
+    fn the_emoji_font_of_pictures_of_the_system_draws_an_emoji_as_a_picture_of_the_size_of_the_text()
+     {
         use elg_geometry::{Point, ProposedSize};
         use elg_render::display::Command;
         use elg_ui::{EnvironmentValues, FontsKey, IntoView, Mount, Text, TreeRef};
 
-        // Only Noto Color Emoji is a picture for each emoji; the emoji fonts of other systems are
-        // drawn in layers of colour.
+        // Noto Color Emoji and Apple Color Emoji have a picture for each emoji (Apple's is read with
+        // one of its strikes, as it is larger than a font is read whole); Windows' is drawn in layers
+        // of colour.
         let Some(path) = emoji_font_candidates().into_iter().find(|path| {
+            let name = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned());
+
             path.is_file()
-                && path
-                    .file_name()
-                    .is_some_and(|name| name.to_string_lossy().contains("NotoColorEmoji"))
+                && name.is_some_and(|name| {
+                    name.contains("NotoColorEmoji") || name.contains("Apple Color Emoji")
+                })
         }) else {
             return;
         };
@@ -411,7 +417,10 @@ mod tests {
         environment.set::<FontsKey>(Some(Fonts::new(Arc::new(library), SYSTEM_FAMILY)));
 
         let tree = TreeRef::new();
-        let text = Text::new("a\u{1F600}").font(elg_ui::Font::platform(40.0, 400_u16));
+        // A smile, and a family: three emoji joined into one picture by the font.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}";
+        let text =
+            Text::new(format!("a\u{1F600}{family}")).font(elg_ui::Font::platform(40.0, 400_u16));
         let mount = Mount::new(&tree, &text.into_view(), environment);
         let proposal = ProposedSize {
             width: Some(300.0),
@@ -429,9 +438,9 @@ mod tests {
             })
             .collect();
 
-        // The letter is a glyph of the first font, and the emoji a picture about as high as the
+        // The letter is a glyph of the first font, and each emoji a picture about as high as the
         // text is, drawn at the opacity of the text.
-        assert_eq!(pictures.len(), 1, "{commands:?}");
+        assert_eq!(pictures.len(), 2, "{commands:?}");
         assert!(pictures[0].rect.height > 30.0 && pictures[0].rect.height < 60.0);
         assert!((pictures[0].rect.width - pictures[0].rect.height).abs() < 10.0);
         assert_eq!(pictures[0].opacity, 1.0);

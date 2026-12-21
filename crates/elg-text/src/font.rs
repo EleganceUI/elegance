@@ -96,6 +96,8 @@ pub(crate) struct FontEntry {
 /// The tag of the weight axis of a variable font.
 const WEIGHT_AXIS: ttf_parser::Tag = ttf_parser::Tag::from_bytes(b"wght");
 
+use crate::font_file::FONT_BUDGET;
+
 impl FontEntry {
     /// What the entry is: none for a slot that has not been told.
     pub(crate) fn description(&self) -> Option<&FontDescription> {
@@ -169,7 +171,8 @@ impl FontEntry {
         self.loaded
             .get_or_init(|| {
                 let path = self.path.as_ref()?;
-                let data: Arc<[u8]> = match std::fs::read(path) {
+                let read = crate::font_file::read_font_file(path, self.index, FONT_BUDGET);
+                let data: Arc<[u8]> = match read {
                     Ok(bytes) => bytes.into(),
                     Err(error) => {
                         elg_core::log_warning(&format!(

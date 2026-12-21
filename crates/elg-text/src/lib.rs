@@ -10,6 +10,7 @@ mod emoji;
 mod fallback;
 mod field;
 mod font;
+mod font_file;
 mod glyph_cache;
 mod layout;
 mod shape;
