@@ -1,11 +1,11 @@
 //! A window's tree for the screen readers of a page: elements with ARIA roles (`aria`) over the canvas, one for each
 //! node, at its place, which a screen reader reads and moves through as it does a page's.
 //!
-//! A page cannot tell that a screen reader runs, and the tree costs the app something to keep, so it is not made
-//! until it is asked for: a button that is not seen but that comes first, "Turn on accessibility", which a screen
-//! reader finds, asks the app for it (`Event::AccessibilityRequested`). A screen reader's click on an element is a
-//! click on its node (`Event::AccessRequested`). The keyboard stays with the canvas, so where the focus goes is said
-//! in a live region.
+//! A page cannot tell that a screen reader runs, so the tree is always there: the window asks the app for it as it is
+//! made (`Event::AccessibilityRequested`), and the app keeps it up to date as it does for a screen reader of a desktop,
+//! no more often than its interval, and only the elements of nodes that changed are touched. A screen reader's click
+//! on an element is a click on its node (`Event::AccessRequested`). The keyboard stays with the canvas, so where the
+//! focus goes is said in a live region.
 
 use super::aria::{aria_attributes, aria_role, element_text, focus_announcement};
 use super::dom::{self, js_error};
@@ -34,7 +34,6 @@ pub(super) struct PageAccess {
     id: WindowId,
     shared: Rc<Shared>,
     canvas: HtmlCanvasElement,
-    _button_click: Listener,
     mirror: RefCell<Option<Mirror>>,
 }
 
@@ -67,46 +66,16 @@ fn element(tag: &str, style: &str) -> Result<HtmlElement, Error> {
 }
 
 impl PageAccess {
-    /// Puts the button that turns the tree on before the canvas of the window `id`.
-    pub(super) fn make(
-        id: WindowId,
-        canvas: &HtmlCanvasElement,
-        shared: Rc<Shared>,
-    ) -> Result<Self, Error> {
-        let button = element("button", UNSEEN)?;
-        let parent = canvas
-            .parent_node()
-            .ok_or_else(|| Error::new(ErrorKind::Platform, "the canvas is not in the page"))?;
+    /// The tree of the window `id`, which the app is asked for at once: the next turn gives it.
+    pub(super) fn make(id: WindowId, canvas: &HtmlCanvasElement, shared: Rc<Shared>) -> Self {
+        shared.push(Event::AccessibilityRequested(id));
 
-        button.set_text_content(Some("Turn on accessibility"));
-        parent
-            .insert_before(&button, Some(canvas))
-            .map_err(|error| {
-                js_error(
-                    "the button for screen readers was not put in the page",
-                    error,
-                )
-            })?;
-
-        let asks = shared.clone();
-        let click = Listener::new(button.as_ref(), "click", true, move |event: MouseEvent| {
-            asks.push(Event::AccessibilityRequested(id));
-
-            if let Some(button) = event
-                .target()
-                .and_then(|target| target.dyn_into::<Element>().ok())
-            {
-                button.remove();
-            }
-        })?;
-
-        Ok(Self {
+        Self {
             id,
             shared,
             canvas: canvas.clone(),
-            _button_click: click,
             mirror: RefCell::new(None),
-        })
+        }
     }
 
     /// Makes the elements of the tree that was asked for, and the region that says where the focus is.

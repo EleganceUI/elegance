@@ -84,7 +84,7 @@ impl WebWindow {
         document.set_title(&desc.title);
 
         let field = TextField::make(&canvas)?;
-        let access = PageAccess::make(id, &canvas, shared.clone())?;
+        let access = PageAccess::make(id, &canvas, shared.clone());
         let state = Rc::new(State::new(id, canvas, field, shared, desc.size));
         let listeners = state.listen(&document)?;
         let observer = state.observe()?;
