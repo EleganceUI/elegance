@@ -1,17 +1,24 @@
-//! What the inspector window is made of: a bar with the title and Refresh, the tree of the window,
-//! and what is known of the element that is selected.
+//! Multi-tab DevTools shell for the inspector window: top tab bar (`Pick`, `Inspector`,
+//! `Performance`, `Accessibility`, status chip, `Refresh`), split `Inspector` tab with tree +
+//! `Layout` / `Properties` sub-tabs, `Performance` telemetry tab, and `Accessibility` tab.
 
-use super::model::{Model, details_of, visible_rows};
-use elg_geometry::EdgeInsets;
-use elg_reactive::Computed;
+mod access;
+mod layout;
+mod perf;
+mod properties;
+mod tree;
+
+use super::model::{DetailTab, InspectorTab, Model};
+use elg_geometry::Alignment;
+use elg_platform::Key;
 use elg_ui::{
-    Button, DecorationExt, EffectsExt, EventExt, Font, FontExt, ForEach, HStack, InspectRow,
-    IntoView, LazyVStack, Rectangle, ScrollView, Shape, Spacer, Text, ThemeColor, VStack, View,
+    Button, DecorationExt, EffectsExt, EventExt, Font, FontExt, HSplitView, HStack, If, IntoView,
+    KeyEvent, KeyKind, Rectangle, Separator, Shape, Spacer, Text, ThemeColor, VStack, View,
     ViewExt, Weight,
 };
 use std::rc::Rc;
 
-/// The font of the inspector: small, as it is a tool.
+/// The font of the inspector: compact, as it is a developer tool.
 fn small() -> Font {
     Font::platform(12.0, Weight::Regular)
 }
@@ -25,11 +32,72 @@ pub(crate) fn view(model: &Rc<Model>) -> View {
 }
 
 fn build_view(model: &Rc<Model>) -> View {
-    let refresh = {
-        let model = model.clone();
+    let header = top_bar(model);
 
-        Button::new("Refresh", move || model.refresh())
+    let inspector_body = {
+        let m = model.clone();
+        If::new(
+            move || m.tab.get() == InspectorTab::Inspector,
+            inspector_tab(model),
+        )
     };
+    let perf_body = {
+        let m = model.clone();
+        If::new(
+            move || m.tab.get() == InspectorTab::Performance,
+            perf::performance_tab(model),
+        )
+    };
+    let access_body = {
+        let m = model.clone();
+        If::new(
+            move || m.tab.get() == InspectorTab::Accessibility,
+            access::accessibility_tab(model),
+        )
+    };
+
+    let nav_keys = {
+        let model = model.clone();
+        move |event: &KeyEvent| -> bool {
+            if event.kind != KeyKind::Down || model.tab.peek() != InspectorTab::Inspector {
+                return false;
+            }
+            match event.key {
+                Key::Up => {
+                    model.move_selection(-1);
+                    true
+                }
+                Key::Down => {
+                    model.move_selection(1);
+                    true
+                }
+                Key::Left => {
+                    model.collapse_or_parent();
+                    true
+                }
+                Key::Right => {
+                    model.expand_or_child();
+                    true
+                }
+                _ => false,
+            }
+        }
+    };
+
+    VStack::new()
+        .spacing(8)
+        .child(header)
+        .child(Separator::horizontal())
+        .child(inspector_body)
+        .child(perf_body)
+        .child(access_body)
+        .into_view()
+        .padding(10)
+        .font(small())
+        .on_key(nav_keys)
+}
+
+fn top_bar(model: &Rc<Model>) -> View {
     let pick = {
         let shown = model.clone();
         let model = model.clone();
@@ -45,202 +113,161 @@ fn build_view(model: &Rc<Model>) -> View {
             move || model.set_picking(!model.picking.peek()),
         )
     };
-    let bar = HStack::new()
-        .spacing(8)
-        .child(
-            Text::new(model.title.clone())
-                .font(Font::platform(12.0, Weight::Semibold))
-                .line_limit(1),
-        )
-        .child(Spacer::new())
-        .child(pick)
-        .child(refresh);
-    let costs = {
+
+    let refresh = {
         let model = model.clone();
 
+        Button::new("Refresh", move || {
+            model.refresh();
+            if model.tab.peek() == InspectorTab::Accessibility {
+                model.select_tab(InspectorTab::Accessibility);
+            }
+        })
+    };
+
+    let status = {
+        let model = model.clone();
         Text::new(move || {
             let stats = model.stats.get();
-
-            format!(
-                "{:.2} ms · {} views · {} cmds · {} glyphs · {} paths",
-                stats.build_ms, stats.elements, stats.commands, stats.glyphs, stats.paths
-            )
+            let fps = model.perf.with(|p| p.shown_fps);
+            if fps > 0 {
+                format!(
+                    "{fps} fps · {:.2} ms · {} views · {} cmds",
+                    stats.build_ms, stats.elements, stats.commands
+                )
+            } else {
+                format!(
+                    "{:.2} ms · {} views · {} cmds",
+                    stats.build_ms, stats.elements, stats.commands
+                )
+            }
         })
+        .font(Font::platform(11.0, Weight::Regular))
         .foreground_style(ThemeColor::Secondary)
+        .line_limit(1)
     };
-    let passes = {
-        let model = model.clone();
 
-        Text::new(move || match model.stats.get().layers {
-            0 => String::new(),
-            1 => "1 offscreen pass".to_owned(),
-            layers => format!("{layers} offscreen passes"),
-        })
-        .foreground_style(ThemeColor::Warning)
-    };
-    let shown = {
-        let model = model.clone();
-
-        Computed::new(move || {
-            model.rows.with(|rows| {
-                model
-                    .collapsed
-                    .with(|collapsed| visible_rows(rows, collapsed))
-            })
-        })
-    };
-    let tree = {
-        let scroll = model.scroll.clone();
-        let model = model.clone();
-
-        ScrollView::new(
-            LazyVStack::new(ForEach::new(
-                shown,
-                |row: &InspectRow| row.key,
-                move |row: &InspectRow| tree_row(&model, row),
-            ))
-            .spacing(0),
+    HStack::new()
+        .spacing(8)
+        .child(pick)
+        .child(tab_button(model, "Inspector", InspectorTab::Inspector))
+        .child(tab_button(model, "Performance", InspectorTab::Performance))
+        .child(tab_button(
+            model,
+            "Accessibility",
+            InspectorTab::Accessibility,
+        ))
+        .child(Spacer::new())
+        .child(
+            Text::new(model.title.clone())
+                .font(Font::platform(11.0, Weight::Semibold))
+                .foreground_style(ThemeColor::Secondary)
+                .line_limit(1),
         )
-        .position(scroll)
+        .child(status)
+        .child(refresh)
+        .into_view()
+}
+
+fn tab_button(model: &Rc<Model>, label: &'static str, tab: InspectorTab) -> View {
+    let bg = {
+        let model = model.clone();
+        Shape::rounded_rectangle(5.0)
+            .fill(ThemeColor::Accent)
+            .opacity(move || if model.tab.get() == tab { 0.24 } else { 0.0 })
+    };
+    let click = {
+        let model = model.clone();
+        move |_: &elg_ui::ClickEvent| model.select_tab(tab)
+    };
+
+    Text::new(label)
+        .font(Font::platform(12.0, Weight::Medium))
+        .into_view()
+        .padding_with(|p| p.horizontal(10).vertical(4))
+        .background_view(bg)
+        .content_shape(Rectangle)
+        .on_click(click)
+}
+
+fn inspector_tab(model: &Rc<Model>) -> View {
+    HSplitView::new()
+        .pane(tree::tree_pane(model))
+        .pane(detail_pane(model))
+        .into_view()
+        .frame_with(|o| o.max_width(f32::INFINITY).max_height(f32::INFINITY))
+}
+
+fn detail_pane(model: &Rc<Model>) -> View {
+    let subtabs = HStack::new()
+        .spacing(4)
+        .child(detail_subtab_button(model, "Layout", DetailTab::Layout))
+        .child(detail_subtab_button(
+            model,
+            "Properties",
+            DetailTab::Properties,
+        ))
+        .child(Spacer::new())
+        .into_view()
+        .padding_with(|p| p.horizontal(6).vertical(4));
+
+    let layout_view = {
+        let m = model.clone();
+        If::new(
+            move || m.detail_tab.get() == DetailTab::Layout,
+            layout::layout_panel(model),
+        )
+    };
+    let props_view = {
+        let m = model.clone();
+        If::new(
+            move || m.detail_tab.get() == DetailTab::Properties,
+            properties::properties_panel(model),
+        )
     };
 
     VStack::new()
-        .spacing(8)
-        .child(bar)
-        .child(costs)
-        .child(passes)
-        .child(
-            tree.into_view()
-                .padding(4)
-                .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0)),
-        )
-        .child(details(model))
+        .spacing(0)
+        .child(subtabs)
+        .child(Separator::horizontal())
+        .child(layout_view)
+        .child(props_view)
         .into_view()
-        .padding(12)
-        .font(small())
+        .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0))
+        .frame_with(|o| {
+            o.min_width(220)
+                .ideal_width(320)
+                .max_width(480)
+                .max_height(f32::INFINITY)
+                .alignment(Alignment::TOP_LEADING)
+        })
 }
 
-/// A row of the tree: a mark that folds it, what it is, what it says, and its size.
-fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
-    let id = row.id;
-    let fold = {
-        if row.children > 0 {
-            let shown = model.clone();
-            let model = model.clone();
-
-            Text::new(move || {
-                if shown.is_collapsed(id) {
-                    "▸".to_owned()
-                } else {
-                    "▾".to_owned()
-                }
-            })
-            .into_view()
-            .on_click(move |_| model.toggle(id))
-        } else {
-            Text::new(" ").into_view()
-        }
-    };
-    let size = row.frame.map_or_else(String::new, |frame| {
-        format!("{:.0} × {:.0}", frame.width, frame.height)
-    });
-    let content = HStack::new()
-        .spacing(6)
-        .child(fold.frame(12, 14))
-        .child(Text::new(row.info.name.clone()).font(Font::platform(12.0, Weight::Semibold)))
-        .child(
-            Text::new(row.info.detail.clone())
-                .line_limit(1)
-                .foreground_style(ThemeColor::Secondary),
-        )
-        .child(Spacer::new())
-        .child(Text::new(size).foreground_style(ThemeColor::Tertiary))
-        .into_view()
-        .padding_insets(EdgeInsets {
-            top: 3.0,
-            leading: 6.0 + 12.0 * row.depth as f32,
-            bottom: 3.0,
-            trailing: 6.0,
-        });
-    let marked = {
+fn detail_subtab_button(model: &Rc<Model>, label: &'static str, tab: DetailTab) -> View {
+    let bg = {
         let model = model.clone();
-
         Shape::rounded_rectangle(4.0)
             .fill(ThemeColor::Accent)
             .opacity(move || {
-                if model.selected.get() == Some(id) {
-                    0.25
+                if model.detail_tab.get() == tab {
+                    0.22
                 } else {
                     0.0
                 }
             })
     };
-    let select = {
+    let click = {
         let model = model.clone();
-
-        move |_: &elg_ui::ClickEvent| model.select(Some(id))
+        move |_: &elg_ui::ClickEvent| model.select_detail_tab(tab)
     };
 
-    // The mark is behind the padded row, as high as the row and as wide as the window.
-    content
-        .background_view(marked)
-        .content_shape(Rectangle)
-        .on_click(select)
-}
-
-/// What is known of the element that is selected, or what to do to select one.
-fn details(model: &Rc<Model>) -> View {
-    let lines = {
-        let model = model.clone();
-
-        Computed::new(move || {
-            model
-                .selected_row()
-                .map(|row| {
-                    details_of(&row)
-                        .into_iter()
-                        .enumerate()
-                        .map(|(at, (name, value))| (at, name, value))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        })
-    };
-    let none = {
-        let model = model.clone();
-
-        Text::new(move || {
-            if model.selected_row().is_none() {
-                "Select a view in the tree.".to_owned()
-            } else {
-                String::new()
-            }
-        })
-        .foreground_style(ThemeColor::Secondary)
-    };
-
-    VStack::new()
-        .spacing(2)
-        .child(none)
-        .child(ForEach::new(
-            lines,
-            // By place: a name and a value that are the same as another's are not another key.
-            |line: &(usize, String, String)| line.0 as i64,
-            |line: &(usize, String, String)| {
-                HStack::new()
-                    .spacing(8)
-                    .child(
-                        Text::new(line.1.clone())
-                            .foreground_style(ThemeColor::Secondary)
-                            .into_view()
-                            .frame(70, 14),
-                    )
-                    .child(Text::new(line.2.clone()))
-            },
-        ))
+    Text::new(label)
+        .font(Font::platform(11.0, Weight::Medium))
         .into_view()
-        .padding(8)
-        .background_in(ThemeColor::Surface, Shape::rounded_rectangle(8.0))
+        .padding_with(|p| p.horizontal(8).vertical(3))
+        .background_view(bg)
+        .content_shape(Rectangle)
+        .on_click(click)
 }
 
 #[cfg(test)]
@@ -254,7 +281,7 @@ mod tests {
 
     /// The texts and buttons that a screen reader reads in the window.
     fn labels(tree: &TreeRef, root: elg_ui::ElementId) -> Vec<String> {
-        build_accessibility_tree(tree, root, "Inspector", Size::new(480.0, 720.0), None)
+        build_accessibility_tree(tree, root, "Inspector", Size::new(860.0, 560.0), None)
             .nodes
             .into_iter()
             .filter(|node| matches!(node.info.role, AccessRole::Label | AccessRole::Button))
@@ -267,8 +294,8 @@ mod tests {
             root,
             Point::default(),
             ProposedSize {
-                width: Some(480.0),
-                height: Some(720.0),
+                width: Some(860.0),
+                height: Some(560.0),
             },
         );
     }
@@ -306,7 +333,7 @@ mod tests {
             "{first:?}"
         );
 
-        // Selecting a row tells of it.
+        // Selecting a row tells of it in both Layout and Properties sub-tabs.
         let rows = model.rows.get();
 
         model.select(Some(rows[1].id));
@@ -322,7 +349,29 @@ mod tests {
             "{selected:?}"
         );
 
-        // Folding the stack hides what is inside it.
+        // Switching to Performance and Accessibility tabs renders their panels cleanly.
+        model.select_tab(InspectorTab::Performance);
+        flush_effects();
+        lay_out(&tool, mount.root());
+        let perf_labels = labels(&tool, mount.root());
+        assert!(
+            perf_labels.contains(&"Frame Intervals".to_owned()),
+            "{perf_labels:?}"
+        );
+
+        model.select_tab(InspectorTab::Accessibility);
+        flush_effects();
+        lay_out(&tool, mount.root());
+        let access_labels = labels(&tool, mount.root());
+        assert!(
+            access_labels
+                .iter()
+                .any(|l| l.contains("accessibility nodes")),
+            "{access_labels:?}"
+        );
+
+        // Switching back to Inspector and folding the stack hides what is inside it.
+        model.select_tab(InspectorTab::Inspector);
         model.toggle(rows[0].id);
         flush_effects();
         lay_out(&tool, mount.root());
@@ -357,13 +406,12 @@ mod tests {
         flush_effects();
         lay_out(&tool, mount.root());
 
-        // A row is a line of text and 3 points above and below it, whatever the font's line is; the
-        // rows are in the scroll view.
         fn rects(commands: &[elg_render::display::Command], out: &mut Vec<elg_geometry::Rect>) {
             for command in commands {
                 match command {
                     elg_render::display::Command::Rect(rect) => out.push(rect.rect),
                     elg_render::display::Command::Scroll(scroll) => rects(&scroll.children, out),
+                    elg_render::display::Command::Clip(clip) => rects(&clip.children, out),
                     _ => {}
                 }
             }
@@ -403,7 +451,6 @@ mod tests {
         let content = view(&model);
         let mount = Mount::new(&tool, &content, EnvironmentValues::new());
 
-        // A frame as the app builds it: measured, placed and painted, with the effects of the turn.
         let frame_at = |width: f32, height: f32| {
             flush_effects();
 
@@ -418,24 +465,23 @@ mod tests {
             flush_effects();
         };
 
-        frame_at(480.0, 720.0);
+        frame_at(860.0, 560.0);
 
         let at_first = labels(&tool, mount.root()).len();
 
-        // A hand on the edge: down to a few rows and up again, many times, at sizes in between.
         for round in 0..60 {
             for step in 0..8 {
                 let height = if step < 4 {
-                    720.0 - step as f32 * 150.0
+                    560.0 - step as f32 * 110.0
                 } else {
-                    120.0 + (step - 4) as f32 * 150.0
+                    120.0 + (step - 4) as f32 * 110.0
                 };
 
-                frame_at(480.0, height + (round % 5) as f32);
+                frame_at(860.0, height + (round % 5) as f32);
             }
         }
 
-        frame_at(480.0, 720.0);
+        frame_at(860.0, 560.0);
 
         let at_last = labels(&tool, mount.root()).len();
 
@@ -467,7 +513,7 @@ mod tests {
             let _ = elg_ui::build_frame(
                 tree,
                 root,
-                Size::new(480.0, height),
+                Size::new(860.0, height),
                 1.0,
                 elg_paint::Color::WHITE,
             );
@@ -484,7 +530,6 @@ mod tests {
             labels(&fresh_tree, fresh.root()).len()
         };
 
-        // A sequence of sizes that a hand makes, which is not a pattern: a small generator.
         let mut seed = 12345_u64;
         let mut worst = None;
 
@@ -493,14 +538,13 @@ mod tests {
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(1442695040888963407);
 
-            let height = 100.0 + ((seed >> 33) % 700) as f32;
+            let height = 140.0 + ((seed >> 33) % 560) as f32;
 
             frame(&tool, mount.root(), height);
 
             let made = labels(&tool, mount.root()).len();
             let expected = rows_at(height);
 
-            // More are kept after a shrink, on purpose; fewer than a new window makes is rows that are missing.
             if made < expected && worst.is_none() {
                 worst = Some((step, height, made, expected));
             }

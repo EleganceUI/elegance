@@ -73,10 +73,44 @@ struct Usage {
     resident_bytes: Option<u64>,
 }
 
+/// Structured performance telemetry for a window, shared by the Inspector's Performance tab.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct PerfSnapshot {
+    pub shown_fps: usize,
+    pub built_fps: usize,
+    pub last_ms: f32,
+    pub refresh_hz: f32,
+    pub mean_ms: f32,
+    pub median_ms: f32,
+    pub worst_ms: f32,
+    pub low_1_fps: f32,
+    pub low_01_fps: f32,
+    pub jitter_ms: f32,
+    pub late_count: usize,
+    pub late_threshold_ms: f32,
+    pub build_ms: f32,
+    pub submit_ms: f32,
+    pub present_ms: f32,
+    pub gpu_ms: Option<f32>,
+    pub ui_busy_pct: f32,
+    pub ui_wait_pct: f32,
+    pub held_ms: Option<(f32, f32, f32)>,
+    pub latency_ms: Option<(f32, f32, f32)>,
+    pub behind_px: Option<(u32, f32, u32)>,
+    pub cpu_pct: Option<f32>,
+    pub resident_bytes: Option<u64>,
+    pub adapter: Option<String>,
+    /// Up to the latest [`GRAPH_BARS`] frame intervals in milliseconds, oldest first.
+    pub bars: Vec<f32>,
+}
+
 /// The overlay's state for the app.
 #[derive(Default)]
 pub(crate) struct PerfOverlay {
     enabled: bool,
+    /// True while the Inspector window is open so telemetry is recorded for its Performance tab
+    /// even when the F7 corner overlay is off.
+    inspector_watching: bool,
     windows: HashMap<u32, History>,
     usage: Usage,
     next_refresh: f64,
@@ -110,16 +144,33 @@ impl PerfOverlay {
         self.enabled
     }
 
-    /// Whether the times of frames are noted: for the panel, and for the profiler that says each second
-    /// where the time went, which has no panel.
-    fn recording(&self) -> bool {
-        self.enabled || elg_core::profile::profiling()
+    /// Whether telemetry is being collected (either for the F7 overlay or the Inspector).
+    fn collecting(&self) -> bool {
+        self.enabled || self.inspector_watching
     }
 
-    /// Shows or hides the panel. What was collected is dropped when it goes, so that it starts from
-    /// nothing, as the first time.
-    pub fn toggle(&mut self, now: f64) {
-        self.enabled = !self.enabled;
+    /// Whether the times of frames are noted: for the panel, the inspector, and for the profiler
+    /// that says each second where the time went, which has no panel.
+    fn recording(&self) -> bool {
+        self.collecting() || elg_core::profile::profiling()
+    }
+
+    /// Enables or disables telemetry collection for the Inspector without toggling the F7 overlay.
+    #[cfg(feature = "inspector")]
+    pub fn set_inspector_watching(&mut self, watching: bool, now: f64) {
+        if self.inspector_watching == watching {
+            return;
+        }
+        self.inspector_watching = watching;
+        if !self.collecting() {
+            self.clear_history();
+        } else if watching {
+            self.read_usage(now);
+        }
+    }
+
+    /// Clears all collected frame/CPU history.
+    pub fn clear_history(&mut self) {
         self.windows.clear();
         self.turns.clear();
         self.refresh_only.clear();
@@ -127,7 +178,86 @@ impl PerfOverlay {
         self.posted_since.clear();
         self.usage = Usage::default();
         self.panel_text.clear();
+    }
+
+    /// Shows or hides the panel. What was collected is dropped when both tools are off, so that it
+    /// starts from nothing, as the first time.
+    pub fn toggle(&mut self, now: f64) {
+        self.enabled = !self.enabled;
+        if !self.collecting() || self.enabled {
+            self.clear_history();
+        }
         self.next_refresh = now;
+    }
+
+    /// Returns a live performance snapshot for `window` to display in the Inspector's Performance tab.
+    pub fn snapshot(&mut self, window: u32, refresh_hz: f32, now: f64) -> PerfSnapshot {
+        self.read_usage(now);
+
+        let interval = 1000.0 / refresh_hz.max(1.0);
+        let late_threshold_ms = interval * 1.5;
+        let empty = History::default();
+        let history = self.windows.get(&window).unwrap_or(&empty);
+        let times: Vec<f32> = history.intervals.iter().copied().collect();
+        let summary = summarize(&times, late_threshold_ms);
+        let shown_fps = history.shown.iter().filter(|t| now - **t <= 1.0).count();
+        let built_fps = history.built.iter().filter(|t| now - **t <= 1.0).count();
+        let last_ms = history.intervals.back().copied().unwrap_or(0.0);
+        let timings = history.last;
+
+        let stats_f32 = |all: &VecDeque<f32>| -> Option<(f32, f32, f32)> {
+            if all.is_empty() {
+                return None;
+            }
+            let last = all.back().copied().unwrap_or(0.0);
+            let mean = all.iter().sum::<f32>() / all.len() as f32;
+            let worst = all.iter().copied().fold(0.0_f32, f32::max);
+            Some((last, mean, worst))
+        };
+
+        let behind_px = if history.behind.is_empty() {
+            None
+        } else {
+            let last = history.behind.back().copied().unwrap_or(0);
+            let mean = history.behind.iter().sum::<u32>() as f32 / history.behind.len() as f32;
+            let worst = history.behind.iter().copied().max().unwrap_or(0);
+            Some((last, mean, worst))
+        };
+
+        let ui_busy_pct = (self.turns.iter().map(|t| t.work).sum::<f64>() * 100.0) as f32;
+        let ui_wait_pct = (self.turns.iter().map(|t| t.waited).sum::<f64>() * 100.0) as f32;
+
+        let shown_bars = history.intervals.len().min(GRAPH_BARS);
+        let first_bar = history.intervals.len() - shown_bars;
+        let bars: Vec<f32> = history.intervals.iter().skip(first_bar).copied().collect();
+
+        PerfSnapshot {
+            shown_fps,
+            built_fps,
+            last_ms,
+            refresh_hz,
+            mean_ms: summary.mean_ms,
+            median_ms: summary.median_ms,
+            worst_ms: summary.worst_ms,
+            low_1_fps: summary.low_1_fps,
+            low_01_fps: summary.low_01_fps,
+            jitter_ms: summary.jitter_ms,
+            late_count: summary.late,
+            late_threshold_ms,
+            build_ms: history.build_ms,
+            submit_ms: timings.submit_micros as f32 / 1000.0,
+            present_ms: timings.present_micros as f32 / 1000.0,
+            gpu_ms: (timings.gpu_micros > 0).then_some(timings.gpu_micros as f32 / 1000.0),
+            ui_busy_pct,
+            ui_wait_pct,
+            held_ms: stats_f32(&history.held),
+            latency_ms: stats_f32(&history.latencies),
+            behind_px,
+            cpu_pct: self.usage.cpu_percent,
+            resident_bytes: self.usage.resident_bytes,
+            adapter: self.adapter.clone(),
+            bars,
+        }
     }
 
     /// Drops all per-window tracking when a window, popup, or tool window closes.
@@ -185,7 +315,7 @@ impl PerfOverlay {
 
     /// An image of `window` was shown `pixels` behind the size the window had then (0 when it was its size).
     pub fn note_size_behind(&mut self, window: u32, pixels: u32) {
-        if !self.enabled {
+        if !self.collecting() {
             return;
         }
 
@@ -201,7 +331,7 @@ impl PerfOverlay {
     /// The UI thread went round its loop once: `work` seconds of work, and `waited` seconds for the
     /// frame it animates to be drawn.
     pub fn note_ui_turn(&mut self, work: f64, waited: f64, now: f64) {
-        if !self.enabled {
+        if !self.collecting() {
             return;
         }
 
@@ -243,7 +373,7 @@ impl PerfOverlay {
             None
         };
 
-        if !self.enabled {
+        if !self.collecting() {
             self.refresh_frames.remove(&(window, sequence));
             return;
         }
@@ -316,7 +446,7 @@ impl PerfOverlay {
 
         elg_core::profile::plot("held before the build (microseconds)", (ms * 1000.0) as i64);
 
-        if !self.enabled {
+        if !self.collecting() {
             return;
         }
 
@@ -331,7 +461,7 @@ impl PerfOverlay {
 
     /// A frame of `window` was built, in `seconds`.
     pub fn note_built(&mut self, window: u32, seconds: f64, now: f64) {
-        if !self.enabled {
+        if !self.collecting() {
             return;
         }
 
