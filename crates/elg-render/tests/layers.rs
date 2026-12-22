@@ -224,6 +224,37 @@ fn a_layer_turns_and_scales_about_its_pivot() {
     assert_eq!(frame.at(20, 10)[0], 0);
 }
 
+#[test]
+fn a_rotated_layer_edges_are_anti_aliased() {
+    let Some(context) = context() else { return };
+    // A tight opaque white square rotated 15 degrees with no blur or shadow must still have smooth
+    // anti-aliased pixels along its rotated outer edges (not hard 0/255 staircases).
+    let bounds = Rect::new(20.0, 20.0, 40.0, 40.0);
+    let square = rect(bounds, CornerRadii::default(), Color::WHITE);
+    let turn = elg_paint::LayerTransform::rotate_scale(
+        15.0,
+        1.0,
+        1.0,
+        elg_geometry::Point::new(40.0, 40.0),
+    );
+    let rotated = effect_layer(bounds, None, Some(turn), vec![square]);
+    let frame = draw(&context, &scene(80, 80, Color::BLACK, vec![rotated]));
+
+    let mut blended = 0usize;
+    for y in 10..70 {
+        for x in 10..70 {
+            let v = frame.at(x, y)[0];
+            if v > 10 && v < 245 {
+                blended += 1;
+            }
+        }
+    }
+    assert!(
+        blended >= 40,
+        "rotated layer edges should be smoothly anti-aliased, found only {blended} blended pixels"
+    );
+}
+
 fn blurred_and_shadowed(children: Vec<Command>) -> Command {
     Command::Layer(Box::new(elg_render::display::Layer {
         bounds: Rect::new(8.0, 8.0, 8.0, 8.0),

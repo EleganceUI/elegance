@@ -422,7 +422,9 @@ impl Builder<'_> {
         );
         let area = Rect::new(x0 as f32, y0 as f32, size.0 as f32, size.1 as f32);
         let mut quad = self.instance(Kind::Path, area, clip);
-        quad.shape = [0.0, 0.0, size.0 as f32, size.1 as f32];
+        // Normalized UVs let hardware bilinear sampling average 2x2 supersampled masks (16x AA)
+        // or sample 1x masks at exact texel centers with no extra pass.
+        quad.shape = [0.0, 0.0, 1.0, 1.0];
         let Some(mut quad) = self.fill(quad, &c.fill, shape) else {
             self.current.unsupported += 1;
             return;
@@ -505,8 +507,15 @@ impl Builder<'_> {
         let own = self.pixels(l.bounds, clip);
         // Pad symmetrically around the layer's own bounds so blur tails on the side opposite
         // `shadow_move` fit inside the offscreen texture; `LayerShadow` translates the quad when
-        // compositing.
-        let pad = margin.max(shadow_margin);
+        // compositing. Transformed (rotated/scaled) layers also get a 2 px transparent border so
+        // bilinear sampling smoothly anti-aliases rotated edges instead of hard-clipping at the
+        // non-multisampled quad boundary.
+        let transform_pad = if l.transform.is_some() && (sigma <= 0.0 || !l.blur_opaque) {
+            2.0
+        } else {
+            0.0
+        };
+        let pad = margin.max(shadow_margin).max(transform_pad);
         let whole = own.outset(pad);
         let reach = pad + shadow_move.0.abs().max(shadow_move.1.abs());
         // A turned or scaled layer is sampled from anywhere in its image, so it is made whole.

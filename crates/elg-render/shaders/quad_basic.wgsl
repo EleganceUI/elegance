@@ -183,7 +183,8 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
     } else if (kind == kLayerShadow) {
         color = in.color * sample_texels(in.uv).r;
     } else if (kind == kPath) {
-        color = in.color * sample_texels(in.uv).r;
+        // Path masks use normalized UVs so a single linear sample averages 2x2 supersampled texels.
+        color = in.color * textureSampleLevel(image, image_sampler, in.uv, 0.0).r;
     } else {
         if (in.params.x > 0.5) {
             color = sample_straight(in.uv) * in.color.a;

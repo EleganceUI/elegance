@@ -151,3 +151,33 @@ fn an_unchanged_path_keeps_its_mask_between_frames() {
         context.errors().first()
     );
 }
+
+#[test]
+fn a_shallow_diagonal_triangle_has_fine_anti_aliasing_levels() {
+    let Some(context) = context() else { return };
+    // A shallow 1:6 diagonal triangle edge crosses many pixels at distinct sub-pixel fractions.
+    // 2x2 supersampled 4x MSAA (16x effective coverage) produces many more than 4x MSAA's 3
+    // interior gray levels (5 total including 0 and 255).
+    let triangle = path(
+        &[&[(2.0, 22.0), (62.0, 12.0), (62.0, 22.0)]],
+        Rect::new(2.0, 12.0, 60.0, 10.0),
+        Point::default(),
+        Color::WHITE,
+        FillRule::NonZero,
+    );
+    let frame = draw(&context, &scene(64, 24, Color::BLACK, vec![triangle]));
+    let mut interior_levels = std::collections::BTreeSet::new();
+    for y in 11..23 {
+        for x in 1..63 {
+            let v = frame.at(x, y)[0];
+            if v > 0 && v < 255 {
+                interior_levels.insert(v);
+            }
+        }
+    }
+    assert!(
+        interior_levels.len() >= 6,
+        "expected fine supersampled AA levels along diagonal edge, got {:?}",
+        interior_levels
+    );
+}
