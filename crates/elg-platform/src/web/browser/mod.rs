@@ -1,0 +1,21 @@
+//! Browser-side implementation of the web platform (`wasm32` only).
+
+mod accessibility;
+mod clipboard;
+mod dom;
+mod drops;
+mod init;
+mod listen;
+mod platform;
+mod schedule;
+mod shared;
+mod storage;
+mod text_field;
+mod window;
+
+pub use init::{
+    default_mount, explain_missing_webgpu, init, mark, mark_state, query_param, show_failure,
+};
+pub use platform::WebPlatform;
+pub use schedule::Scheduler;
+pub use storage::{keep, read_kept};

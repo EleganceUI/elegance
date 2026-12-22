@@ -1,4 +1,4 @@
-//! The shaders of the renderer that Elegance ships compiled for Direct3D 12 (`src/gpu_image/dx12/shaders.bin`, which a
+//! The shaders of the renderer that Elegance ships compiled for Direct3D 12 (`assets/dx12_shaders.bin`, which a
 //! device is given as it is made): every one that the renderer makes is there, so that no device compiles it. With
 //! `ELG_WRITE_DX12_SHADERS=1` (`cargo xtask dx12-shaders`) the test writes them instead. A program of its own, as it
 //! has wgpu compile with FXC for the whole process. Windows only: it is the only system with Direct3D 12.
@@ -72,7 +72,7 @@ fn compiler(key: &[u8]) -> &[u8] {
 }
 
 fn shipped_path() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src/gpu_image/dx12/shaders.bin")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets/dx12_shaders.bin")
 }
 
 /// A context on a Direct3D 12 adapter, or none where there is none.

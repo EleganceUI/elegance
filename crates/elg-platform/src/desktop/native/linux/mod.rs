@@ -6,7 +6,7 @@ mod notifications;
 mod tray;
 mod worker;
 
-use super::dialogs;
+use super::rfd_dialogs as dialogs;
 use crate::desktop::{
     DesktopBackend, DialogRequest, Done, NotificationOutcome, NotificationRequest, ProgressState,
     TrayConfig, TrayEntry, TrayEvents, TrayId,

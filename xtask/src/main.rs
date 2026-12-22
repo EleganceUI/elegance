@@ -427,7 +427,7 @@ fn ci() -> bool {
 }
 
 /// Compiles the renderer's shaders with FXC on the Direct3D 12 adapter of this machine and writes them to the file
-/// that Elegance ships (`crates/elg-platform/src/gpu_image/dx12/shaders.bin`), for a debug build and for a release
+/// that Elegance ships (`crates/elg-platform/assets/dx12_shaders.bin`), for a debug build and for a release
 /// build of wgpu, which compile them differently: the test `dx12_built_in_shaders`, told to write. Run it on Windows
 /// when a shader, a layout of the renderer or wgpu changes; the test fails until it is.
 fn dx12_shaders() -> bool {

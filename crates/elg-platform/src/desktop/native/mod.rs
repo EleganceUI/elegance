@@ -7,12 +7,12 @@
 use crate::desktop::DesktopBackend;
 use std::sync::Arc;
 
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-mod dialogs;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod rfd_dialogs;
 #[cfg(windows)]
 mod windows;
 
