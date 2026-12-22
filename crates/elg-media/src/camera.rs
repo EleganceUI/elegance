@@ -337,7 +337,9 @@ mod tests {
         // Stopping waits for the thread of the fake, which has said what went wrong.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 
-        while camera.error().is_empty() && std::time::Instant::now() < deadline {
+        while (camera.error().is_empty() || camera.is_running())
+            && std::time::Instant::now() < deadline
+        {
             run_ui_tasks();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
