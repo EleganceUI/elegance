@@ -562,15 +562,14 @@ impl ElementKind for StackElement {
         if state.swiping() {
             list.animating |= state.swipe.animating();
 
-            Self::paint_slide(
-                layout,
-                bounds,
-                state.background,
-                state.below(),
-                state.top(),
-                1.0 - state.swipe.current(),
-                list,
-            );
+            let background = state.background;
+            let below = state.below();
+            let top = state.top();
+            let progress = 1.0 - state.swipe.current();
+
+            drop(state);
+
+            Self::paint_slide(layout, bounds, background, below, top, progress, list);
 
             return;
         }
@@ -781,9 +780,12 @@ impl StackContext {
             state.popping = popping;
 
             // An unfinished transition ends here, and so does a swipe: one that was let go far
-            // enough carries on from where the fingers left the page.
+            // enough carries on from where the fingers left the page, when a popping transition runs.
             let start = std::mem::take(&mut state.swipe_start);
-            let start = if elg_core::seconds_now() - state.swipe_committed_at < 1.0 {
+            let start = if popping
+                && state.behavior.transition != PageTransition::None
+                && elg_core::seconds_now() - state.swipe_committed_at < 1.0
+            {
                 start
             } else {
                 0.0
@@ -799,7 +801,7 @@ impl StackContext {
             self.end(page);
         }
 
-        let run = if start > 0.0 {
+        let run = if start > 0.0 && animation.is_some() {
             Some(Animation::smooth(0.3))
         } else {
             animation
@@ -908,6 +910,7 @@ impl ViewNode for StackNode {
             swipe_committed_at: 0.0,
             moves: Vec::new(),
         }));
+        let enabled = !untrack(|| environment.get::<crate::DisabledKey>());
         let binding = self.behavior.back_gestures.then(|| EventBinding {
             handler: handler_ref(StackHandler {
                 state: state.clone(),
@@ -915,7 +918,7 @@ impl ViewNode for StackNode {
                 tree: tree.downgrade(),
                 id: id_slot.clone(),
             }),
-            enabled: true,
+            enabled,
             filtered: false,
             environment,
         });
@@ -923,6 +926,22 @@ impl ViewNode for StackNode {
             state: state.clone(),
             binding,
         });
+
+        if self.behavior.back_gestures {
+            context.bind(
+                id,
+                Prop::from_environment(|environment: &EnvironmentValues| {
+                    !environment.get::<crate::DisabledKey>()
+                }),
+                |element: &mut StackElement, enabled| {
+                    if let Some(binding) = &mut element.binding {
+                        binding.enabled = enabled;
+                    }
+
+                    Change::None
+                },
+            );
+        }
 
         id_slot.set(Some(id));
         tree.attach(id, root_element);
@@ -991,10 +1010,12 @@ impl ViewNode for StackNode {
     }
 }
 
+type TitlesBuilder = Rc<dyn Fn(&EnvironmentValues) -> Vec<String>>;
+
 /// A navigation stack as the environment's style puts it.
 struct StyledStack {
     pages: View,
-    titles: Signal<Vec<String>>,
+    make_titles: TitlesBuilder,
     pop: Rc<dyn Fn()>,
 }
 
@@ -1003,8 +1024,10 @@ struct StyledStack {
 impl ViewNode for StyledStack {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| Environment::<NavigationStackStyleKey>::new().get());
-        let titles = self.titles;
-        let count = self.titles;
+        let environment = context.environment().clone();
+        let make_titles = self.make_titles.clone();
+        let titles = Signal::new(move || make_titles(&environment));
+        let count = titles;
         let body = style.0.make_body(NavigationStackConfiguration {
             pages: self.pages.clone(),
             titles,
@@ -1130,15 +1153,15 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
                     .collect::<Vec<PageItem>>()
             })
         };
-        let titles = {
+        let make_titles: TitlesBuilder = {
             let (path, root_title, title) = (
                 path,
                 self.options.root_title.clone(),
                 self.options.title.clone(),
             );
 
-            Signal::new(move || {
-                let mut titles = vec![root_title.get(&EnvironmentValues::new())];
+            Rc::new(move |environment| {
+                let mut titles = vec![root_title.get(environment)];
 
                 titles.extend(path.get().iter().map(|route| match &title {
                     Some(title) => title(route),
@@ -1171,7 +1194,7 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
         });
         let stack = View::new(StyledStack {
             pages: pages_view,
-            titles,
+            make_titles,
             pop: pop.clone(),
         });
 
@@ -1182,9 +1205,13 @@ impl<Route: Clone + PartialEq + 'static> IntoView for NavigationStack<Route> {
         // Alt+Left, as in browsers and file managers.
         stack.on_key(move |event: &KeyEvent| {
             if event.kind != KeyKind::Down
+                || event.repeat
                 || event.key != Key::Left
                 || !event.modifiers.alt
-                || untrack(|| titles.get().len()) < 2
+                || event.modifiers.control
+                || event.modifiers.shift
+                || event.modifiers.super_key
+                || untrack(|| path.get().is_empty())
             {
                 return false;
             }

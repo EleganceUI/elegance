@@ -7,12 +7,17 @@ use crate::events::{KeyEvent, KeyKind, TextInputEvent};
 use crate::text::wipe::{wipe, wipe_in_place};
 use elg_platform::{Key, Modifiers, primary_modifier, word_modifier};
 use elg_text::word_around;
+use std::collections::VecDeque;
 
 #[cfg(test)]
 mod tests;
 
 /// How many texts the history keeps.
 const UNDO_LIMIT: usize = 200;
+
+/// Soft upper bound on total bytes retained across undo snapshots (at least one snapshot is always
+/// kept so large documents retain undo).
+const UNDO_BYTES_LIMIT: usize = 8 * 1024 * 1024;
 
 /// Where the caret can stop.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -199,7 +204,8 @@ pub(crate) struct Editor {
     area: bool,
     max_lines: usize,
     geometry: Geometry,
-    undo: Vec<Snapshot>,
+    undo: VecDeque<Snapshot>,
+    undo_bytes: usize,
     redo: Vec<Snapshot>,
     /// The last change was typing, which more typing joins.
     typing: bool,
@@ -232,7 +238,8 @@ impl Editor {
             area,
             max_lines: 1,
             geometry: Geometry::plain(""),
-            undo: Vec::new(),
+            undo: VecDeque::new(),
+            undo_bytes: 0,
             redo: Vec::new(),
             typing: false,
             dragging: false,
@@ -470,6 +477,7 @@ impl Editor {
         for snapshot in self.undo.drain(..).chain(self.redo.drain(..)) {
             wipe(snapshot.text);
         }
+        self.undo_bytes = 0;
 
         self.typing = false;
     }
@@ -488,14 +496,20 @@ impl Editor {
         }
 
         if !(typing && self.typing) {
-            self.undo.push(Snapshot {
-                text: self.text.clone(),
+            let text = self.text.clone();
+            self.undo_bytes = self.undo_bytes.saturating_add(text.len());
+            self.undo.push_back(Snapshot {
+                text,
                 caret: self.caret,
                 anchor: self.anchor,
             });
 
-            if self.undo.len() > UNDO_LIMIT {
-                self.undo.remove(0);
+            while self.undo.len() > UNDO_LIMIT
+                || (self.undo.len() > 1 && self.undo_bytes > UNDO_BYTES_LIMIT)
+            {
+                if let Some(oldest) = self.undo.pop_front() {
+                    self.undo_bytes = self.undo_bytes.saturating_sub(oldest.text.len());
+                }
             }
         }
 
@@ -517,8 +531,16 @@ impl Editor {
             return;
         }
 
-        let from = if back { &mut self.undo } else { &mut self.redo };
-        let Some(snapshot) = from.pop() else {
+        let snapshot = if back {
+            let popped = self.undo.pop_back();
+            if let Some(ref s) = popped {
+                self.undo_bytes = self.undo_bytes.saturating_sub(s.text.len());
+            }
+            popped
+        } else {
+            self.redo.pop()
+        };
+        let Some(snapshot) = snapshot else {
             return;
         };
 
@@ -531,7 +553,8 @@ impl Editor {
         if back {
             self.redo.push(now);
         } else {
-            self.undo.push(now);
+            self.undo_bytes = self.undo_bytes.saturating_add(now.text.len());
+            self.undo.push_back(now);
         }
 
         self.text = snapshot.text;

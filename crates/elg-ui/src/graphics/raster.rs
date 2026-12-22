@@ -2,7 +2,6 @@
 //! limits, and the assets that views share while they are on screen.
 
 use elg_core::log_warning;
-use elg_core::ui_tasks::post_ui_task;
 use elg_reactive::{State, without_scope};
 use elg_render::display::Image as Pixels;
 use std::cell::RefCell;
@@ -181,7 +180,7 @@ pub(crate) fn load_asset(source: &ImageSource, limits: ImageLimits) -> Rc<ImageA
 
     let job: Job = Box::new(move || {
         match decode_image(&bytes, &limits) {
-            Ok(pixels) => post_ui_task(move || {
+            Ok(pixels) => elg_core::ui_tasks::post_to_ui_thread(move || {
                 // Nobody that shows it any more: nothing to give.
                 let alive = BY_ID.with(|assets| assets.borrow().get(&id).and_then(Weak::upgrade));
 

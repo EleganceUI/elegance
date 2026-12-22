@@ -734,15 +734,16 @@ impl ViewNode for Effected {
 
         if let Some((x, y)) = &effects.offset {
             context.bind_animated(id, x.clone(), |effect: &mut EffectElement, x, animation| {
-                glide(&mut effect.offset_x, x, animation)
+                glide(&mut effect.offset_x, finite_or(x, 0.0), animation)
             });
             context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
-                glide(&mut effect.offset_y, y, animation)
+                glide(&mut effect.offset_y, finite_or(y, 0.0), animation)
             });
         }
 
         if let Some(z) = &effects.z_index {
             context.bind(id, z.clone(), |effect: &mut EffectElement, z| {
+                let z = finite_or(z, 0.0);
                 let same = effect.z_index == Some(z);
 
                 effect.z_index = Some(z);
@@ -756,7 +757,11 @@ impl ViewNode for Effected {
                 id,
                 opacity.clone(),
                 |effect: &mut EffectElement, opacity, animation| {
-                    glide(&mut effect.opacity, opacity, animation)
+                    glide(
+                        &mut effect.opacity,
+                        finite_or(opacity, 1.0).clamp(0.0, 1.0),
+                        animation,
+                    )
                 },
             );
         }

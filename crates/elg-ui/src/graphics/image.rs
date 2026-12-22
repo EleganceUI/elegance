@@ -98,7 +98,11 @@ impl Image {
     pub fn scale(mut self, scale: impl Number) -> Self {
         let scale = scale.to_f32();
         if let Kind::Raster { scale: own, .. } = &mut self.kind {
-            *own = if scale > 0.0 { scale } else { 1.0 };
+            *own = if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            };
         }
 
         self

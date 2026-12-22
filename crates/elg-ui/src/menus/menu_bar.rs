@@ -622,6 +622,13 @@ struct BarState {
     revision: Cell<u64>,
 }
 
+impl Drop for BarState {
+    fn drop(&mut self) {
+        self.shown.dispose();
+        self.shown_checks.dispose();
+    }
+}
+
 /// The menu bar of an app, shared by its windows.
 #[derive(Clone)]
 pub struct MenuBar {
@@ -637,13 +644,15 @@ impl Default for MenuBar {
 impl MenuBar {
     pub fn new() -> Self {
         let macos = Os::current() == Os::MacOs;
+        let shown = elg_reactive::without_scope(|| State::new(Vec::new()));
+        let shown_checks = elg_reactive::without_scope(|| State::new(HashMap::new()));
         let bar = Self {
             state: Rc::new(BarState {
                 menus: RefCell::new(Vec::new()),
                 checks: RefCell::new(HashMap::new()),
-                shown: State::new(Vec::new()),
+                shown,
                 source: RefCell::new(Rc::default()),
-                shown_checks: State::new(HashMap::new()),
+                shown_checks,
                 requests: RefCell::new(Vec::new()),
                 macos,
                 standard: Cell::new(macos),

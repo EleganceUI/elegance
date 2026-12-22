@@ -10,10 +10,12 @@ impl EventDispatcher {
 
         let path = self.path_at(self.last_location);
 
-        self.update_hover(&path)
+        let in_press = self.in_press();
+
+        self.update_hover(&path, in_press)
     }
 
-    pub(super) fn update_hover(&mut self, path: &[EventTarget]) -> bool {
+    pub(super) fn update_hover(&mut self, path: &[EventTarget], in_press: bool) -> bool {
         let now = seconds_now();
 
         for index in 0..self.hovers.len() {
@@ -44,9 +46,7 @@ impl EventDispatcher {
         }
 
         // A handler that throws here ends the hover, as it does for a tick of its own.
-        let press = self.in_press();
-
-        self.guarded(press, Self::tick_now)
+        self.guarded(in_press, Self::tick_now)
     }
 
     /// Plans telling the handler of a change, or cancels a plan that was undone, as when the

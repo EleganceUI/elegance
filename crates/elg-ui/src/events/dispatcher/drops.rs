@@ -119,14 +119,26 @@ impl EventDispatcher {
 
         self.tell_targeted(Some(&binding), false);
 
+        if !self.tree.contains(id) {
+            return;
+        }
+
+        let Some(fresh) = self.tree.event_target(id).and_then(|t| t.drop_binding()) else {
+            return;
+        };
+
         let frame = self.tree.frame(id).unwrap_or_default();
-        let at = Point::new(session.location.x - frame.x, session.location.y - frame.y);
+        let shift = self.tree.drawn_shift(id);
+        let at = Point::new(
+            session.location.x - shift.x - frame.x,
+            session.location.y - shift.y - frame.y,
+        );
 
         if !session.files.is_empty()
-            && let Some(files) = binding.files
+            && let Some(files) = fresh.files
         {
             run_app_code(AppCode::EventHandler, || files(&session.files, at));
-        } else if let (Some(text), Some(takes)) = (session.text, binding.text) {
+        } else if let (Some(text), Some(takes)) = (session.text, fresh.text) {
             run_app_code(AppCode::EventHandler, || takes(&text, at));
         }
     }

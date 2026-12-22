@@ -111,7 +111,6 @@ struct SplitState {
     /// The size each pane keeps unless the room says otherwise: where it started or was dragged.
     preferred: HashMap<ElementId, f32>,
     sizes: Vec<f32>,
-    pane_rects: Vec<Rect>,
     /// The sizes when the divider that is dragged was pressed.
     drag_sizes: Vec<f32>,
     across: f32,
@@ -164,16 +163,6 @@ impl SplitState {
         } else {
             self.look.thickness * (self.panes.len() - 1) as f32
         }
-    }
-
-    /// Where the line after pane `index` starts: the end of the pane before it.
-    fn line_position(&self, index: usize) -> Option<f32> {
-        let rect = self.pane_rects.get(index)?;
-
-        Some(match self.axis {
-            Axis::Horizontal => rect.max_x(),
-            Axis::Vertical => rect.max_y(),
-        })
     }
 
     /// The sizes of the panes for `available` room: each at what it prefers, held to what it can
@@ -354,7 +343,6 @@ impl EventHandler for DividerHandler {
 /// A divider: the area around the line that can be grabbed, and the line.
 struct DividerElement {
     shared: Shared,
-    index: usize,
     flags: Rc<DividerFlags>,
     binding: EventBinding,
 }
@@ -386,11 +374,8 @@ impl ElementKind for DividerElement {
         } else {
             look.thickness
         };
-        let Some(start) = state.line_position(self.index) else {
-            return;
-        };
 
-        if width <= 0.0 {
+        if width <= 0.0 || bounds.width <= 0.0 || bounds.height <= 0.0 {
             return;
         }
 
@@ -400,10 +385,19 @@ impl ElementKind for DividerElement {
         } else {
             look.color
         };
-        let middle = start + look.thickness / 2.0;
+        // Position the visible line at the center of the divider's drawn frame so it stays in sync
+        // with animated layouts instead of reading target rects saved in `arrange`.
         let line = match state.axis {
-            Axis::Horizontal => Rect::new(middle - width / 2.0, bounds.y, width, bounds.height),
-            Axis::Vertical => Rect::new(bounds.x, middle - width / 2.0, bounds.width, width),
+            Axis::Horizontal => {
+                let middle = bounds.x + bounds.width / 2.0;
+
+                Rect::new(middle - width / 2.0, bounds.y, width, bounds.height)
+            }
+            Axis::Vertical => {
+                let middle = bounds.y + bounds.height / 2.0;
+
+                Rect::new(bounds.x, middle - width / 2.0, bounds.width, width)
+            }
         };
 
         list.commands.push(Command::Rect(RectCommand {
@@ -456,29 +450,41 @@ impl ElementKind for SplitElement {
         } else {
             self.shared.borrow().look.thickness * (panes.len() - 1) as f32
         };
+        let pane_limits: Vec<Limits> = panes
+            .iter()
+            .map(|pane| limits(layout, axis, *pane, offered_across))
+            .collect();
+        let min_total = pane_limits.iter().map(|l| l.min).sum::<f32>() + lines;
+        let max_total = pane_limits.iter().map(|l| l.max).sum::<f32>() + lines;
+        let ideal_total = pane_limits.iter().map(|l| l.ideal).sum::<f32>() + lines;
         let along_size = match offered_along {
-            Some(length) if length.is_finite() => length,
-            _ => {
-                panes
-                    .iter()
-                    .map(|pane| limits(layout, axis, *pane, offered_across).ideal)
-                    .sum::<f32>()
-                    + lines
-            }
+            Some(0.0) => min_total,
+            Some(length) if length.is_infinite() => max_total,
+            Some(length) if length.is_finite() => length.max(min_total),
+            _ => ideal_total,
         };
-        let across_size = match offered_across {
-            Some(length) if length.is_finite() => length,
-            _ => panes
+        let cross_measure = |layout: &mut Layout<'_>, offer: Option<f32>| {
+            panes
                 .iter()
                 .map(|pane| {
-                    let size = layout.size_that_fits(*pane, ProposedSize::default());
+                    let size = layout.size_that_fits(*pane, proposal(axis, None, offer));
 
                     match axis {
                         Axis::Horizontal => size.height,
                         Axis::Vertical => size.width,
                     }
                 })
-                .fold(0.0, f32::max),
+                .fold(0.0_f32, f32::max)
+        };
+        let across_size = match offered_across {
+            Some(0.0) => cross_measure(layout, Some(0.0)),
+            Some(length) if length.is_infinite() => cross_measure(layout, Some(f32::INFINITY)),
+            Some(length) if length.is_finite() => {
+                let min_across = cross_measure(layout, Some(0.0));
+
+                length.max(min_across)
+            }
+            _ => cross_measure(layout, None),
         };
 
         match axis {
@@ -524,15 +530,12 @@ impl ElementKind for SplitElement {
             Axis::Vertical => bounds.y,
         };
 
-        state.pane_rects.clear();
-
         for (index, size) in sizes.iter().enumerate() {
             let rect = match axis {
                 Axis::Horizontal => Rect::new(position, bounds.y, *size, bounds.height),
                 Axis::Vertical => Rect::new(bounds.x, position, bounds.width, *size),
             };
 
-            state.pane_rects.push(rect);
             layout.place(
                 state.panes[index],
                 Point::new(rect.x, rect.y),
@@ -569,23 +572,24 @@ impl ElementKind for SplitElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        let (axis, panes, rects, dividers) = {
+        let (axis, panes, dividers) = {
             let state = self.shared.borrow();
 
-            (
-                state.axis,
-                state.panes.clone(),
-                state.pane_rects.clone(),
-                state.dividers.clone(),
-            )
+            (state.axis, state.panes.clone(), state.dividers.clone())
         };
+        let split_frame = layout.frame_of(id);
 
-        // Each pane is cut to its share, which is what it is laid out in.
-        for (pane, share) in panes.iter().zip(&rects) {
+        // Each pane is clipped to its drawn frame along the main axis and the split view's drawn
+        // cross-axis bounds so animations stay aligned with what is painted.
+        for pane in &panes {
             let frame = layout.frame_of(*pane);
             let clip = match axis {
-                Axis::Horizontal => Rect::new(frame.x, share.y, frame.width, share.height),
-                Axis::Vertical => Rect::new(share.x, frame.y, share.width, frame.height),
+                Axis::Horizontal => {
+                    Rect::new(frame.x, split_frame.y, frame.width, split_frame.height)
+                }
+                Axis::Vertical => {
+                    Rect::new(split_frame.x, frame.y, split_frame.width, frame.height)
+                }
             };
             let mut inside = list.scratch();
 
@@ -610,19 +614,16 @@ impl ElementKind for SplitElement {
     fn hit(
         &mut self,
         layout: &mut Layout<'_>,
-        _: ElementId,
+        id: ElementId,
         point: Point,
         path: &mut Vec<ElementId>,
     ) -> bool {
-        let (panes, rects, dividers) = {
+        let (axis, panes, dividers) = {
             let state = self.shared.borrow();
 
-            (
-                state.panes.clone(),
-                state.pane_rects.clone(),
-                state.dividers.clone(),
-            )
+            (state.axis, state.panes.clone(), state.dividers.clone())
         };
+        let split_frame = layout.frame_of(id);
 
         for divider in dividers {
             if layout.hit_test(divider, point, path) {
@@ -630,10 +631,19 @@ impl ElementKind for SplitElement {
             }
         }
 
-        panes
-            .iter()
-            .zip(&rects)
-            .any(|(pane, share)| contains(*share, point) && layout.hit_test(*pane, point, path))
+        panes.iter().any(|pane| {
+            let frame = layout.frame_of(*pane);
+            let share = match axis {
+                Axis::Horizontal => {
+                    Rect::new(frame.x, split_frame.y, frame.width, split_frame.height)
+                }
+                Axis::Vertical => {
+                    Rect::new(split_frame.x, frame.y, split_frame.width, frame.height)
+                }
+            };
+
+            contains(share, point) && layout.hit_test(*pane, point, path)
+        })
     }
 }
 
@@ -660,7 +670,6 @@ impl ViewNode for SplitNode {
             dividers: Vec::new(),
             preferred: HashMap::new(),
             sizes: Vec::new(),
-            pane_rects: Vec::new(),
             drag_sizes: Vec::new(),
             across: 0.0,
             id: None,
@@ -752,7 +761,6 @@ fn fit_dividers(tree: &TreeRef, id: ElementId, shared: &Shared, environment: &En
         };
         let divider = tree.insert(DividerElement {
             shared: shared.clone(),
-            index: have,
             flags,
             binding,
         });
