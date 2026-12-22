@@ -518,21 +518,41 @@ impl StepTarget for Shared {
         }
     }
 
-    fn prepare(&self, context: &GpuContext) {
+    fn prepare(self: Arc<Self>, context: &GpuContext) {
         if self.broken.load(Ordering::Relaxed) {
             return;
         }
 
-        // The device for copies is made while the first frame is laid out and drawn, and not as it is handed over.
+        let generation = context.generation();
+
+        // Fast path: reuse an already-live D3D11 copier from another window without spawning a
+        // background thread.
+        if let Some(copier) = existing_copier(generation) {
+            let mut state = self.lock();
+            if state.copier.is_none() {
+                state.copier = Some(copier);
+            }
+            return;
+        }
+
+        // The device for copies is made while the first frame is laid out and drawn, and stored on
+        // `self.state.copier` so the strong reference stays alive until the first hand-over uses it.
         let Ok(luid) = luid_of(context) else {
             return;
         };
-        let generation = context.generation();
+        let weak = Arc::downgrade(&self);
 
         let _ = std::thread::Builder::new()
             .name("Elegance copier".into())
             .spawn(move || {
-                let _ = shared_copier(luid, generation);
+                if let Ok(copier) = shared_copier(luid, generation)
+                    && let Some(shared) = weak.upgrade()
+                {
+                    let mut state = shared.lock();
+                    if state.copier.is_none() {
+                        state.copier = Some(copier);
+                    }
+                }
             });
     }
 
@@ -616,6 +636,16 @@ fn luid_of(context: &GpuContext) -> windows::core::Result<LUID> {
 
     // SAFETY: a live device.
     Ok(unsafe { hal.raw_device().GetAdapterLuid() })
+}
+
+/// Returns the shared Direct3D 11 copier if one is already alive for `generation`.
+fn existing_copier(generation: u64) -> Option<Arc<Copier>> {
+    let shared = SHARED_COPIER.lock().unwrap_or_else(PoisonError::into_inner);
+
+    shared
+        .as_ref()
+        .and_then(Weak::upgrade)
+        .filter(|copier| copier.generation == generation)
 }
 
 /// The app's device of Direct3D 11 for the adapter `luid` of the renderer's device of `generation`: the one made

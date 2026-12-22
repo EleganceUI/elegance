@@ -130,6 +130,7 @@ impl Run<'_> {
         let last = self.live[index].last_frame;
 
         self.wait_render(last, self.app.first_frame_timeout.get());
+        self.collect_results();
         self.show_window(id);
 
         Ok(id)

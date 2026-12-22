@@ -356,6 +356,7 @@ impl Shared {
                 let made = Rc::new(WinitWindow {
                     id,
                     window,
+                    modal_resized: Cell::new(false),
                     shown: Cell::new(false),
                     cloaked: Cell::new(false),
                     closes: self.closes.clone(),
@@ -403,6 +404,17 @@ impl Shared {
         self.tell_minimized_changes();
         self.tell_drops_complete();
         self.place_system_controls();
+
+        // Clear modal-resize stepping state as soon as a Windows size/move loop exits, even if no
+        // further frames are posted for that window.
+        for window in self.windows.borrow().values() {
+            if !live_resize::in_modal_loop(&window.window) {
+                window.modal_resized.set(false);
+                if let Some(composition) = &window.composition {
+                    composition.set_stepping(false);
+                }
+            }
+        }
     }
 
     /// Asks the window system for the sizes that the program asked of its windows since the loop was last pumped.
@@ -566,10 +578,20 @@ impl ApplicationHandler<Wake> for Handler {
         );
 
         let mapped = match event {
-            WindowEvent::Resized(size) => Some(Event::Resized {
-                window,
-                pixel_size: (size.width, size.height),
-            }),
+            WindowEvent::Resized(size) => {
+                // Only enter synchronous copy-model live resize when the modal loop actually
+                // changes the window's size, not when dragging the title bar to move it.
+                if let Some(known) = &known
+                    && live_resize::in_modal_loop(&known.window)
+                {
+                    known.modal_resized.set(true);
+                }
+
+                Some(Event::Resized {
+                    window,
+                    pixel_size: (size.width, size.height),
+                })
+            }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => Some(Event::ScaleChanged {
                 window,
                 scale: scale_factor as f32,

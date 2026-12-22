@@ -24,7 +24,7 @@ pub type SurfaceSource = Arc<
 pub trait StepTarget: Send + Sync {
     /// The window's presenter was made on the device of `context`: what takes long to make for frames that go this way
     /// may be started, so that it is there by the time one is drawn.
-    fn prepare(&self, _context: &GpuContext) {}
+    fn prepare(self: Arc<Self>, _context: &GpuContext) {}
 
     /// A texture of the device of `context`, of at least `size` pixels, to draw a frame in step into, and the format of
     /// the view to draw it through; none where frames cannot go this way with this device (they go to the surface).
@@ -271,7 +271,7 @@ impl SurfacePresenter {
         };
 
         if let Some(step) = &window.step {
-            step.prepare(context);
+            step.clone().prepare(context);
         }
 
         Ok(Self {
