@@ -409,6 +409,15 @@ fn dx12_shaders() -> bool {
 /// (`dx12_built_in_shaders`, `dx12_shaders`). `ci` runs on the wgpu-hal of crates.io and does none of it. A build with the
 /// patch changes the wgpu-hal entry of `Cargo.lock`, which a build without it changes back.
 fn patched() -> bool {
+    let passed = patched_checks();
+
+    // A build without the patch puts the `wgpu-hal` entry of `Cargo.lock` back as it is committed, whatever the checks said.
+    let _ = run("cargo", &["check", "-q", "-p", "xtask"]);
+
+    passed
+}
+
+fn patched_checks() -> bool {
     let features = "elg-platform/patched-wgpu-hal,elg-render/patched-wgpu-hal";
     let clippy = run(
         "cargo",
@@ -461,9 +470,6 @@ fn patched() -> bool {
             );
         }
     }
-
-    // A build without the patch puts the `wgpu-hal` entry of `Cargo.lock` back as it is committed.
-    let _ = run("cargo", &["check", "-q", "-p", "xtask"]);
 
     passed
 }

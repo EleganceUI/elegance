@@ -10,9 +10,10 @@ change; they say what is settled, how the code is built, and how work gets check
 - The Rust workspace is this repository. The C++ original and the older Rust bindings to it, whose
   `elg!` macro and ergonomics the public API follows, are separate repositories; check them out
   next to this one when you need them.
-- `cargo xtask ci` is the one check: formatting, `clippy -D warnings`, every test, and the checks of the
+- `cargo xtask ci` is the main check: formatting, `clippy -D warnings`, every test, and the checks of the
   generated files. Work goes in through pull requests, and `.github/workflows/ci.yml` runs it on Linux, macOS and
-  Windows for each pull request and each push to `main`; a change is done when those pass. Run `cargo fmt` and
+  Windows for each pull request and each push to `main`, and a fourth job runs `cargo xtask patched` on Linux (the build on
+  the patched wgpu-hal, below); a change is done when those pass. Run `cargo fmt` and
   `cargo clippy --workspace --all-targets -- -D warnings` before a commit, and the tests of the crates you changed;
   the full `ci` locally is optional.
 - Window tests run in a virtual display on Linux (`xvfb-run`) and in the session of the runner elsewhere. The
@@ -142,7 +143,8 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   of `wgpu-hal` whose `path` is that folder of a clone of this repository (a `git` source was not tried), and the feature. The feature says that the patch is there:
   without the patch, the test `resize_smoke` of a build with the feature fails on Linux, and the Windows build does not
   compile. `cargo xtask ci` runs on the wgpu-hal of crates.io; `cargo xtask patched` runs what only the patched build
-  can show (clippy with the feature, `resize_smoke`, and on Windows the tests of the compiled shaders). A build with
+  can show (clippy with the feature, `resize_smoke`, and on Windows the tests of the compiled shaders): a job of CI runs
+  it on Linux, and the Windows tests are left to a run of it on a Windows machine. A build with
   the patch changes the `wgpu-hal` entry of `Cargo.lock` (its source and checksum), and one without it changes it back, so
   a build with `--locked` and the patch fails. Today the patch has three changes: a swapchain that a surface replaces is
   retired and destroyed once the GPU is past it, as Dawn does, and the device is not waited for (`vkDeviceWaitIdle`

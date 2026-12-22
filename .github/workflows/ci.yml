@@ -1,7 +1,8 @@
 # The checks of the repository on each system the framework runs on: all three run `cargo xtask ci`, the one gate
 # of AGENTS.md (formatting, clippy, every test, and the checks of the generated files). The window tests run under
 # Xvfb on the software adapter where `xvfb-run` is installed, which is Linux; on the other two they say that
-# there is no display and end well.
+# there is no display and end well. A fourth job, on Linux, builds on the patched wgpu-hal of `third_party` and runs
+# `cargo xtask patched`: what only that build can show (a Vulkan window that is resized does not wait for the device).
 name: CI
 
 on:
@@ -91,3 +92,38 @@ jobs:
         env:
           TEST_THREADS: ${{ matrix.test-threads }}
         run: ${TEST_THREADS:+env RUST_TEST_THREADS=$TEST_THREADS} cargo xtask ci
+
+  # The build with the patched wgpu-hal (`patches/wgpu-hal.toml`, the feature `patched-wgpu-hal`), which `cargo xtask ci`
+  # does not build: clippy with the patch, and `resize_smoke`, which fails here if the patch is not what is built. Its
+  # `Cargo.lock` differs from the committed one in the entry of wgpu-hal, so it has a cache of its own. Only Linux: the
+  # tests that are Windows-only (the compiled DX12 shaders) are left to `cargo xtask patched` on a Windows machine.
+  patched:
+    name: Linux (patched wgpu-hal)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            lld xvfb pkg-config libclang-dev brotli \
+            libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev \
+            libasound2-dev libdbus-1-dev libudev-dev \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libvulkan1 mesa-vulkan-drivers
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: patched
+          cache-on-failure: true
+
+      - name: cargo xtask patched
+        run: cargo xtask patched
