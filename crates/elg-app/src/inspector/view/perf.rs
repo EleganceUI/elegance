@@ -3,7 +3,7 @@
 //! present, event-to-present latency), scene cost, and process CPU/RAM with Pause and Clear.
 
 use super::super::model::Model;
-use elg_geometry::{Alignment, CornerRadii, Rect};
+use elg_geometry::{Alignment, CornerRadii, HorizontalAlignment, Rect, VerticalAlignment};
 use elg_paint::Color;
 use elg_ui::{
     Button, DecorationExt, Font, HStack, IntoView, ScrollView, Shape, Spacer, Text, ThemeColor,
@@ -100,6 +100,7 @@ pub(super) fn performance_tab(model: &Rc<Model>) -> View {
     let graph = frame_time_graph(model);
 
     let cards = HStack::new()
+        .alignment(VerticalAlignment::Top)
         .spacing(8)
         .child(pacing_card(model))
         .child(stages_card(model))
@@ -329,11 +330,14 @@ fn scene_card(model: &Rc<Model>) -> View {
 }
 
 fn card(title: &'static str, rows: Vec<View>) -> View {
-    let mut stack = VStack::new().spacing(5).child(
-        Text::new(title)
-            .font(Font::platform(11.0, Weight::Semibold))
-            .foreground_style(ThemeColor::Secondary),
-    );
+    let mut stack = VStack::new()
+        .alignment(HorizontalAlignment::Leading)
+        .spacing(5)
+        .child(
+            Text::new(title)
+                .font(Font::platform(11.0, Weight::Semibold))
+                .foreground_style(ThemeColor::Secondary),
+        );
     for row in rows {
         stack = stack.child(row);
     }

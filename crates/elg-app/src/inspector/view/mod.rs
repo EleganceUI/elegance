@@ -12,9 +12,9 @@ use super::model::{DetailTab, InspectorTab, Model};
 use elg_geometry::Alignment;
 use elg_platform::Key;
 use elg_ui::{
-    Button, DecorationExt, EffectsExt, EventExt, Font, FontExt, HSplitView, HStack, If, IntoView,
-    KeyEvent, KeyKind, Rectangle, Separator, Shape, Spacer, Text, ThemeColor, VStack, View,
-    ViewExt, Weight,
+    AccessibilityExt, Button, ButtonExt, DecorationExt, EffectsExt, EventExt, Font, FontExt,
+    HSplitView, HStack, If, Image, IntoProp, IntoView, KeyEvent, KeyKind, PlainButtonStyle, Prop,
+    Rectangle, Separator, Shape, Spacer, Text, ThemeColor, VStack, View, ViewExt, Weight,
 };
 use std::rc::Rc;
 
@@ -99,19 +99,41 @@ fn build_view(model: &Rc<Model>) -> View {
 
 fn top_bar(model: &Rc<Model>) -> View {
     let pick = {
-        let shown = model.clone();
-        let model = model.clone();
+        let color_model = model.clone();
+        let bg_model = model.clone();
+        let label_model = model.clone();
+        let act_model = model.clone();
 
-        Button::new(
-            Text::new(move || {
-                if shown.picking.get() {
-                    "Picking…".to_owned()
-                } else {
-                    "Pick".to_owned()
-                }
-            }),
-            move || model.set_picking(!model.picking.peek()),
-        )
+        let accent = ThemeColor::Accent.into_prop();
+        let primary = ThemeColor::Primary.into_prop();
+        let icon_color = Prop::from_environment(move |env| {
+            if color_model.picking.get() {
+                accent.get(env)
+            } else {
+                primary.get(env)
+            }
+        });
+        let bg = Shape::rounded_rectangle(5.0)
+            .fill(ThemeColor::Accent)
+            .opacity(move || if bg_model.picking.get() { 0.24 } else { 0.0 });
+        let icon = Image::system("phosphor.crosshair")
+            .into_view()
+            .font(Font::platform(16.0, Weight::Regular))
+            .foreground_style(icon_color)
+            .padding_with(|p| p.horizontal(6).vertical(4))
+            .background_view(bg);
+
+        Button::new(icon, move || {
+            act_model.set_picking(!act_model.picking.peek());
+        })
+        .button_style(PlainButtonStyle)
+        .accessibility_label(move || {
+            if label_model.picking.get() {
+                "Picking…".to_owned()
+            } else {
+                "Pick".to_owned()
+            }
+        })
     };
 
     let refresh = {
