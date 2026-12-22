@@ -174,10 +174,52 @@ struct QuadScratch {
     frames: Vec<((u32, u32), wgpu::Buffer, wgpu::BindGroup)>,
 }
 
-/// The pipeline, created when the first frame needs it.
+/// Lazy shader module and blend-mode pipelines for one focused quad shader variant.
+#[derive(Default)]
+struct VariantPipelines {
+    module: OnceLock<wgpu::ShaderModule>,
+    over: OnceLock<wgpu::RenderPipeline>,
+    mask: OnceLock<wgpu::RenderPipeline>,
+}
+
+impl VariantPipelines {
+    fn pipeline(
+        &self,
+        context: &GpuContext,
+        layout: &wgpu::PipelineLayout,
+        label: &'static str,
+        source: &'static str,
+        masking: bool,
+    ) -> &wgpu::RenderPipeline {
+        let slot = if masking { &self.mask } else { &self.over };
+        slot.get_or_init(|| {
+            let _zone = elg_core::profile::Zone::new(label);
+            let module = self.module.get_or_init(|| {
+                context
+                    .device
+                    .create_shader_module(wgpu::ShaderModuleDescriptor {
+                        label: Some(label),
+                        source: wgpu::ShaderSource::Wgsl(source.into()),
+                    })
+            });
+            let blend = if masking { MASK_BLEND } else { OVER_BLEND };
+            create_quad_pipeline(context, layout, module, label, blend)
+        })
+    }
+}
+
+/// The pipeline, created lazily per shader variant as frames need them.
+///
+/// Splitting the instanced quad renderer into focused shaders that share one `PipelineLayout`
+/// (`basic`, `paint`, `blend`, `shadow`, each supporting both normal and mask blending) avoids
+/// compiling one monolithic uber-shader in FXC/DX12, cutting first-frame shader compilation from
+/// seconds to tens of milliseconds.
 pub struct QuadPipeline {
-    pipeline: wgpu::RenderPipeline,
-    masking: wgpu::RenderPipeline,
+    basic: VariantPipelines,
+    paint: VariantPipelines,
+    blend: VariantPipelines,
+    shadow: VariantPipelines,
+    layout: wgpu::PipelineLayout,
     /// Layout of group 0 and group 2: a texture and a sampler.
     pub image_layout: wgpu::BindGroupLayout,
     /// Layout of group 1: gradient stops and the frame uniform.
@@ -214,15 +256,122 @@ fn image_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
+fn quad_vertex_attributes() -> [wgpu::VertexAttribute; 10] {
+    std::array::from_fn(|i| wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Float32x4,
+        offset: (i * 16) as u64,
+        shader_location: i as u32,
+    })
+}
+
+fn create_quad_pipeline(
+    context: &GpuContext,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    label: &'static str,
+    blend: wgpu::BlendState,
+) -> wgpu::RenderPipeline {
+    let attributes = quad_vertex_attributes();
+    context.note_pipeline_made();
+    context
+        .device
+        .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<QuadInstance>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &attributes,
+                })],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some("fs_main"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: TARGET_FORMAT,
+                    blend: Some(blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleStrip,
+                ..Default::default()
+            },
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: context.pipeline_cache(),
+        })
+}
+
+const OVER_BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+const MASK_BLEND: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::SrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::SrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QuadVariant {
+    Basic,
+    Paint,
+    Blend,
+    Shadow,
+}
+
+/// Chooses the smallest focused shader variant that can draw `inst`.
+fn instance_variant(inst: &QuadInstance) -> QuadVariant {
+    let kind = inst.params[1];
+    let paint = inst.params[2];
+    if kind == Kind::Rect as u32 as f32 || kind == Kind::Path as u32 as f32 {
+        if paint == Paint::Solid as u32 as f32 {
+            QuadVariant::Basic
+        } else {
+            QuadVariant::Paint
+        }
+    } else if kind == Kind::Layer as u32 as f32 {
+        if inst.params[0] > 0.0 || inst.params[2] > 0.0 {
+            QuadVariant::Blend
+        } else {
+            QuadVariant::Basic
+        }
+    } else if kind == Kind::BoxShadow as u32 as f32
+        || kind == Kind::InnerShadow as u32 as f32
+        || kind == Kind::LayerInnerShadow as u32 as f32
+    {
+        QuadVariant::Shadow
+    } else {
+        QuadVariant::Basic
+    }
+}
+
 impl QuadPipeline {
     pub(crate) fn new(context: &GpuContext) -> Self {
-        elg_core::elg_zone!("pipeline quad");
-
         let device = &context.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("quad"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/quad.wgsl").into()),
-        });
         let image_layout = image_layout(device);
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("quad frame"),
@@ -258,73 +407,6 @@ impl QuadPipeline {
             ],
             immediate_size: 0,
         });
-        let attributes: Vec<wgpu::VertexAttribute> = (0..10)
-            .map(|i| wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x4,
-                offset: i * 16,
-                shader_location: i as u32,
-            })
-            .collect();
-        let over = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let make = |label: &'static str, blend: wgpu::BlendState| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: std::mem::size_of::<QuadInstance>() as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &attributes,
-                    })],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &module,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: TARGET_FORMAT,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleStrip,
-                    ..Default::default()
-                },
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                multiview_mask: None,
-                cache: context.pipeline_cache(),
-            })
-        };
-        context.note_pipeline_made();
-        let pipeline = make(
-            "quad",
-            wgpu::BlendState {
-                color: over,
-                alpha: over,
-            },
-        );
-        // Masking keeps the destination's share that the source's alpha leaves.
-        let keep = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::Zero,
-            dst_factor: wgpu::BlendFactor::SrcAlpha,
-            operation: wgpu::BlendOperation::Add,
-        };
-        let masking = make(
-            "quad masking",
-            wgpu::BlendState {
-                color: keep,
-                alpha: keep,
-            },
-        );
         // Groups 0 and 2 hold a transparent texel until a primitive needs a real image.
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("quad blank"),
@@ -379,8 +461,11 @@ impl QuadPipeline {
         });
         let blank_stops = blank_stops_texture.create_view(&Default::default());
         Self {
-            pipeline,
-            masking,
+            basic: VariantPipelines::default(),
+            paint: VariantPipelines::default(),
+            blend: VariantPipelines::default(),
+            shadow: VariantPipelines::default(),
+            layout,
             image_layout,
             frame_layout,
             sampler,
@@ -390,6 +475,73 @@ impl QuadPipeline {
                 generation: context.generation(),
                 ..QuadScratch::default()
             }),
+        }
+    }
+
+    fn pipeline_for(
+        &self,
+        context: &GpuContext,
+        variant: QuadVariant,
+        masking: bool,
+    ) -> &wgpu::RenderPipeline {
+        match variant {
+            QuadVariant::Basic => self.basic.pipeline(
+                context,
+                &self.layout,
+                if masking {
+                    "pipeline quad basic mask"
+                } else {
+                    "pipeline quad basic"
+                },
+                include_str!("../../shaders/quad_basic.wgsl"),
+                masking,
+            ),
+            QuadVariant::Paint => self.paint.pipeline(
+                context,
+                &self.layout,
+                if masking {
+                    "pipeline quad paint mask"
+                } else {
+                    "pipeline quad paint"
+                },
+                include_str!("../../shaders/quad_paint.wgsl"),
+                masking,
+            ),
+            QuadVariant::Blend => self.blend.pipeline(
+                context,
+                &self.layout,
+                if masking {
+                    "pipeline quad blend mask"
+                } else {
+                    "pipeline quad blend"
+                },
+                include_str!("../../shaders/quad_blend.wgsl"),
+                masking,
+            ),
+            QuadVariant::Shadow => self.shadow.pipeline(
+                context,
+                &self.layout,
+                if masking {
+                    "pipeline quad shadow mask"
+                } else {
+                    "pipeline quad shadow"
+                },
+                include_str!("../../shaders/quad_shadow.wgsl"),
+                masking,
+            ),
+        }
+    }
+
+    /// Forces creation of all lazy pipelines (used when pre-compiling all shaders).
+    pub(crate) fn make_every_pipeline(&self, context: &GpuContext) {
+        for variant in [
+            QuadVariant::Basic,
+            QuadVariant::Paint,
+            QuadVariant::Blend,
+            QuadVariant::Shadow,
+        ] {
+            let _ = self.pipeline_for(context, variant, false);
+            let _ = self.pipeline_for(context, variant, true);
         }
     }
 
@@ -610,11 +762,6 @@ impl QuadPipeline {
         if let Some([x, y, w, h]) = scissor {
             pass.set_scissor_rect(x, y, w, h);
         }
-        pass.set_pipeline(if masking {
-            &self.masking
-        } else {
-            &self.pipeline
-        });
         pass.set_bind_group(1, &frame_group, &[]);
         let default_second = second.unwrap_or(&self.image);
         pass.set_bind_group(2, default_second, &[]);
@@ -623,6 +770,7 @@ impl QuadPipeline {
             instance_buffer.slice(instance_offset..instance_offset + instance_len),
         );
         let mut second_overridden = false;
+        let mut active: Option<QuadVariant> = None;
         for run in runs {
             pass.set_bind_group(0, run.image.as_ref().unwrap_or(&self.image), &[]);
             if let Some(override_second) = run.second.as_ref() {
@@ -632,7 +780,22 @@ impl QuadPipeline {
                 pass.set_bind_group(2, default_second, &[]);
                 second_overridden = false;
             }
-            pass.draw(0..4, run.instances.clone());
+            let mut start = run.instances.start;
+            while start < run.instances.end {
+                let variant = instance_variant(&instances[start as usize]);
+                let mut end = start + 1;
+                while end < run.instances.end
+                    && instance_variant(&instances[end as usize]) == variant
+                {
+                    end += 1;
+                }
+                if active != Some(variant) {
+                    pass.set_pipeline(self.pipeline_for(context, variant, masking));
+                    active = Some(variant);
+                }
+                pass.draw(0..4, start..end);
+                start = end;
+            }
         }
     }
 

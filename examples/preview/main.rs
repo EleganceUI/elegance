@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Preview: a component shown on its own, with sample data, and the whole app. The previews of the bindings were
 // found by a host (`cargo elegance preview`); here they are a window of their own, and what reloads it
 // as you edit is hot patching:

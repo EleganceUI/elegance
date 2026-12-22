@@ -1,6 +1,8 @@
 //! Continuous Elegance animations redrawing every frame:
 //! `cargo run -p eleganceui-examples --example animation`.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::prelude::*;
 use elg_paint::Color;
 

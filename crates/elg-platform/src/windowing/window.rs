@@ -32,6 +32,9 @@ pub(super) struct WinitWindow {
     pub(super) popup: Option<popup_window::PopupWindow>,
     pub(super) id: WindowId,
     pub(super) window: winit::window::Window,
+    /// Whether a `Resized` event arrived during the current Windows modal size/move loop,
+    /// distinguishing a border resize (which needs frames in step) from a pure title-bar move.
+    pub(super) modal_resized: Cell<bool>,
     /// Whether the program has shown the window, as winit cannot always say.
     pub(super) shown: Cell<bool>,
     /// Whether the window is on the screen and kept from being seen (`cloak`) until its first frame is shown.
@@ -72,6 +75,18 @@ pub(super) struct WinitWindow {
 }
 
 impl WinitWindow {
+    /// Whether Windows' modal size/move loop is currently resizing this window (not merely moving
+    /// it by its title bar). Clears `modal_resized` as soon as the modal loop exits.
+    pub(super) fn in_modal_resize(&self) -> bool {
+        let modal = live_resize::in_modal_loop(&self.window);
+
+        if !modal {
+            self.modal_resized.set(false);
+        }
+
+        modal && self.modal_resized.get()
+    }
+
     /// Whether the window is maximized. A popup never is, and winit is not asked of one: on macOS it answers for a
     /// window without a frame by giving it a title bar and a border for a moment, which moves its content by the
     /// height of the title bar and back each time and cuts off a press that AppKit follows, whose release was lost.
@@ -245,7 +260,7 @@ impl Window for WinitWindow {
             .live_resize
             .as_ref()
             .is_some_and(|resize| resize.active());
-        let copied = live_resize::in_modal_loop(&self.window)
+        let copied = self.in_modal_resize()
             && self
                 .composition
                 .as_ref()
@@ -255,14 +270,14 @@ impl Window for WinitWindow {
     }
 
     fn frames_in_step(&self) -> bool {
-        let modal = live_resize::in_modal_loop(&self.window);
+        let resizing = self.in_modal_resize();
 
-        // Asked at each turn and for each frame: the composition learns here that the loop is over.
+        // Asked at each turn and for each frame: the composition learns here when a resize ends.
         if let Some(composition) = &self.composition {
-            composition.set_stepping(modal);
+            composition.set_stepping(resizing);
         }
 
-        modal
+        resizing
             || live_resize::sync_requested(&self.window)
             || self
                 .live_resize

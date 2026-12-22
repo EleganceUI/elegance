@@ -15,6 +15,9 @@ impl Run<'_> {
     /// Builds the frame of a window and posts it.
     pub(super) fn post_frame(&mut self, index: usize) {
         let id = self.live[index].id;
+        // Whether the window was already animating before this frame is built: tells the perf
+        // overlay whether a long gap since the previous frame is a real stutter or idle waiting.
+        let continuous = self.live[index].animating;
 
         // What a frame is asked for is cleared first, so that building it can ask again.
         self.live[index].dirty = false;
@@ -58,13 +61,16 @@ impl Run<'_> {
         let now = seconds_now();
         let refresh_only = self.perf.take_refresh_only(render_id(id).0);
         let since = self.live[index].event_since.take();
+        let since = (!refresh_only).then_some(since).flatten();
 
-        self.perf.note_built(render_id(id).0, build_seconds, now);
+        if !refresh_only {
+            self.perf.note_built(render_id(id).0, build_seconds, now);
 
-        // What the frame waited before its build began, for a change that came while the window was held back for the
-        // tick of its display or for the spacing of frames.
-        if let Some(since) = since {
-            self.perf.note_held(render_id(id).0, started - since);
+            // What the frame waited before its build began, for a change that came while the window
+            // was held back for the tick of its display or for the spacing of frames.
+            if let Some(since) = since {
+                self.perf.note_held(render_id(id).0, started - since);
+            }
         }
 
         let hertz = self.live[index]
@@ -206,8 +212,15 @@ impl Run<'_> {
             live.posted_sizes.pop_front();
         }
 
-        self.perf
-            .note_posted(render_id(id).0, live.last_frame, refresh_only, since);
+        self.perf.note_posted(crate::perf_overlay::PostedFrame {
+            window: render_id(id).0,
+            sequence: live.last_frame,
+            refresh_only,
+            event_since: since,
+            build_started: started,
+            continuous,
+            refresh_hz: hertz,
+        });
 
         live.state.presentation.borrow_mut().posted(live.last_frame);
 

@@ -2,6 +2,8 @@
 //! to see on a desktop (`cargo run -p eleganceui-examples --example effects`) and in a page
 //! (`cargo xtask web effects --serve`, with `?effects=full` in the address for all of them).
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::prelude::*;
 use elg_geometry::{FillRule, Path, Point};
 use elg_paint::{Color, GradientStop, LinearGradient, RadialGradient, Shadow, ShapeStyle, Stops};

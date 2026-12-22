@@ -1,5 +1,7 @@
 //! A counter, in a window: `cargo run -p eleganceui-examples --example counter`.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::prelude::*;
 
 #[component]

@@ -165,12 +165,51 @@ impl PerfOverlay {
         let shown_now = history.shown.iter().filter(|t| now - **t <= 1.0).count();
         let built_now = history.built.iter().filter(|t| now - **t <= 1.0).count();
         let last = history.intervals.back().copied().unwrap_or(0.0);
-        let head = if shown_now >= (refresh_hz * 0.9) as usize {
-            GOOD
-        } else if shown_now as f32 >= refresh_hz * 0.5 {
-            SLOW
+        let recent_fps = super::recent_active_fps(&history.intervals);
+        let active = history.last_interval_at.is_some_and(|t| now - t <= 1.0);
+        let (headline, head) = match (active, recent_fps) {
+            (true, Some(fps)) => {
+                let color = if fps >= refresh_hz * 0.9 {
+                    GOOD
+                } else if fps >= refresh_hz * 0.5 {
+                    SLOW
+                } else {
+                    BAD
+                };
+                (
+                    format!("{fps:.0} fps · last {last:.1} ms · screen {refresh_hz:.0} Hz"),
+                    color,
+                )
+            }
+            _ if shown_now > 0 => (
+                format!("idle ({shown_now} shown/s) · screen {refresh_hz:.0} Hz"),
+                DIM,
+            ),
+            _ => (format!("idle · screen {refresh_hz:.0} Hz"), DIM),
+        };
+        let (avg_line, low_line, jitter_line) = if history.intervals.is_empty() {
+            (
+                "avg n/a · med n/a · worst n/a".to_owned(),
+                "1% low n/a · 0.1% low n/a".to_owned(),
+                format!("jitter n/a · late 0 (>{:.0} ms)", interval * 1.5),
+            )
         } else {
-            DIM
+            (
+                format!(
+                    "avg {:.1} · med {:.1} · worst {:.1} ms",
+                    summary.mean_ms, summary.median_ms, summary.worst_ms
+                ),
+                format!(
+                    "1% low {:.0} fps · 0.1% low {:.0} fps",
+                    summary.low_1_fps, summary.low_01_fps
+                ),
+                format!(
+                    "jitter {:.1} ms · late {} (>{:.0} ms)",
+                    summary.jitter_ms,
+                    summary.late,
+                    interval * 1.5
+                ),
+            )
         };
         let timings = history.last;
         let latency = if history.latencies.is_empty() {
@@ -223,33 +262,10 @@ impl PerfOverlay {
         };
 
         let mut lines = vec![
-            (
-                format!("{shown_now} fps · last {last:.1} ms · screen {refresh_hz:.0} Hz"),
-                head,
-            ),
-            (
-                format!(
-                    "avg {:.1} · med {:.1} · worst {:.1} ms",
-                    summary.mean_ms, summary.median_ms, summary.worst_ms
-                ),
-                TEXT,
-            ),
-            (
-                format!(
-                    "1% low {:.0} fps · 0.1% low {:.0} fps",
-                    summary.low_1_fps, summary.low_01_fps
-                ),
-                TEXT,
-            ),
-            (
-                format!(
-                    "jitter {:.1} ms · late {} (>{:.0} ms)",
-                    summary.jitter_ms,
-                    summary.late,
-                    interval * 1.5
-                ),
-                TEXT,
-            ),
+            (headline, head),
+            (avg_line, TEXT),
+            (low_line, TEXT),
+            (jitter_line, TEXT),
             (format!("built {built_now}/s · shown {shown_now}/s"), TEXT),
             (
                 format!(
@@ -400,5 +416,23 @@ mod tests {
         assert!(overlay.tick(1.0));
 
         assert!(overlay.panel_text.is_empty(), "a refresh shapes it again");
+    }
+
+    #[test]
+    fn an_idle_window_with_no_active_intervals_reports_idle_and_na_instead_of_zero_fps() {
+        let mut overlay = PerfOverlay::default();
+
+        overlay.toggle(0.0);
+
+        let lines: Vec<String> = overlay
+            .lines(1, 75.0, 1.0)
+            .into_iter()
+            .map(|(text, _)| text)
+            .collect();
+        let all = lines.join("\n");
+
+        assert!(all.contains("idle · screen 75 Hz"), "{all}");
+        assert!(all.contains("avg n/a · med n/a · worst n/a"), "{all}");
+        assert!(all.contains("1% low n/a · 0.1% low n/a"), "{all}");
     }
 }

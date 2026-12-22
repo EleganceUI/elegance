@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Components: custom components and their props, as a small team settings page.
 //
 // - components/badge.rs:   required and defaulted props, a reactive `Prop<T>`, and an enum whose

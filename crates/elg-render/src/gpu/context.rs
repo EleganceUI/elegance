@@ -168,7 +168,7 @@ fn pick_adapter(
     options: GpuOptions,
     surface: Option<&wgpu::Surface<'_>>,
 ) -> Result<wgpu::Adapter, Error> {
-    pollster::block_on(pick_adapter_async(instance, options, surface))
+    pollster::block_on(pick_adapter_async(instance, options, surface, false))
 }
 
 /// [`pick_adapter`] for a thread that cannot wait: in a browser the adapter is a promise that the page
@@ -205,9 +205,9 @@ fn instance_descriptor(backends: Option<wgpu::Backends>) -> wgpu::InstanceDescri
         desc.backends = backends;
     }
 
-    // Elegance ships FXC-compiled built-in shaders on Windows; avoid loading an external
-    // `dxcompiler.dll` from PATH (which wastes ~20 MB and misses the shipped FXC shader cache)
-    // unless DXC was compiled in or explicitly requested via `WGPU_DX12_COMPILER`.
+    // Prefer the built-in Windows FXC compiler (`d3dcompiler_47.dll`) to avoid loading an external
+    // `dxcompiler.dll` (~20 MB) from PATH unless DXC was compiled in or explicitly requested via
+    // `WGPU_DX12_COMPILER`.
     #[cfg(not(feature = "dxc"))]
     if std::env::var_os("WGPU_DX12_COMPILER").is_none() {
         desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
@@ -217,30 +217,24 @@ fn instance_descriptor(backends: Option<wgpu::Backends>) -> wgpu::InstanceDescri
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn new_instance(prefer_software: bool) -> wgpu::Instance {
-    if std::env::var_os("WGPU_BACKEND").is_none() {
-        let native = native_backend();
-        let instance = wgpu::Instance::new(instance_descriptor(Some(native)));
-        let adapters = instance.enumerate_adapters(native).await;
-        let has_match = if prefer_software {
-            adapters
-                .iter()
-                .any(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
-        } else {
-            !adapters.is_empty()
-        };
-        if has_match {
-            return instance;
-        }
+fn new_native_instance(prefer_software: bool) -> (wgpu::Instance, bool) {
+    if !prefer_software && std::env::var_os("WGPU_BACKEND").is_none() {
+        // Prefer the OS native API without calling `enumerate_adapters` upfront: enumerating
+        // probes every installed adapter (including WARP on Windows) and adds ~300 ms per call.
+        return (
+            wgpu::Instance::new(instance_descriptor(Some(native_backend()))),
+            true,
+        );
     }
 
-    wgpu::Instance::new(instance_descriptor(None))
+    (wgpu::Instance::new(instance_descriptor(None)), false)
 }
 
 async fn pick_adapter_async(
     instance: &wgpu::Instance,
     options: GpuOptions,
     surface: Option<&wgpu::Surface<'_>>,
+    native_only: bool,
 ) -> Result<wgpu::Adapter, Error> {
     let presents =
         |adapter: &wgpu::Adapter| surface.is_none_or(|s| adapter.is_surface_supported(s));
@@ -256,6 +250,30 @@ async fn pick_adapter_async(
             });
 
         if let Some(adapter) = found {
+            return Ok(adapter);
+        }
+    }
+
+    // When the instance already targets only the OS native backend (DX12 / Metal / Vulkan),
+    // `request_adapter` directly selects the high-performance GPU without enumerating and opening
+    // every secondary / software adapter (~300 ms faster on Windows DX12).
+    if native_only {
+        let request = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            force_fallback_adapter: false,
+            ..Default::default()
+        };
+        if let Ok(adapter) = instance.request_adapter(&request).await {
+            return Ok(adapter);
+        }
+        let fallback = wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            force_fallback_adapter: true,
+            ..Default::default()
+        };
+        if let Ok(adapter) = instance.request_adapter(&fallback).await {
             return Ok(adapter);
         }
     }
@@ -482,7 +500,7 @@ impl GpuContext {
     /// so it is made here and handed back. When `make_surface` gives none, any adapter will do.
     pub fn new_for_surface(
         options: GpuOptions,
-        make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
+        make_surface: impl FnMut(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
     ) -> Result<(Self, Option<wgpu::Surface<'static>>), Error> {
         pollster::block_on(Self::new_for_surface_async(options, make_surface))
     }
@@ -498,19 +516,40 @@ impl GpuContext {
     /// [`new_for_surface`](Self::new_for_surface) for a thread that cannot wait.
     pub async fn new_for_surface_async(
         options: GpuOptions,
-        make_surface: impl FnOnce(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
+        mut make_surface: impl FnMut(&wgpu::Instance) -> Option<wgpu::Surface<'static>>,
     ) -> Result<(Self, Option<wgpu::Surface<'static>>), Error> {
-        let instance = {
-            let _zone = elg_core::profile::Zone::new("make the GPU instance");
+        #[cfg(target_arch = "wasm32")]
+        let (instance, native_only) = (
+            {
+                let _zone = elg_core::profile::Zone::new("make the GPU instance");
+                new_instance(options.prefer_software).await
+            },
+            false,
+        );
 
-            new_instance(options.prefer_software).await
+        #[cfg(not(target_arch = "wasm32"))]
+        let (mut instance, native_only) = {
+            let _zone = elg_core::profile::Zone::new("make the GPU instance");
+            new_native_instance(options.prefer_software)
         };
 
-        let surface = make_surface(&instance);
+        let mut surface = make_surface(&instance);
         let adapter = {
             let _zone = elg_core::profile::Zone::new("pick the GPU adapter");
 
-            pick_adapter_async(&instance, options, surface.as_ref()).await?
+            match pick_adapter_async(&instance, options, surface.as_ref(), native_only).await {
+                Ok(adapter) => adapter,
+                #[cfg(not(target_arch = "wasm32"))]
+                Err(_) if native_only => {
+                    // Fall back to all enabled backends when the native API has no adapter (e.g.
+                    // a Linux environment without Vulkan that only has GL).
+                    drop(surface);
+                    instance = wgpu::Instance::new(instance_descriptor(None));
+                    surface = make_surface(&instance);
+                    pick_adapter_async(&instance, options, surface.as_ref(), false).await?
+                }
+                Err(error) => return Err(error),
+            }
         };
         let info = adapter.get_info();
 

@@ -43,10 +43,7 @@ change; they say what is settled, how the code is built, and how work gets check
   its debugging port and take a screenshot.
 - On Linux the build links with `ld.lld` (Debian package `lld`), on Windows with `rust-lld`, as `.cargo/config.toml`
   says; debug builds keep only line tables.
-- Generated files, never edited by hand: `cargo xtask dx12-shaders` (on Windows) writes the renderer's FXC-compiled
-  shaders to `crates/elg-platform/assets/dx12_shaders.bin`, which only the build on the patched wgpu-hal uses
-  (below); run it when a shader, a renderer layout or wgpu changes (the test `dx12_built_in_shaders` of that build fails
-  on Windows while it is stale). `cargo xtask design-tokens` writes
+- Generated files, never edited by hand: `cargo xtask design-tokens` writes
   `crates/elg-ui/src/styles/tokens/default_tokens.rs` from `assets/tokens/`; change the JSON and run the task.
 
 
@@ -153,11 +150,10 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   it compiled for an app to save and give back to a device of a later run (`Device::stored_shaders`,
   `add_stored_shaders`), as wgpu keeps no pipeline cache there, each under all that its bytecode was made from, the
   compiler and whether it compiled for debugging included. What the feature changes in this code: only with it does
-  the Windows importer call those two functions and carry `shaders.bin` (the renderer's own shaders, compiled with FXC
-  in the program, given to each device as it is made), and does the renderer make the surface of a DX12 window larger
-  than its image. Without the patch a Vulkan window that is resized waits for the device at each size, a DX12 window
-  that is resized shows an image that is stretched, and the renderer's shaders are compiled when they are first used,
-  which took a second over the main one with FXC, the compiler that Windows has. The `dxc` feature of `eleganceui`
+  the Windows importer call those two functions to persist compiled shaders between runs, and does the renderer make the
+  surface of a DX12 window larger than its image. Without the patch a Vulkan window that is resized waits for the device
+  at each size, a DX12 window that is resized shows an image that is stretched, and DX12 shaders are compiled on first
+  use. The `dxc` feature of `eleganceui`
   compiles with DXC linked in (wgpu's `static-dxc`: the crate `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as
   it is built, and it needs the "C++ ATL" component of Visual Studio 2022 17.11 or later, which is why it is not on by
   default). To take another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again, or drop

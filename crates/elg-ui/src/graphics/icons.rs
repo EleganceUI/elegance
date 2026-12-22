@@ -441,6 +441,8 @@ impl IconFontDownloads {
 /// an address ([`IconFont::Url`]) is registered with no data: it is fetched when an icon of its family
 /// is first made, once the result is attached to the shared library.
 pub fn register_icon_fonts(library: &mut FontLibrary) -> IconFontDownloads {
+    elg_core::elg_zone!("register icon fonts");
+
     let registry = registry().lock().expect("the registry of icon sets");
     let mut downloads = Vec::new();
 

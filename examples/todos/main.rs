@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Todos: a list in state. TextField and Binding, ForEach keyed by id, `if`, derived state
 // (`State::map`) driving a popover, and animated insertions and removals. (The Rust version of
 // todos-cpp.)

@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Popover: panels shown beside a view while a binding is true. Clicking outside or Esc closes
 // them and sets the binding back. (The Rust version of popover-cpp.)
 

@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Grids: a VGrid of cards that fits as many columns as the window allows, and a Grid table with
 // columns sized to their content, a spanning cell, and full-width dividers.
 // (The Rust version of grids-cpp.)

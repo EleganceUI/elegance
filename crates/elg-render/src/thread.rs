@@ -577,9 +577,14 @@ impl Worker {
         for (id, reason) in due {
             let _why = elg_core::profile::Zone::new(reason);
 
-            let Some(frame) = self.windows.get(&id).and_then(|w| w.last.clone()) else {
+            let Some(mut frame) = self.windows.get(&id).and_then(|w| w.last.clone()) else {
                 continue;
             };
+
+            // Unasked background redraws (glyph arrivals, tiles drawn ahead, video frames) present
+            // directly on the render thread rather than reusing a one-shot `hand_over` flag from
+            // the window's initial frame and stalling the UI thread during a drag.
+            frame.hand_over = false;
 
             // Nothing is answered for a redraw that no frame of the UI thread asked for, except a
             // frame that was drawn and could not be shown, once it is.
@@ -594,11 +599,6 @@ impl Worker {
 
             if let Some(window) = self.windows.get_mut(&id) {
                 window.shown_by_ui = false;
-            }
-
-            // An image held for the window's thread is shown only when that thread looks: it is told.
-            if frame.hand_over && outcome == Some(FrameOutcome::Presented) {
-                self.mailbox.wake_results();
             }
 
             answers.extend(self.answer_unanswered(id, outcome));
