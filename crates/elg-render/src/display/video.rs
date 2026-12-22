@@ -61,16 +61,22 @@ pub struct VideoFrame {
 }
 
 impl VideoFrame {
-    /// The bytes a frame of this format and size holds.
-    pub fn packed_size(format: PixelFormat, width: u32, height: u32) -> usize {
-        let (w, h) = (width as usize, height as usize);
-        let chroma = w.div_ceil(2) * h.div_ceil(2);
+    /// The bytes a frame of this format and size holds, or `None` if the size overflows `usize`.
+    pub fn checked_packed_size(format: PixelFormat, width: u32, height: u32) -> Option<usize> {
+        let (w, h) = (u64::from(width), u64::from(height));
+        let pixels = w.checked_mul(h)?;
+        let chroma = w.div_ceil(2).checked_mul(h.div_ceil(2))?;
+        let bytes = match format {
+            PixelFormat::Bgra => pixels.checked_mul(4)?,
+            PixelFormat::Yuy2 => pixels.checked_mul(2)?,
+            PixelFormat::Nv12 | PixelFormat::I420 => pixels.checked_add(chroma.checked_mul(2)?)?,
+        };
+        usize::try_from(bytes).ok()
+    }
 
-        match format {
-            PixelFormat::Bgra => w * h * 4,
-            PixelFormat::Yuy2 => w * h * 2,
-            PixelFormat::Nv12 | PixelFormat::I420 => w * h + 2 * chroma,
-        }
+    /// The bytes a frame of this format and size holds, saturating to `usize::MAX` on overflow.
+    pub fn packed_size(format: PixelFormat, width: u32, height: u32) -> usize {
+        Self::checked_packed_size(format, width, height).unwrap_or(usize::MAX)
     }
 
     /// Whether the frame can be drawn: it has an area, enough bytes, and the width its format
@@ -85,7 +91,8 @@ impl VideoFrame {
         self.width > 0
             && self.height > 0
             && even
-            && self.pixels.len() >= Self::packed_size(self.format, self.width, self.height)
+            && Self::checked_packed_size(self.format, self.width, self.height)
+                .is_some_and(|need| self.pixels.len() >= need)
     }
 }
 
@@ -195,7 +202,7 @@ impl FrameSlot {
     fn publish(&self, mut frame: VideoFrame) -> Option<VideoFrame> {
         // The number is given where the frame is kept, so that two threads never publish the same.
         let before = {
-            let mut state = self.state.lock().expect("the frame of a slot");
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
 
             state.version += 1;
             frame.frame_id = state.version;
@@ -212,7 +219,7 @@ impl FrameSlot {
     /// Shows nothing but black until the next frame.
     pub fn clear(&self) {
         let before = {
-            let mut state = self.state.lock().expect("the frame of a slot");
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
 
             // A number that was not a frame's before, so that what drew the last one draws again.
             state.version += 1;
@@ -227,16 +234,25 @@ impl FrameSlot {
     }
 
     fn wake(&self) {
-        let mut wakers = self.wakers.lock().expect("the wakers of a slot");
+        let active: Vec<Arc<dyn Fn() + Send + Sync>> = {
+            let mut wakers = self.wakers.lock().unwrap_or_else(|e| e.into_inner());
+            let mut active = Vec::with_capacity(wakers.len());
 
-        wakers.retain(|waker| match waker.upgrade() {
-            Some(wake) => {
-                wake();
+            wakers.retain(|waker| match waker.upgrade() {
+                Some(wake) => {
+                    active.push(wake);
 
-                true
-            }
-            None => false,
-        });
+                    true
+                }
+                None => false,
+            });
+
+            active
+        };
+
+        for wake in active {
+            wake();
+        }
     }
 }
 
@@ -258,7 +274,7 @@ impl crate::display::FrameSource for FrameSlot {
     fn frame(&self) -> Option<VideoFrame> {
         self.state
             .lock()
-            .expect("the frame of a slot")
+            .unwrap_or_else(|e| e.into_inner())
             .frame
             .clone()
     }
@@ -266,7 +282,7 @@ impl crate::display::FrameSource for FrameSlot {
     fn watch(&self, wake: &Arc<dyn Fn() + Send + Sync>) {
         self.wakers
             .lock()
-            .expect("the wakers of a slot")
+            .unwrap_or_else(|e| e.into_inner())
             .push(Arc::downgrade(wake));
     }
 }

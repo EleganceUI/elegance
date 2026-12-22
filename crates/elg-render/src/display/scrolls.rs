@@ -1,7 +1,7 @@
 //! What changed inside the content of each scroll view, for the tiles the view is drawn from.
 
 use crate::display::damage::changed;
-use crate::display::items::collect;
+use crate::display::items::FlatScene;
 use crate::display::{Command, Scene, Scroll};
 use elg_geometry::Rect;
 use std::collections::{HashMap, HashSet};
@@ -68,17 +68,13 @@ fn content_changes(
     (scale, old_scale): (f32, Option<f32>),
     extra: &dyn Fn(&Command) -> bool,
 ) -> Vec<Rect> {
-    let mut after = Vec::new();
+    let after = FlatScene::of_commands(&new.children, scale);
+    let before = match (old, old_scale) {
+        (Some(old), Some(old_scale)) => FlatScene::of_commands(&old.children, old_scale),
+        _ => FlatScene::of_commands(&[], scale),
+    };
 
-    collect(&new.children, scale, &mut Vec::new(), &mut after);
-
-    let mut before = Vec::new();
-
-    if let (Some(old), Some(old_scale)) = (old, old_scale) {
-        collect(&old.children, old_scale, &mut Vec::new(), &mut before);
-    }
-
-    let wanted = after.iter().filter(|item| extra(item.leaf));
+    let wanted = after.items.iter().filter(|item| extra(item.leaf));
 
     changed(&before, &after)
         .into_iter()
@@ -91,11 +87,10 @@ fn content_changes(
 /// The area a scroll view's content can draw in, in the content's own points: everything it draws,
 /// seen or not.
 pub fn content_bounds(scroll: &Scroll, scale: f32) -> Rect {
-    let mut items = Vec::new();
+    let flat = FlatScene::of_commands(&scroll.children, scale);
 
-    collect(&scroll.children, scale, &mut Vec::new(), &mut items);
-
-    let mut bounds = items
+    let mut bounds = flat
+        .items
         .iter()
         .map(|item| item.drawn)
         .filter(|area| !area.is_empty());

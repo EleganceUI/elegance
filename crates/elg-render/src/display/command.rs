@@ -27,11 +27,11 @@ static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 impl Image {
     /// Wraps decoded pixels. Panics if `rgba` is not `width * height * 4` bytes.
     pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Arc<Self> {
-        assert_eq!(
-            rgba.len(),
-            width as usize * height as usize * 4,
-            "image data has the wrong size"
-        );
+        let expected = u64::from(width)
+            .checked_mul(u64::from(height))
+            .and_then(|pixels| pixels.checked_mul(4))
+            .and_then(|bytes| usize::try_from(bytes).ok());
+        assert_eq!(Some(rgba.len()), expected, "image data has the wrong size");
         Arc::new(Self {
             id: NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed),
             width,
