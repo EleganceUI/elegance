@@ -2,6 +2,8 @@
 //! web the fonts of the icons are not in the program: the page fetches them when the first icon is made,
 //! and they appear when they have come.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::prelude::*;
 
 #[component]

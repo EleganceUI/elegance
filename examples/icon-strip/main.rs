@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // A fixed strip of icons down the side that selects the page: an HStack, no split view. Each
 // icon shows its name to its right while hovered (HoverLabel).
 

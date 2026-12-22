@@ -2,6 +2,8 @@
 //! the file given, or the second of video that the platform's tests play; the camera starts when it is asked to,
 //! which asks the person for the permission to use it the first time on macOS.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::prelude::*;
 
 /// The video to play: the path given to the program, or the test video of `elg-platform`.

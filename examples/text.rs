@@ -2,6 +2,8 @@
 //! program: on the web the page fetches them when the first of these characters is drawn.
 //! `cargo run -p eleganceui-examples --example text`, or `cargo xtask web text --serve`.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::prelude::*;
 
 #[component]

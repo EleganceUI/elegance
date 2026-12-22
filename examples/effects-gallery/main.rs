@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Effects: frosted glass (backdrop blur), blur, color adjustments, blend modes, shadows (layered,
 // spread, inner), gradients, rotation and scale, and masks. (The Rust version of effects-cpp.)
 

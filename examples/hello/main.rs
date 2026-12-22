@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // The entry point: opens a window showing the root component.
 
 mod components;

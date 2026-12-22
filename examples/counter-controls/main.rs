@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Counter: state and reactive arguments. Writing `count` updates exactly the views whose
 // closures read it; nothing else is rebuilt. (The Rust version of counter-cpp.)
 

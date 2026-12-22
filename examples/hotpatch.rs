@@ -11,6 +11,8 @@
 //! package of their own, which nothing depends on: an example of the `eleganceui` crate made `dx` ask for
 //! crates that it had not built.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::prelude::*;
 use std::process::ExitCode;
 

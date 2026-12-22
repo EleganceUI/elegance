@@ -1,6 +1,8 @@
 //! The services of the desktop, to try on each system: `cargo run -p eleganceui-examples --example desktop`. Dialogs
 //! for files, a notification, the badge and the bar of progress on the app's icon, and an icon in the tray.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use eleganceui::desktop::{
     Notification, OpenFilesOptions, ProgressState, SaveFileOptions, TrayIcon, TrayIconOptions,
     TrayMenuItem, choose_files, choose_save_file, notify, set_badge, set_progress,

@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // Pure-Rust direct GPU cube: drag to rotate, scroll to zoom. The cube is drawn into memory that
 // Elegance's renderer shares, with no copy through the CPU.
 

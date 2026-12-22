@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 // NavigationSplitView: a sidebar list that selects what the detail column shows.
 
 use std::process::ExitCode;
