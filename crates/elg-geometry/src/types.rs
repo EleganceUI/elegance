@@ -89,7 +89,7 @@ impl Rect {
 
     /// Whether the rectangle covers no area.
     pub fn is_empty(&self) -> bool {
-        !(self.width > 0.0 && self.height > 0.0)
+        !(self.x.is_finite() && self.y.is_finite() && self.width > 0.0 && self.height > 0.0)
     }
 
     /// The area, 0 for an empty rectangle.
@@ -122,6 +122,9 @@ impl Rect {
 
     /// The area both cover, or an empty rectangle when they do not overlap.
     pub fn intersection(&self, other: Rect) -> Rect {
+        if self.is_empty() || other.is_empty() {
+            return Rect::default();
+        }
         let (x0, y0) = (
             self.min_x().max(other.min_x()),
             self.min_y().max(other.min_y()),
@@ -144,11 +147,12 @@ impl Rect {
 
     /// Grows every edge outward by `amount`; a negative amount shrinks, stopping at empty.
     pub fn outset(&self, amount: f32) -> Rect {
+        let amount = if amount.is_nan() { 0.0 } else { amount };
         Rect::new(
             self.x - amount,
             self.y - amount,
-            self.width + 2.0 * amount,
-            self.height + 2.0 * amount,
+            (self.width + 2.0 * amount).max(0.0),
+            (self.height + 2.0 * amount).max(0.0),
         )
     }
 
@@ -160,6 +164,7 @@ impl Rect {
     /// Moves every edge in by `amount`. The origin always moves; a size that would go negative
     /// stops at zero.
     pub fn inset(&self, amount: f32) -> Rect {
+        let amount = if amount.is_nan() { 0.0 } else { amount };
         Rect::new(
             self.x + amount,
             self.y + amount,
@@ -415,6 +420,15 @@ mod tests {
         assert_eq!(a.outset(1.0), Rect::new(-1.0, -1.0, 12.0, 12.0));
         assert_eq!(a.translated(2.0, -1.0).area(), 100.0);
         assert!(Rect::new(0.0, 0.0, f32::NAN, 5.0).is_empty());
+        assert!(Rect::new(f32::NAN, 0.0, 10.0, 10.0).is_empty());
+        assert_eq!(
+            a.intersection(Rect::new(0.0, 0.0, f32::NAN, f32::NAN)),
+            Rect::default()
+        );
+        assert!(!a.intersects(Rect::new(0.0, 0.0, f32::NAN, f32::NAN)));
+        assert_eq!(a.outset(-20.0), Rect::new(20.0, 20.0, 0.0, 0.0));
+        assert_eq!(a.outset(f32::NAN), a);
+        assert_eq!(a.inset(f32::NAN), a);
     }
 
     #[test]

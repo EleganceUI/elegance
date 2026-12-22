@@ -256,9 +256,14 @@ impl Shared {
             .with_visible(false)
             .with_fullscreen(desc.fullscreen.then_some(Fullscreen::Borderless(None)));
 
-        if let Some((width, height)) = desc.min_size {
-            attributes = attributes
-                .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
+        if let Some((width, height)) = desc.min_size
+            && width.is_finite()
+            && height.is_finite()
+        {
+            attributes = attributes.with_min_inner_size(LogicalSize::new(
+                f64::from(width.max(0.0)),
+                f64::from(height.max(0.0)),
+            ));
         }
 
         // What `outer_position` said of a window, given back as it was.

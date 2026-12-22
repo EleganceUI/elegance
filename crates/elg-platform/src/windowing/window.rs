@@ -18,9 +18,18 @@ pub(super) type SizeRequests = Rc<RefCell<Vec<(WindowId, (f32, f32))>>>;
 pub(super) struct WinitWindow {
     /// The controls that the window system draws over the content, for a window whose content
     /// covers its title bar. None for a window that has none, which is any window but a macOS one with
-    /// an integrated title bar. Declared first, so that it is dropped (and stops watching the window)
-    /// before the window is closed.
+    /// an integrated title bar. Declared before `window` so it stops watching before the window closes.
     pub(super) controls: Option<system_controls::SystemControls>,
+    /// The visual of DirectComposition that the window's images are shown in, and the swapchain of the copy model that
+    /// its frames in step go to (Windows). Declared before `window` so COM targets/swapchains release
+    /// before `DestroyWindow`.
+    pub(super) composition: Option<composition::Composition>,
+    /// The resizes by hand of the window, while which its frames are shown in step with its size.
+    /// Declared before `window` so macOS notification observers unregister before `[NSWindow close]`.
+    pub(super) live_resize: Option<live_resize::LiveResize>,
+    /// What the window system keeps of a popup of its own (`popup_window`). Declared before `window`
+    /// so popup tracking cleans up before the OS window closes.
+    pub(super) popup: Option<popup_window::PopupWindow>,
     pub(super) id: WindowId,
     pub(super) window: winit::window::Window,
     /// Whether the program has shown the window, as winit cannot always say.
@@ -40,12 +49,11 @@ pub(super) struct WinitWindow {
     /// Whether the program has started text input in the window.
     pub(super) text_input: Cell<bool>,
     /// What gives the tree of the window to the screen readers of the system.
-    /// None for a popup, which screen readers are not told of.
+    /// None for a popup, which screen readers are not told of. Kept AFTER `window` so Windows
+    /// delivers `WM_NCDESTROY` before `SubclassingAdapter` drops and avoids corrupting `SetWindowSubclass`.
     pub(super) access: Option<RefCell<access::AccessAdapter>>,
     /// The window that this is a popup of, if it is one.
     pub(super) popup_parent: Option<WindowId>,
-    /// What the window system keeps of a popup of its own (`popup_window`).
-    pub(super) popup: Option<popup_window::PopupWindow>,
     /// Whether the window has a clock: the window system's own (a Wayland compositor's frame callbacks), or else the
     /// display's (`ticks`).
     pub(super) frame_clock: bool,
@@ -61,11 +69,6 @@ pub(super) struct WinitWindow {
     /// surface is made from. Made once, as the window is, on that thread: a layer is added to the view each time one
     /// is asked for, and a view with several lies under the one that is drawn in.
     pub(super) surface: Option<elg_render::gpu::SurfaceSource>,
-    /// The resizes by hand of the window, while which its frames are shown in step with its size.
-    pub(super) live_resize: Option<live_resize::LiveResize>,
-    /// The visual of DirectComposition that the window's images are shown in, and the swapchain of the copy model that
-    /// its frames in step go to (Windows).
-    pub(super) composition: Option<composition::Composition>,
 }
 
 impl WinitWindow {

@@ -558,6 +558,10 @@ impl EventHandler for DragRecognizer {
                 }
             }
             PointerKind::Up => {
+                if event.button != PointerButton::Left {
+                    return EventResult::NONE;
+                }
+
                 self.sample(event.window_location);
                 self.active = false;
                 self.tracking = false;

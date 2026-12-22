@@ -119,21 +119,35 @@ impl VideoPlayer {
     /// Starts or resumes playing.
     pub fn play(&self) {
         let inner = &self.inner;
-        let mut engine = inner.engine.borrow_mut();
 
-        if let Some(engine) = engine.as_mut() {
-            inner.playing.set(true);
-            engine.play();
-            self.start_ticker();
+        if inner.engine.borrow().is_none() {
+            return;
         }
+
+        inner.playing.set(true);
+
+        if let Some(engine) = inner.engine.borrow_mut().as_mut() {
+            engine.play();
+        }
+
+        self.start_ticker();
     }
 
     /// Pauses, keeping the position.
     pub fn pause(&self) {
         let inner = &self.inner;
+        let paused = {
+            let mut slot = inner.engine.borrow_mut();
 
-        if let Some(engine) = inner.engine.borrow_mut().as_mut() {
-            engine.pause();
+            if let Some(engine) = slot.as_mut() {
+                engine.pause();
+                true
+            } else {
+                false
+            }
+        };
+
+        if paused {
             inner.playing.set(false);
         }
 
@@ -173,8 +187,18 @@ impl VideoPlayer {
             seconds.max(0.0)
         };
 
-        if let Some(engine) = inner.engine.borrow_mut().as_mut() {
-            engine.seek(seconds);
+        let sought = {
+            let mut slot = inner.engine.borrow_mut();
+
+            if let Some(engine) = slot.as_mut() {
+                engine.seek(seconds);
+                true
+            } else {
+                false
+            }
+        };
+
+        if sought {
             inner.time.set(seconds);
         }
     }
@@ -327,10 +351,14 @@ impl VideoPlayer {
 
 /// One look at the position. True when it is not playing and the timer is not needed.
 fn tick(inner: &PlayerInner) -> bool {
-    if let Some(engine) = inner.engine.borrow().as_ref()
-        && let Some(position) = engine.position()
-        && position.is_finite()
-    {
+    let position = inner
+        .engine
+        .borrow()
+        .as_ref()
+        .and_then(|engine| engine.position())
+        .filter(|position| position.is_finite());
+
+    if let Some(position) = position {
         inner.time.set(position.max(0.0));
     }
 

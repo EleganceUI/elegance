@@ -490,3 +490,38 @@ fn an_image_the_device_cannot_make_is_refused_before_anything_is_made() {
         Err(Error::InvalidConfig)
     ));
 }
+
+#[test]
+fn dropping_the_engine_frees_parked_and_late_released_frames() {
+    let renderer = Renderer {
+        hold: true,
+        ..Default::default()
+    };
+    let mut set = setup(renderer, false, 2);
+
+    render(&mut set.engine).unwrap();
+    render(&mut set.engine).unwrap();
+
+    let counters = set.counters.clone();
+    let held = set.renderer.held.clone();
+
+    // Release one frame so it sits parked in the ring, while the second stays in flight.
+    held.lock()
+        .unwrap()
+        .remove(0)
+        .deliver(ReleaseStatus::Ok, None);
+    assert_eq!(Counters::get(&counters.made), 2);
+    assert_eq!(Counters::get(&counters.dropped), 0);
+
+    // Dropping the engine must immediately release parked frames.
+    drop(set);
+    assert_eq!(Counters::get(&counters.dropped), 1);
+
+    // When the remaining in-flight frame is later released with Ok, it must be dropped instead of
+    // retained in a ring nobody owns.
+    held.lock()
+        .unwrap()
+        .remove(0)
+        .deliver(ReleaseStatus::Ok, None);
+    assert_eq!(Counters::get(&counters.dropped), 2);
+}

@@ -140,31 +140,43 @@ impl<T: Clone + PartialEq + Send + 'static> RemoteSetter<T> {
             };
             let value = read();
 
-            STATES.with(|states| {
-                if let Some(state) = states
+            let state = STATES.with(|states| {
+                states
                     .borrow()
                     .get(&id)
                     .and_then(|state| state.downcast_ref::<State<T>>())
-                {
-                    state.set(value);
-                }
+                    .copied()
             });
+
+            if let Some(state) = state {
+                state.set(value);
+            }
         });
     }
 
     pub fn set(&self, value: T) {
+        self.set_if(value, || true);
+    }
+
+    pub(crate) fn set_if(&self, value: T, still_valid: impl FnOnce() -> bool + Send + 'static) {
         let id = self.id;
 
         post_ui_task(move || {
-            STATES.with(|states| {
-                if let Some(state) = states
+            if !still_valid() {
+                return;
+            }
+
+            let state = STATES.with(|states| {
+                states
                     .borrow()
                     .get(&id)
                     .and_then(|state| state.downcast_ref::<State<T>>())
-                {
-                    state.set(value);
-                }
+                    .copied()
             });
+
+            if let Some(state) = state {
+                state.set(value);
+            }
         });
     }
 }

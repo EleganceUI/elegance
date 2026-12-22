@@ -9,40 +9,71 @@ use super::page::Meta;
 use crate::json::{Json, parse};
 use std::process::Command;
 
-/// The page of `example`.
-pub fn meta_of(example: &str) -> Result<Meta, String> {
-    let (light, dark) = crate::tokens::background_colours()?;
-    let table = web_table(example).unwrap_or_default();
-    let text = |key: &str| {
-        table
-            .get(key)
-            .and_then(|v| v.text().ok())
-            .map(str::to_owned)
-    };
+/// Validates a CSS hex color (`#rrggbb` or `#rrggbbaa`) to prevent CSS injection in `<style>`.
+fn validate_hex_color(value: &str, key: &str) -> Result<String, String> {
+    let hex = value
+        .strip_prefix('#')
+        .filter(|rest| {
+            (rest.len() == 6 || rest.len() == 8) && rest.bytes().all(|b| b.is_ascii_hexdigit())
+        })
+        .ok_or_else(|| {
+            format!("`{key}` must be a `#rrggbb` or `#rrggbbaa` hex colour, got `{value}`")
+        })?;
 
-    Ok(Meta {
-        title: text("title").unwrap_or_else(|| capitalised(example)),
-        lang: text("lang").unwrap_or_else(|| "en".to_owned()),
-        icon: text("icon"),
-        background_light: text("background-light").unwrap_or(light),
-        background_dark: text("background-dark").unwrap_or(dark),
-    })
+    Ok(format!("#{hex}"))
+}
+pub struct ExampleMeta {
+    example: String,
+    table: std::collections::BTreeMap<String, Json>,
 }
 
-/// The features of `eleganceui` that `features` of the example names, when it names any: the build then has
-/// these and no others. Without the key the build has the defaults.
-pub fn features_of(example: &str) -> Option<Vec<String>> {
-    let table = web_table(example)?;
+impl ExampleMeta {
+    /// Runs `cargo metadata` once and extracts `[package.metadata.web.<example>]`, returning an
+    /// error if `cargo metadata` fails or produces invalid JSON.
+    pub fn load(example: &str) -> Result<Self, String> {
+        let table = web_table(example)?.unwrap_or_default();
 
-    features_in(&table)
-}
+        Ok(Self {
+            example: example.to_owned(),
+            table,
+        })
+    }
 
-/// The fonts (`Inter`, `InterItalic`, `JetBrainsMono`) that the page of the example fetches before the
-/// program starts, when it names them: the others are fetched by the program. Without the key, all three.
-pub fn early_fonts_of(example: &str) -> Option<Vec<String>> {
-    let table = web_table(example)?;
+    /// The page metadata of `example`.
+    pub fn meta(&self) -> Result<Meta, String> {
+        let (light, dark) = crate::tokens::background_colours()?;
+        let text = |key: &str| {
+            self.table
+                .get(key)
+                .and_then(|v| v.text().ok())
+                .map(str::to_owned)
+        };
 
-    strings_in(&table, "early-fonts")
+        let background_light = validate_hex_color(
+            &text("background-light").unwrap_or(light),
+            "background-light",
+        )?;
+        let background_dark =
+            validate_hex_color(&text("background-dark").unwrap_or(dark), "background-dark")?;
+
+        Ok(Meta {
+            title: text("title").unwrap_or_else(|| capitalised(&self.example)),
+            lang: text("lang").unwrap_or_else(|| "en".to_owned()),
+            icon: text("icon"),
+            background_light,
+            background_dark,
+        })
+    }
+
+    /// The features of `eleganceui` that `features` of the example names, when it names any.
+    pub fn features(&self) -> Option<Vec<String>> {
+        features_in(&self.table)
+    }
+
+    /// The fonts (`Inter`, `InterItalic`, `JetBrainsMono`) that the page fetches before startup.
+    pub fn early_fonts(&self) -> Option<Vec<String>> {
+        strings_in(&self.table, "early-fonts")
+    }
 }
 
 fn features_in(table: &std::collections::BTreeMap<String, Json>) -> Option<Vec<String>> {
@@ -64,31 +95,46 @@ fn strings_in(table: &std::collections::BTreeMap<String, Json>, key: &str) -> Op
 }
 
 /// The members of `metadata.web.<example>` of the package that has them, if any.
-fn web_table(example: &str) -> Option<std::collections::BTreeMap<String, Json>> {
+fn web_table(example: &str) -> Result<Option<std::collections::BTreeMap<String, Json>>, String> {
     let output = Command::new("cargo")
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .output()
-        .ok()?;
-    let text = String::from_utf8(output.stdout).ok()?;
+        .map_err(|error| format!("could not run `cargo metadata`: {error}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        return Err(format!(
+            "`cargo metadata` failed ({}): {}",
+            output.status,
+            stderr.trim()
+        ));
+    }
+
+    let text = String::from_utf8(output.stdout)
+        .map_err(|error| format!("`cargo metadata` output was not UTF-8: {error}"))?;
 
     table_in(&text, example)
 }
 
 /// The table in the JSON that `cargo metadata` printed.
-fn table_in(text: &str, example: &str) -> Option<std::collections::BTreeMap<String, Json>> {
-    let Json::Object(root) = parse(text).ok()? else {
-        return None;
+fn table_in(
+    text: &str,
+    example: &str,
+) -> Result<Option<std::collections::BTreeMap<String, Json>>, String> {
+    let Json::Object(root) = parse(text)? else {
+        return Err("`cargo metadata` did not return a JSON object".to_owned());
     };
     let Some(Json::Array(packages)) = root.get("packages") else {
-        return None;
+        return Err("`cargo metadata` had no `packages` array".to_owned());
     };
 
-    packages.iter().find_map(
-        |package| match package.get("metadata")?.get("web")?.get(example)? {
+    Ok(packages.iter().find_map(|package| {
+        match package.get("metadata")?.get("web")?.get(example)? {
             Json::Object(members) => Some(members.clone()),
             _ => None,
-        },
-    )
+        }
+    }))
 }
 
 fn capitalised(name: &str) -> String {
@@ -110,14 +156,16 @@ mod tests {
 
     #[test]
     fn the_table_of_an_example_is_found_among_the_packages() {
-        let table = table_in(METADATA, "counter").expect("a table");
+        let table = table_in(METADATA, "counter")
+            .expect("valid metadata")
+            .expect("a table");
 
         assert_eq!(
             table.get("title").and_then(|t| t.text().ok()),
             Some("The counter")
         );
-        assert!(table_in(METADATA, "icons").is_none());
-        assert!(table_in("not json", "counter").is_none());
+        assert!(table_in(METADATA, "icons").expect("valid").is_none());
+        assert!(table_in("not json", "counter").is_err());
     }
 
     #[test]
@@ -127,7 +175,11 @@ mod tests {
             "icons": {"title": "Icons"},
             "text": {"features": []}
         }}}]}"#;
-        let features = |example: &str| table_in(named, example).and_then(|t| features_in(&t));
+        let features = |example: &str| {
+            table_in(named, example)
+                .expect("valid")
+                .and_then(|t| features_in(&t))
+        };
 
         assert_eq!(
             features("counter"),
@@ -143,8 +195,11 @@ mod tests {
             "counter": {"early-fonts": ["Inter"]},
             "text": {"title": "Text"}
         }}}]}"#;
-        let early =
-            |example: &str| table_in(named, example).and_then(|t| strings_in(&t, "early-fonts"));
+        let early = |example: &str| {
+            table_in(named, example)
+                .expect("valid")
+                .and_then(|t| strings_in(&t, "early-fonts"))
+        };
 
         assert_eq!(early("counter"), Some(vec!["Inter".to_owned()]));
         assert_eq!(early("text"), None);

@@ -215,11 +215,18 @@ impl FocusManager {
     /// take focus.
     pub fn first_focusable(&self, scope: ElementId) -> Option<ElementId> {
         let tree = self.tree()?;
-        let mut inside = tree.children(scope);
+        if tree.is_hidden(scope) {
+            return None;
+        }
+        let mut inside = tree.active_children(scope);
 
         inside.reverse();
 
         while let Some(id) = inside.pop() {
+            if tree.is_hidden(id) {
+                continue;
+            }
+
             let target = tree.event_target(id);
 
             if target
@@ -233,7 +240,7 @@ impl FocusManager {
                 return Some(id);
             }
 
-            inside.extend(tree.children(id).into_iter().rev());
+            inside.extend(tree.active_children(id).into_iter().rev());
         }
 
         let target = tree.event_target(scope)?;
@@ -325,9 +332,13 @@ impl FocusManager {
 /// Whether the element is a stop of its own: a view that can take focus, or a scope with nothing
 /// inside it that can.
 pub(crate) fn is_stop(tree: &TreeRef, id: ElementId, target: &EventTarget) -> bool {
+    if tree.is_hidden(id) {
+        return false;
+    }
+
     match target.focus_role() {
         FocusRole::Scope => !tree
-            .children(id)
+            .active_children(id)
             .into_iter()
             .any(|child| holds_stop(tree, child)),
         _ => target.focusable(),
@@ -336,12 +347,16 @@ pub(crate) fn is_stop(tree: &TreeRef, id: ElementId, target: &EventTarget) -> bo
 
 /// Whether the element, or something inside it, can take focus.
 fn holds_stop(tree: &TreeRef, id: ElementId) -> bool {
+    if tree.is_hidden(id) {
+        return false;
+    }
+
     let own = tree
         .event_target(id)
         .is_some_and(|target| target.focus_role() == FocusRole::Scope || target.focusable());
 
     own || tree
-        .children(id)
+        .active_children(id)
         .into_iter()
         .any(|child| holds_stop(tree, child))
 }
@@ -353,6 +368,10 @@ fn holds_stop(tree: &TreeRef, id: ElementId) -> bool {
 ///
 /// Returns whether the element or something inside it can take focus.
 fn collect_order(tree: &TreeRef, id: ElementId, blocked: bool, order: &mut Vec<ElementId>) -> bool {
+    if tree.is_hidden(id) {
+        return false;
+    }
+
     let target = tree.event_target(id);
     let role = target.as_ref().map(EventTarget::focus_role);
     let blocked = blocked || role == Some(FocusRole::Blocks);
@@ -365,7 +384,7 @@ fn collect_order(tree: &TreeRef, id: ElementId, blocked: bool, order: &mut Vec<E
 
     let mut inner = false;
 
-    for child in tree.children(id) {
+    for child in tree.active_children(id) {
         inner |= collect_order(tree, child, blocked, order);
     }
 

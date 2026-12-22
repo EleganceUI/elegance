@@ -4,6 +4,9 @@ use elg_animation::Interpolate;
 
 /// Converts an sRGB-encoded channel (0 to 1) to linear light.
 pub fn srgb_to_linear(c: f32) -> f32 {
+    if !c.is_finite() {
+        return 0.0;
+    }
     if c <= 0.04045 {
         c / 12.92
     } else {
@@ -13,6 +16,9 @@ pub fn srgb_to_linear(c: f32) -> f32 {
 
 /// Converts a linear-light channel (0 to 1) to its sRGB encoding.
 pub fn linear_to_srgb(c: f32) -> f32 {
+    if !c.is_finite() {
+        return 0.0;
+    }
     if c <= 0.003_130_8 {
         c * 12.92
     } else {
@@ -88,7 +94,14 @@ impl Color {
     /// `[r, g, b, a]` in linear light with the colour channels multiplied by alpha. This is what
     /// the renderer blends with.
     pub fn to_linear_premultiplied(self) -> [f32; 4] {
-        let a = self.a.clamp(0.0, 1.0);
+        let a = if self.a.is_finite() {
+            self.a.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if a <= 0.0 {
+            return [0.0; 4];
+        }
         [
             srgb_to_linear(self.r) * a,
             srgb_to_linear(self.g) * a,
@@ -99,7 +112,16 @@ impl Color {
 
     /// The colour channels multiplied by alpha, still sRGB-encoded.
     pub fn premultiplied_srgb(self) -> [f32; 4] {
-        [self.r * self.a, self.g * self.a, self.b * self.a, self.a]
+        let a = if self.a.is_finite() {
+            self.a.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if a <= 0.0 {
+            return [0.0; 4];
+        }
+        let ch = |v: f32| if v.is_finite() { v * a } else { 0.0 };
+        [ch(self.r), ch(self.g), ch(self.b), a]
     }
 
     /// The same colour with every channel limited to 0 to 1 and NaN counted as 0.
@@ -161,5 +183,25 @@ mod tests {
         let c = Color::hex_with_alpha(0x0000FF, 0.25);
 
         assert_eq!((c.r, c.g, c.b, c.a), (0.0, 0.0, 1.0, 0.25));
+    }
+
+    #[test]
+    fn non_finite_and_out_of_range_alpha_do_not_leak_nan_into_premultiplied_colours() {
+        assert_eq!(
+            Color::new(0.5, 0.5, 0.5, f32::NAN).to_linear_premultiplied(),
+            [0.0; 4]
+        );
+        assert_eq!(
+            Color::new(f32::NAN, f32::INFINITY, 1.0, 1.0).to_linear_premultiplied(),
+            [0.0, 0.0, 1.0, 1.0]
+        );
+        assert_eq!(
+            Color::new(1.0, 0.5, 0.0, 2.0).premultiplied_srgb(),
+            [1.0, 0.5, 0.0, 1.0]
+        );
+        assert_eq!(
+            Color::new(1.0, 0.5, 0.0, f32::NAN).premultiplied_srgb(),
+            [0.0; 4]
+        );
     }
 }

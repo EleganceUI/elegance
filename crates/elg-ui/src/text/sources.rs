@@ -120,11 +120,14 @@ impl FontDownloads {
     /// a UI task when it has come, which also wakes the loop to show it.
     pub(crate) fn attach(self, library: &Arc<FontLibrary>) {
         for (slots, url) in self.waiting {
-            let library = library.clone();
+            let library = Arc::downgrade(library);
             let address = url.clone();
 
             let _ = elg_net::fetch(&url, elg_net::FetchOptions::default(), move |result| {
-                elg_core::ui_tasks::post_ui_task(move || {
+                elg_core::ui_tasks::post_to_ui_thread(move || {
+                    let Some(library) = library.upgrade() else {
+                        return;
+                    };
                     let given = result
                         .and_then(|response| library.provide_described(&slots, response.body));
 

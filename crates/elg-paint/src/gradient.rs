@@ -133,8 +133,12 @@ impl Stops {
                     .unwrap_or(stops.len() - 1);
                 let (a, b) = (stops[upper - 1], stops[upper]);
                 let span = b.location - a.location;
-                let k = if span > 0.0 {
-                    (t - a.location) / span
+                let k = if span > 0.0 && span.is_finite() {
+                    ((t - a.location) / span).clamp(0.0, 1.0)
+                } else if !a.location.is_finite() && b.location.is_finite() {
+                    1.0
+                } else if a.location.is_finite() && !b.location.is_finite() {
+                    0.0
                 } else {
                     1.0
                 };
@@ -147,9 +151,10 @@ impl Stops {
 }
 
 fn to_linear_premultiplied([r, g, b, a]: [f32; 4]) -> [f32; 4] {
-    if a <= 0.0 {
+    if !(a > 0.0 && a.is_finite()) {
         return [0.0; 4];
     }
+    let a = a.min(1.0);
     [
         srgb_to_linear(r / a) * a,
         srgb_to_linear(g / a) * a,
@@ -161,9 +166,10 @@ fn to_linear_premultiplied([r, g, b, a]: [f32; 4]) -> [f32; 4] {
 /// Converts a linear premultiplied colour back to straight sRGB. Used by tests and the CPU
 /// fallbacks.
 pub fn linear_premultiplied_to_srgb([r, g, b, a]: [f32; 4]) -> Color {
-    if a <= 0.0 {
+    if !(a > 0.0 && a.is_finite()) {
         return Color::CLEAR;
     }
+    let a = a.min(1.0);
     Color::new(
         linear_to_srgb(r / a),
         linear_to_srgb(g / a),
@@ -538,5 +544,30 @@ mod tests {
         };
         assert_eq!(mid.blur, 20.0);
         assert_eq!(a.interpolate(&backdrop, 0.1), backdrop);
+    }
+
+    #[test]
+    fn infinite_stop_locations_and_nan_alpha_never_produce_nan() {
+        let inf_stops = stops(&[
+            (Color::BLACK, f32::NEG_INFINITY),
+            (Color::WHITE, f32::INFINITY),
+        ]);
+        let sample = inf_stops.linear_premultiplied_at(0.5);
+        assert!(sample.iter().all(|v| v.is_finite()));
+
+        let neg_inf_to_finite = stops(&[(Color::BLACK, f32::NEG_INFINITY), (Color::WHITE, 1.0)]);
+        let sample2 = neg_inf_to_finite.linear_premultiplied_at(0.5);
+        assert!(sample2.iter().all(|v| v.is_finite()));
+
+        let bad_alpha = stops(&[
+            (Color::new(1.0, 0.0, 0.0, f32::NAN), 0.0),
+            (Color::new(0.0, 1.0, 0.0, 3.0), 1.0),
+        ]);
+        let sample3 = bad_alpha.linear_premultiplied_at(0.5);
+        assert!(sample3.iter().all(|v| v.is_finite()) && sample3[3] <= 1.0);
+        assert_eq!(
+            linear_premultiplied_to_srgb([1.0, 0.0, 0.0, f32::NAN]),
+            Color::CLEAR
+        );
     }
 }

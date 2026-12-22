@@ -99,7 +99,7 @@ impl TreeRef {
             .borrow()
             .size_observers
             .iter()
-            .map(|(id, observer)| (*id, observer.clone()))
+            .flat_map(|(id, list)| list.iter().map(move |observer| (*id, observer.clone())))
             .collect();
         let mut told = Vec::new();
 
@@ -126,6 +126,10 @@ impl TreeRef {
     }
 
     pub(crate) fn register_size_observer(&self, id: ElementId, observer: Rc<SizeObserver>) {
-        self.borrow_mut().size_observers.insert(id, observer);
+        self.borrow_mut()
+            .size_observers
+            .entry(id)
+            .or_default()
+            .push(observer);
     }
 }

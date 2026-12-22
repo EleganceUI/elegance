@@ -154,6 +154,14 @@ fn set_up(center: &AnyObject) {
     });
 }
 
+pub(super) fn end_session() {
+    if let Some(map) = PENDING.get()
+        && let Ok(mut pending) = map.lock()
+    {
+        pending.clear();
+    }
+}
+
 pub(super) fn show(request: NotificationRequest, done: Option<Done<NotificationOutcome>>) {
     let Some(center) = center() else {
         return;
@@ -190,12 +198,15 @@ pub(super) fn show(request: NotificationRequest, done: Option<Done<NotificationO
     };
 
     if let (Some(done), Ok(mut pending)) = (done, pending().lock()) {
-        pending.insert(identifier, done);
+        pending.insert(identifier.clone(), done);
     }
 
     let added = center.clone();
     let asked = RcBlock::new(move |granted: Bool, _error: *mut AnyObject| {
         if !granted.as_bool() {
+            if let Ok(mut pending) = pending().lock() {
+                pending.remove(&identifier);
+            }
             log_warning(
                 "desktop: notifications are not allowed for this app (System Settings > Notifications)",
             );
@@ -203,11 +214,19 @@ pub(super) fn show(request: NotificationRequest, done: Option<Done<NotificationO
             return;
         }
 
-        let finished: Option<&Block<dyn Fn(*mut AnyObject)>> = None;
+        let failed_id = identifier.clone();
+        let finished = RcBlock::new(move |error: *mut AnyObject| {
+            if !error.is_null() {
+                if let Ok(mut pending) = pending().lock() {
+                    pending.remove(&failed_id);
+                }
+                log_warning("desktop: can't deliver a notification");
+            }
+        });
 
         // SAFETY: the center's method, with the request that was made for it.
         unsafe {
-            let _: () = msg_send![&added, addNotificationRequest: &*notification, withCompletionHandler: finished];
+            let _: () = msg_send![&added, addNotificationRequest: &*notification, withCompletionHandler: &*finished];
         }
     });
 

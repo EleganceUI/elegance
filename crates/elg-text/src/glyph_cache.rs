@@ -79,6 +79,12 @@ const FOLDER_VARIABLE: &str = "ELG_GLYPH_CACHE";
 /// What the fields of a cache in memory may come to (32 MiB): the fields made after are not kept.
 const MEMORY_BYTES: usize = 32 * 1024 * 1024;
 
+/// What the fields of a cache on disk may come to (128 MiB) before the oldest files are pruned.
+const DISK_BYTES: u64 = 128 * 1024 * 1024;
+
+/// How many disk stores between eviction sweeps so writes stay O(1) amortized.
+const DISK_PRUNE_INTERVAL: u32 = 256;
+
 const PACKED_MAGIC: &[u8; 8] = b"ELGGLYPK";
 
 /// A directory of cached fields, or the same in memory.
@@ -87,6 +93,8 @@ pub struct GlyphCache {
     dir: PathBuf,
     /// The files of a cache in memory, by name; shared by its clones.
     memory: Option<Arc<Mutex<Memory>>>,
+    /// Counts disk writes to trigger periodic size pruning.
+    writes: Arc<std::sync::atomic::AtomicU32>,
 }
 
 #[derive(Debug, Default)]
@@ -103,6 +111,7 @@ impl GlyphCache {
         Self {
             dir: dir.into(),
             memory: None,
+            writes: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         }
     }
 
@@ -113,11 +122,16 @@ impl GlyphCache {
             files: packed.and_then(unpack).unwrap_or_default(),
             ..Memory::default()
         };
-        let bytes = memory.files.values().map(Vec::len).sum();
+        let bytes = memory
+            .files
+            .iter()
+            .map(|(name, file)| name.len() + file.len())
+            .sum();
 
         Self {
             dir: PathBuf::new(),
             memory: Some(Arc::new(Mutex::new(Memory { bytes, ..memory }))),
+            writes: Arc::new(std::sync::atomic::AtomicU32::new(0)),
         }
     }
 
@@ -145,11 +159,27 @@ impl GlyphCache {
         Some(packed)
     }
 
-    /// The bytes of the file `name`, in the folder or in memory.
+    /// The bytes of the file `name`, in the folder or in memory, capped to the maximum valid field file size.
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         match &self.memory {
             Some(memory) => memory.lock().ok()?.files.get(name).cloned(),
-            None => fs::read(self.dir.join(name)).ok(),
+            None => {
+                use std::io::Read;
+
+                let path = self.dir.join(name);
+                let max_bytes =
+                    (crate::field::MAX_FIELD_SIDE as u64 * crate::field::MAX_FIELD_SIDE as u64 * 4)
+                        + 128;
+                let file = fs::File::open(path).ok()?;
+                let mut bytes = Vec::new();
+                let read = file.take(max_bytes + 1).read_to_end(&mut bytes).ok()?;
+
+                if read as u64 > max_bytes {
+                    return None;
+                }
+
+                Some(bytes)
+            }
         }
     }
 
@@ -159,7 +189,8 @@ impl GlyphCache {
                 if let Ok(mut memory) = memory.lock()
                     && let Some(file) = memory.files.remove(name)
                 {
-                    memory.bytes -= file.len();
+                    memory.bytes = memory.bytes.saturating_sub(name.len() + file.len());
+                    memory.changed = true;
                 }
             }
             None => {
@@ -241,7 +272,14 @@ impl GlyphCache {
         // The size and offsets are covered along with the pixels.
         let covered = &body[..16 + size];
 
-        if width == 0 || height == 0 || stored != stable_hash(covered) {
+        if width == 0
+            || height == 0
+            || width > crate::field::MAX_FIELD_SIDE
+            || height > crate::field::MAX_FIELD_SIDE
+            || !left.is_finite()
+            || !top.is_finite()
+            || stored != stable_hash(covered)
+        {
             return None;
         }
 
@@ -297,7 +335,52 @@ impl GlyphCache {
             return false;
         }
 
+        let count = self
+            .writes
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if count.is_multiple_of(DISK_PRUNE_INTERVAL) {
+            self.prune_disk();
+        }
+
         true
+    }
+
+    /// Evicts oldest `.glyph` files when the on-disk directory exceeds [`DISK_BYTES`].
+    fn prune_disk(&self) {
+        let Ok(read_dir) = fs::read_dir(&self.dir) else {
+            return;
+        };
+        let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
+        let mut total = 0_u64;
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("glyph") {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let len = meta.len();
+            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            total = total.saturating_add(len);
+            entries.push((path, len, modified));
+        }
+        if total <= DISK_BYTES {
+            return;
+        }
+        entries.sort_by_key(|(_, _, modified)| *modified);
+        let target = DISK_BYTES * 3 / 4;
+        for (path, len, _) in entries {
+            if total <= target {
+                break;
+            }
+            if fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(len);
+            }
+        }
     }
 }
 
@@ -307,13 +390,17 @@ impl GlyphCache {
         let Ok(mut memory) = memory.lock() else {
             return false;
         };
-        let before = memory.files.get(&name).map_or(0, Vec::len);
+        let before = memory
+            .files
+            .get(&name)
+            .map_or(0, |old| name.len() + old.len());
+        let added = name.len() + bytes.len();
 
-        if memory.bytes - before + bytes.len() > MEMORY_BYTES {
+        if memory.bytes.saturating_sub(before).saturating_add(added) > MEMORY_BYTES {
             return false;
         }
 
-        memory.bytes = memory.bytes - before + bytes.len();
+        memory.bytes = memory.bytes.saturating_sub(before) + added;
         memory.changed = true;
         memory.files.insert(name, bytes);
 
@@ -343,18 +430,24 @@ fn unpack(packed: &[u8]) -> Option<HashMap<String, Vec<u8>>> {
     let mut bytes = 0_usize;
 
     for _ in 0..count {
-        let length = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
-        let name = String::from_utf8(take(length)?.to_vec()).ok()?;
-        let length = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
-        let file = take(length)?.to_vec();
+        let name_len = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let name_bytes = take(name_len)?;
+        let file_len = u32::from_le_bytes(take(4)?.try_into().ok()?) as usize;
+        let file_bytes = take(file_len)?;
 
-        bytes += file.len();
-
-        if bytes > MEMORY_BYTES {
+        let entry_bytes = name_len.checked_add(file_len)?;
+        let next_bytes = bytes.checked_add(entry_bytes)?;
+        if next_bytes > MEMORY_BYTES {
             break;
         }
 
-        files.insert(name, file);
+        let name = String::from_utf8(name_bytes.to_vec()).ok()?;
+        let prev = files.insert(name, file_bytes.to_vec());
+        if let Some(old) = prev {
+            bytes = next_bytes.saturating_sub(name_len + old.len());
+        } else {
+            bytes = next_bytes;
+        }
     }
 
     Some(files)

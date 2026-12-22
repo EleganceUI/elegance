@@ -35,6 +35,8 @@ pub(crate) fn platform_fonts() -> Fonts {
         return Fonts::bundled(library, None);
     }
 
+    register_italic_faces(&mut library, |weight| system_font_candidates(weight, true));
+
     register_fallbacks(&mut library, emoji_font_candidates(), true);
     register_fallbacks(&mut library, fallback_font_candidates(), false);
 
@@ -82,6 +84,22 @@ fn register_faces(library: &mut FontLibrary, candidates: impl Fn(u16) -> Vec<Pat
                 Ok(_) => break,
                 Err(error) => log_warning(&format!("{}: {error}", path.display())),
             }
+        }
+    }
+}
+
+/// Lazily registers italic system faces for each weight from the first existing candidate file,
+/// avoiding startup disk reads until italic text is actually laid out.
+fn register_italic_faces(library: &mut FontLibrary, candidates: impl Fn(u16) -> Vec<PathBuf>) {
+    for weight in WEIGHTS {
+        if let Some(path) = candidates(weight).into_iter().find(|path| path.is_file()) {
+            let description = FontDescription {
+                family: SYSTEM_FAMILY.to_owned(),
+                weight: Weight(weight),
+                italic: true,
+            };
+
+            library.register_file(path, 0, description);
         }
     }
 }

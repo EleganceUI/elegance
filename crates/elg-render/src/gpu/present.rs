@@ -50,7 +50,6 @@ pub trait StepTarget: Send + Sync {
 /// reference to it, only these handles, and the UI thread keeps the window alive until the render
 /// thread has dropped every surface made from them: until it has finished removing the window, and
 /// until the render thread has stopped.
-#[derive(Clone)]
 pub struct RawWindow {
     display: RawDisplayHandle,
     window: RawWindowHandle,
@@ -100,7 +99,13 @@ impl RawWindow {
     }
 
     /// A surface for the window, from `instance`.
-    pub fn make_surface(
+    ///
+    /// # Safety
+    ///
+    /// The window and its display named by `self` must remain valid until the returned surface is
+    /// dropped, and when no [`SurfaceSource`] was set the caller must invoke this from a thread
+    /// permitted by the window system to create a surface from the raw handles.
+    pub unsafe fn make_surface(
         &self,
         instance: &wgpu::Instance,
     ) -> Result<wgpu::Surface<'static>, wgpu::CreateSurfaceError> {
@@ -113,8 +118,8 @@ impl RawWindow {
             raw_window_handle: self.window,
         };
 
-        // SAFETY: `RawWindow::new` makes its caller keep the handles valid for as long as the
-        // surface lives.
+        // SAFETY: the caller guarantees the handles stay valid for the lifetime of the surface and
+        // that surface creation is permitted on this thread.
         unsafe { instance.create_surface_unsafe(target) }
     }
 }
@@ -569,11 +574,19 @@ impl SurfacePresenter {
         let damage = if resized { &[][..] } else { damage };
         let rects: Vec<wgpu::Rect<u32>> = damage
             .iter()
-            .map(|rect| wgpu::Rect {
-                x: rect.x as u32,
-                y: rect.y as u32,
-                w: rect.width,
-                h: rect.height,
+            .filter_map(|rect| {
+                let x0 = rect.x.max(0) as u64;
+                let y0 = rect.y.max(0) as u64;
+                let x1 = (i64::from(rect.x) + i64::from(rect.width))
+                    .clamp(0, i64::from(image.width)) as u64;
+                let y1 = (i64::from(rect.y) + i64::from(rect.height))
+                    .clamp(0, i64::from(image.height)) as u64;
+                (x1 > x0 && y1 > y0).then_some(wgpu::Rect {
+                    x: x0 as u32,
+                    y: y0 as u32,
+                    w: (x1 - x0) as u32,
+                    h: (y1 - y0) as u32,
+                })
             })
             .collect();
 
@@ -586,8 +599,10 @@ impl SurfacePresenter {
 }
 
 fn make_surface(context: &GpuContext, window: &RawWindow) -> Result<wgpu::Surface<'static>, Error> {
-    window
-        .make_surface(&context.instance)
+    // SAFETY: `SurfacePresenter` is owned by the render thread, which drops it on `RemoveWindow`
+    // and shutdown before the UI thread destroys the window (and leaks the window if shutdown
+    // times out).
+    unsafe { window.make_surface(&context.instance) }
         .map_err(|e| Error::gpu(format!("could not make a surface for the window: {e}")))
 }
 

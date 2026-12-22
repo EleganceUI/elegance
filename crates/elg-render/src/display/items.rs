@@ -70,6 +70,9 @@ impl Item<'_> {
 fn leaf_bounds(command: &Command) -> (Rect, Option<Reader>) {
     match command {
         Command::Rect(c) => {
+            if c.rect.is_empty() {
+                return (Rect::default(), None);
+            }
             let bounds = c.rect.outset(1.0);
             match &c.fill {
                 ShapeStyle::Backdrop(b) => (
@@ -83,18 +86,39 @@ fn leaf_bounds(command: &Command) -> (Rect, Option<Reader>) {
             }
         }
         // The run's bounds hold its glyphs; the edge ramp reaches a pixel past them.
-        Command::Glyphs(c) => (c.bounds.outset(1.0), None),
-        Command::BoxShadow(c) => (c.rect.outset(2.0 * c.radius.max(0.0) + 1.0), None),
-        Command::InnerShadow(c) => (c.rect.outset(1.0), None),
+        Command::Glyphs(c) => {
+            if c.bounds.is_empty() {
+                (Rect::default(), None)
+            } else {
+                (c.bounds.outset(1.0), None)
+            }
+        }
+        Command::BoxShadow(c) => {
+            if c.rect.is_empty() {
+                (Rect::default(), None)
+            } else {
+                (c.rect.outset(2.0 * c.radius.max(0.0) + 1.0), None)
+            }
+        }
+        Command::InnerShadow(c) => {
+            if c.rect.is_empty() {
+                (Rect::default(), None)
+            } else {
+                (c.rect.outset(1.0), None)
+            }
+        }
         Command::Path(c) => {
             let b = c.bounds;
-            let bounds = Rect::new(
+            let raw = Rect::new(
                 c.offset.x + b.x * c.scale,
                 c.offset.y + b.y * c.scale,
                 b.width * c.scale,
                 b.height * c.scale,
-            )
-            .outset(1.0);
+            );
+            if raw.is_empty() {
+                return (Rect::default(), None);
+            }
+            let bounds = raw.outset(1.0);
             match &c.fill {
                 ShapeStyle::Backdrop(f) => (
                     bounds,
@@ -142,33 +166,75 @@ fn transform_rect(rect: Rect, transform: &LayerTransform) -> Rect {
     Rect::new(x0, y0, x1 - x0, y1 - y0)
 }
 
-pub(crate) fn collect<'a>(
-    commands: &'a [Command],
-    scale: f32,
-    context: &mut Vec<Header<'a>>,
-    out: &mut Vec<Item<'a>>,
-) {
-    for command in commands {
-        let start = out.len();
-        match command {
-            Command::Clip(clip) => {
-                context.push(Header::Clip(clip));
-                collect(&clip.children, scale, context, out);
-                context.pop();
-                for item in &mut out[start..] {
-                    item.drawn = item.drawn.intersection(clip.rect);
-                    if let Some(r) = &mut item.reader {
-                        r.reads = r.reads.intersection(clip.rect);
-                        r.draws = r.draws.intersection(clip.rect);
+/// One flattened leaf command whose container context lives in a parent-indexed table on
+/// [`FlatScene`], avoiding a per-leaf `Vec` allocation.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FlatItem<'a> {
+    pub leaf: &'a Command,
+    pub context: Option<usize>,
+    pub drawn: Rect,
+    pub reader: Option<Reader>,
+}
+
+/// Flattened leaf commands of a scene (or sub-tree) alongside a shared parent-indexed container
+/// header table.
+pub(crate) struct FlatScene<'a> {
+    pub items: Vec<FlatItem<'a>>,
+    headers: Vec<(Option<usize>, Header<'a>)>,
+}
+
+impl<'a> FlatScene<'a> {
+    pub(crate) fn of(scene: &'a Scene) -> Self {
+        Self::of_commands(&scene.commands, scene.scale)
+    }
+
+    pub(crate) fn of_commands(commands: &'a [Command], scale: f32) -> Self {
+        let mut flat = Self {
+            items: Vec::new(),
+            headers: Vec::new(),
+        };
+        flat.collect(commands, scale, None);
+        flat
+    }
+
+    pub(crate) fn same_drawing(&self, a: usize, other: &FlatScene<'_>, b: usize) -> bool {
+        let (ia, ib) = (&self.items[a], &other.items[b]);
+        if ia.leaf != ib.leaf || ia.drawn != ib.drawn {
+            return false;
+        }
+        let (mut ca, mut cb) = (ia.context, ib.context);
+        while let (Some(ha), Some(hb)) = (ca, cb) {
+            let (pa, head_a) = &self.headers[ha];
+            let (pb, head_b) = &other.headers[hb];
+            if head_a != head_b {
+                return false;
+            }
+            ca = *pa;
+            cb = *pb;
+        }
+        ca.is_none() && cb.is_none()
+    }
+
+    fn collect(&mut self, commands: &'a [Command], scale: f32, parent: Option<usize>) {
+        for command in commands {
+            let start = self.items.len();
+            match command {
+                Command::Clip(clip) => {
+                    let node = self.headers.len();
+                    self.headers.push((parent, Header::Clip(clip)));
+                    self.collect(&clip.children, scale, Some(node));
+                    for item in &mut self.items[start..] {
+                        item.drawn = item.drawn.intersection(clip.rect);
+                        if let Some(r) = &mut item.reader {
+                            r.reads = r.reads.intersection(clip.rect);
+                            r.draws = r.draws.intersection(clip.rect);
+                        }
                     }
                 }
-            }
-            Command::Scroll(scroll) => {
-                context.push(Header::Scroll(scroll));
-                collect(&scroll.children, scale, context, out);
-                context.pop();
-                for item in &mut out[start..] {
-                    // Whole window pixels, the way the renderer draws the content.
+                Command::Scroll(scroll) => {
+                    let node = self.headers.len();
+                    self.headers.push((parent, Header::Scroll(scroll)));
+                    self.collect(&scroll.children, scale, Some(node));
                     let whole = |v: f32| {
                         if scale > 0.0 {
                             (v * scale).round() / scale
@@ -178,73 +244,73 @@ pub(crate) fn collect<'a>(
                     };
                     let (dx, dy) = (whole(scroll.offset.x), whole(scroll.offset.y));
                     let shift = |r: Rect| r.translated(-dx, -dy).intersection(scroll.viewport);
-                    item.drawn = shift(item.drawn);
-                    if let Some(r) = &mut item.reader {
-                        r.reads = shift(r.reads);
-                        r.draws = shift(r.draws);
-                    }
-                }
-            }
-            Command::Layer(layer) => {
-                context.push(Header::Layer(layer));
-                collect(&layer.children, scale, context, out);
-
-                // What masks the layer can change all of the layer, and text that masks it waits for
-                // its glyphs like any other.
-                if let Some(mask) = &layer.mask {
-                    let masking = out.len();
-
-                    collect(mask, scale, context, out);
-
-                    for item in &mut out[masking..] {
-                        item.drawn = layer.bounds;
-                        item.reader = None;
-                    }
-                }
-
-                context.pop();
-                for item in &mut out[start..] {
-                    let place = |r: Rect| {
-                        let r = widen(r, layer);
-                        match &layer.transform {
-                            Some(t) => transform_rect(r, t),
-                            None => r,
+                    for item in &mut self.items[start..] {
+                        item.drawn = shift(item.drawn);
+                        if let Some(r) = &mut item.reader {
+                            r.reads = shift(r.reads);
+                            r.draws = shift(r.draws);
                         }
-                    };
-                    item.drawn = place(item.drawn);
-                    if let Some(r) = &mut item.reader {
-                        r.reads = place(r.reads);
-                        r.draws = place(r.draws);
                     }
                 }
-                if layer.blend != BlendMode::Normal {
-                    let area = out[start..]
-                        .iter()
-                        .fold(Rect::default(), |acc, item| acc.union(item.drawn));
-                    // A child that already reads behind itself keeps that: the area it reads and the
-                    // one it draws both grow to take in the blend's.
-                    for item in &mut out[start..] {
-                        item.reader = Some(match item.reader {
-                            Some(own) => Reader {
-                                reads: own.reads.union(area),
-                                draws: own.draws.union(area),
-                            },
-                            None => Reader {
-                                reads: area,
-                                draws: area,
-                            },
-                        });
+                Command::Layer(layer) => {
+                    let node = self.headers.len();
+                    self.headers.push((parent, Header::Layer(layer)));
+                    self.collect(&layer.children, scale, Some(node));
+
+                    // What masks the layer can change all of the layer, and text that masks it waits
+                    // for its glyphs like any other.
+                    if let Some(mask) = &layer.mask {
+                        let masking = self.items.len();
+
+                        self.collect(mask, scale, Some(node));
+
+                        for item in &mut self.items[masking..] {
+                            item.drawn = layer.bounds;
+                            item.reader = None;
+                        }
+                    }
+
+                    for item in &mut self.items[start..] {
+                        let place = |r: Rect| {
+                            let r = widen(r, layer);
+                            match &layer.transform {
+                                Some(t) => transform_rect(r, t),
+                                None => r,
+                            }
+                        };
+                        item.drawn = place(item.drawn);
+                        if let Some(r) = &mut item.reader {
+                            r.reads = place(r.reads);
+                            r.draws = place(r.draws);
+                        }
+                    }
+                    if layer.blend != BlendMode::Normal {
+                        let area = self.items[start..]
+                            .iter()
+                            .fold(Rect::default(), |acc, item| acc.union(item.drawn));
+                        for item in &mut self.items[start..] {
+                            item.reader = Some(match item.reader {
+                                Some(own) => Reader {
+                                    reads: own.reads.union(area),
+                                    draws: own.draws.union(area),
+                                },
+                                None => Reader {
+                                    reads: area,
+                                    draws: area,
+                                },
+                            });
+                        }
                     }
                 }
-            }
-            leaf => {
-                let (drawn, reader) = leaf_bounds(leaf);
-                out.push(Item {
-                    leaf,
-                    context: context.clone(),
-                    drawn,
-                    reader,
-                });
+                leaf => {
+                    let (drawn, reader) = leaf_bounds(leaf);
+                    self.items.push(FlatItem {
+                        leaf,
+                        context: parent,
+                        drawn,
+                        reader,
+                    });
+                }
             }
         }
     }
@@ -252,9 +318,26 @@ pub(crate) fn collect<'a>(
 
 /// The leaf commands of `scene` in painter's order, each with the window area it can change.
 pub fn items(scene: &Scene) -> Vec<Item<'_>> {
-    let mut out = Vec::new();
-    collect(&scene.commands, scene.scale, &mut Vec::new(), &mut out);
-    out
+    let flat = FlatScene::of(scene);
+    flat.items
+        .into_iter()
+        .map(|item| {
+            let mut context = Vec::new();
+            let mut cursor = item.context;
+            while let Some(idx) = cursor {
+                let (parent, header) = flat.headers[idx];
+                context.push(header);
+                cursor = parent;
+            }
+            context.reverse();
+            Item {
+                leaf: item.leaf,
+                context,
+                drawn: item.drawn,
+                reader: item.reader,
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

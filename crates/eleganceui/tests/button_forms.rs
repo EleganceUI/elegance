@@ -47,5 +47,26 @@ fn a_blur_radius_of_the_theme_is_a_length_and_a_pixel_format_has_a_name() {
         elg! { Rectangle().frame(10, 10).backdrop_blur(.xl).backdrop_blur(.xxl, saturation: 1.8) };
 
     assert_eq!(size_of(view.into_view()), (10.0, 10.0));
-    assert_eq!(PixelFormat::Bgra, PixelFormat::Bgra);
+    assert_ne!(PixelFormat::Bgra, PixelFormat::Nv12);
+}
+
+#[test]
+fn match_view_switches_arms_and_resets_branch_state() {
+    let tab = State::new(0_u8);
+    let tree = TreeRef::new();
+    let view = elg! {
+        match tab.get() {
+            0 => Rectangle().frame(20, 10),
+            _ => Rectangle().frame(60, 30),
+        }
+    };
+    let mount = Mount::new(&tree, &view.into_view(), EnvironmentValues::new());
+
+    tree.place_settled(mount.root(), Point::default(), ProposedSize::default());
+    assert_eq!(tree.frame(mount.root()).expect("placed").width, 20.0);
+
+    tab.set(1);
+    elg_reactive::flush_effects();
+    tree.place_settled(mount.root(), Point::default(), ProposedSize::default());
+    assert_eq!(tree.frame(mount.root()).expect("placed").width, 60.0);
 }

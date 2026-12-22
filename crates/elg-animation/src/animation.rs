@@ -67,6 +67,14 @@ fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     sample(y1, y2, t)
 }
 
+fn finite_duration(duration: f64) -> f64 {
+    if duration.is_finite() {
+        duration.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 impl Animation {
     fn new(curve: Curve, duration: f64) -> Self {
         Self {
@@ -82,38 +90,38 @@ impl Animation {
 
     /// Constant speed over `duration` seconds.
     pub fn linear(duration: f64) -> Self {
-        Self::new(Curve::Linear, duration.max(0.0))
+        Self::new(Curve::Linear, finite_duration(duration))
     }
 
     /// Starts slowly, over `duration` seconds.
     pub fn ease_in(duration: f64) -> Self {
-        Self::new(Curve::EaseIn, duration.max(0.0))
+        Self::new(Curve::EaseIn, finite_duration(duration))
     }
 
     /// Ends slowly, over `duration` seconds.
     pub fn ease_out(duration: f64) -> Self {
-        Self::new(Curve::EaseOut, duration.max(0.0))
+        Self::new(Curve::EaseOut, finite_duration(duration))
     }
 
     /// Starts and ends slowly, over `duration` seconds.
     pub fn ease_in_out(duration: f64) -> Self {
-        Self::new(Curve::EaseInOut, duration.max(0.0))
+        Self::new(Curve::EaseInOut, finite_duration(duration))
     }
 
     /// A damped spring. `response` is the period of its undamped swing in seconds; a `damping` of
-    /// 1 settles without overshoot, less overshoots. Both are limited to at least 0.01, and a
-    /// response that is not finite or a damping that is NaN becomes 0.5 or 0.825.
+    /// 1 settles without overshoot, less overshoots. Both are clamped to sensible finite ranges,
+    /// and a non-finite response or damping becomes 0.5 or 0.825.
     pub fn spring(response: f64, damping: f64) -> Self {
-        // A response or damping that is not a number counts as the usual one, not as an extreme.
+        // A response or damping that is not finite counts as the usual one, not as an extreme.
         let response = if response.is_finite() {
-            response.max(0.01)
+            response.clamp(0.01, 1e6)
         } else {
             0.5
         };
-        let damping = if damping.is_nan() {
-            0.825
+        let damping = if damping.is_finite() {
+            damping.clamp(0.01, 1e4)
         } else {
-            damping.max(0.01)
+            0.825
         };
         Self {
             damping,
@@ -131,7 +139,7 @@ impl Animation {
     pub fn custom(curve: impl Fn(f64) -> f64 + 'static, duration: f64) -> Self {
         Self {
             custom: Some(Rc::new(curve)),
-            ..Self::new(Curve::Custom, duration.max(0.0))
+            ..Self::new(Curve::Custom, finite_duration(duration))
         }
     }
 
@@ -145,9 +153,15 @@ impl Animation {
         Self::custom(move |x| cubic_bezier(x1, y1, x2, y2, x), duration)
     }
 
-    /// Waits `seconds` before starting. Delays add up; a delay that is not finite counts as zero.
+    /// Waits `seconds` before starting. Delays add up; a delay that is not finite (or would
+    /// overflow) counts as zero.
     pub fn delay(mut self, seconds: f64) -> Self {
-        self.delay += if seconds.is_finite() { seconds } else { 0.0 };
+        if seconds.is_finite() {
+            let next = self.delay + seconds;
+            if next.is_finite() {
+                self.delay = next;
+            }
+        }
         self
     }
 
@@ -184,6 +198,9 @@ impl Animation {
     }
 
     fn play_progress(&self, t: f64) -> f64 {
+        if !t.is_finite() {
+            return if t.is_sign_positive() { 1.0 } else { 0.0 };
+        }
         if self.curve != Curve::Spring {
             if self.duration <= 0.0 || t >= self.duration {
                 return 1.0;
@@ -199,8 +216,9 @@ impl Animation {
         } else if zeta <= 1.0 + 1e-6 {
             1.0 - (-omega * t).exp() * (1.0 + omega * t)
         } else {
-            let root = (zeta * zeta - 1.0).sqrt();
-            let (r1, r2) = (-omega * (zeta - root), -omega * (zeta + root));
+            // Use the cancellation-free identity zeta - sqrt(zeta^2 - 1) = 1 / (zeta + sqrt(zeta^2 - 1)).
+            let sum = zeta + (zeta * zeta - 1.0).sqrt();
+            let (r1, r2) = (-omega / sum, -omega * sum);
             1.0 - (r2 * (r1 * t).exp() - r1 * (r2 * t).exp()) / (r2 - r1)
         }
     }
@@ -214,7 +232,7 @@ impl Animation {
         let decay = if zeta <= 1.0 {
             zeta * omega
         } else {
-            omega * (zeta - (zeta * zeta - 1.0).sqrt())
+            omega / (zeta + (zeta * zeta - 1.0).sqrt())
         };
         (1.0 / SPRING_TOLERANCE).ln() / decay + if zeta >= 1.0 - 1e-6 { 1.0 / omega } else { 0.0 }
     }
@@ -223,16 +241,29 @@ impl Animation {
     /// done. Springs can overshoot 1, and a repeating animation runs backwards on every second
     /// play when it autoreverses. Panics if a custom curve does.
     pub fn progress(&self, seconds: f64) -> f64 {
-        let t = seconds - self.delay;
-        if t <= 0.0 {
+        if seconds.is_nan() {
             return 0.0;
+        }
+        let t = seconds - self.delay;
+        if t <= 0.0 || t.is_nan() {
+            return 0.0;
+        }
+        if !t.is_finite() {
+            return if self.plays < 0 { 0.0 } else { 1.0 };
         }
         if self.plays == 1 {
             return self.play_progress(t);
         }
         let length = self.play_length();
-        if length <= 0.0 || (self.plays > 0 && t >= length * f64::from(self.plays)) {
-            return 1.0;
+        if length <= 0.0
+            || length.is_nan()
+            || (self.plays > 0 && t >= length * f64::from(self.plays))
+        {
+            return if self.autoreverses && self.plays > 0 && self.plays % 2 == 0 {
+                0.0
+            } else {
+                1.0
+            };
         }
         let play = (t / length).floor();
         let progress = self.play_progress(t - play * length);
@@ -246,7 +277,11 @@ impl Animation {
     /// Whether the animation is over `seconds` after it started. Never true for one that repeats
     /// forever.
     pub fn finished(&self, seconds: f64) -> bool {
-        self.plays >= 0 && seconds - self.delay >= self.play_length() * f64::from(self.plays)
+        if self.plays < 0 {
+            return false;
+        }
+        let seconds = if seconds.is_nan() { 0.0 } else { seconds };
+        seconds - self.delay >= self.play_length() * f64::from(self.plays)
     }
 }
 
@@ -377,5 +412,43 @@ mod tests {
         let animation = Animation::linear(0.0);
         assert_eq!(animation.progress(0.001), 1.0);
         assert!(animation.finished(0.0));
+    }
+
+    #[test]
+    fn non_finite_durations_times_delays_and_extreme_springs_stay_finite_and_finish() {
+        let inf_damping = Animation::spring(0.5, f64::INFINITY);
+        assert!(inf_damping.progress(0.25).is_finite());
+        assert!(inf_damping.finished(100.0));
+
+        let huge_damping = Animation::spring(0.5, 1e9);
+        assert!(huge_damping.progress(10.0) > 0.0 && huge_damping.progress(10.0).is_finite());
+        assert!(huge_damping.finished(1e6));
+
+        let inf_dur = Animation::linear(f64::INFINITY).repeat_count(2, false);
+        assert_eq!(inf_dur.progress(0.5), 1.0);
+        assert!(inf_dur.finished(0.0));
+
+        let overflow_delay = Animation::linear(1.0).delay(f64::MAX).delay(f64::MAX);
+        assert!(overflow_delay.progress(f64::INFINITY).is_finite());
+        assert!(overflow_delay.finished(f64::INFINITY));
+
+        let cases = [
+            Animation::linear(1.0),
+            Animation::spring(0.5, 0.5),
+            Animation::smooth(0.5),
+            Animation::spring(0.5, 2.0),
+            Animation::linear(1.0).repeat_forever(false),
+        ];
+        for anim in cases {
+            for t in [f64::NAN, f64::NEG_INFINITY, f64::INFINITY] {
+                assert!(anim.progress(t).is_finite(), "{anim:?} at {t}");
+            }
+        }
+        assert!(Animation::spring(0.5, 0.5).finished(f64::INFINITY));
+        assert!(
+            !Animation::linear(1.0)
+                .repeat_forever(false)
+                .finished(f64::INFINITY)
+        );
     }
 }

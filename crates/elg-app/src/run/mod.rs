@@ -228,6 +228,8 @@ struct Live {
     gate: gate::FrameGate,
     /// The render thread was told that the clock paces the window.
     clock_told: bool,
+    /// Platform IME text input is currently active for this window (or for this popup via its parent).
+    text_input_active: bool,
 }
 
 impl Live {
@@ -249,8 +251,25 @@ fn render_id(id: WindowId) -> RenderId {
     RenderId(id.0)
 }
 
+/// Borrowed or reference-counted handle to the [`App`] for the lifetime of a [`Run`].
+enum AppRef<'a> {
+    Borrowed(&'a App),
+    Shared(Rc<App>),
+}
+
+impl std::ops::Deref for AppRef<'_> {
+    type Target = App;
+
+    fn deref(&self) -> &App {
+        match self {
+            Self::Borrowed(app) => app,
+            Self::Shared(app) => app,
+        }
+    }
+}
+
 struct Run<'a> {
-    app: &'a App,
+    app: AppRef<'a>,
     platform: Option<Box<dyn Platform>>,
     /// What adds windows to the render thread, which windows opened during the run need.
     backend: Option<Box<dyn Backend>>,
@@ -284,10 +303,13 @@ struct Run<'a> {
     update_wait: update::UpdateWait,
     /// Inside the window system's handling of a change of a window (`Host::frame_in_step`), which commits what is
     /// shown at its end.
-    in_step_change: bool,
+    in_step_change: Rc<std::cell::Cell<bool>>,
     /// The menus that the system shows: the revision of the menu bar they are, and what they were made from, which
     /// the ids of what is chosen in them name items of.
     native_menus: app_menus::Given,
+    /// Set when startup timed out after creating a surface for a window, so teardown must leak
+    /// the windows and platform instead of destroying them.
+    window_in_use: bool,
 }
 
 /// The least time between two builds of a window that nothing paces but the app: a refresh of its screen, a little less,
@@ -326,7 +348,7 @@ pub(crate) fn run(
     backend: Box<dyn Backend>,
 ) -> Result<ExitCode, Error> {
     // The session is declared first, so it is let go of last.
-    let (_session, mut run) = begin(app, platform, backend)?;
+    let (_session, mut run) = begin(AppRef::Borrowed(app), platform, backend)?;
 
     run.turns();
     run.finish()
@@ -335,7 +357,7 @@ pub(crate) fn run(
 /// What a run needs before its first turn: what it changes in the process, and the run with its
 /// windows open and their first frames drawn. When it fails, everything it made is taken down.
 fn begin<'a>(
-    app: &'a App,
+    app: AppRef<'a>,
     platform: Box<dyn Platform>,
     backend: Box<dyn Backend>,
 ) -> Result<(Session, Run<'a>), Error> {
@@ -362,6 +384,7 @@ fn begin<'a>(
     // Before the render thread starts, as the mailbox asks.
     mailbox.set_results_waker(platform.waker());
 
+    let inspector_enabled = app.inspector.get();
     let mut run = Run {
         app,
         platform: Some(platform),
@@ -379,10 +402,11 @@ fn begin<'a>(
         cap_frames: false,
         posted_a_frame: false,
         update_wait: update::UpdateWait::default(),
-        in_step_change: false,
-        inspector: crate::inspector::Host::new(app.inspector.get()),
+        in_step_change: Rc::new(std::cell::Cell::new(false)),
+        inspector: crate::inspector::Host::new(inspector_enabled),
         perf: crate::perf_overlay::PerfOverlay::default(),
         native_menus: app_menus::Given::default(),
+        window_in_use: false,
     };
 
     // Before the windows are made, so that what the system answers at once is what their first frame has.
@@ -577,6 +601,8 @@ impl Run<'_> {
 
         self.give_accessibility_after_frames();
         self.follow_pointer_style();
+        // Handle any app errors or panics raised in timers, lifecycle actions, updates, popups, or build().
+        self.handle_errors();
 
         // The update goes on while a window waits to build what it changed: the implicit animations (`animation`
         // modifiers) that fired in it still apply to that frame.
@@ -593,6 +619,17 @@ impl Run<'_> {
         app_frame_ended();
 
         self.settle();
+
+        // If `settle()` bound an `on_presented` callback to an already-posted frame, ensure the
+        // mailbox wakes on completion and collect any result that already landed before the flag was set.
+        if self
+            .live
+            .iter()
+            .any(|w| !w.closed && (w.state.presentation.borrow().waiting() || w.gate.is_waiting()))
+        {
+            self.mailbox.wake_for_results(true);
+            self.collect_results();
+        }
 
         // An inline renderer draws what the turn posted now, and what it reported is known at once.
         self.pump_render();
@@ -646,21 +683,44 @@ impl Run<'_> {
         }
 
         flush_effects();
+        set_frame_time(seconds_now());
+
+        if let Some(animation) = take_flush_animation() {
+            for live in self
+                .live
+                .iter_mut()
+                .filter(|w| !w.closed && w.wants_a_frame())
+            {
+                live.layout_animation = Some(animation.clone());
+            }
+        }
 
         let Some(index) = self.live_index(window) else {
+            self.handle_errors();
             return;
         };
 
         if self.live[index].closed || !self.live[index].wants_a_frame() {
+            self.handle_errors();
             return;
         }
 
         let animation = self.live[index].layout_animation.take();
         let _animated = LayoutAnimationScope::new(animation);
 
-        self.in_step_change = true;
+        struct ResetStep(Rc<std::cell::Cell<bool>>);
+        impl Drop for ResetStep {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+
+        self.in_step_change.set(true);
+        let _reset = ResetStep(self.in_step_change.clone());
         self.post_frame(index);
-        self.in_step_change = false;
+        drop(_reset);
+
+        self.handle_errors();
     }
 
     /// When a frame may be built for the window next, if it is only changed or animating: a
@@ -717,17 +777,23 @@ impl Run<'_> {
                     || w.state.close_requested.get()
                     || w.state.fullscreen.has_requests()
                     || !w.state.chrome.borrow().is_empty()
+                    || w.state.title.borrow().is_some()
                     || !w.state.popups.is_empty()
                     || !w.state.text_input.is_empty()
                     || (w.access_stale && seconds_now() >= w.access_next))
         });
+        let menus_pending = self.platform.as_deref().is_some_and(Platform::shows_menus)
+            && self.native_menus.revision != Some(self.app.menu_bar.revision());
 
         animating
             || wanted
+            || menus_pending
+            || crate::attention::has_pending()
             || presented_due
             || self.quit
             || has_lifecycle_actions()
             || has_scheduled_effects()
+            || elg_core::has_app_errors()
     }
 
     /// The next time, on the clock of `seconds_now`, that something is due: a timer, or a window that
@@ -902,8 +968,9 @@ impl Run<'_> {
             return;
         };
 
-        if !stopped {
-            // The render thread may still use them: nothing of the windows or the platform is freed.
+        if !stopped || self.window_in_use {
+            // The render thread (or an abandoned startup thread) may still use them: nothing of
+            // the windows or the platform is freed.
             std::mem::forget(platform);
 
             return;

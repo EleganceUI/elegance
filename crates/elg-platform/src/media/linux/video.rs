@@ -136,6 +136,11 @@ impl Drop for GstEngine {
 
         self.shared.stop.store(true, Ordering::Release);
 
+        // Flush the bus so `timed_pop` wakes immediately instead of stalling for `BUS_WAIT`.
+        if let Some(bus) = self.playbin.bus() {
+            bus.set_flushing(true);
+        }
+
         if let Some(thread) = self.bus.take() {
             let _ = thread.join();
         }
@@ -163,7 +168,9 @@ impl VideoEngine for GstEngine {
         } else {
             0.0
         };
-        let target = gst::ClockTime::from_nseconds((seconds * 1e9) as u64);
+        // `u64::MAX` is `GST_CLOCK_TIME_NONE` and panics in `ClockTime::from_nseconds`.
+        let ns = ((seconds * 1e9) as u64).min(gst::ClockTime::MAX.nseconds());
+        let target = gst::ClockTime::from_nseconds(ns);
 
         let _ = self
             .playbin
@@ -171,6 +178,10 @@ impl VideoEngine for GstEngine {
     }
 
     fn set_volume(&mut self, volume: f32) {
+        if !volume.is_finite() {
+            return;
+        }
+
         self.playbin
             .set_property("volume", f64::from(volume.clamp(0.0, 1.0)));
     }
@@ -253,14 +264,11 @@ fn frame_of(sample: &gst::Sample) -> Option<FrameData> {
     let mapped =
         gst_video::VideoFrameRef::from_buffer_ref_readable(sample.buffer()?, &info).ok()?;
     let strides = mapped.plane_stride();
-    let pixels = pack_nv12(
-        mapped.plane_data(0).ok()?,
-        strides[0] as usize,
-        mapped.plane_data(1).ok()?,
-        strides[1] as usize,
-        info.width() as usize,
-        info.height() as usize,
-    )?;
+    let y_data = mapped.plane_data(0).ok()?;
+    let uv_data = mapped.plane_data(1).ok()?;
+    let width = info.width() as usize;
+    let height = info.height() as usize;
+    let pixels = pack_nv12_signed(y_data, strides[0], uv_data, strides[1], width, height)?;
     let colorimetry = info.colorimetry();
 
     Some(FrameData {
@@ -335,7 +343,7 @@ impl Watcher {
         self.host.set_playing(false);
     }
 
-    /// The length is known, and so the video is ready.
+    /// The pipeline is ready (and reports duration when known, including live streams without one).
     fn measure(&self) {
         if let Some(length) = self.playbin.query_duration::<gst::ClockTime>() {
             let seconds = seconds_of(length);
@@ -344,9 +352,65 @@ impl Watcher {
                 .duration
                 .store(seconds.to_bits(), Ordering::Release);
             self.host.set_duration(seconds);
-            self.host.set_ready();
         }
+
+        self.host.set_ready();
     }
+}
+
+/// Packs NV12 planes while safely handling both positive (top-down) and negative (bottom-up)
+/// GStreamer row strides without wrapping `i32` into `usize`.
+fn pack_nv12_signed(
+    y: &[u8],
+    y_stride: i32,
+    uv: &[u8],
+    uv_stride: i32,
+    width: usize,
+    height: usize,
+) -> Option<Vec<u8>> {
+    if y_stride == 0 || uv_stride == 0 || width == 0 || height == 0 {
+        return None;
+    }
+
+    if y_stride > 0 && uv_stride > 0 {
+        return pack_nv12(y, y_stride as usize, uv, uv_stride as usize, width, height);
+    }
+
+    let y_abs = y_stride.unsigned_abs() as usize;
+    let uv_abs = uv_stride.unsigned_abs() as usize;
+    let uv_w = width.div_ceil(2).checked_mul(2)?;
+    let uv_h = height.div_ceil(2);
+
+    if y_abs < width || uv_abs < uv_w {
+        return None;
+    }
+
+    let y_need = (height - 1).checked_mul(y_abs)?.checked_add(width)?;
+    let uv_need = (uv_h - 1).checked_mul(uv_abs)?.checked_add(uv_w)?;
+
+    if y_need > y.len() || uv_need > uv.len() {
+        return None;
+    }
+
+    let mut out = Vec::with_capacity(
+        width
+            .checked_mul(height)?
+            .checked_add(uv_w.checked_mul(uv_h)?)?,
+    );
+
+    for row in 0..height {
+        let src_row = if y_stride < 0 { height - 1 - row } else { row };
+        let start = src_row * y_abs;
+        out.extend_from_slice(&y[start..start + width]);
+    }
+
+    for row in 0..uv_h {
+        let src_row = if uv_stride < 0 { uv_h - 1 - row } else { row };
+        let start = src_row * uv_abs;
+        out.extend_from_slice(&uv[start..start + uv_w]);
+    }
+
+    Some(out)
 }
 
 #[cfg(test)]

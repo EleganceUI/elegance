@@ -29,6 +29,13 @@ impl Run<'_> {
             if needs_frame {
                 self.live[index].dirty = true;
             }
+
+            #[cfg(feature = "inspector")]
+            if self.live[index].content.take_remounted()
+                && self.inspector.target() == Some(self.live[index].id)
+            {
+                self.close_inspector();
+            }
         }
     }
 
@@ -87,6 +94,7 @@ impl Run<'_> {
             .presentation
             .borrow_mut()
             .close(&mut self.closed_calls);
+        self.perf.remove_window(window.0);
 
         if open <= 1 {
             self.quit = true;

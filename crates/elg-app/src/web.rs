@@ -94,7 +94,9 @@ impl App {
         })?;
 
         // WebGPU where the browser has it, and WebGL where it has not (an old browser, a phone).
-        let backend = match InlineBackend::for_window(gpu_options(), handles).await {
+        // SAFETY: `platform` owns the page's canvas and stays alive inside `run` until teardown
+        // drops the inline backend and its surface.
+        let backend = match unsafe { InlineBackend::for_window(gpu_options(), handles) }.await {
             Ok(backend) => backend,
             Err(error) => {
                 let why = explain_missing_webgpu().await;

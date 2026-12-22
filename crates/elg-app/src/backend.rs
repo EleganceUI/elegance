@@ -4,7 +4,8 @@ use elg_core::Error;
 use elg_platform::Window;
 use elg_render::gpu::{GpuContext, GpuOptions, RawWindow, SurfacePresenter, WindowSurface};
 use elg_render::{
-    FrameMailbox, OffscreenPresenter, Prepared, Record, RenderCommand, RenderThread, WindowId,
+    FrameMailbox, OffscreenPresenter, Prepared, Record, RenderCommand, RenderThread, StartError,
+    WindowId,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -14,16 +15,28 @@ pub trait Backend {
     /// Starts the render thread, with `first` as its first window.
     ///
     /// `see_through`: whether the first window is see-through, as in [`add_window`](Self::add_window).
-    fn start(
+    ///
+    /// # Safety
+    ///
+    /// `first.1` and its display must remain valid until the returned [`RenderThread`] has removed
+    /// the window (and dropped any held images) and stopped — or forever if stopping fails or if
+    /// this returns `Err(err)` with `err.window_in_use == true`.
+    unsafe fn start(
         &mut self,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         first: (WindowId, &dyn Window),
         see_through: bool,
-    ) -> Result<RenderThread, Error>;
+    ) -> Result<RenderThread, StartError>;
 
     /// The command that adds a window the render thread shows. `see_through`: what is drawn blends
     /// with what is behind the window by its alpha, as far as the system can, as a popup's does.
-    fn add_window(
+    ///
+    /// # Safety
+    ///
+    /// `window` and its display must remain valid until the render thread that receives the
+    /// returned command has removed `id` (and dropped any held images) and stopped — or forever if
+    /// removal/stopping times out.
+    unsafe fn add_window(
         &mut self,
         id: WindowId,
         window: &dyn Window,
@@ -32,11 +45,15 @@ pub trait Backend {
 }
 
 /// The handles of a window, for the render thread.
-fn raw_window(window: &dyn Window) -> Result<RawWindow, Error> {
+///
+/// # Safety
+///
+/// The caller must keep `window` and its display alive until every surface made from the returned
+/// [`RawWindow`] has been dropped.
+unsafe fn raw_window(window: &dyn Window) -> Result<RawWindow, Error> {
     let handles = window.handles()?;
 
-    // SAFETY: the app destroys a window only after the render thread has removed it, and destroys
-    // none of its windows, nor the platform, unless the render thread has stopped.
+    // SAFETY: upheld by the caller's lifetime guarantee on `window` and its display.
     Ok(unsafe { handles.raw_window() })
 }
 
@@ -46,28 +63,28 @@ pub struct SurfaceBackend {
 }
 
 impl Backend for SurfaceBackend {
-    fn start(
+    unsafe fn start(
         &mut self,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         first: (WindowId, &dyn Window),
         see_through: bool,
-    ) -> Result<RenderThread, Error> {
-        let raw = raw_window(first.1)?;
+    ) -> Result<RenderThread, StartError> {
+        // SAFETY: upheld by `Backend::start`'s safety contract.
+        let raw = unsafe { raw_window(first.1) }?;
 
         RenderThread::start(mailbox, self.options, Some((first.0, raw)), see_through)
     }
 
-    fn add_window(
+    unsafe fn add_window(
         &mut self,
         id: WindowId,
         window: &dyn Window,
         see_through: bool,
     ) -> Result<RenderCommand, Error> {
-        Ok(RenderCommand::add_raw_window(
-            id,
-            raw_window(window)?,
-            see_through,
-        ))
+        // SAFETY: upheld by `Backend::add_window`'s safety contract.
+        let raw = unsafe { raw_window(window) }?;
+
+        Ok(RenderCommand::add_raw_window(id, raw, see_through))
     }
 }
 
@@ -95,14 +112,21 @@ impl InlineBackend {
     /// already and stay until the run has ended: the adapter is one that can show on it, which on
     /// the web is how the choice between WebGPU and WebGL is made (a canvas has one kind of
     /// context, and WebGL has no adapter without a canvas).
-    pub async fn for_window(
+    ///
+    /// # Safety
+    ///
+    /// `handles` must name a valid, live window and display that remain alive until this
+    /// `InlineBackend` and every surface created from it have been dropped, and this must be
+    /// called on a thread permitted by the window system to create a surface from `handles`.
+    pub async unsafe fn for_window(
         options: GpuOptions,
         handles: elg_platform::Handles,
     ) -> Result<Self, Error> {
-        // SAFETY: the caller keeps the window, which the platform made, until the run has ended.
+        // SAFETY: upheld by `InlineBackend::for_window`'s safety contract.
         let raw = unsafe { handles.raw_window() };
         let (context, surface) = GpuContext::new_for_surface_async(options, |instance| {
-            match raw.make_surface(instance) {
+            // SAFETY: upheld by `InlineBackend::for_window`'s safety contract.
+            match unsafe { raw.make_surface(instance) } {
                 Ok(surface) => Some(surface),
                 Err(error) => {
                     elg_core::log_warning(&format!("no surface for the window: {error}"));
@@ -140,13 +164,14 @@ impl InlineBackend {
 }
 
 impl Backend for InlineBackend {
-    fn start(
+    unsafe fn start(
         &mut self,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         first: (WindowId, &dyn Window),
         see_through: bool,
-    ) -> Result<RenderThread, Error> {
-        let raw = raw_window(first.1)?;
+    ) -> Result<RenderThread, StartError> {
+        // SAFETY: upheld by `Backend::start`'s safety contract.
+        let raw = unsafe { raw_window(first.1) }?;
         let context = self.context.take().ok_or_else(|| {
             Error::new(
                 elg_core::ErrorKind::Usage,
@@ -156,27 +181,26 @@ impl Backend for InlineBackend {
         let presenter =
             SurfacePresenter::new(&context, raw, self.surface.take())?.transparent(see_through);
 
-        RenderThread::start_inline(
+        Ok(RenderThread::start_inline(
             mailbox,
             Prepared {
                 context,
                 first: Some((first.0, Box::new(presenter))),
             },
             self.recover_lost_device,
-        )
+        )?)
     }
 
-    fn add_window(
+    unsafe fn add_window(
         &mut self,
         id: WindowId,
         window: &dyn Window,
         see_through: bool,
     ) -> Result<RenderCommand, Error> {
-        Ok(RenderCommand::add_raw_window(
-            id,
-            raw_window(window)?,
-            see_through,
-        ))
+        // SAFETY: upheld by `Backend::add_window`'s safety contract.
+        let raw = unsafe { raw_window(window) }?;
+
+        Ok(RenderCommand::add_raw_window(id, raw, see_through))
     }
 }
 
@@ -227,12 +251,12 @@ impl OffscreenBackend {
 }
 
 impl Backend for OffscreenBackend {
-    fn start(
+    unsafe fn start(
         &mut self,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         first: (WindowId, &dyn Window),
         _see_through: bool,
-    ) -> Result<RenderThread, Error> {
+    ) -> Result<RenderThread, StartError> {
         let id = first.0;
         let presenter = self.presenter(id);
         let options = self.options;
@@ -243,18 +267,18 @@ impl Backend for OffscreenBackend {
                 first: Some((id, Box::new(presenter))),
             };
 
-            return RenderThread::start_inline(mailbox, prepared, true);
+            return Ok(RenderThread::start_inline(mailbox, prepared, true)?);
         }
 
-        RenderThread::start_with_context(mailbox, move || {
+        Ok(RenderThread::start_with_context(mailbox, move || {
             Ok(Prepared {
                 context: elg_render::gpu::GpuContext::new(options)?,
                 first: Some((id, Box::new(presenter))),
             })
-        })
+        })?)
     }
 
-    fn add_window(
+    unsafe fn add_window(
         &mut self,
         id: WindowId,
         _window: &dyn Window,

@@ -176,7 +176,7 @@ fn pick_adapter(
 /// The instance. On a page it is one that has the browser's WebGPU when it gives adapters, and WebGL
 /// when it does not (a canvas gets one kind of context, so this is decided before it has either).
 #[cfg(target_arch = "wasm32")]
-async fn new_instance() -> wgpu::Instance {
+async fn new_instance(_prefer_software: bool) -> wgpu::Instance {
     wgpu::util::new_instance_with_webgpu_detection(
         wgpu::InstanceDescriptor::new_without_display_handle_from_env(),
     )
@@ -184,8 +184,57 @@ async fn new_instance() -> wgpu::Instance {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-async fn new_instance() -> wgpu::Instance {
-    wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env())
+fn native_backend() -> wgpu::Backends {
+    match elg_core::Os::current() {
+        elg_core::Os::Windows => wgpu::Backends::DX12,
+        elg_core::Os::MacOs => wgpu::Backends::METAL,
+        elg_core::Os::Linux => wgpu::Backends::VULKAN,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn instance_descriptor(backends: Option<wgpu::Backends>) -> wgpu::InstanceDescriptor {
+    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+
+    // Creating an instance with `Backends::all()` loads every installed GPU driver stack (Vulkan,
+    // OpenGL, DX12) into the process even though only one API is used. Prefer the OS native API
+    // unless `WGPU_BACKEND` was explicitly requested.
+    if std::env::var_os("WGPU_BACKEND").is_none()
+        && let Some(backends) = backends
+    {
+        desc.backends = backends;
+    }
+
+    // Elegance ships FXC-compiled built-in shaders on Windows; avoid loading an external
+    // `dxcompiler.dll` from PATH (which wastes ~20 MB and misses the shipped FXC shader cache)
+    // unless DXC was compiled in or explicitly requested via `WGPU_DX12_COMPILER`.
+    #[cfg(not(feature = "dxc"))]
+    if std::env::var_os("WGPU_DX12_COMPILER").is_none() {
+        desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;
+    }
+
+    desc
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn new_instance(prefer_software: bool) -> wgpu::Instance {
+    if std::env::var_os("WGPU_BACKEND").is_none() {
+        let native = native_backend();
+        let instance = wgpu::Instance::new(instance_descriptor(Some(native)));
+        let adapters = instance.enumerate_adapters(native).await;
+        let has_match = if prefer_software {
+            adapters
+                .iter()
+                .any(|adapter| adapter.get_info().device_type == wgpu::DeviceType::Cpu)
+        } else {
+            !adapters.is_empty()
+        };
+        if has_match {
+            return instance;
+        }
+    }
+
+    wgpu::Instance::new(instance_descriptor(None))
 }
 
 async fn pick_adapter_async(
@@ -296,12 +345,21 @@ async fn open_device_async(
     // the adapter has them.
     let wanted = wgpu::Features::PIPELINE_CACHE | wgpu::Features::TIMESTAMP_QUERY;
 
+    // What WebGPU promises, held down to what the adapter can do: WebGL has no compute shaders and
+    // smaller limits, and asking for more than an adapter has is an error.
+    let mut required_limits = wgpu::Limits::default().or_worse_values_from(&adapter.limits());
+    // DX12 preallocates a shader-visible + CPU CBV/SRV/UAV descriptor heap sized to
+    // `max_non_sampler_bindings` (~61 MiB for the default 1,000,000). Cap it to 32,768 (~2 MiB)
+    // which is far above what UI scenes hold simultaneously while saving ~59 MiB per device.
+    required_limits.max_non_sampler_bindings = required_limits.max_non_sampler_bindings.min(32_768);
+
     let descriptor = wgpu::DeviceDescriptor {
         label: Some("elegance"),
         required_features: adapter.features() & wanted,
-        // What WebGPU promises, held down to what the adapter can do: WebGL has no compute shaders and
-        // smaller limits, and asking for more than an adapter has is an error.
-        required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
+        required_limits,
+        // Favor smaller GPU suballocator blocks (8 MiB device / 4 MiB host instead of 128 / 64 MiB)
+        // so UI windows do not commit hundreds of megabytes of unused driver heaps.
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
         ..Default::default()
     };
 
@@ -360,6 +418,7 @@ fn can_draw_full_effects(
 
         features.allowed_usages.contains(Usages::RENDER_ATTACHMENT)
             && features.flags.contains(Flags::BLENDABLE)
+            && features.flags.contains(Flags::FILTERABLE)
     };
     let mask = features(super::MASK_FORMAT);
 
@@ -444,7 +503,7 @@ impl GpuContext {
         let instance = {
             let _zone = elg_core::profile::Zone::new("make the GPU instance");
 
-            new_instance().await
+            new_instance(options.prefer_software).await
         };
 
         let surface = make_surface(&instance);
@@ -768,7 +827,7 @@ mod tests {
         let flags = if format == crate::gpu::MASK_FORMAT {
             Flags::MULTISAMPLE_X4
         } else {
-            Flags::BLENDABLE
+            Flags::BLENDABLE | Flags::FILTERABLE
         };
 
         features(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING, flags)

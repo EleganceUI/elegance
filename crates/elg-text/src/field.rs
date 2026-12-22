@@ -63,8 +63,9 @@ impl GlyphField {
     }
 }
 
-/// The largest side of a glyph field, in pixels.
-const MAX_FIELD_SIDE: u32 = 4096;
+/// The largest side of a glyph field, in pixels (bounded below `atlas::MAX_SIDE = 2048` so a
+/// crafted font cannot trigger a multi-second rasterization that the atlas unconditionally rejects).
+pub(crate) const MAX_FIELD_SIDE: u32 = 1024;
 
 /// Where a glyph's outline sits in its field: its size in font units and the scale and offset that
 /// take font units to field pixels.
@@ -79,18 +80,34 @@ struct Placement {
 
 impl Placement {
     fn new(bbox: ttf_parser::Rect, units_per_em: f64) -> Option<Self> {
-        let scale = f64::from(FIELD_EM_PIXELS) / units_per_em;
-        let pad = f64::from(FIELD_PADDING);
+        if !units_per_em.is_finite() || units_per_em <= 0.0 {
+            return None;
+        }
 
         let (x_min, y_min) = (f64::from(bbox.x_min), f64::from(bbox.y_min));
         let (x_max, y_max) = (f64::from(bbox.x_max), f64::from(bbox.y_max));
 
-        let width = ((x_max - x_min) * scale + 2.0 * pad).ceil() as u32;
-        let height = ((y_max - y_min) * scale + 2.0 * pad).ceil() as u32;
-
-        if width == 0 || height == 0 || width > MAX_FIELD_SIDE || height > MAX_FIELD_SIDE {
+        if x_max <= x_min || y_max <= y_min {
             return None;
         }
+
+        let scale = f64::from(FIELD_EM_PIXELS) / units_per_em;
+        let pad = f64::from(FIELD_PADDING);
+        let raw_w = ((x_max - x_min) * scale + 2.0 * pad).ceil();
+        let raw_h = ((y_max - y_min) * scale + 2.0 * pad).ceil();
+
+        if !raw_w.is_finite()
+            || !raw_h.is_finite()
+            || raw_w <= 0.0
+            || raw_h <= 0.0
+            || raw_w > f64::from(MAX_FIELD_SIDE)
+            || raw_h > f64::from(MAX_FIELD_SIDE)
+        {
+            return None;
+        }
+
+        let width = raw_w as u32;
+        let height = raw_h as u32;
 
         Some(Self {
             width,
@@ -135,7 +152,7 @@ fn multi_channel(shape: Shape<Contour>, place: &Placement) -> Vec<u8> {
     flip_rows(field.as_raw(), place.width, place.height)
 }
 
-/// A single-channel field, copied into all four channels.
+/// A single-channel field, expanded directly into RGBA in flipped row order.
 fn single_channel(shape: &Shape<Contour>, place: &Placement) -> Vec<u8> {
     let prepared = shape.prepare();
 
@@ -144,13 +161,18 @@ fn single_channel(shape: &Shape<Contour>, place: &Placement) -> Vec<u8> {
     generate_sdf(&prepared, f64::from(FIELD_RANGE), &mut field);
     correct_sign_sdf(&mut field, &prepared, FillRule::Nonzero);
 
-    let mut rgba = Vec::with_capacity(field.as_raw().len() * 4);
+    let width = place.width as usize;
+    let height = place.height as usize;
+    let mut flipped = vec![0_u8; width * height * 4];
 
-    for &distance in field.as_raw() {
-        rgba.extend_from_slice(&[distance; 4]);
+    for (y, source) in field.as_raw().chunks_exact(width).enumerate() {
+        let row = &mut flipped[(height - 1 - y) * width * 4..(height - y) * width * 4];
+        for (x, &distance) in source.iter().enumerate() {
+            row[x * 4..x * 4 + 4].copy_from_slice(&[distance; 4]);
+        }
     }
 
-    flip_rows(&rgba, place.width, place.height)
+    flipped
 }
 
 impl FontLibrary {
@@ -165,7 +187,7 @@ impl FontLibrary {
         let bbox = face.glyph_bounding_box(id)?;
         let place = Placement::new(bbox, f64::from(loaded.metrics.units_per_em))?;
 
-        let mut shape = fdsm_ttf_parser::load_shape_from_face(&face, id)?;
+        let mut shape = fdsm_ttf_parser::load_shape_from_face(face, id)?;
         shape.transform(&place.transform());
 
         let rgba = match kind {

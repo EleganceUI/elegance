@@ -16,12 +16,12 @@ pub enum Step {
 pub struct SteppedRun {
     // Dropped in this order: the run, and then what it changed in the process.
     run: Option<Run<'static>>,
-    _session: Session,
-    _running: RunningFlag,
+    _session: Option<Session>,
+    _running: Option<RunningFlag>,
 }
 
 /// Puts back the flag that says the app is running.
-struct RunningFlag(&'static App);
+struct RunningFlag(Rc<App>);
 
 impl Drop for RunningFlag {
     fn drop(&mut self) {
@@ -35,24 +35,23 @@ impl App {
     /// of its own: the platform may not wait ([`Platform::can_wait`]), and the backend may draw on the
     /// thread of the host ([`InlineBackend`](crate::InlineBackend)).
     ///
-    /// The app is kept for as long as the process: a run borrows it, and a page has one app. It
-    /// does not look for system fonts: the app brings the fonts that text is laid out with.
+    /// It does not look for system fonts: the app brings the fonts that text is laid out with.
     pub fn start_stepped(
         self,
         platform: Box<dyn Platform>,
         backend: Box<dyn Backend>,
     ) -> Result<SteppedRun, Error> {
-        let app: &'static App = Box::leak(Box::new(self));
+        let app = Rc::new(self);
 
         app.running.set(true);
 
-        let running = RunningFlag(app);
-        let (session, run) = begin(app, platform, backend)?;
+        let running = RunningFlag(app.clone());
+        let (session, run) = begin(AppRef::Shared(app), platform, backend)?;
 
         Ok(SteppedRun {
             run: Some(run),
-            _session: session,
-            _running: running,
+            _session: Some(session),
+            _running: Some(running),
         })
     }
 }
@@ -79,8 +78,12 @@ impl SteppedRun {
 
         if run.quit {
             let run = self.run.take().expect("the run is there");
+            let result = run.finish();
 
-            return Step::Finished(run.finish());
+            self._session = None;
+            self._running = None;
+
+            return Step::Finished(result);
         }
 
         Step::Next(next)

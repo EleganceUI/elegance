@@ -24,9 +24,14 @@ impl Backend for Metal {
     }
 
     fn open(&self, adapter: &wgpu::Adapter) -> Result<Opened, Error> {
+        let mut required_limits = wgpu::Limits::default().or_worse_values_from(&adapter.limits());
+        required_limits.max_non_sampler_bindings =
+            required_limits.max_non_sampler_bindings.min(32_768);
+
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("eleganceui-wgpu"),
-            required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
+            required_limits,
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
             ..Default::default()
         };
         let (device, queue) = ready(adapter.request_device(&descriptor))?.map_err(Error::device)?;

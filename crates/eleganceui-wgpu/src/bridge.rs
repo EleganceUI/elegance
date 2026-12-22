@@ -11,8 +11,11 @@ use eleganceui::GpuImage;
 /// of the UI, where [`Bridge::new`] returns it.
 pub struct Bridge {
     device: wgpu::Device,
-    engine: Engine,
+    pub(crate) engine: Engine,
+    pub(crate) staging_belt: wgpu::util::StagingBelt,
 }
+
+const STAGING_CHUNK_BYTES: u64 = 64 * 1024;
 
 impl Bridge {
     /// Opens a device of its own on `adapter`, and makes the image to show its frames in.
@@ -25,6 +28,7 @@ impl Bridge {
         let opened = backend_for(adapter)?.open(adapter)?;
         let (engine, image) = Engine::new(opened.producer, config)?;
         let bridge = Self {
+            staging_belt: wgpu::util::StagingBelt::new(opened.device.clone(), STAGING_CHUNK_BYTES),
             device: opened.device,
             engine,
         };
@@ -55,7 +59,11 @@ impl Bridge {
         // SAFETY: as the caller promises.
         let producer = unsafe { backend.attach(&device, &queue) }?;
         let (engine, image) = Engine::new(producer, config)?;
-        let bridge = Self { device, engine };
+        let bridge = Self {
+            staging_belt: wgpu::util::StagingBelt::new(device.clone(), STAGING_CHUNK_BYTES),
+            device,
+            engine,
+        };
 
         Ok((bridge, image))
     }

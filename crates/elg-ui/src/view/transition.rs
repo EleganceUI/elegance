@@ -208,6 +208,11 @@ impl TreeRef {
             element.progress.set(0.0, Some(animation));
         });
 
+        if started.is_some() {
+            // End child owned scopes immediately while the element animates out.
+            self.end_subtree_scopes(id);
+        }
+
         self.invalidate_paint(id);
 
         started.is_some()
@@ -253,7 +258,10 @@ impl ViewNode for TransitionNode {
         let id = context
             .tree()
             .insert(TransitionElement::new(self.transition));
-        let content = self.content.lower(context);
+
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 

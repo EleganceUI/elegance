@@ -1,5 +1,6 @@
 //! One frame of the Vulkan backend: its texture, its submission and its payload.
 
+use super::super::scopes::Scopes;
 use super::allocation::Allocation;
 use super::signal::Signal;
 use super::{HANDOVER, Hal, IMAGE_USAGE, release};
@@ -9,7 +10,6 @@ use ash::vk;
 use eleganceui::NativeFrame;
 use elg_platform::gpu_image::VulkanOpaqueFd;
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 /// How long the GPU is waited for to finish the work of a frame.
@@ -104,6 +104,8 @@ fn wrap(allocation: &Arc<Allocation>, config: &Config) -> Result<wgpu::Texture, 
 
     drop(hal);
 
+    let scopes = Scopes::push(&context.device);
+
     // SAFETY: the texture is of this device and was made as `desc` says; it is not initialized,
     // and the image is in the layout `UNDEFINED`, which `UNINITIALIZED` stands for.
     let texture = unsafe {
@@ -115,40 +117,11 @@ fn wrap(allocation: &Arc<Allocation>, config: &Config) -> Result<wgpu::Texture, 
         )
     };
 
+    scopes.finish()?;
+
     debug_assert!(IMAGE_USAGE.contains(vk::ImageUsageFlags::SAMPLED));
 
     Ok(texture)
-}
-
-/// Error scopes of the device around one submission, popped to say what went wrong in it.
-struct Scopes(Vec<wgpu::ErrorScopeGuard>);
-
-impl Scopes {
-    fn push(device: &wgpu::Device) -> Self {
-        Self(vec![
-            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
-            device.push_error_scope(wgpu::ErrorFilter::Validation),
-        ])
-    }
-
-    /// The first error, if there was one. A scope that is not finished counts as an error.
-    fn finish(mut self) -> Result<(), Error> {
-        let mut first = None;
-
-        while let Some(scope) = self.0.pop() {
-            let mut future = std::pin::pin!(scope.pop());
-            let mut context = Context::from_waker(Waker::noop());
-            let found = match future.as_mut().poll(&mut context) {
-                Poll::Ready(None) => None,
-                Poll::Ready(Some(error)) => Some(error.to_string()),
-                Poll::Pending => Some("an error scope of the device is not finished".into()),
-            };
-
-            first = first.or(found);
-        }
-
-        first.map_or(Ok(()), |error| Err(Error::Device(error)))
-    }
 }
 
 /// A signal that is staged on the queue for the next submission, taken back if it is not used.
@@ -326,6 +299,9 @@ impl Drop for VulkanFrame {
         if self.submitted.is_some() && !self.finished && self.wait().is_err() {
             // The GPU may still use the image and signal the semaphore: they are never destroyed.
             std::mem::forget(self.allocation.clone());
+            if let Some(signal) = self.signal.take() {
+                std::mem::forget(signal);
+            }
         }
     }
 }

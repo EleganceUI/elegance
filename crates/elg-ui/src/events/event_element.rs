@@ -175,8 +175,6 @@ struct Handled {
     after: Option<AfterLower>,
     /// Set in the environment of the content.
     mark: Option<MarkContent>,
-    /// The element that takes focus shows none with a ring: its look says it.
-    no_ring: bool,
 }
 
 // TODO(update): update in place (`ViewNode::update`): swap the handlers, keeping what they track (a press, a drag, the
@@ -184,7 +182,7 @@ struct Handled {
 impl ViewNode for Handled {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let handler = (self.make)(context);
-        let focus = untrack(|| Ring::focus_of(context.environment())).filter(|_| !self.no_ring);
+        let focus = untrack(|| Ring::focus_of(context.environment()));
         let drags_window = handler.borrow().drags_window();
 
         let id = context.tree().insert(EventElement {
@@ -264,21 +262,6 @@ pub(crate) fn handled(
         make: Rc::new(make),
         after: None,
         mark: None,
-        no_ring: false,
-    })
-}
-
-/// The same, with no focus ring around the element when it has focus.
-pub(crate) fn handled_no_ring(
-    content: impl IntoView,
-    make: impl Fn(&LowerContext) -> HandlerRef + 'static,
-) -> View {
-    View::new(Handled {
-        content: content.into_view(),
-        make: Rc::new(make),
-        after: None,
-        mark: None,
-        no_ring: true,
     })
 }
 
@@ -293,7 +276,6 @@ pub(crate) fn handled_then(
         make: Rc::new(make),
         after: Some(Rc::new(after)),
         mark: None,
-        no_ring: false,
     })
 }
 
@@ -308,6 +290,5 @@ pub(crate) fn handled_marking(
         make: Rc::new(make),
         after: None,
         mark: Some(mark),
-        no_ring: false,
     })
 }

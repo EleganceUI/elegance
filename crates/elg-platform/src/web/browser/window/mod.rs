@@ -340,7 +340,18 @@ impl State {
 
 /// The size in device pixels of something `size` points large: at least one pixel each way.
 fn pixels_of(size: (f32, f32), scale: f32) -> (u32, u32) {
-    let pixels = |points: f32| (points * scale).round().clamp(1.0, 16384.0) as u32;
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let pixels = |points: f32| {
+        if points.is_finite() {
+            (points * scale).round().clamp(1.0, 16384.0) as u32
+        } else {
+            1
+        }
+    };
 
     (pixels(size.0), pixels(size.1))
 }

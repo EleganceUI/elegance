@@ -39,9 +39,12 @@ pub(super) fn open_device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu
     }
 
     let semaphores = capabilities.supports_extension(SEMAPHORE_FD);
+    let mut required_limits = wgpu::Limits::default().or_worse_values_from(&adapter.limits());
+    required_limits.max_non_sampler_bindings = required_limits.max_non_sampler_bindings.min(32_768);
     let descriptor = wgpu::DeviceDescriptor {
         label: Some("eleganceui-wgpu"),
-        required_limits: wgpu::Limits::default().or_worse_values_from(&adapter.limits()),
+        required_limits,
+        memory_hints: wgpu::MemoryHints::MemoryUsage,
         ..Default::default()
     };
     let add = Box::new(

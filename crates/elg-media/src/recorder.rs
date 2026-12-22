@@ -1,6 +1,6 @@
 //! Recording sound from a microphone.
 
-use crate::decode::{Resampler, remix};
+use crate::decode::{Resampler, remix_into};
 use crate::devices::input_device;
 use crate::remote::{Remote, RemoteSetter};
 use crate::wav::encode_wav;
@@ -8,10 +8,14 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use elg_core::{Error, log_warning, ui_tasks::deliver_foreign_exception};
 use std::cell::RefCell;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::Duration;
+
+/// Default maximum kept sample count (~256 MiB of f32 samples).
+const DEFAULT_MAX_SAMPLES: usize = 64 * 1024 * 1024;
 
 /// Called with each block of samples that is recorded, on the audio thread, interleaved.
 pub type SamplesFn = Box<dyn FnMut(&[f32]) + Send>;
@@ -30,6 +34,8 @@ pub struct AudioRecorderOptions {
     /// Whether the samples are kept, for `samples`, `wav` and `duration`. Without it they only go to
     /// `on_samples`, and memory does not grow.
     pub keeps_samples: bool,
+    /// Maximum number of samples kept in memory when `keeps_samples` is true. `None` is unbounded.
+    pub max_samples: Option<usize>,
 }
 
 impl Default for AudioRecorderOptions {
@@ -40,6 +46,7 @@ impl Default for AudioRecorderOptions {
             channels: 1,
             on_samples: None,
             keeps_samples: true,
+            max_samples: Some(DEFAULT_MAX_SAMPLES),
         }
     }
 }
@@ -48,12 +55,15 @@ struct Shared {
     rate: u32,
     channels: usize,
     keeps: bool,
+    max_samples: Option<usize>,
     samples: Mutex<Vec<f32>>,
     /// The loudest sample since the last look, as the bits of an f32.
     peak: AtomicU32,
     on_samples: Mutex<Option<SamplesFn>>,
     failed: AtomicBool,
     recording: AtomicBool,
+    /// Incremented on every `start` and `stop` so stale updates from an older session are ignored.
+    generation: AtomicU64,
 }
 
 /// A microphone, recorded to memory. Making one does not open the microphone: `start` does.
@@ -66,6 +76,8 @@ struct RecorderInner {
     shared: Arc<Shared>,
     /// Tells the thread of the recording in progress, if any, to stop.
     stop: RefCell<Option<Sender<()>>>,
+    /// Previous or active recorder thread, joined by the next session before opening the device.
+    thread: RefCell<Option<JoinHandle<()>>>,
     device_id: String,
     recording: Remote<bool>,
     duration: Remote<f64>,
@@ -75,6 +87,7 @@ struct RecorderInner {
 
 impl Drop for RecorderInner {
     fn drop(&mut self) {
+        self.shared.generation.fetch_add(1, Ordering::AcqRel);
         self.shared.recording.store(false, Ordering::Release);
 
         if let Some(stop) = self.stop.get_mut().take() {
@@ -89,16 +102,19 @@ impl AudioRecorder {
             rate: options.sample_rate.clamp(8000, 192_000),
             channels: usize::from(options.channels.clamp(1, 2)),
             keeps: options.keeps_samples,
+            max_samples: options.max_samples,
             samples: Mutex::new(Vec::new()),
             peak: AtomicU32::new(0),
             on_samples: Mutex::new(options.on_samples),
             failed: AtomicBool::new(false),
             recording: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
         });
         Self {
             inner: std::rc::Rc::new(RecorderInner {
                 shared,
                 stop: RefCell::new(None),
+                thread: RefCell::new(None),
                 device_id: options.device_id,
                 recording: Remote::new(false),
                 duration: Remote::new(0.0),
@@ -120,37 +136,39 @@ impl AudioRecorder {
         inner.error.set(String::new());
 
         let (stop, commands) = channel();
-        let (opened, heard) = channel();
+        let previous = inner.thread.borrow_mut().take();
         let shared = inner.shared.clone();
-        let error = inner.error.setter();
+        let generation = shared.generation.fetch_add(1, Ordering::AcqRel) + 1;
         let device_id = inner.device_id.clone();
-        let updates = (inner.duration.setter(), inner.level.setter());
+        let setters = SessionSetters {
+            recording: inner.recording.setter(),
+            duration: inner.duration.setter(),
+            level: inner.level.setter(),
+            error: inner.error.setter(),
+        };
 
         // The thread looks at this flag as it starts, so it is set before the thread is.
         shared.recording.store(true, Ordering::Release);
 
         let spawned = std::thread::Builder::new()
             .name("Elegance recorder".to_owned())
-            .spawn(move || run_input(shared, device_id, commands, error, opened, updates));
+            .spawn(move || run_input(shared, generation, previous, device_id, commands, setters));
 
-        if spawned.is_err() {
-            inner.shared.recording.store(false, Ordering::Release);
-            inner.error.set("can't start the microphone".to_owned());
-
-            return;
-        }
-
-        // Whether the microphone opened is known at once, so that `start` can say it.
-        if heard.recv().unwrap_or(false) {
-            inner.recording.set(true);
-            *inner.stop.borrow_mut() = Some(stop);
-        } else {
-            inner.shared.recording.store(false, Ordering::Release);
+        match spawned {
+            Ok(handle) => {
+                *inner.stop.borrow_mut() = Some(stop);
+                *inner.thread.borrow_mut() = Some(handle);
+            }
+            Err(_) => {
+                inner.shared.recording.store(false, Ordering::Release);
+                inner.error.set("can't start the microphone".to_owned());
+            }
         }
     }
 
     /// Stops the microphone. What was recorded stays.
     pub fn stop(&self) {
+        self.inner.shared.generation.fetch_add(1, Ordering::AcqRel);
         self.inner.shared.recording.store(false, Ordering::Release);
 
         if let Some(stop) = self.inner.stop.borrow_mut().take() {
@@ -176,7 +194,7 @@ impl AudioRecorder {
             .shared
             .samples
             .lock()
-            .expect("recorded samples")
+            .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.inner.duration.set(0.0);
     }
@@ -187,7 +205,7 @@ impl AudioRecorder {
             .shared
             .samples
             .lock()
-            .expect("recorded samples")
+            .unwrap_or_else(|e| e.into_inner())
             .len()
             / self.inner.shared.channels;
 
@@ -227,14 +245,21 @@ impl AudioRecorder {
             .shared
             .samples
             .lock()
-            .expect("recorded samples")
+            .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
 
     /// The recording as a WAV file of 16 bit PCM.
     pub fn wav(&self) -> Vec<u8> {
+        let samples = self
+            .inner
+            .shared
+            .samples
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+
         encode_wav(
-            &self.samples(),
+            &samples,
             self.inner.shared.rate,
             self.inner.shared.channels as u16,
         )
@@ -254,22 +279,48 @@ impl AudioRecorder {
     }
 }
 
-type Updates = (RemoteSetter<f64>, RemoteSetter<f32>);
+struct SessionSetters {
+    recording: RemoteSetter<bool>,
+    duration: RemoteSetter<f64>,
+    level: RemoteSetter<f32>,
+    error: RemoteSetter<String>,
+}
 
-/// Opens the microphone on this thread, tells `opened` whether it did, and records until told to
-/// stop.
+fn is_current(shared: &Shared, generation: u64) -> bool {
+    shared.recording.load(Ordering::Acquire)
+        && shared.generation.load(Ordering::Acquire) == generation
+}
+
+/// Opens the microphone on this thread and records until told to stop.
 fn run_input(
     shared: Arc<Shared>,
+    generation: u64,
+    previous: Option<JoinHandle<()>>,
     device_id: String,
     commands: std::sync::mpsc::Receiver<()>,
-    error: RemoteSetter<String>,
-    opened: Sender<bool>,
-    (duration, level): Updates,
+    setters: SessionSetters,
 ) {
-    let fail = |message: &str| {
-        error.set(message.to_owned());
+    // Wait for any previous recording session to release the device before opening a new one.
+    if let Some(handle) = previous {
+        let _ = handle.join();
+    }
 
-        let _ = opened.send(false);
+    if !is_current(&shared, generation) {
+        return;
+    }
+
+    let fail = |message: &str| {
+        if is_current(&shared, generation) {
+            shared.recording.store(false, Ordering::Release);
+            let check = shared.clone();
+            setters.error.set_if(message.to_owned(), move || {
+                check.generation.load(Ordering::Acquire) == generation
+            });
+            let check = shared.clone();
+            setters.recording.set_if(false, move || {
+                check.generation.load(Ordering::Acquire) == generation
+            });
+        }
     };
     let Some(device) = input_device(&device_id) else {
         fail(if device_id.is_empty() {
@@ -287,28 +338,52 @@ fn run_input(
         return;
     };
 
+    if !is_current(&shared, generation) {
+        return;
+    }
+
     if stream.play().is_err() {
         fail("can't start the microphone");
 
         return;
     }
 
-    let _ = opened.send(true);
+    let check = shared.clone();
+    setters
+        .recording
+        .set_if(true, move || is_current(&check, generation));
 
     // Every so often what the UI thread shows is brought up to date.
     loop {
         match commands.recv_timeout(Duration::from_millis(66)) {
             Ok(()) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                let frames =
-                    shared.samples.lock().expect("recorded samples").len() / shared.channels;
+                if !is_current(&shared, generation) {
+                    break;
+                }
 
-                duration.set(frames as f64 / f64::from(shared.rate));
-                level.set(f32::from_bits(shared.peak.swap(0, Ordering::AcqRel)).clamp(0.0, 1.0));
+                let frames = shared
+                    .samples
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .len()
+                    / shared.channels;
+
+                let check = shared.clone();
+                setters
+                    .duration
+                    .set_if(frames as f64 / f64::from(shared.rate), move || {
+                        is_current(&check, generation)
+                    });
+                let check = shared.clone();
+                setters.level.set_if(
+                    f32::from_bits(shared.peak.swap(0, Ordering::AcqRel)).clamp(0.0, 1.0),
+                    move || is_current(&check, generation),
+                );
             }
         }
 
-        if !shared.recording.load(Ordering::Acquire) {
+        if !is_current(&shared, generation) {
             break;
         }
     }
@@ -327,14 +402,21 @@ fn build(device: &cpal::Device, shared: Arc<Shared>) -> Option<cpal::Stream> {
         .unwrap_or_else(|| config.with_max_sample_rate());
     let device_channels = usize::from(config.channels());
     let mut resampler = Resampler::new(config.sample_rate().0, shared.rate, shared.channels as u16);
+    let mut mixed = Vec::with_capacity(4096 * shared.channels);
+    let mut block = Vec::with_capacity(4096 * shared.channels);
 
     device
         .build_input_stream(
             &config.config(),
             move |data: &[f32], _| {
-                let mixed = remix(data, device_channels as u16, shared.channels as u16);
-                let mut block = Vec::with_capacity(mixed.len());
-
+                mixed.clear();
+                remix_into(
+                    data,
+                    device_channels as u16,
+                    shared.channels as u16,
+                    &mut mixed,
+                );
+                block.clear();
                 resampler.process(&mixed, &mut block);
                 take(&shared, &block);
             },
@@ -363,23 +445,27 @@ fn take(shared: &Shared, block: &[f32]) {
         }
     }
 
-    if shared.keeps {
-        shared
-            .samples
-            .lock()
-            .expect("recorded samples")
-            .extend_from_slice(block);
+    if shared.keeps
+        && let Ok(mut samples) = shared.samples.try_lock()
+    {
+        if let Some(limit) = shared.max_samples {
+            let room = limit.saturating_sub(samples.len());
+            let take_len = (room / shared.channels) * shared.channels;
+            let n = block.len().min(take_len);
+            if n > 0 {
+                samples.extend_from_slice(&block[..n]);
+            }
+        } else {
+            samples.extend_from_slice(block);
+        }
     }
 
     if shared.failed.load(Ordering::Acquire) {
         return;
     }
 
-    if let Some(function) = shared
-        .on_samples
-        .lock()
-        .expect("a samples function")
-        .as_mut()
+    if let Ok(mut guard) = shared.on_samples.try_lock()
+        && let Some(function) = guard.as_mut()
     {
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| function(block)));
 
@@ -462,6 +548,7 @@ mod tests {
             rate: 8000,
             channels: 1,
             keeps: true,
+            max_samples: Some(DEFAULT_MAX_SAMPLES),
             samples: Mutex::new(Vec::new()),
             peak: AtomicU32::new(0),
             on_samples: Mutex::new(Some(Box::new(move |block: &[f32]| {
@@ -469,6 +556,7 @@ mod tests {
             }))),
             failed: AtomicBool::new(false),
             recording: AtomicBool::new(true),
+            generation: AtomicU64::new(0),
         };
 
         take(&shared, &[0.1, -0.7, 0.3]);
@@ -485,11 +573,13 @@ mod tests {
                 rate: 8000,
                 channels: 1,
                 keeps: false,
+                max_samples: Some(DEFAULT_MAX_SAMPLES),
                 samples: Mutex::new(Vec::new()),
                 peak: AtomicU32::new(0),
                 on_samples: Mutex::new(None),
                 failed: AtomicBool::new(false),
                 recording: AtomicBool::new(true),
+                generation: AtomicU64::new(0),
             }
         };
 

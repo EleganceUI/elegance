@@ -52,5 +52,7 @@ impl DesktopBackend for WindowsDesktop {
 
     fn end_session(&self) {
         tray::remove_all();
+        taskbar::end_session();
+        notifications::end_session();
     }
 }

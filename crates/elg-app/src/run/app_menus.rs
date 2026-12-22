@@ -7,7 +7,7 @@ use elg_ui::{MenuRequest, MenuSource};
 /// The menus that the system was given.
 #[derive(Default)]
 pub(super) struct Given {
-    revision: Option<u64>,
+    pub(super) revision: Option<u64>,
     source: Option<MenuSource>,
 }
 
@@ -46,9 +46,18 @@ impl Run<'_> {
         let Some(source) = self.native_menus.source.clone() else {
             return;
         };
+
+        set_frame_time(seconds_now());
+
         let bar = self.app.menu_bar.clone();
 
-        run_app_code(AppCode::EventHandler, || bar.choose(&source, id));
+        {
+            let _defer = elg_reactive::DeferEffects::new();
+
+            run_app_code(AppCode::EventHandler, || bar.choose(&source, id));
+        }
+
+        flush_effects();
 
         let mut requests = bar.take_requests();
 
@@ -64,9 +73,17 @@ impl Run<'_> {
         let live = &mut self.live[index];
         let handle = live.handle.clone();
 
-        if live.content.serve_menu_requests(&handle, requests) {
-            live.dirty = true;
+        {
+            let _defer = elg_reactive::DeferEffects::new();
+
+            run_app_code(AppCode::EventHandler, || {
+                if live.content.serve_menu_requests(&handle, requests) {
+                    live.dirty = true;
+                }
+            });
         }
+
+        flush_effects();
 
         // What was chosen may have changed the menus, a mark at least.
         self.sync_menus();

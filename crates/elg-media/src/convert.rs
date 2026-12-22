@@ -4,17 +4,22 @@ use elg_render::display::{PixelFormat, VideoFrame, YuvMatrix};
 use image::{ExtendedColorType, ImageEncoder, ImageFormat};
 
 /// The frame as blue, green, red and alpha bytes, alpha being 255, or none when the frame cannot be
-/// drawn. A YUV picture is converted with its matrix and range, the way the renderer does.
+/// drawn from CPU pixels (including external GPU-memory frames). A YUV picture is converted with
+/// its matrix and range, the way the renderer does.
 pub fn frame_to_bgra(frame: &VideoFrame) -> Option<Vec<u8>> {
-    if !frame.is_drawable() {
+    if frame.external.is_some() || !frame.is_drawable() {
         return None;
     }
 
     let (width, height) = (frame.width as usize, frame.height as usize);
-    let mut out = vec![255_u8; width * height * 4];
+    let byte_len = width.checked_mul(height)?.checked_mul(4)?;
+    let mut out = vec![255_u8; byte_len];
 
     if frame.format == PixelFormat::Bgra {
-        out.copy_from_slice(&frame.pixels[..width * height * 4]);
+        if frame.pixels.len() < byte_len {
+            return None;
+        }
+        out.copy_from_slice(&frame.pixels[..byte_len]);
 
         for pixel in out.chunks_exact_mut(4) {
             pixel[3] = 255;
@@ -123,7 +128,14 @@ impl Conversion {
 /// A JPEG, as the width, the height and the blue, green, red and alpha bytes of its picture. None
 /// when it cannot be read, as a frame of a camera now and then cannot.
 pub fn decode_jpeg(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let picture = image::load_from_memory_with_format(data, ImageFormat::Jpeg).ok()?;
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(data), ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16_384);
+    limits.max_image_height = Some(16_384);
+    limits.max_alloc = Some(128 << 20);
+    reader.limits(limits);
+
+    let picture = reader.decode().ok()?;
     let mut rgba = picture.into_rgba8();
     let (width, height) = rgba.dimensions();
 
@@ -137,7 +149,15 @@ pub fn decode_jpeg(data: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 
 /// A PNG file of a picture given as blue, green, red and alpha bytes.
 pub fn encode_png(bgra: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
-    if bgra.len() != width as usize * height as usize * 4 || width == 0 || height == 0 {
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let expected = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+
+    if bgra.len() != expected {
         return None;
     }
 
@@ -306,5 +326,7 @@ mod tests {
         assert_eq!(bgra[3], 255);
         assert!(decode_jpeg(b"not a jpeg").is_none());
         assert!(decode_jpeg(&file[..20]).is_none());
+        assert!(encode_png(&[], 0x8000_0000, 0x8000_0000).is_none());
+        assert!(encode_png(&[], 0, 10).is_none());
     }
 }

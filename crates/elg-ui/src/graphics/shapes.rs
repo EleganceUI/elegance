@@ -299,11 +299,24 @@ fn outline_contains(rect: Rect, radii: CornerRadii, point: Point) -> bool {
         return false;
     }
 
-    let max_radius = 0.5 * rect.width.min(rect.height);
+    let raw_max = if rect.width.is_finite() && rect.height.is_finite() {
+        0.5 * rect.width.min(rect.height)
+    } else {
+        0.0
+    };
+    let max_radius = if raw_max.is_finite() {
+        raw_max.max(0.0)
+    } else {
+        0.0
+    };
     let centre = rect.center();
 
     let in_corner = |radius: f32, cx: f32, cy: f32| {
-        let radius = radius.clamp(0.0, max_radius);
+        let radius = if radius.is_finite() {
+            radius.clamp(0.0, max_radius)
+        } else {
+            0.0
+        };
         let left = cx < centre.x;
         let top = cy < centre.y;
         let x = if left {
@@ -339,8 +352,23 @@ fn outline_contains(rect: Rect, radii: CornerRadii, point: Point) -> bool {
 fn rounded_rect_path(r: Rect, radii: CornerRadii) -> Path {
     const KAPPA: f32 = 0.552_284_8;
 
-    let max_radius = r.width.min(r.height) / 2.0;
-    let clamp = |radius: f32| radius.clamp(0.0, max_radius);
+    let raw_max = if r.width.is_finite() && r.height.is_finite() {
+        r.width.min(r.height) / 2.0
+    } else {
+        0.0
+    };
+    let max_radius = if raw_max.is_finite() {
+        raw_max.max(0.0)
+    } else {
+        0.0
+    };
+    let clamp = |radius: f32| {
+        if radius.is_finite() {
+            radius.clamp(0.0, max_radius)
+        } else {
+            0.0
+        }
+    };
     let (tl, tr, br, bl) = (
         clamp(radii.top_left),
         clamp(radii.top_right),

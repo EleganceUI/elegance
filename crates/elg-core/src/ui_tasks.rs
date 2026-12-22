@@ -10,7 +10,6 @@ use crate::sync::lock;
 use std::any::Any;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Work = Box<dyn FnOnce() + Send>;
@@ -22,8 +21,15 @@ struct Task {
     run: u64,
 }
 
-static QUEUE: Mutex<VecDeque<Task>> = Mutex::new(VecDeque::new());
-static RUN: AtomicU64 = AtomicU64::new(0);
+struct QueueState {
+    tasks: VecDeque<Task>,
+    run: u64,
+}
+
+static QUEUE: Mutex<QueueState> = Mutex::new(QueueState {
+    tasks: VecDeque::new(),
+    run: 0,
+});
 static WAKER: Mutex<Option<Arc<dyn Fn() + Send + Sync>>> = Mutex::new(None);
 
 /// Installs the function that wakes the UI thread when a task is posted, or removes it.
@@ -32,8 +38,11 @@ pub fn set_ui_task_waker(waker: Option<Arc<dyn Fn() + Send + Sync>>) {
 }
 
 fn post(work: Work, app: bool) {
-    let run = RUN.load(Ordering::Relaxed);
-    lock(&QUEUE).push_back(Task { work, app, run });
+    {
+        let mut queue = lock(&QUEUE);
+        let run = queue.run;
+        queue.tasks.push_back(Task { work, app, run });
+    }
     let waker = lock(&WAKER).clone();
     if let Some(waker) = waker {
         waker();
@@ -53,13 +62,14 @@ pub fn post_ui_task(task: impl FnOnce() + Send + 'static) {
 
 /// Starts a run: Elegance's tasks from earlier runs are dropped unrun.
 pub fn begin_ui_tasks() {
-    let run = RUN.fetch_add(1, Ordering::Relaxed) + 1;
     let dropped: Vec<Task> = {
         let mut queue = lock(&QUEUE);
-        let (keep, stale): (VecDeque<Task>, VecDeque<Task>) = std::mem::take(&mut *queue)
+        queue.run = queue.run.wrapping_add(1);
+        let run = queue.run;
+        let (keep, stale): (VecDeque<Task>, VecDeque<Task>) = std::mem::take(&mut queue.tasks)
             .into_iter()
             .partition(|task| task.app || task.run == run);
-        *queue = keep;
+        queue.tasks = keep;
         stale.into()
     };
     // Dropped outside the lock: a captured value may post a task as it goes.
@@ -70,9 +80,10 @@ pub fn begin_ui_tasks() {
 pub fn end_ui_tasks() {
     let dropped: Vec<Task> = {
         let mut queue = lock(&QUEUE);
-        let (keep, drop): (VecDeque<Task>, VecDeque<Task>) =
-            std::mem::take(&mut *queue).into_iter().partition(|t| t.app);
-        *queue = keep;
+        let (keep, drop): (VecDeque<Task>, VecDeque<Task>) = std::mem::take(&mut queue.tasks)
+            .into_iter()
+            .partition(|t| t.app);
+        queue.tasks = keep;
         drop.into()
     };
     drop(dropped);
@@ -85,14 +96,22 @@ pub fn end_ui_tasks() {
 pub fn run_ui_tasks() -> bool {
     crate::elg_zone!("ui tasks");
 
-    let mut tasks = std::mem::take(&mut *lock(&QUEUE));
-    let ran = !tasks.is_empty();
+    let (mut tasks, current_run) = {
+        let mut queue = lock(&QUEUE);
+        (std::mem::take(&mut queue.tasks), queue.run)
+    };
+    let mut ran = false;
     while let Some(task) = tasks.pop_front() {
+        if !task.app && task.run != current_run {
+            drop(task);
+            continue;
+        }
+        ran = true;
         if !reporting_app_errors() {
             if let Err(payload) = catch_unwind(AssertUnwindSafe(task.work)) {
                 let mut queue = lock(&QUEUE);
                 for task in tasks.into_iter().rev() {
-                    queue.push_front(task);
+                    queue.tasks.push_front(task);
                 }
                 drop(queue);
                 resume_unwind(payload);
@@ -125,7 +144,7 @@ mod tests {
     use super::*;
     use crate::app_errors::*;
     use crate::{ErrorAction, throw_usage};
-    use std::sync::atomic::AtomicUsize;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// The queue is process-wide, so tests that touch it take turns.
     static SERIAL: Mutex<()> = Mutex::new(());
@@ -133,8 +152,8 @@ mod tests {
     fn serial() -> std::sync::MutexGuard<'static, ()> {
         let guard = lock(&SERIAL);
         end_ui_tasks();
-        while !lock(&QUEUE).is_empty() {
-            lock(&QUEUE).clear();
+        while !lock(&QUEUE).tasks.is_empty() {
+            lock(&QUEUE).tasks.clear();
         }
         guard
     }

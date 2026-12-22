@@ -4,8 +4,8 @@
 //! requester only queues keys and later collects what is done. Where no thread can be started, as on
 //! the web, the worker is inline: the fields are made on the thread that collects them.
 
-use crate::{CacheKey, FontId, FontLibrary, GlyphCache, GlyphField, GlyphKey};
-use std::collections::{HashMap, HashSet, VecDeque};
+use crate::{CacheKey, FontLibrary, GlyphCache, GlyphField, GlyphKey};
+use std::collections::{HashSet, VecDeque};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -20,6 +20,8 @@ struct State {
     pending: VecDeque<GlyphKey>,
     in_flight: HashSet<GlyphKey>,
     done: Vec<(GlyphKey, Option<GlyphField>)>,
+    /// All keys currently present in `pending`, `in_flight`, or `done`, for O(1) deduplication.
+    known: HashSet<GlyphKey>,
     shutting_down: bool,
 }
 
@@ -30,7 +32,6 @@ struct Shared {
     fonts: Arc<FontLibrary>,
     cache: Option<GlyphCache>,
     waker: Option<Waker>,
-    hashes: Mutex<HashMap<FontId, u64>>,
     generated: AtomicUsize,
     loaded: AtomicUsize,
 }
@@ -90,7 +91,6 @@ impl GlyphWorker {
             fonts,
             cache,
             waker,
-            hashes: Mutex::new(HashMap::new()),
             generated: AtomicUsize::new(0),
             loaded: AtomicUsize::new(0),
         })
@@ -100,11 +100,7 @@ impl GlyphWorker {
     pub fn request(&self, key: GlyphKey) {
         let mut state = lock(&self.shared.state);
 
-        let known = state.in_flight.contains(&key)
-            || state.pending.contains(&key)
-            || state.done.iter().any(|(done, _)| *done == key);
-
-        if !known {
+        if state.known.insert(key) {
             state.pending.push_back(key);
             self.shared.work.notify_one();
         }
@@ -115,7 +111,12 @@ impl GlyphWorker {
     pub fn take_done(&self) -> Vec<(GlyphKey, Option<GlyphField>)> {
         self.make_queued();
 
-        std::mem::take(&mut lock(&self.shared.state).done)
+        let mut state = lock(&self.shared.state);
+        let done = std::mem::take(&mut state.done);
+        for (key, _) in &done {
+            state.known.remove(key);
+        }
+        done
     }
 
     /// Whether this worker has no threads, and so makes fields when they are taken.
@@ -160,20 +161,27 @@ impl GlyphWorker {
             return true;
         }
 
-        let deadline = Instant::now() + limit;
+        let deadline = Instant::now().checked_add(limit);
         let mut state = lock(&self.shared.state);
 
         while !state.pending.is_empty() || !state.in_flight.is_empty() {
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                return false;
+            state = match deadline {
+                Some(deadline) => {
+                    let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                        return false;
+                    };
+                    self.shared
+                        .idle
+                        .wait_timeout(state, left)
+                        .unwrap_or_else(|e| e.into_inner())
+                        .0
+                }
+                None => self
+                    .shared
+                    .idle
+                    .wait(state)
+                    .unwrap_or_else(|e| e.into_inner()),
             };
-
-            state = self
-                .shared
-                .idle
-                .wait_timeout(state, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
         }
 
         true
@@ -197,8 +205,11 @@ impl Drop for GlyphWorker {
 
             // What is still queued is dropped; a field already being made is finished, which takes
             // milliseconds.
+            let state = &mut *state;
             state.shutting_down = true;
-            state.pending.clear();
+            for key in state.pending.drain(..) {
+                state.known.remove(&key);
+            }
         }
 
         self.shared.work.notify_all();
@@ -262,7 +273,7 @@ fn make(shared: &Shared, key: GlyphKey) -> Option<GlyphField> {
     }
 
     let cache_key = shared.cache.as_ref().and_then(|_| {
-        let font = font_hash(shared, key.font)?;
+        let font = shared.fonts.data_hash(key.font)?;
 
         Some(CacheKey {
             font,
@@ -290,24 +301,11 @@ fn make(shared: &Shared, key: GlyphKey) -> Option<GlyphField> {
     made
 }
 
-fn font_hash(shared: &Shared, font: FontId) -> Option<u64> {
-    if let Some(hash) = lock(&shared.hashes).get(&font) {
-        return Some(*hash);
-    }
-
-    // Hashed outside the lock: it reads all of the font's data.
-    let hash = shared.fonts.data_hash(font)?;
-
-    lock(&shared.hashes).insert(font, hash);
-
-    Some(hash)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::FieldKind;
     use crate::tests::library;
+    use crate::{FieldKind, FontId};
 
     fn key(font: FontId, glyph: u32) -> GlyphKey {
         GlyphKey {

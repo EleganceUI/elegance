@@ -24,7 +24,7 @@ pub fn choose(request: DialogRequest, done: Done<Vec<PathBuf>>) {
 fn ask(request: &DialogRequest) -> Vec<PathBuf> {
     let mut dialog = rfd::FileDialog::new();
 
-    for (name, extensions) in portal_filters(&request.filters) {
+    for (name, extensions) in dialog_filters(&request.filters) {
         dialog = dialog.add_filter(name, &extensions);
     }
 
@@ -46,9 +46,40 @@ fn ask(request: &DialogRequest) -> Vec<PathBuf> {
     chosen.unwrap_or_default()
 }
 
-/// The filters as the dialog takes them. The portal's patterns are globs that tell small and capital letters
-/// apart, and a file is `PHOTO.PNG` as often as `photo.png`, so each extension is given in both (the other systems
-/// match either). A filter of all files is no filter.
+/// The filters as the current platform's file dialog takes them: Linux's XDG portal globs are
+/// case-sensitive so both cases are listed; Windows and macOS match case-insensitively and would
+/// show duplicate extension entries if expanded.
+fn dialog_filters(filters: &[DialogFilter]) -> Vec<(String, Vec<String>)> {
+    #[cfg(target_os = "linux")]
+    {
+        portal_filters(filters)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        filters
+            .iter()
+            .filter(|filter| !filter.extensions.is_empty())
+            .map(|filter| {
+                let mut extensions: Vec<String> = Vec::new();
+                for extension in &filter.extensions {
+                    if !extensions
+                        .iter()
+                        .any(|existing| existing.eq_ignore_ascii_case(extension))
+                    {
+                        extensions.push(extension.clone());
+                    }
+                }
+                (filter.name.clone(), extensions)
+            })
+            .collect()
+    }
+}
+
+/// The filters as the Linux portal takes them. The portal's patterns are globs that tell small and
+/// capital letters apart, and a file is `PHOTO.PNG` as often as `photo.png`, so each extension is
+/// given in both. A filter of all files is no filter.
+#[cfg(any(target_os = "linux", test))]
 pub fn portal_filters(filters: &[DialogFilter]) -> Vec<(String, Vec<String>)> {
     filters
         .iter()

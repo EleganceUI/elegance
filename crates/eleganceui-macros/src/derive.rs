@@ -55,16 +55,27 @@ fn expand_inner(input: TokenStream) -> syn::Result<TokenStream> {
 
     let mut fields = Vec::new();
     let mut variants = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for variant in &data.variants {
         // Only unit variants have a single value to name.
         if !matches!(variant.fields, Fields::Unit) {
             continue;
         }
-        let text = snake_case(&variant.ident.to_string());
-        if matches!(text.as_str(), "self" | "super" | "crate") {
+        let raw = variant.ident.to_string();
+        let text = snake_case(raw.trim_start_matches("r#"));
+        if matches!(text.as_str(), "self" | "Self" | "super" | "crate") {
             return Err(syn::Error::new_spanned(
                 &variant.ident,
                 format!("`.{text}` can't be a name"),
+            ));
+        }
+        if !seen.insert(text.clone()) {
+            return Err(syn::Error::new_spanned(
+                &variant.ident,
+                format!(
+                    "variant `{}` collides with another variant's `.{text}` name",
+                    variant.ident
+                ),
             ));
         }
         // Raw, so keywords (`Move` -> `.move`) work as fields too.

@@ -560,14 +560,27 @@ impl Editor {
             id,
             self.secure.clone(),
             |element: &mut EditorElement, secure| {
-                let mut state = element.state.borrow_mut();
+                let (dirty, binding) = {
+                    let mut state = element.state.borrow_mut();
 
-                if state.editor.is_secure() == secure {
-                    return Change::None;
+                    if state.editor.is_secure() == secure {
+                        return Change::None;
+                    }
+
+                    state.editor.set_secure(secure);
+                    state.refresh_geometry();
+
+                    let dirty = state
+                        .editor
+                        .take_dirty()
+                        .then(|| state.editor.text().to_owned());
+
+                    (dirty, state.binding)
+                };
+
+                if let Some(text) = dirty {
+                    binding.set(text);
                 }
-
-                state.editor.set_secure(secure);
-                state.refresh_geometry();
 
                 Change::Layout
             },
@@ -577,10 +590,23 @@ impl Editor {
             id,
             self.line_limit.clone(),
             |element: &mut EditorElement, lines| {
-                let mut state = element.state.borrow_mut();
+                let (dirty, binding) = {
+                    let mut state = element.state.borrow_mut();
 
-                state.editor.set_max_lines(lines);
-                state.refresh_geometry();
+                    state.editor.set_max_lines(lines);
+                    state.refresh_geometry();
+
+                    let dirty = state
+                        .editor
+                        .take_dirty()
+                        .then(|| state.editor.text().to_owned());
+
+                    (dirty, state.binding)
+                };
+
+                if let Some(text) = dirty {
+                    binding.set(text);
+                }
 
                 Change::Layout
             },

@@ -11,8 +11,10 @@ pub(crate) fn pack_nv12(
     height: usize,
 ) -> Option<Vec<u8>> {
     let chroma_rows = height.div_ceil(2);
-    let chroma_width = width.div_ceil(2) * 2;
-    let mut out = Vec::with_capacity(width * height + chroma_width * chroma_rows);
+    let chroma_width = width.div_ceil(2).checked_mul(2)?;
+    let luma_bytes = width.checked_mul(height)?;
+    let chroma_bytes = chroma_width.checked_mul(chroma_rows)?;
+    let total = luma_bytes.checked_add(chroma_bytes)?;
 
     for (plane, stride, rows, bytes) in [
         (luma, luma_stride, height, width),
@@ -21,7 +23,20 @@ pub(crate) fn pack_nv12(
         if stride < bytes {
             return None;
         }
+        if rows > 0 {
+            let need = (rows - 1).checked_mul(stride)?.checked_add(bytes)?;
+            if need > plane.len() {
+                return None;
+            }
+        }
+    }
 
+    let mut out = Vec::with_capacity(total);
+
+    for (plane, stride, rows, bytes) in [
+        (luma, luma_stride, height, width),
+        (chroma, chroma_stride, chroma_rows, chroma_width),
+    ] {
         for row in 0..rows {
             let start = row.checked_mul(stride)?;
 

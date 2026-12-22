@@ -115,7 +115,37 @@ fn the_view_layer() -> Found {
 
         for (index, line) in lines.iter().enumerate() {
             if line.starts_with("impl $") && line.ends_with('{') && !line.contains(" for ") {
-                let marked = index > 0 && lines[index - 1] == "#[crate::dot_helpers]";
+                let marked = index > 0
+                    && matches!(
+                        lines[index - 1],
+                        "#[crate::dot_helpers]" | "#[eleganceui_macros::dot_helpers]"
+                    );
+
+                if !marked {
+                    found
+                        .unmarked_impls
+                        .push(format!("{}: {line}", file.display()));
+                }
+            }
+        }
+    }
+
+    // Also check macro-generated builder impls in the facade crate (`crates/eleganceui/src`).
+    let facade_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../eleganceui/src");
+    let mut facade_files = Vec::new();
+    sources(&facade_root, &mut facade_files);
+
+    for file in facade_files {
+        let text = std::fs::read_to_string(&file).expect("the source is readable");
+        let lines: Vec<&str> = text.lines().map(str::trim).collect();
+
+        for (index, line) in lines.iter().enumerate() {
+            if line.starts_with("impl $") && line.ends_with('{') && !line.contains(" for ") {
+                let marked = index > 0
+                    && matches!(
+                        lines[index - 1],
+                        "#[crate::dot_helpers]" | "#[eleganceui_macros::dot_helpers]"
+                    );
 
                 if !marked {
                     found

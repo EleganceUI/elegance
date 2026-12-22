@@ -379,6 +379,7 @@ macro_rules! lazy_stacks {
             separators: Option<StackSeparators>,
         }
 
+        #[eleganceui_macros::dot_helpers]
         impl $builder {
             /// The space between the items.
             pub fn spacing(mut self, spacing: impl Number) -> Self {

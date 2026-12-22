@@ -8,12 +8,18 @@
 
 use elg_text::stable_hash;
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::SystemTime;
 
 /// The default most the cache directory may hold: 32 MiB.
 pub const DEFAULT_CAP: u64 = 32 << 20;
+
+/// Hard upper bound on any single cache file read from disk (64 MiB).
+const MAX_FILE_BYTES: u64 = 64 << 20;
+
+static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
 const MAGIC: &[u8; 8] = b"ELGPLCCH";
 
@@ -105,7 +111,27 @@ impl PipelineCacheStore {
     /// keeps it from being the next one removed.
     pub fn load(&self) -> Option<Vec<u8>> {
         let path = self.path();
-        let bytes = fs::read(&path).ok()?;
+        let meta = fs::symlink_metadata(&path).ok()?;
+
+        // Refuse symlinks and non-regular files to prevent following untrusted links.
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return None;
+        }
+
+        let max_bytes = self.cap.clamp(1 << 20, MAX_FILE_BYTES);
+        if meta.len() > max_bytes {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
+
+        let file = fs::File::open(&path).ok()?;
+        let mut bytes = Vec::with_capacity(meta.len() as usize);
+        if file.take(max_bytes + 1).read_to_end(&mut bytes).is_err()
+            || bytes.len() as u64 > max_bytes
+        {
+            let _ = fs::remove_file(&path);
+            return None;
+        }
 
         let data = self.parse(&bytes);
 
@@ -125,7 +151,16 @@ impl PipelineCacheStore {
 
         let stored = u64::from_le_bytes(checksum.try_into().ok()?);
 
-        (!data.is_empty() && stored == stable_hash(data)).then(|| data.to_vec())
+        (!data.is_empty() && stored == self.data_checksum(data)).then(|| data.to_vec())
+    }
+
+    fn data_checksum(&self, data: &[u8]) -> u64 {
+        // Key the data checksum with the full identity string to prevent cross-adapter collisions.
+        let mut combined = Vec::with_capacity(self.identity.len() + 1 + data.len());
+        combined.extend_from_slice(self.identity.as_bytes());
+        combined.push(0);
+        combined.extend_from_slice(data);
+        stable_hash(&combined)
     }
 
     /// Stores `data`, then removes the least recently used other files while the directory is over
@@ -138,12 +173,21 @@ impl PipelineCacheStore {
         let mut bytes = self.header();
 
         bytes.extend_from_slice(data);
-        bytes.extend_from_slice(&stable_hash(data).to_le_bytes());
+        bytes.extend_from_slice(&self.data_checksum(data).to_le_bytes());
 
         let target = self.path();
-        let temporary = target.with_extension(format!("{}.tmp", std::process::id()));
+        if fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink()) {
+            return false;
+        }
 
-        let written = fs::File::create(&temporary).and_then(|mut file| file.write_all(&bytes));
+        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
+        let temporary = target.with_extension(format!("{}.{seq}.tmp", std::process::id()));
+
+        let written = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .and_then(|mut file| file.write_all(&bytes));
 
         if written.is_err() || fs::rename(&temporary, &target).is_err() {
             let _ = fs::remove_file(&temporary);
@@ -213,8 +257,12 @@ fn is_stale(modified: SystemTime) -> bool {
     modified.elapsed().is_ok_and(|age| age > STALE_AFTER)
 }
 
-/// Marks a file as just used, by rewriting its modification time.
+/// Marks a regular file as just used, by rewriting its modification time.
 fn touch(path: &Path) {
+    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        return;
+    }
+
     if let Ok(file) = fs::File::options().write(true).open(path) {
         let _ = file.set_modified(SystemTime::now());
     }

@@ -260,9 +260,14 @@ impl Platform for WinitPlatform {
 
         self.windows.remove(&window);
 
-        if let Some(gone) = self.shared.windows.borrow_mut().remove(&window) {
+        // End the `RefMut` borrow on `shared.windows` and `shared.by_winit` BEFORE dropping `gone`,
+        // because destroying the native OS window synchronously dispatches window-activation events
+        // that re-enter `Handler::window_event` and borrow `shared.windows`.
+        let gone = self.shared.windows.borrow_mut().remove(&window);
+        if let Some(ref gone) = gone {
             self.shared.by_winit.borrow_mut().remove(&gone.window.id());
         }
+        drop(gone);
 
         // What was told of the window and not yet taken is of no use to whoever took it for gone.
         self.shared

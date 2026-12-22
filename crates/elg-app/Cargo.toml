@@ -34,6 +34,8 @@ default = ["inspector"]
 inspector = []
 # On the web, embeds the built-in icon fonts (see the feature of `elg-ui`).
 embedded-icons = ["elg-ui/embedded-icons"]
+# Embeds the thin, light and duotone Phosphor icon faces (see `elg-ui`).
+phosphor-extra = ["elg-ui/phosphor-extra"]
 # On the web, draws with WebGL where the browser has no WebGPU (see the feature of `elg-render`).
 webgl = ["elg-render/webgl"]
 # Hot patching: `window_fn` calls the root of a window through `subsecond`, and the app connects to the

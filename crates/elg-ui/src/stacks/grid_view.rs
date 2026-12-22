@@ -217,6 +217,10 @@ fn split_proposal(flow: Axis, proposal: ProposedSize) -> (Option<f32>, Option<f3
 }
 
 impl ContainerLayout for LineGridLayout {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,
@@ -528,8 +532,18 @@ impl TableLayout {
                 continue;
             }
 
-            let wants = cell.child.size_that_fits(layout, ideal).width;
-            let reaches = cell.child.size_that_fits(layout, wide).width;
+            let raw_wants = cell.child.size_that_fits(layout, ideal).width;
+            let wants = if raw_wants.is_finite() {
+                raw_wants.max(0.0)
+            } else {
+                0.0
+            };
+            let raw_reaches = cell.child.size_that_fits(layout, wide).width;
+            let reaches = if raw_reaches.is_nan() {
+                0.0
+            } else {
+                raw_reaches.max(0.0)
+            };
 
             widths[cell.column] = widths[cell.column].max(wants);
             maxima[cell.column] = maxima[cell.column].max(reaches).max(widths[cell.column]);
@@ -540,16 +554,47 @@ impl TableLayout {
 
         for cell in spanning {
             let columns = cell.column..(cell.column + cell.span).min(widths.len());
-            let have: f32 = widths[columns.clone()].iter().sum::<f32>()
-                + gap * (columns.len().saturating_sub(1)) as f32;
-            let wants = cell.child.size_that_fits(layout, ideal).width;
+            if columns.is_empty() {
+                continue;
+            }
 
-            if wants > have && !columns.is_empty() {
+            let gaps = gap * (columns.len().saturating_sub(1)) as f32;
+            let have: f32 = widths[columns.clone()].iter().sum::<f32>() + gaps;
+            let raw_wants = cell.child.size_that_fits(layout, ideal).width;
+            let wants = if raw_wants.is_finite() {
+                raw_wants.max(0.0)
+            } else {
+                0.0
+            };
+
+            if wants > have {
                 let each = (wants - have) / columns.len() as f32;
 
-                for column in columns {
+                for column in columns.clone() {
                     widths[column] += each;
                     maxima[column] = maxima[column].max(widths[column]);
+                }
+            }
+
+            let raw_reaches = cell.child.size_that_fits(layout, wide).width;
+            let reaches = if raw_reaches.is_nan() {
+                0.0
+            } else {
+                raw_reaches.max(0.0)
+            };
+
+            if reaches.is_infinite() {
+                for column in columns {
+                    maxima[column] = f32::INFINITY;
+                }
+            } else {
+                let have_max: f32 = maxima[columns.clone()].iter().sum::<f32>() + gaps;
+                if have_max.is_finite() && reaches > have_max {
+                    let each = (reaches - have_max) / columns.len() as f32;
+
+                    for column in columns {
+                        maxima[column] += each;
+                    }
                 }
             }
         }
@@ -619,7 +664,16 @@ impl TableLayout {
 /// columns that can grow share it, each up to as far as its cells would go; where there is less,
 /// every column is made as much narrower.
 fn fit_columns(widths: &mut [f32], maxima: &mut [f32], width: f32) {
+    if !width.is_finite() {
+        return;
+    }
+
+    let width = width.max(0.0);
     let ideal: f32 = widths.iter().sum();
+
+    if !ideal.is_finite() {
+        return;
+    }
 
     if width < ideal {
         let scale = if ideal > 0.0 {
@@ -665,6 +719,10 @@ fn fit_columns(widths: &mut [f32], maxima: &mut [f32], width: f32) {
 }
 
 impl ContainerLayout for TableLayout {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
     fn size_that_fits(
         &self,
         layout: &mut Layout<'_>,

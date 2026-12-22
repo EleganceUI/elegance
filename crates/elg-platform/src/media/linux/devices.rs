@@ -29,21 +29,27 @@ pub fn video_nodes(directory: &Path) -> Vec<PathBuf> {
     nodes.into_iter().map(|(_, path)| path).collect()
 }
 
-/// The name of the camera at `path` if it is one that captures and streams, and not, say, the
-/// node of its metadata.
-pub fn capture_name(path: &Path) -> Option<String> {
+/// The name of an already-open camera `device` if it captures and streams, and not, say, a
+/// metadata node.
+pub fn device_capture_name(device: &Device) -> Option<String> {
     // The library unwraps the text of the card, which a driver may fill with bytes that are not UTF-8.
-    let asked = std::panic::catch_unwind(|| {
-        let device = Device::with_path(path).ok()?;
+    let asked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let capabilities = device.query_caps().ok()?;
 
         let captures = capabilities.capabilities.contains(Flags::VIDEO_CAPTURE)
             && capabilities.capabilities.contains(Flags::STREAMING);
 
         captures.then_some(capabilities.card)
-    });
+    }));
 
     asked.ok().flatten()
+}
+
+/// The name of the camera at `path` if it is one that captures and streams, and not, say, the
+/// node of its metadata.
+pub fn capture_name(path: &Path) -> Option<String> {
+    let device = Device::with_path(path).ok()?;
+    device_capture_name(&device)
 }
 
 /// The cameras of the system.

@@ -183,16 +183,29 @@ struct Indicator {
 impl Indicator {
     fn metrics(&self) -> Prop<Metrics> {
         let (thickness, diameter, line_width) = (self.thickness, self.diameter, self.line_width);
+        let finite_non_negative = |value: f32| {
+            if value.is_finite() {
+                value.max(0.0)
+            } else {
+                0.0
+            }
+        };
 
         Prop::from_environment(move |environment| Metrics {
-            thickness: thickness.unwrap_or_else(|| {
+            thickness: finite_non_negative(thickness.unwrap_or_else(|| {
                 environment.token_length("classic.size.progress.linear_thickness")
-            }),
-            default_width: environment.token_length("classic.size.progress.default_width"),
-            diameter: diameter
-                .unwrap_or_else(|| environment.token_length("classic.size.progress.ring_diameter")),
-            line_width: line_width
-                .unwrap_or_else(|| environment.token_length("classic.stroke.progress.ring_line")),
+            })),
+            default_width: finite_non_negative(
+                environment.token_length("classic.size.progress.default_width"),
+            ),
+            diameter: finite_non_negative(diameter.unwrap_or_else(|| {
+                environment.token_length("classic.size.progress.ring_diameter")
+            })),
+            line_width: finite_non_negative(
+                line_width.unwrap_or_else(|| {
+                    environment.token_length("classic.stroke.progress.ring_line")
+                }),
+            ),
         })
     }
 }
@@ -379,13 +392,14 @@ impl IndicatorElement {
     fn paint_bar(&self, frame: Rect, list: &mut DisplayList) {
         list.commands.push(capsule(frame, self.track));
 
-        match self.fraction.map(|_| self.shown.current()) {
+        match self.fraction.map(|_| self.shown.current().clamp(0.0, 1.0)) {
             Some(fraction) => {
                 let width = frame.width * fraction;
 
                 if width > 0.0 {
-                    // Never narrower than the bar is tall, or the ends would not be round.
-                    let width = width.max(frame.height);
+                    // Never narrower than the bar is tall (or wider than the bar itself), so the
+                    // ends stay round without overflowing narrow frames.
+                    let width = width.max(frame.height).min(frame.width);
 
                     list.commands.push(capsule(
                         Rect::new(frame.x, frame.y, width, frame.height),
@@ -441,7 +455,7 @@ impl IndicatorElement {
         ));
 
         // In turns, clockwise from the top.
-        let (start, sweep) = match self.fraction.map(|_| self.shown.current()) {
+        let (start, sweep) = match self.fraction.map(|_| self.shown.current().clamp(0.0, 1.0)) {
             Some(fraction) => (0.0, fraction),
             None => (((seconds_now() % RING_PERIOD) / RING_PERIOD) as f32, 0.25),
         };

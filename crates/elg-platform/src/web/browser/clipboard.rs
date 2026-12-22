@@ -27,13 +27,33 @@ impl Clipboard for WebClipboard {
     }
 
     fn set_text(&self, text: &str) -> Result<(), Error> {
+        use wasm_bindgen::JsCast;
+
         *self.text.borrow_mut() = Some(text.to_owned());
 
         let Some(window) = web_sys::window() else {
             return Ok(());
         };
-        let written =
-            wasm_bindgen_futures::JsFuture::from(window.navigator().clipboard().write_text(text));
+
+        // `navigator.clipboard` is `undefined` outside secure contexts, and web-sys returns it
+        // unchecked, so calling `.write_text()` on it would throw a JS TypeError and abort wasm.
+        if !window.is_secure_context() {
+            log_warning(
+                "clipboard: navigator.clipboard is unavailable outside a secure context; keeping text in-page",
+            );
+            return Ok(());
+        }
+
+        let clipboard = js_sys::Reflect::get(&window.navigator(), &"clipboard".into())
+            .ok()
+            .and_then(|value| value.dyn_into::<web_sys::Clipboard>().ok());
+
+        let Some(clipboard) = clipboard else {
+            log_warning("clipboard: navigator.clipboard is unavailable; keeping text in-page");
+            return Ok(());
+        };
+
+        let written = wasm_bindgen_futures::JsFuture::from(clipboard.write_text(text));
 
         wasm_bindgen_futures::spawn_local(async move {
             if written.await.is_err() {

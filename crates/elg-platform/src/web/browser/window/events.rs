@@ -155,8 +155,12 @@ impl State {
             event.prevent_default();
         }
 
-        if in_field && pressed && key == Key::Letter('V') && modifiers == primary_modifier() {
-            self.field.paste_by_keys.set(true);
+        if in_field && key == Key::Letter('V') {
+            if pressed && modifiers == primary_modifier() {
+                self.field.paste_by_keys.set(Some(elg_core::seconds_now()));
+            } else if !pressed {
+                self.field.paste_by_keys.set(None);
+            }
         }
 
         let key_text = event.key();
@@ -320,7 +324,13 @@ impl State {
 
             s.shared.clipboard().received(text.clone());
 
-            if !s.field.paste_by_keys.replace(false) && !text.is_empty() {
+            let by_keys = s
+                .field
+                .paste_by_keys
+                .replace(None)
+                .is_some_and(|at| elg_core::seconds_now() - at < 0.25);
+
+            if !by_keys && !text.is_empty() {
                 s.push(InputEvent::TextCommit(text));
             }
         });

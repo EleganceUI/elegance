@@ -63,7 +63,7 @@ impl Run<'_> {
         });
 
         let Some(view) = view else {
-            (request.on_close)();
+            run_app_code(AppCode::EventHandler, || (request.on_close)());
 
             return;
         };
@@ -100,7 +100,7 @@ impl Run<'_> {
 
         let made = self.make_live(&desc, Box::new(content), Some(live));
         let Ok(index) = made else {
-            (request.on_close)();
+            run_app_code(AppCode::EventHandler, || (request.on_close)());
 
             return;
         };
@@ -109,18 +109,23 @@ impl Run<'_> {
             let platform = self.platform.as_deref().expect("there");
 
             platform.window(id).and_then(|window| {
-                self.backend
-                    .as_mut()
-                    .expect("the backend is there")
-                    .add_window(render_id(id), window, true)
-                    .ok()
+                // SAFETY: `Run::destroy_popup` removes the popup from the render thread (and
+                // drains any held image) before destroying it, and `Run::teardown` leaks
+                // `platform` if the render thread does not stop.
+                unsafe {
+                    self.backend
+                        .as_mut()
+                        .expect("the backend is there")
+                        .add_window(render_id(id), window, true)
+                        .ok()
+                }
             })
         };
 
         let Some(command) = added else {
             self.live.remove(index);
             self.platform().destroy_window(id);
-            (request.on_close)();
+            run_app_code(AppCode::EventHandler, || (request.on_close)());
 
             return;
         };
@@ -168,10 +173,36 @@ impl Run<'_> {
             return;
         };
 
+        // If this popup started platform IME on its parent window, stop it before closing.
+        if self.live[index].text_input_active {
+            self.live[index].text_input_active = false;
+            let (target, _) = self.text_input_target(id);
+
+            if let Some(window) = self.platform().window(target) {
+                window.stop_text_input();
+            }
+        }
+
+        // Release view mount, reactive state, and presentation callbacks unconditionally so a
+        // `take_down` timeout never leaks them.
+        self.live[index].content = Box::new(Gone);
+
+        flush_effects();
+
+        self.live[index].closed = true;
+        self.live[index].state.open.set(false);
+        self.live[index].state.fullscreen.gone();
+        self.live[index].state.facts.gone();
+        self.live[index]
+            .state
+            .presentation
+            .borrow_mut()
+            .close(&mut self.closed_calls);
+
+        self.perf.remove_window(id.0);
+
         if !self.take_down(id) {
             // The render thread may still draw in it: it is left hidden to the end of the run.
-            self.live[index].closed = true;
-
             return;
         }
 
@@ -231,9 +262,56 @@ impl Run<'_> {
         }
     }
 
-    /// A press anywhere but in a popup closes the popups that a press outside closes, and Escape
-    /// closes the newest one that Escape closes: a popup is never given the keyboard, so what is
-    /// typed goes to the window near it.
+    /// Whether `candidate` is `ancestor` itself or a popup whose parent chain reaches `ancestor`.
+    fn is_same_or_descendant_popup(&self, candidate: WindowId, ancestor: WindowId) -> bool {
+        let mut current = candidate;
+
+        for _ in 0..=self.live.len() {
+            if current == ancestor {
+                return true;
+            }
+
+            let Some(parent) = self
+                .live
+                .iter()
+                .find(|w| w.id == current)
+                .and_then(|w| w.popup.as_ref())
+                .map(|p| p.parent)
+            else {
+                return false;
+            };
+
+            current = parent;
+        }
+
+        false
+    }
+
+    /// Whether a pointer press in `window` landed inside the transparent shadow margin around that
+    /// popup's panel.
+    fn press_in_popup_margin(&self, window: WindowId, event: &InputEvent) -> bool {
+        let InputEvent::PointerButton { position, .. } = event else {
+            return false;
+        };
+        let Some(popup) = self
+            .live
+            .iter()
+            .find(|w| w.id == window)
+            .and_then(|w| w.popup.as_ref())
+        else {
+            return false;
+        };
+        let (_, _, width, height) = popup.frame;
+
+        position.0 < POPUP_MARGIN
+            || position.1 < POPUP_MARGIN
+            || position.0 > width - POPUP_MARGIN
+            || position.1 > height - POPUP_MARGIN
+    }
+
+    /// A press anywhere outside a popup (or its descendant popups) closes the popups that a press
+    /// outside closes, and Escape closes the newest one that Escape closes: a popup is never given
+    /// the keyboard, so what is typed goes to the window near it.
     pub(super) fn dismiss_popups(&mut self, window: WindowId, event: &InputEvent) -> bool {
         let pressed = matches!(event, InputEvent::PointerButton { pressed: true, .. });
         let escape = matches!(
@@ -249,6 +327,7 @@ impl Run<'_> {
             return false;
         }
 
+        let in_clicked_margin = pressed && self.press_in_popup_margin(window, event);
         let mut closing: Vec<Rc<dyn Fn()>> = Vec::new();
 
         for live in self.live.iter().rev() {
@@ -257,31 +336,10 @@ impl Run<'_> {
             };
 
             let wanted = if pressed {
-                let in_popup = self
-                    .live
-                    .iter()
-                    .any(|w| w.id == window && w.popup.is_some());
+                let inside_self_or_descendant =
+                    self.is_same_or_descendant_popup(window, live.id) && !in_clicked_margin;
 
-                // In the room around the panel of a popup, which is its window and not the panel,
-                // a press is outside, as it looks to the user.
-                let in_margin = live.id == window
-                    && match event {
-                        InputEvent::PointerButton { position, .. } => {
-                            let (_, _, width, height) = popup.frame;
-
-                            position.0 < POPUP_MARGIN
-                                || position.1 < POPUP_MARGIN
-                                || position.0 > width - POPUP_MARGIN
-                                || position.1 > height - POPUP_MARGIN
-                        }
-                        _ => false,
-                    };
-
-                // A press in some other popup is not for what is closed by a press outside, as
-                // with the menus that open from a popup, and a press in the window is.
-                let outside = !in_popup;
-
-                (outside || in_margin) && popup.dismiss.outside_click
+                !inside_self_or_descendant && popup.dismiss.outside_click
             } else {
                 popup.parent == window && popup.dismiss.escape
             };

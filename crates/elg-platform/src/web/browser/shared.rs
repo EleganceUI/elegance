@@ -45,6 +45,11 @@ pub(super) fn set_turn_hook(hook: Rc<dyn Fn()>) {
     TURN.with(|turn| *turn.borrow_mut() = Some(hook));
 }
 
+/// Clears the turn hook once the loop ends so closures are not retained.
+pub(super) fn clear_turn_hook() {
+    TURN.with(|turn| *turn.borrow_mut() = None);
+}
+
 /// Asks for a turn of the loop: something happened that it must see. A call before the loop runs,
 /// or after it has ended, does nothing.
 pub fn request_turn() {

@@ -113,12 +113,6 @@ impl PageAccess {
         let _ = live.set_attribute("aria-live", "polite");
         let _ = root.set_attribute(ROOT, &self.id.0.to_string());
 
-        for made in [&root, &live] {
-            parent.append_child(made).map_err(|error| {
-                js_error("the tree for screen readers was not put in the page", error)
-            })?;
-        }
-
         let (id, shared) = (self.id, self.shared.clone());
         let click = Listener::new(root.as_ref(), "click", true, move |event: MouseEvent| {
             if let Some(target) = node_of(event.target()) {
@@ -146,6 +140,19 @@ impl PageAccess {
                 });
             }
         })?;
+
+        parent.append_child(&root).map_err(|error| {
+            js_error("the tree for screen readers was not put in the page", error)
+        })?;
+
+        if let Err(error) = parent.append_child(&live) {
+            root.remove();
+
+            return Err(js_error(
+                "the tree for screen readers was not put in the page",
+                error,
+            ));
+        }
 
         Ok(Mirror {
             root,
@@ -290,17 +297,17 @@ impl Mirror {
             return;
         }
 
-        let Ok(made) = element("div", NODE_STYLE) else {
-            return;
-        };
-        let (element, was) = self.elements.remove(&node.id).map_or_else(
-            || {
+        let (element, was) = match self.elements.remove(&node.id) {
+            Some(shown) => (shown.element, Some(shown.node)),
+            None => {
+                let Ok(made) = element("div", NODE_STYLE) else {
+                    return;
+                };
                 let _ = made.set_attribute(ID, &node.id.to_string());
 
                 (made, None)
-            },
-            |shown| (shown.element, Some(shown.node)),
-        );
+            }
+        };
         let info = &node.info;
         let attributes = aria_attributes(info);
         let names: HashSet<&str> = attributes.iter().map(|(name, _)| *name).collect();

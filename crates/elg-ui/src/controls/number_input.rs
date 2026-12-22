@@ -176,13 +176,50 @@ pub fn default_parse(text: &str) -> Option<f64> {
 type Format = Rc<dyn Fn(f64) -> String>;
 type Parse = Rc<dyn Fn(&str) -> Option<f64>>;
 
+/// Deferred value binding so `f32`/`i32` adapters are allocated inside the mounted scope on `lower`.
+#[derive(Clone, Copy)]
+enum NumberValue {
+    F64(Binding<f64>),
+    F32(Binding<f32>),
+    I32(Binding<i32>),
+}
+
+impl NumberValue {
+    fn into_f64_binding(self) -> Binding<f64> {
+        match self {
+            NumberValue::F64(binding) => binding,
+            NumberValue::F32(value) => Binding::new(
+                move || f64::from(value.get()),
+                move |number| {
+                    if number.is_finite() {
+                        value.set(number.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32);
+                    }
+                },
+            ),
+            NumberValue::I32(value) => Binding::new(
+                move || f64::from(value.get()),
+                move |number| {
+                    if number.is_finite() {
+                        value.set(
+                            number
+                                .round()
+                                .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
+                                as i32,
+                        );
+                    }
+                },
+            ),
+        }
+    }
+}
+
 /// A number that is typed, stepped with the arrows or Up and Down (Shift for ten steps), or scrubbed by
 /// dragging sideways on it while it is not being edited. Text that is not a number goes back to the
 /// number when the field is left, and the number stays within its range. Typing applies on Enter and
 /// when the field is left, unless it is live. Its look is the style's, a box with arrows stacked at
 /// its end.
 pub struct NumberInput {
-    value: Binding<f64>,
+    value: NumberValue,
     integer: bool,
     min: Prop<f64>,
     max: Prop<f64>,
@@ -199,38 +236,20 @@ pub struct NumberInput {
 impl NumberInput {
     /// A number input of a number of floating point.
     pub fn new(value: impl IntoBinding<f64>) -> Self {
-        Self::with(value.into_binding(), false)
+        Self::with(NumberValue::F64(value.into_binding()), false)
     }
 
     /// One of a number of `f32`.
     pub fn float(value: impl IntoBinding<f32>) -> Self {
-        let value = value.into_binding();
-        let binding = Binding::new(
-            move || f64::from(value.get()),
-            move |number| value.set(number as f32),
-        );
-
-        Self::with(binding, false)
+        Self::with(NumberValue::F32(value.into_binding()), false)
     }
 
     /// One of a whole number: it is set to whole numbers only, and shows no decimals.
     pub fn integer(value: impl IntoBinding<i32>) -> Self {
-        let value = value.into_binding();
-        let binding = Binding::new(
-            move || f64::from(value.get()),
-            move |number| {
-                value.set(
-                    number
-                        .round()
-                        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
-                )
-            },
-        );
-
-        Self::with(binding, true)
+        Self::with(NumberValue::I32(value.into_binding()), true)
     }
 
-    fn with(value: Binding<f64>, integer: bool) -> Self {
+    fn with(value: NumberValue, integer: bool) -> Self {
         Self {
             value,
             integer,
@@ -384,12 +403,18 @@ impl ViewNode for NumberInput {
             can_increment: Rc::new({
                 let logic = logic.clone();
 
-                move || logic.value.get() < logic.max()
+                move || {
+                    !logic.environment.get::<DisabledKey>()
+                        && logic.value.get() < logic.effective_bounds().1
+                }
             }),
             can_decrement: Rc::new({
                 let logic = logic.clone();
 
-                move || logic.value.get() > logic.min()
+                move || {
+                    !logic.environment.get::<DisabledKey>()
+                        && logic.value.get() > logic.effective_bounds().0
+                }
             }),
             shows_buttons: Rc::new({
                 let logic = logic.clone();
@@ -485,7 +510,7 @@ struct Logic {
 impl Logic {
     fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
         Self {
-            value: input.value,
+            value: input.value.into_f64_binding(),
             integer: input.integer,
             min: input.min.clone(),
             max: input.max.clone(),
@@ -518,28 +543,45 @@ impl Logic {
         }
     }
 
-    /// What a step is, which is 1 where the app gave something that is not a number or is not finite.
+    /// Effective `(min, max)` bounds, narrowed to whole numbers in integer mode.
+    fn effective_bounds(&self) -> (f64, f64) {
+        let (min, max) = (self.min(), self.max());
+
+        if !self.integer {
+            return (min, max);
+        }
+
+        let (min, max) = (min.ceil(), max.floor());
+
+        if min > max { (max, min) } else { (min, max) }
+    }
+
+    /// What a step is: strictly positive and finite, defaulting to 1 (and at least 1 in integer mode).
     fn step(&self) -> f64 {
         let step = self.step.get(&self.environment);
+        let step = if step.is_finite() && step > 0.0 {
+            step
+        } else {
+            1.0
+        };
 
-        if step.is_finite() { step } else { 1.0 }
+        if self.integer {
+            step.round().max(1.0)
+        } else {
+            step
+        }
     }
 
     /// The number held in range, and whole for a whole number, which is in range too: the range is
     /// narrowed to the whole numbers it holds, as from 2.6 down to 2.
     fn clamped(&self, value: f64) -> f64 {
-        if !self.integer {
-            return value.clamp(self.min(), self.max());
+        let (min, max) = self.effective_bounds();
+
+        if self.integer {
+            value.round().clamp(min, max)
+        } else {
+            value.clamp(min, max)
         }
-
-        let (min, max) = (self.min().ceil(), self.max().floor());
-
-        // A range with no whole number in it holds the one nearest what is asked.
-        if min > max {
-            return value.round().clamp(max, min);
-        }
-
-        value.round().clamp(min, max)
     }
 
     fn format(&self, value: f64) -> String {
@@ -559,10 +601,12 @@ impl Logic {
     }
 
     fn parse(&self, text: &str) -> Option<f64> {
-        match &self.parse {
+        let parsed = match &self.parse {
             Some(parse) => parse(text),
             None => default_parse(text),
-        }
+        };
+
+        parsed.filter(|value| value.is_finite())
     }
 
     /// The text follows the number while the field is not focused, and the typing is applied when it
@@ -603,8 +647,17 @@ impl Logic {
     }
 
     fn set(&self, value: f64) {
+        if !value.is_finite() {
+            return;
+        }
+
         untrack(|| {
-            self.value.set(self.clamped(value));
+            let clamped = self.clamped(value);
+
+            if clamped.is_finite() {
+                self.value.set(clamped);
+            }
+
             self.dirty.set(false);
             self.text.set(self.format(self.value.get()));
         });
@@ -621,7 +674,11 @@ impl Logic {
                 base = typed;
             }
 
-            self.set(base + steps * self.step());
+            let next = base + steps * self.step();
+
+            if next.is_finite() {
+                self.set(next);
+            }
         });
     }
 
@@ -699,14 +756,28 @@ impl ViewNode for ScrubArea {
             start_value: 0.0,
         }));
 
-        context.tree().insert(ScrubElement {
+        let id = context.tree().insert(ScrubElement {
             binding: EventBinding {
                 handler,
-                enabled: true,
+                enabled: !untrack(|| context.environment().get::<DisabledKey>()),
                 filtered: true,
                 environment: context.environment().clone(),
             },
-        })
+        });
+
+        context.bind(
+            id,
+            Prop::from_environment(|environment: &EnvironmentValues| {
+                !environment.get::<DisabledKey>()
+            }),
+            |element: &mut ScrubElement, enabled| {
+                element.binding.enabled = enabled;
+
+                crate::tree::Change::None
+            },
+        );
+
+        id
     }
 }
 
@@ -760,9 +831,12 @@ impl EventHandler for ScrubHandler {
         }
 
         // A number input that cannot be changed cannot be scrubbed, or edited by a click.
-        if event.kind == PointerKind::Down
+        if event.kind != PointerKind::Cancel
             && untrack(|| self.logic.environment.get::<DisabledKey>())
         {
+            self.pressed = false;
+            self.scrubbing = false;
+
             return EventResult::NONE;
         }
 
@@ -825,7 +899,11 @@ impl EventHandler for ScrubHandler {
     }
 
     fn pointer_style(&self, _: Point) -> PointerStyle {
-        PointerStyle::ResizeHorizontal
+        if untrack(|| self.logic.environment.get::<DisabledKey>()) {
+            PointerStyle::Automatic
+        } else {
+            PointerStyle::ResizeHorizontal
+        }
     }
 }
 
@@ -912,7 +990,9 @@ fn number_row(input: &NumberInputConfiguration, arrow_size: f32) -> View {
         Button::new(chevron(up, arrow_size), move || step())
             .into_view()
             .button_style(ArrowButtonStyle)
-            .disabled(Prop::from_fn(move || !can()))
+            .disabled(Prop::from_environment(move |environment| {
+                environment.get::<DisabledKey>() || !can()
+            }))
     };
     let arrows = VStack::new()
         .spacing(length_here("classic.spacing.number_input.arrows"))

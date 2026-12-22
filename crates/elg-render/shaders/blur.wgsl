@@ -83,13 +83,17 @@ fn read(texel: vec2f) -> vec4f {
 // filtered sample between them when both are inside the region (beyond it the pooled texture
 // holds stale texels), else each read on its own.
 fn read_pair(texel: vec2f, offset: f32, step: f32, wa: f32, wb: f32) -> vec4f {
+    let sum_w = wa + wb;
+    if (sum_w <= 0.0) {
+        return vec4f(0.0);
+    }
     let a = texel + pc.direction * offset;
     let b = a + pc.direction * step;
     if (inside(a) && inside(b)) {
         // At the texel centers across, so only these two texels mix.
-        let at = a + 0.5 + pc.direction * (step * wb / (wa + wb));
+        let at = a + 0.5 + pc.direction * (step * wb / sum_w);
         let s = textureSampleLevel(source, source_sampler, at / vec2f(textureDimensions(source)), 0.0);
-        return (wa + wb) * channel(s);
+        return sum_w * channel(s);
     }
     return wa * read(a) + wb * read(b);
 }
@@ -118,7 +122,7 @@ fn fs_main(@builtin(position) position: vec4f) -> @location(0) vec4f {
             weights += 2.0 * (wa + wb);
         }
     }
-    return sum / weights;
+    return select(vec4f(0.0), sum / weights, weights > 0.0);
 }
 
 // The average of the factor x factor source texels under each target texel.

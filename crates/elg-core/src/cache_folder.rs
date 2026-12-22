@@ -6,24 +6,7 @@ use std::path::{Path, PathBuf};
 pub type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 /// The operating systems whose cache folders differ.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Os {
-    Linux,
-    MacOs,
-    Windows,
-}
-
-impl Os {
-    /// The system this program runs on. Anything that is neither macOS nor Windows is treated as
-    /// Linux, which is how the XDG folders are looked up.
-    pub fn current() -> Self {
-        match std::env::consts::OS {
-            "macos" => Self::MacOs,
-            "windows" => Self::Windows,
-            _ => Self::Linux,
-        }
-    }
-}
+pub use crate::Os;
 
 /// What an environment variable says about a cache.
 #[derive(Debug, Clone, PartialEq, Eq)]

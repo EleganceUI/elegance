@@ -35,21 +35,30 @@ pub struct PathMask {
 pub struct MaskKey {
     polygons: usize,
     scale: u32,
-    offset: (u32, u32),
-    origin: (i32, i32),
+    local_offset: (u32, u32),
     size: (u32, u32),
     even_odd: bool,
     samples: u32,
 }
 
+fn canonical_bits(value: f32) -> u32 {
+    if value == 0.0 {
+        0.0_f32.to_bits()
+    } else {
+        value.to_bits()
+    }
+}
+
 impl PathMask {
     /// The cache key of this mask when drawn with `samples` samples per pixel.
     pub fn key(&self, samples: u32) -> MaskKey {
+        let local_x = self.offset.x - self.origin.0 as f32;
+        let local_y = self.offset.y - self.origin.1 as f32;
+
         MaskKey {
             polygons: Arc::as_ptr(&self.polygons) as usize,
-            scale: self.scale.to_bits(),
-            offset: (self.offset.x.to_bits(), self.offset.y.to_bits()),
-            origin: self.origin,
+            scale: canonical_bits(self.scale),
+            local_offset: (canonical_bits(local_x), canonical_bits(local_y)),
             size: self.size,
             even_odd: self.rule == FillRule::EvenOdd,
             samples,
@@ -284,10 +293,12 @@ impl PathMasks {
         &self.pipelines[&step]
     }
 
-    /// The bind group (mask texture and sampler) for `mask`, drawing the mask first if it is new.
-    pub fn bind_group(
+    /// The bind group (mask texture and sampler) for `mask`, recording its rasterization into
+    /// `encoder` if it is new.
+    pub(crate) fn bind_group_into(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         mask: &PathMask,
         samples: u32,
         layout: &wgpu::BindGroupLayout,
@@ -299,8 +310,9 @@ impl PathMasks {
             return Some(found.bind_group.clone());
         }
         let (width, height) = mask.size;
+        let limit = context.device.limits().max_texture_dimension_2d;
         let triangles = mask.triangles();
-        if width == 0 || height == 0 || triangles.is_empty() {
+        if width == 0 || height == 0 || width > limit || height > limit || triangles.is_empty() {
             return None;
         }
         let device = &context.device;
@@ -369,9 +381,6 @@ impl PathMasks {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("path mask"),
-        });
         {
             let (color_view, resolve) = match &samples_view {
                 Some(multisampled) => (multisampled, Some(&view)),
@@ -412,12 +421,6 @@ impl PathMasks {
             pass.set_stencil_reference(0);
             pass.draw(0..3, 0..1);
         }
-        {
-            elg_core::elg_zone!("gpu submit: path mask");
-
-            context.queue.submit([encoder.finish()]);
-        }
-        context.checkpoint(format_args!("a path mask"));
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("path mask"),
             layout,
@@ -443,6 +446,30 @@ impl PathMasks {
             },
         );
         Some(bind_group)
+    }
+
+    /// The bind group (mask texture and sampler) for `mask`, drawing the mask first if it is new.
+    pub fn bind_group(
+        &mut self,
+        context: &GpuContext,
+        mask: &PathMask,
+        samples: u32,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Option<wgpu::BindGroup> {
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("path mask"),
+            });
+        let group = self.bind_group_into(context, &mut encoder, mask, samples, layout, sampler);
+        {
+            elg_core::elg_zone!("gpu submit: path mask");
+
+            context.queue.submit([encoder.finish()]);
+        }
+        context.checkpoint(format_args!("a path mask"));
+        group
     }
 
     /// Starts frame number `frame` at time `now`: masks the frame uses are stamped with them.

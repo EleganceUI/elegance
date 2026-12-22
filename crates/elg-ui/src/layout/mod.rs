@@ -52,6 +52,10 @@ pub(crate) struct SizeCache {
 impl SizeCache {
     /// What was said for `proposal`, if it is kept; it is the one asked about last.
     fn get(&mut self, proposal: ProposedSize) -> Option<Size> {
+        if proposal.width.is_some_and(f32::is_nan) || proposal.height.is_some_and(f32::is_nan) {
+            return None;
+        }
+
         let entry = self
             .entries
             .iter_mut()
@@ -65,6 +69,10 @@ impl SizeCache {
 
     /// Keeps `size` for `proposal`, in the place of the one asked about longest ago when the cache is full.
     fn insert(&mut self, proposal: ProposedSize, size: Size) {
+        if proposal.width.is_some_and(f32::is_nan) || proposal.height.is_some_and(f32::is_nan) {
+            return;
+        }
+
         self.clock += 1;
 
         let entry = (proposal, size, self.clock);
@@ -189,6 +197,16 @@ impl<'a> Layout<'a> {
         let mut found = Vec::new();
 
         for child in self.children(id) {
+            let hidden = self
+                .tree
+                .get(child)
+                .and_then(|content| content.kind.as_ref())
+                .is_some_and(|kind| kind.is_hidden());
+
+            if hidden {
+                continue;
+            }
+
             let flattened = self
                 .tree
                 .get(child)
@@ -524,8 +542,19 @@ impl<'a> Layout<'a> {
                 continue;
             };
 
-            found.extend(kind.exiting_children());
-            pending.extend(self.children(child));
+            let exiting = kind.exiting_children();
+
+            for &leaving in &exiting {
+                if !found.contains(&leaving) {
+                    found.push(leaving);
+                }
+            }
+
+            pending.extend(
+                self.children(child)
+                    .into_iter()
+                    .filter(|grand| !exiting.contains(grand)),
+            );
         }
 
         found

@@ -62,24 +62,27 @@ impl Job {
         } = self;
 
         let status = give_back(&gpu, image, layout);
+        if status != ReleaseStatus::Ok {
+            // Raw HAL barriers bypass wgpu's resource tracker: if the GPU did not finish, leak the
+            // texture (vk::Image + dedicated vk::DeviceMemory) and producer semaphore before calling
+            // `release.deliver` so neither normal return nor a panicking callback can free them.
+            std::mem::forget(texture);
+            release.deliver(status, None);
+            return;
+        }
+
         let told = VulkanRelease {
             fence_fd: None,
             old_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL.as_raw(),
             new_layout: layout.as_raw(),
         };
 
-        match status {
-            ReleaseStatus::Ok => release.deliver(status, Some(&told)),
-            _ => release.deliver(status, None),
-        }
+        release.deliver(status, Some(&told));
 
-        // Only now that the barrier is finished may wgpu free the image. The release barrier is
-        // after the acquire that waited for the semaphore of the producer in the chain of the queue,
-        // so that has finished too; when the GPU was not waited for to the end, a submission may
-        // still refer to the semaphore, and it is left.
+        // Only now that the barrier is finished may wgpu free the image and the producer semaphore.
         drop(texture);
 
-        if let (ReleaseStatus::Ok, Some(wait)) = (status, wait) {
+        if let Some(wait) = wait {
             // SAFETY: the submission that waited for it is finished, as the status says.
             unsafe { wait.destroy(&gpu) };
         }

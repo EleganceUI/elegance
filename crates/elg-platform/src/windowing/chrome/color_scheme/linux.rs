@@ -2,7 +2,9 @@
 //! (`org.freedesktop.portal.Settings`), 1 for dark, 2 for light and 0 for no preference, which is light. A thread reads
 //! it and then follows `SettingChanged`; a desktop with no portal has no scheme here, and its windows are light.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{OwnedValue, Value};
@@ -17,8 +19,35 @@ const KEY: &str = "color-scheme";
 /// and its answer then comes as a change.
 const WAIT_FOR_FIRST: Duration = Duration::from_millis(150);
 
+type ChangeCallback = Box<dyn Fn(bool) + Send + 'static>;
+
+/// Single shared callback slot so repeated `WinitPlatform::make()` calls reuse one D-Bus watcher
+/// thread instead of leaking a new detached thread and session connection every time.
+static LISTENER: OnceLock<Mutex<Option<ChangeCallback>>> = OnceLock::new();
+static WATCHER_STARTED: AtomicBool = AtomicBool::new(false);
+
+fn notify_listener(dark: bool) {
+    if let Some(slot) = LISTENER.get()
+        && let Ok(guard) = slot.lock()
+        && let Some(callback) = guard.as_ref()
+    {
+        callback(dark);
+    }
+}
+
 pub(super) fn follow(changed: impl Fn(bool) + Send + 'static) {
+    let slot = LISTENER.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(Box::new(changed));
+    }
+
+    if WATCHER_STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
     let (answered, first) = sync_channel::<()>(1);
+    let timed_out = Arc::new(AtomicBool::new(false));
+    let timed_out_bg = timed_out.clone();
     let started = std::thread::Builder::new()
         .name("Elegance colour scheme".to_owned())
         .spawn(move || {
@@ -31,10 +60,14 @@ pub(super) fn follow(changed: impl Fn(bool) + Send + 'static) {
             let signals = proxy.receive_signal("SettingChanged");
 
             if let Some(dark) = read(&proxy) {
-                super::set(dark);
+                let changed_now = super::set(dark);
+                let _ = answered.send(());
+                if changed_now && timed_out_bg.load(Ordering::Acquire) {
+                    notify_listener(dark);
+                }
+            } else {
+                let _ = answered.send(());
             }
-
-            let _ = answered.send(());
 
             for message in signals.into_iter().flatten() {
                 let Ok((namespace, key, value)) =
@@ -48,13 +81,21 @@ pub(super) fn follow(changed: impl Fn(bool) + Send + 'static) {
                     && let Some(dark) = scheme(&value)
                     && super::set(dark)
                 {
-                    changed(dark);
+                    notify_listener(dark);
                 }
             }
         });
 
     if started.is_ok() {
-        let _ = first.recv_timeout(WAIT_FOR_FIRST);
+        if first.recv_timeout(WAIT_FOR_FIRST).is_err() {
+            timed_out.store(true, Ordering::Release);
+            // If the portal answered right as we timed out, deliver it immediately.
+            if let Some(dark) = super::dark() {
+                notify_listener(dark);
+            }
+        }
+    } else {
+        WATCHER_STARTED.store(false, Ordering::Release);
     }
 }
 

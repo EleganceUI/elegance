@@ -97,15 +97,14 @@ impl Camera {
 
     /// Starts capturing. A failure (no camera, no access) is in [`error`](Self::error).
     pub fn start(&self) {
-        let mut engine = self.inner.engine.borrow_mut();
+        if self.inner.engine.borrow().is_none() || self.inner.running.peek() {
+            return;
+        }
 
-        if let Some(engine) = engine.as_mut() {
-            if self.inner.running.peek() {
-                return;
-            }
+        self.inner.error.set(String::new());
+        self.inner.running.set(true);
 
-            self.inner.error.set(String::new());
-            self.inner.running.set(true);
+        if let Some(engine) = self.inner.engine.borrow_mut().as_mut() {
             engine.start();
         }
     }
@@ -338,7 +337,9 @@ mod tests {
         // Stopping waits for the thread of the fake, which has said what went wrong.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
 
-        while camera.error().is_empty() && std::time::Instant::now() < deadline {
+        while (camera.error().is_empty() || camera.is_running())
+            && std::time::Instant::now() < deadline
+        {
             run_ui_tasks();
             std::thread::sleep(std::time::Duration::from_millis(2));
         }

@@ -12,14 +12,18 @@ impl Run<'_> {
         self.live[index].event_since.get_or_insert_with(seconds_now);
         self.note_pointer(index, &event);
 
+        let modal = self.top_menu().is_some();
+
         // F7 (or Ctrl+F12, which some desktops take for themselves) shows or hides the overlay of frame
-        // times, in every window.
-        if let InputEvent::Key {
-            pressed: true,
-            key,
-            modifiers,
-            repeat: false,
-        } = &event
+        // times, in every window, unless disabled on the App or while a modal menu is open.
+        if self.app.perf_overlay.get()
+            && !modal
+            && let InputEvent::Key {
+                pressed: true,
+                key,
+                modifiers,
+                repeat: false,
+            } = &event
             && !modifiers.alt
             && !modifiers.super_key
             && match key {
@@ -35,7 +39,6 @@ impl Run<'_> {
 
         // F12 is the inspector's, before it is anyone else's.
         let inspectable = self.live[index].content.inspected().is_some();
-        let modal = self.top_menu().is_some();
 
         if self.live[index].popup.is_none()
             && self.inspector.key(
@@ -143,7 +146,11 @@ impl Run<'_> {
         let window = self.platform.as_deref()?.window(live.id)?;
         let (width, height) = window.pixel_size();
         let scale = window.scale();
-        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
 
         Some(FrameNow {
             size: (width as f32 / scale, height as f32 / scale),

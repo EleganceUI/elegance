@@ -80,9 +80,11 @@ impl AtlasPacker {
 
     /// A page of `initial` that may grow to `max`, for tests of small pages.
     pub fn with_sides(initial: u32, max: u32) -> Self {
+        let max_side = max.max(initial);
+        let side = if max_side > 0 { initial.max(1) } else { 0 };
         Self {
-            side: initial,
-            max_side: max.max(initial),
+            side,
+            max_side,
             shelves: Vec::new(),
             slots: HashMap::new(),
         }
@@ -115,7 +117,7 @@ impl AtlasPacker {
             return Placed::Fits(slot);
         }
 
-        if width > self.max_side || height > self.max_side {
+        if self.max_side == 0 || width > self.max_side || height > self.max_side {
             return Placed::TooLarge;
         }
 
@@ -132,7 +134,7 @@ impl AtlasPacker {
             }
 
             if self.side < self.max_side {
-                self.side = (self.side * 2).min(self.max_side);
+                self.side = self.side.saturating_mul(2).min(self.max_side);
                 grew_to = Some(self.side);
             } else {
                 return self.start_over(key, width, height);
@@ -147,7 +149,7 @@ impl AtlasPacker {
             return Some(Placed::Fits(slot));
         }
 
-        if width > self.max_side || height > self.max_side {
+        if self.max_side == 0 || width > self.max_side || height > self.max_side {
             return Some(Placed::TooLarge);
         }
 
@@ -167,7 +169,7 @@ impl AtlasPacker {
                 return None;
             }
 
-            self.side = (self.side * 2).min(self.max_side);
+            self.side = self.side.saturating_mul(2).min(self.max_side);
             grew_to = Some(self.side);
         }
     }
@@ -193,50 +195,77 @@ impl AtlasPacker {
         }
     }
 
-    /// A free rectangle in an existing shelf, or in a new one under the last.
+    /// A free rectangle in an existing shelf (best-fit by height, avoiding placing tiny glyphs on
+    /// tall shelves while room for a new shelf remains), or in a new one under the last.
     fn find_room(&mut self, width: u32, height: u32) -> Option<Slot> {
         let side = self.side;
+        let max_waste_height = height.saturating_mul(2);
 
-        // A shelf is as tall as the first glyph on it, and takes glyphs up to that height.
-        for shelf in &mut self.shelves {
+        let mut best_tight: Option<(usize, u32)> = None;
+        let mut best_any: Option<(usize, u32)> = None;
+
+        for (index, shelf) in self.shelves.iter().enumerate() {
             let fits_height = height <= shelf.height;
-            let fits_width = shelf.next_x + width <= side;
+            let fits_width = shelf.next_x.checked_add(width).is_some_and(|e| e <= side);
 
             if fits_height && fits_width {
-                let slot = Slot {
-                    x: shelf.next_x,
-                    y: shelf.y,
-                    width,
-                    height,
-                };
-
-                shelf.next_x += width + GAP;
-
-                return Some(slot);
+                if shelf.height <= max_waste_height
+                    && best_tight.is_none_or(|(_, best_h)| shelf.height < best_h)
+                {
+                    best_tight = Some((index, shelf.height));
+                }
+                if best_any.is_none_or(|(_, best_h)| shelf.height < best_h) {
+                    best_any = Some((index, shelf.height));
+                }
             }
         }
 
-        let next_y = self
-            .shelves
-            .last()
-            .map_or(0, |shelf| shelf.y + shelf.height + GAP);
+        let place_in = |shelves: &mut [Shelf], index: usize| {
+            let shelf = &mut shelves[index];
+            let slot = Slot {
+                x: shelf.next_x,
+                y: shelf.y,
+                width,
+                height,
+            };
 
-        if next_y + height > side || width > side {
-            return None;
+            shelf.next_x = shelf.next_x.saturating_add(width).saturating_add(GAP);
+
+            slot
+        };
+
+        if let Some((index, _)) = best_tight {
+            return Some(place_in(&mut self.shelves, index));
         }
 
-        self.shelves.push(Shelf {
-            y: next_y,
-            height,
-            next_x: width + GAP,
-        });
+        let next_y = match self.shelves.last() {
+            None => Some(0),
+            Some(shelf) => shelf
+                .y
+                .checked_add(shelf.height)
+                .and_then(|y| y.checked_add(GAP)),
+        };
 
-        Some(Slot {
-            x: 0,
-            y: next_y,
-            width,
-            height,
-        })
+        if let Some(next_y) = next_y
+            && next_y.checked_add(height).is_some_and(|e| e <= side)
+            && width <= side
+        {
+            self.shelves.push(Shelf {
+                y: next_y,
+                height,
+                next_x: width.saturating_add(GAP),
+            });
+
+            return Some(Slot {
+                x: 0,
+                y: next_y,
+                width,
+                height,
+            });
+        }
+
+        // No room for a new shelf: fall back to the tightest taller shelf that still fits.
+        best_any.map(|(index, _)| place_in(&mut self.shelves, index))
     }
 }
 

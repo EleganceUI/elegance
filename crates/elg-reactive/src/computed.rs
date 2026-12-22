@@ -63,15 +63,31 @@ impl<T: 'static> Computed<T> {
                 Outcome::Threw
             }
             Ok(new) => {
-                let recovered = shared.error.borrow_mut().take().is_some();
-                let mut slot = shared.value.borrow_mut();
-                if !recovered && slot.as_ref().is_some_and(|old| same(old, &new)) {
-                    Outcome::Unchanged
+                let had_error = shared.error.borrow().is_some();
+                let old_clone = shared.value.borrow().clone();
+                let is_same = if had_error {
+                    Ok(false)
+                } else if let Some(old) = old_clone.as_ref() {
+                    catch_unwind(AssertUnwindSafe(|| same(old, &new)))
                 } else {
-                    let old = slot.replace(Rc::new(new));
-                    drop(slot);
-                    drop(old);
-                    Outcome::Changed
+                    Ok(false)
+                };
+
+                match is_same {
+                    Err(payload) => {
+                        *shared.error.borrow_mut() = Some(payload);
+                        Outcome::Threw
+                    }
+                    Ok(true) => {
+                        let _ = shared.error.borrow_mut().take();
+                        Outcome::Unchanged
+                    }
+                    Ok(false) => {
+                        let _ = shared.error.borrow_mut().take();
+                        let old = shared.value.borrow_mut().replace(Rc::new(new));
+                        drop(old);
+                        Outcome::Changed
+                    }
                 }
             }
         });
@@ -86,6 +102,16 @@ impl<T: 'static> Computed<T> {
     #[track_caller]
     fn inner(&self) -> Rc<ComputedInner<T>> {
         arena::get(self.handle)
+    }
+
+    /// Ends this computed value ahead of its scope (or frees one made with [`without_scope`](crate::without_scope)).
+    pub fn dispose(self) {
+        arena::free(self.handle);
+    }
+
+    /// Whether this computed value has not been disposed of.
+    pub fn is_alive(&self) -> bool {
+        arena::try_get::<ComputedInner<T>>(self.handle).is_some()
     }
 
     /// A computed value that counts as changed whenever it recomputes, even to an equal value.
@@ -216,6 +242,16 @@ impl<T: 'static> Binding<T> {
         }
     }
 
+    /// Ends this binding ahead of its scope (or frees one made with [`without_scope`](crate::without_scope)).
+    pub fn dispose(self) {
+        arena::free(self.handle);
+    }
+
+    /// Whether this binding has not been disposed of.
+    pub fn is_alive(&self) -> bool {
+        arena::try_get::<BindingInner<T>>(self.handle).is_some()
+    }
+
     /// A binding that reads through `getter` and ignores writes.
     pub fn read_only(getter: impl Fn() -> T + 'static) -> Self {
         Self::new(getter, |_| {})
@@ -297,6 +333,16 @@ impl<T: 'static> Signal<T> {
             handle: arena::alloc(Rc::new(inner)),
             _marker: PhantomData,
         }
+    }
+
+    /// Ends this signal ahead of its scope (or frees one made with [`without_scope`](crate::without_scope)).
+    pub fn dispose(self) {
+        arena::free(self.handle);
+    }
+
+    /// Whether this signal has not been disposed of.
+    pub fn is_alive(&self) -> bool {
+        arena::try_get::<SignalInner<T>>(self.handle).is_some()
     }
 
     /// Reads the value.

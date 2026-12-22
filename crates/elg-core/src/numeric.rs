@@ -8,7 +8,7 @@ pub trait ClampedInt: Copy + PartialOrd {
     const MAX_VALUE: Self;
     /// Widens to `f64`, losing nothing that matters for comparing against a float.
     fn to_f64(self) -> f64;
-    /// Truncates toward zero. The caller has already clamped `value` into range.
+    /// Truncates toward zero, saturating to `MIN_VALUE..=MAX_VALUE`.
     fn from_f64(value: f64) -> Self;
 }
 
@@ -28,13 +28,13 @@ clamped_int!(i8, i16, i32, i64, isize, u8, u16, u32, u64, usize);
 ///
 /// NaN counts as 0 before the bounds apply, and infinities land on the bounds.
 pub fn clamped_cast<I: ClampedInt>(value: f64, lo: I, hi: I) -> I {
-    let value = if value.is_nan() { 0.0 } else { value };
-    if value <= lo.to_f64() {
+    let n = I::from_f64(if value.is_nan() { 0.0 } else { value });
+    if n <= lo {
         lo
-    } else if value >= hi.to_f64() {
+    } else if n >= hi {
         hi
     } else {
-        I::from_f64(value)
+        n
     }
 }
 
@@ -67,5 +67,18 @@ mod tests {
     fn values_truncate_toward_zero() {
         assert_eq!(clamped_cast_full::<i32>(2.9), 2);
         assert_eq!(clamped_cast_full::<i32>(-2.9), -2);
+    }
+
+    #[test]
+    fn large_64_bit_bounds_do_not_lose_precision() {
+        let pow53 = 1_i64 << 53;
+        assert_eq!(clamped_cast(pow53 as f64, 0_i64, pow53 + 1), pow53);
+        assert_eq!(
+            clamped_cast((pow53 + 4) as f64, pow53 + 3, i64::MAX),
+            pow53 + 4
+        );
+        assert_eq!(clamped_cast_full::<i64>(f64::INFINITY), i64::MAX);
+        assert_eq!(clamped_cast_full::<u64>(f64::INFINITY), u64::MAX);
+        assert_eq!(clamped_cast_full::<i64>(f64::NEG_INFINITY), i64::MIN);
     }
 }

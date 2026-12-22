@@ -287,7 +287,10 @@ impl ViewNode for Modified {
             modifier: self.modifier.clone(),
             failed: false,
         });
-        let content = self.content.lower(context);
+
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 
@@ -366,7 +369,9 @@ impl ViewNode for SizedFrame {
             },
         );
 
-        let content = self.content.lower(context);
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 
@@ -375,8 +380,28 @@ impl ViewNode for SizedFrame {
 }
 
 /// The proposal with `insets` taken off, never below 0; a side that is not proposed stays so.
+fn sanitize_insets(insets: EdgeInsets) -> EdgeInsets {
+    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+
+    EdgeInsets {
+        top: finite(insets.top),
+        leading: finite(insets.leading),
+        bottom: finite(insets.bottom),
+        trailing: finite(insets.trailing),
+    }
+}
+
 fn inset(proposal: ProposedSize, insets: EdgeInsets) -> ProposedSize {
-    let shrink = |length: Option<f32>, amount: f32| length.map(|length| (length - amount).max(0.0));
+    let insets = sanitize_insets(insets);
+    let shrink = |length: Option<f32>, amount: f32| {
+        length.map(|length| {
+            if length.is_nan() {
+                0.0
+            } else {
+                (length - amount).max(0.0)
+            }
+        })
+    };
 
     ProposedSize {
         width: shrink(proposal.width, insets.leading + insets.trailing),
@@ -533,6 +558,8 @@ impl ViewNode for Padded {
             "insets",
             self.insets.clone(),
             |padding: &mut PaddingElement, insets| {
+                let insets = sanitize_insets(insets);
+
                 if padding.insets == insets {
                     return Change::None;
                 }
@@ -543,7 +570,9 @@ impl ViewNode for Padded {
             },
         );
 
-        let content = self.content.lower(context);
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 
@@ -663,11 +692,27 @@ struct FrameModifier {
     options: FrameOptions,
 }
 
+fn finite_non_negative(value: Option<f32>) -> Option<f32> {
+    value.filter(|v| v.is_finite()).map(|v| v.max(0.0))
+}
+
+fn non_nan_non_negative(value: Option<f32>) -> Option<f32> {
+    value.filter(|v| !v.is_nan()).map(|v| v.max(0.0))
+}
+
 impl FrameModifier {
+    fn width(&self) -> Option<f32> {
+        finite_non_negative(self.options.width)
+    }
+
+    fn height(&self) -> Option<f32> {
+        finite_non_negative(self.options.height)
+    }
+
     fn content_proposal(&self, proposal: ProposedSize) -> ProposedSize {
         ProposedSize {
-            width: self.options.width.or(proposal.width),
-            height: self.options.height.or(proposal.height),
+            width: self.width().or(proposal.width),
+            height: self.height().or(proposal.height),
         }
     }
 }
@@ -686,8 +731,8 @@ impl LayoutModifier for FrameModifier {
         let size = content.size_that_fits(layout, self.content_proposal(proposal));
 
         Size::new(
-            self.options.width.unwrap_or(size.width),
-            self.options.height.unwrap_or(size.height),
+            self.width().unwrap_or(size.width),
+            self.height().unwrap_or(size.height),
         )
     }
 
@@ -731,7 +776,10 @@ fn clamp_proposal(
     ideal: Option<f32>,
     max: Option<f32>,
 ) -> Option<f32> {
-    let Some(mut length) = proposed else {
+    let min = finite_non_negative(min);
+    let ideal = finite_non_negative(ideal);
+    let max = non_nan_non_negative(max);
+    let Some(mut length) = proposed.filter(|v| !v.is_nan()) else {
         return ideal;
     };
 
@@ -756,6 +804,15 @@ fn resolve_length(
     max: Option<f32>,
     content: f32,
 ) -> f32 {
+    let min = finite_non_negative(min);
+    let ideal = finite_non_negative(ideal);
+    let max = non_nan_non_negative(max);
+    let proposed = proposed.filter(|v| !v.is_nan());
+    let content = if content.is_finite() {
+        content.max(0.0)
+    } else {
+        0.0
+    };
     let target = proposed.unwrap_or_else(|| ideal.unwrap_or(content));
 
     if min.is_none() && max.is_none() {
@@ -1000,17 +1057,28 @@ impl AspectRatioModifier {
         proposal: ProposedSize,
         content: LayoutChild,
     ) -> ProposedSize {
-        let mut ratio = self.ratio.unwrap_or(0.0);
+        let mut ratio = self
+            .ratio
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .unwrap_or(0.0);
 
         if ratio <= 0.0 {
             let ideal = content.size_that_fits(layout, ProposedSize::unspecified());
 
-            if ideal.width <= 0.0 || ideal.height <= 0.0 {
+            if !(ideal.width > 0.0
+                && ideal.height > 0.0
+                && ideal.width.is_finite()
+                && ideal.height.is_finite())
+            {
                 // No shape to keep.
                 return proposal;
             }
 
             ratio = ideal.width / ideal.height;
+        }
+
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return proposal;
         }
 
         let finite = |length: Option<f32>| length.filter(|length| length.is_finite());

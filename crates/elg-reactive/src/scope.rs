@@ -2,16 +2,18 @@
 
 use crate::arena::{self, Handle};
 use crate::runtime::{NodeId, try_with_runtime, with_runtime};
+use crate::timers::TimerStop;
 use elg_core::log_error;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 pub(crate) struct ScopeInner {
+    ended: Cell<bool>,
     pub(crate) nodes: RefCell<Vec<NodeId>>,
     /// What made with this scope current, in the arena, which ends with it.
     handles: RefCell<Vec<Handle>>,
-    timer_stops: RefCell<Vec<Box<dyn FnOnce()>>>,
+    timer_stops: RefCell<Vec<TimerStop>>,
     cleanups: RefCell<Vec<Box<dyn FnOnce()>>>,
 }
 
@@ -34,7 +36,7 @@ pub struct ScopeRef {
 impl ScopeRef {
     /// Runs `f` with the scope current, if it is still there; none when it has ended.
     pub fn run<R>(&self, f: impl FnOnce() -> R) -> Option<R> {
-        let inner = self.inner.upgrade()?;
+        let inner = self.inner.upgrade().filter(|s| !s.is_ended())?;
         let _guard = ScopeGuard {
             previous: with_runtime(|rt| rt.scope.replace(Some(inner))),
         };
@@ -59,6 +61,7 @@ impl Scope {
     pub fn new() -> Self {
         Self {
             inner: Rc::new(ScopeInner {
+                ended: Cell::new(false),
                 nodes: RefCell::new(Vec::new()),
                 handles: RefCell::new(Vec::new()),
                 timer_stops: RefCell::new(Vec::new()),
@@ -95,12 +98,15 @@ impl Default for Scope {
 impl Drop for ScopeGuard {
     fn drop(&mut self) {
         let previous = self.previous.take();
-        try_with_runtime(|rt| *rt.scope.borrow_mut() = previous);
+        try_with_runtime(|rt| {
+            let _old = rt.scope.replace(previous);
+        });
     }
 }
 
 impl Drop for Scope {
     fn drop(&mut self) {
+        self.inner.ended.set(true);
         let nodes = std::mem::take(&mut *self.inner.nodes.borrow_mut());
         for node in nodes {
             try_with_runtime(|rt| rt.dispose(node));
@@ -108,7 +114,7 @@ impl Drop for Scope {
         // Timers stop before any cleanup action runs, so a cleanup sees them stopped.
         let stops = std::mem::take(&mut *self.inner.timer_stops.borrow_mut());
         for stop in stops {
-            stop();
+            stop.stop();
         }
         let cleanups = std::mem::take(&mut *self.inner.cleanups.borrow_mut());
         for cleanup in cleanups.into_iter().rev() {
@@ -125,13 +131,27 @@ impl Drop for Scope {
 }
 
 impl ScopeInner {
-    pub(crate) fn add_timer_stop(&self, stop: Box<dyn FnOnce()>) {
-        self.timer_stops.borrow_mut().push(stop);
+    pub(crate) fn is_ended(&self) -> bool {
+        self.ended.get()
+    }
+
+    pub(crate) fn add_timer_stop(&self, stop: TimerStop) {
+        let mut stops = self.timer_stops.borrow_mut();
+        if stops.len() == stops.capacity() {
+            stops.retain(|s| !s.is_dead());
+        }
+        stops.push(stop);
     }
 }
 
 pub(crate) fn current_scope() -> Option<Rc<ScopeInner>> {
-    with_runtime(|rt| rt.scope.borrow().clone())
+    with_runtime(|rt| {
+        rt.scope
+            .borrow()
+            .as_ref()
+            .filter(|s| !s.is_ended())
+            .cloned()
+    })
 }
 
 /// Registers `cleanup` with the current scope, if there is one. Returns whether there was.

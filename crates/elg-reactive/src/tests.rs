@@ -826,7 +826,12 @@ fn a_write_while_the_value_is_read_is_a_usage_error_and_the_guard_ends_the_borro
         let _ = state.write();
     }));
 
-    assert!(written.is_err());
+    let error = written
+        .unwrap_err()
+        .downcast::<elg_core::Error>()
+        .expect("borrow conflict should throw elg_core::Error");
+
+    assert_eq!(error.kind(), elg_core::ErrorKind::Usage);
     assert_eq!(*reading, 1);
 
     drop(reading);
@@ -856,7 +861,6 @@ fn a_state_flips_maps_and_compares_by_handle() {
 
     assert_eq!(flag, same);
     assert_ne!(flag, State::new(true));
-    assert_eq!(State::<i32>::default().get(), 0);
     assert_eq!(format!("{flag:?}"), "true");
 
     flag.dispose();
@@ -1031,4 +1035,97 @@ mod kept {
         first.dispose();
         second.dispose();
     }
+}
+
+#[test]
+fn effect_self_writes_and_computed_effect_writes_stay_live_and_retrigger() {
+    let _owner = owner();
+    let count = State::new(0);
+    let runs = log();
+    let r = runs.clone();
+
+    effect(move || {
+        let v = count.get();
+        push(&r, v.to_string());
+        if v < 3 {
+            count.set(v + 1);
+        }
+    });
+    flush_effects();
+
+    assert_eq!(*runs.borrow(), ["0", "1", "2", "3"]);
+
+    // State -> Computed -> Effect where the effect writes the state feeding the computed.
+    let s2 = State::new(0);
+    let c = Computed::new(move || s2.get() * 10);
+    let seen = log();
+    let s = seen.clone();
+
+    effect(move || {
+        let v = c.get();
+        push(&s, v.to_string());
+        if v == 10 {
+            s2.set(2);
+        }
+    });
+    s2.set(1);
+    flush_effects();
+    s2.set(3);
+    flush_effects();
+
+    assert_eq!(*seen.borrow(), ["0", "10", "20", "30"]);
+}
+
+#[test]
+fn transaction_after_non_transactional_write_reaches_effect_even_through_computed() {
+    let _owner = owner();
+    let a = State::new(0);
+    let b = State::new(0);
+    let sum = Computed::new(move || a.get() + b.get());
+    let seen_tx = Rc::new(RefCell::new(Vec::new()));
+    let s = seen_tx.clone();
+
+    effect(move || {
+        let _ = sum.get();
+        s.borrow_mut().push(current_transaction().is_some());
+    });
+    seen_tx.borrow_mut().clear();
+
+    // Non-transactional write marks sum Dirty and effect Check, then a transactional write follows
+    // before the flush.
+    a.set(1);
+    let prev = begin_transaction(Some(Rc::new(42u32)));
+    b.set(1);
+    end_transaction(prev);
+    flush_effects();
+
+    assert_eq!(*seen_tx.borrow(), [true]);
+    assert!(take_flush_transaction().is_some());
+}
+
+#[test]
+fn dropping_scope_while_entered_prevents_zombie_leaks_and_disposes_handles() {
+    let before = live_handles();
+    let scope = Some(Scope::new());
+    let sref = scope.as_ref().unwrap().run(|| current_scope_ref().unwrap());
+    let scope_cell = Rc::new(RefCell::new(scope));
+    let sc = scope_cell.clone();
+
+    let guard = scope_cell.borrow().as_ref().unwrap().enter();
+    drop(sc.borrow_mut().take());
+    // Scope is now ended even though `guard` still holds an Rc<ScopeInner>.
+    assert!(!has_scope());
+    assert!(sref.run(|| 1).is_none());
+    drop(guard);
+
+    let comp = without_scope(|| Computed::new(|| 1));
+    let bind = without_scope(|| Binding::constant(2));
+    let sig = without_scope(|| Signal::constant(3));
+    assert!(comp.is_alive() && bind.is_alive() && sig.is_alive());
+    comp.dispose();
+    bind.dispose();
+    sig.dispose();
+    assert!(!comp.is_alive() && !bind.is_alive() && !sig.is_alive());
+
+    assert_eq!(live_handles(), before);
 }

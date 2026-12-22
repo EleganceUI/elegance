@@ -6,23 +6,33 @@
 use super::worker::Bus;
 use crate::desktop::{Done, NotificationOutcome, NotificationRequest};
 use elg_core::log_warning;
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::Value;
 use zbus::{MatchRule, message::Type};
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";
+const EARLY_LIMIT: usize = 64;
 
-/// The notifications that are waiting to be clicked or closed.
-type Pending = Mutex<HashMap<u32, Done<NotificationOutcome>>>;
+/// The notifications that are waiting to be clicked or closed, plus signals that arrived before
+/// `Notify` returned the server-assigned id.
+#[derive(Default)]
+struct PendingState {
+    pending: HashMap<u32, Done<NotificationOutcome>>,
+    early: VecDeque<(u32, NotificationOutcome)>,
+}
+
+type Pending = Mutex<PendingState>;
 
 pub struct Notifier {
     /// The name of the app, and what the server finds its entry for the desktop by.
     app_id: String,
     pending: Arc<Pending>,
-    listening: OnceLock<()>,
+    listening: Arc<AtomicBool>,
+    stopped: Arc<AtomicBool>,
     /// Whether the server shows markup in a body, which it is asked the first time it answers.
     markup: Mutex<Option<bool>>,
 }
@@ -31,10 +41,19 @@ impl Notifier {
     pub fn new(app_id: String) -> Self {
         Self {
             app_id,
-            pending: Arc::new(Mutex::new(HashMap::new())),
-            listening: OnceLock::new(),
+            pending: Arc::new(Mutex::new(PendingState::default())),
+            listening: Arc::new(AtomicBool::new(false)),
+            stopped: Arc::new(AtomicBool::new(false)),
             markup: Mutex::new(None),
         }
+    }
+
+    pub fn end_session(&self) {
+        self.stopped.store(true, Ordering::Release);
+
+        let mut state = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        state.pending.clear();
+        state.early.clear();
     }
 
     /// Shows a notification, on the worker. When it is followed, `done` is called with what became of it.
@@ -47,6 +66,8 @@ impl Notifier {
         let Some(connection) = bus.connection().cloned() else {
             return;
         };
+
+        self.stopped.store(false, Ordering::Release);
 
         // The signals are listened to before the notification is shown, so that none is missed.
         if done.is_some() {
@@ -67,8 +88,7 @@ impl Notifier {
 
         hints.insert("desktop-entry", Value::from(self.app_id.as_str()));
 
-        // Held until the notification is in the table: a signal for it that comes at once waits.
-        let mut pending = self.pending.lock().expect("the notifications that wait");
+        // Do not hold `self.pending` across the blocking D-Bus RPC (which can wait up to 25s).
         let shown = connection.call_method(
             Some(SERVICE),
             PATH,
@@ -89,7 +109,19 @@ impl Notifier {
         match shown.and_then(|reply| reply.body().deserialize::<u32>()) {
             Ok(id) => {
                 if let Some(done) = done {
-                    pending.insert(id, done);
+                    let early_outcome = {
+                        let mut state = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(pos) = state.early.iter().position(|(eid, _)| *eid == id) {
+                            state.early.remove(pos).map(|(_, outcome)| outcome)
+                        } else {
+                            state.pending.insert(id, done);
+                            return;
+                        }
+                    };
+
+                    if let Some(outcome) = early_outcome {
+                        done(outcome);
+                    }
                 }
             }
             Err(error) => {
@@ -101,7 +133,7 @@ impl Notifier {
     /// Whether the server shows markup. A server that is not there says nothing, and is asked again
     /// the next time: one may start after the app.
     fn shows_markup(&self, connection: &Connection) -> bool {
-        let mut known = self.markup.lock().expect("what the server shows");
+        let mut known = self.markup.lock().unwrap_or_else(|e| e.into_inner());
 
         if known.is_none() {
             *known = asked_for_markup(connection);
@@ -110,9 +142,9 @@ impl Notifier {
         known.unwrap_or(false)
     }
 
-    /// Starts the thread that reads the signals, once.
+    /// Starts the thread that reads the signals, retrying if a previous attempt failed or exited.
     fn listen(&self, connection: &Connection) {
-        if self.listening.set(()).is_err() {
+        if self.listening.swap(true, Ordering::AcqRel) {
             return;
         }
 
@@ -124,16 +156,31 @@ impl Notifier {
         let messages = match MessageIterator::for_match_rule(rule, connection, None) {
             Ok(messages) => messages,
             Err(error) => {
+                self.listening.store(false, Ordering::Release);
                 log_warning(&format!("desktop: can't follow notifications: {error}"));
 
                 return;
             }
         };
         let pending = self.pending.clone();
+        let listening = self.listening.clone();
+        let stopped = self.stopped.clone();
         let started = std::thread::Builder::new()
             .name("Elegance notifications".to_owned())
             .spawn(move || {
+                struct Reset(Arc<AtomicBool>);
+                impl Drop for Reset {
+                    fn drop(&mut self) {
+                        self.0.store(false, Ordering::Release);
+                    }
+                }
+                let _reset = Reset(listening);
+
                 for message in messages.flatten() {
+                    if stopped.load(Ordering::Acquire) {
+                        break;
+                    }
+
                     let header = message.header();
                     let body = message.body();
                     let told = match header.member().map(|member| member.as_str()) {
@@ -151,10 +198,20 @@ impl Notifier {
                     // The first thing said of a notification is what became of it: a click is
                     // followed by the closing.
                     if let Some((id, outcome)) = told {
-                        let done = pending
-                            .lock()
-                            .expect("the notifications that wait")
-                            .remove(&id);
+                        let done = {
+                            let mut state = pending.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(done) = state.pending.remove(&id) {
+                                Some(done)
+                            } else {
+                                if !state.early.iter().any(|(eid, _)| *eid == id) {
+                                    if state.early.len() >= EARLY_LIMIT {
+                                        state.early.pop_front();
+                                    }
+                                    state.early.push_back((id, outcome));
+                                }
+                                None
+                            }
+                        };
 
                         if let Some(done) = done {
                             done(outcome);
@@ -164,6 +221,7 @@ impl Notifier {
             });
 
         if started.is_err() {
+            self.listening.store(false, Ordering::Release);
             log_warning("desktop: can't start the thread that follows notifications");
         }
     }

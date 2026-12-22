@@ -230,6 +230,10 @@ impl GpuImageSender {
     /// Says the size to the UI thread: one task, to read the last of what was said, however many
     /// frames came before it ran.
     fn tell_ui(&self, latest: &mut Latest, size: Size) {
+        if latest.size == size {
+            return;
+        }
+
         latest.size = size;
 
         if !latest.posted {

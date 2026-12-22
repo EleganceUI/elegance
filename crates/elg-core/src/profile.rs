@@ -34,7 +34,8 @@ pub fn profiling() -> bool {
 }
 
 /// A zone that ends when dropped. Prefer [`elg_zone!`](crate::elg_zone).
-pub struct Zone(bool);
+/// `!Send` and `!Sync` because zone stacks are thread-local.
+pub struct Zone(bool, std::marker::PhantomData<*const ()>);
 
 impl Zone {
     /// Starts a zone named `name`, with the text that `data` makes (made only when a profiler is installed).
@@ -42,9 +43,9 @@ impl Zone {
         match PROFILER.get() {
             Some(profiler) => {
                 profiler.zone_begin_with(name, &data());
-                Self(true)
+                Self(true, std::marker::PhantomData)
             }
-            None => Self(false),
+            None => Self(false, std::marker::PhantomData),
         }
     }
 
@@ -53,9 +54,9 @@ impl Zone {
         match PROFILER.get() {
             Some(profiler) => {
                 profiler.zone_begin(name);
-                Self(true)
+                Self(true, std::marker::PhantomData)
             }
-            None => Self(false),
+            None => Self(false, std::marker::PhantomData),
         }
     }
 }

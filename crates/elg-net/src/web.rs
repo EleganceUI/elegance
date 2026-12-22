@@ -3,15 +3,35 @@
 
 use super::{CANCELLED, FetchOptions, Response, STARTED, WAITING};
 use elg_core::Error;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static ABORTS: RefCell<HashMap<u64, web_sys::AbortController>> = RefCell::new(HashMap::new());
+}
+
+pub(super) fn next_id() -> u64 {
+    NEXT_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+pub(super) fn cancel(id: u64) {
+    let abort = ABORTS.with(|aborts| aborts.borrow_mut().remove(&id));
+    if let Some(abort) = abort {
+        abort.abort();
+    }
+}
+
 /// Starts the request and calls `done` with what came, on the thread of the page, unless the task
 /// was cancelled before it ended.
 pub(super) fn start(
+    id: u64,
     url: &str,
     options: FetchOptions,
     state: Arc<AtomicU8>,
@@ -24,7 +44,10 @@ pub(super) fn start(
             return;
         }
 
-        let result = get(&url, &options).await;
+        let result = get(id, &url, &options, &state).await;
+        ABORTS.with(|aborts| {
+            aborts.borrow_mut().remove(&id);
+        });
 
         // Cancelled while it went on: nothing is told.
         if state
@@ -56,7 +79,15 @@ pub(super) fn take_early(url: &str) -> Option<Vec<u8>> {
     // Taken: a second request is a request.
     let _ = js_sys::Reflect::delete_property(early.unchecked_ref::<js_sys::Object>(), &key);
 
-    Some(js_sys::Uint8Array::new(&value).to_vec())
+    let array = if let Ok(bytes) = value.clone().dyn_into::<js_sys::Uint8Array>() {
+        bytes
+    } else if let Ok(buffer) = value.dyn_into::<js_sys::ArrayBuffer>() {
+        js_sys::Uint8Array::new(&buffer)
+    } else {
+        return None;
+    };
+
+    Some(array.to_vec())
 }
 
 /// What went wrong, in words: what the browser threw, or a word of ours.
@@ -70,10 +101,21 @@ fn failure(what: &str, value: &JsValue) -> Error {
     Error::platform(format!("{what}: {detail}"))
 }
 
-async fn get(url: &str, options: &FetchOptions) -> Result<Response, Error> {
+async fn get(
+    id: u64,
+    url: &str,
+    options: &FetchOptions,
+    state: &AtomicU8,
+) -> Result<Response, Error> {
     let window =
         web_sys::window().ok_or_else(|| Error::platform("there is no window of a page"))?;
     let abort = web_sys::AbortController::new().map_err(|e| failure("the request", &e))?;
+    if state.load(Ordering::Acquire) == CANCELLED {
+        return Err(Error::platform("the request was cancelled"));
+    }
+    ABORTS.with(|aborts| {
+        aborts.borrow_mut().insert(id, abort.clone());
+    });
     let init = web_sys::RequestInit::new();
 
     init.set_signal(Some(&abort.signal()));
@@ -167,9 +209,12 @@ async fn read_body(response: &web_sys::Response, limit: u64) -> Result<Vec<u8>, 
 
         let value = js_sys::Reflect::get(&chunk, &JsValue::from_str("value"))
             .map_err(|e| failure("the body was not read", &e))?;
-        let bytes = js_sys::Uint8Array::new(&value);
+        let bytes = value
+            .dyn_into::<js_sys::Uint8Array>()
+            .map_err(|_| Error::platform("the body chunk was not bytes"))?;
+        let len = bytes.length() as usize;
 
-        if body.len() as u64 + u64::from(bytes.length()) > limit {
+        if (body.len() as u64).saturating_add(len as u64) > limit {
             let _ = reader.cancel();
 
             return Err(Error::platform(format!(
@@ -177,6 +222,8 @@ async fn read_body(response: &web_sys::Response, limit: u64) -> Result<Vec<u8>, 
             )));
         }
 
-        body.extend_from_slice(&bytes.to_vec());
+        let start = body.len();
+        body.resize(start + len, 0);
+        bytes.copy_to(&mut body[start..]);
     }
 }

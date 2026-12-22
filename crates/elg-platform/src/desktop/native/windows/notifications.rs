@@ -6,21 +6,84 @@
 
 use crate::desktop::{Done, NotificationOutcome, NotificationRequest};
 use elg_core::log_warning;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
+use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegSetValueExW,
 };
 use windows::core::{HSTRING, PCWSTR, w};
 
-/// The toasts that are followed: kept, as their events are the toast object's.
-static FOLLOWED: Mutex<Vec<ToastNotification>> = Mutex::new(Vec::new());
+/// The toasts that are followed: kept, as their events are the toast object's, and removed as soon
+/// as they are clicked, dismissed, or the session ends.
+static FOLLOWED: OnceLock<Mutex<HashMap<u64, ToastNotification>>> = OnceLock::new();
+static NEXT_TOAST_ID: AtomicU64 = AtomicU64::new(1);
 
 /// How many followed toasts are kept; older ones are let go of, and no longer told.
 const FOLLOWED_LIMIT: usize = 64;
+
+fn followed() -> &'static Mutex<HashMap<u64, ToastNotification>> {
+    FOLLOWED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(super) fn end_session() {
+    if let Some(map) = FOLLOWED.get() {
+        map.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+struct Work {
+    request: NotificationRequest,
+    done: Option<Done<NotificationOutcome>>,
+}
+
+fn worker() -> Option<&'static Sender<Work>> {
+    static WORKER: OnceLock<Option<Sender<Work>>> = OnceLock::new();
+
+    WORKER
+        .get_or_init(|| {
+            let (tx, rx) = mpsc::channel::<Work>();
+            let started = std::thread::Builder::new()
+                .name("Elegance notifications".to_owned())
+                .spawn(move || {
+                    struct ComGuard(bool);
+                    impl Drop for ComGuard {
+                        fn drop(&mut self) {
+                            if self.0 {
+                                // SAFETY: paired with a successful `CoInitializeEx` on this thread.
+                                unsafe { CoUninitialize() };
+                            }
+                        }
+                    }
+
+                    // SAFETY: initialize MTA COM for WinRT calls on this background thread.
+                    let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+                    let _com = ComGuard(com_ok);
+
+                    for work in rx {
+                        if let Err(error) = try_show(&work.request, work.done) {
+                            log_warning(&format!("desktop: can't show a notification: {error}"));
+                        }
+                    }
+                });
+
+            match started {
+                Ok(_) => Some(tx),
+                Err(_) => {
+                    log_warning("desktop: can't start the thread that shows notifications");
+
+                    None
+                }
+            }
+        })
+        .as_ref()
+}
 
 /// The app's id, registered the first time it is needed.
 fn app_id() -> &'static str {
@@ -84,7 +147,7 @@ fn register(id: &str, name: &str) {
     }
 }
 
-/// The text with the characters that XML gives a meaning written as entities.
+/// The text with XML entities escaped and illegal XML 1.0 control characters stripped.
 fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
 
@@ -95,6 +158,8 @@ fn escaped(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&apos;"),
+            // XML 1.0 forbids C0 controls other than tab, LF, and CR.
+            '\u{0}'..='\u{8}' | '\u{B}' | '\u{C}' | '\u{E}'..='\u{1F}' => {}
             c => out.push(c),
         }
     }
@@ -103,8 +168,8 @@ fn escaped(text: &str) -> String {
 }
 
 pub(super) fn show(request: NotificationRequest, done: Option<Done<NotificationOutcome>>) {
-    if let Err(error) = try_show(&request, done) {
-        log_warning(&format!("desktop: can't show a notification: {error}"));
+    if let Some(tx) = worker() {
+        let _ = tx.send(Work { request, done });
     }
 }
 
@@ -132,8 +197,13 @@ fn try_show(
 
 /// Tells `done` the first of a click and a dismissal of the toast.
 fn follow(toast: &ToastNotification, done: Done<NotificationOutcome>) -> windows::core::Result<()> {
+    let id = NEXT_TOAST_ID.fetch_add(1, Ordering::Relaxed);
     let done = Arc::new(Mutex::new(Some(done)));
     let tell = move |outcome| {
+        if let Ok(mut map) = followed().lock() {
+            map.remove(&id);
+        }
+
         let done = done.lock().ok().and_then(|mut done| done.take());
 
         if let Some(done) = done {
@@ -153,12 +223,14 @@ fn follow(toast: &ToastNotification, done: Done<NotificationOutcome>) -> windows
         Ok(())
     }))?;
 
-    if let Ok(mut followed) = FOLLOWED.lock() {
-        if followed.len() == FOLLOWED_LIMIT {
-            followed.remove(0);
+    if let Ok(mut map) = followed().lock() {
+        if map.len() >= FOLLOWED_LIMIT
+            && let Some(&oldest) = map.keys().min()
+        {
+            map.remove(&oldest);
         }
 
-        followed.push(toast.clone());
+        map.insert(id, toast.clone());
     }
 
     Ok(())
@@ -175,5 +247,6 @@ mod tests {
             "Tom &amp; &quot;Jerry&quot; &lt;3 &apos;em"
         );
         assert_eq!(escaped("Grüße"), "Grüße");
+        assert_eq!(escaped("a\x00b\x07c\td\ne\rf\x1Fg"), "abc\td\ne\rfg");
     }
 }
