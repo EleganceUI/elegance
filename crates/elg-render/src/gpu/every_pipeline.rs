@@ -14,6 +14,7 @@ pub fn make_every_pipeline(context: &GpuContext) {
     elg_core::elg_zone!("make every pipeline");
 
     let quad = QuadPipeline::new(context);
+    quad.make_every_pipeline(context);
 
     MipPipeline::new(context, &quad.image_layout);
     PathMasks::default().make_every_pipeline(context);
