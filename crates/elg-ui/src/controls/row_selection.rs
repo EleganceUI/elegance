@@ -7,9 +7,7 @@ use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
-use crate::events::event_element::{
-    DisabledKey, InControlKey, handled_no_ring, handled_then, handler_ref,
-};
+use crate::events::event_element::{DisabledKey, InControlKey, handled_then, handler_ref};
 use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
@@ -122,7 +120,7 @@ type ActivateKey<K> = Rc<dyn Fn(&K)>;
 /// The selection as the rows have it: by the keys of the `ForEach`, and not by their type.
 struct Model {
     multiple: bool,
-    get: Box<dyn Fn() -> Vec<ItemKey>>,
+    get: Rc<dyn Fn() -> Vec<ItemKey>>,
     set: Box<dyn Fn(Vec<ItemKey>)>,
     activate: Option<Activate>,
 }
@@ -134,7 +132,7 @@ impl Model {
 
         Self {
             multiple: S::MULTIPLE,
-            get: Box::new(move || {
+            get: Rc::new(move || {
                 reading
                     .keys()
                     .into_iter()
@@ -167,6 +165,8 @@ fn has_primary(modifiers: &Modifiers) -> bool {
 /// The selection of the rows of one stack, shared by the stack and each of its rows.
 pub(crate) struct RowSelection {
     model: Model,
+    /// Shared O(1) lookup set recomputed once per selection change instead of per mounted row.
+    selected_set: Computed<Rc<std::collections::HashSet<ItemKey>>>,
     enabled: Rc<dyn Fn() -> bool>,
     /// The keys of the list, in order, as of its last change: all of them, built or not.
     keys: RefCell<Vec<ItemKey>>,
@@ -192,9 +192,18 @@ pub(crate) struct RowSelection {
 impl RowSelection {
     fn new(model: Model, environment: &EnvironmentValues) -> Self {
         let disabled = environment.clone();
+        let read_keys = model.get.clone();
+        let selected_set = Computed::new(move || {
+            Rc::new(
+                read_keys()
+                    .into_iter()
+                    .collect::<std::collections::HashSet<ItemKey>>(),
+            )
+        });
 
         Self {
             model,
+            selected_set,
             enabled: Rc::new(move || !disabled.get::<DisabledKey>()),
             keys: RefCell::default(),
             cursor: State::new(None),
@@ -219,16 +228,36 @@ impl RowSelection {
             return items.clone();
         }
 
+        // Release the claim if the owning `ForEach` unmounts (e.g. inside an `If` branch).
+        let release = self.clone();
+        elg_reactive::on_scope_end(move || {
+            release.claimed.set(false);
+        });
+
         self.axis.set(axis.unwrap_or(Axis::Vertical));
 
         let (selection, items) = (self.clone(), items.clone());
 
         Rc::new(move |environment: &EnvironmentValues| {
             let list = items(environment);
+            let new_keys: Vec<ItemKey> = list.iter().map(|item| item.key.clone()).collect();
 
             // Written without tracking: this runs where the items are followed, and what the
             // selection changes is not to make the list again.
-            *selection.keys.borrow_mut() = list.iter().map(|item| item.key.clone()).collect();
+            if let Some(cursor) = selection.cursor.peek()
+                && !new_keys.contains(&cursor)
+            {
+                selection.cursor.set(None);
+            }
+
+            {
+                let mut anchor = selection.anchor.borrow_mut();
+                if anchor.as_ref().is_some_and(|key| !new_keys.contains(key)) {
+                    *anchor = None;
+                }
+            }
+
+            *selection.keys.borrow_mut() = new_keys;
 
             list.into_iter()
                 .map(|item| selectable(&selection, item))
@@ -241,7 +270,7 @@ impl RowSelection {
     }
 
     fn contains(&self, key: &ItemKey) -> bool {
-        (self.model.get)().contains(key)
+        self.selected_set.get().contains(key)
     }
 
     fn select(&self, keys: Vec<ItemKey>) {
@@ -301,7 +330,7 @@ impl RowSelection {
             return Some(index);
         }
 
-        let selected = untrack(|| (self.model.get)());
+        let selected = untrack(|| self.selected_set.get());
 
         keys.iter().position(|key| selected.contains(key))
     }
@@ -407,21 +436,30 @@ impl RowSelection {
             return false;
         }
 
-        let keys = self.keys.borrow().clone();
+        let target_key = {
+            let keys = self.keys.borrow();
 
-        // With nothing in the list the key is still the list's.
-        let Some(last) = keys.len().checked_sub(1) else {
-            return true;
-        };
-        let index = self.current_index();
-        let target = match key {
-            Key::Home => 0,
-            Key::End => last,
-            key if key == forward => index.map_or(0, |index| (index + 1).min(last)),
-            _ => index.map_or(last, |index| index.saturating_sub(1)),
+            // With nothing in the list the key is still the list's.
+            let Some(last) = keys.len().checked_sub(1) else {
+                return true;
+            };
+
+            drop(keys);
+
+            let index = self.current_index();
+            let target = match key {
+                Key::Home => 0,
+                Key::End => last,
+                key if key == forward => index.map_or(0, |index| (index + 1).min(last)),
+                _ => index.map_or(last, |index| index.saturating_sub(1)),
+            };
+
+            self.keys.borrow().get(target).cloned()
         };
 
-        self.move_to(&keys[target], extend);
+        if let Some(target_key) = target_key {
+            self.move_to(&target_key, extend);
+        }
 
         true
     }
@@ -887,12 +925,16 @@ impl EventHandler for ListHandler {
         }
 
         if event.key == Key::Enter && *modifiers == Modifiers::default() {
-            let cursor = selection.cursor.peek();
+            let target = selection
+                .current_index()
+                .and_then(|index| selection.keys.borrow().get(index).cloned());
 
-            if let Some(cursor) = cursor
-                && !event.repeat
-            {
-                selection.activate(&cursor);
+            let Some(target) = target else {
+                return EventResult::NONE;
+            };
+
+            if !event.repeat {
+                selection.activate(&target);
             }
 
             return EventResult::consumed();
@@ -920,6 +962,122 @@ impl EventHandler for ListHandler {
     }
 }
 
+/// Focusable list-box element that owns both `ListHandler` and `AccessRole::ListBox` directly,
+/// so screen-reader focus lookup, `AccessibilityActionKind::Focus`, and single-item lists all
+/// resolve on the list element without pushing `ListBox` onto a single `ListBoxOption` child.
+struct ListBoxElement {
+    selection: Rc<RowSelection>,
+    multiple: bool,
+    binding: crate::events::target::EventBinding,
+}
+
+impl crate::tree::ElementKind for ListBoxElement {
+    fn name(&self) -> &'static str {
+        "ListBox"
+    }
+
+    fn event_binding(&self) -> Option<crate::events::target::EventBinding> {
+        Some(self.binding.clone())
+    }
+
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        untrack(|| {
+            info.role = AccessRole::ListBox;
+            info.multiselectable = self.multiple;
+            info.disabled = !self.selection.usable();
+            info.can_focus = !info.disabled;
+        });
+    }
+
+    fn measure(
+        &mut self,
+        layout: &mut crate::layout::Layout<'_>,
+        id: ElementId,
+        proposal: elg_geometry::ProposedSize,
+    ) -> elg_geometry::Size {
+        layout
+            .children(id)
+            .first()
+            .map_or(elg_geometry::Size::default(), |content| {
+                layout.size_that_fits(*content, proposal)
+            })
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut crate::layout::Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: elg_geometry::ProposedSize,
+    ) {
+        if let Some(content) = layout.children(id).first().copied() {
+            layout.place(
+                content,
+                elg_geometry::Point::new(bounds.x, bounds.y),
+                proposal,
+            );
+        }
+    }
+
+    fn grid_cell(
+        &mut self,
+        layout: &mut crate::layout::Layout<'_>,
+        id: ElementId,
+    ) -> crate::stacks::grid_view::GridCell {
+        layout
+            .children(id)
+            .first()
+            .copied()
+            .map_or_else(Default::default, |content| layout.grid_cell(content))
+    }
+
+    fn layout_priority(&mut self, layout: &mut crate::layout::Layout<'_>, id: ElementId) -> f32 {
+        layout
+            .children(id)
+            .first()
+            .map_or(0.0, |content| layout.layout_priority(*content))
+    }
+
+    fn z_index(&mut self, layout: &mut crate::layout::Layout<'_>, id: ElementId) -> f32 {
+        layout
+            .children(id)
+            .first()
+            .map_or(0.0, |content| layout.z_index(*content))
+    }
+
+    fn is_spacer(&mut self, layout: &mut crate::layout::Layout<'_>, id: ElementId) -> bool {
+        layout
+            .children(id)
+            .first()
+            .is_some_and(|content| layout.is_spacer(*content))
+    }
+
+    fn paint(
+        &mut self,
+        layout: &mut crate::layout::Layout<'_>,
+        id: ElementId,
+        list: &mut crate::graphics::paint::DisplayList,
+    ) {
+        if let Some(content) = layout.children(id).first().copied() {
+            layout.paint(content, list);
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut crate::layout::Layout<'_>,
+        id: ElementId,
+        point: elg_geometry::Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        layout
+            .children(id)
+            .first()
+            .copied()
+            .is_some_and(|content| layout.hit_test(content, point, path))
+    }
+}
+
 /// A stack with rows that can be selected.
 struct SelectionNode {
     content: View,
@@ -942,23 +1100,33 @@ impl ViewNode for SelectionNode {
             content: self.content.clone(),
             selection: selection.clone(),
         });
-        let handling = selection.clone();
-        let list = handled_no_ring(scoped, move |_| {
-            handler_ref(ListHandler {
-                selection: handling.clone(),
-            })
-        });
-        let enabled = selection.clone();
-        let spec = AccessibilitySpec {
-            role: Some(AccessRole::ListBox),
-            describe: Some(Rc::new(move |info| {
-                info.multiselectable = multiple;
-                info.disabled = !enabled.usable();
-                info.can_focus = !info.disabled;
-            })),
-            ..AccessibilitySpec::default()
+        let binding = crate::events::target::EventBinding {
+            handler: handler_ref(ListHandler {
+                selection: selection.clone(),
+            }),
+            enabled: true,
+            filtered: true,
+            environment: context.environment().clone(),
         };
-        let id = with_accessibility(list, spec).lower(context);
+        let id = context.tree().insert(ListBoxElement {
+            selection: selection.clone(),
+            multiple,
+            binding,
+        });
+
+        context.bind(
+            id,
+            Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+            |element: &mut ListBoxElement, enabled| {
+                element.binding.enabled = enabled;
+
+                crate::tree::Change::None
+            },
+        );
+        let child = scoped.lower(context);
+
+        context.tree().attach(id, child);
+
         let finishing = selection.clone();
 
         selection.list.set(Some(id));
