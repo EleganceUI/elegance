@@ -5,14 +5,14 @@
 //! `WM_NCDESTROY`.
 
 use raw_window_handle::RawWindowHandle;
+use std::collections::HashMap;
 use std::ffi::c_void;
+use std::sync::{Mutex, OnceLock};
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, FillRect, GdiFlush, GetDC, HBRUSH, HDC, HGDIOBJ, ReleaseDC,
 };
-use windows::Win32::UI::Shell::{
-    DefSubclassProc, GetWindowSubclass, RemoveWindowSubclass, SetWindowSubclass,
-};
+use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, WM_ERASEBKGND, WM_NCDESTROY};
 use winit::platform::windows::WindowAttributesExtWindows;
 use winit::window::WindowAttributes;
@@ -22,6 +22,14 @@ const SEE_THROUGH_CLASS: &str = "Elegance see-through window";
 
 /// Subclass identifier for per-window background painting ("ELGB").
 const SUBCLASS: usize = 0x454c_4742;
+
+/// Tracks the live `HBRUSH` per `HWND` so we can replace/paint/destroy brushes without importing
+/// `GetWindowSubclass` (which ComCtl32 v5 only exports by ordinal, causing loader failures on
+/// executables without a ComCtl32 v6 manifest).
+fn brushes() -> &'static Mutex<HashMap<isize, usize>> {
+    static BRUSHES: OnceLock<Mutex<HashMap<isize, usize>>> = OnceLock::new();
+    BRUSHES.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 /// The attributes of a window that shows what is behind it, which nothing paints the background of.
 pub(in super::super) fn see_through(attributes: WindowAttributes) -> WindowAttributes {
@@ -43,7 +51,7 @@ pub(super) fn set(window: RawWindowHandle, [r, g, b]: [u8; 3]) {
         return;
     };
 
-    // SAFETY: `hwnd` is a live window of this process. Any previous brush stored under `SUBCLASS`
+    // SAFETY: `hwnd` is a live window of this process. Any previous brush stored in `brushes()`
     // was created by `set`, and is deleted only after replacing the subclass reference data.
     unsafe {
         let brush = CreateSolidBrush(COLORREF(
@@ -54,15 +62,19 @@ pub(super) fn set(window: RawWindowHandle, [r, g, b]: [u8; 3]) {
             return;
         }
 
-        let mut old: usize = 0;
-        let had_old = GetWindowSubclass(hwnd, Some(subclass), SUBCLASS, Some(&mut old)).as_bool();
-
         if !SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, brush.0 as usize).as_bool() {
             let _ = DeleteObject(HGDIOBJ(brush.0));
             return;
         }
 
-        if had_old && old != 0 {
+        let old = brushes()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(hwnd.0 as isize, brush.0 as usize);
+
+        if let Some(old) = old
+            && old != 0
+        {
             let _ = DeleteObject(HGDIOBJ(old as *mut c_void));
         }
     }
@@ -76,16 +88,19 @@ pub(super) fn paint(window: RawWindowHandle) {
         return;
     };
 
-    // SAFETY: `hwnd` is a live window of this process; the DC is released and the brush belongs to
-    // the subclass until replaced or destroyed.
-    unsafe {
-        let mut brush: usize = 0;
-        if !GetWindowSubclass(hwnd, Some(subclass), SUBCLASS, Some(&mut brush)).as_bool()
-            || brush == 0
-        {
-            return;
-        }
+    let Some(brush) = brushes()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&(hwnd.0 as isize))
+        .copied()
+        .filter(|&brush| brush != 0)
+    else {
+        return;
+    };
 
+    // SAFETY: `hwnd` is a live window of this process; the DC is released and the brush belongs to
+    // the subclass until replaced or destroyed on this UI thread.
+    unsafe {
         let mut client = RECT::default();
 
         if GetClientRect(hwnd, &mut client).is_err() {
@@ -128,11 +143,16 @@ unsafe extern "system" fn subclass(
             unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
         }
         WM_NCDESTROY => {
+            let removed = brushes()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&(hwnd.0 as isize));
             // SAFETY: window is being destroyed; remove our subclass and free the owned brush.
             unsafe {
                 let _ = RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS);
-                if data != 0 {
-                    let _ = DeleteObject(HGDIOBJ(data as *mut c_void));
+                let brush = removed.unwrap_or(data);
+                if brush != 0 {
+                    let _ = DeleteObject(HGDIOBJ(brush as *mut c_void));
                 }
                 DefSubclassProc(hwnd, msg, wparam, lparam)
             }
