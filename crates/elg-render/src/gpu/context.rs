@@ -360,6 +360,7 @@ fn can_draw_full_effects(
 
         features.allowed_usages.contains(Usages::RENDER_ATTACHMENT)
             && features.flags.contains(Flags::BLENDABLE)
+            && features.flags.contains(Flags::FILTERABLE)
     };
     let mask = features(super::MASK_FORMAT);
 
@@ -768,7 +769,7 @@ mod tests {
         let flags = if format == crate::gpu::MASK_FORMAT {
             Flags::MULTISAMPLE_X4
         } else {
-            Flags::BLENDABLE
+            Flags::BLENDABLE | Flags::FILTERABLE
         };
 
         features(Usages::RENDER_ATTACHMENT | Usages::TEXTURE_BINDING, flags)

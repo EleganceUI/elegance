@@ -394,7 +394,9 @@ impl GlyphAtlas {
         self.known.insert(key, Known::Placed(placement));
 
         for subscriber in self.subscribers.iter_mut().flatten() {
-            subscriber.arrived.insert(key);
+            if subscriber.waiting.remove(&key) {
+                subscriber.arrived.insert(key);
+            }
         }
     }
 
