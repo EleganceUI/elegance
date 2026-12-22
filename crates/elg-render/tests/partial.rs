@@ -587,3 +587,60 @@ fn big_text_whose_glyphs_overhang_their_advance_is_cleared_when_it_changes() {
         );
     }
 }
+
+#[test]
+fn a_static_blurred_layer_behind_changing_content_matches_a_whole_frame() {
+    let Some(context) = context() else { return };
+    let mut partial = FrameRenderer::new();
+    let mut whole = FrameRenderer::new();
+    whole.set_full_redraw(true);
+
+    let glow = layer(
+        Rect::new(40.0, 20.0, 120.0, 120.0),
+        None,
+        24.0,
+        BlendMode::Normal,
+        None,
+        vec![rect(
+            Rect::new(40.0, 20.0, 120.0, 120.0),
+            CornerRadii::all(60.0),
+            fill(0.2, 0.5, 1.0),
+        )],
+    );
+
+    for step in 0..5 {
+        let moving_a = rect(
+            Rect::new(20.0 + step as f32 * 8.0, 30.0, 16.0, 16.0),
+            CornerRadii::all(4.0),
+            fill(1.0, 0.3, 0.2),
+        );
+        let moving_b = rect(
+            Rect::new(150.0 - step as f32 * 6.0, 110.0, 18.0, 14.0),
+            CornerRadii::all(4.0),
+            fill(0.3, 0.9, 0.4),
+        );
+        let scene = Scene {
+            size: Size::new(WIDTH, HEIGHT),
+            scale: 1.0,
+            background: Color::BLACK,
+            commands: vec![glow.clone(), moving_a, moving_b],
+        };
+        partial.render(&context, &scene);
+        whole.render(&context, &scene);
+
+        let a = pixels(&context, &partial);
+        let b = pixels(&context, &whole);
+        let difference = largest_difference(&a, &b);
+        assert!(
+            difference <= 1,
+            "step {step}: off by {difference}, differs in {}",
+            where_differs(&a, &b, 1.0)
+        );
+    }
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}

@@ -519,10 +519,26 @@ impl Builder<'_> {
         let whole = own.outset(pad);
         let reach = pad + shadow_move.0.abs().max(shadow_move.1.abs());
         // A turned or scaled layer is sampled from anywhere in its image, so it is made whole.
+        // For blurred layers clipped to a damage rect, keep the extent anchored to the full window
+        // clip (when reasonably sized) so the blurred offscreen result stays cacheable across
+        // damage rects and frames instead of re-blurring per damage rect.
         let bounds = if l.transform.is_some() {
             whole
         } else {
-            whole.intersection(visible.outset(reach))
+            let in_region = whole.intersection(visible.outset(reach));
+            if in_region.is_empty() {
+                in_region
+            } else if sigma > 0.0 {
+                let window_visible = clip.scissor.intersection(clip.shape);
+                let stable = whole.intersection(window_visible.outset(reach));
+                if !stable.is_empty() && stable.width <= 2048.0 && stable.height <= 2048.0 {
+                    stable
+                } else {
+                    in_region
+                }
+            } else {
+                in_region
+            }
         };
         if bounds.is_empty() {
             return;
