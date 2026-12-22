@@ -205,9 +205,9 @@ fn instance_descriptor(backends: Option<wgpu::Backends>) -> wgpu::InstanceDescri
         desc.backends = backends;
     }
 
-    // Elegance ships FXC-compiled built-in shaders on Windows; avoid loading an external
-    // `dxcompiler.dll` from PATH (which wastes ~20 MB and misses the shipped FXC shader cache)
-    // unless DXC was compiled in or explicitly requested via `WGPU_DX12_COMPILER`.
+    // Prefer the built-in Windows FXC compiler (`d3dcompiler_47.dll`) to avoid loading an external
+    // `dxcompiler.dll` (~20 MB) from PATH unless DXC was compiled in or explicitly requested via
+    // `WGPU_DX12_COMPILER`.
     #[cfg(not(feature = "dxc"))]
     if std::env::var_os("WGPU_DX12_COMPILER").is_none() {
         desc.backend_options.dx12.shader_compiler = wgpu::Dx12Compiler::Fxc;

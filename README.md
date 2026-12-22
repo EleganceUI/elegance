@@ -149,7 +149,6 @@ Other tasks:
 | `cargo xtask wasm-check` | Checks that the layers of an app build for `wasm32-unknown-unknown` |
 | `cargo xtask web-perf [EXAMPLE]` | Loads the page in headless Chromium and prints its timings |
 | `cargo xtask design-tokens` | Regenerates the token table from `assets/tokens/` |
-| `cargo xtask dx12-shaders` | On Windows, compiles the renderer's shaders into the program (the patched `wgpu-hal`) |
 
 Some environment variables help while developing: `ELG_PROFILE=1` prints where each thread spends
 its time, `ELG_PERF_OVERLAY=1` starts with the overlay on, and `ELG_GPU_REQUIRED=1` makes the GPU

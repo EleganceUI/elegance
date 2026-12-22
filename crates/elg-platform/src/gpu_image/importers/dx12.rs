@@ -45,13 +45,6 @@ fn idle(device: &wgpu::Device, queue: &wgpu::Queue) -> ReleaseStatus {
     }
 }
 
-/// The shaders of the renderer compiled with FXC, as the patched wgpu-hal reads them out (`stored_shaders`, built
-/// with the feature `patched-wgpu-hal`), so that no device compiles them: FXC took a second over the main one. Written by `cargo xtask dx12-shaders` on Windows,
-/// and checked by the test `dx12_shaders`, which fails when a shader that they do not have is compiled. A device
-/// with another compiler (DXC) finds none of them and compiles as it would.
-#[cfg(feature = "patched-wgpu-hal")]
-const BUILT_IN_SHADERS: &[u8] = include_bytes!("../../../assets/dx12_shaders.bin");
-
 /// Makes the importer for the device of a context: one that imports when it is a Direct3D 12 one, and
 /// answers `Unsupported` when it is not.
 pub(in crate::gpu_image) struct Dx12Backend;
@@ -64,21 +57,9 @@ impl ExternalBackend for Dx12Backend {
         }
     }
 
-    #[cfg(feature = "patched-wgpu-hal")]
-    fn device_made(&self, adapter: &wgpu::Adapter, device: &wgpu::Device) {
-        if adapter.get_info().backend != wgpu::Backend::Dx12 {
-            return;
-        }
-
-        // SAFETY: the device is only read, while the guard is held.
-        if let Some(hal) = unsafe { device.as_hal::<Hal>() } {
-            hal.add_stored_shaders(BUILT_IN_SHADERS);
-        }
-    }
-
-    /// wgpu keeps no pipeline cache on Direct3D 12, and compiling the renderer's shaders there takes up to
-    /// a second (FXC, the compiler that Windows has): the device's compiled shaders are kept instead,
-    /// which wgpu-hal reads out and takes back (`stored_shaders`, `add_stored_shaders`).
+    /// wgpu keeps no pipeline cache on Direct3D 12: when built with `patched-wgpu-hal`, the
+    /// device's compiled shaders are persisted on disk between runs (`stored_shaders`,
+    /// `add_stored_shaders`).
     #[cfg(feature = "patched-wgpu-hal")]
     fn keeps_shaders(
         &self,
@@ -112,13 +93,7 @@ impl ExternalBackend for Dx12Backend {
         let hal = unsafe { device.as_hal::<Hal>() }?;
         let stored = hal.stored_shaders();
 
-        // Avoid re-writing the embedded built-in shaders to the user's disk cache when no new
-        // runtime shaders were compiled.
-        if stored.as_slice() == BUILT_IN_SHADERS {
-            return None;
-        }
-
-        Some(stored)
+        (!stored.is_empty()).then_some(stored)
     }
 }
 

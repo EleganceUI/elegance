@@ -426,46 +426,11 @@ fn ci() -> bool {
     failed.is_empty()
 }
 
-/// Compiles the renderer's shaders with FXC on the Direct3D 12 adapter of this machine and writes them to the file
-/// that Elegance ships (`crates/elg-platform/assets/dx12_shaders.bin`), for a debug build and for a release
-/// build of wgpu, which compile them differently: the test `dx12_built_in_shaders`, told to write. Run it on Windows
-/// when a shader, a layout of the renderer or wgpu changes; the test fails until it is.
-fn dx12_shaders() -> bool {
-    if std::env::consts::OS != "windows" {
-        eprintln!("xtask: dx12-shaders compiles with the Direct3D 12 of Windows: run it there");
-
-        return false;
-    }
-
-    let write = [("ELG_WRITE_DX12_SHADERS", "1")];
-    let test = [
-        "--config",
-        "patches/wgpu-hal.toml",
-        "test",
-        "-p",
-        "elg-platform",
-        "--features",
-        "system,patched-wgpu-hal",
-        "--test",
-        "dx12_built_in_shaders",
-    ];
-    let release: Vec<&str> = test.iter().copied().chain(["--release"]).collect();
-
-    let debug_written = run_with("cargo", &test, &write);
-    let release_written = debug_written && run_with("cargo", &release, &write);
-    let verified = release_written && run("cargo", &test) && run("cargo", &release);
-
-    // Restore `Cargo.lock` so `wgpu-hal` points back to crates.io instead of `third_party/wgpu-hal`.
-    let _ = run("cargo", &["check", "-q", "-p", "xtask"]);
-
-    verified
-}
-
 /// What only the build on the patched wgpu-hal (`third_party/wgpu-hal`, `patches/wgpu-hal.toml`) can show: it passes
 /// clippy with the feature `patched-wgpu-hal`, a Vulkan window that is resized does not wait for the device at each size
-/// (`resize_smoke`), and on Windows the renderer's shaders are the ones that Elegance ships compiled
-/// (`dx12_built_in_shaders`, `dx12_shaders`). `ci` runs on the wgpu-hal of crates.io and does none of it. A build with the
-/// patch changes the wgpu-hal entry of `Cargo.lock`, which a build without it changes back.
+/// (`resize_smoke`), and on Windows a DX12 device persists its compiled shaders between runs (`dx12_shaders`). `ci` runs
+/// on the wgpu-hal of crates.io and does none of it. A build with the patch changes the wgpu-hal entry of `Cargo.lock`,
+/// which a build without it changes back.
 fn patched() -> bool {
     let passed = patched_checks();
 
@@ -511,22 +476,20 @@ fn patched_checks() -> bool {
     let mut passed = resized.iter().all(|ok| *ok);
 
     if std::env::consts::OS == "windows" {
-        for test in ["dx12_built_in_shaders", "dx12_shaders"] {
-            passed &= run(
-                "cargo",
-                &[
-                    "--config",
-                    "patches/wgpu-hal.toml",
-                    "test",
-                    "-p",
-                    "elg-platform",
-                    "--features",
-                    "system,patched-wgpu-hal",
-                    "--test",
-                    test,
-                ],
-            );
-        }
+        passed &= run(
+            "cargo",
+            &[
+                "--config",
+                "patches/wgpu-hal.toml",
+                "test",
+                "-p",
+                "elg-platform",
+                "--features",
+                "system,patched-wgpu-hal",
+                "--test",
+                "dx12_shaders",
+            ],
+        );
     }
 
     passed
@@ -540,13 +503,12 @@ fn main() -> ExitCode {
         "wasm-check" => wasm_check(),
         "web" => web::web(&std::env::args().skip(2).collect::<Vec<_>>()),
         "web-perf" => web::perf(&std::env::args().skip(2).collect::<Vec<_>>()),
-        "dx12-shaders" => dx12_shaders(),
         "design-tokens" => {
             tokens::design_tokens(std::env::args().nth(2).as_deref() == Some("--check"))
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|patched|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]|dx12-shaders>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|patched|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }

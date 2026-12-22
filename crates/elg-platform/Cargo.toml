@@ -127,8 +127,8 @@ windows = { version = "0.62", default-features = false, optional = true, feature
 
 [features]
 # The build uses `third_party/wgpu-hal` (`cargo --config patches/wgpu-hal.toml`, or the same `[patch]` in an app): a
-# DX12 device then keeps the shaders it compiled (`stored_shaders`, `add_stored_shaders`), which the renderer's own
-# come in with (`shaders.bin`), and a Vulkan swapchain that a surface replaces is retired without waiting for the device.
+# DX12 device then keeps the shaders it compiled between runs (`stored_shaders`, `add_stored_shaders`), and a Vulkan
+# swapchain that a surface replaces is retired without waiting for the device.
 # Without it the code that calls the patched functions is not built, and nothing is kept between runs on DX12.
 patched-wgpu-hal = ["elg-render/patched-wgpu-hal"]
 # What talks to the system: the windows (`windowing`), the desktop services (`desktop::native`) and
@@ -247,10 +247,4 @@ required-features = ["system"]
 # The compiled shaders of a Direct3D 12 device kept between runs; skips on any other graphics API.
 [[test]]
 name = "dx12_shaders"
-required-features = ["system", "patched-wgpu-hal"]
-
-# The shaders of the renderer that Elegance ships compiled for Direct3D 12 (Windows only); `cargo xtask dx12-shaders`
-# writes them with it.
-[[test]]
-name = "dx12_built_in_shaders"
 required-features = ["system", "patched-wgpu-hal"]
