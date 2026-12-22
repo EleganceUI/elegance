@@ -747,8 +747,9 @@ mod tests {
         MADE.set(0);
 
         let mut content = ViewContent::from_fn(root);
+        let window = WindowHandle::none();
 
-        assert!(!content.follow_patches(), "nothing was patched");
+        assert!(!content.follow_patches(&window), "nothing was patched");
         assert_eq!(MADE.get(), 1);
 
         let patch = DevserverMsg::HotReload(HotReloadMsg {
@@ -759,9 +760,9 @@ mod tests {
 
         crate::hotreload::handle(patch, 1, &mut |_| Ok(()));
 
-        assert!(content.follow_patches());
+        assert!(content.follow_patches(&window));
         assert_eq!(MADE.get(), 2, "the root was called again, by the new code");
-        assert!(!content.follow_patches(), "once for each patch");
+        assert!(!content.follow_patches(&window), "once for each patch");
     }
 
     #[cfg(feature = "hotreload")]
@@ -777,6 +778,7 @@ mod tests {
         elg_core::set_time_override(Some(100.0));
 
         let mut content = ViewContent::from_fn(root);
+        let window = WindowHandle::none();
         let status = content.patching.as_ref().expect("patching").status;
         let patch = |pid| {
             DevserverMsg::HotReload(HotReloadMsg {
@@ -788,7 +790,7 @@ mod tests {
         };
 
         crate::hotreload::handle(patch(1), 1, &mut |_| Ok(()));
-        content.follow_patches();
+        content.follow_patches(&window);
 
         assert_eq!(status.get(), PatchStatus::Reloaded(9));
 
@@ -802,7 +804,7 @@ mod tests {
 
         // An error stays until something else is said.
         crate::hotreload::handle(DevserverMsg::FullReloadFailed, 1, &mut |_| Ok(()));
-        content.follow_patches();
+        content.follow_patches(&window);
         elg_reactive::run_due_timers(200.0);
 
         assert!(matches!(status.get(), PatchStatus::Failed(_)));

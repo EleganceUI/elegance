@@ -772,20 +772,19 @@ impl Worker {
 
     fn run(&mut self) {
         loop {
-            // Wait via the mailbox condvar rather than sleeping unconditionally so shutdown,
-            // window removal, and frames for other windows are processed immediately.
+            if let Some(wait) = self.pace_wait() {
+                elg_core::elg_zone!("resize pace wait");
+
+                self.mailbox.wait_for_pace(wait);
+            }
+
+            // Rest rounds interleave with whatever the UI thread posts: a take that does not wait.
             let batch = {
                 elg_core::elg_zone!("wait for frames");
 
-                let pace = self.pace_wait();
-                let wait = match (pace, self.own_wait()) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (a, b) => a.or(b),
-                };
-
                 if self.rest_pending() {
                     self.mailbox.take_for(Duration::ZERO)
-                } else if let Some(wait) = wait {
+                } else if let Some(wait) = self.own_wait() {
                     self.mailbox.take_for(wait)
                 } else {
                     self.mailbox.take()

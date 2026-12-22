@@ -114,7 +114,7 @@ unsafe fn method_info(class: &AnyClass, selector: Sel) -> Option<(Imp, *const st
             return None;
         }
 
-        let imp = objc2::ffi::method_getImplementation(method);
+        let imp = objc2::ffi::method_getImplementation(method)?;
         let types = objc2::ffi::method_getTypeEncoding(method);
 
         Some((imp, types))

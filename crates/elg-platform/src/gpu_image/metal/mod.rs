@@ -80,7 +80,9 @@ impl MetalImporter {
             let queue =
                 unsafe { context.queue.as_hal::<Hal>() }.ok_or(GpuImageError::DeviceUnavailable)?;
 
-            queue.enable_strict_event_sync();
+            queue
+                .enable_strict_event_sync()
+                .map_err(|_| GpuImageError::DeviceUnavailable)?;
         }
 
         let retirer =

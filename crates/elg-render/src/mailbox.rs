@@ -260,6 +260,16 @@ impl<C> FrameMailbox<C> {
         Self::drain(state)
     }
 
+    /// Waits up to `timeout` before taking frames, waking early when a stop or a command is posted
+    /// so shutdown and window management are not stalled.
+    pub fn wait_for_pace(&self, timeout: Duration) {
+        let state = self.lock();
+        let _ = self
+            .work_ready
+            .wait_timeout_while(state, timeout, |s| !s.stop && s.commands.is_empty())
+            .unwrap_or_else(|e| e.into_inner());
+    }
+
     /// Takes what was posted, without waiting. `None` when nothing was posted, or a stop was
     /// requested. A wake that nothing was posted with is left for the next waiting take.
     pub fn try_take(&self) -> Option<RenderBatch<C>> {

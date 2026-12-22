@@ -5,12 +5,9 @@
 //! frame after the GPU is found idle, so no fence is passed back and the producer may use the memory
 //! at once.
 
-use elg_render::display::{
-    ExternalFrame, ExternalImporter, GpuImageError, ImportRequest, ReleaseStatus,
-};
+use elg_render::display::{ExternalFrame, ExternalImporter, GpuImageError, ImportRequest};
 use std::sync::mpsc::{Sender, channel};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
 
 /// Error scopes around HAL texture wrapping/viewing, popped in strict LIFO order.
 pub(super) struct Scopes(Vec<wgpu::ErrorScopeGuard>);
@@ -49,10 +46,6 @@ impl Drop for Scopes {
     }
 }
 
-/// How long the GPU is waited for to be done with a frame: past it the release says that
-/// synchronization failed.
-const WAIT: Duration = Duration::from_secs(2);
-
 /// The importer of a device that cannot import this payload.
 pub(super) struct Refuses(pub GpuImageError);
 
@@ -81,22 +74,4 @@ pub(super) fn spawn(name: &str) -> std::io::Result<Sender<Work>> {
         })?;
 
     Ok(sender)
-}
-
-/// Waits for the GPU to finish what the device was given before, which includes every read of the
-/// frames that were drawn.
-pub(super) fn idle(device: &wgpu::Device, queue: &wgpu::Queue) -> ReleaseStatus {
-    // An empty submission is behind everything submitted before it on the queue.
-    let Some(index) = queue.submit(std::iter::empty()) else {
-        return ReleaseStatus::SyncFailed;
-    };
-    let wait = wgpu::PollType::Wait {
-        submission_index: Some(index),
-        timeout: Some(WAIT),
-    };
-
-    match device.poll(wait) {
-        Ok(_) => ReleaseStatus::Ok,
-        Err(_) => ReleaseStatus::SyncFailed,
-    }
 }

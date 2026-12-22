@@ -4,14 +4,15 @@
 //! the frame was drawn.
 
 use super::DxgiSharedHandle;
-use super::shared::{Refuses, Work, idle, spawn};
+use super::shared::{Refuses, Work, spawn};
 use elg_render::display::{
-    ExternalFrame, ExternalImporter, GpuImageError, GpuImageFormat, ImportRequest,
+    ExternalFrame, ExternalImporter, GpuImageError, GpuImageFormat, ImportRequest, ReleaseStatus,
 };
 use elg_render::gpu::{ExternalBackend, GpuContext, ImportedTexture, Retire};
 use std::ffi::c_void;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_RESOURCE_DIMENSION_TEXTURE2D, ID3D12Fence, ID3D12Resource,
@@ -21,6 +22,28 @@ use windows::Win32::Graphics::Dxgi::Common::{
 };
 
 type Hal = wgpu::hal::api::Dx12;
+
+/// How long the GPU is waited for to be done with a frame: past it the release says that
+/// synchronization failed.
+const WAIT: Duration = Duration::from_secs(2);
+
+/// Waits for the GPU to finish what the device was given before, which includes every read of the
+/// frames that were drawn.
+fn idle(device: &wgpu::Device, queue: &wgpu::Queue) -> ReleaseStatus {
+    // An empty submission is behind everything submitted before it on the queue.
+    let Some(index) = queue.submit(std::iter::empty()) else {
+        return ReleaseStatus::SyncFailed;
+    };
+    let wait = wgpu::PollType::Wait {
+        submission_index: Some(index),
+        timeout: Some(WAIT),
+    };
+
+    match device.poll(wait) {
+        Ok(_) => ReleaseStatus::Ok,
+        Err(_) => ReleaseStatus::SyncFailed,
+    }
+}
 
 /// The shaders of the renderer compiled with FXC, as wgpu-hal reads them out (`stored_shaders`), so that no
 /// device compiles them: FXC took a second over the main one. Written by `cargo xtask dx12-shaders` on Windows,

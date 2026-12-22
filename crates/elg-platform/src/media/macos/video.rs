@@ -54,7 +54,7 @@ impl Drop for Objects {
         if let Some(observer) = self.end_observer.take() {
             let center = NSNotificationCenter::defaultCenter();
             // SAFETY: `observer` was returned by `addObserverForName_object_queue_usingBlock`.
-            unsafe { center.removeObserver(&observer) };
+            unsafe { center.removeObserver(observer.as_ref()) };
         }
     }
 }
