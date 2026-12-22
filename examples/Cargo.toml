@@ -125,6 +125,11 @@ path = "wgpu-image/main.rs"
 name = "wgpu-direct"
 path = "wgpu-direct/main.rs"
 
+# Continuous Elegance animations that redraw every frame.
+[[example]]
+name = "animation"
+path = "animation.rs"
+
 [lints]
 workspace = true
 
