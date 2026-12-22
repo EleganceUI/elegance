@@ -81,7 +81,7 @@ impl GpuTimer {
             module: &module,
             entry_point: Some("main"),
             compilation_options: Default::default(),
-            cache: None,
+            cache: context.pipeline_cache(),
         });
         let readback = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("frame timing, read back"),
@@ -108,6 +108,43 @@ impl GpuTimer {
         self.generation == context.generation()
     }
 
+    /// Before the first work of a frame: writes its first mark into `encoder`, if the marks of the
+    /// frame before have been read.
+    pub fn begin_in(&mut self, encoder: &mut wgpu::CommandEncoder) -> bool {
+        if self.open || self.state.load(Ordering::Acquire) != IDLE {
+            return false;
+        }
+
+        self.mark_in(encoder, 0);
+        self.open = true;
+
+        true
+    }
+
+    /// After the last work of the drawing of a frame: writes its last mark into `encoder`. Call
+    /// [`finish_submitted`](Self::finish_submitted) once `encoder` is submitted.
+    pub fn end_in(&mut self, encoder: &mut wgpu::CommandEncoder) -> bool {
+        if !self.open {
+            return false;
+        }
+
+        self.open = false;
+        self.mark_in(encoder, MARKS - 1);
+
+        true
+    }
+
+    /// Marks the timestamps as submitted on `context`'s queue so they are resolved once the GPU
+    /// completes the work.
+    pub fn finish_submitted(&mut self, context: &GpuContext) {
+        let state = self.state.clone();
+
+        state.store(WRITING, Ordering::Release);
+        context.queue.on_submitted_work_done(move || {
+            let _ = state.compare_exchange(WRITING, WRITTEN, Ordering::AcqRel, Ordering::Acquire);
+        });
+    }
+
     /// Before the first work of a frame: writes its first mark, if the marks of the frame before have been read.
     pub fn begin(&mut self, context: &GpuContext) {
         if self.open || self.state.load(Ordering::Acquire) != IDLE {
@@ -126,13 +163,7 @@ impl GpuTimer {
 
         self.open = false;
         self.mark(context, MARKS - 1);
-
-        let state = self.state.clone();
-
-        state.store(WRITING, Ordering::Release);
-        context.queue.on_submitted_work_done(move || {
-            let _ = state.compare_exchange(WRITING, WRITTEN, Ordering::AcqRel, Ordering::Acquire);
-        });
+        self.finish_submitted(context);
     }
 
     /// Copies the marks that the GPU wrote to where they are read, and asks for them to be mapped.
@@ -183,6 +214,21 @@ impl GpuTimer {
         self.last_micros
     }
 
+    /// Writes the mark `index` into `encoder` in a pass that does nothing else.
+    fn mark_in(&self, encoder: &mut wgpu::CommandEncoder, index: u32) {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("frame timing"),
+            timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
+                query_set: &self.marks,
+                beginning_of_pass_write_index: Some(index),
+                end_of_pass_write_index: None,
+            }),
+        });
+
+        pass.set_pipeline(&self.nothing);
+        pass.dispatch_workgroups(1, 1, 1);
+    }
+
     /// Writes the mark `index` in a pass of its own, which does nothing else.
     fn mark(&self, context: &GpuContext, index: u32) {
         let mut encoder = context
@@ -191,19 +237,7 @@ impl GpuTimer {
                 label: Some("frame timing"),
             });
 
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("frame timing"),
-                timestamp_writes: Some(wgpu::ComputePassTimestampWrites {
-                    query_set: &self.marks,
-                    beginning_of_pass_write_index: Some(index),
-                    end_of_pass_write_index: None,
-                }),
-            });
-
-            pass.set_pipeline(&self.nothing);
-            pass.dispatch_workgroups(1, 1, 1);
-        }
+        self.mark_in(&mut encoder, index);
 
         context.queue.submit([encoder.finish()]);
     }

@@ -2,7 +2,8 @@
 //! changed.
 
 use crate::display::{
-    Command, Damage, GlyphRun, Scene, VideoFrames, damage_in, items, scroll_changes_with,
+    Command, Damage, FlatScene, GlyphRun, Scene, VideoFrames, damage_from_flat, damage_in,
+    scroll_changes_with,
 };
 use crate::gpu::{GpuContext, Renderer, Target};
 use elg_geometry::Rect;
@@ -39,6 +40,7 @@ pub struct FrameRenderer {
     full_redraw: bool,
     frames_drawn: u64,
     generation: u64,
+    glyph_epoch: u64,
     /// Set when tiles outside what the scroll views show may still be missing.
     ahead_pending: bool,
     /// How many frames have drawn tiles ahead since the work was last started over.
@@ -70,6 +72,7 @@ impl FrameRenderer {
             full_redraw: false,
             frames_drawn: 0,
             generation: 0,
+            glyph_epoch: 0,
             ahead_pending: false,
             ahead_rounds: 0,
             ahead_counts: (MOST_AHEAD_AFTER_FRAME, MOST_AHEAD_AT_REST),
@@ -276,9 +279,21 @@ impl FrameRenderer {
         scene: &Arc<Scene>,
         pixels: (u32, u32),
     ) -> FrameOutcome {
+        self.render_sized_timed(context, scene, pixels, None)
+    }
+
+    /// Like [`render_sized`](Self::render_sized), recording optional GPU timestamps into the
+    /// frame's single command encoder.
+    pub(crate) fn render_sized_timed(
+        &mut self,
+        context: &GpuContext,
+        scene: &Arc<Scene>,
+        pixels: (u32, u32),
+        timer: Option<&mut crate::gpu::GpuTimer>,
+    ) -> FrameOutcome {
         elg_core::elg_zone!("render frame");
 
-        let outcome = self.render_frame(context, scene, (pixels.0.max(1), pixels.1.max(1)));
+        let outcome = self.render_frame(context, scene, (pixels.0.max(1), pixels.1.max(1)), timer);
 
         // The frames of the video sources are for this frame only.
         self.renderer.set_video_frames(None);
@@ -291,6 +306,7 @@ impl FrameRenderer {
         context: &GpuContext,
         scene: &Arc<Scene>,
         size: (u32, u32),
+        timer: Option<&mut crate::gpu::GpuTimer>,
     ) -> FrameOutcome {
         // Glyph fields finished since the last frame: the text that waited for them is redrawn.
         let arrived = {
@@ -300,9 +316,11 @@ impl FrameRenderer {
         };
 
         // The image and everything in it died with the old device: draw the whole window again.
-        if self.generation != context.generation() {
+        let glyph_epoch = self.renderer.glyph_epoch();
+        if self.generation != context.generation() || self.glyph_epoch != glyph_epoch {
             self.invalidate();
             self.generation = context.generation();
+            self.glyph_epoch = glyph_epoch;
         }
 
         // The frames of the video sources, taken once: whatever arrives next is for the next frame.
@@ -326,12 +344,15 @@ impl FrameRenderer {
             .image
             .as_ref()
             .is_some_and(|image| (image.width, image.height) == size);
+        let mut flat_after = None;
         let damage = if self.full_redraw || !image_fits {
             Damage::full_in(size)
         } else {
-            let extra = areas_with(scene, &waiting);
-
-            damage_in(self.previous.as_deref(), scene, &extra, size)
+            let after = FlatScene::of(scene);
+            let extra = areas_with(&after, &waiting);
+            let damage = damage_from_flat(self.previous.as_deref(), scene, &after, &extra, size);
+            flat_after = Some(after);
+            damage
         };
         if damage.is_empty() {
             self.previous = Some(Arc::clone(scene));
@@ -347,11 +368,19 @@ impl FrameRenderer {
         if damage.rects.len() == 1 && damage.area() >= u64::from(size.0) * u64::from(size.1) {
             elg_core::elg_zone!("draw the whole window");
 
-            self.renderer.render(context, scene, image);
+            self.renderer
+                .render_with_timer(context, scene, image, timer);
         } else {
             elg_core::elg_zone!("draw the damaged parts");
 
-            self.renderer.render_damage(context, scene, image, &damage);
+            self.renderer.render_damage_with_flat(
+                context,
+                scene,
+                image,
+                &damage,
+                flat_after.as_ref(),
+                timer,
+            );
         }
         self.previous = Some(Arc::clone(scene));
         self.shown_frames = videos.ids().collect();
@@ -368,14 +397,14 @@ impl FrameRenderer {
 }
 
 /// The areas of what `scene` draws that waits for something that arrived since it was drawn.
-fn areas_with(scene: &Scene, waiting: &Waiting) -> Vec<Rect> {
+fn areas_with(after: &FlatScene<'_>, waiting: &Waiting) -> Vec<Rect> {
     if waiting.is_empty() {
         return Vec::new();
     }
 
     let mut areas = Vec::new();
 
-    for item in items(scene) {
+    for item in &after.items {
         if waiting.waits(item.leaf) {
             areas.push(item.drawn);
         }

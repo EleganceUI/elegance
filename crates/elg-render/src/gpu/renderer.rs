@@ -4,10 +4,10 @@ use crate::display::{Damage, PixelRect, Scene, ScrollChanges, VideoFrames, dupli
 use crate::gpu::quad::{Draw, Run};
 use crate::gpu::retention::share_budget;
 use crate::gpu::{
-    Blur, Blurred, Channels, Effects, GlyphMode, GlyphPlacements, GpuContext, LazyQuadPipeline,
+    Blur, Channels, Effects, GlyphMode, GlyphPlacements, GpuContext, GpuTimer, LazyQuadPipeline,
     MASK_SAMPLES, MaskKey, Member, MipPipeline, PathMasks, Plan, QuadBatch, SharedAtlas, Source,
-    TARGET_FORMAT, Target, TextureCache, TileCache, TileOptions, VideoTextures, build_plan_ahead,
-    build_plan_framed, clear_color,
+    TARGET_FORMAT, Target, TextureCache, TexturePool, TileCache, TileOptions, VideoTextures,
+    build_plan_ahead, build_plan_framed, clear_color,
 };
 use crate::gpu::{Kind, QuadInstance, ReaderSpec};
 use elg_geometry::Rect;
@@ -65,6 +65,8 @@ pub struct Renderer {
     /// Set to draw scroll views directly instead of from tiles.
     direct_scrolls: bool,
     blur: Blur,
+    /// Pool of transient layer, blur, and snapshot textures reused across frames.
+    pool: TexturePool,
     /// The glyph atlas this renderer draws text from, which the renderers of other windows can draw from too.
     glyphs: Member,
     frame: u64,
@@ -143,6 +145,11 @@ impl Renderer {
         self.glyphs.atlas()
     }
 
+    /// Monotonic epoch of the glyph atlas's fonts and cache settings.
+    pub(crate) fn glyph_epoch(&self) -> u64 {
+        self.glyphs.epoch()
+    }
+
     /// The glyph atlas, once a frame with text has made it.
     pub fn atlas(&self) -> Option<&SharedAtlas> {
         self.glyphs.atlas().is_made().then(|| self.glyphs.atlas())
@@ -175,8 +182,15 @@ impl Renderer {
         &self.masks
     }
 
-    /// Groups consecutive instances that sample the same texture, making textures as needed.
-    fn runs(&mut self, context: &GpuContext, batch: &QuadBatch, done: &Done) -> Vec<Run> {
+    /// Groups consecutive instances that sample the same texture, recording any uploads/masks into
+    /// `encoder`.
+    fn runs(
+        &mut self,
+        context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        batch: &QuadBatch,
+        done: &Done,
+    ) -> Vec<Run> {
         let pipeline = self.quads.get(context);
         let mips = self
             .mips
@@ -203,6 +217,16 @@ impl Renderer {
                 Source::LayerInnerShadow(id) => RunKey::InnerShadow(*id),
             });
             let index = index as u32;
+            // Rect, BoxShadow, and InnerShadow never sample group(0), so they merge into any
+            // preceding run that does not override group(2) (avoiding draw-call splits between
+            // alternating rects and glyph runs).
+            if key.is_none()
+                && let Some(run) = runs.last_mut()
+                && run.second.is_none()
+            {
+                run.instances.end = index + 1;
+                continue;
+            }
             if let Some(run) = runs.last_mut()
                 && key == current
             {
@@ -211,23 +235,26 @@ impl Renderer {
             }
             let mut second = None;
             let group = match source {
-                Some(Source::Image(image)) => self.textures.bind_group(
+                Some(Source::Image(image)) => self.textures.bind_group_into(
                     context,
+                    encoder,
                     image,
                     &pipeline.image_layout,
                     &pipeline.sampler,
                     mips,
                 ),
-                Some(Source::Mask(mask)) => self.masks.bind_group(
+                Some(Source::Mask(mask)) => self.masks.bind_group_into(
                     context,
+                    encoder,
                     mask,
                     samples,
                     &pipeline.image_layout,
                     &pipeline.sampler,
                 ),
                 Some(Source::Atlas) => atlas_group.clone(),
-                Some(Source::Video(frame)) => self.videos.bind_group(
+                Some(Source::Video(frame)) => self.videos.bind_group_into(
                     context,
+                    encoder,
                     frame,
                     &pipeline.image_layout,
                     &pipeline.sampler,
@@ -238,7 +265,9 @@ impl Renderer {
                     second = Some(raw.clone());
                     blurred.clone()
                 }),
-                None => None,
+                // Pre-bind the glyph atlas on a leading source-less run so subsequent glyphs merge
+                // into this same draw call.
+                None => atlas_group.clone(),
             };
             // A texture that cannot be made leaves the blank one bound, which is transparent, so
             // its instances draw nothing.
@@ -247,7 +276,11 @@ impl Renderer {
                 image: group,
                 second,
             });
-            current = key;
+            current = if key.is_none() && atlas_group.is_some() {
+                Some(RunKey::Atlas)
+            } else {
+                key
+            };
         }
         runs
     }
@@ -273,35 +306,25 @@ impl Renderer {
             })
     }
 
-    /// Copies `region` of `texture` into a texture of its own and, for a backdrop, blurs it.
+    /// Copies `region` of `texture` into a pooled texture and, for a backdrop, blurs it inside
+    /// `encoder`.
     fn snapshot(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
         spec: ReaderSpec,
-        keep: &mut Vec<Blurred>,
+        keep: &mut Vec<(wgpu::Texture, wgpu::TextureView)>,
     ) -> wgpu::BindGroup {
         let size = (spec.region.width as u32, spec.region.height as u32);
-        let copy = context.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("snapshot"),
-            size: wgpu::Extent3d {
-                width: size.0,
-                height: size.1,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: TARGET_FORMAT,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-            texture_binding_view_dimension: None,
-        });
-        let mut encoder = context
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("snapshot"),
-            });
+        let (copy, view) = self.pool.acquire(
+            context,
+            "snapshot",
+            size.0,
+            size.1,
+            TARGET_FORMAT,
+            wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        );
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture,
@@ -325,20 +348,18 @@ impl Renderer {
                 depth_or_array_layers: 1,
             },
         );
-        {
-            elg_core::elg_zone!("gpu submit: copy");
-
-            context.queue.submit([encoder.finish()]);
-        }
-        context.checkpoint(format_args!("a snapshot of the target"));
-        let view = copy.create_view(&Default::default());
         if spec.sigma <= 0.0 {
-            return self.bind(context, &view);
+            let group = self.bind(context, &view);
+            keep.push((copy, view));
+            return group;
         }
         // What lies past the window's edge repeats it, so the edges do not darken.
         let layout = self.quads.get(context).image_layout.clone();
-        let blurred = self.blur.blur(
+        let blurred_view = self.blur.blur_into(
             context,
+            encoder,
+            &mut self.pool,
+            keep,
             &layout,
             &view,
             size,
@@ -346,9 +367,8 @@ impl Renderer {
             Channels::Color,
             true,
         );
-        let group = self.bind(context, &blurred.view);
-        keep.push(blurred);
-        group
+        keep.push((copy, view));
+        self.bind(context, &blurred_view)
     }
 
     /// Clears `rect` of the image to `color` and nothing outside it: the previous frame's pixels
@@ -356,6 +376,7 @@ impl Renderer {
     fn clear_region(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         size: (u32, u32),
         rect: [u32; 4],
@@ -374,7 +395,7 @@ impl Renderer {
             clip_scissor: area,
             ..QuadInstance::new(Kind::Rect)
         };
-        let draw = |instance: &QuadInstance, masking| {
+        let mut draw = |instance: &QuadInstance, masking| {
             let draw = Draw {
                 instances: std::slice::from_ref(instance),
                 stops: &[],
@@ -389,18 +410,20 @@ impl Renderer {
             };
             self.quads
                 .get(context)
-                .draw(context, view, size, None, &draw);
+                .draw_into(context, encoder, view, size, None, &draw);
         };
         draw(&quad([0.0; 4]), true);
         draw(&quad(color), false);
     }
 
-    /// Draws one pass's instances into `texture`. An instance that reads what the pass drew so far
-    /// starts a new part of the pass, after the region it reads has been copied out.
+    /// Draws one pass's instances into `texture` inside `encoder`. An instance that reads what the
+    /// pass drew so far starts a new part of the pass, after the region it reads has been copied
+    /// out.
     #[allow(clippy::too_many_arguments)]
     fn render_pass(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         texture: &wgpu::Texture,
         view: &wgpu::TextureView,
         size: (u32, u32),
@@ -408,12 +431,12 @@ impl Renderer {
         region: Option<[u32; 4]>,
         batch: &QuadBatch,
         done: &Done,
-        keep: &mut Vec<Blurred>,
+        keep: &mut Vec<(wgpu::Texture, wgpu::TextureView)>,
     ) {
         if let Some(rect) = region {
-            self.clear_region(context, view, size, rect, clear);
+            self.clear_region(context, encoder, view, size, rect, clear);
         }
-        let runs = self.runs(context, batch, done);
+        let runs = self.runs(context, encoder, batch, done);
         let count = batch.instances.len();
         let mut start = 0;
         while start < count || start == 0 {
@@ -431,11 +454,16 @@ impl Renderer {
                     masking: false,
                     scissor: None,
                 };
-                self.quads
-                    .get(context)
-                    .draw(context, view, size, Some(clear), &empty);
+                self.quads.get(context).draw_into(
+                    context,
+                    encoder,
+                    view,
+                    size,
+                    Some(clear),
+                    &empty,
+                );
             }
-            let second = reader.map(|spec| self.snapshot(context, texture, spec, keep));
+            let second = reader.map(|spec| self.snapshot(context, encoder, texture, spec, keep));
             // The runs that fall in this part, numbered from its first instance.
             let part: Vec<Run> = runs
                 .iter()
@@ -463,7 +491,7 @@ impl Renderer {
             };
             self.quads
                 .get(context)
-                .draw(context, view, size, load, &draw);
+                .draw_into(context, encoder, view, size, load, &draw);
             if end >= count {
                 break;
             }
@@ -473,9 +501,15 @@ impl Renderer {
 
     /// Keeps only what `mask`'s alpha leaves of `image`, by drawing the mask over it with the
     /// masking blend.
-    fn apply_mask(&mut self, context: &GpuContext, image: &Target, mask: &wgpu::BindGroup) {
-        let size = (image.width as f32, image.height as f32);
-        let everything = [0.0, 0.0, size.0, size.1];
+    fn apply_mask(
+        &mut self,
+        context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        size: (u32, u32),
+        mask: &wgpu::BindGroup,
+    ) {
+        let everything = [0.0, 0.0, size.0 as f32, size.1 as f32];
         let quad = QuadInstance {
             rect: everything,
             shape: everything,
@@ -498,17 +532,25 @@ impl Renderer {
             masking: true,
             scissor: None,
         };
-        self.quads.get(context).draw(
-            context,
-            &image.view,
-            (image.width, image.height),
-            None,
-            &draw,
-        );
+        self.quads
+            .get(context)
+            .draw_into(context, encoder, view, size, None, &draw);
     }
 
     /// Draws all of `scene` into `target`, clearing it to the scene's background first.
     pub fn render(&mut self, context: &GpuContext, scene: &Scene, target: &Target) -> RenderReport {
+        self.render_with_timer(context, scene, target, None)
+    }
+
+    /// Like [`render`](Self::render), recording optional GPU timestamps into the same frame
+    /// encoder.
+    pub(crate) fn render_with_timer(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        target: &Target,
+        mut timer: Option<&mut GpuTimer>,
+    ) -> RenderReport {
         self.begin_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
@@ -521,7 +563,29 @@ impl Renderer {
             (target.width, target.height),
             None,
         );
-        let report = self.run_plan(context, scene, &plan, target, None);
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame"),
+            });
+        if let Some(t) = timer.as_deref_mut() {
+            t.begin_in(&mut encoder);
+        }
+        let mut keep = Vec::new();
+        let report = self.run_plan(context, &mut encoder, scene, &plan, target, None, &mut keep);
+        let timed = timer.as_deref_mut().is_some_and(|t| t.end_in(&mut encoder));
+        {
+            elg_core::elg_zone!("gpu submit: frame");
+
+            context.queue.submit([encoder.finish()]);
+        }
+        context.checkpoint(format_args!("a frame"));
+        if timed && let Some(t) = timer {
+            t.finish_submitted(context);
+        }
+        for (texture, view) in keep {
+            self.pool.release(texture, view, self.frame);
+        }
         self.end_frame(context);
         report
     }
@@ -613,7 +677,23 @@ impl Renderer {
         let count = plan.tiles.len();
 
         if count > 0 {
-            self.run_plan(context, scene, &plan, target, None);
+            let mut encoder =
+                context
+                    .device
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                        label: Some("tiles ahead"),
+                    });
+            let mut keep = Vec::new();
+            self.run_plan(context, &mut encoder, scene, &plan, target, None, &mut keep);
+            {
+                elg_core::elg_zone!("gpu submit: tiles ahead");
+
+                context.queue.submit([encoder.finish()]);
+            }
+            context.checkpoint(format_args!("tiles ahead"));
+            for (texture, view) in keep {
+                self.pool.release(texture, view, self.frame);
+            }
         }
 
         self.end_frame(context);
@@ -699,6 +779,7 @@ impl Renderer {
 
         self.textures.end_frame();
         self.videos.end_frame();
+        self.pool.end_frame(self.frame);
 
         // Path masks and tiles are the window's intermediate images kept for reuse, and share one
         // budget.
@@ -717,17 +798,67 @@ impl Renderer {
         target: &Target,
         damage: &Damage,
     ) -> RenderReport {
+        self.render_damage_with_timer(context, scene, target, damage, None)
+    }
+
+    /// Like [`render_damage`](Self::render_damage), recording optional GPU timestamps into the
+    /// same frame encoder.
+    pub(crate) fn render_damage_with_timer(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        target: &Target,
+        damage: &Damage,
+        timer: Option<&mut GpuTimer>,
+    ) -> RenderReport {
+        self.render_damage_with_flat(context, scene, target, damage, None, timer)
+    }
+
+    /// Like [`render_damage_with_timer`](Self::render_damage_with_timer), optionally reusing an
+    /// already-flattened scene to order damage rectangles for readers without re-flattening.
+    pub(crate) fn render_damage_with_flat(
+        &mut self,
+        context: &GpuContext,
+        scene: &Scene,
+        target: &Target,
+        damage: &Damage,
+        flat: Option<&crate::display::FlatScene<'_>>,
+        mut timer: Option<&mut GpuTimer>,
+    ) -> RenderReport {
         self.begin_frame(context);
 
         let glyphs = self.prepare_glyphs(context, scene);
         let videos = self.frames_of(scene);
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("frame damage"),
+            });
+        if let Some(t) = timer.as_deref_mut() {
+            t.begin_in(&mut encoder);
+        }
+        let mut keep = Vec::new();
         let mut report = RenderReport::default();
-        for rect in &order_for_readers(scene, damage) {
+        let ordered = match flat {
+            Some(flat) => order_for_readers_flat(scene, flat, damage),
+            None => order_for_readers(scene, damage),
+        };
+        for rect in &ordered {
+            let x0 = rect.x.max(0) as u64;
+            let y0 = rect.y.max(0) as u64;
+            let x1 = (i64::from(rect.x) + i64::from(rect.width)).clamp(0, i64::from(target.width))
+                as u64;
+            let y1 = (i64::from(rect.y) + i64::from(rect.height)).clamp(0, i64::from(target.height))
+                as u64;
+            if x1 <= x0 || y1 <= y0 {
+                continue;
+            }
+            let scissor = [x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32];
             let area = Rect::new(
-                rect.x as f32,
-                rect.y as f32,
-                rect.width as f32,
-                rect.height as f32,
+                scissor[0] as f32,
+                scissor[1] as f32,
+                scissor[2] as f32,
+                scissor[3] as f32,
             );
             let plan = self.plan(
                 context,
@@ -739,24 +870,42 @@ impl Renderer {
             );
             let part = self.run_plan(
                 context,
+                &mut encoder,
                 scene,
                 &plan,
                 target,
-                Some([rect.x as u32, rect.y as u32, rect.width, rect.height]),
+                Some(scissor),
+                &mut keep,
             );
             report.unsupported += part.unsupported;
+        }
+        let timed = timer.as_deref_mut().is_some_and(|t| t.end_in(&mut encoder));
+        {
+            elg_core::elg_zone!("gpu submit: frame damage");
+
+            context.queue.submit([encoder.finish()]);
+        }
+        context.checkpoint(format_args!("a damaged frame"));
+        if timed && let Some(t) = timer {
+            t.finish_submitted(context);
+        }
+        for (texture, view) in keep {
+            self.pool.release(texture, view, self.frame);
         }
         self.end_frame(context);
         report
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_plan(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         scene: &Scene,
         plan: &Plan,
         target: &Target,
         region: Option<[u32; 4]>,
+        keep: &mut Vec<(wgpu::Texture, wgpu::TextureView)>,
     ) -> RenderReport {
         elg_core::elg_zone!("run plan");
 
@@ -769,9 +918,9 @@ impl Renderer {
             }
         }
 
-        // Kept until the frame is submitted: bind groups hold only views.
-        let mut images = Vec::new();
-        let mut blurs = Vec::new();
+        let layer_usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::TEXTURE_BINDING;
         let mut unsupported = 0;
         for pass in &plan.passes {
             unsupported += pass.batch.unsupported;
@@ -779,6 +928,7 @@ impl Renderer {
                 let clear = clear_color(scene.background);
                 self.render_pass(
                     context,
+                    encoder,
                     &target.texture,
                     &target.view,
                     (target.width, target.height),
@@ -786,7 +936,7 @@ impl Renderer {
                     region,
                     &pass.batch,
                     &done,
-                    &mut blurs,
+                    keep,
                 );
                 continue;
             };
@@ -798,64 +948,92 @@ impl Renderer {
                 ));
                 continue;
             }
-            let image = Target::offscreen(context, pass.size.0, pass.size.1);
+            let drawn_tile = plan.tiles.iter().find(|t| t.drawn && t.layer == id);
+            let (layer_texture, layer_view) = if drawn_tile.is_some() {
+                let target = Target::offscreen(context, pass.size.0, pass.size.1);
+                (target.texture, target.view)
+            } else {
+                self.pool.acquire(
+                    context,
+                    "layer target",
+                    pass.size.0,
+                    pass.size.1,
+                    TARGET_FORMAT,
+                    layer_usage,
+                )
+            };
+            let layer_size = (pass.size.0.max(1), pass.size.1.max(1));
             self.render_pass(
                 context,
-                &image.texture,
-                &image.view,
-                pass.size,
+                encoder,
+                &layer_texture,
+                &layer_view,
+                layer_size,
                 [0.0; 4],
                 None,
                 &pass.batch,
                 &done,
-                &mut blurs,
+                keep,
             );
             if let Some(mask) = pass.mask.and_then(|id| done.layers.get(&id)).cloned() {
-                self.apply_mask(context, &image, &mask);
+                self.apply_mask(context, encoder, &layer_view, layer_size, &mask);
             }
             let layout = self.quads.get(context).image_layout.clone();
             // A blurred layer is sampled from its blurred image instead.
             let blurred = pass.blur.map(|b| {
-                self.blur.blur(
+                self.blur.blur_into(
                     context,
+                    encoder,
+                    &mut self.pool,
+                    keep,
                     &layout,
-                    &image.view,
-                    pass.size,
+                    &layer_view,
+                    layer_size,
                     b.sigma,
                     Channels::Color,
                     b.clamp_edges,
                 )
             });
-            let group = self.bind(context, blurred.as_ref().map_or(&image.view, |b| &b.view));
+            let group = self.bind(context, blurred.as_ref().unwrap_or(&layer_view));
             done.layers.insert(id, group.clone());
-            blurs.extend(blurred);
 
             // A tile that was drawn is kept for the frames that follow.
-            if let Some(tile) = plan.tiles.iter().find(|t| t.drawn && t.layer == id) {
+            if let Some(tile) = drawn_tile {
+                let image = Target {
+                    texture: layer_texture,
+                    view: layer_view,
+                    width: layer_size.0,
+                    height: layer_size.1,
+                };
                 self.tiles.insert(tile.key, image, group, tile.ahead);
 
                 continue;
             }
 
             if let Some(sigma) = pass.shadow_blur {
-                let alpha = self.blur.blur(
+                let alpha = self.blur.blur_into(
                     context,
+                    encoder,
+                    &mut self.pool,
+                    keep,
                     &layout,
-                    &image.view,
-                    pass.size,
+                    &layer_view,
+                    layer_size,
                     sigma,
                     Channels::Alpha,
                     false,
                 );
-                done.shadows.insert(id, self.bind(context, &alpha.view));
-                blurs.push(alpha);
+                done.shadows.insert(id, self.bind(context, &alpha));
             }
             if let Some(sigma) = pass.inner_shadow_blur {
-                let inverse = self.blur.blur(
+                let inverse = self.blur.blur_into(
                     context,
+                    encoder,
+                    &mut self.pool,
+                    keep,
                     &layout,
-                    &image.view,
-                    pass.size,
+                    &layer_view,
+                    layer_size,
                     sigma,
                     Channels::InverseAlpha,
                     false,
@@ -863,15 +1041,13 @@ impl Renderer {
                 done.inner.insert(
                     id,
                     (
-                        self.bind(context, &inverse.view),
-                        self.bind(context, &image.view),
+                        self.bind(context, &inverse),
+                        self.bind(context, &layer_view),
                     ),
                 );
-                blurs.push(inverse);
             }
-            images.push(image);
+            keep.push((layer_texture, layer_view));
         }
-        drop((images, blurs));
         RenderReport { unsupported }
     }
 }
@@ -881,6 +1057,21 @@ impl Renderer {
 /// A backdrop blur or blend mode draws in one rectangle and reads from others; those must be drawn
 /// first. Rectangles that read each other cannot be ordered and are merged into their bounding box.
 fn order_for_readers(scene: &Scene, damage: &Damage) -> Vec<PixelRect> {
+    if damage.rects.len() <= 1 {
+        return damage.rects.clone();
+    }
+    let flat = crate::display::FlatScene::of(scene);
+    order_for_readers_flat(scene, &flat, damage)
+}
+
+fn order_for_readers_flat(
+    scene: &Scene,
+    flat: &crate::display::FlatScene<'_>,
+    damage: &Damage,
+) -> Vec<PixelRect> {
+    if damage.rects.len() <= 1 {
+        return damage.rects.clone();
+    }
     let scale = scene.scale;
     let pixels = |r: Rect| {
         let (x0, y0) = (
@@ -904,10 +1095,7 @@ fn order_for_readers(scene: &Scene, damage: &Damage) -> Vec<PixelRect> {
             i64::from(p.y) + i64::from(p.height),
         )
     };
-    let readers: Vec<_> = crate::display::items(scene)
-        .into_iter()
-        .filter_map(|item| item.reader)
-        .collect();
+    let readers: Vec<_> = flat.items.iter().filter_map(|item| item.reader).collect();
     let mut rects = damage.rects.clone();
     loop {
         // after[i] holds the rectangles that must be drawn before rectangle i.

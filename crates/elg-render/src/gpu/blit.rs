@@ -19,6 +19,14 @@ pub struct Blit {
     generation: u64,
 }
 
+/// Destination parameters for [`Blit::draw_into`].
+pub(crate) struct BlitTarget<'a> {
+    pub view: &'a wgpu::TextureView,
+    pub format: wgpu::TextureFormat,
+    pub area: (u32, u32),
+    pub margin: [f32; 4],
+}
+
 impl Blit {
     fn shared(&mut self, context: &GpuContext) -> &Shared {
         self.shared.get_or_insert_with(|| {
@@ -109,17 +117,13 @@ impl Blit {
         pipeline
     }
 
-    /// Draws all of `source`, which is `area` pixels wide and high, into the top left corner of `target`, a view of
-    /// `format` at least that size, one pixel to a pixel, and fills the rest of `target` with `margin` (linear,
-    /// premultiplied).
-    pub fn draw(
+    /// Records a blit pass into `encoder`.
+    pub(crate) fn draw_into(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         source: &wgpu::TextureView,
-        target: &wgpu::TextureView,
-        format: wgpu::TextureFormat,
-        area: (u32, u32),
-        margin: [f32; 4],
+        target: BlitTarget<'_>,
     ) {
         // What was made for a device that has been replaced is of no use.
         if self.generation != context.generation() {
@@ -128,7 +132,7 @@ impl Blit {
             self.generation = context.generation();
         }
 
-        let pipeline = self.pipeline(context, format);
+        let pipeline = self.pipeline(context, target.format);
         let shared = self.shared.as_ref().expect("made by pipeline");
 
         let group = context
@@ -142,40 +146,70 @@ impl Blit {
                 }],
             });
 
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("blit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: f64::from(target.margin[0]),
+                        g: f64::from(target.margin[1]),
+                        b: f64::from(target.margin[2]),
+                        a: f64::from(target.margin[3]),
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+
+        pass.set_viewport(
+            0.0,
+            0.0,
+            target.area.0 as f32,
+            target.area.1 as f32,
+            0.0,
+            1.0,
+        );
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &group, &[]);
+        pass.draw(0..3, 0..1);
+    }
+
+    /// Draws all of `source`, which is `area` pixels wide and high, into the top left corner of `target`, a view of
+    /// `format` at least that size, one pixel to a pixel, and fills the rest of `target` with `margin` (linear,
+    /// premultiplied).
+    pub fn draw(
+        &mut self,
+        context: &GpuContext,
+        source: &wgpu::TextureView,
+        target: &wgpu::TextureView,
+        format: wgpu::TextureFormat,
+        area: (u32, u32),
+        margin: [f32; 4],
+    ) {
         let mut encoder = context
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("blit"),
             });
 
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("blit"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(margin[0]),
-                            g: f64::from(margin[1]),
-                            b: f64::from(margin[2]),
-                            a: f64::from(margin[3]),
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-
-            pass.set_viewport(0.0, 0.0, area.0 as f32, area.1 as f32, 0.0, 1.0);
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &group, &[]);
-            pass.draw(0..3, 0..1);
-        }
+        self.draw_into(
+            context,
+            &mut encoder,
+            source,
+            BlitTarget {
+                view: target,
+                format,
+                area,
+                margin,
+            },
+        );
 
         {
             elg_core::elg_zone!("gpu submit: blit");

@@ -163,6 +163,8 @@ pub struct QuadPipeline {
     /// Layout of group 1: gradient stops and the frame uniform.
     pub frame_layout: wgpu::BindGroupLayout,
     image: wgpu::BindGroup,
+    /// A cached 1x1 blank stops texture view reused whenever a pass has no gradient stops.
+    blank_stops: wgpu::TextureView,
     /// The trilinear sampler images are drawn with.
     pub sampler: wgpu::Sampler,
 }
@@ -339,6 +341,22 @@ impl QuadPipeline {
                 },
             ],
         });
+        let blank_stops_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("quad blank stops"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let blank_stops = blank_stops_texture.create_view(&Default::default());
         Self {
             pipeline,
             masking,
@@ -346,14 +364,16 @@ impl QuadPipeline {
             frame_layout,
             sampler,
             image,
+            blank_stops,
         }
     }
 
-    /// Draws `instances` in order into `target`, after clearing it to `clear` (linear, premultiplied)
-    /// when given, or keeping what is there. `stops` is the gradient stop table the instances index.
-    pub fn draw(
+    /// Records a quad pass into `encoder`, clearing `target` to `clear` (linear, premultiplied)
+    /// when given, or keeping what is there.
+    pub(crate) fn draw_into(
         &self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         size: (u32, u32),
         clear: Option<[f32; 4]>,
@@ -368,45 +388,6 @@ impl QuadPipeline {
             scissor,
         } = *draw;
         let device = &context.device;
-        let stop_data: &[[f32; 4]] = if stops.is_empty() {
-            &[[0.0; 4]; 2]
-        } else {
-            stops
-        };
-        let stops_view = stops_texture(context, stop_data);
-        let frame = [size.0 as f32, size.1 as f32, 0.0, 0.0];
-        let frame_buffer = super::buffer_with_contents(
-            device,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("frame"),
-                contents: bytemuck::bytes_of(&frame),
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-        );
-        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("quad frame"),
-            layout: &self.frame_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&stops_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: frame_buffer.as_entire_binding(),
-                },
-            ],
-        });
-        let instance_buffer = (!instances.is_empty()).then(|| {
-            super::buffer_with_contents(
-                device,
-                &wgpu::util::BufferInitDescriptor {
-                    label: Some("quads"),
-                    contents: bytemuck::cast_slice(instances),
-                    usage: wgpu::BufferUsages::VERTEX,
-                },
-            )
-        });
         let load = match clear {
             Some([r, g, b, a]) => wgpu::LoadOp::Clear(wgpu::Color {
                 r: r.into(),
@@ -416,10 +397,8 @@ impl QuadPipeline {
             }),
             None => wgpu::LoadOp::Load,
         };
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("quads"),
-        });
-        {
+
+        if instances.is_empty() {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("quads"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -439,26 +418,105 @@ impl QuadPipeline {
             if let Some([x, y, w, h]) = scissor {
                 pass.set_scissor_rect(x, y, w, h);
             }
-            if let Some(buffer) = &instance_buffer {
-                pass.set_pipeline(if masking {
-                    &self.masking
-                } else {
-                    &self.pipeline
-                });
-                pass.set_bind_group(1, &frame_group, &[]);
-                pass.set_bind_group(2, second.unwrap_or(&self.image), &[]);
-                pass.set_vertex_buffer(0, buffer.slice(..));
-                for run in runs {
-                    pass.set_bind_group(0, run.image.as_ref().unwrap_or(&self.image), &[]);
-                    pass.set_bind_group(
-                        2,
-                        run.second.as_ref().or(second).unwrap_or(&self.image),
-                        &[],
-                    );
-                    pass.draw(0..4, run.instances.clone());
-                }
-            }
+            return;
         }
+
+        let owned_stops;
+        let stops_view = if stops.is_empty() {
+            &self.blank_stops
+        } else {
+            owned_stops = stops_texture(context, stops);
+            &owned_stops
+        };
+        let frame = [size.0 as f32, size.1 as f32, 0.0, 0.0];
+        let frame_buffer = super::buffer_with_contents(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("frame"),
+                contents: bytemuck::bytes_of(&frame),
+                usage: wgpu::BufferUsages::UNIFORM,
+            },
+        );
+        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("quad frame"),
+            layout: &self.frame_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(stops_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: frame_buffer.as_entire_binding(),
+                },
+            ],
+        });
+        let instance_buffer = super::buffer_with_contents(
+            device,
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("quads"),
+                contents: bytemuck::cast_slice(instances),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        );
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("quads"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if let Some([x, y, w, h]) = scissor {
+            pass.set_scissor_rect(x, y, w, h);
+        }
+        pass.set_pipeline(if masking {
+            &self.masking
+        } else {
+            &self.pipeline
+        });
+        pass.set_bind_group(1, &frame_group, &[]);
+        let default_second = second.unwrap_or(&self.image);
+        pass.set_bind_group(2, default_second, &[]);
+        pass.set_vertex_buffer(0, instance_buffer.slice(..));
+        let mut second_overridden = false;
+        for run in runs {
+            pass.set_bind_group(0, run.image.as_ref().unwrap_or(&self.image), &[]);
+            if let Some(override_second) = run.second.as_ref() {
+                pass.set_bind_group(2, override_second, &[]);
+                second_overridden = true;
+            } else if second_overridden {
+                pass.set_bind_group(2, default_second, &[]);
+                second_overridden = false;
+            }
+            pass.draw(0..4, run.instances.clone());
+        }
+    }
+
+    /// Draws `instances` in order into `target`, after clearing it to `clear` (linear, premultiplied)
+    /// when given, or keeping what is there. `stops` is the gradient stop table the instances index.
+    pub fn draw(
+        &self,
+        context: &GpuContext,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        clear: Option<[f32; 4]>,
+        draw: &Draw<'_>,
+    ) {
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("quads"),
+            });
+        self.draw_into(context, &mut encoder, target, size, clear, draw);
         {
             elg_core::elg_zone!("gpu submit: quads");
 

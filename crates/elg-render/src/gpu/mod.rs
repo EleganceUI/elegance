@@ -11,6 +11,7 @@ mod images;
 mod paths;
 mod pipeline_cache;
 mod pipeline_settings;
+mod pool;
 mod present;
 mod quad;
 mod quads;
@@ -81,6 +82,7 @@ pub use images::{MipPipeline, TextureCache};
 pub use paths::{MASK_FORMAT, MASK_SAMPLES, MaskKey, PathMask, PathMasks};
 pub use pipeline_cache::{CacheIdentity, DEFAULT_CAP as PIPELINE_CACHE_CAP, PipelineCacheStore};
 pub use pipeline_settings::PipelineCacheSettings;
+pub(crate) use pool::TexturePool;
 pub use present::{HeldImage, RawWindow, Shown, StepTarget, SurfacePresenter, SurfaceSource};
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};
 pub use quads::{

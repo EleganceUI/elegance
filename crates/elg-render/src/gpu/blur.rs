@@ -1,6 +1,6 @@
 //! Gaussian blur: a separable pass in each direction, run at lower resolution for wide blurs.
 
-use crate::gpu::GpuContext;
+use crate::gpu::{GpuContext, TexturePool};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
 
@@ -192,11 +192,12 @@ impl Blur {
         pipeline
     }
 
-    /// Draws one blur step: reads `source`, writes `target`.
+    /// Records one blur step into `encoder`: reads `source`, writes `target`.
     #[allow(clippy::too_many_arguments)]
     fn step(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         image_layout: &wgpu::BindGroupLayout,
         source: &wgpu::TextureView,
         target: &wgpu::TextureView,
@@ -237,55 +238,44 @@ impl Blur {
                 resource: uniform.as_entire_binding(),
             }],
         });
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("blur"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: target,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
         });
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("blur"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &source_group, &[]);
-            pass.set_bind_group(1, &params_group, &[]);
-            pass.draw(0..3, 0..1);
-        }
-        {
-            elg_core::elg_zone!("gpu submit: blur");
-
-            context.queue.submit([encoder.finish()]);
-        }
-        context.checkpoint(format_args!(
-            "a blur step into {format:?}, downsample {downsample}"
-        ));
+        pass.set_pipeline(&pipeline);
+        pass.set_bind_group(0, &source_group, &[]);
+        pass.set_bind_group(1, &params_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
-    /// Blurs `source` (a texture of `size` texels) by a Gaussian of `sigma` texels, and returns
-    /// the blurred image, at a lower resolution when the blur is wide. With `clamp_edges`, what lies
-    /// beyond the image repeats its edge instead of being transparent.
+    /// Records a Gaussian blur into `encoder`, acquiring transient textures from `pool` and
+    /// storing them in `keep` so they return to `pool` after the frame's single submit.
     #[allow(clippy::too_many_arguments)]
-    pub fn blur(
+    pub(crate) fn blur_into(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        pool: &mut TexturePool,
+        keep: &mut Vec<(wgpu::Texture, wgpu::TextureView)>,
         image_layout: &wgpu::BindGroupLayout,
         source: &wgpu::TextureView,
         size: (u32, u32),
         sigma: f32,
         channels: Channels,
         clamp_edges: bool,
-    ) -> Blurred {
+    ) -> wgpu::TextureView {
         self.shared(context, image_layout);
         let format = channels.format();
         let factor = downsample_factor(sigma);
@@ -293,26 +283,7 @@ impl Blur {
             size.0.div_ceil(factor).max(1),
             size.1.div_ceil(factor).max(1),
         );
-        let make = |label: &'static str| {
-            let texture = context.device.create_texture(&wgpu::TextureDescriptor {
-                label: Some(label),
-                size: wgpu::Extent3d {
-                    width: reduced.0,
-                    height: reduced.1,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                    | wgpu::TextureUsages::TEXTURE_BINDING,
-                view_formats: &[],
-                texture_binding_view_dimension: None,
-            });
-            let view = texture.create_view(&Default::default());
-            (texture, view)
-        };
+        let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
         // The first step reads the source in its own channels; the later ones read what it wrote.
         let first_mode = channels.mode();
         let later_mode = if channels != Channels::Color {
@@ -332,11 +303,12 @@ impl Blur {
             };
         let mut mode = first_mode;
         let (mut source_view, mut region) = (source.clone(), size);
-        let mut keep = Vec::new();
         if factor > 1 {
-            let (texture, view) = make("blur reduced");
+            let (texture, view) =
+                pool.acquire(context, "blur reduced", reduced.0, reduced.1, format, usage);
             self.step(
                 context,
+                encoder,
                 image_layout,
                 &source_view,
                 &view,
@@ -344,15 +316,17 @@ impl Blur {
                 true,
                 params(region, [0.0; 2], 0.0, mode, factor as f32),
             );
-            keep.push(texture);
-            source_view = view;
+            source_view = view.clone();
+            keep.push((texture, view));
             region = reduced;
             mode = later_mode;
         }
         let reduced_sigma = sigma / factor as f32;
-        let (middle, middle_view) = make("blur middle");
+        let (middle, middle_view) =
+            pool.acquire(context, "blur middle", reduced.0, reduced.1, format, usage);
         self.step(
             context,
+            encoder,
             image_layout,
             &source_view,
             &middle_view,
@@ -360,17 +334,70 @@ impl Blur {
             false,
             params(region, [1.0, 0.0], reduced_sigma, mode, 1.0),
         );
-        keep.push(middle);
-        let (texture, view) = make("blur result");
+        let middle_src = middle_view.clone();
+        keep.push((middle, middle_view));
+        let (texture, view) =
+            pool.acquire(context, "blur result", reduced.0, reduced.1, format, usage);
         self.step(
             context,
+            encoder,
             image_layout,
-            &middle_view,
+            &middle_src,
             &view,
             format,
             false,
             params(region, [0.0, 1.0], reduced_sigma, later_mode, 1.0),
         );
+        let result = view.clone();
+        keep.push((texture, view));
+        result
+    }
+
+    /// Blurs `source` (a texture of `size` texels) by a Gaussian of `sigma` texels, and returns
+    /// the blurred image, at a lower resolution when the blur is wide. With `clamp_edges`, what lies
+    /// beyond the image repeats its edge instead of being transparent.
+    #[allow(clippy::too_many_arguments)]
+    pub fn blur(
+        &mut self,
+        context: &GpuContext,
+        image_layout: &wgpu::BindGroupLayout,
+        source: &wgpu::TextureView,
+        size: (u32, u32),
+        sigma: f32,
+        channels: Channels,
+        clamp_edges: bool,
+    ) -> Blurred {
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("blur"),
+            });
+        let mut pool = TexturePool::default();
+        let mut keep = Vec::new();
+        let factor = downsample_factor(sigma);
+        let reduced = (
+            size.0.div_ceil(factor).max(1),
+            size.1.div_ceil(factor).max(1),
+        );
+        let _ = self.blur_into(
+            context,
+            &mut encoder,
+            &mut pool,
+            &mut keep,
+            image_layout,
+            source,
+            size,
+            sigma,
+            channels,
+            clamp_edges,
+        );
+        {
+            elg_core::elg_zone!("gpu submit: blur");
+
+            context.queue.submit([encoder.finish()]);
+        }
+        context.checkpoint(format_args!("a blur into {:?}", channels.format()));
+        let (texture, view) = keep.pop().expect("blur result");
         Blurred {
             texture,
             view,
