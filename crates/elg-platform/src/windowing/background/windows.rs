@@ -67,6 +67,8 @@ pub(super) fn set(window: RawWindowHandle, [r, g, b]: [u8; 3]) {
             return;
         }
 
+        // Track the previous brush in `brushes()` instead of calling `GetWindowSubclass`, which
+        // ComCtl32 v5 only exports by ordinal and fails to load without a ComCtl32 v6 manifest.
         let old = brushes()
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -88,6 +90,8 @@ pub(super) fn paint(window: RawWindowHandle) {
         return;
     };
 
+    // Read the window's brush from `brushes()` rather than `GetWindowSubclass` so binaries without
+    // a ComCtl32 v6 manifest do not fail at startup with a missing named entry point.
     let Some(brush) = brushes()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
