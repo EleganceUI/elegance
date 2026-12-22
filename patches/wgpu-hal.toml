@@ -1,0 +1,7 @@
+# The patch of wgpu-hal that this repository carries, as a cargo config for `cargo --config patches/wgpu-hal.toml ...`,
+# used with the feature `patched-wgpu-hal` (of `eleganceui`, `elg-app`, `elg-render` or `elg-platform`).
+#
+# It is not in the root `Cargo.toml`: the workspace builds on the wgpu-hal of crates.io. What the patch is, and how an
+# app takes it, is in AGENTS.md ("wgpu-hal") and in the README.
+[patch.crates-io]
+wgpu-hal = { path = "third_party/wgpu-hal" }

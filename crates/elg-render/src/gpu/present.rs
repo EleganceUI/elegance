@@ -298,14 +298,17 @@ impl SurfacePresenter {
 
     /// The size the surface is made at for a window's image of `size`. A swapchain of DX12 shows an image that is
     /// larger than the window from its top left corner, not stretched (`DXGI_SCALING_NONE`, a change of
-    /// `third_party/wgpu-hal`), so there the surface is the next multiple of `SURFACE_STEP` in each direction: a window
+    /// `third_party/wgpu-hal`, built with the feature `patched-wgpu-hal`; the swapchain of wgpu-hal as published
+    /// stretches it to the window, and there the surface is the image's size too), so there the surface is the next multiple of `SURFACE_STEP` in each direction: a window
     /// that is resized makes its swapchain again only when that changes (and DX12 waits for the GPU at each), and where
     /// a window grows faster than its frames, what shows past the image is the window's background, not black. Every
     /// other surface is the image's size: Vulkan's must be the window's, and Metal's layer shows what is not its size
     /// from the corner itself. A see-through window keeps its size, as its swapchain may be one for composition, which
     /// stretches.
     fn surface_size(&self, context: &GpuContext, size: (u32, u32)) -> (u32, u32) {
-        if self.transparent || context.info().backend != wgpu::Backend::Dx12 {
+        let padded = cfg!(feature = "patched-wgpu-hal");
+
+        if self.transparent || !padded || context.info().backend != wgpu::Backend::Dx12 {
             return size;
         }
 

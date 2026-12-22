@@ -22,10 +22,11 @@ use windows::Win32::Graphics::Dxgi::Common::{
 
 type Hal = wgpu::hal::api::Dx12;
 
-/// The shaders of the renderer compiled with FXC, as wgpu-hal reads them out (`stored_shaders`), so that no
-/// device compiles them: FXC took a second over the main one. Written by `cargo xtask dx12-shaders` on Windows,
+/// The shaders of the renderer compiled with FXC, as the patched wgpu-hal reads them out (`stored_shaders`, built
+/// with the feature `patched-wgpu-hal`), so that no device compiles them: FXC took a second over the main one. Written by `cargo xtask dx12-shaders` on Windows,
 /// and checked by the test `dx12_shaders`, which fails when a shader that they do not have is compiled. A device
 /// with another compiler (DXC) finds none of them and compiles as it would.
+#[cfg(feature = "patched-wgpu-hal")]
 const BUILT_IN_SHADERS: &[u8] = include_bytes!("shaders.bin");
 
 /// Makes the importer for the device of a context: one that imports when it is a Direct3D 12 one, and
@@ -40,6 +41,7 @@ impl ExternalBackend for Dx12Backend {
         }
     }
 
+    #[cfg(feature = "patched-wgpu-hal")]
     fn device_made(&self, adapter: &wgpu::Adapter, device: &wgpu::Device) {
         if adapter.get_info().backend != wgpu::Backend::Dx12 {
             return;
@@ -54,6 +56,7 @@ impl ExternalBackend for Dx12Backend {
     /// wgpu keeps no pipeline cache on Direct3D 12, and compiling the renderer's shaders there takes up to
     /// a second (FXC, the compiler that Windows has): the device's compiled shaders are kept instead,
     /// which wgpu-hal reads out and takes back (`stored_shaders`, `add_stored_shaders`).
+    #[cfg(feature = "patched-wgpu-hal")]
     fn keeps_shaders(
         &self,
         adapter: &wgpu::Adapter,
@@ -76,6 +79,7 @@ impl ExternalBackend for Dx12Backend {
         true
     }
 
+    #[cfg(feature = "patched-wgpu-hal")]
     fn stored_shaders(&self, adapter: &wgpu::Adapter, device: &wgpu::Device) -> Option<Vec<u8>> {
         if adapter.get_info().backend != wgpu::Backend::Dx12 {
             return None;

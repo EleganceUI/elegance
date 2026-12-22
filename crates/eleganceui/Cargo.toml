@@ -44,6 +44,11 @@ embedded-icons = ["elg-app/embedded-icons"]
 # compiler that Windows has (see the feature of `elg-render`). Building it needs the "C++ ATL" component of Visual
 # Studio 2022 17.11 or later.
 dxc = ["elg-app/dxc"]
+# For an app that patches wgpu-hal with the one of this repository (`[patch.crates-io]` with `third_party/wgpu-hal`): a
+# Vulkan window that is resized does not wait for the device at each size, a Direct3D 12 window shows an image of
+# another size unstretched, and the renderer's shaders come compiled. The feature says that the patch is there; it does
+# not make it, and an app that turns it on without the patch fails to build on Windows.
+patched-wgpu-hal = ["elg-app/patched-wgpu-hal"]
 
 [lints]
 workspace = true
