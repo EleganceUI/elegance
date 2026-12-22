@@ -3,8 +3,8 @@
 //! There is no grapheme or word segmentation beyond this: a word is a run of word bytes (ASCII
 //! letters, digits and `_`, and any byte of a non-ASCII character) or a run of other bytes.
 
-fn is_word_byte(byte: u8) -> bool {
-    byte >= 0x80 || byte.is_ascii_alphanumeric() || byte == b'_'
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
 }
 
 fn is_continuation(byte: u8) -> bool {
@@ -21,28 +21,44 @@ pub fn character_boundary(text: &str, byte: usize) -> usize {
     byte
 }
 
-/// The word around `byte`: the run of word bytes, or of other bytes, it is in, never crossing a
-/// line break. At the end of the text it is the run that ends there; on a line break it is empty.
+/// The word around `byte`: the run of word characters, or of other characters, it is in, never
+/// crossing a line break. At the end of the text it is the run that ends there; on a line break
+/// it is empty.
 pub fn word_around(text: &str, byte: usize) -> (usize, usize) {
+    let byte = character_boundary(text, byte);
     let bytes = text.as_bytes();
-    let byte = byte.min(bytes.len());
-    let word = if byte < bytes.len() {
-        is_word_byte(bytes[byte])
+    if bytes.get(byte) == Some(&b'\n')
+        || (bytes.get(byte) == Some(&b'\r') && bytes.get(byte + 1) == Some(&b'\n'))
+    {
+        return (byte, byte);
+    }
+
+    let word = if byte < text.len() {
+        text[byte..].chars().next().is_some_and(is_word_char)
     } else {
-        byte > 0 && is_word_byte(bytes[byte - 1])
+        text[..byte]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c != '\n' && c != '\r' && is_word_char(c))
     };
+
     let mut begin = byte;
-    while begin > 0 && is_word_byte(bytes[begin - 1]) == word && bytes[begin - 1] != b'\n' {
-        begin -= 1;
+    for (idx, c) in text[..byte].char_indices().rev() {
+        if c == '\n' || c == '\r' || is_word_char(c) != word {
+            break;
+        }
+        begin = idx;
     }
+
     let mut end = byte;
-    while end < bytes.len() && is_word_byte(bytes[end]) == word && bytes[end] != b'\n' {
-        end += 1;
+    for (rel, c) in text[byte..].char_indices() {
+        if c == '\n' || c == '\r' || is_word_char(c) != word {
+            break;
+        }
+        end = byte + rel + c.len_utf8();
     }
-    (
-        character_boundary(text, begin),
-        character_boundary(text, end),
-    )
+
+    (begin, end)
 }
 
 /// The paragraph around `byte`: the text between the line breaks before and after it, which are not
@@ -58,10 +74,13 @@ pub fn paragraph_around(text: &str, byte: usize) -> (usize, usize) {
             .rposition(|&b| b == b'\n')
             .map_or(0, |i| i + 1)
     };
-    let end = bytes[byte..]
+    let mut end = bytes[byte..]
         .iter()
         .position(|&b| b == b'\n')
         .map_or(bytes.len(), |i| byte + i);
+    if end > begin && bytes[end - 1] == b'\r' {
+        end -= 1;
+    }
     (begin, end.max(begin))
 }
 

@@ -41,30 +41,104 @@ impl FontLibrary {
     /// ligatures included). Returns `None` for an unknown font. Text the font has no glyph for
     /// shapes to glyph 0, the font's own "missing" glyph.
     pub fn shape(&self, font: FontId, text: &str, size: f32) -> Option<ShapedRun> {
+        self.shape_with_direction(font, text, size, None)
+    }
+
+    pub(crate) fn shape_with_direction(
+        &self,
+        font: FontId,
+        text: &str,
+        size: f32,
+        direction: Option<rustybuzz::Direction>,
+    ) -> Option<ShapedRun> {
         let entry = self.fonts.get(font.0 as usize)?;
         let loaded = entry.loaded()?;
         let face = entry.shaping_face()?;
-        let mut buffer = rustybuzz::UnicodeBuffer::new();
-        buffer.push_str(text);
-        buffer.guess_segment_properties();
-        let shaped = rustybuzz::shape(&face, &[], buffer);
-        let scale =
-            if size.is_finite() { size.max(0.0) } else { 0.0 } / loaded.metrics.units_per_em;
-        let glyphs = shaped
-            .glyph_infos()
-            .iter()
-            .zip(shaped.glyph_positions())
-            .map(|(info, position)| ShapedGlyph {
+        let size = crate::font::sane_size(size);
+        let scale = size / loaded.metrics.units_per_em;
+
+        if !text.contains('\t') {
+            let glyphs = shape_segment(face, font, text, 0, scale, direction);
+            return Some(ShapedRun { font, size, glyphs });
+        }
+
+        // Tabs rarely have a glyph in fonts (causing `.notdef` tofu and wasted fallback lookups);
+        // split around `'\t'` and emit a 4-space-wide whitespace glyph instead.
+        let space_id = face.glyph_index(' ');
+        let space_glyph = space_id.map_or(0, |g| u32::from(g.0));
+        let space_advance = space_id
+            .and_then(|g| face.glyph_hor_advance(g))
+            .map_or(loaded.metrics.units_per_em * 0.25, f32::from);
+        let tab_advance = space_advance * 4.0 * scale;
+
+        let mut glyphs = Vec::new();
+        let mut start = 0;
+
+        for (tab_at, _) in text.match_indices('\t') {
+            if tab_at > start {
+                glyphs.extend(shape_segment(
+                    face,
+                    font,
+                    &text[start..tab_at],
+                    start,
+                    scale,
+                    direction,
+                ));
+            }
+            glyphs.push(ShapedGlyph {
                 font,
-                glyph: info.glyph_id,
-                cluster: info.cluster as usize,
-                advance: position.x_advance as f32 * scale,
-                x_offset: position.x_offset as f32 * scale,
-                y_offset: position.y_offset as f32 * scale,
-            })
-            .collect();
+                glyph: space_glyph,
+                cluster: tab_at,
+                advance: tab_advance,
+                x_offset: 0.0,
+                y_offset: 0.0,
+            });
+            start = tab_at + 1;
+        }
+
+        if start < text.len() {
+            glyphs.extend(shape_segment(
+                face,
+                font,
+                &text[start..],
+                start,
+                scale,
+                direction,
+            ));
+        }
+
         Some(ShapedRun { font, size, glyphs })
     }
+}
+
+fn shape_segment(
+    face: &rustybuzz::Face<'_>,
+    font: FontId,
+    text: &str,
+    base_cluster: usize,
+    scale: f32,
+    direction: Option<rustybuzz::Direction>,
+) -> Vec<ShapedGlyph> {
+    let mut buffer = rustybuzz::UnicodeBuffer::new();
+    buffer.push_str(text);
+    if let Some(dir) = direction {
+        buffer.set_direction(dir);
+    }
+    buffer.guess_segment_properties();
+    let shaped = rustybuzz::shape(face, &[], buffer);
+    shaped
+        .glyph_infos()
+        .iter()
+        .zip(shaped.glyph_positions())
+        .map(|(info, position)| ShapedGlyph {
+            font,
+            glyph: info.glyph_id,
+            cluster: base_cluster + info.cluster as usize,
+            advance: position.x_advance as f32 * scale,
+            x_offset: position.x_offset as f32 * scale,
+            y_offset: position.y_offset as f32 * scale,
+        })
+        .collect()
 }
 
 impl FontLibrary {
@@ -83,7 +157,7 @@ impl FontLibrary {
             Some([bbox.x_min, bbox.y_min, bbox.x_max, bbox.y_max])
         })?;
 
-        let scale = size / loaded.metrics.units_per_em;
+        let scale = crate::font::sane_size(size) / loaded.metrics.units_per_em;
         let [x_min, y_min, x_max, y_max] = bbox.map(f32::from);
 
         let left = x_min * scale;
@@ -135,6 +209,9 @@ impl InkMemo {
 
         let made = make();
 
+        if kept.boxes.len() >= 32_768 {
+            kept.boxes.clear();
+        }
         kept.boxes.insert(key, made);
 
         made

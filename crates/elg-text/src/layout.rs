@@ -132,6 +132,25 @@ pub(crate) struct ShapeMemo {
 /// An ellipsis: its glyphs and their width.
 type Ellipsis = std::sync::Arc<(Vec<ShapedGlyph>, f32)>;
 
+/// Borrowed lookup trait so `ShapeMemo` cache hits perform zero `String` allocations.
+trait MemoLookup {
+    fn parts(&self) -> (FontId, u32, u64, &str);
+}
+
+impl PartialEq for dyn MemoLookup + '_ {
+    fn eq(&self, other: &Self) -> bool {
+        self.parts() == other.parts()
+    }
+}
+
+impl Eq for dyn MemoLookup + '_ {}
+
+impl std::hash::Hash for dyn MemoLookup + '_ {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.parts().hash(state);
+    }
+}
+
 /// What a paragraph's shaping depends on. A font that was registered, or whose data arrived, since
 /// is a reason to shape again: they are told by the epoch, and by `forget`.
 #[derive(PartialEq, Eq, Hash)]
@@ -140,6 +159,31 @@ struct MemoKey {
     size: u32,
     epoch: u64,
     text: String,
+}
+
+struct MemoKeyRef<'a> {
+    font: FontId,
+    size: u32,
+    epoch: u64,
+    text: &'a str,
+}
+
+impl MemoLookup for MemoKey {
+    fn parts(&self) -> (FontId, u32, u64, &str) {
+        (self.font, self.size, self.epoch, &self.text)
+    }
+}
+
+impl MemoLookup for MemoKeyRef<'_> {
+    fn parts(&self) -> (FontId, u32, u64, &str) {
+        (self.font, self.size, self.epoch, self.text)
+    }
+}
+
+impl<'a> std::borrow::Borrow<dyn MemoLookup + 'a> for MemoKey {
+    fn borrow(&self) -> &(dyn MemoLookup + 'a) {
+        self
+    }
 }
 
 /// The shaping of a paragraph, which is the same at every width.
@@ -152,6 +196,9 @@ struct KeptParagraph {
 /// text-heavy views has some tens of thousands, and a memo that is too small for what is drawn is worse
 /// than none, since it shapes again what it just dropped in every frame.
 const MEMO_GLYPHS: usize = 1_000_000;
+
+/// Cap on total cached paragraphs so empty/zero-glyph paragraphs cannot grow the map unboundedly.
+const MAX_MEMO_ENTRIES: usize = 16_384;
 
 impl ShapeMemo {
     /// How many paragraphs are kept.
@@ -174,24 +221,66 @@ impl ShapeMemo {
     }
 }
 
+/// Storage for a paragraph's shaped glyphs: shared `Arc<KeptParagraph>` on `ShapeMemo` hits (zero
+/// cloning of glyphs/breaks/runs/placeholders), or owned vectors for styled/uncached paragraphs.
+enum ParagraphData {
+    Kept(std::sync::Arc<KeptParagraph>),
+    Owned {
+        glyphs: Vec<ShapedGlyph>,
+        runs: Vec<u32>,
+        placeholders: Vec<bool>,
+        breaks: Vec<BreakGlyph>,
+    },
+}
+
+impl ParagraphData {
+    fn glyphs(&self) -> &[ShapedGlyph] {
+        match self {
+            Self::Kept(kept) => &kept.glyphs,
+            Self::Owned { glyphs, .. } => glyphs,
+        }
+    }
+
+    fn breaks(&self) -> &[BreakGlyph] {
+        match self {
+            Self::Kept(kept) => &kept.breaks,
+            Self::Owned { breaks, .. } => breaks,
+        }
+    }
+
+    fn run_at(&self, index: usize) -> u32 {
+        match self {
+            Self::Kept(_) => 0,
+            Self::Owned { runs, .. } => runs[index],
+        }
+    }
+
+    fn placeholder_at(&self, index: usize) -> bool {
+        match self {
+            Self::Kept(_) => false,
+            Self::Owned { placeholders, .. } => placeholders[index],
+        }
+    }
+}
+
 /// A paragraph, shaped and broken into lines, before the line limit is applied.
 struct Paragraph {
     /// Byte offset of the paragraph in the text.
     start: usize,
     /// Byte offset one past its text, at the line break or the end.
     end: usize,
-    glyphs: Vec<ShapedGlyph>,
-    /// The run of each glyph, and whether it is a placeholder.
-    runs: Vec<u32>,
-    placeholders: Vec<bool>,
-    breaks: Vec<BreakGlyph>,
+    data: ParagraphData,
     lines: Vec<LineRange>,
 }
 
 impl Paragraph {
+    fn breaks(&self) -> &[BreakGlyph] {
+        self.data.breaks()
+    }
+
     /// The byte where a line ending before glyph `end` stops.
     fn byte_before(&self, end: usize) -> usize {
-        match self.glyphs.get(end) {
+        match self.data.glyphs().get(end) {
             Some(glyph) => self.start + glyph.cluster,
             None => self.end,
         }
@@ -199,11 +288,13 @@ impl Paragraph {
 
     /// The glyphs `begin..end` placed along a line.
     fn place(&self, begin: usize, end: usize) -> Vec<LaidGlyph> {
+        let glyphs = self.data.glyphs();
+        let breaks = self.data.breaks();
         let mut x = 0.0;
-        let mut placed = Vec::new();
+        let mut placed = Vec::with_capacity(end.saturating_sub(begin));
 
         for index in begin..end {
-            let glyph = &self.glyphs[index];
+            let glyph = &glyphs[index];
 
             placed.push(LaidGlyph {
                 font: glyph.font,
@@ -213,9 +304,9 @@ impl Paragraph {
                 x_offset: glyph.x_offset,
                 y_offset: glyph.y_offset,
                 advance: glyph.advance,
-                is_space: self.breaks[index].is_space,
-                run: self.runs[index],
-                placeholder: self.placeholders[index],
+                is_space: breaks[index].is_space,
+                run: self.data.run_at(index),
+                placeholder: self.data.placeholder_at(index),
             });
 
             x += glyph.advance;
@@ -307,7 +398,7 @@ impl FontLibrary {
             );
         }
 
-        let stops = caret_stops(&lines, text.len());
+        let stops = caret_stops(&lines, text);
 
         Some(TextLayout {
             lines,
@@ -331,7 +422,6 @@ impl FontLibrary {
 
     /// The glyphs, the run and placeholder mark of each, and the break opportunities of the paragraph
     /// `body`, which begins at byte `start` of `text`. Plain text (no runs) is shaped once.
-    #[allow(clippy::type_complexity)]
     fn shaped_paragraph(
         &self,
         text: &str,
@@ -340,27 +430,21 @@ impl FontLibrary {
         runs: &[CleanRun],
         font: FontId,
         size: f32,
-    ) -> Option<(Vec<ShapedGlyph>, Vec<u32>, Vec<bool>, Vec<BreakGlyph>)> {
-        let key = runs.is_empty().then(|| MemoKey {
-            font,
-            size: size.to_bits(),
-            epoch: self.epoch(),
-            text: body.to_owned(),
-        });
-
-        if let Some(key) = &key
-            && let Ok(entries) = self.shaping.entries.lock()
-            && let Some(kept) = entries.get(key)
-        {
-            let glyphs = kept.glyphs.clone();
-            let count = glyphs.len();
-
-            return Some((
-                glyphs,
-                vec![0; count],
-                vec![false; count],
-                kept.breaks.clone(),
-            ));
+    ) -> Option<ParagraphData> {
+        let size_bits = size.to_bits();
+        let epoch = self.epoch();
+        if runs.is_empty() {
+            let lookup = MemoKeyRef {
+                font,
+                size: size_bits,
+                epoch,
+                text: body,
+            };
+            if let Ok(entries) = self.shaping.entries.lock()
+                && let Some(kept) = entries.get(&lookup as &dyn MemoLookup)
+            {
+                return Some(ParagraphData::Kept(std::sync::Arc::clone(kept)));
+            }
         }
 
         elg_core::elg_zone!("text shaping (not kept)");
@@ -375,45 +459,64 @@ impl FontLibrary {
 
         styled::mark_breaks(&mut breaks, &pieces);
 
-        if let Some(key) = key
+        if runs.is_empty()
             && glyph_runs.iter().all(|run| *run == 0)
             && placeholders.iter().all(|placeholder| !placeholder)
-            && let Ok(mut entries) = self.shaping.entries.lock()
         {
-            let held = self
-                .shaping
-                .glyphs
-                .fetch_add(glyphs.len(), std::sync::atomic::Ordering::Relaxed)
-                + glyphs.len();
+            let kept = std::sync::Arc::new(KeptParagraph { glyphs, breaks });
+            let weight = kept.glyphs.len().max(1);
 
-            if held > MEMO_GLYPHS {
-                // Half of them go, so that text that is laid out again is not all shaped again at once.
-                let mut kept = 0;
-                let half = entries.len() / 2;
-
-                entries.retain(|_, _| {
-                    kept += 1;
-
-                    kept <= half
-                });
-
-                let left: usize = entries.values().map(|kept| kept.glyphs.len()).sum();
-
-                self.shaping
+            if let Ok(mut entries) = self.shaping.entries.lock() {
+                let held = self
+                    .shaping
                     .glyphs
-                    .store(left + glyphs.len(), std::sync::atomic::Ordering::Relaxed);
+                    .fetch_add(weight, std::sync::atomic::Ordering::Relaxed)
+                    + weight;
+
+                if held > MEMO_GLYPHS || entries.len() >= MAX_MEMO_ENTRIES {
+                    // Drop half of entries; if remaining glyphs still exceed budget, clear so
+                    // subsequent inserts do not re-trigger O(N) retain on every call.
+                    let mut count = 0;
+                    let half = entries.len() / 2;
+
+                    entries.retain(|_, _| {
+                        count += 1;
+
+                        count <= half
+                    });
+
+                    let mut left: usize = entries
+                        .values()
+                        .map(|entry| entry.glyphs.len().max(1))
+                        .sum();
+                    if left + weight > MEMO_GLYPHS {
+                        entries.clear();
+                        left = 0;
+                    }
+
+                    self.shaping
+                        .glyphs
+                        .store(left + weight, std::sync::atomic::Ordering::Relaxed);
+                }
+
+                let key = MemoKey {
+                    font,
+                    size: size_bits,
+                    epoch,
+                    text: body.to_owned(),
+                };
+                entries.insert(key, std::sync::Arc::clone(&kept));
             }
 
-            entries.insert(
-                key,
-                std::sync::Arc::new(KeptParagraph {
-                    glyphs: glyphs.clone(),
-                    breaks: breaks.clone(),
-                }),
-            );
+            return Some(ParagraphData::Kept(kept));
         }
 
-        Some((glyphs, glyph_runs, placeholders, breaks))
+        Some(ParagraphData::Owned {
+            glyphs,
+            runs: glyph_runs,
+            placeholders,
+            breaks,
+        })
     }
 
     /// Splits `text` at line breaks, shapes each paragraph and breaks it into lines.
@@ -432,18 +535,14 @@ impl FontLibrary {
             let after_piece = start + piece.len();
             let body = piece.strip_suffix('\r').unwrap_or(piece);
 
-            let (glyphs, glyph_runs, placeholders, breaks) =
-                self.shaped_paragraph(text, body, start, runs, font, size)?;
-            let lines = wrap(&breaks, max_width);
+            let data = self.shaped_paragraph(text, body, start, runs, font, size)?;
+            let lines = wrap(data.breaks(), max_width);
 
             paragraphs.push(Paragraph {
                 start,
                 // Before a carriage return: that is where the line's text ends.
                 end: start + body.len(),
-                glyphs,
-                runs: glyph_runs,
-                placeholders,
-                breaks,
+                data,
                 lines,
             });
 
@@ -497,9 +596,9 @@ impl FontLibrary {
     }
 }
 
-/// A size that is a finite, non-negative number of points.
+/// A size that is a finite, non-negative, bounded number of points.
 fn sane_size(size: f32) -> f32 {
-    if size.is_finite() { size.max(0.0) } else { 0.0 }
+    crate::font::sane_size(size)
 }
 
 /// How many lines may show: the line limit, and as many as the height has room for (at least one).
@@ -557,18 +656,22 @@ fn cut_last_line(
         return;
     };
 
-    let drop_trailing_spaces = |end: &mut usize| {
-        while *end > range.begin && paragraph.breaks[*end - 1].is_space {
+    let breaks = paragraph.breaks();
+    let glyphs = paragraph.data.glyphs();
+
+    let drop_trailing_spaces = |end: &mut usize, visible: &mut f32| {
+        while *end > range.begin && breaks[*end - 1].is_space {
             *end -= 1;
+            *visible = (*visible - breaks[*end].advance).max(0.0);
         }
     };
 
     let mut end = range.end;
-    drop_trailing_spaces(&mut end);
+    let mut visible: f32 = breaks[range.begin..end].iter().map(|g| g.advance).sum();
+    drop_trailing_spaces(&mut end, &mut visible);
 
     // Take glyphs off until the text and the ellipsis fit the width.
     loop {
-        let visible = trimmed_width(&paragraph.breaks, range.begin, end);
         let fits = visible + ellipsis_width <= max_width + FIT_TOLERANCE;
 
         if fits || end == range.begin {
@@ -576,18 +679,18 @@ fn cut_last_line(
         }
 
         end -= 1;
+        visible = (visible - breaks[end].advance).max(0.0);
 
         // Never between the glyphs of one cluster: a base without its mark is wrong text.
-        while end > range.begin
-            && paragraph.glyphs[end].cluster == paragraph.glyphs[end - 1].cluster
-        {
+        while end > range.begin && glyphs[end].cluster == glyphs[end - 1].cluster {
             end -= 1;
+            visible = (visible - breaks[end].advance).max(0.0);
         }
 
-        drop_trailing_spaces(&mut end);
+        drop_trailing_spaces(&mut end, &mut visible);
     }
 
-    let visible = trimmed_width(&paragraph.breaks, range.begin, end);
+    let visible = trimmed_width(breaks, range.begin, end);
     let end_byte = paragraph.byte_before(end);
 
     let Some(line) = lines.last_mut() else {
@@ -640,39 +743,164 @@ fn place_ellipsis(ellipsis: &[ShapedGlyph], start_x: f32, end_byte: usize) -> Ve
     placed
 }
 
-/// One stop per cluster start, and one at the end of every line.
-fn caret_stops(lines: &[Line], text_len: usize) -> Vec<CaretStop> {
+/// Characters that extend the preceding grapheme cluster (combining marks, joiners, variation
+/// selectors, emoji skin tone modifiers) and should not receive internal ligature caret stops.
+fn is_extending_cluster_char(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0300..=0x036F
+            | 0x0591..=0x05BD
+            | 0x05BF
+            | 0x05C1..=0x05C2
+            | 0x05C4..=0x05C5
+            | 0x05C7
+            | 0x064B..=0x065F
+            | 0x0670
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x200C..=0x200D
+            | 0x20D0..=0x20FF
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0xE0100..=0xE01EF
+            | 0x1F3FB..=0x1F3FF
+    )
+}
+
+/// Byte offsets of distinct base characters inside `text[start..end]`, used to subdivide
+/// multi-character OpenType ligatures (like `"fi"`) into proportional caret stops while keeping
+/// combining marks and ZWJ sequences attached to their base.
+fn cluster_sub_stops(text: &str, start: usize, end: usize) -> Vec<usize> {
+    let Some(slice) = text.get(start..end) else {
+        return vec![start];
+    };
+
+    let mut offsets = Vec::new();
+    let mut after_zwj = false;
+
+    for (rel, c) in slice.char_indices() {
+        if rel == 0 {
+            offsets.push(start);
+        } else if !after_zwj && !is_extending_cluster_char(c) {
+            offsets.push(start + rel);
+        }
+        after_zwj = c == '\u{200D}';
+    }
+
+    if offsets.is_empty() {
+        offsets.push(start);
+    }
+
+    offsets
+}
+
+/// One stop per cluster start (subdividing multi-character ligatures proportionally), and one at
+/// the end of every line, ordered by logical byte offset within each line (handling both LTR
+/// ascending and RTL descending glyph clusters).
+fn caret_stops(lines: &[Line], text: &str) -> Vec<CaretStop> {
+    let text_len = text.len();
     let mut stops = Vec::new();
 
     for (index, line) in lines.iter().enumerate() {
-        let mut x = 0.0;
-        let mut previous_cluster = None;
-
-        for glyph in &line.glyphs {
-            if previous_cluster != Some(glyph.cluster) {
-                stops.push(CaretStop {
-                    byte: glyph.cluster,
-                    x,
-                    line: index,
-                });
-            }
-
-            previous_cluster = Some(glyph.cluster);
-            x += glyph.advance;
-        }
-
-        let end = CaretStop {
-            byte: line.end_byte.min(text_len),
-            x,
-            line: index,
+        let descending = match (line.glyphs.first(), line.glyphs.last()) {
+            (Some(first), Some(last)) => first.cluster > last.cluster,
+            _ => false,
         };
 
-        let repeats_last = stops
-            .last()
-            .is_some_and(|last| last.line == index && last.byte == end.byte);
+        let line_start = stops.len();
+        let line_end = line.end_byte.min(text_len);
+        let mut x = 0.0;
 
-        if !repeats_last {
-            stops.push(end);
+        if descending {
+            // In an RTL visual line, logical end is at x = 0 (left edge) and each cluster's logical
+            // start sits at the right edge of its glyphs.
+            stops.push(CaretStop {
+                byte: line_end,
+                x: 0.0,
+                line: index,
+            });
+
+            let mut i = 0;
+            let mut next_byte = line_end;
+            while i < line.glyphs.len() {
+                let cluster = line.glyphs[i].cluster;
+                let x_left = x;
+                while i < line.glyphs.len() && line.glyphs[i].cluster == cluster {
+                    x += line.glyphs[i].advance;
+                    i += 1;
+                }
+                let advance = x - x_left;
+                let sub = if next_byte > cluster {
+                    cluster_sub_stops(text, cluster, next_byte)
+                } else {
+                    vec![cluster]
+                };
+                let count = sub.len() as f32;
+                for (part, byte) in sub.into_iter().enumerate() {
+                    stops.push(CaretStop {
+                        byte,
+                        x: x - advance * (part as f32 / count),
+                        line: index,
+                    });
+                }
+                next_byte = cluster;
+            }
+
+            // Sort this line's stops into ascending logical byte order so `caret_stops`, `snapped`,
+            // and `selection_rects` always see monotonic bytes.
+            stops[line_start..].sort_by_key(|stop| stop.byte);
+            let mut write = line_start;
+            for read in line_start..stops.len() {
+                if write > line_start && stops[write - 1].byte == stops[read].byte {
+                    stops[write - 1] = stops[read];
+                } else {
+                    stops[write] = stops[read];
+                    write += 1;
+                }
+            }
+            stops.truncate(write);
+        } else {
+            let mut i = 0;
+            while i < line.glyphs.len() {
+                let cluster = line.glyphs[i].cluster;
+                let x_start = x;
+                while i < line.glyphs.len() && line.glyphs[i].cluster == cluster {
+                    x += line.glyphs[i].advance;
+                    i += 1;
+                }
+                let next_cluster = line
+                    .glyphs
+                    .get(i)
+                    .map_or(line_end, |g| g.cluster.min(line_end));
+                let advance = x - x_start;
+                let sub = if next_cluster > cluster {
+                    cluster_sub_stops(text, cluster, next_cluster)
+                } else {
+                    vec![cluster]
+                };
+                let count = sub.len() as f32;
+                for (part, byte) in sub.into_iter().enumerate() {
+                    stops.push(CaretStop {
+                        byte,
+                        x: x_start + advance * (part as f32 / count),
+                        line: index,
+                    });
+                }
+            }
+
+            let end = CaretStop {
+                byte: line_end,
+                x,
+                line: index,
+            };
+
+            let repeats_last = stops
+                .last()
+                .is_some_and(|last| last.line == index && last.byte == end.byte);
+
+            if !repeats_last {
+                stops.push(end);
+            }
         }
     }
 
@@ -776,12 +1004,27 @@ impl TextLayout {
     /// The line comes from the height alone, clamped to the first and last line; on it the stop
     /// nearest in x wins, the earlier on a tie.
     pub fn offset_at(&self, point: Point, frame_width: f32, alignment: TextAlignment) -> usize {
+        if point.x.is_nan() {
+            return 0;
+        }
+
         let line = self.line_at(point.y);
+        let on_line = self.stops.iter().filter(|stop| stop.line == line);
+
+        if point.x.is_infinite() {
+            let extreme = if point.x.is_sign_negative() {
+                on_line.min_by(|a, b| a.x.total_cmp(&b.x))
+            } else {
+                on_line.max_by(|a, b| a.x.total_cmp(&b.x))
+            };
+            return extreme.map_or(0, |stop| stop.byte);
+        }
+
         let x = point.x - self.line_offset(line, frame_width, alignment);
 
         let mut nearest: Option<(usize, f32)> = None;
 
-        for stop in self.stops.iter().filter(|stop| stop.line == line) {
+        for stop in on_line {
             let distance = (stop.x - x).abs();
 
             let closer = nearest.is_none_or(|(_, best)| distance < best);
@@ -843,13 +1086,17 @@ impl TextLayout {
         size: f32,
     ) -> Vec<Rect> {
         let mut rects = Vec::new();
+        let mut stop_cursor = 0;
 
         for index in 0..self.lines.len() {
-            let on_line: Vec<&CaretStop> = self
-                .stops
-                .iter()
-                .filter(|stop| stop.line == index)
-                .collect();
+            while stop_cursor < self.stops.len() && self.stops[stop_cursor].line < index {
+                stop_cursor += 1;
+            }
+            let line_start = stop_cursor;
+            while stop_cursor < self.stops.len() && self.stops[stop_cursor].line == index {
+                stop_cursor += 1;
+            }
+            let on_line = &self.stops[line_start..stop_cursor];
 
             let (Some(first), Some(last)) = (on_line.first(), on_line.last()) else {
                 continue;
@@ -878,14 +1125,16 @@ impl TextLayout {
                     .map_or(first.x, |stop| stop.x)
             };
 
-            let (left, mut right) = if from < to {
+            let (x0, x1) = if from < to {
                 (x_at(from), x_at(to))
             } else {
                 (last.x, last.x)
             };
+            let left = x0.min(x1);
+            let mut right = x0.max(x1);
 
             if takes_break {
-                right += size * 0.3;
+                right += sane_size(size) * 0.3;
             }
 
             let offset = self.line_offset(index, frame_width, alignment);

@@ -30,7 +30,8 @@ pub const FIT_TOLERANCE: f32 = 0.01;
 
 /// The width of the glyphs `begin..end` without the spaces at the end.
 pub fn trimmed_width(glyphs: &[BreakGlyph], begin: usize, end: usize) -> f32 {
-    let mut end = end;
+    let mut end = end.min(glyphs.len());
+    let begin = begin.min(end);
     while end > begin && glyphs[end - 1].is_space {
         end -= 1;
     }

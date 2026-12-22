@@ -166,7 +166,7 @@ impl FontLibrary {
         let colour = self.has_color_glyphs(font);
         let missing: HashSet<usize> = glyphs
             .iter()
-            .filter(|g| g.glyph == 0)
+            .filter(|g| g.glyph == 0 && text.as_bytes().get(g.cluster) != Some(&b'\t'))
             .map(|g| g.cluster)
             .collect();
         let mut starts: Vec<usize> = glyphs.iter().map(|g| g.cluster).collect();
@@ -225,13 +225,13 @@ impl FontLibrary {
                 .map(|_| index)
         };
 
-        // The glyphs of a right-to-left run are in the order of falling clusters, which the glyphs
-        // that replace them have to follow.
-        let mut last = vec![None; ranges.len()];
+        // Partition the original glyphs by range in one linear pass so each range replacement only
+        // inspects its own slice instead of scanning all `glyphs` repeatedly (O(N) instead of O(N^2)).
+        let mut by_range: Vec<Vec<ShapedGlyph>> = vec![Vec::new(); ranges.len()];
 
         for glyph in glyphs {
             if let Some(index) = in_range(glyph.cluster) {
-                last[index] = Some(glyph.cluster);
+                by_range[index].push(*glyph);
             }
         }
 
@@ -249,9 +249,13 @@ impl FontLibrary {
                 continue;
             }
 
-            let descending = last[index].is_some_and(|last| last < glyph.cluster);
+            let own = &by_range[index];
+            let descending = own
+                .last()
+                .zip(own.first())
+                .is_some_and(|(last, first)| last.cluster < first.cluster);
 
-            out.extend(self.replacement(text, size, &ranges[index], glyphs, descending));
+            out.extend(self.replacement(text, size, &ranges[index], own, descending));
         }
 
         out
@@ -267,13 +271,23 @@ impl FontLibrary {
         own: &[ShapedGlyph],
         descending: bool,
     ) -> Vec<ShapedGlyph> {
-        let pieces = self.pieces(text, range);
+        let mut pieces = self.pieces(text, range);
+        // For RTL runs, visual order reverses the order of logical pieces, while each shaped piece
+        // (or slice of `own`) is already emitted in RTL visual order — reversing `glyphs` again
+        // would flip Arabic/Hebrew backwards into LTR order.
+        if descending {
+            pieces.reverse();
+        }
+        let direction = descending.then_some(rustybuzz::Direction::RightToLeft);
         let mut glyphs = Vec::new();
+        let mut own_cursor = 0;
 
         for (font, bytes) in pieces {
             match font {
                 Some(font) => {
-                    let Some(shaped) = self.shape(font, &text[bytes.clone()], size) else {
+                    let Some(shaped) =
+                        self.shape_with_direction(font, &text[bytes.clone()], size, direction)
+                    else {
                         continue;
                     };
 
@@ -283,12 +297,29 @@ impl FontLibrary {
                         g
                     }));
                 }
-                None => glyphs.extend(own.iter().filter(|g| bytes.contains(&g.cluster)).copied()),
-            }
-        }
+                None => {
+                    // Advance monotonically through `own` (which is ordered ascending when LTR and
+                    // descending when RTL, matching `pieces`).
+                    while own_cursor < own.len() {
+                        let cluster = own[own_cursor].cluster;
+                        let before = if descending {
+                            cluster >= bytes.end
+                        } else {
+                            cluster < bytes.start
+                        };
+                        if before {
+                            own_cursor += 1;
+                        } else {
+                            break;
+                        }
+                    }
 
-        if descending {
-            glyphs.reverse();
+                    while own_cursor < own.len() && bytes.contains(&own[own_cursor].cluster) {
+                        glyphs.push(own[own_cursor]);
+                        own_cursor += 1;
+                    }
+                }
+            }
         }
 
         glyphs
@@ -348,6 +379,9 @@ impl FontLibrary {
         }
 
         if let Ok(mut cache) = self.fallbacks.found.lock() {
+            if cache.len() >= 16_384 {
+                cache.clear();
+            }
             cache.insert((c, emoji), found);
         }
 

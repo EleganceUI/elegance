@@ -53,14 +53,27 @@ pub struct Metrics {
     pub units_per_em: f32,
 }
 
+/// Upper bound on font size in points so multiplying by font metrics/advances stays finite.
+const MAX_FONT_SIZE: f32 = 1.0e6;
+
+/// A font size sanitized to a finite, non-negative, bounded number of points.
+pub(crate) fn sane_size(size: f32) -> f32 {
+    if size.is_finite() {
+        size.clamp(0.0, MAX_FONT_SIZE)
+    } else {
+        0.0
+    }
+}
+
 impl Metrics {
     /// The distance between two lines of text of `size`: ascent plus descent plus the line gap.
     pub fn line_height(&self, size: f32) -> f32 {
-        (self.ascent + self.descent + self.line_gap) * size
+        (self.ascent + self.descent + self.line_gap).max(0.0) * sane_size(size)
     }
 }
 
 /// What reading a font's data gives: the data and the vertical metrics it names.
+#[derive(Clone)]
 pub(crate) struct Loaded {
     pub(crate) data: Arc<[u8]>,
     pub(crate) metrics: Metrics,
@@ -68,6 +81,48 @@ pub(crate) struct Loaded {
     pub(crate) has_colr: bool,
     /// Whether it has pictures of some glyphs (sbix, or CBDT with CBLC).
     pub(crate) has_bitmaps: bool,
+}
+
+/// A parsed `rustybuzz::Face` (which also derefs to `ttf_parser::Face`) paired with the `Arc<[u8]>`
+/// backing its slice so the font's OpenType tables are parsed once per face instead of on every
+/// shaping/glyph call.
+///
+/// Field drop order is load-bearing: `face` is declared first and dropped before `_backing`.
+struct OwnedShapingFace {
+    face: rustybuzz::Face<'static>,
+    _backing: Arc<[u8]>,
+}
+
+impl OwnedShapingFace {
+    fn new(data: Arc<[u8]>, index: u32, weight: Option<u16>) -> Option<Self> {
+        // SAFETY: `data` is an `Arc<[u8]>` whose heap allocation stays at a stable address for as
+        // long as `_backing` lives. `face` is declared before `_backing`, so `face` is always
+        // dropped first, and `face()` ties returned references to `&self` so `'static` never escapes.
+        let slice: &'static [u8] = unsafe { std::slice::from_raw_parts(data.as_ptr(), data.len()) };
+        let mut face = rustybuzz::Face::from_slice(slice, index)?;
+
+        if let Some(wanted) = weight
+            && let Some(axis) = face
+                .variation_axes()
+                .into_iter()
+                .find(|a| a.tag == WEIGHT_AXIS)
+        {
+            let value = f32::from(wanted).clamp(axis.min_value, axis.max_value);
+            face.set_variations(&[rustybuzz::Variation {
+                tag: WEIGHT_AXIS,
+                value,
+            }]);
+        }
+
+        Some(Self {
+            face,
+            _backing: data,
+        })
+    }
+
+    fn face(&self) -> &rustybuzz::Face<'_> {
+        &self.face
+    }
 }
 
 pub(crate) struct FontEntry {
@@ -78,19 +133,27 @@ pub(crate) struct FontEntry {
     /// The data, read when it is first needed; `None` after a file that cannot be read or is not
     /// a font.
     loaded: OnceLock<Option<Loaded>>,
+    /// Cached parsed shaping/outline face for `loaded.data`.
+    base_face: OnceLock<Option<OwnedShapingFace>>,
     /// A font whose data comes later, from [`FontLibrary::provide`], and is not read from anywhere:
     /// until it comes it has no glyphs.
     pending: bool,
     /// An entry of a group that is given a font file that says what it is (family, slant, weight):
     /// until then it has no description and is not found.
     slot: bool,
-    /// What a slot was told it is when its data came.
-    late: OnceLock<FontDescription>,
+    /// What a slot was told it is, paired atomically with its loaded data so concurrent readers
+    /// never observe a description without data or mix two racing `provide_described` calls.
+    late: OnceLock<(FontDescription, Loaded)>,
     /// The data has the metrics, the character map and the shaping tables but no outlines (see
     /// [`FontLibrary::register_described_without_outlines`]): it draws nothing until `outlines` is set.
     needs_outlines: bool,
     /// The complete font file that a font without outlines is given later, with the same glyphs.
     outlines: OnceLock<Arc<[u8]>>,
+    /// Cached parsed shaping/outline face for `outlines`.
+    outline_face: OnceLock<Option<OwnedShapingFace>>,
+    /// Memoized content hash once the final drawable data is available, avoiding redundant
+    /// full-font hashing across worker threads.
+    data_hash: OnceLock<u64>,
 }
 
 /// The tag of the weight axis of a variable font.
@@ -102,7 +165,7 @@ impl FontEntry {
     /// What the entry is: none for a slot that has not been told.
     pub(crate) fn description(&self) -> Option<&FontDescription> {
         if self.slot {
-            self.late.get()
+            self.late.get().map(|(description, _)| description)
         } else {
             Some(&self.description)
         }
@@ -111,28 +174,26 @@ impl FontEntry {
     /// The face, at the weight this font is registered for when it has a weight axis. Everything
     /// that reads outlines or advances goes through this, so that what is shaped, measured and
     /// drawn is the same weight.
-    pub(crate) fn face(&self) -> Option<ttf_parser::Face<'_>> {
-        let mut face = ttf_parser::Face::parse(self.data()?, self.index).ok()?;
-
-        if let Some(weight) = self.weight_value(&face) {
-            face.set_variation(WEIGHT_AXIS, weight);
-        }
-
-        Some(face)
+    pub(crate) fn face(&self) -> Option<&ttf_parser::Face<'_>> {
+        self.shaping_face().map(|face| face.as_ref())
     }
 
-    /// The same for shaping.
-    pub(crate) fn shaping_face(&self) -> Option<rustybuzz::Face<'_>> {
-        let mut face = rustybuzz::Face::from_slice(self.data()?, self.index)?;
-
-        if let Some(value) = self.weight_value(&face) {
-            face.set_variations(&[rustybuzz::Variation {
-                tag: WEIGHT_AXIS,
-                value,
-            }]);
+    /// The same for shaping, parsed once and cached on the entry.
+    pub(crate) fn shaping_face(&self) -> Option<&rustybuzz::Face<'_>> {
+        let weight = self.description().map(|d| d.weight.0);
+        if let Some(outlines) = self.outlines.get() {
+            return self
+                .outline_face
+                .get_or_init(|| OwnedShapingFace::new(outlines.clone(), self.index, weight))
+                .as_ref()
+                .map(OwnedShapingFace::face);
         }
 
-        Some(face)
+        let loaded = self.loaded()?;
+        self.base_face
+            .get_or_init(|| OwnedShapingFace::new(loaded.data.clone(), self.index, weight))
+            .as_ref()
+            .map(OwnedShapingFace::face)
     }
 
     /// The font file that is read: the complete one a font without outlines was given, or what the
@@ -163,6 +224,10 @@ impl FontEntry {
 
     /// The data and metrics, reading the file the first time. `None` when it could not be read.
     pub(crate) fn loaded(&self) -> Option<&Loaded> {
+        if self.slot {
+            return self.late.get().map(|(_, loaded)| loaded);
+        }
+
         // Not read from anywhere: what has been given, if anything has.
         if self.pending {
             return self.loaded.get().and_then(Option::as_ref);
@@ -272,11 +337,14 @@ impl FontLibrary {
             index,
             path: None,
             loaded: OnceLock::from(Some(loaded)),
+            base_face: OnceLock::new(),
             pending: false,
             slot: false,
             late: OnceLock::new(),
             needs_outlines,
             outlines: OnceLock::new(),
+            outline_face: OnceLock::new(),
+            data_hash: OnceLock::new(),
         });
 
         Ok(id)
@@ -373,7 +441,9 @@ impl FontLibrary {
         }
 
         for entry in entries {
-            let _ = entry.outlines.set(data.clone());
+            entry.outlines.set(data.clone()).map_err(|_| {
+                Error::usage("provide_outlines(): the font already has its outlines")
+            })?;
         }
 
         self.forget_found();
@@ -408,11 +478,14 @@ impl FontLibrary {
                     index: 0,
                     path: None,
                     loaded: OnceLock::new(),
+                    base_face: OnceLock::new(),
                     pending: true,
                     slot: true,
                     late: OnceLock::new(),
                     needs_outlines: false,
                     outlines: OnceLock::new(),
+                    outline_face: OnceLock::new(),
+                    data_hash: OnceLock::new(),
                 });
 
                 id
@@ -443,28 +516,27 @@ impl FontLibrary {
             })
             .collect::<Result<_, _>>()?;
 
-        // Everything is made before anything is kept, so that a font that fails leaves the slots.
-        let loaded: Vec<Loaded> = face
-            .weights
-            .iter()
-            .take(entries.len())
-            .map(|_| {
-                load(data.clone(), 0).map_err(|e| {
-                    Error::resource(format!(
-                        "the font data for \"{}\" cannot be read: {e}",
-                        face.family
-                    ))
-                })
-            })
-            .collect::<Result<_, _>>()?;
+        // Parse once before publishing to any slot, so a bad font leaves all slots untouched.
+        let base_loaded = load(data, 0).map_err(|e| {
+            Error::resource(format!(
+                "the font data for \"{}\" cannot be read: {e}",
+                face.family
+            ))
+        })?;
 
-        for ((entry, weight), loaded) in entries.iter().zip(&face.weights).zip(loaded) {
-            let _ = entry.late.set(FontDescription {
+        for (entry, weight) in entries.iter().zip(&face.weights) {
+            let description = FontDescription {
                 family: face.family.clone(),
                 weight: Weight(*weight),
                 italic: face.italic,
-            });
-            let _ = entry.loaded.set(Some(loaded));
+            };
+
+            entry
+                .late
+                .set((description, base_loaded.clone()))
+                .map_err(|_| {
+                    Error::usage("provide_described(): slot was already filled concurrently")
+                })?;
         }
 
         self.forget_found();
@@ -484,11 +556,14 @@ impl FontLibrary {
             index: 0,
             path: None,
             loaded: OnceLock::new(),
+            base_face: OnceLock::new(),
             pending: true,
             slot: false,
             late: OnceLock::new(),
             needs_outlines: false,
             outlines: OnceLock::new(),
+            outline_face: OnceLock::new(),
+            data_hash: OnceLock::new(),
         });
 
         id
@@ -501,7 +576,7 @@ impl FontLibrary {
         let entry = self
             .fonts
             .get(id.0 as usize)
-            .filter(|entry| entry.pending)
+            .filter(|entry| entry.pending && !entry.slot)
             .ok_or_else(|| Error::usage("provide(): the font was not registered as pending"))?;
 
         let loaded = load(data.into(), 0).map_err(|e| {
@@ -546,11 +621,14 @@ impl FontLibrary {
             index,
             path: Some(path.into()),
             loaded: OnceLock::new(),
+            base_face: OnceLock::new(),
             pending: false,
             slot: false,
             late: OnceLock::new(),
             needs_outlines: false,
             outlines: OnceLock::new(),
+            outline_face: OnceLock::new(),
+            data_hash: OnceLock::new(),
         });
 
         id
@@ -655,7 +733,7 @@ impl FontLibrary {
     fn with_face<R>(&self, font: FontId, f: impl FnOnce(&ttf_parser::Face<'_>) -> R) -> Option<R> {
         let face = self.fonts.get(font.0 as usize)?.face()?;
 
-        Some(f(&face))
+        Some(f(face))
     }
 
     /// The vertical metrics of `id`.
@@ -711,17 +789,24 @@ impl FontLibrary {
             return None;
         }
 
-        let hash = crate::stable_hash(entry.data()?)
-            ^ u64::from(entry.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        let data = entry.data()?;
+        let hash = *entry.data_hash.get_or_init(|| {
+            let hash = crate::stable_hash(data)
+                ^ u64::from(entry.index).wrapping_mul(0x9e37_79b9_7f4a_7c15);
 
-        // A weight of a variable font is drawn differently from another of the same file. A face
-        // with no weight axis keeps the hash it always had.
-        let weight = entry.face().and_then(|face| entry.weight_value(&face));
+            // A weight of a variable font is drawn differently from another of the same file. A face
+            // with no weight axis keeps the hash it always had.
+            let weight = entry.face().and_then(|face| entry.weight_value(face));
 
-        Some(match weight {
-            Some(weight) => hash ^ u64::from(weight.to_bits()).wrapping_mul(0xc2b2_ae3d_27d4_eb4f),
-            None => hash,
-        })
+            match weight {
+                Some(weight) => {
+                    hash ^ u64::from(weight.to_bits()).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+                }
+                None => hash,
+            }
+        });
+
+        Some(hash)
     }
 
     /// How many fonts are registered.
