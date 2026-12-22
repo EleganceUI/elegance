@@ -248,7 +248,8 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
         }
         color *= coverage;
     } else {
-        color *= sample_texels(in.uv).r;
+        // Path masks use normalized UVs so a single linear sample averages 2x2 supersampled texels.
+        color *= textureSampleLevel(image, image_sampler, in.uv, 0.0).r;
     }
     return color * clip_coverage(in);
 }

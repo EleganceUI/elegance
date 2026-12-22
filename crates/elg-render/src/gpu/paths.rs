@@ -13,6 +13,10 @@ const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
 /// Samples per pixel for anti-aliased masks, the count every backend supports.
 pub const MASK_SAMPLES: u32 = 4;
 
+/// Linear supersampling factor applied on top of 4x MSAA for path masks (2x2 x 4x = 16x effective
+/// coverage per screen pixel, resolved in a single hardware bilinear fetch when compositing).
+const MASK_SUPERSAMPLE: u32 = 2;
+
 /// Everything that decides what a path's mask looks like.
 #[derive(Debug, Clone)]
 pub struct PathMask {
@@ -65,12 +69,13 @@ impl PathMask {
         }
     }
 
-    /// The fan triangles of every polygon, in mask pixels.
-    fn triangles(&self) -> Vec<[f32; 2]> {
+    /// The fan triangles of every polygon, in mask texels (scaled by `supersample`).
+    fn triangles(&self, supersample: u32) -> Vec<[f32; 2]> {
+        let s = supersample as f32;
         let to_mask = |p: Point| {
             [
-                p.x * self.scale + self.offset.x - self.origin.0 as f32,
-                p.y * self.scale + self.offset.y - self.origin.1 as f32,
+                (p.x * self.scale + self.offset.x - self.origin.0 as f32) * s,
+                (p.y * self.scale + self.offset.y - self.origin.1 as f32) * s,
             ]
         };
         let mut out = Vec::new();
@@ -311,14 +316,25 @@ impl PathMasks {
         }
         let (width, height) = mask.size;
         let limit = context.device.limits().max_texture_dimension_2d;
-        let triangles = mask.triangles();
+        // Supersample 2x2 on top of 4x MSAA (16x effective coverage) when the mask fits within
+        // the device texture limit, falling back cleanly to 1x for huge paths or `Effects::Fewer`.
+        let supersample = if samples > 1
+            && width.saturating_mul(MASK_SUPERSAMPLE) <= limit
+            && height.saturating_mul(MASK_SUPERSAMPLE) <= limit
+        {
+            MASK_SUPERSAMPLE
+        } else {
+            1
+        };
+        let (tex_w, tex_h) = (width * supersample, height * supersample);
+        let triangles = mask.triangles(supersample);
         if width == 0 || height == 0 || width > limit || height > limit || triangles.is_empty() {
             return None;
         }
         let device = &context.device;
         let size = wgpu::Extent3d {
-            width,
-            height,
+            width: tex_w,
+            height: tex_h,
             depth_or_array_layers: 1,
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -353,7 +369,7 @@ impl PathMasks {
             .map(|t| t.create_view(&Default::default()));
         let stencil_view = stencil_texture.create_view(&Default::default());
 
-        let viewport = Viewport([width as f32, height as f32, 0.0, 0.0]);
+        let viewport = Viewport([tex_w as f32, tex_h as f32, 0.0, 0.0]);
         let uniform = super::buffer_with_contents(
             device,
             &wgpu::util::BufferInitDescriptor {
@@ -435,7 +451,7 @@ impl PathMasks {
                 },
             ],
         });
-        let stamp = Stamp::new(self.frame, self.now, u64::from(width) * u64::from(height));
+        let stamp = Stamp::new(self.frame, self.now, u64::from(tex_w) * u64::from(tex_h));
         self.masks.insert(
             key,
             Mask {
