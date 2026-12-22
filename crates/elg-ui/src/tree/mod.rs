@@ -269,6 +269,10 @@ pub struct Tree {
         std::collections::HashMap<ElementId, Vec<Rc<crate::layout::size_observer::SizeObserver>>>,
     /// The elements that asked, in the layout that is going on or was, to be synced.
     pub(crate) pending_syncs: Vec<ElementId>,
+    /// Monotonic counter bumped whenever elements are added, removed, or reordered.
+    structure_revision: u64,
+    /// Monotonic counter bumped whenever an element's placed frame changes.
+    layout_revision: u64,
 }
 
 impl Tree {
@@ -353,6 +357,7 @@ impl Tree {
         }
 
         self.changed = true;
+        self.structure_revision = self.structure_revision.wrapping_add(1);
 
         id
     }
@@ -436,8 +441,14 @@ impl Tree {
         scopes
     }
 
+    /// Bumps the layout revision counter so live inspection tools know a frame moved or resized.
+    pub(crate) fn bump_layout_revision(&mut self) {
+        self.layout_revision = self.layout_revision.wrapping_add(1);
+    }
+
     /// Takes `id` and everything below it out of the tree, children before their parents.
     fn take_subtree(&mut self, id: ElementId) -> Taken {
+        self.structure_revision = self.structure_revision.wrapping_add(1);
         let parent = self.get(id).and_then(|content| content.parent);
 
         if let Some(parent) = parent.and_then(|parent| self.get_mut(parent)) {
@@ -664,6 +675,7 @@ impl TreeRef {
             }
 
             if leaving {
+                info.badges.leaving = true;
                 info.property("state", "leaving");
             }
 
@@ -677,9 +689,18 @@ impl TreeRef {
                     shown.height,
                 )
             });
+            let target_frame = layout.placed.then(|| {
+                elg_geometry::Rect::new(
+                    layout.frame.x + shift.x,
+                    layout.frame.y + shift.y,
+                    layout.frame.width,
+                    layout.frame.height,
+                )
+            });
 
             // Where it is going, when the layout that moved it is still gliding.
             if layout.placed && layout.frame != shown {
+                info.badges.animating = true;
                 info.property(
                     "moving to",
                     format!(
@@ -696,6 +717,7 @@ impl TreeRef {
                 children: content.children.len(),
                 info,
                 frame,
+                target_frame,
                 proposal: layout.last_proposal,
             });
 
@@ -722,6 +744,12 @@ impl TreeRef {
         }
 
         rows
+    }
+
+    /// Monotonic `(structure_revision, layout_revision)` counters of the tree.
+    pub fn revisions(&self) -> (u64, u64) {
+        let tree = self.borrow();
+        (tree.structure_revision, tree.layout_revision)
     }
 
     /// Whether the element is still in the tree.
@@ -822,6 +850,7 @@ impl TreeRef {
             content.children.push(child);
         }
 
+        tree.structure_revision = tree.structure_revision.wrapping_add(1);
         tree.invalidate_layout(parent);
     }
 
@@ -949,6 +978,7 @@ impl TreeRef {
 
         content.children = children;
 
+        tree.structure_revision = tree.structure_revision.wrapping_add(1);
         tree.invalidate_layout(parent);
     }
 

@@ -684,6 +684,26 @@ impl ElementKind for ScrollElement {
         "ScrollView"
     }
 
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let state = self.state.borrow();
+        let offset = state.offset();
+
+        out.badges.scroll = true;
+        out.badges.clip = true;
+        out.property("offset", format!("{:.0}, {:.0}", offset.x, offset.y));
+        out.property(
+            "viewport",
+            format!("{:.0} × {:.0}", state.viewport.width, state.viewport.height),
+        );
+        out.property(
+            "content",
+            format!(
+                "{:.0} × {:.0}",
+                state.content_size.width, state.content_size.height
+            ),
+        );
+    }
+
     fn event_binding(&self) -> Option<EventBinding> {
         Some(self.binding.clone())
     }

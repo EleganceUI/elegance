@@ -801,6 +801,21 @@ impl ShapeElement {
     }
 }
 
+fn format_color(color: Color) -> String {
+    let to_u8 = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let (r, g, b, a) = (
+        to_u8(color.r),
+        to_u8(color.g),
+        to_u8(color.b),
+        to_u8(color.a),
+    );
+    if a == 255 {
+        format!("#{r:02X}{g:02X}{b:02X}")
+    } else {
+        format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+    }
+}
+
 impl ElementKind for ShapeElement {
     fn name(&self) -> &'static str {
         "Shape"
@@ -809,18 +824,41 @@ impl ElementKind for ShapeElement {
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.detail = match &self.kind {
             ShapeKind::Rectangle => "Rectangle".to_owned(),
-            ShapeKind::RoundedRectangle(radii) => format!("RoundedRectangle {}", radii.top_left),
+            ShapeKind::RoundedRectangle(radii) => {
+                out.metrics.corner_radii = Some(*radii);
+                format!("RoundedRectangle {:.0}", radii.top_left)
+            }
             ShapeKind::Capsule => "Capsule".to_owned(),
             ShapeKind::Circle => "Circle".to_owned(),
             ShapeKind::Path(_) => "Path".to_owned(),
         };
 
-        if self.filled {
-            out.property("fill", format!("{:?}", self.fill.target()));
+        if self.fill.animating() || self.stroke_color.animating() {
+            out.badges.animating = true;
         }
 
-        if self.stroke.is_some() {
-            out.property("stroke", format!("{:?}", self.stroke_color.target()));
+        if self.filled {
+            match self.fill.current() {
+                ShapeStyle::Color(color) => {
+                    out.property("fill", format_color(color));
+                    out.swatch("fill", color);
+                }
+                ShapeStyle::Linear(_) => out.property("fill", "linear gradient"),
+                ShapeStyle::Radial(_) => out.property("fill", "radial gradient"),
+                ShapeStyle::Elliptical(_) => out.property("fill", "elliptical gradient"),
+                ShapeStyle::Angular(_) => out.property("fill", "angular gradient"),
+                ShapeStyle::Backdrop(_) => out.property("fill", "backdrop"),
+            }
+        }
+
+        if let Some(stroke) = &self.stroke {
+            let color = self.stroke_color.current();
+            out.metrics.border_width = Some(stroke.style.width);
+            out.property(
+                "stroke",
+                format!("{} ({:.1} px)", format_color(color), stroke.style.width),
+            );
+            out.swatch("stroke", color);
         }
     }
 

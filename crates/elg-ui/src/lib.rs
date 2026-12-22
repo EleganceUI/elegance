@@ -23,7 +23,10 @@ mod tree;
 mod view;
 mod window;
 
-pub use accessibility::inspect::{DETAIL_LIMIT, InspectRow, InspectedTree, Inspection, detail_of};
+pub use accessibility::inspect::{
+    BoxMetrics, DETAIL_LIMIT, InspectBadges, InspectRow, InspectedTree, Inspection,
+    LayoutGuideKind, detail_of,
+};
 pub use accessibility::{
     AccessNode, AccessRole, AccessTarget, AccessTree, AccessibilityAction, AccessibilityActionKind,
     AccessibilityExt, AccessibilityInfo, AccessibilitySpec, ToggleState, access_id,

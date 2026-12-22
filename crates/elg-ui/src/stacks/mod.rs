@@ -325,6 +325,18 @@ pub struct VStackLayout {
 }
 
 impl ContainerLayout for VStackLayout {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let spacing = self.spacing.unwrap_or(DEFAULT_STACK_SPACING);
+        out.badges.stack = true;
+        out.metrics.guide = Some(crate::accessibility::inspect::LayoutGuideKind::Stack {
+            axis: Axis::Vertical,
+            spacing,
+        });
+        out.property("axis", "vertical");
+        out.property("spacing", format!("{spacing:.1}"));
+        out.property("alignment", format!("{:?}", self.alignment));
+    }
+
     fn same_as(&self, other: &dyn std::any::Any) -> bool {
         crate::view::same_value(self, other)
     }
@@ -375,6 +387,18 @@ pub struct HStackLayout {
 }
 
 impl ContainerLayout for HStackLayout {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let spacing = self.spacing.unwrap_or(DEFAULT_STACK_SPACING);
+        out.badges.stack = true;
+        out.metrics.guide = Some(crate::accessibility::inspect::LayoutGuideKind::Stack {
+            axis: Axis::Horizontal,
+            spacing,
+        });
+        out.property("axis", "horizontal");
+        out.property("spacing", format!("{spacing:.1}"));
+        out.property("alignment", format!("{:?}", self.alignment));
+    }
+
     fn same_as(&self, other: &dyn std::any::Any) -> bool {
         crate::view::same_value(self, other)
     }
@@ -459,6 +483,12 @@ fn z_stack_sizing(
 }
 
 impl ContainerLayout for ZStackLayout {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        out.badges.stack = true;
+        out.property("axis", "layered");
+        out.property("alignment", format!("{:?}", self.alignment));
+    }
+
     fn same_as(&self, other: &dyn std::any::Any) -> bool {
         crate::view::same_value(self, other)
     }

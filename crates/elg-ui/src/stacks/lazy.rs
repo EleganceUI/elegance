@@ -643,6 +643,27 @@ impl ElementKind for LazyElement {
         "LazyStack"
     }
 
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let lazy = self.lazy.borrow();
+        out.badges.stack = true;
+        out.metrics.guide = Some(crate::accessibility::inspect::LayoutGuideKind::Stack {
+            axis: lazy.axis,
+            spacing: lazy.spacing,
+        });
+        out.detail = format!("{} items ({} mounted)", lazy.items.len(), lazy.rows.len());
+        out.property(
+            "axis",
+            if lazy.axis == Axis::Vertical {
+                "vertical"
+            } else {
+                "horizontal"
+            },
+        );
+        out.property("spacing", format!("{:.1}", lazy.spacing));
+        out.property("items", lazy.items.len());
+        out.property("mounted rows", lazy.rows.len());
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
         let lazy = self.lazy.borrow();
         let cross = if lazy.axis == Axis::Vertical {

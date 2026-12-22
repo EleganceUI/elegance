@@ -67,6 +67,9 @@ pub trait LayoutModifier: 'static {
         short.strip_suffix("Modifier").unwrap_or(short).to_owned()
     }
 
+    /// Reports modifier-specific properties and metrics for the inspector.
+    fn inspect(&self, _out: &mut crate::accessibility::inspect::Inspection) {}
+
     /// Whether this modifier lays out as `other`, a modifier of any kind, does: what keeps the elements of a view
     /// that it modifies (`ViewNode::same_as`). False unless it is known.
     fn same_as(&self, _other: &dyn std::any::Any) -> bool {
@@ -121,6 +124,7 @@ impl ElementKind for LayoutModifierElement {
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.name = self.modifier.inspect_name();
+        self.modifier.inspect(out);
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -423,10 +427,11 @@ impl ElementKind for PaddingElement {
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         let insets = self.insets;
 
+        out.metrics.padding = Some(insets);
         out.property(
             "insets",
             format!(
-                "top {}, leading {}, bottom {}, trailing {}",
+                "top {:.0}, leading {:.0}, bottom {:.0}, trailing {:.0}",
                 insets.top, insets.leading, insets.bottom, insets.trailing
             ),
         );
@@ -718,6 +723,16 @@ impl FrameModifier {
 }
 
 impl LayoutModifier for FrameModifier {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        if let Some(w) = self.width() {
+            out.property("width", format!("{w:.0}"));
+        }
+        if let Some(h) = self.height() {
+            out.property("height", format!("{h:.0}"));
+        }
+        out.property("alignment", format!("{:?}", self.options.alignment));
+    }
+
     fn same_as(&self, other: &dyn std::any::Any) -> bool {
         crate::view::same_value(self, other)
     }
@@ -848,6 +863,29 @@ impl FlexibleFrameModifier {
 }
 
 impl LayoutModifier for FlexibleFrameModifier {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let o = &self.options;
+        if let Some(v) = o.min_width {
+            out.property("min width", format!("{v:.0}"));
+        }
+        if let Some(v) = o.ideal_width {
+            out.property("ideal width", format!("{v:.0}"));
+        }
+        if let Some(v) = o.max_width {
+            out.property("max width", format!("{v:.0}"));
+        }
+        if let Some(v) = o.min_height {
+            out.property("min height", format!("{v:.0}"));
+        }
+        if let Some(v) = o.ideal_height {
+            out.property("ideal height", format!("{v:.0}"));
+        }
+        if let Some(v) = o.max_height {
+            out.property("max height", format!("{v:.0}"));
+        }
+        out.property("alignment", format!("{:?}", o.alignment));
+    }
+
     fn same_as(&self, other: &dyn std::any::Any) -> bool {
         crate::view::same_value(self, other)
     }

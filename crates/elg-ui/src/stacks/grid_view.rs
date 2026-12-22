@@ -217,6 +217,25 @@ fn split_proposal(flow: Axis, proposal: ProposedSize) -> (Option<f32>, Option<f3
 }
 
 impl ContainerLayout for LineGridLayout {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let gap = self.gap();
+        out.badges.grid = true;
+        out.metrics.guide = Some(crate::accessibility::inspect::LayoutGuideKind::Grid {
+            h_spacing: gap,
+            v_spacing: gap,
+        });
+        out.property(
+            "flow",
+            if self.flow == Axis::Vertical {
+                "vertical"
+            } else {
+                "horizontal"
+            },
+        );
+        out.property("tracks", self.items.len());
+        out.property("spacing", format!("{gap:.1}"));
+    }
+
     fn same_as(&self, other: &dyn std::any::Any) -> bool {
         crate::view::same_value(self, other)
     }
@@ -719,6 +738,19 @@ fn fit_columns(widths: &mut [f32], maxima: &mut [f32], width: f32) {
 }
 
 impl ContainerLayout for TableLayout {
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        let h = self.horizontal_spacing.unwrap_or(DEFAULT_STACK_SPACING);
+        let v = self.vertical_spacing.unwrap_or(DEFAULT_STACK_SPACING);
+        out.badges.grid = true;
+        out.metrics.guide = Some(crate::accessibility::inspect::LayoutGuideKind::Grid {
+            h_spacing: h,
+            v_spacing: v,
+        });
+        out.property("h spacing", format!("{h:.1}"));
+        out.property("v spacing", format!("{v:.1}"));
+        out.property("alignment", format!("{:?}", self.alignment));
+    }
+
     fn same_as(&self, other: &dyn std::any::Any) -> bool {
         crate::view::same_value(self, other)
     }
