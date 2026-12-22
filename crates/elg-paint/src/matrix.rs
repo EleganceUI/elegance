@@ -17,6 +17,10 @@ fn unit(amount: f32) -> f32 {
     }
 }
 
+fn finite_or(value: f32, default: f32) -> f32 {
+    if value.is_finite() { value } else { default }
+}
+
 impl ColorMatrix {
     /// Leaves colours as they are.
     pub const IDENTITY: Self = Self([
@@ -28,6 +32,7 @@ impl ColorMatrix {
 
     /// Adds `amount` to each colour channel.
     pub fn brightness(amount: f32) -> Self {
+        let amount = finite_or(amount, 0.0);
         let mut m = Self::IDENTITY.0;
         m[4] = amount;
         m[9] = amount;
@@ -37,6 +42,7 @@ impl ColorMatrix {
 
     /// Scales colours around mid-gray by `amount`.
     pub fn contrast(amount: f32) -> Self {
+        let amount = finite_or(amount, 1.0);
         let offset = 0.5 - 0.5 * amount;
         let mut m = Self::IDENTITY.0;
         m[0] = amount;
@@ -50,12 +56,12 @@ impl ColorMatrix {
 
     /// Scales saturation: 1 leaves colours as they are, 0 is gray.
     pub fn saturation(s: f32) -> Self {
+        let s = finite_or(s, 1.0);
         let mut m = Self::IDENTITY.0;
-        for (row, luma) in LUMA.iter().enumerate() {
+        for row in 0..3 {
             for (col, weight) in LUMA.iter().enumerate() {
                 m[row * 5 + col] = weight * (1.0 - s) + if row == col { s } else { 0.0 };
             }
-            let _ = luma;
         }
         Self(m)
     }
@@ -67,7 +73,7 @@ impl ColorMatrix {
 
     /// Rotates hues by `degrees`.
     pub fn hue_rotation(degrees: f32) -> Self {
-        let (s, c) = degrees.to_radians().sin_cos();
+        let (s, c) = finite_or(degrees, 0.0).to_radians().sin_cos();
         Self([
             0.213 + c * 0.787 - s * 0.213,
             0.715 - c * 0.715 - s * 0.715,
@@ -132,6 +138,7 @@ impl ColorMatrix {
 
     /// Multiplies each channel by the matching channel of `color`.
     pub fn multiply(color: Color) -> Self {
+        let color = color.clamped();
         let mut m = Self::IDENTITY.0;
         m[0] = color.r;
         m[6] = color.g;
@@ -244,7 +251,19 @@ mod tests {
             ColorMatrix::sepia(9.0),
             ColorMatrix::invert(-3.0),
             ColorMatrix::brightness(f32::NAN),
+            ColorMatrix::brightness(f32::INFINITY),
+            ColorMatrix::contrast(f32::NAN),
+            ColorMatrix::contrast(f32::NEG_INFINITY),
+            ColorMatrix::saturation(f32::NAN),
+            ColorMatrix::saturation(f32::INFINITY),
+            ColorMatrix::hue_rotation(f32::NAN),
+            ColorMatrix::hue_rotation(f32::INFINITY),
+            ColorMatrix::multiply(Color::new(f32::NAN, f32::INFINITY, -1.0, f32::NEG_INFINITY)),
         ] {
+            assert!(
+                m.0.iter().all(|v| v.is_finite()),
+                "non-finite matrix: {m:?}"
+            );
             let c = m.apply(SAMPLE);
             assert!([c.r, c.g, c.b, c.a].iter().all(|v| (0.0..=1.0).contains(v)));
         }

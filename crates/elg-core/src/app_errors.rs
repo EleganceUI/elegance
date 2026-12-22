@@ -147,6 +147,11 @@ pub fn reporting_app_errors() -> bool {
     with(|s| s.reporting)
 }
 
+/// Whether any app errors or fatal panics are queued and waiting for [`handle_app_errors`].
+pub fn has_app_errors() -> bool {
+    with(|s| !s.reports.is_empty() || s.fatal.is_some() || s.quit.is_some())
+}
+
 /// Logs how often the current streak repeated, if it did, and forgets it.
 fn end_streak() {
     if let Some(streak) = with(|s| s.streak.take())

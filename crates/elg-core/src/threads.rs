@@ -16,7 +16,8 @@ pub fn set_thread_setup_hooks(begin: fn(), end: fn()) {
 }
 
 /// Runs the platform setup for the current thread on creation and the teardown on drop.
-pub struct ThreadSetup(());
+/// `!Send` and `!Sync` because setup and teardown are thread-affine (e.g. COM apartment).
+pub struct ThreadSetup(std::marker::PhantomData<*const ()>);
 
 impl ThreadSetup {
     /// Runs the begin hook, if one is installed.
@@ -24,7 +25,7 @@ impl ThreadSetup {
         if let Some((begin, _)) = HOOKS.get() {
             begin();
         }
-        Self(())
+        Self(std::marker::PhantomData)
     }
 }
 

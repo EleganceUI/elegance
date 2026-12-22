@@ -95,20 +95,31 @@ impl Stroker<'_> {
         if points.len() < 3 {
             return;
         }
-        let area: f32 = (0..points.len())
+        // Compute signed area in f64 relative to points[0] so coordinates far from the origin do
+        // not suffer catastrophic f32 cancellation and reverse winding.
+        let origin = points[0];
+        let (ox, oy) = (f64::from(origin.x), f64::from(origin.y));
+        let area: f64 = (0..points.len())
             .map(|i| {
                 let (a, b) = (points[i], points[(i + 1) % points.len()]);
-                a.x * b.y - b.x * a.y
+                let (ax, ay) = (f64::from(a.x) - ox, f64::from(a.y) - oy);
+                let (bx, by) = (f64::from(b.x) - ox, f64::from(b.y) - oy);
+                ax * by - bx * ay
             })
             .sum();
-        let ordered: Vec<Point> = if area < 0.0 {
-            points.to_vec()
+        if area < 0.0 {
+            self.out.move_to(points[0]);
+            for &point in &points[1..] {
+                self.out.line_to(point);
+            }
         } else {
-            points.iter().rev().copied().collect()
-        };
-        self.out.move_to(ordered[0]);
-        for &point in &ordered[1..] {
-            self.out.line_to(point);
+            let mut iter = points.iter().rev();
+            if let Some(&first) = iter.next() {
+                self.out.move_to(first);
+                for &point in iter {
+                    self.out.line_to(point);
+                }
+            }
         }
         self.out.close();
     }
@@ -235,17 +246,28 @@ impl Stroker<'_> {
     }
 }
 
-/// Splits a polyline into the drawn stretches of the dash pattern.
-fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>> {
-    let mut pattern = style.dash.clone();
-    if pattern.len() % 2 == 1 {
-        pattern.extend_from_within(..);
+/// Splits a polyline into dash pieces following `style`, sharing `budget` across all polylines of a path.
+fn dashed(
+    points: &[Point],
+    closed: bool,
+    style: &StrokeStyle,
+    budget: &mut usize,
+) -> Vec<Vec<Point>> {
+    if points.is_empty() || *budget == 0 {
+        return Vec::new();
     }
+    let pattern = if style.dash.len().is_multiple_of(2) {
+        style.dash.clone()
+    } else {
+        let mut doubled = style.dash.clone();
+        doubled.extend_from_slice(&style.dash);
+        doubled
+    };
     let lengths: Vec<f32> = pattern.iter().map(|d| d.max(0.0)).collect();
     let total: f32 = lengths.iter().sum();
     let solid = || {
         let mut all = points.to_vec();
-        if closed {
+        if closed && points.len() > 1 {
             all.push(points[0]);
         }
         vec![all]
@@ -271,7 +293,29 @@ fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>
             on = index % 2 == 0;
         }
     }
+    if points.len() == 1 {
+        if on {
+            *budget = budget.saturating_sub(1);
+            return vec![vec![points[0]]];
+        }
+        return Vec::new();
+    }
     let mut pieces = Vec::new();
+    let push_piece =
+        |pieces: &mut Vec<Vec<Point>>, budget: &mut usize, piece: Vec<Point>| -> bool {
+            if *budget == 0 {
+                static WARNED: AtomicBool = AtomicBool::new(false);
+                if !WARNED.swap(true, Ordering::Relaxed) {
+                    log_warning(&format!(
+                        "a dashed stroke has more than {MAX_DASHES} dashes; the rest isn't drawn"
+                    ));
+                }
+                return false;
+            }
+            *budget -= 1;
+            pieces.push(piece);
+            true
+        };
     let mut current: Vec<Point> = if on { vec![points[0]] } else { Vec::new() };
     let segments = if closed {
         points.len()
@@ -291,19 +335,13 @@ fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>
             at = offset(at, direction, step);
             left -= step;
             remaining -= step;
-            if on {
+            if on && step > 0.0 {
                 current.push(at);
             }
             if remaining <= 1e-6 {
-                if on && current.len() > 1 {
-                    pieces.push(std::mem::take(&mut current));
-                    if pieces.len() >= MAX_DASHES {
-                        static WARNED: AtomicBool = AtomicBool::new(false);
-                        if !WARNED.swap(true, Ordering::Relaxed) {
-                            log_warning(&format!(
-                                "a dashed stroke has more than {MAX_DASHES} dashes; the rest isn't drawn"
-                            ));
-                        }
+                if on && !current.is_empty() {
+                    let piece = std::mem::take(&mut current);
+                    if !push_piece(&mut pieces, budget, piece) {
                         return pieces;
                     }
                 }
@@ -317,8 +355,8 @@ fn dashed(points: &[Point], closed: bool, style: &StrokeStyle) -> Vec<Vec<Point>
             }
         }
     }
-    if on && current.len() > 1 {
-        pieces.push(current);
+    if on && (current.len() > 1 || (current.len() == 1 && remaining <= 1e-6)) {
+        let _ = push_piece(&mut pieces, budget, current);
     }
     pieces
 }
@@ -333,9 +371,10 @@ impl Path {
             half: style.width / 2.0,
             tolerance,
         };
-        if style.width <= 0.0 || style.width.is_nan() {
+        if !(style.width > 0.0 && style.width.is_finite()) {
             return stroker.out;
         }
+        let mut dash_budget = MAX_DASHES;
         for line in self.flatten(tolerance) {
             if line.points.is_empty() {
                 continue;
@@ -343,7 +382,7 @@ impl Path {
             if style.dash.is_empty() {
                 stroker.polyline(&line.points, line.closed && line.points.len() > 2);
             } else {
-                for piece in dashed(&line.points, line.closed, style) {
+                for piece in dashed(&line.points, line.closed, style, &mut dash_budget) {
                     stroker.polyline(&piece, false);
                 }
             }
@@ -460,7 +499,8 @@ mod tests {
                 dash_phase: phase,
                 ..style(2.0)
             };
-            dashed(&[p(0.0, 0.0), p(10.0, 0.0)], false, &style)
+            let mut budget = MAX_DASHES;
+            dashed(&[p(0.0, 0.0), p(10.0, 0.0)], false, &style, &mut budget)
         };
         let pieces = dashed_line(&[2.0, 3.0], 0.0);
         let spans: Vec<(f32, f32)> = pieces.iter().map(|d| (d[0].x, d[d.len() - 1].x)).collect();
@@ -479,7 +519,8 @@ mod tests {
                 dash: dash.to_vec(),
                 ..style(2.0)
             };
-            dashed(&[p(0.0, 0.0), p(10.0, 0.0)], false, &style)
+            let mut budget = MAX_DASHES;
+            dashed(&[p(0.0, 0.0), p(10.0, 0.0)], false, &style, &mut budget)
         };
         assert_eq!(solid(&[0.0, 0.0]).len(), 1);
         assert_eq!(solid(&[-1.0, -2.0]).len(), 1);
@@ -507,5 +548,19 @@ mod tests {
             ..style(3.0)
         };
         let _ = path.stroked(&tiny, 1e9);
+    }
+
+    #[test]
+    fn strokes_far_from_the_origin_keep_consistent_winding_and_infinite_width_is_empty() {
+        let mut far = Path::new();
+        far.move_to(p(50_000.0, 50_000.0))
+            .line_to(p(50_010.0, 50_000.0))
+            .line_to(p(50_010.0, 50_010.0));
+        let stroke = far.stroked(&style(1.0), 0.25);
+        assert!(stroke.contains(p(50_005.0, 50_000.0), FillRule::NonZero));
+        assert!(stroke.contains(p(50_010.0, 50_005.0), FillRule::NonZero));
+        assert!(stroke.contains(p(50_010.0, 50_000.0), FillRule::NonZero));
+
+        assert!(line(10.0).stroked(&style(f32::INFINITY), 0.25).is_empty());
     }
 }
