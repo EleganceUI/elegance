@@ -67,8 +67,9 @@ impl CacheEntry {
 
     /// Whether it may be used as it is at `now`.
     pub fn fresh(&self, now: i64) -> bool {
+        let resident = now.saturating_sub(self.received).max(0);
         !self.no_cache
-            && (self.permanent || self.initial_age + (now - self.received) < self.lifetime)
+            && (self.permanent || self.initial_age.saturating_add(resident) < self.lifetime)
     }
 
     /// Whether the server can be asked if it is still good.
@@ -213,10 +214,18 @@ pub fn parse_http_date(text: &str) -> Option<i64> {
         .iter()
         .position(|name| name.eq_ignore_ascii_case(month))? as i64
         + 1;
+    if year.len() != 4 && year.len() != 2 {
+        return None;
+    }
+
     let mut year_number = parse_number(year)?;
 
     if year.len() == 2 {
         year_number += if year_number < 70 { 2000 } else { 1900 };
+    }
+
+    if !(1..=9999).contains(&year_number) {
+        return None;
     }
 
     let time = time.as_bytes();
@@ -239,7 +248,8 @@ pub fn parse_http_date(text: &str) -> Option<i64> {
         return None;
     }
 
-    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+    days.checked_mul(86_400)?
+        .checked_add(hour * 3600 + minute * 60 + second)
 }
 
 /// A time as HTTP writes it: `Sun, 06 Nov 1994 08:49:37 GMT`.
@@ -263,7 +273,7 @@ fn apply_freshness(entry: &mut CacheEntry) {
     let directives = parse_cache_control(&entry.headers.cache_control);
     let now = entry.received;
     let date = parse_http_date(&entry.headers.date).unwrap_or(now);
-    let apparent_age = (now - date).max(0);
+    let apparent_age = now.saturating_sub(date).max(0);
 
     entry.initial_age = apparent_age
         .max(parse_delta_seconds(&entry.headers.age).unwrap_or(0))
@@ -274,7 +284,10 @@ fn apply_freshness(entry: &mut CacheEntry) {
         max_age
     } else if !entry.headers.expires.is_empty() {
         // One that is not a date, such as 0, is already over.
-        (parse_http_date(&entry.headers.expires).unwrap_or(0) - date).max(0)
+        parse_http_date(&entry.headers.expires)
+            .unwrap_or(0)
+            .saturating_sub(date)
+            .max(0)
     } else if entry.redirect() {
         entry.permanent = matches!(entry.status, 301 | 308);
 
@@ -283,7 +296,7 @@ fn apply_freshness(entry: &mut CacheEntry) {
         parse_http_date(&entry.headers.last_modified).filter(|m| *m < date)
     {
         // A tenth of the time since it was modified, at most a day.
-        ((date - modified) / 10).min(HEURISTIC_CAP)
+        (date.saturating_sub(modified) / 10).min(HEURISTIC_CAP)
     } else {
         0
     }
@@ -614,21 +627,34 @@ impl HttpCache {
     /// The entry for `url`. A file that is missing, damaged, short or of another format is a miss,
     /// and goes.
     pub fn find(&self, url: &str) -> Option<CacheEntry> {
-        let mut files = self.lock();
-
-        self.index(&mut files);
+        {
+            let mut files = self.lock();
+            self.index(&mut files);
+        }
 
         let path = self.path_for(url);
+        let meta = fs::metadata(&path).ok()?;
+
+        // Refuse oversized files before allocating to prevent OOM on corrupted/tampered entries.
+        if self.limit == 0 || meta.len() > self.limit {
+            let mut files = self.lock();
+            Self::discard(&mut files, &path);
+
+            return None;
+        }
+
         let data = fs::read(&path).ok()?;
 
         match read_entry(&data, url) {
             Some(entry) => {
-                // It was used just now.
+                // It was used just now (touch disk outside the mutex).
                 let now = SystemTime::now();
 
                 if let Ok(file) = fs::File::options().write(true).open(&path) {
                     let _ = file.set_modified(now);
                 }
+
+                let mut files = self.lock();
 
                 if let Some(file) = files.files.get_mut(&path) {
                     file.used = now;
@@ -637,6 +663,7 @@ impl HttpCache {
                 Some(entry)
             }
             None => {
+                let mut files = self.lock();
                 Self::discard(&mut files, &path);
 
                 None
@@ -644,29 +671,56 @@ impl HttpCache {
         }
     }
 
+    /// Whether a body of `bytes` could fit within this cache's single-entry limit.
+    pub(crate) fn fits_body(&self, bytes: usize) -> bool {
+        self.limit > 0 && (bytes as u64) <= self.limit / 8
+    }
+
     /// Keeps the entry, if the cache was not cleared or replaced since `generation`, and it is not
     /// larger than an eighth of the limit.
     pub fn store(&self, entry: &CacheEntry, generation: u64) {
-        let mut files = self.lock();
+        static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-        if self.retired.load(Ordering::SeqCst)
+        if self.limit == 0
+            || self.retired.load(Ordering::SeqCst)
             || generation != self.generation.load(Ordering::SeqCst)
-            || entry.body.len() as u64 > self.limit / 8
         {
             return;
         }
 
-        self.index(&mut files);
+        let serialized = write_entry(entry);
+
+        if serialized.len() as u64 > self.limit / 8 {
+            return;
+        }
+
+        // Index before writing the temporary file so startup `.tmp` cleanup never deletes it.
+        {
+            let mut files = self.lock();
+            self.index(&mut files);
+        }
 
         let path = self.path_for(&entry.url);
-        let temporary = path.with_extension("tmp");
+        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+        let pid = std::process::id();
+        let file_name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("entry");
+        let temporary = path.with_file_name(format!("{file_name}.{pid}.{seq}.tmp"));
+
+        // Perform temp-file creation and serialization I/O outside `self.files` mutex.
         let written = path
             .parent()
             .map(fs::create_dir_all)
             .transpose()
-            .and_then(|_| fs::File::create(&temporary))
-            .and_then(|mut file| file.write_all(&write_entry(entry)))
-            .and_then(|()| fs::rename(&temporary, &path));
+            .and_then(|_| {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(&temporary)
+            })
+            .and_then(|mut file| file.write_all(&serialized));
 
         if written.is_err() {
             let _ = fs::remove_file(&temporary);
@@ -674,7 +728,27 @@ impl HttpCache {
             return;
         }
 
-        let size = fs::metadata(&path).map_or(0, |meta| meta.len());
+        let mut files = self.lock();
+
+        if self.retired.load(Ordering::SeqCst)
+            || generation != self.generation.load(Ordering::SeqCst)
+        {
+            drop(files);
+            let _ = fs::remove_file(&temporary);
+
+            return;
+        }
+
+        self.index(&mut files);
+
+        if fs::rename(&temporary, &path).is_err() {
+            drop(files);
+            let _ = fs::remove_file(&temporary);
+
+            return;
+        }
+
+        let size = serialized.len() as u64;
 
         if let Some(old) = files.files.remove(&path) {
             files.total = files.total.saturating_sub(old.size);
@@ -742,7 +816,11 @@ impl HttpCache {
                 if let Ok(entries) = fs::read_dir(bucket.path()) {
                     for file in entries.flatten() {
                         let name = file.file_name().to_string_lossy().into_owned();
-                        let stem = name.strip_suffix(".tmp").unwrap_or(&name);
+                        let stem = if name.ends_with(".tmp") {
+                            name.split('.').next().unwrap_or(&name)
+                        } else {
+                            name.as_str()
+                        };
 
                         if is_hex_name(stem) {
                             let _ = fs::remove_file(file.path());
@@ -762,6 +840,14 @@ impl HttpCache {
 
     /// Where an app's pictures are kept unless it says otherwise, if the system has such a place.
     pub fn default_directory(app: &str) -> Option<PathBuf> {
+        // Reject empty names, separators, `..`, or rooted paths to prevent cache path traversal.
+        let mut components = Path::new(app).components();
+        match (components.next(), components.next()) {
+            (Some(std::path::Component::Normal(_)), None)
+                if !app.contains('/') && !app.contains('\\') => {}
+            _ => return None,
+        }
+
         let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
 
         let os = elg_core::Os::current();
