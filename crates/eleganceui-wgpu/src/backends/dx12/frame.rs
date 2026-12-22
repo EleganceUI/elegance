@@ -1,5 +1,6 @@
 //! One frame of the DX12 backend: its texture, its submission and its payload.
 
+use super::super::scopes::Scopes;
 use super::resource::{make_fence, make_texture, shared_handle};
 use super::{Hal, Shared};
 use crate::backend::{Encode, SharedImage};
@@ -8,7 +9,6 @@ use eleganceui::NativeFrame;
 use elg_platform::gpu_image::{DxgiSharedHandle, SharedFence};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::sync::Arc;
-use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 use windows::Win32::Graphics::Direct3D12::{ID3D12Fence, ID3D12Resource};
 
@@ -23,6 +23,9 @@ pub(super) struct Dx12Frame {
     fence: ID3D12Fence,
     texture_handle: OwnedHandle,
     fence_handle: OwnedHandle,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    fence_value: u64,
     submitted: Option<wgpu::SubmissionIndex>,
     finished: bool,
 }
@@ -34,6 +37,7 @@ impl Dx12Frame {
         let texture_handle = shared_handle(&shared.native, &resource)?;
         let fence_handle = shared_handle(&shared.native, &fence)?;
         let size = config.extent();
+        let scopes = Scopes::push(&shared.device);
         // SAFETY: the resource is a 2D texture of one level and one sample, of the size and the format
         // that the arguments say.
         let hal_texture = unsafe {
@@ -71,6 +75,7 @@ impl Dx12Frame {
                 false,
             )
         };
+        scopes.finish()?;
 
         Ok(Self {
             shared: shared.clone(),
@@ -79,40 +84,12 @@ impl Dx12Frame {
             fence,
             texture_handle,
             fence_handle,
+            size: (config.width, config.height),
+            format: config.format,
+            fence_value: 0,
             submitted: None,
             finished: false,
         })
-    }
-}
-
-/// Error scopes of the device around one submission, popped to say what went wrong in it.
-struct Scopes(Vec<wgpu::ErrorScopeGuard>);
-
-impl Scopes {
-    fn push(device: &wgpu::Device) -> Self {
-        Self(vec![
-            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
-            device.push_error_scope(wgpu::ErrorFilter::Validation),
-        ])
-    }
-
-    /// The first error, if there was one. A scope that is not finished counts as an error.
-    fn finish(mut self) -> Result<(), Error> {
-        let mut first = None;
-
-        while let Some(scope) = self.0.pop() {
-            let mut future = std::pin::pin!(scope.pop());
-            let mut context = Context::from_waker(Waker::noop());
-            let found = match future.as_mut().poll(&mut context) {
-                Poll::Ready(None) => None,
-                Poll::Ready(Some(error)) => Some(error.to_string()),
-                Poll::Pending => Some("an error scope of the device is not finished".into()),
-            };
-
-            first = first.or(found);
-        }
-
-        first.map_or(Ok(()), |error| Err(Error::Device(error)))
     }
 }
 
@@ -165,12 +142,14 @@ impl SharedImage for Dx12Frame {
             fence: &self.fence,
         };
 
+        let next_value = self.fence_value.saturating_add(1);
+
         {
             // SAFETY: the queue is only read, while the guard is held.
             let queue = unsafe { self.shared.queue.as_hal::<Hal>() }
                 .ok_or(Error::Unsupported(wgpu::Backend::Dx12))?;
 
-            queue.add_signal_fence(self.fence.clone(), 1);
+            queue.add_signal_fence(self.fence.clone(), next_value);
         }
 
         let index = self.shared.queue.submit([commands]);
@@ -187,6 +166,8 @@ impl SharedImage for Dx12Frame {
         if refused || !signalled {
             return Err(Error::Device("the submission was refused".into()));
         }
+
+        self.fence_value = next_value;
 
         Ok(true)
     }
@@ -213,13 +194,25 @@ impl SharedImage for Dx12Frame {
     fn payload(&self, gpu_wait: bool) -> Box<dyn NativeFrame> {
         let fence = SharedFence {
             handle: self.fence_handle.as_raw_handle() as usize,
-            value: 1,
+            value: self.fence_value,
         };
 
         Box::new(DxgiSharedHandle {
             texture_handle: self.texture_handle.as_raw_handle() as usize,
             producer_fence: gpu_wait.then_some(fence),
         })
+    }
+
+    fn refresh(&mut self, config: &Config) -> bool {
+        if (config.width, config.height) != self.size || config.format != self.format {
+            return false;
+        }
+
+        // Reuse the shared D3D12 resource, fence, and handles with the next monotonic fence value.
+        self.submitted = None;
+        self.finished = false;
+
+        true
     }
 }
 

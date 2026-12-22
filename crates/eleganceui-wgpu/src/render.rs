@@ -126,6 +126,8 @@ pub struct RenderFrame<'a> {
     device: &'a wgpu::Device,
     encoder: &'a mut wgpu::CommandEncoder,
     target: &'a wgpu::Texture,
+    staging_belt: &'a mut wgpu::util::StagingBelt,
+    drew: bool,
 }
 
 impl RenderFrame<'_> {
@@ -134,12 +136,27 @@ impl RenderFrame<'_> {
     }
 
     /// Stage a CPU-to-GPU buffer update before subsequent passes in this frame.
-    /// The buffer must belong to the bridge's device and allow COPY_DST. wgpu
+    /// The buffer must belong to the bridge's device and allow `COPY_DST`; both `offset` and
+    /// `data.len()` must be multiples of [`wgpu::COPY_BUFFER_ALIGNMENT`] (4 bytes). wgpu
     /// validates alignment, bounds and usage; this never maps image pixels.
     pub fn write_buffer(&mut self, buffer: &wgpu::Buffer, offset: u64, data: &[u8]) {
         if data.is_empty() {
             return;
         }
+        let len = data.len() as u64;
+        if offset.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+            && len.is_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT)
+            && let Some(size) = std::num::NonZeroU64::new(len)
+        {
+            let mut view = self
+                .staging_belt
+                .write_buffer(self.encoder, buffer, offset, size);
+            view.copy_from_slice(data);
+            return;
+        }
+
+        // Unaligned offset/length: fall back to a transient copy so wgpu reports its standard
+        // validation error without panicking inside `StagingBelt`.
         let staging = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -148,7 +165,7 @@ impl RenderFrame<'_> {
                 usage: wgpu::BufferUsages::COPY_SRC,
             });
         self.encoder
-            .copy_buffer_to_buffer(&staging, 0, buffer, offset, data.len() as u64);
+            .copy_buffer_to_buffer(&staging, 0, buffer, offset, len);
     }
 
     /// Record a pass using lazily sized, reusable MSAA and depth/stencil attachments.
@@ -188,6 +205,7 @@ impl RenderFrame<'_> {
         options: RenderPassOptions<'_>,
         encode: impl FnOnce(&mut wgpu::RenderPass<'_>),
     ) {
+        self.drew = true;
         let view = self.target.create_view(&Default::default());
         let mut pass = self.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: options.label,
@@ -217,19 +235,36 @@ impl Bridge {
     /// restricted [`RenderFrame`] cannot do.
     pub fn render(&mut self, encode: impl FnOnce(&mut RenderFrame<'_>)) -> Result<(), Error> {
         let mut encode = Some(encode);
+        let staging_belt = &mut self.staging_belt;
 
         // SAFETY: RenderFrame exposes neither the destination nor its encoder. Supplied attachments
         // and buffers are the caller's; passes cannot finish or submit the encoder.
-        unsafe {
-            self.render_raw(|device, encoder, target| {
-                if let Some(encode) = encode.take() {
-                    encode(&mut RenderFrame {
-                        device,
-                        encoder,
-                        target,
-                    });
+        let result = self.engine.render(&mut |device, encoder, target| {
+            if let Some(encode) = encode.take() {
+                let mut frame = RenderFrame {
+                    device,
+                    encoder,
+                    target,
+                    staging_belt,
+                    drew: false,
+                };
+                encode(&mut frame);
+                if !frame.drew {
+                    frame.render_pass(
+                        RenderPassOptions {
+                            label: Some("shared frame fallback clear"),
+                            clear: wgpu::Color::TRANSPARENT,
+                            ..Default::default()
+                        },
+                        |_| {},
+                    );
                 }
-            })
-        }
+                staging_belt.finish();
+            }
+        });
+
+        self.staging_belt.recall();
+
+        result
     }
 }

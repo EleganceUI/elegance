@@ -1,10 +1,7 @@
-//! Frames drawn into the bridge on Vulkan are published to the renderer of Elegance, imported into
-//! its device, drawn with their own pixels, and freed once the renderer gives them back. These need
-//! a Vulkan adapter, and skip without one (`ELG_GPU_REQUIRED=1` makes that a failure;
-//! `ELG_GPU_SOFTWARE=1` runs them on the software adapter, which waits for the producer on the CPU
-//! because it has no semaphores to share).
-
-#![cfg(target_os = "linux")]
+//! Frames drawn into the bridge on Vulkan, DX12, or Metal are published to the renderer of
+//! Elegance, imported into its device, drawn with their own pixels, and freed once the renderer
+//! gives them back. These need a supported GPU adapter, and skip without one (`ELG_GPU_REQUIRED=1`
+//! makes that a failure).
 
 mod common;
 

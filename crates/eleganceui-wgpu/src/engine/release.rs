@@ -9,7 +9,7 @@ use super::budget::Permit;
 use crate::Config;
 use crate::backend::SharedImage;
 use eleganceui::{GpuImageRelease, ReleaseFn, ReleaseStatus};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 
 /// A frame that the renderer is done with, and the slot it held.
 struct Retired {
@@ -91,14 +91,16 @@ impl Held {
 }
 
 /// The release that a published frame carries: exactly one call follows an accepted frame.
-pub(crate) fn release_of(held: Arc<Held>, ring: Arc<Ring>) -> ReleaseFn {
+pub(crate) fn release_of(held: Arc<Held>, ring: Weak<Ring>) -> ReleaseFn {
     Box::new(move |release: &GpuImageRelease<'_>| {
         let Some(retired) = held.take() else {
             return;
         };
 
         if release.status == ReleaseStatus::Ok {
-            ring.keep(retired);
+            if let Some(ring) = ring.upgrade() {
+                ring.keep(retired);
+            }
         } else {
             // The renderer may still read the memory: it is neither freed nor is its slot given
             // back.
