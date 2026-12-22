@@ -11,8 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// How long a changed element flashes on the inspected window when damage flash is enabled.
-const DAMAGE_FLASH_DURATION: f64 = 0.35;
+/// How long a renderer damage rectangle stays highlighted on the inspected window.
+const DAMAGE_FLASH_DURATION: f64 = 0.45;
 
 /// Top-level tabs in the DevTools window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -117,10 +117,28 @@ pub(crate) struct AccessRow {
     pub disabled: bool,
 }
 
-/// A recently changed region drawn while damage flash is enabled.
+/// Summary of the most recent renderer damage calculation for the inspected window.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct DamageSummary {
+    pub rects: usize,
+    pub area_pct: f32,
+    pub full: bool,
+}
+
+/// Active damage rectangle drawn over the inspected window while damage tracking is enabled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DamageFlash {
+    pub rect: Rect,
+    pub full: bool,
+    /// Remaining fade intensity in `0.0..=1.0`, easing smoothly to zero as the flash expires.
+    pub alpha: f32,
+}
+
+/// A recently damaged region tracked until its flash expires.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct DamageRect {
     rect: Rect,
+    full: bool,
     expires_at: f64,
 }
 
@@ -164,13 +182,15 @@ pub(crate) struct Model {
     pub access_rows: State<Vec<AccessRow>>,
     /// Currently selected accessibility node id.
     pub selected_access: State<Option<u64>>,
+    /// Latest renderer damage statistics (rect count, percentage of window area, full-redraw flag).
+    pub damage_summary: State<DamageSummary>,
     /// Flag set by the Clear button in the Performance tab; consumed by `Run`.
     clear_perf_requested: Cell<bool>,
     /// Last observed window size in points, used to build accessibility snapshots on demand.
     last_window_size: Cell<Size>,
-    /// Previous frame element bounds/details used to detect changed regions when damage flash is on.
-    prev_frames: RefCell<HashMap<ElementId, (Rect, String)>>,
-    /// Currently flashing changed rectangles.
+    /// Previous frame's app scene (without inspector overlays) used by `elg_render::display::damage_in`.
+    prev_scene: RefCell<Option<elg_render::display::Scene>>,
+    /// Currently flashing renderer damage rectangles.
     damage_rects: RefCell<Vec<DamageRect>>,
     /// The window that is inspected, which is asked for a frame when what is marked in it changes.
     target: RefCell<Option<WindowHandle>>,
@@ -195,6 +215,7 @@ impl Model {
             perf_paused,
             access_rows,
             selected_access,
+            damage_summary,
         ) = without_scope(|| {
             (
                 State::new(rows),
@@ -212,6 +233,7 @@ impl Model {
                 State::new(false),
                 State::new(Vec::new()),
                 State::new(None),
+                State::new(DamageSummary::default()),
             )
         });
 
@@ -235,9 +257,10 @@ impl Model {
             perf_paused,
             access_rows,
             selected_access,
+            damage_summary,
             clear_perf_requested: Cell::new(false),
             last_window_size: Cell::new(Size::new(800.0, 600.0)),
-            prev_frames: RefCell::new(HashMap::new()),
+            prev_scene: RefCell::new(None),
             damage_rects: RefCell::new(Vec::new()),
             target: RefCell::new(None),
         })
@@ -291,8 +314,9 @@ impl Model {
         edit(&mut opts);
         if self.overlay_opts.peek() != opts {
             if !opts.damage_flash {
-                self.prev_frames.borrow_mut().clear();
+                *self.prev_scene.borrow_mut() = None;
                 self.damage_rects.borrow_mut().clear();
+                self.damage_summary.set(DamageSummary::default());
             }
             self.overlay_opts.set(opts);
             self.redraw_target();
@@ -382,66 +406,128 @@ impl Model {
         }
     }
 
-    /// Records regions whose bounds or details changed since the previous frame for the damage
-    /// flash overlay. Does nothing unless `overlay_opts.damage_flash` is enabled.
-    pub fn record_damage(&self, now: f64) {
-        let mut prev = self.prev_frames.borrow_mut();
+    /// Computes real renderer damage rectangles (`elg_render::display::damage_in`) between the
+    /// previous app scene and `scene` (captured before inspector overlays are added) and refreshes
+    /// the active damage flash list and summary stats.
+    pub fn record_damage(
+        &self,
+        scene: &elg_render::display::Scene,
+        pixel_size: (u32, u32),
+        now: f64,
+    ) {
         let mut flashes = self.damage_rects.borrow_mut();
         flashes.retain(|entry| entry.expires_at > now);
 
-        let had_prev = !prev.is_empty();
-        let mut next = HashMap::new();
-        let mut changed = Vec::new();
+        let mut prev_slot = self.prev_scene.borrow_mut();
+        let Some(prev) = prev_slot.as_ref() else {
+            // Seed the first frame after enabling damage tracking as the baseline so toggling the
+            // setting itself does not falsely flash the whole window.
+            *prev_slot = Some(scene.clone());
+            return;
+        };
 
-        self.rows.peek_with(|rows| {
-            next.reserve(rows.len());
-            for row in rows {
-                let Some(frame) = row.frame else {
-                    continue;
-                };
-                if frame.width <= 0.0 || frame.height <= 0.0 {
-                    continue;
-                }
-                if had_prev {
-                    let differed = match prev.get(&row.id) {
-                        Some((old_frame, old_detail)) => {
-                            *old_frame != frame || *old_detail != row.info.detail
-                        }
-                        None => true,
-                    };
-                    if differed {
-                        changed.push(frame);
-                    }
-                }
-                next.insert(row.id, (frame, row.info.detail.clone()));
-            }
-        });
+        let dmg = elg_render::display::damage_in(Some(prev), scene, &[], pixel_size);
+        *prev_slot = Some(scene.clone());
+        drop(prev_slot);
 
-        *prev = next;
-
-        for rect in changed.into_iter().take(64) {
-            flashes.push(DamageRect {
-                rect,
-                expires_at: now + DAMAGE_FLASH_DURATION,
-            });
+        if dmg.is_empty() {
+            return;
         }
-        if flashes.len() > 128 {
-            let drain = flashes.len() - 128;
+
+        let window_area = u64::from(pixel_size.0).saturating_mul(u64::from(pixel_size.1));
+        let area_pct = if window_area > 0 {
+            ((dmg.area() as f64 / window_area as f64) * 100.0).min(100.0) as f32
+        } else {
+            0.0
+        };
+        let full = dmg.rects.len() == 1
+            && dmg.rects[0].x == 0
+            && dmg.rects[0].y == 0
+            && dmg.rects[0].width == pixel_size.0
+            && dmg.rects[0].height == pixel_size.1;
+
+        let summary = DamageSummary {
+            rects: dmg.rects.len(),
+            area_pct,
+            full,
+        };
+        if self.damage_summary.peek() != summary {
+            self.damage_summary.set(summary);
+        }
+
+        let scale = if scene.scale.is_finite() && scene.scale > 0.0 {
+            scene.scale
+        } else {
+            1.0
+        };
+        let expires_at = now + DAMAGE_FLASH_DURATION;
+
+        for px in &dmg.rects {
+            let rect = Rect::new(
+                px.x as f32 / scale,
+                px.y as f32 / scale,
+                px.width as f32 / scale,
+                px.height as f32 / scale,
+            );
+            // Refresh an existing matching rect instead of stacking translucent duplicates.
+            if let Some(existing) = flashes
+                .iter_mut()
+                .find(|entry| entry.rect == rect && entry.full == full)
+            {
+                existing.expires_at = expires_at;
+            } else {
+                flashes.push(DamageRect {
+                    rect,
+                    full,
+                    expires_at,
+                });
+            }
+        }
+
+        if flashes.len() > 32 {
+            let drain = flashes.len() - 32;
             flashes.drain(0..drain);
         }
     }
 
-    pub fn active_damage(&self, now: f64) -> Vec<Rect> {
+    pub fn active_damage(&self, now: f64) -> Vec<DamageFlash> {
         let mut flashes = self.damage_rects.borrow_mut();
         flashes.retain(|entry| entry.expires_at > now);
-        flashes.iter().map(|entry| entry.rect).collect()
+        flashes
+            .iter()
+            .map(|entry| {
+                let remaining = ((entry.expires_at - now) / DAMAGE_FLASH_DURATION).clamp(0.0, 1.0);
+                // Smooth quadratic fade-out from full intensity to invisible.
+                let alpha = (remaining * remaining) as f32;
+                DamageFlash {
+                    rect: entry.rect,
+                    full: entry.full,
+                    alpha,
+                }
+            })
+            .collect()
     }
 
-    pub fn next_damage_expiry(&self, now: f64) -> Option<f64> {
+    pub fn has_active_damage(&self, now: f64) -> bool {
         self.damage_rects
             .borrow()
             .iter()
-            .filter(|entry| entry.expires_at > now)
+            .any(|entry| entry.expires_at > now)
+    }
+
+    /// Drops expired damage flashes and returns true if any expired (so the target window redraws
+    /// to clear the stale highlight).
+    pub fn prune_expired_damage(&self, now: f64) -> bool {
+        let mut flashes = self.damage_rects.borrow_mut();
+        let before = flashes.len();
+        flashes.retain(|entry| entry.expires_at > now);
+        flashes.len() < before
+    }
+
+    pub fn next_damage_expiry(&self) -> Option<f64> {
+        self.damage_rects
+            .borrow()
+            .iter()
             .map(|entry| entry.expires_at)
             .min_by(f64::total_cmp)
     }
@@ -619,6 +705,7 @@ impl Drop for Model {
         self.perf_paused.dispose();
         self.access_rows.dispose();
         self.selected_access.dispose();
+        self.damage_summary.dispose();
     }
 }
 

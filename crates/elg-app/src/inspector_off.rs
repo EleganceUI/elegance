@@ -10,6 +10,7 @@ pub(crate) struct TargetFrame {
     pub build_seconds: f64,
     pub animating: bool,
     pub window_size: Size,
+    pub pixel_size: (u32, u32),
     pub now: f64,
     pub perf: Option<PerfSnapshot>,
 }
@@ -40,6 +41,7 @@ impl Host {
             frame.build_seconds,
             frame.animating,
             frame.window_size,
+            frame.pixel_size,
             frame.now,
             frame.perf,
         );
@@ -52,6 +54,10 @@ impl Host {
     }
 
     pub fn take_perf_clear(&mut self) -> bool {
+        false
+    }
+
+    pub fn has_active_damage(&self, _window: WindowId, _now: f64) -> bool {
         false
     }
 

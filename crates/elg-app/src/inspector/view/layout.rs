@@ -328,7 +328,7 @@ fn overlay_toggles_section(model: &Rc<Model>) -> View {
             |o, v| o.clip_bounds = v,
         ))
         .child(toggle(
-            "Flash changed regions",
+            "Show damage tracking",
             |o| o.damage_flash,
             |o, v| o.damage_flash = v,
         ))

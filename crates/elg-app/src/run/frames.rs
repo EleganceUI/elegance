@@ -89,6 +89,7 @@ impl Run<'_> {
                     build_seconds,
                     animating: built.animating,
                     window_size: request.size,
+                    pixel_size: request.pixel_size,
                     now,
                     perf,
                 },
@@ -108,9 +109,10 @@ impl Run<'_> {
 
         self.tell_background(index, built.scene.background);
 
+        let damage_fading = self.inspector.has_active_damage(id, now);
         let live = &mut self.live[index];
 
-        live.animating = built.animating;
+        live.animating = built.animating || damage_fading;
 
         let mut frame = WindowFrame::new(
             render_id(id),

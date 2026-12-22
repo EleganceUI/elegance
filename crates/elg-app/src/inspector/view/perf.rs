@@ -5,9 +5,10 @@
 use super::super::model::Model;
 use elg_geometry::{Alignment, CornerRadii, HorizontalAlignment, Rect, VerticalAlignment};
 use elg_paint::Color;
+use elg_reactive::Binding;
 use elg_ui::{
-    Button, DecorationExt, Font, HStack, IntoView, ScrollView, Shape, Spacer, Text, ThemeColor,
-    VStack, View, ViewExt, Weight, canvas,
+    Button, Checkbox, DecorationExt, Font, HStack, IntoView, ScrollView, Shape, Spacer, Text,
+    ThemeColor, VStack, View, ViewExt, Weight, canvas,
 };
 use std::rc::Rc;
 
@@ -35,6 +36,15 @@ pub(super) fn performance_tab(model: &Rc<Model>) -> View {
     let clear_btn = {
         let act = model.clone();
         Button::new("Clear", move || act.request_clear_perf())
+    };
+    let damage_toggle = {
+        let m_get = model.clone();
+        let m_set = model.clone();
+        let binding = Binding::new(
+            move || m_get.overlay_opts.get().damage_flash,
+            move |value| m_set.update_overlay(|opts| opts.damage_flash = value),
+        );
+        Checkbox::new("Damage tracking", binding)
     };
     let adapter_line = {
         let model = model.clone();
@@ -68,6 +78,7 @@ pub(super) fn performance_tab(model: &Rc<Model>) -> View {
         .spacing(8)
         .child(pause_btn)
         .child(clear_btn)
+        .child(damage_toggle)
         .child(adapter_line)
         .child(Spacer::new())
         .child(sys_line);
@@ -322,6 +333,24 @@ fn scene_card(model: &Rc<Model>) -> View {
                         "1 pass".to_owned()
                     } else {
                         format!("{layers} passes")
+                    }
+                })
+            }),
+            metric_row("damage", {
+                let m = model.clone();
+                Box::new(move || {
+                    if !m.overlay_opts.get().damage_flash {
+                        return "off".to_owned();
+                    }
+                    let summary = m.damage_summary.get();
+                    if summary.rects == 0 {
+                        "idle".to_owned()
+                    } else if summary.full {
+                        "full (100%)".to_owned()
+                    } else if summary.rects == 1 {
+                        format!("1 rect ({:.1}%)", summary.area_pct)
+                    } else {
+                        format!("{} rects ({:.1}%)", summary.rects, summary.area_pct)
                     }
                 })
             }),

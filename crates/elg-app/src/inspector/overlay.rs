@@ -2,7 +2,7 @@
 //! border, content), stack spacing bands, grid track outlines, clip/scroll viewports, damage
 //! flashes, and accessibility hit-box highlights.
 
-use super::model::{InspectorTab, OverlayOptions};
+use super::model::{DamageFlash, InspectorTab, OverlayOptions};
 use elg_geometry::{Axis, CornerRadii, EdgeInsets, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Command, RectCommand};
@@ -32,9 +32,13 @@ const GRID_CELL_FILL: Color = Color::new(0.62, 0.38, 0.96, 0.08);
 /// Clip / scroll viewport outline tint (cyan/teal).
 const CLIP_BORDER: Color = Color::new(0.12, 0.76, 0.82, 0.85);
 
-/// Damage flash tint (warm amber/red).
-const DAMAGE_FILL: Color = Color::new(1.0, 0.82, 0.15, 0.20);
-const DAMAGE_BORDER: Color = Color::new(1.0, 0.45, 0.1, 0.85);
+/// Partial renderer damage highlight (bright red-orange).
+const DAMAGE_FILL: Color = Color::new(1.0, 0.28, 0.18, 0.22);
+const DAMAGE_BORDER: Color = Color::new(1.0, 0.28, 0.18, 0.92);
+
+/// Full-window redraw highlight (distinct vivid magenta so >70% full-redraw promotion stands out).
+const FULL_DAMAGE_FILL: Color = Color::new(0.95, 0.18, 0.56, 0.12);
+const FULL_DAMAGE_BORDER: Color = Color::new(0.95, 0.18, 0.56, 0.92);
 
 /// Accessibility node highlight tint (emerald).
 const ACCESS_COLOR: Color = Color::new(0.18, 0.78, 0.48, 1.0);
@@ -51,7 +55,7 @@ pub(crate) struct OverlayInput<'a> {
     pub selected_access: Option<u64>,
     pub tab: InspectorTab,
     pub opts: OverlayOptions,
-    pub damage: &'a [Rect],
+    pub damage: &'a [DamageFlash],
 }
 
 /// Builds display-list commands for all active inspector overlays over the inspected window.
@@ -71,8 +75,28 @@ pub(crate) fn commands(input: &OverlayInput<'_>) -> Vec<Command> {
     }
 
     if input.opts.damage_flash {
-        for &rect in input.damage {
-            push_rect(&mut out, rect, DAMAGE_FILL, DAMAGE_BORDER, 1.5);
+        for flash in input.damage {
+            let alpha = flash.alpha.clamp(0.0, 1.0);
+            if alpha <= 0.005 {
+                continue;
+            }
+            if flash.full {
+                push_rect(
+                    &mut out,
+                    flash.rect,
+                    FULL_DAMAGE_FILL.with_opacity(FULL_DAMAGE_FILL.a * alpha),
+                    FULL_DAMAGE_BORDER.with_opacity(FULL_DAMAGE_BORDER.a * alpha),
+                    2.5,
+                );
+            } else {
+                push_rect(
+                    &mut out,
+                    flash.rect,
+                    DAMAGE_FILL.with_opacity(DAMAGE_FILL.a * alpha),
+                    DAMAGE_BORDER.with_opacity(DAMAGE_BORDER.a * alpha),
+                    2.0,
+                );
+            }
         }
     }
 

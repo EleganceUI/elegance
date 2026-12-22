@@ -22,6 +22,7 @@ pub(crate) struct TargetFrame {
     pub build_seconds: f64,
     pub animating: bool,
     pub window_size: Size,
+    pub pixel_size: (u32, u32),
     pub now: f64,
     pub perf: Option<PerfSnapshot>,
 }
@@ -146,6 +147,16 @@ impl Host {
         self.open.map(|(tool, _)| tool)
     }
 
+    /// Whether `window` currently has fading damage-tracking boxes that need smooth frame pacing.
+    pub fn has_active_damage(&self, window: WindowId, now: f64) -> bool {
+        self.model
+            .as_ref()
+            .filter(|_| self.target() == Some(window))
+            .is_some_and(|model| {
+                model.overlay_opts.peek().damage_flash && model.has_active_damage(now)
+            })
+    }
+
     /// Consumes a pending "Clear" request from the Performance tab.
     pub fn take_perf_clear(&mut self) -> bool {
         self.model
@@ -254,7 +265,7 @@ impl Host {
 
         let opts = model.overlay_opts.peek();
         if opts.damage_flash {
-            model.record_damage(frame.now);
+            model.record_damage(scene, frame.pixel_size, frame.now);
         }
         let damage = if opts.damage_flash {
             model.active_damage(frame.now)
@@ -349,12 +360,8 @@ impl Host {
             self.rows_deferred = false;
         }
 
-        if model.overlay_opts.peek().damage_flash {
-            let before = model.active_damage(now - 1e-6).len();
-            let after = model.active_damage(now).len();
-            if after < before {
-                model.redraw_target();
-            }
+        if model.overlay_opts.peek().damage_flash && model.prune_expired_damage(now) {
+            model.redraw_target();
         }
     }
 
@@ -368,7 +375,7 @@ impl Host {
         let perf_due = (model.tab.peek() == InspectorTab::Performance && !model.perf_paused.peek())
             .then_some(self.last_perf_at + IDLE_PERF_INTERVAL);
         let damage_due = if model.overlay_opts.peek().damage_flash {
-            model.next_damage_expiry(self.last_rows_at)
+            model.next_damage_expiry()
         } else {
             None
         };
@@ -451,6 +458,7 @@ mod tests {
             build_seconds,
             animating,
             window_size: Size::new(400.0, 300.0),
+            pixel_size: (400, 300),
             now,
             perf: None,
         }
@@ -667,6 +675,41 @@ mod tests {
         // After the perf interval passes, stats update immediately.
         host.on_target_frame(WindowId(1), &mut scene_of(1), frame(0.009, false, 10.3));
         assert!((model.stats.get().build_ms - 9.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn damage_tracking_records_real_scene_damage_and_fades_out_smoothly() {
+        let (mut host, model, _mount) = host_over_a_tree();
+        model.update_overlay(|opts| opts.damage_flash = true);
+
+        // First frame seeds the baseline scene without flashing the whole window.
+        let mut s1 = scene_of(1);
+        host.on_target_frame(WindowId(1), &mut s1, frame(0.001, false, 10.0));
+        assert_eq!(s1.commands.len(), 1);
+        assert!(!host.has_active_damage(WindowId(1), 10.0));
+
+        // Second frame adds a second rect -> real renderer damage is flashed over it.
+        let mut s2 = scene_of(2);
+        s2.commands[1] = elg_render::display::Command::Rect(elg_render::display::RectCommand {
+            rect: elg_geometry::Rect::new(20.0, 20.0, 30.0, 30.0),
+            radii: elg_geometry::CornerRadii::default(),
+            fill: elg_paint::ShapeStyle::Color(elg_paint::Color::BLACK),
+            border: elg_paint::Color::CLEAR,
+            border_width: 0.0,
+        });
+        host.on_target_frame(WindowId(1), &mut s2, frame(0.001, false, 10.1));
+        assert!(host.has_active_damage(WindowId(1), 10.1));
+        assert_eq!(s2.commands.len(), 3, "app scene + 1 damage flash rect");
+        assert_eq!(model.damage_summary.get().rects, 1);
+
+        let alpha_start = model.active_damage(10.1)[0].alpha;
+        let alpha_mid = model.active_damage(10.3)[0].alpha;
+        assert!(alpha_start > alpha_mid && alpha_mid > 0.0);
+
+        // Once the fade finishes, active damage clears cleanly.
+        assert!(!host.has_active_damage(WindowId(1), 10.6));
+        assert!(model.prune_expired_damage(10.6));
+        assert!(model.active_damage(10.6).is_empty());
     }
 
     #[test]
