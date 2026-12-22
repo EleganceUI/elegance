@@ -94,17 +94,21 @@ impl Run<'_> {
             .as_deref()
             .is_some_and(|platform| platform.shows_menus());
 
-        for PendingWindow { desc, mut content } in pending {
-            // The app's menus are a bar in the window where the system shows none.
-            content.attach_menu_bar(&self.app.menu_bar, &self.app.handle(), !native_menus);
+        {
+            elg_core::elg_zone!("create windows");
 
-            let index = self.make_live(&desc.for_platform(), content, None)?;
+            for PendingWindow { desc, mut content } in pending {
+                // The app's menus are a bar in the window where the system shows none.
+                content.attach_menu_bar(&self.app.menu_bar, &self.app.handle(), !native_menus);
 
-            self.live[index].native_menus = native_menus;
+                let index = self.make_live(&desc.for_platform(), content, None)?;
 
-            self.live[index].background = desc.background;
-            self.live[index].draws_clear = desc.transparent;
-            self.live[index].opacity = desc.opacity;
+                self.live[index].native_menus = native_menus;
+
+                self.live[index].background = desc.background;
+                self.live[index].draws_clear = desc.transparent;
+                self.live[index].opacity = desc.opacity;
+            }
         }
 
         // Before the first frames: a bar that a window is given takes its height from the content (Windows).
@@ -114,6 +118,8 @@ impl Run<'_> {
         let mailbox = self.mailbox.clone();
 
         let started = {
+            elg_core::elg_zone!("start render thread");
+
             let platform = self.platform.as_deref().expect("there");
             let window = platform
                 .window(first)
@@ -207,9 +213,17 @@ impl Run<'_> {
         // Windows are shown once their first frame is ready, so that none appears blank.
         let last = self.live.iter().map(|w| w.last_frame).max().unwrap_or(0);
 
-        self.wait_render(last, self.app.first_frame_timeout.get());
+        {
+            elg_core::elg_zone!("wait first frame");
+
+            self.wait_render(last, self.app.first_frame_timeout.get());
+        }
         self.collect_results();
-        self.show_all();
+        {
+            elg_core::elg_zone!("show windows");
+
+            self.show_all();
+        }
 
         // Starting is a turn of its own: what the first frames' content asked is settled.
         self.settle();

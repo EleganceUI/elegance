@@ -20,10 +20,16 @@ impl App {
         }
 
         // Validate main thread and create the window system before eagerly loading system fonts.
-        let (system, platform) = elg_platform::system_desktop()?;
+        let (system, platform) = {
+            elg_core::elg_zone!("system desktop");
+
+            elg_platform::system_desktop()?
+        };
 
         // An app that brought no fonts draws text with the platform's, and Inter where that has no glyph.
         if self.fonts.borrow().is_none() {
+            elg_core::elg_zone!("platform fonts");
+
             *self.fonts.borrow_mut() = Some(crate::fonts::platform_fonts());
         }
 
