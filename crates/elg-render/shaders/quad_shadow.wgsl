@@ -126,10 +126,12 @@ fn square_share(c: f32, lo: f32, hi: f32, sigma: f32) -> f32 {
     }
     let first = floor(lo);
     let last = floor(hi);
+    // Compute the first texel's Gaussian share once so FXC inlines 3 erf2 evaluations instead of 4.
+    let g_first = gaussian_between(c, first, first + 1.0, sigma);
     if (first == last) {
-        return (hi - lo) * gaussian_between(c, first, first + 1.0, sigma);
+        return (hi - lo) * g_first;
     }
-    return (first + 1.0 - lo) * gaussian_between(c, first, first + 1.0, sigma) +
+    return (first + 1.0 - lo) * g_first +
            gaussian_between(c, first + 1.0, last, sigma) + (hi - last) * gaussian_between(c, last, last + 1.0, sigma);
 }
 
@@ -170,24 +172,6 @@ fn rounded_box_shadow(position: vec2f, center: vec2f, half_size: vec2f, sigma: f
     return value;
 }
 
-fn shade_box_shadow(in: Varyings) -> vec4f {
-    let sigma = max(in.extra.y, 1e-4);
-    let radii = min(in.shape, vec4f(min(in.half_size.x, in.half_size.y)));
-    let position = in.position.xy;
-    return in.color * rounded_box_shadow(position, position - in.local, in.half_size, sigma, radii);
-}
-
-fn shade_inner_shadow(in: Varyings) -> vec4f {
-    let inside = clamp(0.5 - rounded_box_distance(in.local, in.half_size, in.shape), 0.0, 1.0);
-    let sigma = max(in.extra.y, 1e-4);
-    let spread = in.params.x;
-    let half_size = max(in.half_size - spread, vec2f(0.0));
-    let radii = clamp(in.shape - vec4f(spread), vec4f(0.0), vec4f(min(half_size.x, half_size.y)));
-    let position = in.position.xy;
-    let lit = rounded_box_shadow(position, position - in.local + in.border_color.xy, half_size, sigma, radii);
-    return in.color * (1.0 - clamp(lit, 0.0, 1.0)) * inside;
-}
-
 fn shade_layer_inner_shadow(in: Varyings) -> vec4f {
     let shadow = sample_texels((in.uv - in.border_color.xy) * in.border_color.z).r;
     let content = textureSampleLevel(second, second_sampler, in.uv / vec2f(textureDimensions(second)), 0.0).a;
@@ -209,12 +193,31 @@ fn clip_coverage(in: Varyings) -> f32 {
 fn fs_main(in: Varyings) -> @location(0) vec4f {
     let kind = in.params.y;
     var color: vec4f;
-    if (kind == kInnerShadow) {
-        color = shade_inner_shadow(in);
-    } else if (kind == kLayerInnerShadow) {
+    if (kind == kLayerInnerShadow) {
         color = shade_layer_inner_shadow(in);
     } else {
-        color = shade_box_shadow(in);
+        // Share a single `rounded_box_shadow` call site across box and inner shadows so FXC does
+        // not duplicate and unroll the 16-tap erf loop twice.
+        let is_inner = kind == kInnerShadow;
+        let sigma = max(in.extra.y, 1e-4);
+        let position = in.position.xy;
+        let base_center = position - in.local;
+        let spread = select(0.0, in.params.x, is_inner);
+        let half_size = select(in.half_size, max(in.half_size - spread, vec2f(0.0)), is_inner);
+        let max_r = vec4f(min(half_size.x, half_size.y));
+        let radii = select(
+            min(in.shape, max_r),
+            clamp(in.shape - vec4f(spread), vec4f(0.0), max_r),
+            is_inner,
+        );
+        let center = select(base_center, base_center + in.border_color.xy, is_inner);
+        let lit = rounded_box_shadow(position, center, half_size, sigma, radii);
+        if (is_inner) {
+            let inside = clamp(0.5 - rounded_box_distance(in.local, in.half_size, in.shape), 0.0, 1.0);
+            color = in.color * (1.0 - clamp(lit, 0.0, 1.0)) * inside;
+        } else {
+            color = in.color * lit;
+        }
     }
     return color * clip_coverage(in);
 }
