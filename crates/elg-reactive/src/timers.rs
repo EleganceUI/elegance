@@ -12,7 +12,7 @@ use elg_core::{
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// The shortest interval `every` accepts, in seconds.
 const MIN_INTERVAL: f64 = 0.001;
@@ -23,6 +23,29 @@ struct TimerState {
     interval: f64,
     action: RefCell<Option<Box<dyn FnMut()>>>,
     done: Cell<bool>,
+}
+
+impl TimerState {
+    fn cancel(&self) {
+        self.done.set(true);
+        // Drop the captured closure outside any borrow (safe even if called from inside the
+        // timer's own action because `run_due_timers` takes `action` out before invoking it).
+        let _action = self.action.borrow_mut().take();
+    }
+}
+
+pub(crate) struct TimerStop(Weak<TimerState>);
+
+impl TimerStop {
+    pub(crate) fn is_dead(&self) -> bool {
+        self.0.upgrade().is_none_or(|state| state.done.get())
+    }
+
+    pub(crate) fn stop(self) {
+        if let Some(state) = self.0.upgrade() {
+            state.cancel();
+        }
+    }
 }
 
 thread_local! {
@@ -40,7 +63,7 @@ impl Timer {
     /// Stops the timer. Does nothing if it already stopped.
     pub fn cancel(&self) {
         if let Some(state) = &self.state {
-            state.done.set(true);
+            state.cancel();
         }
     }
 
@@ -58,12 +81,7 @@ fn start(delay: f64, interval: f64, action: impl FnMut() + 'static) -> Timer {
         done: Cell::new(false),
     });
     if let Some(scope) = current_scope() {
-        let weak = Rc::downgrade(&state);
-        scope.add_timer_stop(Box::new(move || {
-            if let Some(state) = weak.upgrade() {
-                state.done.set(true);
-            }
-        }));
+        scope.add_timer_stop(TimerStop(Rc::downgrade(&state)));
     }
     TIMERS.with(|timers| timers.borrow_mut().push(state.clone()));
     Timer { state: Some(state) }
@@ -105,7 +123,7 @@ pub fn next_timer_due() -> Option<f64> {
 /// Stops every timer.
 pub fn cancel_all_timers() {
     for timer in TIMERS.with(|timers| std::mem::take(&mut *timers.borrow_mut())) {
-        timer.done.set(true);
+        timer.cancel();
     }
 }
 
@@ -116,13 +134,27 @@ pub fn cancel_all_timers() {
 pub fn run_due_timers(now: f64) -> bool {
     elg_core::elg_zone!("timers");
 
+    if !now.is_finite() {
+        return false;
+    }
+
+    let needs_work = TIMERS.with(|timers| {
+        timers
+            .borrow()
+            .iter()
+            .any(|t| t.done.get() || (t.due.get().is_finite() && t.due.get() <= now))
+    });
+    if !needs_work {
+        return false;
+    }
+
     let (finished, due): (Vec<Rc<TimerState>>, Vec<Rc<TimerState>>) = TIMERS.with(|timers| {
         let (finished, live): (Vec<_>, Vec<_>) = std::mem::take(&mut *timers.borrow_mut())
             .into_iter()
             .partition(|t| t.done.get());
         let mut due: Vec<_> = live
             .iter()
-            .filter(|t| t.due.get() <= now)
+            .filter(|t| t.due.get().is_finite() && t.due.get() <= now)
             .cloned()
             .collect();
         due.sort_by(|a, b| a.due.get().total_cmp(&b.due.get()));
@@ -131,28 +163,30 @@ pub fn run_due_timers(now: f64) -> bool {
     });
     // A finished timer's action may start timers when it drops, so drop it outside the borrow.
     drop(finished);
+    let mut ran = false;
     for timer in &due {
         if timer.done.get() {
             continue;
         }
+        let Some(mut action) = timer.action.borrow_mut().take() else {
+            continue;
+        };
         if timer.interval > 0.0 {
             let missed = ((now - timer.due.get()) / timer.interval).floor().max(0.0) + 1.0;
             timer.due.set(timer.due.get() + timer.interval * missed);
         } else {
             timer.done.set(true);
         }
-        let Some(mut action) = timer.action.borrow_mut().take() else {
-            continue;
-        };
+        ran = true;
         let result = catch_unwind(AssertUnwindSafe(&mut action));
         if !timer.done.get() {
-            *timer.action.borrow_mut() = Some(action);
+            let _old = timer.action.replace(Some(action));
         }
         if let Err(payload) = result {
             report_app_exception(AppException::new(payload), AppCode::Timer);
         }
     }
-    !due.is_empty()
+    ran
 }
 
 /// Queues an `on_appear` or `on_disappear` action for the next [`run_lifecycle_actions`].
@@ -170,12 +204,16 @@ pub fn clear_lifecycle_actions() {
     LIFECYCLE.with(|queue| queue.borrow_mut().clear());
 }
 
+/// Maximum lifecycle actions drained in one `run_lifecycle_actions` call before breaking a cycle.
+const MAX_LIFECYCLE_RUNS: usize = 100_000;
+
 /// Runs the queued lifecycle actions, including ones that actions queue. Returns whether any ran.
 ///
 /// While an app runs, an action that panics is reported and the rest still run. Otherwise the
 /// rest go back to the front of the queue and the panic propagates.
 pub fn run_lifecycle_actions() -> bool {
     let mut ran = false;
+    let mut count = 0_usize;
     loop {
         let mut actions = LIFECYCLE.with(|queue| std::mem::take(&mut *queue.borrow_mut()));
         if actions.is_empty() {
@@ -183,6 +221,14 @@ pub fn run_lifecycle_actions() -> bool {
         }
         ran = true;
         while let Some(action) = actions.pop_front() {
+            if count >= MAX_LIFECYCLE_RUNS {
+                LIFECYCLE.with(|queue| queue.borrow_mut().clear());
+                drop(actions);
+                throw_usage(
+                    "lifecycle actions queued each other more than 100,000 times in one pass (cycle)",
+                );
+            }
+            count += 1;
             if reporting_app_errors() {
                 run_app_code(AppCode::LifecycleAction, action);
             } else if let Err(payload) = catch_unwind(AssertUnwindSafe(action)) {

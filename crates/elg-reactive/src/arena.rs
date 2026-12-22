@@ -83,6 +83,19 @@ pub(crate) fn try_get<T: 'static>(handle: Handle) -> Option<Rc<T>> {
     found?.downcast::<T>().ok()
 }
 
+/// Whether `handle` still names a live slot in the arena.
+pub(crate) fn is_alive(handle: Handle) -> bool {
+    ARENA
+        .try_with(|arena| {
+            arena
+                .borrow()
+                .slots
+                .get(handle.index as usize)
+                .is_some_and(|slot| slot.generation == handle.generation && slot.value.is_some())
+        })
+        .unwrap_or(false)
+}
+
 /// The value the handle names. A usage error when the scope that owned it has ended.
 #[track_caller]
 pub(crate) fn get<T: 'static>(handle: Handle) -> Rc<T> {

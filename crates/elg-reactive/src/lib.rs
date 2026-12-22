@@ -86,8 +86,9 @@ pub fn tracker(mut changed: impl FnMut() + 'static) -> Tracker {
     let mut started = false;
     let run = Box::new(move || {
         // The first run is the start; after it, what runs is a change of what was read.
+        // Run `changed` untracked so reactive reads inside it do not re-subscribe the tracker.
         if std::mem::replace(&mut started, true) {
-            changed();
+            untrack(&mut changed);
         }
 
         Outcome::Unchanged

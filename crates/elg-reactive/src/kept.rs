@@ -1,6 +1,5 @@
 //! The states of a body that runs more than once: each run gets back the states the last one made.
 
-use crate::scope::Scope;
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -27,11 +26,18 @@ struct Run {
 }
 
 struct Inner {
-    /// Owns the states, which last from run to run.
-    scope: Scope,
     states: RefCell<HashMap<Key, Kept>>,
     /// The run that is going on.
     run: RefCell<Option<Run>>,
+}
+
+impl Drop for Inner {
+    fn drop(&mut self) {
+        let states = std::mem::take(&mut *self.states.borrow_mut());
+        for (_, kept) in states {
+            (kept.end)();
+        }
+    }
 }
 
 /// The states of a body that runs again, such as that of a view: what [`State::new`](crate::State::new) makes
@@ -59,7 +65,6 @@ impl KeptStates {
     pub fn new() -> Self {
         Self {
             inner: Rc::new(Inner {
-                scope: Scope::new(),
                 states: RefCell::new(HashMap::new()),
                 run: RefCell::new(None),
             }),
@@ -70,6 +75,7 @@ impl KeptStates {
     /// Those the last run made and this one does not are ended once it is over, if it ends well.
     pub fn run<R>(&self, body: impl FnOnce() -> R) -> R {
         let outer_run = self.inner.run.replace(Some(Run::default()));
+        let nested = outer_run.is_some();
         let outer = CURRENT.with(|current| current.replace(Some(self.clone())));
         let restore = Restore {
             states: self,
@@ -81,7 +87,13 @@ impl KeptStates {
 
         let asked = restore.finish();
 
-        self.forget_all_but(&asked);
+        if nested {
+            if let Some(outer_run) = self.inner.run.borrow_mut().as_mut() {
+                outer_run.asked.extend(asked);
+            }
+        } else {
+            self.forget_all_but(&asked);
+        }
 
         result
     }
@@ -134,8 +146,9 @@ impl KeptStates {
             return state;
         }
 
-        // Made in the scope of the states, with no states current: a state is not kept inside itself.
-        let state = self.inner.scope.run(|| without_kept(make));
+        // Allocated without a scope so `KeptStates` owns disposal directly (avoiding unbounded
+        // dead-handle accumulation in an internal `Scope::handles` vector).
+        let state = crate::scope::without_scope(make);
         let kept = Kept {
             state: Box::new(state),
             end: Box::new(move || state.dispose()),
@@ -168,7 +181,9 @@ impl Restore<'_> {
 
     fn put_back(&mut self) -> Option<Run> {
         if let Some(outer) = self.outer.take() {
-            CURRENT.with(|current| *current.borrow_mut() = outer);
+            CURRENT.with(|current| {
+                let _old = current.replace(outer);
+            });
         }
 
         let outer_run = self.outer_run.take()?;
@@ -210,7 +225,9 @@ struct PutBack(Option<Option<KeptStates>>);
 impl Drop for PutBack {
     fn drop(&mut self) {
         if let Some(outer) = self.0.take() {
-            CURRENT.with(|current| *current.borrow_mut() = outer);
+            CURRENT.with(|current| {
+                let _old = current.replace(outer);
+            });
         }
     }
 }
