@@ -57,11 +57,22 @@ struct Params {
     factor: f32,
 }
 
+/// How many source-texture bind groups `Blur` caches across frames before evicting the oldest.
+const CACHED_BLUR_SOURCES: usize = 32;
+
 /// The blur pipelines, created as blurs need them.
 #[derive(Default)]
 pub struct Blur {
     shared: Option<Shared>,
     pipelines: HashMap<(wgpu::TextureFormat, bool), wgpu::RenderPipeline>,
+    /// Reusable uniform buffer + bind group slots written per blur step within one submission,
+    /// avoiding per-step `create_buffer` / `create_bind_group` churn in DX12/Vulkan drivers.
+    params_slots: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    params_cursor: usize,
+    /// Cached bind groups for pooled source texture views, stamped with the last frame used.
+    source_groups: Vec<(wgpu::TextureView, wgpu::BindGroup, u64)>,
+    frame: u64,
+    generation: u64,
 }
 
 struct Shared {
@@ -83,7 +94,32 @@ pub struct Blurred {
 }
 
 impl Blur {
+    /// Resets the per-submission uniform slot cursor once the recorded commands have been submitted.
+    pub(crate) fn end_submission(&mut self) {
+        self.params_cursor = 0;
+    }
+
+    /// Drops cached source bind groups that have not been used in recent frames so evicted pooled
+    /// textures are released promptly.
+    pub(crate) fn end_frame(&mut self, frame: u64) {
+        self.frame = frame;
+        self.source_groups
+            .retain(|(_, _, used)| frame.saturating_sub(*used) <= 4);
+    }
+
+    fn follow_device(&mut self, context: &GpuContext) {
+        if self.generation != context.generation() {
+            self.shared = None;
+            self.pipelines.clear();
+            self.params_slots.clear();
+            self.params_cursor = 0;
+            self.source_groups.clear();
+            self.generation = context.generation();
+        }
+    }
+
     fn shared(&mut self, context: &GpuContext, image_layout: &wgpu::BindGroupLayout) -> &Shared {
+        self.follow_device(context);
         self.shared.get_or_insert_with(|| {
             let device = &context.device;
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -208,36 +244,62 @@ impl Blur {
         let pipeline = self.pipeline(context, format, downsample);
         let shared = self.shared.as_ref().expect("created by the caller");
         let device = &context.device;
-        let source_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("blur source"),
-            layout: image_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(source),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::Sampler(&shared.sampler),
-                },
-            ],
-        });
-        let uniform = super::buffer_with_contents(
-            device,
-            &wgpu::util::BufferInitDescriptor {
+        let frame = self.frame;
+
+        let source_group = if let Some(pos) = self
+            .source_groups
+            .iter()
+            .position(|(view, _, _)| view == source)
+        {
+            self.source_groups[pos].2 = frame;
+            self.source_groups[pos].1.clone()
+        } else {
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blur source"),
+                layout: image_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(source),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&shared.sampler),
+                    },
+                ],
+            });
+            if self.source_groups.len() >= CACHED_BLUR_SOURCES {
+                self.source_groups.remove(0);
+            }
+            self.source_groups
+                .push((source.clone(), group.clone(), frame));
+            group
+        };
+
+        let slot = self.params_cursor;
+        self.params_cursor += 1;
+        if slot >= self.params_slots.len() {
+            let uniform = device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("blur params"),
-                contents: bytemuck::bytes_of(&params),
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-        );
-        let params_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("blur params"),
-            layout: &shared.params_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform.as_entire_binding(),
-            }],
-        });
+                size: size_of::<Params>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let params_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("blur params"),
+                layout: &shared.params_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                }],
+            });
+            self.params_slots.push((uniform, params_group));
+        }
+        let (uniform, params_group) = &self.params_slots[slot];
+        context
+            .queue
+            .write_buffer(uniform, 0, bytemuck::bytes_of(&params));
+
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("blur"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -256,7 +318,7 @@ impl Blur {
         });
         pass.set_pipeline(&pipeline);
         pass.set_bind_group(0, &source_group, &[]);
-        pass.set_bind_group(1, &params_group, &[]);
+        pass.set_bind_group(1, params_group, &[]);
         pass.draw(0..3, 0..1);
     }
 
@@ -396,6 +458,7 @@ impl Blur {
 
             context.queue.submit([encoder.finish()]);
         }
+        self.end_submission();
         context.checkpoint(format_args!("a blur into {:?}", channels.format()));
         let (texture, view) = keep.pop().expect("blur result");
         Blurred {

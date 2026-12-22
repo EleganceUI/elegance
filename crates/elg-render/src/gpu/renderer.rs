@@ -48,6 +48,10 @@ struct Done {
     inner: HashMap<u32, (wgpu::BindGroup, wgpu::BindGroup)>,
 }
 
+/// How many texture-view bind groups `Renderer` caches across frames (glyph atlas, pooled layers,
+/// snapshots, and shadow masks).
+const CACHED_VIEW_GROUPS: usize = 32;
+
 /// Draws scenes. Pipelines are created when a frame first needs them.
 #[derive(Default)]
 pub struct Renderer {
@@ -67,6 +71,9 @@ pub struct Renderer {
     blur: Blur,
     /// Pool of transient layer, blur, and snapshot textures reused across frames.
     pool: TexturePool,
+    /// Cached bind groups for the glyph atlas and pooled transient texture views, stamped with
+    /// the last frame used so evicted views are dropped promptly.
+    view_groups: Vec<(wgpu::TextureView, wgpu::BindGroup, u64)>,
     /// The glyph atlas this renderer draws text from, which the renderers of other windows can draw from too.
     glyphs: Member,
     frame: u64,
@@ -191,6 +198,8 @@ impl Renderer {
         batch: &QuadBatch,
         done: &Done,
     ) -> Vec<Run> {
+        // Bound once for every glyph quad of the pass (reused from cache while atlas view stays valid).
+        let atlas_group = self.glyphs.view().map(|view| self.bind(context, &view));
         let pipeline = self.quads.get(context);
         let mips = self
             .mips
@@ -201,8 +210,6 @@ impl Renderer {
         } else {
             1
         };
-        // Bound once for every glyph quad of the pass.
-        let atlas_group = self.glyphs.view().map(|view| self.bind(context, &view));
 
         let mut runs: Vec<Run> = Vec::new();
         let mut current: Option<RunKey> = None;
@@ -285,10 +292,17 @@ impl Renderer {
         runs
     }
 
-    /// A bind group for sampling `view` with the quad pipeline's sampler.
-    fn bind(&self, context: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
+    /// A bind group for sampling `view` with the quad pipeline's sampler, cached per texture view
+    /// so steady-state frames do not recreate DX12/Vulkan bind groups every pass.
+    fn bind(&mut self, context: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
+        let frame = self.frame;
+        if let Some(pos) = self.view_groups.iter().position(|(v, _, _)| v == view) {
+            self.view_groups[pos].2 = frame;
+            return self.view_groups[pos].1.clone();
+        }
+
         let quad = self.quads.get(context);
-        context
+        let group = context
             .device
             .create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("image"),
@@ -303,7 +317,12 @@ impl Renderer {
                         resource: wgpu::BindingResource::Sampler(&quad.sampler),
                     },
                 ],
-            })
+            });
+        if self.view_groups.len() >= CACHED_VIEW_GROUPS {
+            self.view_groups.remove(0);
+        }
+        self.view_groups.push((view.clone(), group.clone(), frame));
+        group
     }
 
     /// Copies `region` of `texture` into a pooled texture and, for a backdrop, blurs it inside
@@ -579,6 +598,10 @@ impl Renderer {
 
             context.queue.submit([encoder.finish()]);
         }
+        if self.quads.is_created() {
+            self.quads.get(context).end_submission();
+        }
+        self.blur.end_submission();
         context.checkpoint(format_args!("a frame"));
         if timed && let Some(t) = timer {
             t.finish_submitted(context);
@@ -690,6 +713,10 @@ impl Renderer {
 
                 context.queue.submit([encoder.finish()]);
             }
+            if self.quads.is_created() {
+                self.quads.get(context).end_submission();
+            }
+            self.blur.end_submission();
             context.checkpoint(format_args!("tiles ahead"));
             for (texture, view) in keep {
                 self.pool.release(texture, view, self.frame);
@@ -780,10 +807,18 @@ impl Renderer {
         self.textures.end_frame();
         self.videos.end_frame();
         self.pool.end_frame(self.frame);
+        self.blur.end_frame(self.frame);
+        // Drop cached bind groups whose texture views were not used recently so evicted pooled
+        // textures and resized targets are released promptly.
+        self.view_groups
+            .retain(|(_, _, used)| self.frame.saturating_sub(*used) <= 4);
 
         // Path masks and tiles are the window's intermediate images kept for reuse, and share one
         // budget.
         share_budget(&mut [&mut self.masks, &mut self.tiles], INTERMEDIATE_BUDGET);
+
+        // Reclaim completed transient GPU resources even when timestamp queries are unavailable.
+        let _ = context.device.poll(wgpu::PollType::Poll);
 
         // Pipelines made this frame go to disk, from this thread and not the UI's.
         context.save_pipeline_cache();
@@ -885,6 +920,10 @@ impl Renderer {
 
             context.queue.submit([encoder.finish()]);
         }
+        if self.quads.is_created() {
+            self.quads.get(context).end_submission();
+        }
+        self.blur.end_submission();
         context.checkpoint(format_args!("a damaged frame"));
         if timed && let Some(t) = timer {
             t.finish_submitted(context);

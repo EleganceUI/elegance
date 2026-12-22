@@ -3,7 +3,7 @@
 
 use crate::gpu::{GpuContext, TARGET_FORMAT};
 use bytemuck::{Pod, Zeroable};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// What the shader draws for an instance (`params.y`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +154,26 @@ fn stops_texture(context: &GpuContext, stops: &[[f32; 4]]) -> wgpu::TextureView 
     texture.create_view(&wgpu::TextureViewDescriptor::default())
 }
 
+/// Maximum distinct target sizes whose frame uniform buffer + blank-stops bind group are kept
+/// alive for reuse across passes.
+const CACHED_FRAME_SIZES: usize = 8;
+
+/// Minimum reusable vertex instance buffer capacity in bytes (16 KiB ≈ 100 quad instances).
+const MIN_INSTANCE_BUFFER_BYTES: u64 = 16 * 1024;
+
+/// Reusable per-pipeline GPU buffers and bind groups so steady-state frames avoid per-pass
+/// `create_buffer` / `create_bind_group` churn in DX12/Vulkan drivers.
+#[derive(Default)]
+struct QuadScratch {
+    generation: u64,
+    /// Growing `VERTEX | COPY_DST` buffer written at disjoint offsets across passes in one
+    /// submission and reset to offset 0 once submitted.
+    instance_buf: Option<(wgpu::Buffer, u64)>,
+    instance_cursor: u64,
+    /// Cached `(size, uniform buffer, blank-stops bind group)` entries by pass target dimensions.
+    frames: Vec<((u32, u32), wgpu::Buffer, wgpu::BindGroup)>,
+}
+
 /// The pipeline, created when the first frame needs it.
 pub struct QuadPipeline {
     pipeline: wgpu::RenderPipeline,
@@ -167,6 +187,7 @@ pub struct QuadPipeline {
     blank_stops: wgpu::TextureView,
     /// The trilinear sampler images are drawn with.
     pub sampler: wgpu::Sampler,
+    scratch: Mutex<QuadScratch>,
 }
 
 fn image_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
@@ -365,7 +386,154 @@ impl QuadPipeline {
             sampler,
             image,
             blank_stops,
+            scratch: Mutex::new(QuadScratch {
+                generation: context.generation(),
+                ..QuadScratch::default()
+            }),
         }
+    }
+
+    /// Resets the per-submission instance buffer write cursor after the frame's command buffer has
+    /// been submitted so the next frame reuses the same GPU buffer from offset 0.
+    pub(crate) fn end_submission(&self) {
+        let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        scratch.instance_cursor = 0;
+    }
+
+    /// Uploads `instances` into a disjoint slice of the reusable vertex buffer for the current
+    /// submission, growing the buffer when needed.
+    fn stage_instances(
+        &self,
+        context: &GpuContext,
+        instances: &[QuadInstance],
+    ) -> (wgpu::Buffer, u64, u64) {
+        let bytes = bytemuck::cast_slice(instances);
+        let len = bytes.len() as u64;
+        let aligned = len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
+
+        let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        if scratch.generation != context.generation() {
+            *scratch = QuadScratch {
+                generation: context.generation(),
+                ..QuadScratch::default()
+            };
+        }
+
+        let needs_grow = match &scratch.instance_buf {
+            Some((_, capacity)) => scratch.instance_cursor.saturating_add(aligned) > *capacity,
+            None => true,
+        };
+
+        if needs_grow {
+            let current_cap = scratch.instance_buf.as_ref().map_or(0, |(_, cap)| *cap);
+            let needed = scratch.instance_cursor.saturating_add(aligned);
+            let new_cap = needed
+                .max(current_cap.saturating_mul(2))
+                .max(MIN_INSTANCE_BUFFER_BYTES)
+                .next_power_of_two();
+            let buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("quads"),
+                size: new_cap,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            scratch.instance_buf = Some((buffer, new_cap));
+            scratch.instance_cursor = 0;
+        }
+
+        let offset = scratch.instance_cursor;
+        scratch.instance_cursor = offset.saturating_add(aligned);
+        let buffer = scratch
+            .instance_buf
+            .as_ref()
+            .expect("created above")
+            .0
+            .clone();
+        drop(scratch);
+
+        context.queue.write_buffer(&buffer, offset, bytes);
+
+        (buffer, offset, len)
+    }
+
+    /// Returns a cached frame uniform buffer + blank-stops bind group for `size`, or creates a
+    /// bind group pairing the cached uniform buffer with `stops`.
+    fn frame_group(
+        &self,
+        context: &GpuContext,
+        size: (u32, u32),
+        stops: &[[f32; 4]],
+    ) -> wgpu::BindGroup {
+        let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
+        if scratch.generation != context.generation() {
+            *scratch = QuadScratch {
+                generation: context.generation(),
+                ..QuadScratch::default()
+            };
+        }
+
+        let (frame_buffer, blank_group) =
+            if let Some(pos) = scratch.frames.iter().position(|(s, _, _)| *s == size) {
+                // Move recently used size to the back.
+                let last = scratch.frames.len() - 1;
+                scratch.frames.swap(pos, last);
+                let (_, buf, group) = &scratch.frames[last];
+                (buf.clone(), group.clone())
+            } else {
+                let frame = [size.0 as f32, size.1 as f32, 0.0, 0.0];
+                let buf = super::buffer_with_contents(
+                    &context.device,
+                    &wgpu::util::BufferInitDescriptor {
+                        label: Some("frame"),
+                        contents: bytemuck::bytes_of(&frame),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    },
+                );
+                let group = context
+                    .device
+                    .create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("quad frame"),
+                        layout: &self.frame_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&self.blank_stops),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: buf.as_entire_binding(),
+                            },
+                        ],
+                    });
+                if scratch.frames.len() >= CACHED_FRAME_SIZES {
+                    scratch.frames.remove(0);
+                }
+                scratch.frames.push((size, buf.clone(), group.clone()));
+                (buf, group)
+            };
+        drop(scratch);
+
+        if stops.is_empty() {
+            return blank_group;
+        }
+
+        let stops_view = stops_texture(context, stops);
+        context
+            .device
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("quad frame"),
+                layout: &self.frame_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&stops_view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: frame_buffer.as_entire_binding(),
+                    },
+                ],
+            })
     }
 
     /// Records a quad pass into `encoder`, clearing `target` to `clear` (linear, premultiplied)
@@ -387,7 +555,6 @@ impl QuadPipeline {
             masking,
             scissor,
         } = *draw;
-        let device = &context.device;
         let load = match clear {
             Some([r, g, b, a]) => wgpu::LoadOp::Clear(wgpu::Color {
                 r: r.into(),
@@ -421,44 +588,9 @@ impl QuadPipeline {
             return;
         }
 
-        let owned_stops;
-        let stops_view = if stops.is_empty() {
-            &self.blank_stops
-        } else {
-            owned_stops = stops_texture(context, stops);
-            &owned_stops
-        };
-        let frame = [size.0 as f32, size.1 as f32, 0.0, 0.0];
-        let frame_buffer = super::buffer_with_contents(
-            device,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("frame"),
-                contents: bytemuck::bytes_of(&frame),
-                usage: wgpu::BufferUsages::UNIFORM,
-            },
-        );
-        let frame_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("quad frame"),
-            layout: &self.frame_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(stops_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: frame_buffer.as_entire_binding(),
-                },
-            ],
-        });
-        let instance_buffer = super::buffer_with_contents(
-            device,
-            &wgpu::util::BufferInitDescriptor {
-                label: Some("quads"),
-                contents: bytemuck::cast_slice(instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            },
-        );
+        let frame_group = self.frame_group(context, size, stops);
+        let (instance_buffer, instance_offset, instance_len) =
+            self.stage_instances(context, instances);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("quads"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -486,7 +618,10 @@ impl QuadPipeline {
         pass.set_bind_group(1, &frame_group, &[]);
         let default_second = second.unwrap_or(&self.image);
         pass.set_bind_group(2, default_second, &[]);
-        pass.set_vertex_buffer(0, instance_buffer.slice(..));
+        pass.set_vertex_buffer(
+            0,
+            instance_buffer.slice(instance_offset..instance_offset + instance_len),
+        );
         let mut second_overridden = false;
         for run in runs {
             pass.set_bind_group(0, run.image.as_ref().unwrap_or(&self.image), &[]);
@@ -522,6 +657,7 @@ impl QuadPipeline {
 
             context.queue.submit([encoder.finish()]);
         }
+        self.end_submission();
         context.checkpoint(format_args!("a quad pass"));
     }
 }

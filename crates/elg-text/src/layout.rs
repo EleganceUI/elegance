@@ -349,6 +349,13 @@ impl FontLibrary {
         self.layout_runs(text, &[], options)
     }
 
+    /// Like [`layout`](Self::layout), but does not read from or insert into the shared shaping
+    /// memo. Use for transient text (such as frame-time readouts) whose strings change every
+    /// refresh and would otherwise accumulate in the memo.
+    pub fn layout_uncached(&self, text: &str, options: &LayoutOptions) -> Option<TextLayout> {
+        self.layout_runs_with(text, &[], options, false)
+    }
+
     /// [`layout`](Self::layout) with stretches of the text in fonts of their own: the text outside
     /// every run is in `options.font`. The lines are as high as the tallest font in use, as the
     /// fonts that stand in for missing glyphs are not counted. Runs that are not inside the text, or
@@ -358,6 +365,16 @@ impl FontLibrary {
         text: &str,
         runs: &[StyledRun],
         options: &LayoutOptions,
+    ) -> Option<TextLayout> {
+        self.layout_runs_with(text, runs, options, true)
+    }
+
+    fn layout_runs_with(
+        &self,
+        text: &str,
+        runs: &[StyledRun],
+        options: &LayoutOptions,
+        cache: bool,
     ) -> Option<TextLayout> {
         elg_core::elg_zone!("text layout");
 
@@ -379,7 +396,16 @@ impl FontLibrary {
             _ => f32::INFINITY,
         };
 
-        let paragraphs = self.paragraphs(text, &runs, options.font, size, max_width)?;
+        let paragraphs = self.paragraphs(
+            text,
+            &runs,
+            ShapeParams {
+                font: options.font,
+                size,
+                cache,
+            },
+            max_width,
+        )?;
         let max_lines = allowed_lines(options, line_height);
 
         let mut lines = keep_lines(&paragraphs, max_lines);
@@ -428,12 +454,12 @@ impl FontLibrary {
         body: &str,
         start: usize,
         runs: &[CleanRun],
-        font: FontId,
-        size: f32,
+        params: ShapeParams,
     ) -> Option<ParagraphData> {
+        let ShapeParams { font, size, cache } = params;
         let size_bits = size.to_bits();
         let epoch = self.epoch();
-        if runs.is_empty() {
+        if cache && runs.is_empty() {
             let lookup = MemoKeyRef {
                 font,
                 size: size_bits,
@@ -459,7 +485,8 @@ impl FontLibrary {
 
         styled::mark_breaks(&mut breaks, &pieces);
 
-        if runs.is_empty()
+        if cache
+            && runs.is_empty()
             && glyph_runs.iter().all(|run| *run == 0)
             && placeholders.iter().all(|placeholder| !placeholder)
         {
@@ -524,8 +551,7 @@ impl FontLibrary {
         &self,
         text: &str,
         runs: &[CleanRun],
-        font: FontId,
-        size: f32,
+        params: ShapeParams,
         max_width: f32,
     ) -> Option<Vec<Paragraph>> {
         let mut paragraphs = Vec::new();
@@ -535,7 +561,7 @@ impl FontLibrary {
             let after_piece = start + piece.len();
             let body = piece.strip_suffix('\r').unwrap_or(piece);
 
-            let data = self.shaped_paragraph(text, body, start, runs, font, size)?;
+            let data = self.shaped_paragraph(text, body, start, runs, params)?;
             let lines = wrap(data.breaks(), max_width);
 
             paragraphs.push(Paragraph {
@@ -1148,5 +1174,36 @@ impl TextLayout {
         }
 
         rects
+    }
+}
+
+/// Parameters for shaping a paragraph inside [`FontLibrary::paragraphs`].
+#[derive(Clone, Copy)]
+struct ShapeParams {
+    font: FontId,
+    size: f32,
+    cache: bool,
+}
+
+#[cfg(test)]
+mod uncached_tests {
+    use super::*;
+
+    #[test]
+    fn layout_uncached_shapes_text_without_growing_the_shaping_memo() {
+        let (library, font, _) = crate::tests::library();
+        let options = LayoutOptions::new(font, 14.0);
+
+        let uncached = library
+            .layout_uncached("fps 75.0 · mem 340 MB", &options)
+            .expect("uncached layout");
+        assert!(!uncached.lines.is_empty());
+        assert_eq!(library.shaping.entries.lock().unwrap().len(), 0);
+
+        let cached = library
+            .layout("fps 75.0 · mem 340 MB", &options)
+            .expect("cached layout");
+        assert_eq!(uncached.width(), cached.width());
+        assert_eq!(library.shaping.entries.lock().unwrap().len(), 1);
     }
 }
