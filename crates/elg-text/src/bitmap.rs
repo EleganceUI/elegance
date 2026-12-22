@@ -72,9 +72,17 @@ impl FontLibrary {
             return None;
         }
 
-        let decoded = image::load_from_memory_with_format(picture.data, image::ImageFormat::Png)
-            .ok()?
-            .to_rgba8();
+        let mut reader = image::ImageReader::with_format(
+            std::io::Cursor::new(picture.data),
+            image::ImageFormat::Png,
+        );
+        let mut limits = image::Limits::default();
+        limits.max_image_width = Some(MAX_SIDE);
+        limits.max_image_height = Some(MAX_SIDE);
+        limits.max_alloc = Some(u64::from(MAX_SIDE) * u64::from(MAX_SIDE) * 8);
+        reader.limits(limits);
+
+        let decoded = reader.decode().ok()?.to_rgba8();
         let (width, height) = decoded.dimensions();
 
         if width == 0 || height == 0 || width > MAX_SIDE || height > MAX_SIDE {

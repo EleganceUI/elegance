@@ -10,6 +10,9 @@ use std::path::Path;
 /// What a face read from a file may come to (32 MiB) before only some of its pictures are read.
 pub(crate) const FONT_BUDGET: u64 = 32 * 1024 * 1024;
 
+/// Hard upper bound on reading any single non-`sbix` font file into memory (128 MiB).
+const MAX_FONT_FILE: u64 = 128 * 1024 * 1024;
+
 /// The most tables a face is read with, and the most faces a collection is taken to have.
 const MOST_TABLES: u16 = 128;
 const MOST_FACES: u32 = 1024;
@@ -25,20 +28,31 @@ struct Table {
     length: u64,
 }
 
+fn read_whole_bounded(file: &mut File, limit: u64) -> io::Result<Vec<u8>> {
+    file.seek(SeekFrom::Start(0))?;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(invalid("a font file is larger than the read limit"));
+    }
+    Ok(bytes)
+}
+
 /// The bytes of the face `index` of the font at `path`: the file, or for a face of pictures larger than `budget`, a
 /// collection whose face `index` is that face with one strike of pictures.
 pub(crate) fn read_font_file(path: &Path, index: u32, budget: u64) -> io::Result<Vec<u8>> {
     let mut file = File::open(path)?;
     let size = file.metadata()?.len();
+    let max_read = MAX_FONT_FILE.max(budget.min(MAX_FONT_FILE));
 
     if size <= budget {
-        return std::fs::read(path);
+        return read_whole_bounded(&mut file, max_read);
     }
 
-    // What cannot be made smaller is read as it is, and is the font's to fail on.
+    // What cannot be made smaller is read as it is up to the hard limit, and is the font's to fail on.
     match smaller_face(&mut file, size, index, budget)? {
         Some(bytes) => Ok(bytes),
-        None => std::fs::read(path),
+        None => read_whole_bounded(&mut file, max_read),
     }
 }
 
@@ -78,27 +92,47 @@ fn smaller_face(
     index: u32,
     budget: u64,
 ) -> io::Result<Option<Vec<u8>>> {
-    let (version, tables) = directory(file, size, index)?;
+    let (version, raw_tables) = directory(file, size, index)?;
+    // Deduplicate tags so crafted files cannot alias the same table offset 128x into RAM.
+    let mut tables: Vec<Table> = Vec::with_capacity(raw_tables.len());
+    for table in raw_tables {
+        if !tables.iter().any(|seen| seen.tag == table.tag) {
+            tables.push(table);
+        }
+    }
     let Some(sbix) = tables.iter().find(|table| table.tag == SBIX).copied() else {
         return Ok(None);
     };
-    let rest: u64 = tables
-        .iter()
-        .filter(|table| table.tag != SBIX)
-        .map(|table| table.length)
-        .sum();
+    let mut rest = 0_u64;
+    let table_cap = MAX_FONT_FILE.max(budget.min(MAX_FONT_FILE));
+    for table in tables.iter().filter(|table| table.tag != SBIX) {
+        rest = rest
+            .checked_add(table.length)
+            .ok_or_else(|| invalid("tables exceed size limit"))?;
+        if rest > table_cap {
+            return Err(invalid("non-sbix tables exceed font read limit"));
+        }
+    }
     let maxp = tables
         .iter()
         .find(|table| table.tag == MAXP)
         .ok_or_else(|| invalid("no maxp"))?;
     let glyphs = u16_at(&read_at(file, maxp.offset, 6.min(maxp.length), size)?, 4)
         .ok_or_else(|| invalid("a short maxp"))?;
-    let strike = one_strike(file, size, sbix, glyphs, budget.saturating_sub(rest))?;
+    let mut strike = Some(one_strike(
+        file,
+        size,
+        sbix,
+        glyphs,
+        budget.saturating_sub(rest),
+    )?);
     let mut read = Vec::with_capacity(tables.len());
 
     for table in &tables {
         let bytes = if table.tag == SBIX {
-            strike.clone()
+            strike
+                .take()
+                .ok_or_else(|| invalid("duplicate sbix table"))?
         } else {
             read_at(file, table.offset, table.length, size)?
         };
@@ -106,7 +140,7 @@ fn smaller_face(
         read.push((table.tag, bytes));
     }
 
-    Ok(Some(collection(version, &read, index)))
+    Ok(Some(collection(version, &read, index)?))
 }
 
 /// The version of the face `index` and its tables, of a font file or a collection of them.
@@ -192,7 +226,11 @@ fn one_strike(
     let pictures = read_at(file, start + u64::from(places[0]), *length, size)?;
 
     // The table: its header, one strike at 12, and the places of the pictures from the strike's start.
-    let first_picture = 4 + 4 * places.len() as u32;
+    let first_picture = u32::try_from(places.len())
+        .ok()
+        .and_then(|n| n.checked_mul(4))
+        .and_then(|n| n.checked_add(4))
+        .ok_or_else(|| invalid("sbix glyph table too large"))?;
     let mut table = Vec::with_capacity(12 + first_picture as usize + pictures.len());
 
     table.extend_from_slice(&header[..4]);
@@ -201,8 +239,12 @@ fn one_strike(
     table.extend_from_slice(&ppem.to_be_bytes());
     table.extend_from_slice(&head[2..4]);
 
-    for place in &places {
-        table.extend_from_slice(&(first_picture + place - places[0]).to_be_bytes());
+    for &place in &places {
+        let rel = place
+            .checked_sub(places[0])
+            .and_then(|delta| first_picture.checked_add(delta))
+            .ok_or_else(|| invalid("sbix picture offset overflow"))?;
+        table.extend_from_slice(&rel.to_be_bytes());
     }
 
     table.extend_from_slice(&pictures);
@@ -212,22 +254,35 @@ fn one_strike(
 
 /// A collection of `index + 1` faces that are all one, which has `tables`: so that the face is found by the index it
 /// had in its file.
-fn collection(version: u32, tables: &[([u8; 4], Vec<u8>)], index: u32) -> Vec<u8> {
-    let faces = index + 1;
-    let directory = 12 + 4 * faces as usize;
-    let mut offset = directory + 12 + 16 * tables.len();
+fn collection(version: u32, tables: &[([u8; 4], Vec<u8>)], index: u32) -> io::Result<Vec<u8>> {
+    let faces = index
+        .checked_add(1)
+        .ok_or_else(|| invalid("collection face index overflow"))?;
+    let directory = 12usize
+        .checked_add(
+            (faces as usize)
+                .checked_mul(4)
+                .ok_or_else(|| invalid("directory overflow"))?,
+        )
+        .ok_or_else(|| invalid("directory overflow"))?;
+    let mut offset = directory
+        .checked_add(12)
+        .and_then(|o| o.checked_add(tables.len().checked_mul(16)?))
+        .ok_or_else(|| invalid("table directory overflow"))?;
     let mut bytes = Vec::new();
 
     bytes.extend_from_slice(b"ttcf");
     bytes.extend_from_slice(&0x0001_0000_u32.to_be_bytes());
     bytes.extend_from_slice(&faces.to_be_bytes());
 
+    let directory_u32 =
+        u32::try_from(directory).map_err(|_| invalid("directory offset overflow"))?;
     for _ in 0..faces {
-        bytes.extend_from_slice(&(directory as u32).to_be_bytes());
+        bytes.extend_from_slice(&directory_u32.to_be_bytes());
     }
 
     // The header of the face, with the numbers that help a binary search of its records.
-    let count = tables.len() as u16;
+    let count = u16::try_from(tables.len()).map_err(|_| invalid("too many tables"))?;
     let power = if count == 0 {
         0
     } else {
@@ -246,11 +301,15 @@ fn collection(version: u32, tables: &[([u8; 4], Vec<u8>)], index: u32) -> Vec<u8
     sorted.sort_by_key(|(tag, _)| *tag);
 
     for (tag, table) in &sorted {
+        let offset_u32 = u32::try_from(offset).map_err(|_| invalid("table offset overflow"))?;
+        let len_u32 = u32::try_from(table.len()).map_err(|_| invalid("table length overflow"))?;
         bytes.extend_from_slice(tag);
         bytes.extend_from_slice(&checksum(table).to_be_bytes());
-        bytes.extend_from_slice(&(offset as u32).to_be_bytes());
-        bytes.extend_from_slice(&(table.len() as u32).to_be_bytes());
-        offset += table.len().next_multiple_of(4);
+        bytes.extend_from_slice(&offset_u32.to_be_bytes());
+        bytes.extend_from_slice(&len_u32.to_be_bytes());
+        offset = offset
+            .checked_add(table.len().next_multiple_of(4))
+            .ok_or_else(|| invalid("table offset overflow"))?;
     }
 
     for (_, table) in &sorted {
@@ -258,7 +317,7 @@ fn collection(version: u32, tables: &[([u8; 4], Vec<u8>)], index: u32) -> Vec<u8
         bytes.resize(bytes.len().next_multiple_of(4), 0);
     }
 
-    bytes
+    Ok(bytes)
 }
 
 fn checksum(table: &[u8]) -> u32 {
@@ -341,7 +400,7 @@ mod tests {
             }
         }
 
-        collection(0x0001_0000, &tables, 1)
+        collection(0x0001_0000, &tables, 1).unwrap()
     }
 
     fn picture_size(font: Vec<u8>) -> u16 {
