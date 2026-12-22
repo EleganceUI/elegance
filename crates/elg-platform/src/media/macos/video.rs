@@ -1,17 +1,20 @@
 //! Video on macOS: an `AVPlayer` decodes, plays the sound and keeps it in time, and an `AVPlayerItemVideoOutput`
-//! gives its pictures as NV12, which a thread of the engine takes as they are due and pushes to the player's feed.
-//! The same thread watches what the player says: when the item is ready (its length), when it failed, and when it
-//! played to its end.
+//! gives its pictures as NV12, which a dedicated thread owns exclusively and pushes to the player's feed.
+//! All `AVPlayer` / `AVPlayerItem` calls are serialized onto that single worker thread via a command channel,
+//! and end-of-playback is observed via `AVPlayerItemDidPlayToEndTimeNotification`.
 
 use super::{CACurrentMediaTime, CMTime, CVBuffer, CVPixelBufferRelease, frame_of, nv12_settings};
+use block2::RcBlock;
 use elg_core::log_warning;
 use elg_media::{EngineHost, VideoEngine};
 use objc2::msg_send;
 use objc2::rc::{Allocated, Retained, autoreleasepool};
-use objc2::runtime::{AnyClass, AnyObject, Bool};
-use objc2_foundation::NSString;
+use objc2::runtime::{AnyClass, AnyObject, Bool, ProtocolObject};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSString};
+use std::ptr::NonNull;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -22,36 +25,49 @@ const PAUSED_WAIT: Duration = Duration::from_millis(30);
 /// `AVPlayerItemStatusReadyToPlay` and `AVPlayerItemStatusFailed`.
 const READY: isize = 1;
 const FAILED: isize = 2;
-/// How close to its end a player that stopped by itself is taken to have played to it, in seconds.
-const END_SLACK: f64 = 0.1;
 
-/// The objects of AVFoundation that the engine and its thread share.
+/// Commands sent from `AvVideo` to the single worker thread that owns `AVPlayer` and `AVPlayerItem`.
+enum Command {
+    Play,
+    Pause,
+    Seek(f64),
+    Volume(f32),
+    Muted(bool),
+    Looping(bool),
+    Stop,
+}
+
+/// The AVFoundation objects owned exclusively by the single worker thread (never shared concurrently).
 struct Objects {
     player: Retained<AnyObject>,
     item: Retained<AnyObject>,
     output: Retained<AnyObject>,
+    end_observer: Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
 }
 
-// SAFETY: AVPlayer, its item and the video output are used from more than one thread as AVFoundation allows: the
-// output is made to be asked for pictures on a thread of the display, and the player is told to play, pause and seek
-// and read from any thread.
+// SAFETY: `Objects` is transferred once to the dedicated worker thread (or created there) and
+// never accessed concurrently (`Sync` is intentionally NOT implemented).
 unsafe impl Send for Objects {}
-// SAFETY: as above.
-unsafe impl Sync for Objects {}
 
-/// What the engine and its thread share.
+impl Drop for Objects {
+    fn drop(&mut self) {
+        if let Some(observer) = self.end_observer.take() {
+            let center = NSNotificationCenter::defaultCenter();
+            // SAFETY: `observer` was returned by `addObserverForName_object_queue_usingBlock`.
+            unsafe { center.removeObserver(&observer) };
+        }
+    }
+}
+
+/// Atomic state shared between `AvVideo` and its dedicated worker thread.
 struct Shared {
-    objects: Objects,
-    looping: AtomicBool,
-    /// It was asked to play, and has not been paused or played to its end since.
-    playing: AtomicBool,
-    /// It played to its end and was not asked to start over.
     ended: AtomicBool,
-    /// A picture is wanted though the player has not said that a new one is due: the first, and after a seek.
-    wants_picture: AtomicBool,
-    stop: AtomicBool,
+    /// Set by the `AVPlayerItemDidPlayToEndTimeNotification` observer.
+    notified_end: AtomicBool,
     /// The length in seconds, as the bits of an f64, 0 until it is known.
     duration: AtomicU64,
+    /// The latest playback position in seconds, as the bits of an f64 (`f64::NAN` when unknown).
+    position: AtomicU64,
 }
 
 impl Shared {
@@ -59,38 +75,10 @@ impl Shared {
         f64::from_bits(self.duration.load(Ordering::Acquire))
     }
 
-    fn current_time(&self) -> Option<f64> {
-        // SAFETY: a property of AVPlayer.
-        let time: CMTime = unsafe { msg_send![&self.objects.player, currentTime] };
+    fn position(&self) -> Option<f64> {
+        let value = f64::from_bits(self.position.load(Ordering::Acquire));
 
-        time.seconds()
-    }
-
-    fn seek(&self, seconds: f64) {
-        let time = CMTime::from_seconds(seconds);
-
-        // SAFETY: a method of AVPlayer; the tolerances of zero make the seek exact.
-        unsafe {
-            let _: () = msg_send![
-                &self.objects.player,
-                seekToTime: time,
-                toleranceBefore: CMTime::ZERO,
-                toleranceAfter: CMTime::ZERO
-            ];
-        }
-
-        self.wants_picture.store(true, Ordering::Release);
-    }
-
-    fn set_rate(&self, playing: bool) {
-        // SAFETY: methods of AVPlayer.
-        unsafe {
-            if playing {
-                let _: () = msg_send![&self.objects.player, play];
-            } else {
-                let _: () = msg_send![&self.objects.player, pause];
-            }
-        }
+        value.is_finite().then_some(value)
     }
 }
 
@@ -98,6 +86,7 @@ impl Shared {
 pub struct AvVideo {
     url: String,
     shared: Arc<Shared>,
+    commands: Sender<Command>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -117,7 +106,7 @@ fn url_of(source: &str) -> Option<Retained<AnyObject>> {
 }
 
 /// The player of `url`, its item and the output of its pictures, the output added to the item.
-fn objects_for(url: &AnyObject) -> Option<Objects> {
+fn objects_for(url: &AnyObject, shared: &Arc<Shared>) -> Option<Objects> {
     let item_class = AnyClass::get(c"AVPlayerItem")?;
     let player_class = AnyClass::get(c"AVPlayer")?;
     let output_class = AnyClass::get(c"AVPlayerItemVideoOutput")?;
@@ -136,11 +125,28 @@ fn objects_for(url: &AnyObject) -> Option<Objects> {
 
         let player: Option<Retained<AnyObject>> =
             msg_send![player_class, playerWithPlayerItem: &*item];
+        let player = player?;
+
+        let center = NSNotificationCenter::defaultCenter();
+        let name = NSString::from_str("AVPlayerItemDidPlayToEndTimeNotification");
+        let flag = Arc::downgrade(shared);
+        let block = RcBlock::new(move |_: NonNull<NSNotification>| {
+            if let Some(shared) = flag.upgrade() {
+                shared.notified_end.store(true, Ordering::Release);
+            }
+        });
+        let end_observer = center.addObserverForName_object_queue_usingBlock(
+            Some(&name),
+            Some(&item),
+            None,
+            &block,
+        );
 
         Some(Objects {
-            player: player?,
+            player,
             item,
             output,
+            end_observer: Some(end_observer),
         })
     }
 }
@@ -148,28 +154,31 @@ fn objects_for(url: &AnyObject) -> Option<Objects> {
 impl AvVideo {
     /// Opens `url`, which is a full path or a URL, paused. What goes wrong afterwards is told to `host`.
     pub fn open(url: &str, host: EngineHost) -> Result<Self, String> {
+        let shared = Arc::new(Shared {
+            ended: AtomicBool::new(false),
+            notified_end: AtomicBool::new(false),
+            duration: AtomicU64::new(0),
+            position: AtomicU64::new(f64::NAN.to_bits()),
+        });
         let objects = autoreleasepool(|_| {
             let address = url_of(url)?;
 
-            objects_for(&address)
+            objects_for(&address, &shared)
         })
         .ok_or_else(|| {
             format!("can't play {url}: not a valid file path or URL, or AVFoundation is missing")
         })?;
-        let shared = Arc::new(Shared {
-            objects,
-            looping: AtomicBool::new(false),
-            playing: AtomicBool::new(false),
-            ended: AtomicBool::new(false),
-            wants_picture: AtomicBool::new(true),
-            stop: AtomicBool::new(false),
-            duration: AtomicU64::new(0),
-        });
+        let (commands, receiver) = mpsc::channel();
         let watcher = Watcher {
+            objects,
             shared: shared.clone(),
             host,
             url: url.to_owned(),
+            commands: receiver,
             ready: false,
+            playing: false,
+            looping: false,
+            wants_picture: true,
         };
         let thread = std::thread::Builder::new()
             .name("Elegance video".to_owned())
@@ -179,6 +188,7 @@ impl AvVideo {
         Ok(Self {
             url: url.to_owned(),
             shared,
+            commands,
             thread: Some(thread),
         })
     }
@@ -186,10 +196,9 @@ impl AvVideo {
 
 impl Drop for AvVideo {
     fn drop(&mut self) {
-        self.shared.set_rate(false);
-        self.shared.stop.store(true, Ordering::Release);
+        let _ = self.commands.send(Command::Stop);
 
-        // The thread pushes no picture after it ends.
+        // The thread pauses, removes its notification observer, and pushes no picture after it ends.
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -198,29 +207,21 @@ impl Drop for AvVideo {
 
 impl VideoEngine for AvVideo {
     fn play(&mut self) {
-        if self.shared.ended.swap(false, Ordering::AcqRel) {
-            self.shared.seek(0.0);
-        }
-
-        self.shared.playing.store(true, Ordering::Release);
-        self.shared.set_rate(true);
+        let _ = self.commands.send(Command::Play);
     }
 
     fn pause(&mut self) {
-        self.shared.playing.store(false, Ordering::Release);
-        self.shared.set_rate(false);
+        let _ = self.commands.send(Command::Pause);
     }
 
     fn seek(&mut self, seconds: f64) {
-        self.shared.ended.store(false, Ordering::Release);
-
         let seconds = if seconds.is_finite() {
             seconds.max(0.0)
         } else {
             0.0
         };
 
-        self.shared.seek(seconds);
+        let _ = self.commands.send(Command::Seek(seconds));
     }
 
     fn set_volume(&mut self, volume: f32) {
@@ -230,21 +231,15 @@ impl VideoEngine for AvVideo {
             1.0
         };
 
-        // SAFETY: a property of AVPlayer.
-        unsafe {
-            let _: () = msg_send![&self.shared.objects.player, setVolume: volume];
-        }
+        let _ = self.commands.send(Command::Volume(volume));
     }
 
     fn set_muted(&mut self, muted: bool) {
-        // SAFETY: a property of AVPlayer.
-        unsafe {
-            let _: () = msg_send![&self.shared.objects.player, setMuted: Bool::new(muted)];
-        }
+        let _ = self.commands.send(Command::Muted(muted));
     }
 
     fn set_looping(&mut self, looping: bool) {
-        self.shared.looping.store(looping, Ordering::Release);
+        let _ = self.commands.send(Command::Looping(looping));
     }
 
     fn position(&self) -> Option<f64> {
@@ -252,7 +247,7 @@ impl VideoEngine for AvVideo {
             return Some(self.shared.duration());
         }
 
-        autoreleasepool(|_| self.shared.current_time())
+        self.shared.position()
     }
 }
 
@@ -262,23 +257,137 @@ impl std::fmt::Debug for AvVideo {
     }
 }
 
-/// Watches the player on a thread of its own, takes its pictures and tells the host what it says.
+/// Owns the `AVPlayer` exclusively on one thread, handles commands, takes pictures, and reports state.
 struct Watcher {
+    objects: Objects,
     shared: Arc<Shared>,
     host: EngineHost,
     url: String,
+    commands: mpsc::Receiver<Command>,
     ready: bool,
+    playing: bool,
+    looping: bool,
+    wants_picture: bool,
 }
 
 impl Watcher {
+    fn current_time(&self) -> Option<f64> {
+        // SAFETY: a property of AVPlayer, called exclusively on this thread.
+        let time: CMTime = unsafe { msg_send![&self.objects.player, currentTime] };
+
+        time.seconds()
+    }
+
+    fn seek_to(&mut self, seconds: f64) {
+        let time = CMTime::from_seconds(seconds);
+
+        // SAFETY: a method of AVPlayer, called exclusively on this thread.
+        unsafe {
+            let _: () = msg_send![
+                &self.objects.player,
+                seekToTime: time,
+                toleranceBefore: CMTime::ZERO,
+                toleranceAfter: CMTime::ZERO
+            ];
+        }
+
+        self.wants_picture = true;
+        self.shared
+            .position
+            .store(seconds.to_bits(), Ordering::Release);
+    }
+
+    fn set_rate(&self, playing: bool) {
+        // SAFETY: methods of AVPlayer, called exclusively on this thread.
+        unsafe {
+            if playing {
+                let _: () = msg_send![&self.objects.player, play];
+            } else {
+                let _: () = msg_send![&self.objects.player, pause];
+            }
+        }
+    }
+
+    /// Handles a single command; returns `false` when the thread should stop.
+    fn handle(&mut self, command: Command) -> bool {
+        match command {
+            Command::Play => {
+                if self.shared.ended.swap(false, Ordering::AcqRel) {
+                    self.seek_to(0.0);
+                }
+                self.shared.notified_end.store(false, Ordering::Release);
+                self.playing = true;
+                self.set_rate(true);
+            }
+            Command::Pause => {
+                self.playing = false;
+                self.set_rate(false);
+            }
+            Command::Seek(seconds) => {
+                self.shared.ended.store(false, Ordering::Release);
+                self.shared.notified_end.store(false, Ordering::Release);
+                self.seek_to(seconds);
+            }
+            Command::Volume(volume) => {
+                // SAFETY: a property of AVPlayer, called exclusively on this thread.
+                unsafe {
+                    let _: () = msg_send![&self.objects.player, setVolume: volume];
+                }
+            }
+            Command::Muted(muted) => {
+                // SAFETY: a property of AVPlayer, called exclusively on this thread.
+                unsafe {
+                    let _: () = msg_send![&self.objects.player, setMuted: Bool::new(muted)];
+                }
+            }
+            Command::Looping(looping) => {
+                self.looping = looping;
+            }
+            Command::Stop => {
+                self.playing = false;
+                self.set_rate(false);
+                return false;
+            }
+        }
+
+        true
+    }
+
     fn run(mut self) {
-        while !self.shared.stop.load(Ordering::Acquire) {
+        loop {
+            let wait = if self.playing {
+                PLAYING_WAIT
+            } else {
+                PAUSED_WAIT
+            };
+
+            match self.commands.recv_timeout(wait) {
+                Ok(command) => {
+                    if !self.handle(command) {
+                        return;
+                    }
+                    while let Ok(command) = self.commands.try_recv() {
+                        if !self.handle(command) {
+                            return;
+                        }
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.set_rate(false);
+                    return;
+                }
+            }
+
             let failed = autoreleasepool(|_| {
                 let failed = self.look_at_the_item();
 
                 if !failed {
+                    if let Some(at) = self.current_time() {
+                        self.shared.position.store(at.to_bits(), Ordering::Release);
+                    }
                     self.take_picture();
-                    self.look_for_the_end();
+                    self.handle_end();
                 }
 
                 failed
@@ -287,14 +396,6 @@ impl Watcher {
             if failed {
                 return;
             }
-
-            let wait = if self.shared.playing.load(Ordering::Acquire) {
-                PLAYING_WAIT
-            } else {
-                PAUSED_WAIT
-            };
-
-            std::thread::sleep(wait);
         }
     }
 
@@ -304,7 +405,7 @@ impl Watcher {
             return false;
         }
 
-        let item = &self.shared.objects.item;
+        let item = &self.objects.item;
         // SAFETY: a property of AVPlayerItem.
         let status: isize = unsafe { msg_send![item, status] };
 
@@ -350,14 +451,14 @@ impl Watcher {
 
     /// Pushes the picture that is due now, if the output has a new one, or the one at the player's time when one is
     /// wanted while it is paused.
-    fn take_picture(&self) {
-        let output = &self.shared.objects.output;
+    fn take_picture(&mut self) {
+        let output = &self.objects.output;
         // SAFETY: methods of AVPlayerItemVideoOutput, which gives a pixel buffer that this owns (`copy`) and
         // releases.
         unsafe {
             let time: CMTime = msg_send![output, itemTimeForHostTime: CACurrentMediaTime()];
             let due: Bool = msg_send![output, hasNewPixelBufferForItemTime: time];
-            let wanted = self.ready && self.shared.wants_picture.load(Ordering::Acquire);
+            let wanted = self.ready && self.wants_picture;
 
             if !due.as_bool() && !wanted {
                 return;
@@ -366,7 +467,7 @@ impl Watcher {
             let at = if due.as_bool() {
                 time
             } else {
-                msg_send![&self.shared.objects.player, currentTime]
+                msg_send![&self.objects.player, currentTime]
             };
             let buffer: *mut CVBuffer = msg_send![output, copyPixelBufferForItemTime: at, itemTimeForDisplay: std::ptr::null_mut::<CMTime>()];
 
@@ -376,36 +477,29 @@ impl Watcher {
 
             if let Some(frame) = frame_of(buffer) {
                 self.host.frames().push_data(frame);
-                self.shared.wants_picture.store(false, Ordering::Release);
+                self.wants_picture = false;
             }
 
             CVPixelBufferRelease(buffer);
         }
     }
 
-    /// A player that was playing and stopped by itself at the end played to it: it starts over when it loops, and
-    /// says that it stopped when it does not.
-    fn look_for_the_end(&self) {
-        let shared = &self.shared;
-
-        if !self.ready || !shared.playing.load(Ordering::Acquire) {
+    /// Reacts to `AVPlayerItemDidPlayToEndTimeNotification`: restarts when looping, or marks ended.
+    fn handle_end(&mut self) {
+        if !self.shared.notified_end.swap(false, Ordering::AcqRel) {
             return;
         }
 
-        // SAFETY: a property of AVPlayer.
-        let rate: f32 = unsafe { msg_send![&shared.objects.player, rate] };
-        let at = shared.current_time().unwrap_or(0.0);
-
-        if rate != 0.0 || at < shared.duration() - END_SLACK {
+        if !self.playing {
             return;
         }
 
-        if shared.looping.load(Ordering::Acquire) {
-            shared.seek(0.0);
-            shared.set_rate(true);
+        if self.looping {
+            self.seek_to(0.0);
+            self.set_rate(true);
         } else {
-            shared.playing.store(false, Ordering::Release);
-            shared.ended.store(true, Ordering::Release);
+            self.playing = false;
+            self.shared.ended.store(true, Ordering::Release);
             self.host.set_playing(false);
         }
     }

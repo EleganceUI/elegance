@@ -220,9 +220,15 @@ fn menu_of(mtm: MainThreadMarker, icon: TrayId, entries: &[TrayEntry]) -> Retain
 
 /// The picture as an image of AppKit, the height of the menu bar's pictures.
 fn image_of(picture: &elg_render::display::Image) -> Option<Retained<NSImage>> {
-    let (width, height) = (picture.width as usize, picture.height as usize);
+    let width = usize::try_from(picture.width).ok()?;
+    let height = usize::try_from(picture.height).ok()?;
+    let row_bytes = width.checked_mul(4)?;
+    let total_bytes = row_bytes.checked_mul(height)?;
+    let width_isize = isize::try_from(width).ok()?;
+    let height_isize = isize::try_from(height).ok()?;
+    let row_bytes_isize = isize::try_from(row_bytes).ok()?;
 
-    if width == 0 || height == 0 || picture.rgba.len() < width * height * 4 {
+    if width == 0 || height == 0 || picture.rgba.len() < total_bytes {
         return None;
     }
 
@@ -231,14 +237,14 @@ fn image_of(picture: &elg_render::display::Image) -> Option<Retained<NSImage>> {
         NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
             NSBitmapImageRep::alloc(),
             std::ptr::null_mut(),
-            width as isize,
-            height as isize,
+            width_isize,
+            height_isize,
             8,
             4,
             true,
             false,
             NSDeviceRGBColorSpace,
-            (width * 4) as isize,
+            row_bytes_isize,
             32,
         )
     }?;
@@ -248,8 +254,8 @@ fn image_of(picture: &elg_render::display::Image) -> Option<Retained<NSImage>> {
         return None;
     }
 
-    // SAFETY: the bitmap's own pixels, `width * height * 4` bytes, which nothing else holds.
-    let pixels = unsafe { std::slice::from_raw_parts_mut(data, width * height * 4) };
+    // SAFETY: the bitmap's own pixels, `total_bytes` bytes, which nothing else holds.
+    let pixels = unsafe { std::slice::from_raw_parts_mut(data, total_bytes) };
 
     // The bitmap's alpha is premultiplied.
     for (to, from) in pixels.chunks_exact_mut(4).zip(picture.rgba.chunks_exact(4)) {

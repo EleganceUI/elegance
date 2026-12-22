@@ -52,5 +52,6 @@ impl DesktopBackend for MacDesktop {
 
     fn end_session(&self) {
         tray::remove_all();
+        notifications::end_session();
     }
 }

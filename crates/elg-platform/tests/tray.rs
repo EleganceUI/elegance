@@ -280,7 +280,10 @@ fn the_last_copy_of_an_icon_removes_it_and_the_end_of_the_run_removes_those_that
     assert_eq!(*session.fake.removed.lock().unwrap(), [ids[0], ids[1]]);
 
     kept.set_tooltip("late");
+    kept.set_menu(vec![TrayMenuItem::separator()]);
     drop(kept);
 
+    assert!(session.fake.tooltips.lock().unwrap().is_empty());
+    assert!(session.fake.menus.lock().unwrap().is_empty());
     assert_eq!(session.fake.removed.lock().unwrap().len(), 2);
 }
