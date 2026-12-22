@@ -97,10 +97,19 @@ pub(super) fn performance_tab(model: &Rc<Model>) -> View {
                 Text::new(move || {
                     model.perf.with(|p| {
                         let budget = 1000.0 / p.refresh_hz.max(1.0);
-                        format!(
-                            "{} fps shown · {} built · target {:.1} ms ({:.0} Hz)",
-                            p.shown_fps, p.built_fps, budget, p.refresh_hz
-                        )
+                        if p.active && p.active_fps > 0.0 {
+                            format!(
+                                "{:.0} fps · {} shown/s · {} built/s · target {:.1} ms ({:.0} Hz)",
+                                p.active_fps, p.shown_fps, p.built_fps, budget, p.refresh_hz
+                            )
+                        } else if p.shown_fps == 0 && p.built_fps == 0 {
+                            format!("idle · target {:.1} ms ({:.0} Hz)", budget, p.refresh_hz)
+                        } else {
+                            format!(
+                                "idle ({} shown/s · {} built/s) · target {:.1} ms ({:.0} Hz)",
+                                p.shown_fps, p.built_fps, budget, p.refresh_hz
+                            )
+                        }
                     })
                 })
                 .font(Font::platform(11.0, Weight::Regular))
@@ -203,37 +212,88 @@ fn pacing_card(model: &Rc<Model>) -> View {
     card(
         "Frame Pacing",
         vec![
+            metric_row("active fps", {
+                let m = model.clone();
+                Box::new(move || {
+                    m.perf.with(|p| {
+                        if p.sample_count == 0 {
+                            "—".to_owned()
+                        } else {
+                            format!("{:.0} fps", p.active_fps)
+                        }
+                    })
+                })
+            }),
             metric_row("last", {
                 let m = model.clone();
-                Box::new(move || m.perf.with(|p| format!("{:.2} ms", p.last_ms)))
+                Box::new(move || {
+                    m.perf.with(|p| {
+                        if p.sample_count == 0 {
+                            "—".to_owned()
+                        } else {
+                            format!("{:.2} ms", p.last_ms)
+                        }
+                    })
+                })
             }),
             metric_row("avg / med", {
                 let m = model.clone();
                 Box::new(move || {
-                    m.perf
-                        .with(|p| format!("{:.2} / {:.2} ms", p.mean_ms, p.median_ms))
+                    m.perf.with(|p| {
+                        if p.sample_count == 0 {
+                            "—".to_owned()
+                        } else {
+                            format!("{:.2} / {:.2} ms", p.mean_ms, p.median_ms)
+                        }
+                    })
                 })
             }),
             metric_row("worst", {
                 let m = model.clone();
-                Box::new(move || m.perf.with(|p| format!("{:.2} ms", p.worst_ms)))
+                Box::new(move || {
+                    m.perf.with(|p| {
+                        if p.sample_count == 0 {
+                            "—".to_owned()
+                        } else {
+                            format!("{:.2} ms", p.worst_ms)
+                        }
+                    })
+                })
             }),
             metric_row("1% / 0.1% low", {
                 let m = model.clone();
                 Box::new(move || {
-                    m.perf
-                        .with(|p| format!("{:.0} / {:.0} fps", p.low_1_fps, p.low_01_fps))
+                    m.perf.with(|p| {
+                        if p.sample_count == 0 {
+                            "—".to_owned()
+                        } else {
+                            format!("{:.0} / {:.0} fps", p.low_1_fps, p.low_01_fps)
+                        }
+                    })
                 })
             }),
             metric_row("jitter", {
                 let m = model.clone();
-                Box::new(move || m.perf.with(|p| format!("±{:.2} ms", p.jitter_ms)))
+                Box::new(move || {
+                    m.perf.with(|p| {
+                        if p.sample_count == 0 {
+                            "—".to_owned()
+                        } else {
+                            format!("±{:.2} ms", p.jitter_ms)
+                        }
+                    })
+                })
             }),
             metric_row("late frames", {
                 let m = model.clone();
                 Box::new(move || {
-                    m.perf
-                        .with(|p| format!("{} (>{:.1} ms)", p.late_count, p.late_threshold_ms))
+                    m.perf.with(|p| {
+                        if p.sample_count == 0 {
+                            "—".to_owned()
+                        } else {
+                            format!("{} (>{:.1} ms)", p.late_count, p.late_threshold_ms)
+                        }
+                    })
                 })
             }),
         ],

@@ -559,6 +559,15 @@ impl Run<'_> {
         // What effects changed since the turn began is in this turn's frames.
         self.poll_changes();
 
+        // Drop event timestamps from input that changed nothing in this turn (such as hovering
+        // empty space) so they do not stay latched and inflate `held` or `event -> show` latency
+        // for a later unrelated interaction.
+        for live in &mut self.live {
+            if !live.has_changes() {
+                live.event_since = None;
+            }
+        }
+
         set_frame_time(seconds_now());
 
         // What an animated change asks of layout is kept for the windows that have a frame to build, until each has
