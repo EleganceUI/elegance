@@ -145,22 +145,23 @@ impl FeedSender {
     /// Shows a frame that says what its matrix is, and whose bytes may be shared with others.
     pub fn push_data(&self, data: FrameData) {
         let size = Size::new(data.width as f32, data.height as f32);
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
 
         if self.slot.push(data) {
-            self.tell_ui(size, true);
+            self.tell_ui_locked(&mut told, size, true);
         }
     }
 
     /// Shows nothing but black until the next frame.
     pub fn clear(&self) {
+        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+
         self.slot.clear();
-        self.tell_ui(Size::default(), false);
+        self.tell_ui_locked(&mut told, Size::default(), false);
     }
 
     /// Updates the states that the UI thread reads, when they are not what it was told last.
-    fn tell_ui(&self, size: Size, has_frame: bool) {
-        let mut told = self.told.lock().expect("what the UI was told of a feed");
-
+    fn tell_ui_locked(&self, told: &mut (Size, bool), size: Size, has_frame: bool) {
         if told.0 != size {
             self.size.set(size);
         }

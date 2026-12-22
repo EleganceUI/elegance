@@ -8,7 +8,7 @@ use elg_core::{Error, log_error, log_warning};
 use elg_reactive::Binding;
 use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::Duration;
 
@@ -74,10 +74,10 @@ fn open_output(mixer: SharedMixer) -> Option<(cpal::Stream, u32, u16)> {
     let config = supported
         .try_with_sample_rate(wanted.sample_rate())
         .unwrap_or_else(|| supported.with_max_sample_rate());
-    let device_channels = usize::from(config.channels());
+    let device_channels = usize::from(config.channels()).max(1);
     let rate = config.sample_rate().0;
-    let engine_channels = device_channels.min(2);
-    let mut block: Vec<f32> = Vec::new();
+    let engine_channels = device_channels.clamp(1, 2);
+    let mut block: Vec<f32> = Vec::with_capacity(4096 * engine_channels);
     let stream = device
         .build_output_stream(
             &config.config(),
@@ -86,7 +86,7 @@ fn open_output(mixer: SharedMixer) -> Option<(cpal::Stream, u32, u16)> {
 
                 block.resize(frames * engine_channels, 0.0);
 
-                if let Ok(mut mixer) = mixer.lock() {
+                if let Ok(mut mixer) = mixer.try_lock() {
                     mixer.render(&mut block, engine_channels);
                 } else {
                     block.fill(0.0);
@@ -199,7 +199,11 @@ impl Sound {
             return;
         };
         let data = {
-            let mut converted = self.data.converted.lock().expect("a converted sound");
+            let mut converted = self
+                .data
+                .converted
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
 
             converted
                 .get_or_insert_with(|| {
@@ -218,9 +222,21 @@ impl Sound {
             data,
             channels: usize::from(engine.channels),
             position: 0.0,
-            speed: f64::from(options.pitch.max(0.01)),
-            volume: options.volume.max(0.0),
-            pan: options.pan.clamp(-1.0, 1.0),
+            speed: f64::from(if options.pitch.is_finite() {
+                options.pitch.max(0.01)
+            } else {
+                1.0
+            }),
+            volume: if options.volume.is_finite() {
+                options.volume.max(0.0)
+            } else {
+                0.0
+            },
+            pan: if options.pan.is_finite() {
+                options.pan.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            },
         };
 
         if let Ok(mut mixer) = engine.mixer.lock() {
@@ -238,10 +254,9 @@ struct PlayerCore {
     playing: AtomicBool,
     looping: AtomicBool,
     volume: AtomicU32,
-    /// The frames of the output that were played since `base`.
-    played: AtomicU64,
-    /// Where `played` counts from, in seconds, as the bits of an f64.
-    base: AtomicU64,
+    /// `(base_seconds, played_frames)` updated together under a single lock so seeks never tear
+    /// between `base` and `played`.
+    clock: Mutex<(f64, u64)>,
     /// The file is over, and nothing more will come.
     finished: AtomicBool,
     seek: Mutex<Option<f64>>,
@@ -251,9 +266,9 @@ struct PlayerCore {
 
 impl PlayerCore {
     fn time(&self) -> f64 {
-        let base = f64::from_bits(self.base.load(Ordering::Acquire));
-        let played = self.played.load(Ordering::Acquire) as f64 / f64::from(self.rate.max(1));
-        let duration = *self.duration.lock().expect("a duration");
+        let (base, played_frames) = *self.clock.lock().unwrap_or_else(|e| e.into_inner());
+        let played = played_frames as f64 / f64::from(self.rate.max(1));
+        let duration = *self.duration.lock().unwrap_or_else(|e| e.into_inner());
 
         let time = base + played;
 
@@ -266,14 +281,15 @@ impl PlayerCore {
     }
 
     fn set_time(&self, seconds: f64) {
-        self.base.store(seconds.to_bits(), Ordering::Release);
-        self.played.store(0, Ordering::Release);
+        *self.clock.lock().unwrap_or_else(|e| e.into_inner()) = (seconds, 0);
     }
 }
 
 /// The player's place in the mixer: it takes what the decoder queued.
 struct PlayerSource {
     core: Weak<PlayerCore>,
+    /// Frames played while `clock` was contended on the RT thread, flushed on the next turn.
+    unflushed_frames: u64,
 }
 
 impl Source for PlayerSource {
@@ -287,7 +303,9 @@ impl Source for PlayerSource {
         }
 
         let volume = f32::from_bits(core.volume.load(Ordering::Relaxed));
-        let mut queue = core.queue.lock().expect("a player queue");
+        let Ok(mut queue) = core.queue.try_lock() else {
+            return true;
+        };
         let mut frames = 0_u64;
 
         for frame in out.chunks_exact_mut(channels) {
@@ -305,7 +323,16 @@ impl Source for PlayerSource {
         let empty = queue.is_empty();
 
         drop(queue);
-        core.played.fetch_add(frames, Ordering::AcqRel);
+
+        let total_frames = self.unflushed_frames + frames;
+        if total_frames > 0 {
+            if let Ok(mut clock) = core.clock.try_lock() {
+                clock.1 += total_frames;
+                self.unflushed_frames = 0;
+            } else {
+                self.unflushed_frames = total_frames;
+            }
+        }
         core.wake.notify_one();
 
         // Over: the file has been read to its end and what was read has been heard.
@@ -321,30 +348,32 @@ impl Source for PlayerSource {
 fn decode_for(core: Arc<PlayerCore>, mut opened: Opened) {
     let mut resampler = Resampler::new(opened.rate, core.rate, core.channels as u16);
     let ahead = core.rate as usize * core.channels;
+    let mut decoded_since_seek = false;
 
     loop {
         if core.closed.load(Ordering::Acquire) {
             return;
         }
 
-        let sought = core.seek.lock().expect("a seek").take();
+        let sought = core.seek.lock().unwrap_or_else(|e| e.into_inner()).take();
 
         if let Some(seconds) = sought {
             opened.seek(seconds);
             resampler.reset();
-            core.queue.lock().expect("a player queue").clear();
+            decoded_since_seek = false;
+            core.queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
             core.set_time(seconds);
             core.finished.store(false, Ordering::Release);
         }
 
         let wanted = {
-            let queue = core.queue.lock().expect("a player queue");
+            let queue = core.queue.lock().unwrap_or_else(|e| e.into_inner());
 
             !core.finished.load(Ordering::Acquire) && queue.len() < ahead
         };
 
         if !wanted {
-            let guard = core.queue.lock().expect("a player queue");
+            let guard = core.queue.lock().unwrap_or_else(|e| e.into_inner());
             let _ = core.wake.wait_timeout(guard, Duration::from_millis(20));
 
             continue;
@@ -352,14 +381,21 @@ fn decode_for(core: Arc<PlayerCore>, mut opened: Opened) {
 
         match opened.next() {
             Some(packet) => {
+                decoded_since_seek = true;
                 let mixed = remix(&packet, opened.channels, core.channels as u16);
                 let mut out = Vec::new();
 
                 resampler.process(&mixed, &mut out);
-                core.queue.lock().expect("a player queue").extend(out);
+                core.queue
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend(out);
             }
-            None if core.looping.load(Ordering::Acquire) => {
-                opened.seek(0.0);
+            None if core.looping.load(Ordering::Acquire)
+                && decoded_since_seek
+                && opened.seek(0.0) =>
+            {
+                decoded_since_seek = false;
                 resampler.reset();
             }
             None => core.finished.store(true, Ordering::Release),
@@ -378,7 +414,7 @@ struct Published {
 impl Published {
     fn publish(&self) {
         let now = (self.core.playing.load(Ordering::Acquire), self.core.time());
-        let mut last = self.last.lock().expect("what was published");
+        let mut last = self.last.lock().unwrap_or_else(|e| e.into_inner());
 
         if last.0 != now.0 {
             self.playing.set(now.0);
@@ -425,7 +461,7 @@ fn ticker_ref() -> &'static Ticker {
 fn tick(ticker: &'static Ticker) {
     loop {
         let alive: Vec<Arc<Published>> = {
-            let mut players = ticker.players.lock().expect("the players");
+            let mut players = ticker.players.lock().unwrap_or_else(|e| e.into_inner());
 
             players.retain(|player| player.strong_count() > 0);
 
@@ -440,7 +476,7 @@ fn tick(ticker: &'static Ticker) {
             player.publish();
         }
 
-        let guard = ticker.players.lock().expect("the players");
+        let guard = ticker.players.lock().unwrap_or_else(|e| e.into_inner());
 
         if any_playing {
             let _ = ticker.wake.wait_timeout(guard, Duration::from_millis(66));
@@ -523,8 +559,7 @@ impl AudioPlayer {
             playing: AtomicBool::new(false),
             looping: AtomicBool::new(false),
             volume: AtomicU32::new(1.0_f32.to_bits()),
-            played: AtomicU64::new(0),
-            base: AtomicU64::new(0.0_f64.to_bits()),
+            clock: Mutex::new((0.0, 0)),
             finished: AtomicBool::new(false),
             seek: Mutex::new(None),
             closed: AtomicBool::new(false),
@@ -542,6 +577,7 @@ impl AudioPlayer {
         if let Ok(mut mixer) = engine.mixer.lock() {
             mixer.add(Box::new(PlayerSource {
                 core: Arc::downgrade(&core),
+                unflushed_frames: 0,
             }));
         }
 
@@ -554,7 +590,7 @@ impl AudioPlayer {
         ticker()
             .players
             .lock()
-            .expect("the players")
+            .unwrap_or_else(|e| e.into_inner())
             .push(Arc::downgrade(&published));
 
         Self {
@@ -577,7 +613,11 @@ impl AudioPlayer {
         };
 
         if core.finished.load(Ordering::Acquire)
-            && core.queue.lock().expect("a player queue").is_empty()
+            && core
+                .queue
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .is_empty()
         {
             self.seek(0.0);
         }
@@ -622,28 +662,33 @@ impl AudioPlayer {
         let Some(core) = &self.inner.core else {
             return;
         };
-        let seconds = if seconds.is_nan() { 0.0 } else { seconds };
-        let duration = *core.duration.lock().expect("a duration");
-        let seconds = if duration > 0.0 {
+        let duration = *core.duration.lock().unwrap_or_else(|e| e.into_inner());
+        let seconds = if !seconds.is_finite() {
+            if seconds.is_sign_positive() && seconds.is_infinite() {
+                duration.max(0.0)
+            } else {
+                0.0
+            }
+        } else if duration > 0.0 {
             seconds.clamp(0.0, duration)
         } else {
             seconds.max(0.0)
         };
 
-        *core.seek.lock().expect("a seek") = Some(seconds);
+        *core.seek.lock().unwrap_or_else(|e| e.into_inner()) = Some(seconds);
         core.set_time(seconds);
         core.finished.store(false, Ordering::Release);
-        core.queue.lock().expect("a player queue").clear();
+        core.queue.lock().unwrap_or_else(|e| e.into_inner()).clear();
         core.wake.notify_all();
         self.inner.time.set(seconds);
     }
 
-    /// 0 is silence, 1 is the file as it is; a volume that is less than 0 or not a number is 0.
+    /// 0 is silence, 1 is the file as it is; a volume that is less than 0 or not finite is 0.
     pub fn set_volume(&self, volume: f32) {
-        let volume = if volume.is_nan() {
-            0.0
-        } else {
+        let volume = if volume.is_finite() {
             volume.max(0.0)
+        } else {
+            0.0
         };
 
         if let Some(core) = &self.inner.core {

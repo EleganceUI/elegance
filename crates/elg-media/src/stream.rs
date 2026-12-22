@@ -1,7 +1,7 @@
 //! Live sound: an output that the app fills with samples, from a queue it writes or a function the
 //! output calls.
 
-use crate::decode::{Resampler, remix};
+use crate::decode::{Resampler, remix_into};
 use crate::devices::output_device;
 use crate::remote::Remote;
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -96,13 +96,13 @@ impl StreamWriter {
             .shared
             .render
             .lock()
-            .expect("a render function")
+            .unwrap_or_else(|e| e.into_inner())
             .is_some()
         {
             return;
         }
 
-        let mut queue = self.shared.queue.lock().expect("a stream queue");
+        let mut queue = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
 
         queue.extend(samples);
 
@@ -170,7 +170,7 @@ impl AudioStream {
             .shared
             .queue
             .lock()
-            .expect("a stream queue")
+            .unwrap_or_else(|e| e.into_inner())
             .clear();
     }
 
@@ -180,17 +180,17 @@ impl AudioStream {
             .shared
             .queue
             .lock()
-            .expect("a stream queue")
+            .unwrap_or_else(|e| e.into_inner())
             .len()
             / self.inner.shared.channels
     }
 
-    /// The gain of the whole output, 1 as it is; below 0 or not a number is silence.
+    /// The gain of the whole output, 1 as it is; below 0 or not finite is silence.
     pub fn set_volume(&self, volume: f32) {
-        let volume = if volume.is_nan() {
-            0.0
-        } else {
+        let volume = if volume.is_finite() {
             volume.max(0.0)
+        } else {
+            0.0
         };
 
         self.inner
@@ -304,8 +304,15 @@ fn build(device: &cpal::Device, shared: Arc<Shared>) -> Option<cpal::Stream> {
 struct Pipe {
     shared: Arc<Shared>,
     device_channels: usize,
+    /// Number of active channels produced per frame (1 or 2), copied into the leading channels of
+    /// multichannel devices.
+    out_channels: usize,
     resampler: Resampler,
-    /// Frames made for the device that were not given yet, interleaved by the device's channels.
+    /// Preallocated scratch buffers reused on the real-time audio callback thread.
+    block: Vec<f32>,
+    resampled: Vec<f32>,
+    mixed: Vec<f32>,
+    /// Frames made for the device that were not given yet, interleaved by `out_channels`.
     pending: VecDeque<f32>,
 }
 
@@ -314,74 +321,87 @@ const BLOCK: usize = 480;
 
 impl Pipe {
     fn new(shared: Arc<Shared>, device_rate: u32, device_channels: usize) -> Self {
+        let device_channels = device_channels.max(1);
+        let out_channels = device_channels.clamp(1, 2);
         let resampler = Resampler::new(shared.rate, device_rate, shared.channels as u16);
+        let block_len = BLOCK * shared.channels;
 
         Self {
             shared,
             device_channels,
+            out_channels,
             resampler,
-            pending: VecDeque::new(),
+            block: vec![0.0_f32; block_len],
+            resampled: Vec::with_capacity(block_len * 4),
+            mixed: Vec::with_capacity(block_len * 4),
+            pending: VecDeque::with_capacity(block_len * 4),
         }
     }
 
     fn fill(&mut self, data: &mut [f32]) {
-        let shared = self.shared.clone();
-        let channels = self.device_channels.max(1);
+        let frames_needed = data.len() / self.device_channels;
+        let samples_needed = frames_needed * self.out_channels;
 
-        while self.pending.len() < data.len() {
-            let block = self.next_block(&shared);
-            let mut resampled = Vec::new();
-
-            self.resampler.process(&block, &mut resampled);
-
-            let placed = remix(&resampled, shared.channels as u16, channels as u16);
-
-            self.pending.extend(placed);
+        while self.pending.len() < samples_needed {
+            self.fill_next_block();
+            self.resampled.clear();
+            self.resampler.process(&self.block, &mut self.resampled);
+            self.mixed.clear();
+            remix_into(
+                &self.resampled,
+                self.shared.channels as u16,
+                self.out_channels as u16,
+                &mut self.mixed,
+            );
+            self.pending.extend(self.mixed.iter().copied());
         }
 
-        let volume = f32::from_bits(shared.volume.load(Ordering::Relaxed));
+        let volume = f32::from_bits(self.shared.volume.load(Ordering::Relaxed));
 
-        for sample in data.iter_mut() {
-            *sample = self.pending.pop_front().unwrap_or(0.0) * volume;
+        data.fill(0.0);
+
+        for frame in data.chunks_exact_mut(self.device_channels) {
+            for sample in &mut frame[..self.out_channels] {
+                *sample = self.pending.pop_front().unwrap_or(0.0) * volume;
+            }
         }
     }
 
-    /// The next block of the stream: from the function that renders, or from the queue, with
-    /// silence where there is less.
-    fn next_block(&mut self, shared: &Arc<Shared>) -> Vec<f32> {
-        let mut block = vec![0.0_f32; BLOCK * shared.channels];
+    /// Fills `self.block` from the render callback or queue without blocking the audio callback
+    /// thread on lock contention.
+    fn fill_next_block(&mut self) {
+        self.block.fill(0.0);
 
-        if shared.failed.load(Ordering::Acquire) {
-            return block;
+        if self.shared.failed.load(Ordering::Acquire) {
+            return;
         }
 
-        let mut render = shared.render.lock().expect("a render function");
+        if let Ok(mut render) = self.shared.render.try_lock() {
+            if let Some(function) = render.as_mut() {
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    function(&mut self.block)
+                }));
 
-        if let Some(function) = render.as_mut() {
-            let result =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| function(&mut block)));
+                if let Err(payload) = result {
+                    self.shared.failed.store(true, Ordering::Release);
+                    deliver_foreign_exception(payload);
+                    self.block.fill(0.0);
+                }
 
-            if let Err(payload) = result {
-                shared.failed.store(true, Ordering::Release);
-                deliver_foreign_exception(payload);
-                block.fill(0.0);
+                return;
             }
-
-            return block;
+        } else {
+            return;
         }
 
-        drop(render);
-
-        let mut queue = shared.queue.lock().expect("a stream queue");
-
-        for sample in block.iter_mut() {
-            match queue.pop_front() {
-                Some(value) => *sample = value,
-                None => break,
+        if let Ok(mut queue) = self.shared.queue.try_lock() {
+            for sample in self.block.iter_mut() {
+                match queue.pop_front() {
+                    Some(value) => *sample = value,
+                    None => break,
+                }
             }
         }
-
-        block
     }
 }
 
@@ -532,5 +552,30 @@ mod tests {
 
         // The panic goes to the UI thread's tasks, where it is reported or raised.
         let _ = std::panic::catch_unwind(elg_core::ui_tasks::run_ui_tasks);
+    }
+
+    #[test]
+    fn the_pipe_expands_stereo_onto_the_first_two_channels_of_a_multichannel_device() {
+        let shared = Arc::new(Shared {
+            rate: 8000,
+            channels: 2,
+            queue: Mutex::new(VecDeque::from(vec![
+                0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5,
+            ])),
+            volume: AtomicU32::new(1.0_f32.to_bits()),
+            render: Mutex::new(None),
+            failed: AtomicBool::new(false),
+        });
+        // 6-channel (5.1) device at the same sample rate.
+        let mut pipe = Pipe::new(shared, 8000, 6);
+        let mut out = [9.0_f32; 6 * 3];
+
+        pipe.fill(&mut out);
+
+        for frame in out.chunks_exact(6) {
+            assert!((frame[0] - 0.5).abs() < 1e-5, "{frame:?}");
+            assert!((frame[1] + 0.5).abs() < 1e-5, "{frame:?}");
+            assert!(frame[2..].iter().all(|&s| s == 0.0), "{frame:?}");
+        }
     }
 }

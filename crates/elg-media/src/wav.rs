@@ -3,9 +3,15 @@
 /// The bytes of a WAV file of 16 bit PCM that holds `samples`, interleaved, between -1 and 1 (what
 /// is outside is held to them). An empty sound is a file of a header.
 pub fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> Vec<u8> {
-    let data_length = (samples.len() * 2) as u32;
-    let block_align = channels * 2;
-    let mut bytes = Vec::with_capacity(44 + samples.len() * 2);
+    let channels = channels.max(1);
+    let sample_rate = sample_rate.max(1);
+    // Standard RIFF/WAV headers store 32-bit chunk sizes: cap at what fits in `36 + data_length`.
+    let max_samples = ((u32::MAX - 36) / 2) as usize;
+    let written = &samples[..samples.len().min(max_samples)];
+    let data_length = (written.len() * 2) as u32;
+    let block_align = channels.saturating_mul(2);
+    let byte_rate = sample_rate.saturating_mul(u32::from(block_align));
+    let mut bytes = Vec::with_capacity(44 + written.len() * 2);
 
     bytes.extend_from_slice(b"RIFF");
     bytes.extend_from_slice(&(36 + data_length).to_le_bytes());
@@ -15,13 +21,13 @@ pub fn encode_wav(samples: &[f32], sample_rate: u32, channels: u16) -> Vec<u8> {
     bytes.extend_from_slice(&1_u16.to_le_bytes());
     bytes.extend_from_slice(&channels.to_le_bytes());
     bytes.extend_from_slice(&sample_rate.to_le_bytes());
-    bytes.extend_from_slice(&(sample_rate * u32::from(block_align)).to_le_bytes());
+    bytes.extend_from_slice(&byte_rate.to_le_bytes());
     bytes.extend_from_slice(&block_align.to_le_bytes());
     bytes.extend_from_slice(&16_u16.to_le_bytes());
     bytes.extend_from_slice(b"data");
     bytes.extend_from_slice(&data_length.to_le_bytes());
 
-    for sample in samples {
+    for sample in written {
         // A sample that is not a number is silence.
         let value = if sample.is_nan() { 0.0 } else { *sample };
         let pcm = (value.clamp(-1.0, 1.0) * 32767.0).round() as i16;
@@ -62,5 +68,13 @@ mod tests {
             .collect();
 
         assert_eq!(pcm, [0, 32767, -32767, 32767, 0, 16384]);
+    }
+
+    #[test]
+    fn extreme_sample_rate_and_channels_do_not_overflow() {
+        let bytes = encode_wav(&[0.0], u32::MAX, u16::MAX);
+        assert_eq!(bytes.len(), 46);
+        let zero_ch = encode_wav(&[], 0, 0);
+        assert_eq!(zero_ch.len(), 44);
     }
 }

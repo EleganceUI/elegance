@@ -75,18 +75,30 @@ fn swaps_sides(orientation: Orientation) -> bool {
     )
 }
 
-fn decoder_of(data: &[u8]) -> Result<impl ImageDecoder + '_, Error> {
-    ImageReader::new(Cursor::new(data))
+/// Maximum decoded buffer allocation (512 MiB) permitted before rejecting an image as too large.
+const MAX_DECODED_BYTES: u64 = 512 << 20;
+
+fn decoder_of<'a>(data: &'a [u8], limits: &ImageLimits) -> Result<impl ImageDecoder + 'a, Error> {
+    let mut reader = ImageReader::new(Cursor::new(data))
         .with_guessed_format()
-        .map_err(|error| Error::resource(format!("the image can't be read: {error}")))?
+        .map_err(|error| Error::resource(format!("the image can't be read: {error}")))?;
+    let mut img_limits = image::Limits::default();
+    img_limits.max_alloc = Some(
+        limits
+            .max_pixels
+            .saturating_mul(4)
+            .clamp(1 << 20, MAX_DECODED_BYTES),
+    );
+    reader.limits(img_limits);
+    reader
         .into_decoder()
         .map_err(|error| Error::resource(format!("not an image that can be decoded: {error}")))
 }
 
-/// The size an image is shown at, read from its header. An error when it is not an image that can
-/// be decoded, or has more pixels than the limit.
-pub fn probe_image(data: &[u8], limits: &ImageLimits) -> Result<ImageInfo, Error> {
-    let mut decoder = decoder_of(data)?;
+fn validate_dimensions(
+    decoder: &mut impl ImageDecoder,
+    limits: &ImageLimits,
+) -> Result<(ImageInfo, Orientation), Error> {
     let (mut width, mut height) = decoder.dimensions();
     let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
 
@@ -105,16 +117,36 @@ pub fn probe_image(data: &[u8], limits: &ImageLimits) -> Result<ImageInfo, Error
         )));
     }
 
-    Ok(ImageInfo { width, height })
+    Ok((ImageInfo { width, height }, orientation))
+}
+
+/// The size an image is shown at, read from its header. An error when it is not an image that can
+/// be decoded, or has more pixels than the limit.
+pub fn probe_image(data: &[u8], limits: &ImageLimits) -> Result<ImageInfo, Error> {
+    let mut decoder = decoder_of(data, limits)?;
+    let (info, _) = validate_dimensions(&mut decoder, limits)?;
+
+    Ok(info)
 }
 
 /// The pixels of an image, upright, and scaled down to the limits and to what the GPU takes.
 /// Thread-safe.
 pub fn decode_image(data: &[u8], limits: &ImageLimits) -> Result<Arc<Pixels>, Error> {
-    probe_image(data, limits)?;
+    let mut decoder = decoder_of(data, limits)?;
+    let (_, orientation) = validate_dimensions(&mut decoder, limits)?;
 
-    let mut decoder = decoder_of(data)?;
-    let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let max_bytes = limits
+        .max_pixels
+        .saturating_mul(4)
+        .clamp(1 << 20, MAX_DECODED_BYTES);
+    if decoder.total_bytes() > max_bytes {
+        return Err(Error::resource(format!(
+            "the decoded image requires {} bytes, more than the {} allowed",
+            decoder.total_bytes(),
+            max_bytes
+        )));
+    }
+
     let mut decoded = image::DynamicImage::from_decoder(decoder)
         .map_err(|error| Error::resource(format!("the image can't be decoded: {error}")))?;
 
@@ -147,12 +179,16 @@ fn shrink(rgba: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
     let mut out = vec![0_u8; nw * nh * 4];
 
     for y in 0..nh {
-        let y0 = y * h / nh;
-        let y1 = ((y + 1) * h / nh).max(y0 + 1).min(h);
+        let y0 = ((y as u64 * h as u64) / nh as u64) as usize;
+        let y1 = ((((y + 1) as u64 * h as u64) / nh as u64) as usize)
+            .max(y0 + 1)
+            .min(h);
 
         for x in 0..nw {
-            let x0 = x * w / nw;
-            let x1 = ((x + 1) * w / nw).max(x0 + 1).min(w);
+            let x0 = ((x as u64 * w as u64) / nw as u64) as usize;
+            let x1 = ((((x + 1) as u64 * w as u64) / nw as u64) as usize)
+                .max(x0 + 1)
+                .min(w);
             let (mut r, mut g, mut b, mut a) = (0_u64, 0_u64, 0_u64, 0_u64);
             let mut count = 0_u64;
 

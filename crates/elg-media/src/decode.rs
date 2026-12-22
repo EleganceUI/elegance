@@ -63,7 +63,10 @@ impl Opened {
         let decoder = symphonia::default::get_codecs()
             .make(&params, &DecoderOptions::default())
             .map_err(|error| error.to_string())?;
-        let rate = params.sample_rate.ok_or("it does not say its rate")?;
+        let rate = params
+            .sample_rate
+            .filter(|rate| *rate > 0)
+            .ok_or("it does not say its rate")?;
         let channels = params
             .channels
             .map(|channels| channels.count() as u16)
@@ -120,7 +123,13 @@ impl Opened {
 
     /// Goes to `seconds` from the start. Returns whether the file could.
     pub fn seek(&mut self, seconds: f64) -> bool {
-        let time = Time::new(seconds.max(0.0) as u64, seconds.max(0.0).fract());
+        if !seconds.is_finite() {
+            return false;
+        }
+        let clamped = seconds.clamp(0.0, (u64::MAX / 2) as f64);
+        let whole = clamped.trunc() as u64;
+        let frac = clamped.fract().clamp(0.0, 0.999_999_999);
+        let time = Time::new(whole, frac);
         let sought = self.format.seek(
             SeekMode::Accurate,
             SeekTo::Time {
@@ -135,12 +144,18 @@ impl Opened {
     }
 }
 
+/// Maximum number of decoded `f32` samples kept in memory by [`decode_bytes`] (~256 MiB).
+const MAX_DECODED_SAMPLES: usize = 64 * 1024 * 1024;
+
 /// Decodes a whole file held in `bytes`.
 pub(crate) fn decode_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Result<Decoded, String> {
     let mut opened = Opened::open(Box::new(Cursor::new(bytes)), extension)?;
     let mut samples = Vec::new();
 
     while let Some(packet) = opened.next() {
+        if samples.len().saturating_add(packet.len()) > MAX_DECODED_SAMPLES {
+            return Err("the sound is too long to decode into memory".to_owned());
+        }
         samples.extend(packet);
     }
 
@@ -155,27 +170,44 @@ pub(crate) fn decode_bytes(bytes: Vec<u8>, extension: Option<&str>) -> Result<De
     })
 }
 
-/// Brings interleaved samples to `to_channels` channels, 1 or 2: a mono sound is heard on both
-/// sides, a stereo one in mono as the mean, and more channels than two by their first two.
-pub(crate) fn remix(samples: &[f32], from: u16, to: u16) -> Vec<f32> {
+/// Appends interleaved `samples` remixed to `to_channels` channels (1 or 2) into `out` without
+/// per-frame allocations: mono duplicates to both sides, stereo averages into mono, and >2 channels
+/// take the first two.
+pub(crate) fn remix_into(samples: &[f32], from: u16, to: u16, out: &mut Vec<f32>) {
     let (from, to) = (usize::from(from.max(1)), usize::from(to.clamp(1, 2)));
 
     if from == to {
-        return samples.to_vec();
+        out.extend_from_slice(samples);
+        return;
     }
 
-    samples
-        .chunks_exact(from)
-        .flat_map(|frame| {
-            if to == 1 {
-                vec![frame.iter().sum::<f32>() / from as f32]
-            } else if from == 1 {
-                vec![frame[0], frame[0]]
-            } else {
-                vec![frame[0], frame[1]]
-            }
-        })
-        .collect()
+    let frames = samples.len() / from;
+    out.reserve(frames * to);
+
+    if to == 1 {
+        let inv = 1.0 / from as f32;
+        for frame in samples.chunks_exact(from) {
+            out.push(frame.iter().sum::<f32>() * inv);
+        }
+    } else if from == 1 {
+        for &sample in samples {
+            out.push(sample);
+            out.push(sample);
+        }
+    } else {
+        for frame in samples.chunks_exact(from) {
+            out.push(frame[0]);
+            out.push(frame[1]);
+        }
+    }
+}
+
+/// Brings interleaved samples to `to_channels` channels, 1 or 2: a mono sound is heard on both
+/// sides, a stereo one in mono as the mean, and more channels than two by their first two.
+pub(crate) fn remix(samples: &[f32], from: u16, to: u16) -> Vec<f32> {
+    let mut out = Vec::new();
+    remix_into(samples, from, to, &mut out);
+    out
 }
 
 /// Turns the sound of a rate into one of another by linear interpolation, one chunk after the
@@ -256,7 +288,12 @@ pub(crate) fn convert(
     }
 
     let mut resampler = Resampler::new(rate, to_rate, to_channels);
-    let mut out = Vec::with_capacity(mixed.len() * to_rate as usize / rate.max(1) as usize + 4);
+    let estimated =
+        (mixed.len() as u64).saturating_mul(u64::from(to_rate)) / u64::from(rate.max(1));
+    let cap = usize::try_from(estimated)
+        .unwrap_or(mixed.len())
+        .saturating_add(4);
+    let mut out = Vec::with_capacity(cap);
 
     resampler.process(&mixed, &mut out);
 
@@ -368,5 +405,19 @@ mod tests {
                 .zip(&chunked)
                 .all(|(a, b)| (a - b).abs() < 1e-4)
         );
+    }
+
+    #[test]
+    fn non_finite_seek_does_not_panic() {
+        let samples = sine(4000, 8000);
+        let mut opened = Opened::open(
+            Box::new(Cursor::new(encode_wav(&samples, 8000, 1))),
+            Some("wav"),
+        )
+        .unwrap();
+
+        assert!(!opened.seek(f64::INFINITY));
+        assert!(!opened.seek(f64::NEG_INFINITY));
+        assert!(!opened.seek(f64::NAN));
     }
 }

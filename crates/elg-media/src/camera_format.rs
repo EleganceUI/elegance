@@ -137,19 +137,24 @@ pub fn pack_frame(
 
     // Rows, bytes of each that count, and the distance from one to the next, of each plane.
     let planes: Vec<(usize, usize, usize)> = match format {
-        PixelFormat::Yuy2 => vec![(height, width * 2, stride)],
-        PixelFormat::Nv12 => vec![(height, width, stride), (chroma_h, chroma_w * 2, stride)],
+        PixelFormat::Yuy2 => vec![(height, width.checked_mul(2)?, stride)],
+        PixelFormat::Nv12 => vec![
+            (height, width, stride),
+            (chroma_h, chroma_w.checked_mul(2)?, stride),
+        ],
         PixelFormat::I420 => vec![
             (height, width, stride),
             (chroma_h, chroma_w, stride / 2),
             (chroma_h, chroma_w, stride / 2),
         ],
-        PixelFormat::Bgra => vec![(height, width * 4, stride)],
+        PixelFormat::Bgra => vec![(height, width.checked_mul(4)?, stride)],
     };
-    let mut out = Vec::with_capacity(planes.iter().map(|(rows, bytes, _)| rows * bytes).sum());
+
+    // Validate all plane strides, source bounds, and total packed size before allocating.
+    let mut total = 0_usize;
     let mut start = 0_usize;
 
-    for (rows, row_bytes, plane_stride) in planes {
+    for (index, &(rows, row_bytes, plane_stride)) in planes.iter().enumerate() {
         if rows == 0 || plane_stride < row_bytes {
             return None;
         }
@@ -162,13 +167,26 @@ pub fn pack_frame(
             return None;
         }
 
+        total = total.checked_add(rows.checked_mul(row_bytes)?)?;
+
+        if index + 1 < planes.len() {
+            start = start.checked_add(rows.checked_mul(plane_stride)?)?;
+        }
+    }
+
+    let mut out = Vec::with_capacity(total);
+    let mut start = 0_usize;
+
+    for (index, (rows, row_bytes, plane_stride)) in planes.iter().copied().enumerate() {
         for row in 0..rows {
             let from = start + row * plane_stride;
 
             out.extend_from_slice(&data[from..from + row_bytes]);
         }
 
-        start += rows * plane_stride;
+        if index + 1 < planes.len() {
+            start += rows * plane_stride;
+        }
     }
 
     Some(out)
@@ -315,5 +333,8 @@ mod tests {
         assert!(pack_frame(PixelFormat::Nv12, &[0; 100], 4, 2, 3).is_none());
         assert!(pack_frame(PixelFormat::Nv12, &[0; 100], 0, 0, 0).is_none());
         assert!(pack_frame(PixelFormat::Nv12, &[], 4, 2, u32::MAX).is_none());
+        assert!(pack_frame(PixelFormat::Bgra, &[], 100_000, 100_000, 400_000).is_none());
+        assert!(pack_frame(PixelFormat::Bgra, &[], u32::MAX, u32::MAX, u32::MAX).is_none());
+        assert!(pack_frame(PixelFormat::Nv12, &[], 100_000, 100_000, 100_000).is_none());
     }
 }
