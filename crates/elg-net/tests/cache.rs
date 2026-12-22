@@ -438,3 +438,22 @@ fn values_that_would_break_the_lines_of_a_file_are_not_written() {
 
     assert_eq!(stored.headers.etag, "\"e\"");
 }
+
+#[test]
+fn extreme_dates_do_not_overflow_and_backward_clock_does_not_keep_zero_max_age_fresh() {
+    assert_eq!(
+        parse_http_date("Sun, 06 Nov 999999999999999 08:49:37 GMT"),
+        None
+    );
+    assert_eq!(parse_http_date("Sun, 06 Nov 12345 08:49:37 GMT"), None);
+    assert_eq!(parse_http_date("Sun, 06 Nov 0000 08:49:37 GMT"), None);
+
+    let zero = entry(headers(|h| {
+        h.cache_control = "max-age=0".into();
+        h.etag = "\"e\"".into();
+    }))
+    .unwrap();
+
+    assert!(!zero.fresh(NOV6));
+    assert!(!zero.fresh(NOV6 - 60));
+}

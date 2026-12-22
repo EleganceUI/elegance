@@ -4,6 +4,18 @@ use super::Path;
 use crate::Point;
 use elg_core::Error;
 
+/// Maximum byte length of SVG input included in a parse error message.
+const MAX_ERROR_SNIPPET: usize = 128;
+
+fn error_snippet(data: &str) -> String {
+    if data.len() <= MAX_ERROR_SNIPPET {
+        data.to_owned()
+    } else {
+        let end = data.floor_char_boundary(MAX_ERROR_SNIPPET);
+        format!("{}…", &data[..end])
+    }
+}
+
 struct Reader<'a> {
     data: &'a str,
     bytes: &'a [u8],
@@ -14,7 +26,8 @@ impl<'a> Reader<'a> {
     fn error(&self, what: &str) -> Error {
         Error::usage(format!(
             "Path::svg(): {what} at position {} of \"{}\"",
-            self.at, self.data
+            self.at,
+            error_snippet(self.data)
         ))
     }
 
@@ -58,13 +71,16 @@ impl<'a> Reader<'a> {
                 .take_while(|b| b.is_ascii_digit())
                 .count()
         };
-        if self.bytes.get(end) == Some(&b'+') {
+        let begin = if self.bytes.get(end) == Some(&b'+') {
             end += 1;
-        }
-        let begin = end;
-        if self.bytes.get(end) == Some(&b'-') {
-            end += 1;
-        }
+            end
+        } else {
+            let start = end;
+            if self.bytes.get(end) == Some(&b'-') {
+                end += 1;
+            }
+            start
+        };
         let whole = digits(end);
         end += whole;
         let mut fraction = 0;
@@ -213,9 +229,10 @@ impl Path {
                 }
                 _ => {
                     return Err(Error::usage(format!(
-                        "Path::svg(): unknown command '{}' at position {} of \"{data}\"",
+                        "Path::svg(): unknown command '{}' at position {} of \"{}\"",
                         command as char,
-                        reader.at - 1
+                        reader.at - 1,
+                        error_snippet(data)
                     )));
                 }
             }

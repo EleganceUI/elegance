@@ -165,7 +165,11 @@ fn median(a: f32, b: f32, c: f32) -> f32 {
 }
 
 fn srgb_to_linear(c: vec3f) -> vec3f {
-    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3f(2.4)), step(vec3f(0.04045), c));
+    return select(
+        c / 12.92,
+        pow(max((c + 0.055) / 1.055, vec3f(0.0)), vec3f(2.4)),
+        c >= vec3f(0.04045),
+    );
 }
 
 fn linear_to_srgb(c: vec3f) -> vec3f {
@@ -209,6 +213,9 @@ fn stop_color(index: i32) -> vec4f {
 fn gradient_color(in: Varyings, position: f32) -> vec4f {
     let first = i32(in.params.w);
     let count = i32(in.extra.x);
+    if (count <= 0) {
+        return vec4f(0.0);
+    }
     let t = clamp(position, 0.0, 1.0);
     var previous = stop_color(first);
     var previous_location = stops_at(2 * first + 1).x;
@@ -273,7 +280,8 @@ fn fill_color(in: Varyings) -> vec4f {
     }
     if (paint == kAngular) {
         let v = p - in.gradient.xy;
-        var angle = atan2(v.y, v.x) - in.gradient.z; // y down: clockwise
+        let raw_angle = select(0.0, atan2(v.y, v.x), any(v != vec2f(0.0)));
+        var angle = raw_angle - in.gradient.z; // y down: clockwise
         angle = angle - floor(angle / kTau) * kTau;  // 0...2pi past the start
         return gradient_color(in, angle / max(in.gradient.w - in.gradient.z, 1e-6));
     }

@@ -224,13 +224,14 @@ impl VideoTextures {
         })
     }
 
-    /// Makes the image of `frame`'s source show `frame`, unless it already does. `None` for a frame
-    /// that cannot be drawn.
-    ///
-    /// A source has one image, written over by each new frame. Everything drawn in one call of the
-    /// renderer must therefore be drawn from one frame of each source, as the renderer does by
-    /// taking the frames once.
-    pub fn convert(&mut self, context: &GpuContext, frame: &VideoFrame) -> Option<&Target> {
+    /// Makes the image of `frame`'s source show `frame`, recording conversion into `encoder`
+    /// unless it already does. `None` for a frame that cannot be drawn.
+    pub(crate) fn convert_into(
+        &mut self,
+        context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &VideoFrame,
+    ) -> Option<&Target> {
         if !frame.is_drawable() {
             return None;
         }
@@ -279,25 +280,54 @@ impl VideoTextures {
                     // The whole image, which is the size of the frame: no margin shows.
                     let area = (entry.image.width, entry.image.height);
 
-                    self.blit.draw(
+                    self.blit.draw_into(
                         context,
+                        encoder,
                         &imported.view,
-                        &entry.image.view,
-                        TARGET_FORMAT,
-                        area,
-                        [0.0; 4],
+                        crate::gpu::blit::BlitTarget {
+                            view: &entry.image.view,
+                            format: TARGET_FORMAT,
+                            area,
+                            margin: [0.0; 4],
+                        },
                     );
 
                     entry.frame_id = Some(frame.frame_id);
                 }
                 None => {
                     upload(context, entry, frame);
-                    self.run(context, frame);
+                    self.run_into(context, encoder, frame);
                 }
             }
         }
 
         self.entries.get(&frame.source).map(|entry| &entry.image)
+    }
+
+    /// Makes the image of `frame`'s source show `frame`, unless it already does. `None` for a frame
+    /// that cannot be drawn.
+    ///
+    /// A source has one image, written over by each new frame. Everything drawn in one call of the
+    /// renderer must therefore be drawn from one frame of each source, as the renderer does by
+    /// taking the frames once.
+    pub fn convert(&mut self, context: &GpuContext, frame: &VideoFrame) -> Option<&Target> {
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("video convert"),
+            });
+        let ok = self.convert_into(context, &mut encoder, frame).is_some();
+        if ok {
+            {
+                elg_core::elg_zone!("gpu submit: video convert");
+
+                context.queue.submit([encoder.finish()]);
+            }
+            context.checkpoint(format_args!("a video conversion"));
+        }
+
+        ok.then(|| self.entries.get(&frame.source).map(|entry| &entry.image))
+            .flatten()
     }
 
     /// The source's textures, made again when the size or layout of its frames changed.
@@ -356,8 +386,13 @@ impl VideoTextures {
         );
     }
 
-    /// Draws the uploaded planes of the source into its image.
-    fn run(&mut self, context: &GpuContext, frame: &VideoFrame) {
+    /// Records drawing the uploaded planes of the source into its image in `encoder`.
+    fn run_into(
+        &mut self,
+        context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &VideoFrame,
+    ) {
         let shared = self.shared.as_ref().expect("made by convert");
         let Some(entry) = self.entries.get_mut(&frame.source) else {
             return;
@@ -416,12 +451,6 @@ impl VideoTextures {
                 ],
             });
 
-        let mut encoder = context
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("video convert"),
-            });
-
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("video convert"),
@@ -445,14 +474,43 @@ impl VideoTextures {
             pass.draw(0..3, 0..1);
         }
 
-        {
-            elg_core::elg_zone!("gpu submit: video convert");
-
-            context.queue.submit([encoder.finish()]);
-        }
-        context.checkpoint(format_args!("a video conversion"));
-
         entry.frame_id = Some(frame.frame_id);
+    }
+
+    /// The image of the frame's source bound for drawing with the quad pipeline, recording
+    /// conversion into `encoder` first if its image does not show it.
+    pub(crate) fn bind_group_into(
+        &mut self,
+        context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &VideoFrame,
+        image_layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+    ) -> Option<wgpu::BindGroup> {
+        self.convert_into(context, encoder, frame)?;
+
+        let entry = self.entries.get_mut(&frame.source)?;
+
+        let group = entry.bind_group.get_or_insert_with(|| {
+            context
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("video"),
+                    layout: image_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&entry.image.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ],
+                })
+        });
+
+        Some(group.clone())
     }
 
     /// The image of the frame's source bound for drawing with the quad pipeline, converting the

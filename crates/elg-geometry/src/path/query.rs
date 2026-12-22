@@ -103,18 +103,28 @@ impl Path {
             }
         }
         for line in &mut lines {
-            let mut kept: Vec<Point> = Vec::with_capacity(line.points.len());
-            for &point in &line.points {
-                if kept.last().is_none_or(|last| {
-                    (point.x - last.x).abs() >= 1e-6 || (point.y - last.y).abs() >= 1e-6
-                }) {
-                    kept.push(point);
+            let mut write = 0;
+            for read in 0..line.points.len() {
+                let point = line.points[read];
+                if !point.x.is_finite() || !point.y.is_finite() {
+                    continue;
+                }
+                if write == 0
+                    || (point.x - line.points[write - 1].x).abs() >= 1e-6
+                    || (point.y - line.points[write - 1].y).abs() >= 1e-6
+                {
+                    line.points[write] = point;
+                    write += 1;
                 }
             }
-            if line.closed && kept.len() > 1 && kept.first() == kept.last() {
-                kept.pop();
+            line.points.truncate(write);
+            if line.closed && line.points.len() > 1 {
+                let first = line.points[0];
+                let last = line.points[line.points.len() - 1];
+                if (first.x - last.x).abs() < 1e-6 && (first.y - last.y).abs() < 1e-6 {
+                    line.points.pop();
+                }
             }
-            line.points = kept;
         }
         lines
     }

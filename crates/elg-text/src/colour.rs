@@ -463,7 +463,7 @@ impl FontLibrary {
         let face = entry.face()?;
         let id = GlyphId(u16::try_from(glyph).ok()?);
         let mut collector = Collector {
-            face: &face,
+            face,
             units: entry.loaded()?.metrics.units_per_em,
             fills: Vec::new(),
             outline: None,

@@ -348,3 +348,119 @@ fn with_fewer_effects_a_backdrop_is_the_tint_with_brightness_added_at_85_percent
     );
     assert_eq!(ignored.at(4, 4), p, "saturation and noise are ignored");
 }
+
+#[test]
+fn an_offset_layer_drop_shadow_does_not_clip_opposite_its_offset() {
+    let Some(context) = context() else { return };
+    // A 20x20 red square at (10, 20), with a wide white drop shadow shifted +24px right (so the
+    // shadow center is at x = 44, left edge of unblurred shadow at x = 34, well clear of the square
+    // at x = 10..30). The blur tail to the LEFT of x = 34 (e.g. at x = 31) must be visible and not
+    // hard-clipped at the layer's own left edge.
+    let square = rect(
+        Rect::new(10.0, 20.0, 20.0, 20.0),
+        CornerRadii::default(),
+        Color::rgb(1.0, 0.0, 0.0),
+    );
+    let shadowed = Command::Layer(Box::new(elg_render::display::Layer {
+        bounds: Rect::new(10.0, 20.0, 20.0, 20.0),
+        opacity: 1.0,
+        shadow: Some(elg_paint::Shadow {
+            color: Color::WHITE,
+            radius: 10.0,
+            x: 24.0,
+            y: 0.0,
+            spread: 0.0,
+        }),
+        inner_shadow: None,
+        blur: 0.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: None,
+        mask: None,
+        children: vec![square],
+    }));
+    let frame = draw(&context, &scene(80, 60, Color::BLACK, vec![shadowed]));
+    let left_tail = frame.at(32, 30);
+    assert!(
+        left_tail[0] > 40 && left_tail[1] > 40 && left_tail[2] > 40,
+        "blur tail opposite shadow offset must not be hard-clipped: {left_tail:?}"
+    );
+}
+
+#[test]
+fn a_transformed_layer_drop_shadow_follows_the_layer_transform_and_counts_spread() {
+    let Some(context) = context() else { return };
+    // A wide bar turned 90 degrees about its center (20, 20) becomes vertical at x=18..22, y=8..32.
+    // Its shadow shifted +16px right must also be vertical at x=34..38, y=8..32 (NOT horizontal!).
+    let bar = rect(
+        Rect::new(8.0, 18.0, 24.0, 4.0),
+        CornerRadii::default(),
+        Color::rgb(1.0, 0.0, 0.0),
+    );
+    let turn = elg_paint::LayerTransform::rotate_scale(
+        90.0,
+        1.0,
+        1.0,
+        elg_geometry::Point::new(20.0, 20.0),
+    );
+    let shadowed = Command::Layer(Box::new(elg_render::display::Layer {
+        bounds: Rect::new(8.0, 18.0, 24.0, 4.0),
+        opacity: 1.0,
+        shadow: Some(elg_paint::Shadow {
+            color: Color::WHITE,
+            radius: 2.0,
+            x: 16.0,
+            y: 0.0,
+            spread: 0.0,
+        }),
+        inner_shadow: None,
+        blur: 0.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: Some(turn),
+        mask: None,
+        children: vec![bar.clone()],
+    }));
+    let frame = draw(&context, &scene(60, 40, Color::BLACK, vec![shadowed]));
+    let rotated_shadow_top = frame.at(36, 10);
+    let unrotated_shadow_right = frame.at(46, 20);
+    assert!(
+        rotated_shadow_top[0] > 120 && rotated_shadow_top[1] > 120,
+        "shadow must be rotated with the layer: {rotated_shadow_top:?}"
+    );
+    assert!(
+        unrotated_shadow_right[0] < 10,
+        "shadow must not remain unrotated: {unrotated_shadow_right:?}"
+    );
+
+    // Non-zero spread on a layer shadow is counted as unsupported rather than silently dropped.
+    let spread_layer = Command::Layer(Box::new(elg_render::display::Layer {
+        bounds: Rect::new(8.0, 18.0, 24.0, 4.0),
+        opacity: 1.0,
+        shadow: Some(elg_paint::Shadow {
+            color: Color::WHITE,
+            radius: 4.0,
+            x: 0.0,
+            y: 0.0,
+            spread: 3.0,
+        }),
+        inner_shadow: None,
+        blur: 0.0,
+        blur_opaque: false,
+        color_matrix: None,
+        blend: elg_paint::BlendMode::Normal,
+        transform: None,
+        mask: None,
+        children: vec![bar],
+    }));
+    let mut renderer = elg_render::gpu::Renderer::new();
+    let target = elg_render::gpu::Target::offscreen(&context, 60, 40);
+    let report = renderer.render(
+        &context,
+        &scene(60, 40, Color::BLACK, vec![spread_layer]),
+        &target,
+    );
+    assert_eq!(report.unsupported, 1);
+}

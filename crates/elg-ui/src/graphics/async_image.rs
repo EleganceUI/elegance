@@ -15,7 +15,7 @@ use elg_core::log_warning;
 use elg_core::ui_tasks::post_ui_task;
 use elg_net::{FetchOptions, FetchTask, HttpCache, Response, fetch};
 use elg_reactive::State;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -195,6 +195,7 @@ fn store_download(url: &str, data: Arc<[u8]>) {
 
 /// 0 while it loads, 1 once it shows, 2 when it failed.
 struct Loader {
+    id: Cell<Option<u64>>,
     url: String,
     limits: ImageLimits,
     disk_cache: bool,
@@ -207,6 +208,12 @@ struct Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
+        if let Some(id) = self.id.take() {
+            let _ = LOADERS.try_with(|loaders| {
+                loaders.borrow_mut().remove(&id);
+            });
+        }
+
         if let Some(task) = self.task.borrow().as_ref() {
             task.cancel();
         }
@@ -224,6 +231,7 @@ impl Loader {
 
         let id = NEXT_LOADER.fetch_add(1, Ordering::Relaxed);
 
+        self.id.set(Some(id));
         LOADERS.with(|loaders| loaders.borrow_mut().insert(id, Rc::downgrade(self)));
 
         let options = FetchOptions {
@@ -232,10 +240,12 @@ impl Loader {
         };
         let task = fetch(&self.url, options, move |result| {
             post_ui_task(move || {
-                let loader =
-                    LOADERS.with(|loaders| loaders.borrow().get(&id).and_then(Weak::upgrade));
+                let loader = LOADERS
+                    .with(|loaders| loaders.borrow_mut().remove(&id))
+                    .and_then(|weak| weak.upgrade());
 
                 if let Some(loader) = loader {
+                    loader.id.set(None);
                     loader.finish(result);
                 }
             });
@@ -293,6 +303,7 @@ impl ViewNode for AsyncImageNode {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let limits = ImageLimits::new(self.options.max_pixels, self.options.max_side);
         let loader = Rc::new(Loader {
+            id: Cell::new(None),
             url: self.url.clone(),
             limits,
             disk_cache: self.options.disk_cache,

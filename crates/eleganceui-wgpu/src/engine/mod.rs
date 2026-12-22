@@ -142,7 +142,7 @@ impl Engine {
                 height: self.config.height,
                 native,
                 token: self.token,
-                release: release_of(held.clone(), self.ring.clone()),
+                release: release_of(held.clone(), Arc::downgrade(&self.ring)),
             };
 
             match self.sender.publish(frame) {
@@ -168,6 +168,12 @@ impl Engine {
     /// Shows nothing until the next frame, and lets go of the frame that is shown.
     pub fn clear(&self) {
         self.sender.clear();
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.ring.empty();
     }
 }
 

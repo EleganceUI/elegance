@@ -42,10 +42,38 @@ fn an_adaptive_item_becomes_at_most_ten_thousand_tracks() {
 
     let gapless = GridItem::adaptive_between(1.0, INFINITY).spacing(-1.0);
 
-    assert_eq!(tracks(&[gapless], Some(500.0)).len(), 10_000);
+    // Negative spacing is clamped to 0 rather than dividing by zero and spawning MAX_ADAPTIVE_TRACKS.
+    assert_eq!(tracks(&[gapless], Some(500.0)).len(), 500);
 
     // As many as fit.
     assert!(tracks(&[GridItem::adaptive_between(1.0, INFINITY)], Some(100.0)).len() < 100);
+}
+
+#[test]
+fn flexible_tracks_water_fill_without_over_or_underflowing() {
+    let underflow = resolve_grid_tracks(
+        &[
+            GridItem::flexible_between(80.0, 200.0).spacing(0.0),
+            GridItem::flexible_between(0.0, 10.0),
+        ],
+        Some(100.0),
+        Some(0.0),
+    );
+
+    assert_near(underflow[0].size, 90.0);
+    assert_near(underflow[1].size, 10.0);
+
+    let overflow = resolve_grid_tracks(
+        &[
+            GridItem::flexible_between(0.0, 40.0).spacing(0.0),
+            GridItem::flexible_between(70.0, 200.0),
+        ],
+        Some(100.0),
+        Some(0.0),
+    );
+
+    assert_near(overflow[0].size, 30.0);
+    assert_near(overflow[1].size, 70.0);
 }
 
 #[test]

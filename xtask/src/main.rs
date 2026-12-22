@@ -35,26 +35,72 @@ fn run_in(program: &str, args: &[&str], env: &[(&str, &str)], unset: &[&str]) ->
 /// `rustup target add wasm32-unknown-unknown` installs.
 fn wasm_check() -> bool {
     let target = "wasm32-unknown-unknown";
-    let built = run(
-        "cargo",
-        &[
-            "check",
-            "--target",
-            target,
-            "-p",
-            "eleganceui",
-            "-p",
-            "eleganceui-examples",
-        ],
-    );
+    let checks: &[(&str, &[&str])] = &[
+        (
+            "eleganceui + counter example (default)",
+            &[
+                "check",
+                "--target",
+                target,
+                "-p",
+                "eleganceui",
+                "-p",
+                "eleganceui-examples",
+                "--example",
+                "counter",
+            ],
+        ),
+        (
+            "eleganceui (webgl)",
+            &[
+                "check",
+                "--target",
+                target,
+                "-p",
+                "eleganceui",
+                "--features",
+                "webgl",
+            ],
+        ),
+        (
+            "eleganceui (no default features)",
+            &[
+                "check",
+                "--target",
+                target,
+                "-p",
+                "eleganceui",
+                "--no-default-features",
+            ],
+        ),
+        (
+            "wasm clippy (elg-platform, elg-app)",
+            &[
+                "clippy",
+                "--target",
+                target,
+                "-p",
+                "elg-platform",
+                "-p",
+                "elg-app",
+                "--",
+                "-D",
+                "warnings",
+            ],
+        ),
+    ];
 
-    if !built {
-        eprintln!(
-            "xtask: the build for {target} failed; is the target installed (`rustup target add {target}`)?"
-        );
+    for (label, args) in checks {
+        if !run("cargo", args) {
+            eprintln!(
+                "xtask: wasm check `{label}` failed for {target}; is the target installed (`rustup target add {target}`)?"
+            );
+
+            return false;
+        }
     }
 
-    built
+    true
 }
 
 /// Whether a program can be started.
@@ -235,6 +281,14 @@ fn ci() -> bool {
             run("cargo", &["test", "--workspace", "--no-fail-fast"]),
         ),
         (
+            // The facade must also compile without default features (`inspector`, `image-formats`).
+            "eleganceui without default features",
+            run(
+                "cargo",
+                &["check", "-p", "eleganceui", "--no-default-features"],
+            ),
+        ),
+        (
             // The decoders of image files are features: with none of them built, a format is an
             // error that says so, and this path has tests that the build above does not run.
             "the tests of elg-media without the image formats",
@@ -399,8 +453,12 @@ fn dx12_shaders() -> bool {
 
     let debug_written = run_with("cargo", &test, &write);
     let release_written = debug_written && run_with("cargo", &release, &write);
+    let verified = release_written && run("cargo", &test) && run("cargo", &release);
 
-    release_written && run("cargo", &test)
+    // Restore `Cargo.lock` so `wgpu-hal` points back to crates.io instead of `third_party/wgpu-hal`.
+    let _ = run("cargo", &["check", "-q", "-p", "xtask"]);
+
+    verified
 }
 
 /// What only the build on the patched wgpu-hal (`third_party/wgpu-hal`, `patches/wgpu-hal.toml`) can show: it passes

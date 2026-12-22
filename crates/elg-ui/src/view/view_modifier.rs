@@ -107,28 +107,57 @@ pub trait EventModifier: 'static {
     fn make_handler(&self) -> Handler;
 }
 
+struct Decorated<M> {
+    content: View,
+    modifier: Rc<M>,
+}
+
+impl<M: DecorationModifier> ViewNode for Decorated<M> {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let view = self.modifier.decoration();
+        let alignment = self.modifier.alignment();
+        let decorated = match self.modifier.placement() {
+            DecorationPlacement::Behind => self.content.clone().background_aligned(view, alignment),
+            DecorationPlacement::InFront => self.content.clone().overlay_aligned(view, alignment),
+            DecorationPlacement::Mask => self.content.clone().mask_aligned(view, alignment),
+        };
+
+        decorated.lower(context)
+    }
+}
+
+struct EffectModified<M> {
+    content: View,
+    modifier: Rc<M>,
+}
+
+impl<M: EffectModifier> ViewNode for EffectModified<M> {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let mut effects = Effects::default();
+
+        self.modifier.apply(&mut effects);
+
+        effected(self.content.clone(), effects).lower(context)
+    }
+}
+
 /// Applying the modifiers of an app's own that are not made of others.
 #[crate::dot_helpers]
 pub trait ModifierProtocolsExt: IntoView + Sized {
     /// Applies a modifier that adds a second view.
     fn decoration_modifier(self, modifier: impl DecorationModifier) -> View {
-        let view = modifier.decoration();
-        let alignment = modifier.alignment();
-
-        match modifier.placement() {
-            DecorationPlacement::Behind => self.background_aligned(view, alignment),
-            DecorationPlacement::InFront => self.overlay_aligned(view, alignment),
-            DecorationPlacement::Mask => self.mask_aligned(view, alignment),
-        }
+        View::new(Decorated {
+            content: self.into_view(),
+            modifier: Rc::new(modifier),
+        })
     }
 
     /// Applies a modifier that changes how the view is drawn and hit.
     fn effect_modifier(self, modifier: impl EffectModifier) -> View {
-        let mut effects = Effects::default();
-
-        modifier.apply(&mut effects);
-
-        effected(self, effects)
+        View::new(EffectModified {
+            content: self.into_view(),
+            modifier: Rc::new(modifier),
+        })
     }
 
     /// Applies a modifier that handles the events of the view.

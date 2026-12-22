@@ -1,6 +1,7 @@
 //! Which window pixels differ between two frames.
 
-use crate::display::{Item, Scene, items};
+use crate::display::Scene;
+use crate::display::items::{FlatItem, FlatScene};
 use elg_geometry::Rect;
 
 /// A rectangle of window pixels.
@@ -197,38 +198,45 @@ fn merge(mut rects: Vec<PixelRect>) -> Vec<PixelRect> {
     rects
 }
 
-/// The most cells of the sequence-comparison table that are worth filling. Past it, everything
-/// between the unchanged ends counts as changed, which only grows the damage.
-const MAX_DIFF_CELLS: usize = 4_000_000;
+/// The most cells of the sequence-comparison table that are worth filling (1 MiB of `u32`). Past
+/// it, everything between the unchanged ends counts as changed, which only grows the damage.
+const MAX_DIFF_CELLS: usize = 250_000;
 
 /// The items that were removed from `before` or added in `after`: those outside their longest
 /// common subsequence, so an item that kept its place and look is not among them.
-pub(crate) fn changed<'a, 'b>(before: &'b [Item<'a>], after: &'b [Item<'a>]) -> Vec<&'b Item<'a>> {
+pub(crate) fn changed<'a, 'b>(
+    before: &'b FlatScene<'a>,
+    after: &'b FlatScene<'a>,
+) -> Vec<&'b FlatItem<'a>> {
+    let before_len = before.items.len();
+    let after_len = after.items.len();
     let mut prefix = 0;
-    while prefix < before.len()
-        && prefix < after.len()
-        && before[prefix].same_drawing(&after[prefix])
-    {
+    while prefix < before_len && prefix < after_len && before.same_drawing(prefix, after, prefix) {
         prefix += 1;
     }
     let mut suffix = 0;
-    while suffix < before.len() - prefix
-        && suffix < after.len() - prefix
-        && before[before.len() - 1 - suffix].same_drawing(&after[after.len() - 1 - suffix])
+    while suffix < before_len - prefix
+        && suffix < after_len - prefix
+        && before.same_drawing(before_len - 1 - suffix, after, after_len - 1 - suffix)
     {
         suffix += 1;
     }
-    let old = &before[prefix..before.len() - suffix];
-    let new = &after[prefix..after.len() - suffix];
-    if old.is_empty() || new.is_empty() || old.len().saturating_mul(new.len()) > MAX_DIFF_CELLS {
-        return old.iter().chain(new).collect();
+    let old_range = prefix..before_len - suffix;
+    let new_range = prefix..after_len - suffix;
+    let old_len = old_range.len();
+    let new_len = new_range.len();
+    if old_len == 0 || new_len == 0 || old_len.saturating_mul(new_len) > MAX_DIFF_CELLS {
+        return before.items[old_range]
+            .iter()
+            .chain(&after.items[new_range])
+            .collect();
     }
     // Longest common subsequence by suffix lengths, so the walk below goes forwards.
-    let width = new.len() + 1;
-    let mut table = vec![0_u32; (old.len() + 1) * width];
-    for i in (0..old.len()).rev() {
-        for j in (0..new.len()).rev() {
-            table[i * width + j] = if old[i].same_drawing(&new[j]) {
+    let width = new_len + 1;
+    let mut table = vec![0_u32; (old_len + 1) * width];
+    for i in (0..old_len).rev() {
+        for j in (0..new_len).rev() {
+            table[i * width + j] = if before.same_drawing(prefix + i, after, prefix + j) {
                 table[(i + 1) * width + j + 1] + 1
             } else {
                 table[(i + 1) * width + j].max(table[i * width + j + 1])
@@ -236,20 +244,20 @@ pub(crate) fn changed<'a, 'b>(before: &'b [Item<'a>], after: &'b [Item<'a>]) -> 
         }
     }
     let (mut i, mut j, mut out) = (0, 0, Vec::new());
-    while i < old.len() && j < new.len() {
-        if old[i].same_drawing(&new[j]) {
+    while i < old_len && j < new_len {
+        if before.same_drawing(prefix + i, after, prefix + j) {
             i += 1;
             j += 1;
         } else if table[(i + 1) * width + j] >= table[i * width + j + 1] {
-            out.push(&old[i]);
+            out.push(&before.items[prefix + i]);
             i += 1;
         } else {
-            out.push(&new[j]);
+            out.push(&after.items[prefix + j]);
             j += 1;
         }
     }
-    out.extend(&old[i..]);
-    out.extend(&new[j..]);
+    out.extend(&before.items[prefix + i..before_len - suffix]);
+    out.extend(&after.items[prefix + j..after_len - suffix]);
     out
 }
 
@@ -271,6 +279,24 @@ pub fn damage_with(old: Option<&Scene>, new: &Scene, extra: &[Rect]) -> Damage {
 
 /// Like [`damage_with`], for a window that is `pixels` wide and high.
 pub fn damage_in(old: Option<&Scene>, new: &Scene, extra: &[Rect], pixels: (u32, u32)) -> Damage {
+    let Some(old) = old else {
+        return Damage::full_in(pixels);
+    };
+    if old.size != new.size || old.scale != new.scale || old.background != new.background {
+        return Damage::full_in(pixels);
+    }
+    let after = FlatScene::of(new);
+    damage_from_flat(Some(old), new, &after, extra, pixels)
+}
+
+/// Like [`damage_in`], reusing an already-flattened `after` representation of `new`.
+pub(crate) fn damage_from_flat(
+    old: Option<&Scene>,
+    new: &Scene,
+    after: &FlatScene<'_>,
+    extra: &[Rect],
+    pixels: (u32, u32),
+) -> Damage {
     elg_core::elg_zone!("damage");
 
     let Some(old) = old else {
@@ -279,8 +305,8 @@ pub fn damage_in(old: Option<&Scene>, new: &Scene, extra: &[Rect], pixels: (u32,
     if old.size != new.size || old.scale != new.scale || old.background != new.background {
         return Damage::full_in(pixels);
     }
-    let (before, after) = (items(old), items(new));
-    let mut changed: Vec<Rect> = changed(&before, &after)
+    let before = FlatScene::of(old);
+    let mut changed: Vec<Rect> = changed(&before, after)
         .into_iter()
         .map(|item| item.drawn)
         .filter(|r| !r.is_empty())
@@ -289,17 +315,30 @@ pub fn damage_in(old: Option<&Scene>, new: &Scene, extra: &[Rect], pixels: (u32,
     changed.extend(extra.iter().copied().filter(|area| !area.is_empty()));
 
     // Effects that read behind themselves redraw entirely when what they read changes.
+    let readers: Vec<_> = after
+        .items
+        .iter()
+        .filter_map(|item| item.reader)
+        .filter(|reader| !reader.draws.is_empty())
+        .collect();
+    let mut added = vec![false; readers.len()];
     let mut grown = true;
     while grown {
         grown = false;
-        for reader in after.iter().filter_map(|item| item.reader) {
+        for (index, reader) in readers.iter().enumerate() {
+            if added[index] {
+                continue;
+            }
             let touched = changed.iter().any(|r| r.intersects(reader.reads));
-            let covered = changed
-                .iter()
-                .any(|r| r.intersection(reader.draws) == reader.draws);
-            if touched && !covered {
-                changed.push(reader.draws);
-                grown = true;
+            if touched {
+                added[index] = true;
+                let covered = changed
+                    .iter()
+                    .any(|r| r.intersection(reader.draws) == reader.draws);
+                if !covered {
+                    changed.push(reader.draws);
+                    grown = true;
+                }
             }
         }
     }
@@ -329,6 +368,43 @@ const WHOLE_ABOVE_PERCENT: u64 = 70;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn empty_backdrop_reader_with_non_origin_rect_terminates_damage_propagation() {
+        let old = Scene {
+            size: elg_geometry::Size::new(100.0, 100.0),
+            scale: 1.0,
+            background: elg_paint::Color::BLACK,
+            commands: vec![],
+        };
+        let new = Scene {
+            size: elg_geometry::Size::new(100.0, 100.0),
+            scale: 1.0,
+            background: elg_paint::Color::BLACK,
+            commands: vec![
+                Command::Rect(crate::display::RectCommand {
+                    rect: Rect::new(10.0, 10.0, 20.0, 20.0),
+                    radii: elg_geometry::CornerRadii::default(),
+                    fill: elg_paint::ShapeStyle::Color(elg_paint::Color::WHITE),
+                    border: elg_paint::Color::CLEAR,
+                    border_width: 0.0,
+                }),
+                Command::Rect(crate::display::RectCommand {
+                    rect: Rect::new(20.0, 20.0, -5.0, 10.0),
+                    radii: elg_geometry::CornerRadii::default(),
+                    fill: elg_paint::ShapeStyle::Backdrop(elg_paint::BackdropFill {
+                        blur: 10.0,
+                        ..Default::default()
+                    }),
+                    border: elg_paint::Color::CLEAR,
+                    border_width: 0.0,
+                }),
+            ],
+        };
+
+        let damage = damage_in(Some(&old), &new, &[], (100, 100));
+        assert!(!damage.is_empty());
+    }
     use crate::display::{Command, RectCommand};
     use elg_geometry::{CornerRadii, Size};
     use elg_paint::{BackdropFill, Color, ShapeStyle};

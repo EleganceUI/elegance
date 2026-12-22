@@ -179,7 +179,7 @@ impl Builder<'_> {
         let sorted = stops.sorted();
         let first = (self.current.stops.len() / 2) as u32;
         for stop in &sorted {
-            let c = stop.color;
+            let c = stop.color.clamped();
             self.current.stops.push([c.r, c.g, c.b, c.a]);
             self.current.stops.push([stop.location, 0.0, 0.0, 0.0]);
         }
@@ -255,7 +255,12 @@ impl Builder<'_> {
 
     fn rect(&mut self, c: &RectCommand, clip: &ClipState) {
         let rect = self.pixels(c.rect, clip);
-        let has_border = c.border_width > 0.0 && c.border.a > 0.0;
+        let border_width = if c.border_width.is_finite() {
+            c.border_width.max(0.0)
+        } else {
+            0.0
+        };
+        let has_border = border_width > 0.0 && c.border.a > 0.0;
         let fill_visible = !matches!(&c.fill, ShapeStyle::Color(color) if color.a <= 0.0);
         if rect.is_empty() || !(fill_visible || has_border) {
             return;
@@ -263,7 +268,7 @@ impl Builder<'_> {
         let mut quad = self.instance(Kind::Rect, rect, clip);
         quad.shape = radii_in_pixels(c.radii, self.scale, rect);
         if has_border {
-            quad.params[0] = c.border_width * self.scale;
+            quad.params[0] = border_width * self.scale;
             quad.border_color = c.border.to_linear_premultiplied();
         }
         let Some(mut quad) = self.fill(quad, &c.fill, rect) else {
@@ -290,7 +295,12 @@ impl Builder<'_> {
         let mut quad = self.instance(Kind::BoxShadow, rect, clip);
         quad.shape = radii_in_pixels(c.radii, self.scale, rect);
         quad.color = c.color.to_linear_premultiplied();
-        quad.extra[1] = c.radius.max(0.0) * self.scale / 2.0;
+        let radius = if c.radius.is_finite() {
+            c.radius.max(0.0)
+        } else {
+            0.0
+        };
+        quad.extra[1] = radius * self.scale / 2.0;
         self.push(quad, None);
     }
 
@@ -303,9 +313,15 @@ impl Builder<'_> {
         let mut quad = self.instance(Kind::InnerShadow, rect, clip);
         quad.shape = radii_in_pixels(c.radii, s, rect);
         quad.color = c.color.to_linear_premultiplied();
-        quad.params[0] = c.spread * s;
+        let spread = if c.spread.is_finite() { c.spread } else { 0.0 };
+        let radius = if c.radius.is_finite() {
+            c.radius.max(0.0)
+        } else {
+            0.0
+        };
+        quad.params[0] = spread * s;
         quad.border_color = [c.offset.x * s, c.offset.y * s, 0.0, 0.0];
-        quad.extra[1] = c.radius.max(0.0) * s / 2.0;
+        quad.extra[1] = radius * s / 2.0;
         self.push(quad, None);
     }
 
@@ -400,7 +416,10 @@ impl Builder<'_> {
             visible.min_y().floor() as i32,
         );
         let (x1, y1) = (visible.max_x().ceil() as i32, visible.max_y().ceil() as i32);
-        let size = ((x1 - x0).max(0) as u32, (y1 - y0).max(0) as u32);
+        let size = (
+            x1.saturating_sub(x0).max(0) as u32,
+            y1.saturating_sub(y0).max(0) as u32,
+        );
         let area = Rect::new(x0 as f32, y0 as f32, size.0 as f32, size.1 as f32);
         let mut quad = self.instance(Kind::Path, area, clip);
         quad.shape = [0.0, 0.0, size.0 as f32, size.1 as f32];
@@ -455,7 +474,7 @@ impl Builder<'_> {
         // A blur draws from beyond the bounds, so the image reaches that far on every side; an
         // opaque layer instead repeats its edge, and keeps it sharp.
         let fewer = self.effects == Effects::Fewer;
-        let sigma = if l.blur > 0.0 && !fewer {
+        let sigma = if l.blur.is_finite() && l.blur > 0.0 && !fewer {
             l.blur * self.scale / 2.0
         } else {
             0.0
@@ -467,7 +486,14 @@ impl Builder<'_> {
         };
         // A drop shadow comes from the layer's alpha, moved, so the image also reaches the shadow.
         let shadow = l.shadow.filter(|shadow| shadow.color.a > 0.0 && !fewer);
-        let shadow_sigma = shadow.map_or(0.0, |shadow| shadow.radius.max(0.0) * self.scale / 2.0);
+        let shadow_sigma = shadow.map_or(0.0, |shadow| {
+            let r = if shadow.radius.is_finite() {
+                shadow.radius.max(0.0)
+            } else {
+                0.0
+            };
+            r * self.scale / 2.0
+        });
         let shadow_margin = if shadow_sigma > 0.0 {
             (4.0 * shadow_sigma).ceil().min(2048.0) + 2.0
         } else {
@@ -477,14 +503,12 @@ impl Builder<'_> {
             (shadow.x * self.scale, shadow.y * self.scale)
         });
         let own = self.pixels(l.bounds, clip);
-        let mut whole = own.outset(margin);
-        if shadow.is_some() {
-            whole = whole.union(
-                own.translated(shadow_move.0, shadow_move.1)
-                    .outset(shadow_margin),
-            );
-        }
-        let reach = margin.max(shadow_margin) + shadow_move.0.abs().max(shadow_move.1.abs());
+        // Pad symmetrically around the layer's own bounds so blur tails on the side opposite
+        // `shadow_move` fit inside the offscreen texture; `LayerShadow` translates the quad when
+        // compositing.
+        let pad = margin.max(shadow_margin);
+        let whole = own.outset(pad);
+        let reach = pad + shadow_move.0.abs().max(shadow_move.1.abs());
         // A turned or scaled layer is sampled from anywhere in its image, so it is made whole.
         let bounds = if l.transform.is_some() {
             whole
@@ -561,7 +585,14 @@ impl Builder<'_> {
             self.current.unsupported += 1;
         }
         let inner_shadow = inner_shadow.filter(|_| inner_ok);
-        let inner_sigma = inner_shadow.map_or(0.0, |s| s.radius.max(0.0) * self.scale / 2.0);
+        let inner_sigma = inner_shadow.map_or(0.0, |s| {
+            let r = if s.radius.is_finite() {
+                s.radius.max(0.0)
+            } else {
+                0.0
+            };
+            r * self.scale / 2.0
+        });
         self.finished.push(Pass {
             layer: Some(id),
             size,
@@ -578,6 +609,9 @@ impl Builder<'_> {
             },
         });
         if let Some(shadow) = shadow {
+            if shadow.spread.is_finite() && shadow.spread != 0.0 {
+                self.current.unsupported += 1;
+            }
             let factor = downsample_factor(shadow_sigma) as f32;
             let mut quad = self.instance(
                 Kind::LayerShadow,
@@ -589,6 +623,12 @@ impl Builder<'_> {
                 .color
                 .with_opacity(l.opacity.min(1.0))
                 .to_linear_premultiplied();
+            if let Some(t) = &l.transform {
+                quad.gradient = [t.a, t.b, t.c, t.d];
+                let pivot = self.pixels(Rect::new(t.pivot.x, t.pivot.y, 0.0, 0.0), clip);
+                quad.extra[2] = pivot.x + shadow_move.0;
+                quad.extra[3] = pivot.y + shadow_move.1;
+            }
             self.push(quad, Some(Source::LayerShadow(id)));
         }
         // The layer's pixels, copied one for one into place, with the layer's opacity.
@@ -624,6 +664,9 @@ impl Builder<'_> {
         }
         self.push_reading(quad, Some(Source::Layer(id)), reader);
         if let Some(shadow) = inner_shadow {
+            if shadow.spread.is_finite() && shadow.spread != 0.0 {
+                self.current.unsupported += 1;
+            }
             let factor = downsample_factor(inner_sigma) as f32;
             let mut quad = self.instance(Kind::LayerInnerShadow, extent, clip);
             quad.shape = [0.0, 0.0, extent.width, extent.height];
@@ -726,7 +769,22 @@ impl Builder<'_> {
         quad: &mut QuadInstance,
         clip: &ClipState,
     ) -> Option<ReaderSpec> {
-        let sigma = fill.blur.max(0.0) * self.scale / 2.0;
+        let blur = if fill.blur.is_finite() {
+            fill.blur.max(0.0)
+        } else {
+            0.0
+        };
+        let noise = if fill.noise.is_finite() {
+            fill.noise.max(0.0)
+        } else {
+            0.0
+        };
+        let brightness = if fill.brightness.is_finite() {
+            fill.brightness
+        } else {
+            0.0
+        };
+        let sigma = blur * self.scale / 2.0;
         let region = self.backdrop_region(rect, sigma, clip);
         if region.is_empty() {
             return None;
@@ -737,13 +795,13 @@ impl Builder<'_> {
             1
         } as f32;
         quad.params[2] = Paint::Backdrop as u32 as f32;
-        quad.gradient = [region.x, region.y, factor, fill.noise.max(0.0)];
-        if fill.saturation != 1.0 || fill.brightness != 0.0 {
+        quad.gradient = [region.x, region.y, factor, noise];
+        if fill.saturation != 1.0 || brightness != 0.0 {
             // Saturation first, then brightness added to each colour channel.
             let mut matrix = ColorMatrix::saturation(fill.saturation).0;
-            matrix[4] = fill.brightness;
-            matrix[9] = fill.brightness;
-            matrix[14] = fill.brightness;
+            matrix[4] = brightness;
+            matrix[9] = brightness;
+            matrix[14] = brightness;
             quad.params[3] = self.push_matrix(&ColorMatrix(matrix)) as f32 + 1.0;
         }
         Some(ReaderSpec { region, sigma })

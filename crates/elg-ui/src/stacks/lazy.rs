@@ -10,7 +10,7 @@ use crate::layout::Layout;
 use crate::scroll::{ScrollInfo, ScrollInfoKey};
 use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
-use crate::view::foreach::{ForEach, ForEachItem, ItemKey, Items, RowBody};
+use crate::view::foreach::{ForEach, ForEachItem, ItemKey, RowBody};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{
@@ -87,7 +87,7 @@ struct LazyStack {
     alignment: Alignment1,
     spacing: Option<f32>,
     separators: Option<StackSeparators>,
-    items: Items,
+    list: ForEach,
 }
 
 macro_rules! lazy_stack {
@@ -104,7 +104,7 @@ macro_rules! lazy_stack {
                     alignment: Alignment1::Middle,
                     spacing: None,
                     separators: None,
-                    items: list.items,
+                    list,
                 })
             }
 
@@ -276,10 +276,10 @@ impl Lazy {
         }
     }
 
-    /// Takes the items of the list. The rows whose key is gone or whose value changed end, as do all
-    /// of the later of items with a repeated key.
-    fn set_items(&mut self, items: Vec<ForEachItem>) {
-        let tree = self.tree.as_ref().and_then(WeakTreeRef::upgrade);
+    /// Takes the items of the list without holding `shared` borrowed across user code or tree edits.
+    /// Rows whose key is gone end, rows whose item changed update in place or rebuild keeping
+    /// `KeptStates`, and duplicate-key occurrences beyond the first are rebuilt.
+    fn set_items(shared: &Shared, items: Vec<ForEachItem>) {
         let mut first_with_key: BTreeMap<ItemKey, usize> = BTreeMap::new();
         let mut occurrences = vec![0; items.len()];
         let mut seen: BTreeMap<ItemKey, usize> = BTreeMap::new();
@@ -293,141 +293,228 @@ impl Lazy {
             *count += 1;
         }
 
-        if seen.len() != items.len() && !self.reported_duplicate {
+        let (tree, holder, context, old_rows, warn_duplicate) = {
+            let mut lazy = shared.borrow_mut();
+            let warn = seen.len() != items.len() && !lazy.reported_duplicate;
+
+            if warn {
+                lazy.reported_duplicate = true;
+            }
+
+            (
+                lazy.tree.as_ref().and_then(WeakTreeRef::upgrade),
+                lazy.holder,
+                lazy.context.clone(),
+                std::mem::take(&mut lazy.rows),
+                warn,
+            )
+        };
+
+        if warn_duplicate {
             log_warning(
                 "ForEach has duplicate keys; items with a repeated key are rebuilt on every change",
             );
-
-            self.reported_duplicate = true;
         }
 
-        // A row goes with its item, and one whose item changed goes where it cannot follow it (`RowBody::follow`).
-        let mut gone: Vec<RowKey> = Vec::new();
-        let context = self.context.clone();
+        // Update, rebuild, or drop rows with `shared` unborrowed so user item views or scope
+        // cleanups cannot panic on re-entrant borrows.
+        let mut kept_rows: BTreeMap<RowKey, Row> = BTreeMap::new();
 
-        for ((key, occurrence), row) in &mut self.rows {
-            let item = first_with_key.get(key).map(|&index| &items[index]);
+        for ((key, occurrence), mut row) in old_rows {
+            let item = first_with_key.get(&key).map(|&index| &items[index]);
 
             match (item, &context) {
-                (Some(item), Some(context)) if *occurrence == 0 => {
+                (Some(item), Some(context)) if occurrence == 0 => {
                     match row.body.follow(&row.value, item, context) {
-                        // Made again where it comes into the window.
-                        Some(_) => gone.push((key.clone(), *occurrence)),
-                        None => row.value = item.value.clone(),
+                        Some(built) => {
+                            let new_body = row.body.again(built, context);
+                            let old_element = row.body.element;
+                            let new_element = new_body.element;
+
+                            drop(row.body);
+
+                            if let (Some(tree), Some(holder)) = (&tree, holder) {
+                                if tree.parent(old_element) == Some(holder) {
+                                    tree.replace_child(holder, old_element, new_element);
+                                } else {
+                                    tree.attach(holder, new_element);
+                                    tree.remove(old_element);
+                                }
+                            }
+
+                            kept_rows.insert(
+                                (key, occurrence),
+                                Row {
+                                    value: item.value.clone(),
+                                    body: new_body,
+                                },
+                            );
+                        }
+                        None => {
+                            row.value = item.value.clone();
+                            kept_rows.insert((key, occurrence), row);
+                        }
                     }
                 }
-                _ => gone.push((key.clone(), *occurrence)),
-            }
-        }
+                _ => {
+                    let element = row.body.element;
 
-        for key in gone {
-            if let Some(row) = self.rows.remove(&key) {
-                if !first_with_key.contains_key(&key.0) {
-                    self.sizes.remove(&key.0);
-                }
+                    drop(row.body);
 
-                let element = row.body.element;
-
-                drop(row.body);
-
-                if let Some(tree) = &tree {
-                    tree.remove(element);
+                    if let Some(tree) = &tree {
+                        tree.remove(element);
+                    }
                 }
             }
         }
 
-        // The sizes that are known, by place in the list.
-        self.known = vec![-1.0; items.len()];
-        self.known_sum = 0.0;
-        self.known_count = 0;
+        let holder = {
+            let mut lazy = shared.borrow_mut();
 
-        for (index, item) in items.iter().enumerate() {
-            if let Some(size) = self.sizes.get(&item.key) {
-                self.known[index] = *size;
-                self.known_sum += f64::from(*size);
-                self.known_count += 1;
+            lazy.rows.extend(kept_rows);
+
+            // The size of an item that went is forgotten, whether its row was made or not.
+            lazy.sizes.retain(|key, _| first_with_key.contains_key(key));
+
+            // The sizes that are known, by place in the list.
+            lazy.known = vec![-1.0; items.len()];
+            lazy.known_sum = 0.0;
+            lazy.known_count = 0;
+
+            for (index, item) in items.iter().enumerate() {
+                if let Some(size) = lazy.sizes.get(&item.key).copied() {
+                    lazy.known[index] = size;
+                    lazy.known_sum += f64::from(size);
+                    lazy.known_count += 1;
+                }
             }
-        }
 
-        // The size of an item that went is forgotten, whether its row was made or not.
-        self.sizes.retain(|key, _| first_with_key.contains_key(key));
+            // Keep surviving rows in `shown` so unconstrained cross-axis `measure` does not collapse to 0.
+            let mut shown: Vec<(usize, ElementId)> = Vec::new();
 
-        self.items = items;
-        self.occurrences = occurrences;
-        self.shown.clear();
+            for (index, item) in items.iter().enumerate() {
+                let key = (item.key.clone(), occurrences[index]);
 
-        if let (Some(tree), Some(holder)) = (&tree, self.holder) {
+                if let Some(row) = lazy.rows.get(&key) {
+                    shown.push((index, row.body.element));
+                }
+            }
+
+            lazy.items = items;
+            lazy.occurrences = occurrences;
+            lazy.shown = shown;
+            lazy.holder
+        };
+
+        if let (Some(tree), Some(holder)) = (&tree, holder) {
             tree.invalidate_layout(holder);
         }
     }
 
     /// Makes the rows of the window that are not made, and ends those that are out of it. Outside a
-    /// layout, as making views changes the tree.
-    fn sync(&mut self) {
-        let (Some(tree), Some(holder), Some(context)) = (
-            self.tree.as_ref().and_then(WeakTreeRef::upgrade),
-            self.holder,
-            self.context.clone(),
-        ) else {
-            return;
+    /// layout, as making views changes the tree, and without holding `shared` borrowed across user
+    /// item construction or scope disposal.
+    fn sync(shared: &Shared) {
+        let (tree, holder, context, gone_rows, to_make) = {
+            let mut lazy = shared.borrow_mut();
+            let (Some(tree), Some(holder), Some(context)) = (
+                lazy.tree.as_ref().and_then(WeakTreeRef::upgrade),
+                lazy.holder,
+                lazy.context.clone(),
+            ) else {
+                return;
+            };
+
+            let wanted: BTreeSet<RowKey> = lazy
+                .window
+                .iter()
+                .filter(|index| **index < lazy.items.len())
+                .map(|index| (lazy.items[*index].key.clone(), lazy.occurrences[*index]))
+                .collect();
+
+            let gone_keys: Vec<RowKey> = lazy
+                .rows
+                .keys()
+                .filter(|key| !wanted.contains(*key))
+                .cloned()
+                .collect();
+            let mut gone_rows = Vec::with_capacity(gone_keys.len());
+
+            for key in gone_keys {
+                if let Some(row) = lazy.rows.remove(&key) {
+                    gone_rows.push(row);
+                }
+            }
+
+            let mut to_make: Vec<(RowKey, ForEachItem)> = Vec::new();
+
+            for &index in &lazy.window {
+                let Some(item) = lazy.items.get(index) else {
+                    continue;
+                };
+                let key = (item.key.clone(), lazy.occurrences[index]);
+
+                if !lazy.rows.contains_key(&key) {
+                    to_make.push((key, item.clone()));
+                }
+            }
+
+            (tree, holder, context, gone_rows, to_make)
         };
 
-        let wanted: BTreeSet<RowKey> = self
-            .window
-            .iter()
-            .filter(|index| **index < self.items.len())
-            .map(|index| (self.items[*index].key.clone(), self.occurrences[*index]))
-            .collect();
+        for row in gone_rows {
+            let element = row.body.element;
 
-        let gone: Vec<RowKey> = self
-            .rows
-            .keys()
-            .filter(|key| !wanted.contains(*key))
-            .cloned()
-            .collect();
-
-        for key in gone {
-            if let Some(row) = self.rows.remove(&key) {
-                let element = row.body.element;
-
-                drop(row.body);
-                tree.remove(element);
-            }
+            drop(row.body);
+            tree.remove(element);
         }
 
-        for index in self.window.clone() {
-            let Some(item) = self.items.get(index) else {
-                continue;
-            };
-            let key = (item.key.clone(), self.occurrences[index]);
+        let mut made: Vec<(RowKey, Row)> = Vec::with_capacity(to_make.len());
 
-            if self.rows.contains_key(&key) {
-                continue;
-            }
-
-            let body = RowBody::make(item, &context);
+        for (key, item) in to_make {
+            let body = RowBody::make(&item, &context);
 
             tree.attach(holder, body.element);
-            self.rows.insert(
+            made.push((
                 key,
                 Row {
                     value: item.value.clone(),
                     body,
                 },
-            );
+            ));
         }
 
-        // In the order of the list.
-        let order: Vec<ElementId> = self
-            .window
-            .iter()
-            .filter(|index| **index < self.items.len())
-            .filter_map(|index| {
-                let key = (self.items[*index].key.clone(), self.occurrences[*index]);
+        let (order, discarded) = {
+            let mut lazy = shared.borrow_mut();
+            let mut discarded: Vec<Row> = Vec::new();
 
-                self.rows.get(&key).map(|row| row.body.element)
-            })
-            .collect();
+            for (key, row) in made {
+                if let Some(replaced) = lazy.rows.insert(key, row) {
+                    discarded.push(replaced);
+                }
+            }
+
+            // In the order of the list.
+            let order: Vec<ElementId> = lazy
+                .window
+                .iter()
+                .filter(|index| **index < lazy.items.len())
+                .filter_map(|index| {
+                    let key = (lazy.items[*index].key.clone(), lazy.occurrences[*index]);
+
+                    lazy.rows.get(&key).map(|row| row.body.element)
+                })
+                .collect();
+
+            (order, discarded)
+        };
+
+        for row in discarded {
+            let element = row.body.element;
+
+            drop(row.body);
+            tree.remove(element);
+        }
 
         tree.set_child_order(holder, &order);
         tree.invalidate_layout(holder);
@@ -438,10 +525,11 @@ impl Lazy {
 // their items already (`RowBody::follow`). Until then it is made again where its view changes.
 impl ViewNode for LazyStack {
     fn lower(&self, context: &LowerContext) -> ElementId {
+        let mounted = self.list.mount_items();
         // The first list to take the selection of rows has them; what is inside its rows does not.
         let items = match context.rows() {
-            Some(rows) => rows.claim(&self.items, Some(self.axis)),
-            None => self.items.clone(),
+            Some(rows) => rows.claim(&mounted, Some(self.axis)),
+            None => mounted,
         };
         let context = &context.with_rows(None);
         let spacing = self.spacing.unwrap_or(crate::layout::DEFAULT_STACK_SPACING);
@@ -493,7 +581,7 @@ impl ViewNode for LazyStack {
             id,
             Rc::new(move || {
                 if let Some(lazy) = weak.upgrade() {
-                    lazy.borrow_mut().sync();
+                    Lazy::sync(&lazy);
                 }
             }),
         );
@@ -518,13 +606,24 @@ impl ViewNode for LazyStack {
         effect(move || {
             let list = items(&environment);
 
-            untrack(|| target.borrow_mut().set_items(list));
+            untrack(|| Lazy::set_items(&target, list));
         });
 
         on_scope_end(move || {
-            let rows: Vec<Row> = std::mem::take(&mut lazy.borrow_mut().rows)
-                .into_values()
-                .collect();
+            let (rows, info) = {
+                let mut lazy = lazy.borrow_mut();
+
+                (
+                    std::mem::take(&mut lazy.rows)
+                        .into_values()
+                        .collect::<Vec<Row>>(),
+                    lazy.info.clone(),
+                )
+            };
+
+            if let Some(info) = info {
+                info.unwatch(id);
+            }
 
             for row in rows {
                 drop(row.body);
@@ -617,40 +716,56 @@ impl ElementKind for LazyElement {
             index: usize,
         }
 
+        // Cap zero-advance unmeasured items inside a scroll view so an empty-row list does not
+        // materialize every item at position 0.
+        const MAX_ZERO_WINDOW: usize = 256;
+
+        let in_scroll = lazy.info.is_some();
         let estimate = lazy.estimate();
         let mut placements: Vec<Placement> = Vec::new();
         let mut window: BTreeSet<usize> = BTreeSet::new();
         let mut anchor_now = None;
         let mut size_changed = false;
+        let mut zero_run = 0_usize;
         let mut position = 0.0_f64;
 
         for index in 0..lazy.items.len() {
             let mut size = lazy.size_at(index, estimate);
 
             if position + f64::from(size) >= low && position <= high {
-                window.insert(index);
+                let zero_step = size + lazy.spacing <= 0.0;
 
-                let key = (lazy.items[index].key.clone(), lazy.occurrences[index]);
+                if !(in_scroll && zero_step && zero_run >= MAX_ZERO_WINDOW) {
+                    window.insert(index);
 
-                if let Some(element) = lazy.rows.get(&key).map(|row| row.body.element) {
-                    let actual = layout.size_that_fits(element, proposal);
-                    let along = lazy.main_of(actual);
-
-                    if lazy.known[index] < 0.0 || (lazy.known[index] - along).abs() > 0.01 {
-                        lazy.set_size(index, along);
-
-                        size_changed = true;
+                    if zero_step {
+                        zero_run += 1;
+                    } else {
+                        zero_run = 0;
                     }
 
-                    size = along;
+                    let key = (lazy.items[index].key.clone(), lazy.occurrences[index]);
 
-                    placements.push(Placement {
-                        element,
-                        position: position as f32,
-                        size,
-                        cross_offset: (cross - lazy.cross_of(actual)) * lazy.alignment,
-                        index,
-                    });
+                    if let Some(element) = lazy.rows.get(&key).map(|row| row.body.element) {
+                        let actual = layout.size_that_fits(element, proposal);
+                        let along = lazy.main_of(actual);
+
+                        if lazy.known[index] < 0.0 || (lazy.known[index] - along).abs() > 0.01 {
+                            lazy.set_size(index, along);
+
+                            size_changed = true;
+                        }
+
+                        size = along;
+
+                        placements.push(Placement {
+                            element,
+                            position: position as f32,
+                            size,
+                            cross_offset: (cross - lazy.cross_of(actual)) * lazy.alignment,
+                            index,
+                        });
+                    }
                 }
             }
 
@@ -668,11 +783,50 @@ impl ElementKind for LazyElement {
         // Scroll anchoring: items above the first one in sight changed size, or were inserted, so
         // the scroll view moves by as much and nothing that shows jumps: the rows are placed where
         // they are in the stack, and the view draws them moved by its offset.
+        let mut shifted = false;
+
         if let (Some((_, before)), Some(now), Some(info)) =
             (&lazy.anchor, anchor_now, lazy.info.clone())
             && now != *before
         {
-            info.anchor_shift(lazy.axis, now - *before);
+            let delta = now - *before;
+
+            if info.anchor_shift(lazy.axis, delta) {
+                shifted = true;
+                low += f64::from(delta);
+                high += f64::from(delta);
+
+                if let Some(start) = &mut visible_start {
+                    *start += delta;
+                }
+
+                // Recompute the desired window for the shifted visible range so rows entering
+                // after the shift are materialized and leaving rows are retired.
+                window.clear();
+                let shifted_estimate = lazy.estimate();
+                let mut shifted_pos = 0.0_f64;
+                let mut shifted_zero = 0_usize;
+
+                for index in 0..lazy.items.len() {
+                    let size = lazy.size_at(index, shifted_estimate);
+
+                    if shifted_pos + f64::from(size) >= low && shifted_pos <= high {
+                        let zero_step = size + lazy.spacing <= 0.0;
+
+                        if !(in_scroll && zero_step && shifted_zero >= MAX_ZERO_WINDOW) {
+                            window.insert(index);
+
+                            if zero_step {
+                                shifted_zero += 1;
+                            } else {
+                                shifted_zero = 0;
+                            }
+                        }
+                    }
+
+                    shifted_pos += f64::from(size + lazy.spacing);
+                }
+            }
         }
 
         lazy.anchor = None;
@@ -700,20 +854,16 @@ impl ElementKind for LazyElement {
 
         // The rows that are made and the rows that should be are not the same: some are made, some
         // end, outside this layout.
-        let built: BTreeSet<usize> = lazy
-            .rows
-            .keys()
-            .filter_map(|(key, occurrence)| {
-                lazy.items.iter().enumerate().position(|(index, item)| {
-                    item.key == *key && lazy.occurrences[index] == *occurrence
-                })
-            })
-            .collect();
-        let changed = built != window;
+        let changed = lazy.rows.len() != window.len()
+            || window.iter().any(|&index| {
+                !lazy
+                    .rows
+                    .contains_key(&(lazy.items[index].key.clone(), lazy.occurrences[index]))
+            });
 
         lazy.window = window;
 
-        if changed || size_changed {
+        if changed || size_changed || shifted {
             layout.request_sync(id);
         }
     }

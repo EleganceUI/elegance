@@ -21,7 +21,8 @@ impl EventDispatcher {
         self.pointer_inside = true;
 
         let path = self.path_at(location);
-        let mut redraw = self.update_hover(&path);
+        let in_press = self.in_press();
+        let mut redraw = self.update_hover(&path, in_press);
 
         if self.press_dead {
             // A press a handler threw in: the rest of it goes to no handler.
@@ -62,7 +63,7 @@ impl EventDispatcher {
         }
 
         let path = self.path_at(event.location);
-        let mut redraw = self.update_hover(&path);
+        let mut redraw = self.update_hover(&path, true);
 
         // A press that a handler threw in: the rest of it goes to no handler.
         if event.kind == PointerKind::Up && std::mem::take(&mut self.press_dead) {
@@ -70,12 +71,24 @@ impl EventDispatcher {
         }
 
         if event.kind == PointerKind::Up {
-            // A long press that came due before the release takes it.
-            redraw |= self.expire_watchers();
-            redraw |= self.release(&path, &event);
-            redraw |= self.watch(&event);
+            let matches_gesture = self.gesture_button == Some(event.button);
 
-            self.watchers.clear();
+            if matches_gesture {
+                // A long press that came due before the release takes it.
+                redraw |= self.expire_watchers();
+            }
+
+            if self.captured.is_some() && self.captured_button == Some(event.button) {
+                redraw |= self.release(&path, &event);
+            } else {
+                redraw |= self.bubble(&path, &event);
+            }
+
+            if matches_gesture {
+                redraw |= self.watch(&event);
+                self.watchers.clear();
+                self.gesture_button = None;
+            }
 
             return redraw;
         }
@@ -89,7 +102,11 @@ impl EventDispatcher {
         redraw |= self.focus_press(&path);
         redraw |= self.bubble(&path, &event);
 
-        if event.kind == PointerKind::Down {
+        if event.kind == PointerKind::Down
+            && (self.gesture_button.is_none()
+                || self.gesture_button == Some(event.button)
+                || self.captured_button == Some(event.button))
+        {
             redraw |= self.attach_gestures(&path, &event);
         }
 
@@ -135,6 +152,7 @@ impl EventDispatcher {
                     }
 
                     self.captured = Some(target.clone());
+                    self.captured_button = Some(event.button);
                     self.captured_cancellable = result.cancellable;
                 }
 
@@ -204,8 +222,15 @@ impl EventDispatcher {
 
         high.append(&mut self.watchers);
         self.watchers = high;
+        self.gesture_button = Some(event.button);
 
-        self.watch(event)
+        let redraw = self.watch(event);
+
+        if self.watchers.is_empty() && self.companions.is_empty() {
+            self.gesture_button = None;
+        }
+
+        redraw
     }
 
     /// Shows the event of a press to the gestures that watch it. The first to recognize it takes
@@ -307,6 +332,7 @@ impl EventDispatcher {
             }
         }
 
+        self.captured_button = self.gesture_button;
         self.captured_cancellable = false;
 
         true
@@ -347,6 +373,7 @@ impl EventDispatcher {
     /// The release goes to the captor, wherever the pointer is, or else along the path.
     pub(super) fn release(&mut self, path: &[EventTarget], event: &PointerEvent) -> bool {
         self.captured_cancellable = false;
+        self.captured_button = None;
 
         match self.captured.take() {
             Some(captor) => {
@@ -387,6 +414,7 @@ impl EventDispatcher {
             && !self.fresh(&captor).enabled()
         {
             self.captured = None;
+            self.captured_button = None;
 
             redraw |= self
                 .deliver(&self.cancel_event(), &self.fresh(&captor))
@@ -434,6 +462,19 @@ impl EventDispatcher {
             }
         }
 
+        if let Some((id, _)) = &self.dropping.target
+            && (!self.tree.contains(*id)
+                || self
+                    .tree
+                    .event_target(*id)
+                    .and_then(|target| target.drop_binding())
+                    .is_none())
+            && let Some((_, binding)) = self.dropping.target.take()
+        {
+            self.tell_targeted(Some(&binding), false);
+            redraw = true;
+        }
+
         // Focus leaves a view that cannot have it any more.
         if let Some(focused) = self.focus.focused()
             && !self
@@ -456,6 +497,7 @@ impl EventDispatcher {
             .captured
             .take_if(|captor| !self.tree.contains(captor.id()))
         {
+            self.captured_button = None;
             redraw |= self.deliver(&self.cancel_event(), &captor).redraw;
         }
 
@@ -475,6 +517,14 @@ impl EventDispatcher {
             } else if hover.reported {
                 redraw |= hover.target.hover(false).redraw;
             }
+        }
+
+        if let Some((id, _)) = &self.dropping.target
+            && !self.tree.contains(*id)
+            && let Some((_, binding)) = self.dropping.target.take()
+        {
+            self.tell_targeted(Some(&binding), false);
+            redraw = true;
         }
 
         let gone = |held: &Option<EventTarget>, tree: &TreeRef| {
@@ -534,6 +584,8 @@ impl EventDispatcher {
     /// The rest of the press goes to no handler: its captor hears that it ended.
     pub(super) fn end_press(&mut self) {
         self.press_dead = true;
+        self.captured_button = None;
+        self.gesture_button = None;
 
         if let Some(captor) = self.captured.take() {
             let cancel = self.cancel_event();

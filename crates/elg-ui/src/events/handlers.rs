@@ -83,7 +83,7 @@ impl EventHandler for ClickHandler {
                 if fire {
                     (self.action)(&ClickEvent {
                         location: relative(event.location, frame),
-                        window_location: event.location,
+                        window_location: event.window_location,
                         button: event.button,
                         modifiers: event.modifiers,
                         click_count: event.click_count,

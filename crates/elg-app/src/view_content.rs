@@ -65,6 +65,8 @@ struct Patching {
     status_seen: u64,
     /// Takes "Reloaded" from the badge after a moment.
     clear: Option<elg_reactive::Timer>,
+    /// Set when `remount` replaces `self.tree`, cleared once the run reattaches the inspector.
+    remounted: bool,
 }
 
 /// The window, for the views that act on it.
@@ -132,7 +134,10 @@ impl Drop for ViewContent {
         self.color_scheme.dispose();
 
         #[cfg(feature = "hotreload")]
-        if let Some(patching) = &self.patching {
+        if let Some(patching) = &mut self.patching {
+            if let Some(timer) = patching.clear.take() {
+                timer.cancel();
+            }
             patching.status.dispose();
         }
     }
@@ -199,6 +204,7 @@ impl ViewContent {
                 patches_seen: crate::hotreload::patches(),
                 status_seen: crate::hotreload::status_version(),
                 clear: None,
+                remounted: false,
             });
 
             content
@@ -218,23 +224,31 @@ impl ViewContent {
     /// Makes the view again, as new code makes it: what was mounted is let go of, and the next frame
     /// mounts the new view in a tree of its own.
     #[cfg(feature = "hotreload")]
-    fn remount(&mut self) {
+    fn remount(&mut self, window: &WindowHandle) {
         let Some(root) = self.root.clone() else {
             return;
         };
 
+        if self.text_input.take().is_some() {
+            window.stop_text_input();
+        }
+
         self.mount = None;
         self.events = None;
-        self.text_input = None;
+        self.wake_at = None;
         self.access = None;
         self.tree = TreeRef::new();
         self.view = root();
+
+        if let Some(patching) = &mut self.patching {
+            patching.remounted = true;
+        }
     }
 
     /// Whether the code was patched, or what the server said changed, since this looked: the view is
     /// then made again and the badge is told. True when there is a frame to draw.
     #[cfg(feature = "hotreload")]
-    fn follow_patches(&mut self) -> bool {
+    fn follow_patches(&mut self, window: &WindowHandle) -> bool {
         let Some(patching) = &mut self.patching else {
             return false;
         };
@@ -246,6 +260,10 @@ impl ViewContent {
 
             badge.set(status);
             redraw = true;
+
+            if let Some(old) = patching.clear.take() {
+                old.cancel();
+            }
 
             // As the host of modules does: "Reloaded" goes after 2.5 seconds, and an error stays.
             patching.clear = reloaded.then(|| {
@@ -261,7 +279,7 @@ impl ViewContent {
 
         if patches != patching.patches_seen {
             patching.patches_seen = patches;
-            self.remount();
+            self.remount(window);
             redraw = true;
         }
 
@@ -285,7 +303,11 @@ impl ViewContent {
     }
 
     /// The same content in `environment` instead of the default one.
-    pub fn with_environment(mut self, environment: EnvironmentValues) -> Self {
+    pub fn with_environment(mut self, mut environment: EnvironmentValues) -> Self {
+        if !environment.contains::<ColorSchemeKey>() {
+            environment.set::<ColorSchemeKey>(self.color_scheme);
+        }
+
         self.environment = environment;
 
         self
@@ -538,7 +560,7 @@ impl WindowContent for ViewContent {
         self.connect_clipboard(window);
 
         #[cfg(feature = "hotreload")]
-        if self.follow_patches() {
+        if self.follow_patches(window) {
             flush_effects();
 
             return true;
@@ -603,6 +625,15 @@ impl WindowContent for ViewContent {
         self.mount
             .as_ref()
             .map(|mount| elg_ui::InspectedTree::new(&self.tree, mount.root()))
+    }
+
+    fn take_remounted(&mut self) -> bool {
+        #[cfg(feature = "hotreload")]
+        if let Some(patching) = &mut self.patching {
+            return std::mem::take(&mut patching.remounted);
+        }
+
+        false
     }
 
     fn accessibility(
@@ -716,8 +747,9 @@ mod tests {
         MADE.set(0);
 
         let mut content = ViewContent::from_fn(root);
+        let window = WindowHandle::none();
 
-        assert!(!content.follow_patches(), "nothing was patched");
+        assert!(!content.follow_patches(&window), "nothing was patched");
         assert_eq!(MADE.get(), 1);
 
         let patch = DevserverMsg::HotReload(HotReloadMsg {
@@ -728,9 +760,9 @@ mod tests {
 
         crate::hotreload::handle(patch, 1, &mut |_| Ok(()));
 
-        assert!(content.follow_patches());
+        assert!(content.follow_patches(&window));
         assert_eq!(MADE.get(), 2, "the root was called again, by the new code");
-        assert!(!content.follow_patches(), "once for each patch");
+        assert!(!content.follow_patches(&window), "once for each patch");
     }
 
     #[cfg(feature = "hotreload")]
@@ -746,6 +778,7 @@ mod tests {
         elg_core::set_time_override(Some(100.0));
 
         let mut content = ViewContent::from_fn(root);
+        let window = WindowHandle::none();
         let status = content.patching.as_ref().expect("patching").status;
         let patch = |pid| {
             DevserverMsg::HotReload(HotReloadMsg {
@@ -757,7 +790,7 @@ mod tests {
         };
 
         crate::hotreload::handle(patch(1), 1, &mut |_| Ok(()));
-        content.follow_patches();
+        content.follow_patches(&window);
 
         assert_eq!(status.get(), PatchStatus::Reloaded(9));
 
@@ -771,7 +804,7 @@ mod tests {
 
         // An error stays until something else is said.
         crate::hotreload::handle(DevserverMsg::FullReloadFailed, 1, &mut |_| Ok(()));
-        content.follow_patches();
+        content.follow_patches(&window);
         elg_reactive::run_due_timers(200.0);
 
         assert!(matches!(status.get(), PatchStatus::Failed(_)));

@@ -57,6 +57,7 @@ fn make_proposal(axis: Axis, main: Option<f32>, cross: Option<f32>) -> ProposedS
 
 /// The gaps between consecutive children. The default spacing is left out next to a spacer.
 fn gaps(layout: &mut Layout<'_>, children: &[LayoutChild], spacing: Option<f32>) -> Vec<f32> {
+    let spacing = spacing.map(|s| if s.is_finite() { s } else { 0.0 });
     let mut result = Vec::new();
 
     for pair in children.windows(2) {
@@ -86,26 +87,46 @@ struct Candidate {
 /// children before spacers, then the least flexible first (the smallest range between the least
 /// and the most they take), each offered an equal share of what is left. What the lower priorities
 /// need at least is kept for them.
+///
+/// Returns each child's measured [`Size`] paired with the [`ProposedSize`] that produced it so
+/// callers can size and place children directly without an extra re-probe pass.
 fn distribute(
     layout: &mut Layout<'_>,
     axis: Axis,
     proposal: ProposedSize,
     children: &[LayoutChild],
     total_gap: f32,
-) -> Vec<f32> {
+) -> Vec<(Size, ProposedSize)> {
     let cross = cross_proposed(proposal, axis);
-    let mut sizes = vec![0.0_f32; children.len()];
+    let mut results = vec![(Size::default(), ProposedSize::default()); children.len()];
 
     let Some(main) = main_proposed(proposal, axis) else {
-        for (size, child) in sizes.iter_mut().zip(children) {
-            let ideal = child.size_that_fits(layout, make_proposal(axis, None, cross));
+        let offer = make_proposal(axis, None, cross);
+        for (slot, child) in results.iter_mut().zip(children) {
+            let ideal = child.size_that_fits(layout, offer);
 
-            *size = main_of(ideal, axis);
+            *slot = (ideal, offer);
         }
 
-        return sizes;
+        return results;
     };
 
+    let main = if main.is_nan() { 0.0 } else { main };
+
+    // A single child gets the entire proposed main axis directly without min/max flexibility probes.
+    if children.len() == 1 {
+        let offer = make_proposal(axis, Some(main.max(0.0)), cross);
+        let size = children[0].size_that_fits(layout, offer);
+        results[0] = (size, offer);
+        return results;
+    }
+
+    let unbounded = main.is_infinite() && main.is_sign_positive();
+    let total_gap = if total_gap.is_finite() {
+        total_gap
+    } else {
+        0.0
+    };
     let mut candidates = Vec::with_capacity(children.len());
     let mut reserved = 0.0;
 
@@ -184,25 +205,29 @@ fn distribute(
                 share
             };
 
-            let offer = make_proposal(axis, Some(share.max(0.0)), cross);
-            let size = main_of(
-                children[candidate.index].size_that_fits(layout, offer),
+            let offer = make_proposal(
                 axis,
+                Some(if share.is_nan() { 0.0 } else { share.max(0.0) }),
+                cross,
             );
+            let measured = children[candidate.index].size_that_fits(layout, offer);
+            let raw_size = main_of(measured, axis);
+            let size = if raw_size.is_nan() { 0.0 } else { raw_size };
 
-            sizes[candidate.index] = size;
+            results[candidate.index] = (measured, offer);
             remaining -= size;
 
-            // An unbounded offer stays unbounded: what is left of infinity is infinity.
+            // Only restore infinity when the stack proposal itself was unbounded (+inf - +inf = NaN);
+            // finite proposals must never escalate NaN to infinity.
             if remaining.is_nan() {
-                remaining = f32::INFINITY;
+                remaining = if unbounded { f32::INFINITY } else { 0.0 };
             }
         }
 
         group = end;
     }
 
-    sizes
+    results
 }
 
 fn stack_size(
@@ -218,15 +243,12 @@ fn stack_size(
 
     let gap = gaps(layout, children, spacing);
     let total_gap: f32 = gap.iter().sum();
-    let sizes = distribute(layout, axis, proposal, children, total_gap);
+    let distributed = distribute(layout, axis, proposal, children, total_gap);
 
     let mut main = total_gap;
     let mut cross = 0.0_f32;
 
-    for (child, size) in children.iter().zip(&sizes) {
-        let offer = make_proposal(axis, Some(*size), cross_proposed(proposal, axis));
-        let size = child.size_that_fits(layout, offer);
-
+    for (size, _) in distributed {
         main += main_of(size, axis);
         cross = cross.max(cross_of(size, axis));
     }
@@ -252,7 +274,7 @@ fn stack_place(
 
     let gap = gaps(layout, children, spacing);
     let total_gap: f32 = gap.iter().sum();
-    let sizes = distribute(layout, axis, proposal, children, total_gap);
+    let distributed = distribute(layout, axis, proposal, children, total_gap);
 
     let horizontal = axis == Axis::Horizontal;
     let cross_origin = if horizontal { bounds.y } else { bounds.x };
@@ -263,9 +285,7 @@ fn stack_place(
     };
     let mut cursor = if horizontal { bounds.x } else { bounds.y };
 
-    for (i, child) in children.iter().enumerate() {
-        let offer = make_proposal(axis, Some(sizes[i]), cross_proposed(proposal, axis));
-        let size = child.size_that_fits(layout, offer);
+    for (i, (child, (size, offer))) in children.iter().zip(distributed).enumerate() {
         let cross = cross_origin + (cross_extent - cross_of(size, axis)) * cross_fraction;
         let position = if horizontal {
             Point::new(cursor, cross)
@@ -608,6 +628,14 @@ impl ZStack {
     }
 }
 
+fn sanitize_min_length(value: f32) -> f32 {
+    if value.is_finite() {
+        value.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 struct SpacerElement {
     min_length: f32,
     axis: Option<Axis>,
@@ -619,8 +647,12 @@ impl ElementKind for SpacerElement {
     }
 
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
-        let along =
-            |proposed: Option<f32>| self.min_length.max(proposed.unwrap_or(self.min_length));
+        let min = sanitize_min_length(self.min_length);
+        let along = |proposed: Option<f32>| {
+            let offered = proposed.filter(|value| !value.is_nan()).unwrap_or(min);
+
+            min.max(offered)
+        };
 
         match self.axis {
             Some(Axis::Horizontal) => Size::new(along(proposal.width), 0.0),
@@ -652,8 +684,7 @@ impl Spacer {
 
     /// The shortest it gets.
     pub fn min_length(mut self, min_length: impl Number) -> Self {
-        let min_length = min_length.to_f32();
-        self.min_length = min_length;
+        self.min_length = sanitize_min_length(min_length.to_f32());
 
         self
     }
@@ -676,7 +707,7 @@ impl ViewNode for Spacer {
 
     fn lower(&self, context: &LowerContext) -> ElementId {
         context.tree().insert(SpacerElement {
-            min_length: self.min_length,
+            min_length: sanitize_min_length(self.min_length),
             axis: context.spacer_axis(),
         })
     }
@@ -688,7 +719,8 @@ impl ViewNode for Spacer {
         _depth: usize,
         context: &LowerContext,
     ) -> bool {
-        let min_length = self.min_length;
+        let min_length = sanitize_min_length(self.min_length);
+        let axis = context.spacer_axis();
 
         old.as_any()
             .and_then(|old| old.downcast_ref::<Spacer>())
@@ -696,7 +728,12 @@ impl ViewNode for Spacer {
             && context
                 .tree()
                 .update_kind::<SpacerElement>(id, |spacer| {
+                    if spacer.min_length == min_length && spacer.axis == axis {
+                        return Change::None;
+                    }
+
                     spacer.min_length = min_length;
+                    spacer.axis = axis;
 
                     Change::Layout
                 })

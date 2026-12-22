@@ -238,24 +238,34 @@ impl PickerStyle for SegmentedPickerStyle {
             .enumerate()
             .map(|(index, label)| {
                 let (chosen, choose) = (picker.clone(), picker.clone());
+                let is_selected: Rc<dyn Fn() -> bool> =
+                    Rc::new(move || chosen.selected() == Some(index));
                 let segment = SegmentStyle {
-                    selected: Rc::new(move || chosen.selected() == Some(index)),
+                    selected: is_selected.clone(),
                 };
 
                 // The label keeps its width: the stack offers equal shares, and a longer label
                 // would wrap though all of them fit.
-                Button::new(
+                let button = Button::new(
                     Text::new(label.clone())
                         .into_view()
                         .fixed_size_axes(true, false),
                     move || choose.select(index),
                 )
                 .into_view()
-                .button_style(segment)
+                .button_style(segment);
+
+                crate::accessibility::with_accessibility(
+                    button,
+                    crate::accessibility::AccessibilitySpec {
+                        selected: Some(is_selected),
+                        ..crate::accessibility::AccessibilitySpec::default()
+                    },
+                )
             })
             .collect();
 
-        HStack::new()
+        let track = HStack::new()
             .alignment(VerticalAlignment::Center)
             .spacing(length_here("classic.spacing.picker.segments"))
             .children(segments)
@@ -265,6 +275,14 @@ impl PickerStyle for SegmentedPickerStyle {
                 ThemeColor::Outline,
                 Shape::rounded_rectangle(length_here("classic.radius.picker.track")),
             )
-            .fixed_size_axes(false, true)
+            .fixed_size_axes(false, true);
+
+        crate::accessibility::with_accessibility(
+            track,
+            crate::accessibility::AccessibilitySpec {
+                role: Some(crate::accessibility::AccessRole::Group),
+                ..crate::accessibility::AccessibilitySpec::default()
+            },
+        )
     }
 }

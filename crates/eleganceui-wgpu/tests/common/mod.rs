@@ -3,7 +3,6 @@
 
 // Each test file of the crate uses some of these.
 #![allow(dead_code)]
-#![cfg(target_os = "linux")]
 
 use eleganceui_wgpu::{Bridge, Config, GpuImage, GpuImageOrigin, wgpu};
 use elg_geometry::{Rect, Size};
@@ -69,9 +68,20 @@ pub fn start(how: Setup) -> Option<(GpuContext, Reset)> {
 
     eprintln!("adapter: {} ({:?})", info.name, info.backend);
 
-    if info.backend != wgpu::Backend::Vulkan {
-        assert!(!required, "the adapter is not a Vulkan one");
-        eprintln!("skipping: the adapter is not a Vulkan one");
+    let supported = matches!(
+        info.backend,
+        wgpu::Backend::Vulkan | wgpu::Backend::Dx12 | wgpu::Backend::Metal
+    );
+    if !supported {
+        assert!(
+            !required,
+            "the adapter ({:?}) has no GPU image backend",
+            info.backend
+        );
+        eprintln!(
+            "skipping: the adapter ({:?}) has no GPU image backend",
+            info.backend
+        );
 
         return None;
     }
@@ -80,8 +90,11 @@ pub fn start(how: Setup) -> Option<(GpuContext, Reset)> {
         set_external_backend(backend());
     }
 
-    if how.announce {
-        assert!(announce_importer(&context).is_some());
+    if how.announce && announce_importer(&context).is_none() {
+        assert!(!required, "no importer for {:?}", info.backend);
+        eprintln!("skipping: no importer for {:?}", info.backend);
+
+        return None;
     }
 
     Some((context, reset))

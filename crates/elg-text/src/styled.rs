@@ -126,7 +126,13 @@ impl FontLibrary {
         };
         let mut cursor = range.start;
 
-        for run in runs {
+        let first = runs.partition_point(|run| run.range.end <= range.start);
+
+        for run in &runs[first..] {
+            if run.range.start >= range.end {
+                break;
+            }
+
             let from = run.range.start.max(range.start);
             let to = run.range.end.min(range.end);
 

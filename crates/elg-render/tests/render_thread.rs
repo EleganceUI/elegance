@@ -1400,3 +1400,82 @@ fn an_image_held_for_the_windows_thread_is_kept_until_taken_while_tiles_are_draw
     assert_eq!(count(&record), 1);
     assert_eq!(h.thread.error(), None);
 }
+
+#[test]
+fn removing_a_window_drops_its_held_image_before_dropping_its_presenter() {
+    let Some(h) = start() else { return };
+    let events: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+
+    struct DropOrder {
+        events: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    struct OnDrop {
+        events: Arc<Mutex<Vec<&'static str>>>,
+        label: &'static str,
+    }
+
+    impl Drop for OnDrop {
+        fn drop(&mut self) {
+            self.events.lock().unwrap().push(self.label);
+        }
+    }
+
+    impl Drop for DropOrder {
+        fn drop(&mut self) {
+            self.events.lock().unwrap().push("presenter_dropped");
+        }
+    }
+
+    impl Presenter for DropOrder {
+        fn show(
+            &mut self,
+            _: &GpuContext,
+            _: &elg_render::gpu::Target,
+            _: &[elg_render::display::PixelRect],
+        ) -> elg_render::gpu::Shown {
+            elg_render::gpu::Shown::Presented
+        }
+
+        fn hold(
+            &mut self,
+            _: &GpuContext,
+            _: &elg_render::gpu::Target,
+            _: &[elg_render::display::PixelRect],
+        ) -> Result<elg_render::gpu::HeldImage, elg_render::gpu::Shown> {
+            let guard = OnDrop {
+                events: self.events.clone(),
+                label: "held_dropped",
+            };
+            Ok(elg_render::gpu::HeldImage::new(move || {
+                let _keep = guard;
+            }))
+        }
+
+        fn surfaces_made(&self) -> u64 {
+            1
+        }
+    }
+
+    let log = events.clone();
+    h.mailbox.post_command(RenderCommand::AddWindow {
+        window: WindowId(7),
+        make_presenter: Box::new(move |_| Ok(Box::new(DropOrder { events: log }))),
+    });
+
+    let mut frame = WindowFrame::new(WindowId(7), (16, 16), 1.0, bar(5.0, red()));
+    frame.hand_over = true;
+    let seq = h.mailbox.post_frame(frame);
+    h.wait(seq);
+
+    let remove_seq = h
+        .mailbox
+        .post_command(RenderCommand::RemoveWindow(WindowId(7)));
+    h.wait(remove_seq);
+
+    assert!(h.thread.take_held(WindowId(7)).is_none());
+    assert_eq!(
+        *events.lock().unwrap(),
+        vec!["held_dropped", "presenter_dropped"]
+    );
+}

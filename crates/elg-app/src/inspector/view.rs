@@ -17,6 +17,14 @@ fn small() -> Font {
 }
 
 pub(crate) fn view(model: &Rc<Model>) -> View {
+    let model = model.clone();
+
+    // Defer building the view (and its `Computed` nodes) until `Mount` lowers it inside a `Scope`,
+    // so closing the inspector window disposes them and releases `Rc<Model>`.
+    View::component(move || build_view(&model))
+}
+
+fn build_view(model: &Rc<Model>) -> View {
     let refresh = {
         let model = model.clone();
 
@@ -73,7 +81,13 @@ pub(crate) fn view(model: &Rc<Model>) -> View {
     let shown = {
         let model = model.clone();
 
-        Computed::new(move || visible_rows(&model.rows.get(), &model.collapsed.get()))
+        Computed::new(move || {
+            model.rows.with(|rows| {
+                model
+                    .collapsed
+                    .with(|collapsed| visible_rows(rows, collapsed))
+            })
+        })
     };
     let tree = {
         let scroll = model.scroll.clone();

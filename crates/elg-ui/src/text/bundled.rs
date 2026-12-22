@@ -272,9 +272,13 @@ fn fetch_outlines(library: Arc<FontLibrary>, ids: Vec<FontId>, url: String) {
 /// Fetches `url` and gives it to `slots` from a UI task, which also wakes the loop to show it.
 fn fetch_into(library: Arc<FontLibrary>, slots: Vec<FontId>, url: String) {
     let address = url.clone();
+    let library = Arc::downgrade(&library);
 
     let _ = elg_net::fetch(&url, elg_net::FetchOptions::default(), move |result| {
-        elg_core::ui_tasks::post_ui_task(move || {
+        elg_core::ui_tasks::post_to_ui_thread(move || {
+            let Some(library) = library.upgrade() else {
+                return;
+            };
             let given =
                 result.and_then(|response| library.provide_described(&slots, response.body));
 

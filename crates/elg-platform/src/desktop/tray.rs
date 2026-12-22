@@ -297,6 +297,10 @@ impl TrayIcon {
     }
 
     pub fn set_tooltip(&self, tooltip: &str) {
+        if self.shared.removed.get() {
+            return;
+        }
+
         self.shared
             .backend
             .set_tray_tooltip(self.shared.id, tooltip.to_owned());
@@ -304,6 +308,10 @@ impl TrayIcon {
 
     /// Replaces the menu.
     pub fn set_menu(&self, menu: Vec<TrayMenuItem>) {
+        if self.shared.removed.get() {
+            return;
+        }
+
         let (entries, handlers) = menu_entries(menu);
 
         self.shared.generation.set(self.shared.generation.get() + 1);

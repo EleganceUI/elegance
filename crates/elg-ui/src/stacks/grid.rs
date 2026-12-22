@@ -206,49 +206,82 @@ fn shares(items: &[GridItem], available: Option<f32>, gap: &impl Fn(&GridItem) -
         return share;
     }
 
-    // Equal shares. An item whose limit binds takes its limit, and the others split the rest
-    // again. Adaptive items have no limits here: their minimum decides how many tracks fit, and
-    // their maximum caps each track.
-    remaining = remaining.max(0.0);
+    // Equal shares via monotonic water-filling: only freeze the side whose clamped sum pushes
+    // away from `remaining`, so items on the opposite side stay open to absorb surplus/shortfall.
+    remaining = if remaining.is_finite() {
+        remaining.max(0.0)
+    } else if remaining.is_sign_positive() {
+        remaining
+    } else {
+        0.0
+    };
 
     while !open.is_empty() {
         let each = remaining / open.len() as f32;
-        let mut unbound = Vec::new();
-        let mut bound = false;
+        let mut low_bound = Vec::new();
+        let mut high_bound = Vec::new();
+        let mut clamped_sum = 0.0_f32;
 
         for &i in &open {
             let adaptive = items[i].kind == GridKind::Adaptive;
             let low = if adaptive {
                 0.0
-            } else {
+            } else if items[i].minimum.is_finite() {
                 0.0_f32.max(items[i].minimum)
+            } else {
+                0.0
             };
             let high = if adaptive {
                 f32::INFINITY
+            } else if items[i].maximum.is_nan() {
+                low
             } else {
                 low.max(items[i].maximum)
             };
             let clamped = each.clamp(low, high);
 
-            if clamped != each {
-                share[i] = clamped;
-                remaining -= clamped;
-                bound = true;
-            } else {
-                unbound.push(i);
+            clamped_sum += clamped;
+
+            if each < low {
+                low_bound.push((i, low));
+            } else if each > high {
+                high_bound.push((i, high));
             }
         }
 
-        if !bound {
-            for &i in &unbound {
+        if low_bound.is_empty() && high_bound.is_empty() {
+            for &i in &open {
                 share[i] = each;
             }
 
             break;
         }
 
-        remaining = remaining.max(0.0);
-        open = unbound;
+        let to_freeze = if clamped_sum > remaining {
+            if !low_bound.is_empty() {
+                low_bound
+            } else {
+                high_bound
+            }
+        } else if !high_bound.is_empty() {
+            high_bound
+        } else {
+            low_bound
+        };
+        let mut frozen = vec![false; items.len()];
+
+        for (i, value) in to_freeze {
+            share[i] = value;
+            remaining -= value;
+            frozen[i] = true;
+        }
+
+        remaining = if remaining.is_nan() {
+            0.0
+        } else {
+            remaining.max(0.0)
+        };
+        open.retain(|&i| !frozen[i]);
     }
 
     share
@@ -256,21 +289,37 @@ fn shares(items: &[GridItem], available: Option<f32>, gap: &impl Fn(&GridItem) -
 
 /// How many tracks an adaptive item makes of its share, and how wide each is.
 fn adaptive_tracks(item: &GridItem, share: f32, gap: f32, has_length: bool) -> (usize, f32) {
-    let minimum = 1.0_f32.max(item.minimum);
+    let minimum = if item.minimum.is_finite() {
+        1.0_f32.max(item.minimum)
+    } else {
+        1.0
+    };
+    let maximum = if item.maximum.is_nan() {
+        f32::INFINITY
+    } else {
+        0.0_f32.max(item.maximum)
+    };
+    let gap = if gap.is_finite() { gap.max(0.0) } else { 0.0 };
 
     if !has_length {
         return (1, minimum.max(0.0));
     }
 
-    // A huge share, or a gap that cancels the minimum, asks for more tracks than make sense.
+    let share = if share.is_finite() {
+        share.max(0.0)
+    } else if share.is_sign_positive() {
+        share
+    } else {
+        0.0
+    };
+
+    // A huge share asks for more tracks than make sense; `minimum >= 1.0` and `gap >= 0.0` prevent zero division.
     let count = clamped_cast(
         f64::from(((share + gap) / (minimum + gap)).floor()),
         1_usize,
         MAX_ADAPTIVE_TRACKS,
     );
-    let size = 0.0_f32
-        .max(item.maximum)
-        .min((share - gap * (count - 1) as f32) / count as f32);
+    let size = maximum.min((share - gap * (count - 1) as f32) / count as f32);
 
     (count, size.max(0.0))
 }

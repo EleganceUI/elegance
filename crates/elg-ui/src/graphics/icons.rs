@@ -365,30 +365,75 @@ struct PendingFace {
     started: bool,
 }
 
-fn pending_faces() -> &'static Mutex<Vec<PendingFace>> {
-    static PENDING: OnceLock<Mutex<Vec<PendingFace>>> = OnceLock::new();
+/// Pending icon font faces and the families that have already been requested before attach.
+#[derive(Default)]
+struct PendingIconFonts {
+    faces: Vec<PendingFace>,
+    requested: std::collections::HashSet<String>,
+}
 
-    PENDING.get_or_init(|| Mutex::new(Vec::new()))
+fn pending_faces() -> &'static Mutex<PendingIconFonts> {
+    static PENDING: OnceLock<Mutex<PendingIconFonts>> = OnceLock::new();
+
+    PENDING.get_or_init(|| Mutex::new(PendingIconFonts::default()))
+}
+
+fn start_icon_fetches(wanted: Vec<(Weak<FontLibrary>, FontId, String)>) {
+    for (library, font, url) in wanted {
+        let address = url.clone();
+
+        // The answer comes on the thread of a pool, or of the page: the UI thread gets the font,
+        // which is also what wakes the loop to show it. `post_to_ui_thread` survives startup
+        // `begin_ui_tasks()` clears so early icon font fetches are never dropped.
+        let _ = elg_net::fetch(&url, elg_net::FetchOptions::default(), move |result| {
+            elg_core::ui_tasks::post_to_ui_thread(move || {
+                let Some(library) = library.upgrade() else {
+                    return;
+                };
+                let given = result.and_then(|response| library.provide(font, response.body));
+
+                if let Err(error) = given {
+                    elg_core::log_warning(&format!("the icon font {address}: {error}"));
+                }
+            });
+        });
+    }
 }
 
 #[crate::dot_helpers]
 impl IconFontDownloads {
-    /// Says which library the pending faces are in, now that it is shared. Nothing is fetched yet.
+    /// Says which library the pending faces are in, now that it is shared. Any family already
+    /// requested before attach starts fetching immediately.
     pub fn attach(self, library: &Arc<FontLibrary>) {
-        let mut pending = pending_faces().lock().expect("the pending icon fonts");
+        let wanted: Vec<(Weak<FontLibrary>, FontId, String)> = {
+            let mut pending = pending_faces().lock().unwrap_or_else(|e| e.into_inner());
 
-        // The libraries that are gone have no use for their faces.
-        pending.retain(|face| face.library.strong_count() > 0);
+            // The libraries that are gone have no use for their faces.
+            pending.faces.retain(|face| face.library.strong_count() > 0);
 
-        for (font, family, url) in self.faces {
-            pending.push(PendingFace {
-                library: Arc::downgrade(library),
-                font,
-                family,
-                url,
-                started: false,
-            });
-        }
+            let mut to_fetch = Vec::new();
+
+            for (font, family, url) in self.faces {
+                let already_requested = pending.requested.contains(&family);
+                let weak = Arc::downgrade(library);
+
+                if already_requested {
+                    to_fetch.push((weak.clone(), font, url.clone()));
+                }
+
+                pending.faces.push(PendingFace {
+                    library: weak,
+                    font,
+                    family,
+                    url,
+                    started: already_requested,
+                });
+            }
+
+            to_fetch
+        };
+
+        start_icon_fetches(wanted);
     }
 }
 
@@ -429,37 +474,27 @@ pub fn register_icon_fonts(library: &mut FontLibrary) -> IconFontDownloads {
 }
 
 /// Starts to fetch the faces of `family` that are not there, once: the first icon made in it is what
-/// asks for them.
+/// asks for them, and any library attached later starts fetching immediately.
 fn fetch_family(family: &str) {
-    let wanted: Vec<(Arc<FontLibrary>, FontId, String)> = {
-        let mut pending = pending_faces().lock().expect("the pending icon fonts");
+    let wanted: Vec<(Weak<FontLibrary>, FontId, String)> = {
+        let mut pending = pending_faces().lock().unwrap_or_else(|e| e.into_inner());
+
+        pending.requested.insert(family.to_owned());
 
         pending
+            .faces
             .iter_mut()
             .filter(|face| !face.started && face.family == family)
             .filter_map(|face| {
                 face.started = true;
 
-                Some((face.library.upgrade()?, face.font, face.url.clone()))
+                (face.library.strong_count() > 0)
+                    .then(|| (face.library.clone(), face.font, face.url.clone()))
             })
             .collect()
     };
 
-    for (library, font, url) in wanted {
-        let address = url.clone();
-
-        // The answer comes on the thread of a pool, or of the page: the UI thread gets the font,
-        // which is also what wakes the loop to show it.
-        let _ = elg_net::fetch(&url, elg_net::FetchOptions::default(), move |result| {
-            elg_core::ui_tasks::post_ui_task(move || {
-                let given = result.and_then(|response| library.provide(font, response.body));
-
-                if let Err(error) = given {
-                    elg_core::log_warning(&format!("the icon font {address}: {error}"));
-                }
-            });
-        });
-    }
+    start_icon_fetches(wanted);
 }
 
 /// An icon: the family of the font and its glyphs, one for each layer, each with the opacity it is
@@ -630,16 +665,16 @@ fn parse_css(css: &str) -> Glyphs {
             continue;
         }
 
-        let name = css[dot + 1..colon].to_owned();
+        // Strip a leading `:` from CSS3 double-colon selectors (`.ph-heart::before`).
+        let name = css[dot + 1..colon].trim_end_matches(':').to_owned();
         let body = &css[open..close];
         let content = content.expect("checked above");
 
         if let Some(quote) = css[content..close].find(['"', '\'']) {
             let start = content + quote + 1;
-            let end = (start + 12).min(close);
-            let text = css.get(start..end).unwrap_or("");
+            let text: String = css[start..close].chars().take(12).collect();
 
-            if let Some(code) = parse_codepoint(text) {
+            if let Some(code) = parse_codepoint(&text) {
                 let mut opacity = 1.0;
 
                 if let Some(at_opacity) = body.find("opacity")

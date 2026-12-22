@@ -33,10 +33,9 @@ pub(crate) struct Translator {
     clicks: Clicks,
 }
 
-/// A number that goes on to be rounded or compared: not a number is none, and infinity is as far as
-/// a float goes.
+/// A number that goes on to be rounded or compared: non-finite values fall back to 0.
 fn finite(value: f32) -> f32 {
-    if value.is_nan() { 0.0 } else { value }
+    if value.is_finite() { value } else { 0.0 }
 }
 
 fn modifiers_of(state: ModifiersState) -> Modifiers {
@@ -151,7 +150,11 @@ impl Translator {
         event: &WindowEvent,
         now: f64,
     ) -> Vec<InputEvent> {
-        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
 
         match event {
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -240,8 +243,10 @@ impl Translator {
                 }]
             }
             WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
-                // Where the cursor is, or the end when the system says nowhere.
-                let cursor = cursor.map_or(text.len(), |(start, _)| start.min(text.len()));
+                // Where the cursor is, aligned to a UTF-8 boundary, or the end when the system says nowhere.
+                let cursor = cursor.map_or(text.len(), |(start, _)| {
+                    text.floor_char_boundary(start.min(text.len()))
+                });
 
                 vec![InputEvent::TextComposition {
                     text: text.clone(),

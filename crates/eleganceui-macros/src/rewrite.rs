@@ -8,12 +8,14 @@
 use proc_macro2::{Delimiter, Group, Ident, Spacing, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 
+// Keywords that can be written as raw identifiers (`r#kw`). Path keywords (`self`, `Self`,
+// `super`, `crate`) are rejected explicitly before calling `Ident::new_raw`.
 const KEYWORDS: &[&str] = &[
-    "as", "break", "const", "continue", "crate", "else", "enum", "extern", "false", "fn", "for",
+    "as", "break", "const", "continue", "else", "enum", "extern", "false", "fn", "for", "gen",
     "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return",
-    "self", "Self", "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where",
-    "while", "async", "await", "dyn", "yield", "box", "do", "final", "macro", "override", "priv",
-    "typeof", "unsized", "virtual", "abstract", "become", "try",
+    "static", "struct", "trait", "true", "type", "unsafe", "use", "where", "while", "async",
+    "await", "dyn", "yield", "box", "do", "final", "macro", "override", "priv", "typeof",
+    "unsized", "virtual", "abstract", "become", "try",
 ];
 
 // Keywords after which an expression starts (so a following `.x` is shorthand).
@@ -22,13 +24,17 @@ const EXPRESSION_KEYWORDS: &[&str] = &[
 ];
 
 /// `name` as a field or variable: raw if it's a keyword (`.move`), keeping its span.
-pub fn field_ident(name: &Ident) -> Ident {
+/// Returns `None` for path keywords (`self`, `Self`, `super`, `crate`) which cannot be raw idents.
+pub fn field_ident(name: &Ident) -> Option<Ident> {
     let text = name.to_string();
     let text = text.trim_start_matches("r#");
+    if matches!(text, "self" | "Self" | "super" | "crate") {
+        return None;
+    }
     if KEYWORDS.contains(&text) {
-        Ident::new_raw(text, name.span())
+        Some(Ident::new_raw(text, name.span()))
     } else {
-        name.clone()
+        Some(name.clone())
     }
 }
 
@@ -37,7 +43,13 @@ pub fn field_ident(name: &Ident) -> Ident {
 /// when the parameter's type is known (see `expand_call`), otherwise a variable holding the
 /// `Dot`, which converts like any value.
 pub fn dot_value(name: &Ident, namespace: Option<&Ident>) -> TokenStream {
-    let field = field_ident(name);
+    let Some(field) = field_ident(name) else {
+        return syn::Error::new(
+            name.span(),
+            format!("`.{}` can't be a leading-dot name", name),
+        )
+        .to_compile_error();
+    };
     match namespace {
         Some(namespace) => quote_spanned!(name.span()=>
             ::eleganceui::__private::dot_value(&#namespace.#field)
@@ -64,8 +76,9 @@ pub fn shorthand_names(tokens: &TokenStream) -> Vec<Ident> {
             && !after_dot
             && starts_expression(prev)
             && !names.iter().any(|n| n == name)
+            && let Some(field) = field_ident(name)
         {
-            names.push(field_ident(name));
+            names.push(field);
         }
     }
     names
@@ -236,8 +249,9 @@ fn interpolate(text: &syn::LitStr) -> syn::Result<TokenStream> {
         let value = match field_chain(&expr) {
             Some((root, members)) => {
                 let inner = syn::LitStr::new(&format!("{{:{}}}", spec.unwrap_or("")), text.span());
+                let value_ident = Ident::new("__elg_value", proc_macro2::Span::mixed_site());
                 quote!((&::eleganceui::__private::Reader(&#root)).elg_with(
-                    |__elg_value| ::std::format!(#inner, __elg_value #(.#members)*)
+                    |#value_ident| ::std::format!(#inner, #value_ident #(.#members)*)
                 ))
             }
             None => {
@@ -323,20 +337,28 @@ pub fn split_commas(tokens: TokenStream) -> Vec<TokenStream> {
     let mut current = TokenStream::new();
     let mut angle_depth = 0usize;
     let mut prev_colons = false;
+    let mut prev_dash_joint = false;
     for token in tokens {
         match &token {
             TokenTree::Punct(p) if p.as_char() == ',' && angle_depth == 0 => {
                 parts.push(std::mem::take(&mut current));
                 prev_colons = false;
+                prev_dash_joint = false;
                 continue;
             }
             TokenTree::Punct(p) if p.as_char() == '<' && (prev_colons || angle_depth > 0) => {
                 angle_depth += 1
             }
-            TokenTree::Punct(p) if p.as_char() == '>' && angle_depth > 0 => angle_depth -= 1,
+            TokenTree::Punct(p) if p.as_char() == '>' && angle_depth > 0 && !prev_dash_joint => {
+                angle_depth -= 1
+            }
             _ => {}
         }
         prev_colons = matches!(&token, TokenTree::Punct(p) if p.as_char() == ':');
+        prev_dash_joint = matches!(
+            &token,
+            TokenTree::Punct(p) if p.as_char() == '-' && p.spacing() == Spacing::Joint
+        );
         current.extend([token]);
     }
     if !current.is_empty() {

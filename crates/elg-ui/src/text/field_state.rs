@@ -26,8 +26,8 @@ const BLINK_HALF_PERIOD: f64 = 0.53;
 /// What styles the text of a field: the stretches of it that have a style of their own.
 pub(crate) type Styler = Rc<dyn Fn(&str) -> Vec<TextSpan>>;
 
-/// What a shaped text was made from: the text, the font, the width and the styles.
-type ShapeKey = (String, Font, Option<u32>, u64);
+/// What a shaped text was made from: the text, the font, the width, the styles, and the font library epoch.
+type ShapeKey = (String, Font, Option<u32>, u64, u64);
 
 /// The text as it is shown, and shaped for a width.
 struct Shaped {
@@ -103,6 +103,8 @@ pub(crate) struct FieldState {
     spans_generation: u64,
 
     shaped: Option<Shaped>,
+    /// Whether `editor`'s geometry matches the current `shaped` layout and spans.
+    geometry_fresh: bool,
     placeholder_shaped: Option<Shaped>,
     /// The width that lines wrap at, as of the last arrangement; none for a single line.
     wrap_width: Option<f32>,
@@ -137,6 +139,7 @@ impl FieldState {
             styled_text: None,
             spans_generation: 0,
             shaped: None,
+            geometry_fresh: false,
             placeholder_shaped: None,
             wrap_width: None,
             frame: Rect::default(),
@@ -234,70 +237,6 @@ impl FieldState {
         (byte as isize + shift).max(0) as usize
     }
 
-    /// Where `shown`, in the text with the labels in place and no composition, is in the text. A
-    /// byte inside a label is at the nearer end of the range it labels.
-    fn unlabelled(&self, shown: usize) -> usize {
-        let mut shift = 0_isize;
-
-        for span in self.labels() {
-            let label = span.label.as_deref().unwrap_or_default().len();
-            let begin = (span.range.start as isize + shift) as usize;
-            let end = begin + label;
-
-            if shown <= begin {
-                break;
-            }
-
-            if shown < end {
-                return if (shown - begin) * 2 >= label {
-                    span.range.end
-                } else {
-                    span.range.start
-                };
-            }
-
-            shift += label as isize - span.range.len() as isize;
-        }
-
-        (shown as isize - shift).max(0) as usize
-    }
-
-    /// Whether `shown`, in the text with the labels in place and no composition, is inside a label.
-    fn inside_label(&self, shown: usize) -> bool {
-        let mut shift = 0_isize;
-
-        for span in self.labels() {
-            let label = span.label.as_deref().unwrap_or_default().len();
-            let begin = (span.range.start as isize + shift) as usize;
-
-            if shown <= begin {
-                return false;
-            }
-
-            if shown < begin + label {
-                return true;
-            }
-
-            shift += label as isize - span.range.len() as isize;
-        }
-
-        false
-    }
-
-    /// `shown` without the text of an input method that is before it; none inside that text.
-    fn without_composition(&self, shown: usize) -> Option<usize> {
-        let length = self.editor.composition().len();
-        let at = self.labelled(self.editor.caret());
-
-        if length == 0 || shown <= at {
-            Some(shown)
-        } else if shown >= at + length {
-            Some(shown - length)
-        } else {
-            None
-        }
-    }
-
     /// Where the text at `byte` is in what is shown.
     fn to_shown(&self, byte: usize) -> usize {
         if self.editor.is_secure() {
@@ -320,13 +259,24 @@ impl FieldState {
     /// Asks the styler for the spans of the text, when it is not the text they are for. What the
     /// styler throws is the app's to handle, and leaves the text unstyled.
     fn restyle(&mut self) {
+        if self.editor.is_secure() {
+            if !self.spans.is_empty() {
+                self.spans.clear();
+                self.spans_generation += 1;
+            }
+
+            self.styled_text = None;
+
+            return;
+        }
+
         let Some(styler) = self.styler.clone() else {
             return;
         };
 
         let text = self.editor.text();
 
-        if self.editor.is_secure() || self.styled_text.as_deref() == Some(text) {
+        if self.styled_text.as_deref() == Some(text) {
             return;
         }
 
@@ -348,6 +298,10 @@ impl FieldState {
     /// The runs of the spans in what is shown: a span that begins at or after the text of an input
     /// method is moved by it, and one that goes past its place grows by it.
     fn runs(&self, base: FontId) -> Vec<StyledRun> {
+        if self.editor.is_secure() {
+            return Vec::new();
+        }
+
         let Some(fonts) = &self.fonts else {
             return Vec::new();
         };
@@ -383,30 +337,48 @@ impl FieldState {
     // --- Shaping ---
 
     /// The text shaped for `width`, made again only when what it is made from changed.
-    fn shape(&mut self, width: Option<f32>) -> bool {
+    /// Returns `(ready, rebuilt)`.
+    fn shape_checked(&mut self, width: Option<f32>) -> (bool, bool) {
         self.restyle();
 
+        let font_epoch = self.fonts.as_ref().map_or(0, |f| f.library().epoch());
+        let width_bits = width.map(f32::to_bits);
         let shown = self.shown();
+
+        if let Some(shaped) = &self.shaped
+            && shaped.key.0 == shown
+            && shaped.key.1 == self.font
+            && shaped.key.2 == width_bits
+            && shaped.key.3 == self.spans_generation
+            && shaped.key.4 == font_epoch
+        {
+            return (true, false);
+        }
+
         let key = (
             shown.clone(),
             self.font.clone(),
-            width.map(f32::to_bits),
+            width_bits,
             self.spans_generation,
+            font_epoch,
         );
-
-        if self.shaped.as_ref().is_some_and(|shaped| shaped.key == key) {
-            return true;
-        }
 
         let Some(shaped) = self.shape_text(shown, width, key, true) else {
             self.shaped = None;
+            self.geometry_fresh = false;
 
-            return false;
+            return (false, true);
         };
 
         self.shaped = Some(shaped);
+        self.geometry_fresh = false;
 
-        true
+        (true, true)
+    }
+
+    /// The text shaped for `width`, made again only when what it is made from changed.
+    fn shape(&mut self, width: Option<f32>) -> bool {
+        self.shape_checked(width).0
     }
 
     fn shape_text(
@@ -429,15 +401,25 @@ impl FieldState {
     }
 
     fn shape_placeholder(&mut self) {
-        let key = (self.placeholder.clone(), self.font.clone(), None, 0);
+        let font_epoch = self.fonts.as_ref().map_or(0, |f| f.library().epoch());
 
-        if self
-            .placeholder_shaped
-            .as_ref()
-            .is_some_and(|shaped| shaped.key == key)
+        if let Some(shaped) = &self.placeholder_shaped
+            && shaped.key.0 == self.placeholder
+            && shaped.key.1 == self.font
+            && shaped.key.2.is_none()
+            && shaped.key.3 == 0
+            && shaped.key.4 == font_epoch
         {
             return;
         }
+
+        let key = (
+            self.placeholder.clone(),
+            self.font.clone(),
+            None,
+            0,
+            font_epoch,
+        );
 
         self.placeholder_shaped = self.shape_text(self.placeholder.clone(), None, key, false);
     }
@@ -470,20 +452,62 @@ impl FieldState {
             return;
         };
 
-        let mut stops: Vec<Stop> = Vec::new();
+        let comp_len = self.editor.composition().len();
+        let comp_at = if comp_len == 0 {
+            0
+        } else {
+            self.labelled(self.editor.caret())
+        };
 
-        for stop in shaped.layout.caret_stops() {
+        // Precompute labelled span intervals once and merge in O(N + M) with caret stops (which
+        // are sorted in ascending byte order).
+        let mut labelled_spans: Vec<(usize, usize, usize, usize, isize)> = Vec::new();
+        let mut shift = 0_isize;
+        for span in self.labels() {
+            let label_len = span.label.as_deref().unwrap_or_default().len();
+            let begin = (span.range.start as isize + shift) as usize;
+            let end = begin + label_len;
+            let next_shift = shift + label_len as isize - span.range.len() as isize;
+            labelled_spans.push((begin, end, span.range.start, span.range.end, shift));
+            shift = next_shift;
+        }
+
+        let caret_stops = shaped.layout.caret_stops();
+        let mut stops: Vec<Stop> = Vec::with_capacity(caret_stops.len());
+        let mut span_cursor = 0;
+
+        for stop in caret_stops {
             // Not inside the text of an input method, and not inside a label, which is one unit.
-            let Some(plain) = self.without_composition(stop.byte) else {
+            let plain = if comp_len == 0 || stop.byte <= comp_at {
+                stop.byte
+            } else if stop.byte >= comp_at + comp_len {
+                stop.byte - comp_len
+            } else {
                 continue;
             };
 
-            if self.inside_label(plain) {
-                continue;
+            while span_cursor < labelled_spans.len() && plain >= labelled_spans[span_cursor].1 {
+                span_cursor += 1;
             }
 
+            let byte = if let Some(&(begin, end, orig_start, _orig_end, before_shift)) =
+                labelled_spans.get(span_cursor)
+            {
+                if plain > begin && plain < end {
+                    // Inside a label: skip stop.
+                    continue;
+                }
+                if plain == begin {
+                    orig_start
+                } else {
+                    (plain as isize - before_shift).max(0) as usize
+                }
+            } else {
+                (plain as isize - shift).max(0) as usize
+            };
+
             stops.push(Stop {
-                byte: self.unlabelled(plain),
+                byte,
                 x: stop.x,
                 line: stop.line,
             });
@@ -492,6 +516,7 @@ impl FieldState {
         let lines = shaped.layout.lines().len().max(1);
 
         self.editor.set_geometry(Geometry { stops, lines });
+        self.geometry_fresh = true;
     }
 
     // --- Layout ---
@@ -581,8 +606,10 @@ impl FieldState {
 
         let wrap = self.wrap_width;
 
-        self.shape(wrap);
-        self.refresh_geometry();
+        let (_, rebuilt) = self.shape_checked(wrap);
+        if rebuilt || !self.geometry_fresh {
+            self.refresh_geometry();
+        }
 
         let line_height = self.line_height();
         let (caret_byte, caret_x, caret_line) = self.caret_stop();
@@ -698,7 +725,11 @@ impl FieldState {
         let line_height = self.line_height();
         let size = self.size();
         let mut children: Vec<Command> = Vec::new();
-        let looks: Vec<RunLook> = self.spans.iter().map(|span| span.style.look()).collect();
+        let looks: Vec<RunLook> = if self.editor.is_secure() {
+            Vec::new()
+        } else {
+            self.spans.iter().map(|span| span.style.look()).collect()
+        };
 
         // The backgrounds of styled runs are under the selection, which is under the text.
         if let Some(shaped) = &self.shaped

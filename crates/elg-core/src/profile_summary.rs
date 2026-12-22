@@ -5,7 +5,7 @@ use crate::profile::{Profiler, set_profiler};
 use crate::seconds_now;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -108,6 +108,11 @@ impl Summary {
             }
         }
 
+        // Prune exited threads (whose TLS `MINE` dropped, leaving `SUMMARY.threads` as the sole `Arc`).
+        if let Ok(mut all) = self.threads.lock() {
+            all.retain(|t| Arc::strong_count(t) > 1);
+        }
+
         if frames > 0 {
             lines.push(format!("frames marked: {frames}"));
         }
@@ -162,11 +167,13 @@ impl Profiler for Summary {
 /// Installs the summary and the thread that reports it when `ELG_PROFILE` is set to something
 /// other than 0. Zones are inclusive: one inside another counts in both.
 pub fn install_from_env() {
+    static INSTALLED: AtomicBool = AtomicBool::new(false);
+
     // `puffin` is the other profiler's (see `profile_puffin`).
     let wanted = std::env::var("ELG_PROFILE")
         .is_ok_and(|value| !value.is_empty() && value != "0" && value != "puffin");
 
-    if !wanted {
+    if !wanted || INSTALLED.swap(true, Ordering::AcqRel) {
         return;
     }
 

@@ -119,11 +119,14 @@ impl MipPipeline {
         }
     }
 
-    fn generate(&self, context: &GpuContext, texture: &wgpu::Texture, levels: u32) {
+    pub(crate) fn generate_into(
+        &self,
+        context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        levels: u32,
+    ) {
         let device = &context.device;
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("mipmaps"),
-        });
         for level in 1..levels {
             let view = |mip: u32| {
                 texture.create_view(&wgpu::TextureViewDescriptor {
@@ -167,21 +170,16 @@ impl MipPipeline {
             pass.set_bind_group(0, &group, &[]);
             pass.draw(0..3, 0..1);
         }
-        {
-            elg_core::elg_zone!("gpu submit: image upload");
-
-            context.queue.submit([encoder.finish()]);
-        }
-        context.checkpoint(format_args!("the mips of an image"));
     }
 }
 
 impl TextureCache {
-    /// The bind group (texture and sampler) for `image`, uploading it first if needed. `None` when
-    /// the image is empty or too large for the device.
-    pub fn bind_group(
+    /// The bind group (texture and sampler) for `image`, uploading it first and recording mip
+    /// generation into `encoder` if needed. `None` when the image is empty or too large.
+    pub(crate) fn bind_group_into(
         &mut self,
         context: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
         image: &Arc<Image>,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
@@ -236,7 +234,7 @@ impl TextureCache {
                 depth_or_array_layers: 1,
             },
         );
-        mips.generate(context, &texture, levels);
+        mips.generate_into(context, encoder, &texture, levels);
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
         let bind_group = context
             .device
@@ -268,6 +266,31 @@ impl TextureCache {
             },
         );
         Some(bind_group)
+    }
+
+    /// The bind group (texture and sampler) for `image`, uploading it first if needed. `None` when
+    /// the image is empty or too large for the device.
+    pub fn bind_group(
+        &mut self,
+        context: &GpuContext,
+        image: &Arc<Image>,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        mips: &MipPipeline,
+    ) -> Option<wgpu::BindGroup> {
+        let mut encoder = context
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("mipmaps"),
+            });
+        let group = self.bind_group_into(context, &mut encoder, image, layout, sampler, mips);
+        {
+            elg_core::elg_zone!("gpu submit: image upload");
+
+            context.queue.submit([encoder.finish()]);
+        }
+        context.checkpoint(format_args!("the mips of an image"));
+        group
     }
 
     /// Starts frame number `frame` at time `now`: images the frame draws are stamped with them.

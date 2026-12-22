@@ -134,7 +134,7 @@ fn axis_settings(library: &FontLibrary, font: FontId) -> (Vec<i16>, Vec<i16>) {
             .collect()
     };
 
-    (values(&shaping), values(&drawing))
+    (values(shaping), values(drawing))
 }
 
 #[test]

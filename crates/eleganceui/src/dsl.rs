@@ -7,7 +7,7 @@
 //! so any type can be an element: implement [`ElgNew`] for its positional arguments (one impl per
 //! overload, by tuple), builder methods for its named arguments, and [`ElgChildren`] if it takes a
 //! trailing block. A block that starts with `item in` calls an inherent `elg_content(move |item|
-//! ...)` method instead (`ForEach`, `AsyncImage`).
+//! ...)` method instead (`ForEach`).
 //!
 //! A block after a parenthesised expression takes the same trait if the expression is an element. If it is a
 //! [`ContainerLayout`](elg_ui::ContainerLayout) of the app's, `(MyLayout { .. }) { children }` arranges the
@@ -127,10 +127,33 @@ where
     T: Clone + PartialEq + 'static,
     V: IntoView,
 {
-    let items: Prop<Vec<T>> = Prop::from_fn(move || vec![value()]);
+    let state: Rc<std::cell::RefCell<Option<(T, u64)>>> = Rc::default();
+    let items: Prop<Vec<(u64, T)>> = Prop::from_fn(move || {
+        let current = value();
+        let mut slot = state.borrow_mut();
+        let generation = match slot.as_mut() {
+            Some((last, generation)) if *last == current => *generation,
+            Some((last, generation)) => {
+                *last = current.clone();
+                *generation = generation.wrapping_add(1);
+                *generation
+            }
+            None => {
+                *slot = Some((current.clone(), 0));
+                0
+            }
+        };
+
+        vec![(generation, current)]
+    });
     let arms = Rc::new(arms);
 
-    ForEach::new(items, |_| 0, move |item: &T| arms(item).into_view()).into_view()
+    ForEach::new(
+        items,
+        |(generation, _)| *generation,
+        move |(_, item): &(u64, T)| arms(item).into_view(),
+    )
+    .into_view()
 }
 
 /// One view from a block's children: the view itself, or a column of several.

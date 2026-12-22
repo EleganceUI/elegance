@@ -167,6 +167,12 @@ impl Run<'_> {
             }
         }
 
+        if live.state.presentation.borrow().has_callbacks() {
+            // Ensure the render thread wakes the host when this frame finishes so `on_presented`
+            // callbacks do not stall under `Pacing::Driven` on non-display-clock platforms.
+            self.mailbox.wake_for_results(true);
+        }
+
         live.frame_before = live.last_frame;
         live.last_frame = self.mailbox.post_frame(frame);
 
@@ -194,7 +200,7 @@ impl Run<'_> {
 
     /// Whether this is the window system's handling of a change of a window, which commits what was shown at its end.
     fn in_change(&self) -> bool {
-        self.in_step_change
+        self.in_step_change.get()
     }
 
     /// Waits for the render thread to draw and show the frame `sequence` of the window, while the window system waits
@@ -287,11 +293,22 @@ impl Run<'_> {
             return;
         }
 
-        for (_, image) in held {
-            image.present();
+        let mut presented = false;
+
+        for (window, image) in held {
+            if self
+                .live
+                .iter()
+                .any(|live| !live.closed && render_id(live.id) == window)
+            {
+                image.present();
+                presented = true;
+            }
         }
 
-        self.platform().commit_shown();
+        if presented {
+            self.platform().commit_shown();
+        }
     }
 
     /// Tells the render thread how often the screen of the window refreshes, when that has changed, so
@@ -341,7 +358,11 @@ impl Run<'_> {
             (window.pixel_size(), window.scale(), window.dark_mode())
         };
 
-        let scale = if scale > 0.0 { scale } else { 1.0 };
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
 
         // A popup is drawn at the size it was put at, whether the window system has made it that
         // size yet or not.

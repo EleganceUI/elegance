@@ -1,5 +1,6 @@
 //! The borrows that `read` and `write` give: a value held by reference for as long as the guard lives.
 
+use crate::arena::{self, Handle};
 use crate::runtime::{NodeId, try_with_runtime};
 use std::any::Any;
 use std::cell::{Ref, RefMut};
@@ -78,6 +79,7 @@ pub struct WriteRef<T: 'static> {
     // Declared first, so the borrow ends before the owner can go and before the change is told.
     value: Option<RefMut<'static, T>>,
     node: NodeId,
+    handle: Handle,
     _owner: Rc<dyn Any>,
 }
 
@@ -87,13 +89,19 @@ impl<T: 'static> WriteRef<T> {
     /// # Safety
     ///
     /// `value` must borrow from the contents of `owner`, which must not move while it is held.
-    pub(crate) unsafe fn borrowed(value: RefMut<'_, T>, node: NodeId, owner: Rc<dyn Any>) -> Self {
+    pub(crate) unsafe fn borrowed(
+        value: RefMut<'_, T>,
+        node: NodeId,
+        handle: Handle,
+        owner: Rc<dyn Any>,
+    ) -> Self {
         // SAFETY: the guard keeps `owner` alive, and drops the borrow first.
         let value = unsafe { std::mem::transmute::<RefMut<'_, T>, RefMut<'static, T>>(value) };
 
         Self {
             value: Some(value),
             node,
+            handle,
             _owner: owner,
         }
     }
@@ -123,6 +131,11 @@ impl<T: 'static> Drop for WriteRef<T> {
     fn drop(&mut self) {
         // The borrow ends first: what runs on the change may read the value.
         self.value = None;
+
+        // Do not announce changes if unwinding from a panic or if the state was disposed while held.
+        if std::thread::panicking() || !arena::is_alive(self.handle) {
+            return;
+        }
 
         let node = self.node;
 

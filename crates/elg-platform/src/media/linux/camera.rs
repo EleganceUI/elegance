@@ -1,6 +1,6 @@
 //! A camera captured with Video4Linux2: opened and streamed on a thread of its own.
 
-use super::devices::{capture_name, first_camera};
+use super::devices::{device_capture_name, first_camera};
 use elg_core::{StackThread, log_warning};
 use elg_media::{
     CameraEngine, CameraFormat, CameraRequest, EngineHost, FrameSizes, choose_mode, decode_jpeg,
@@ -119,7 +119,7 @@ fn capture(request: &CameraRequest, host: &EngineHost, stop: &AtomicBool) {
         Err(error) => return fail(host, open_error(&shown, &error)),
     };
 
-    if capture_name(&path).is_none() {
+    if device_capture_name(&device).is_none() {
         return fail(host, format!("{shown} isn't a camera"));
     }
 

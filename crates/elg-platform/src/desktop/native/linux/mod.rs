@@ -68,6 +68,7 @@ impl DesktopBackend for LinuxDesktop {
 
     fn end_session(&self) {
         self.trays.remove_all();
+        self.notifier.end_session();
     }
 
     fn choose(&self, request: DialogRequest, done: Done<Vec<std::path::PathBuf>>) {

@@ -105,7 +105,9 @@ impl Parser {
 
     fn next(&mut self) -> Option<TokenTree> {
         let token = self.tokens.get(self.pos).cloned();
-        self.pos += 1;
+        if token.is_some() {
+            self.pos += 1;
+        }
         token
     }
 
@@ -223,17 +225,19 @@ impl Parser {
             if self.is_punct(0, ':') && self.is_punct(1, ':') {
                 path.extend([self.next().unwrap(), self.next().unwrap()]);
                 if self.is_punct(0, '<') {
-                    let mut depth = 0;
+                    let open_span = self.span();
+                    let mut depth = 0_usize;
+                    let mut prev_dash_joint = false;
                     while let Some(token) = self.next() {
-                        let c = if let TokenTree::Punct(p) = &token {
-                            Some(p.as_char())
+                        let (c, joint) = if let TokenTree::Punct(p) = &token {
+                            (Some(p.as_char()), p.spacing() == Spacing::Joint)
                         } else {
-                            None
+                            (None, false)
                         };
                         path.extend([token]);
                         match c {
                             Some('<') => depth += 1,
-                            Some('>') => {
+                            Some('>') if !prev_dash_joint => {
                                 depth -= 1;
                                 if depth == 0 {
                                     break;
@@ -241,6 +245,13 @@ impl Parser {
                             }
                             _ => {}
                         }
+                        prev_dash_joint = c == Some('-') && joint;
+                    }
+                    if depth != 0 {
+                        self.errors.push(syn::Error::new(
+                            open_span,
+                            "unclosed `<` in generic arguments",
+                        ));
                     }
                     continue;
                 }
@@ -258,7 +269,11 @@ impl Parser {
 
     fn element(&mut self) -> Result<Node> {
         let path = self.path();
-        let mut head_end = self.tokens[self.pos - 1].span();
+        let mut head_end = self
+            .pos
+            .checked_sub(1)
+            .and_then(|i| self.tokens.get(i))
+            .map_or(self.end_span, TokenTree::span);
         let args = match self.peek() {
             Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {
                 let stream = g.stream();
@@ -368,17 +383,19 @@ impl Parser {
             self.pos += 1;
             let mut generics = TokenStream::new();
             if self.is_punct(0, ':') && self.is_punct(1, ':') && self.is_punct(2, '<') {
-                let mut depth = 0;
+                let open_span = self.peek_at(2).map_or(self.end_span, TokenTree::span);
+                let mut depth = 0_usize;
+                let mut prev_dash_joint = false;
                 while let Some(token) = self.next() {
-                    let c = if let TokenTree::Punct(p) = &token {
-                        Some(p.as_char())
+                    let (c, joint) = if let TokenTree::Punct(p) = &token {
+                        (Some(p.as_char()), p.spacing() == Spacing::Joint)
                     } else {
-                        None
+                        (None, false)
                     };
                     generics.extend([token]);
                     match c {
                         Some('<') => depth += 1,
-                        Some('>') => {
+                        Some('>') if !prev_dash_joint => {
                             depth -= 1;
                             if depth == 0 {
                                 break;
@@ -386,6 +403,13 @@ impl Parser {
                         }
                         _ => {}
                     }
+                    prev_dash_joint = c == Some('-') && joint;
+                }
+                if depth != 0 {
+                    self.errors.push(syn::Error::new(
+                        open_span,
+                        "unclosed `<` in generic arguments",
+                    ));
                 }
             }
             let args = match self.peek() {
@@ -624,9 +648,10 @@ fn expand_node(node: &Node) -> TokenStream {
         Node::Match { value, arms } => {
             let patterns = arms.iter().map(|(pattern, _)| pattern);
             let views = arms.iter().map(|(_, view)| expand_node(view));
+            let matched = format_ident!("__elg_value", span = Span::mixed_site());
             quote!(::eleganceui::__private::match_view(
                 move || #value,
-                move |__elg_value| match ::std::clone::Clone::clone(__elg_value) {
+                move |#matched| match ::std::clone::Clone::clone(#matched) {
                     #(#patterns => ::eleganceui::__private::IntoView::into_view(#views),)*
                 }
             ))
@@ -764,7 +789,7 @@ fn expand_call(
             );
             let target = format_ident!("__elg_dot_target_{index}", span = Span::mixed_site());
             let namespace = format_ident!("__elg_dots_{index}", span = Span::mixed_site());
-            let fallback = format_ident!("__ElgDotFallback{index}");
+            let fallback = format_ident!("__ElgDotFallback{index}", span = Span::mixed_site());
             // Where the parameter's type has no namespace, a local one holds just the names used
             // here, as Dots that convert like any value. Either way `.name` is a field access.
             let local = format_ident!("__ElgLocalDots{index}", span = Span::mixed_site());
@@ -859,13 +884,14 @@ fn expand_modifiers(mut expr: TokenStream, modifiers: &[Modifier]) -> TokenStrea
                 "__elg_options_{}",
                 name.to_string().trim_start_matches("r#")
             );
+            let options_fallback = format_ident!("__ElgOptionsFallback", span = Span::mixed_site());
             bindings.extend(quote! {
-                trait __ElgOptionsFallback {
+                trait #options_fallback {
                     fn #helper(&self) -> ::eleganceui::dot::DotTarget<::eleganceui::dot::NoDotValues> {
                         ::eleganceui::dot::DotTarget::new()
                     }
                 }
-                impl<T: ?Sized> __ElgOptionsFallback for &T {}
+                impl<T: ?Sized> #options_fallback for &T {}
                 let #target = (&#expr).#helper();
                 let #anchor = |builder| #target.constrain(builder);
             });
@@ -874,13 +900,14 @@ fn expand_modifiers(mut expr: TokenStream, modifiers: &[Modifier]) -> TokenStrea
             expr = expand_call(expr, name, generics, &positional);
         } else {
             let with = format_ident!("{}_with", name, span = name.span());
-            let options = format_ident!("__elg_options");
+            let options = format_ident!("__elg_options", span = Span::mixed_site());
             let mut setters = quote!(#options);
             for (n, v) in &args.named {
                 setters = expand_call(setters, n, &TokenStream::new(), std::slice::from_ref(v));
             }
-            let positional = positional.into_iter().map(argument);
-            expr = quote_spanned!(name.span()=> #expr.#with #generics(#(#positional,)* |#options| #setters));
+            let mut call_args = positional;
+            call_args.push(quote!(|#options| #setters));
+            expr = expand_call(expr, &with, generics, &call_args);
         }
         if has_carrier {
             expr = quote!({ #bindings #expr });

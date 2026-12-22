@@ -302,7 +302,9 @@ fn text_commands(
 
     options.line_limit = Some(1);
 
-    let Some(layout) = library.layout(text, &options) else {
+    // Overlay numbers change every refresh, so skip the shared shaping memo to avoid accumulating
+    // one-off strings across the lifetime of the app.
+    let Some(layout) = library.layout_uncached(text, &options) else {
         return Vec::new();
     };
 

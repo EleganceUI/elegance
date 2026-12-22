@@ -17,6 +17,7 @@ mod dx12;
 mod metal;
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod ready;
+mod scopes;
 #[cfg(target_os = "linux")]
 mod vulkan;
 

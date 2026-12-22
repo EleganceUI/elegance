@@ -51,14 +51,17 @@ fn option_inner(ty: &Type) -> bool {
 // `#[prop(default)]` or `#[prop(default = expr)]`, where `expr` may use the DSL's leading-dot
 // names: `#[prop(default = .compact)]`, `#[prop(default = Font::platform(12.0, .bold))]`.
 fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Option<TokenStream>> {
-    let mut default = None;
-    let mut error = None;
+    let mut default: Option<TokenStream> = None;
+    let mut error: Option<syn::Error> = None;
     attrs.retain(|attr| {
         if !attr.path().is_ident("prop") {
             return true;
         }
         let result = attr.parse_nested_meta(|meta| {
             if meta.path.is_ident("default") {
+                if default.is_some() {
+                    return Err(meta.error("duplicate `default` in `#[prop(...)]`"));
+                }
                 if meta.input.peek(Token![=]) {
                     let tokens: TokenStream = meta.value()?.parse()?;
                     let items: Vec<_> = tokens.clone().into_iter().collect();
@@ -78,14 +81,14 @@ fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Optio
                             rewritten
                         }
                     };
-                    // Converted as the setter converts, so `default = "Untitled"` works for a
-                    // `Prop<String>`; a lone `.name` converts into the prop's type, known here.
+                    // Converted as the setter converts, so `default = "Untitled"` works for both
+                    // `Prop<String>` and `String`; a lone `.name` converts into the prop's type.
                     default = Some(match (prop_inner(ty), is_dot) {
                         (Some(inner), _) => {
                             quote!(::eleganceui::IntoProp::<#inner>::into_prop(#value))
                         }
                         (None, true) => quote!(<#ty as ::std::convert::From<_>>::from(#value)),
-                        (None, false) => value,
+                        (None, false) => quote!(::std::convert::Into::<#ty>::into(#value)),
                     });
                 } else {
                     default = Some(quote!(::std::default::Default::default()));
@@ -96,7 +99,10 @@ fn prop_default(attrs: &mut Vec<syn::Attribute>, ty: &Type) -> syn::Result<Optio
             }
         });
         if let Err(e) = result {
-            error = Some(e);
+            match &mut error {
+                Some(existing) => existing.combine(e),
+                None => error = Some(e),
+            }
         }
         false
     });
@@ -330,4 +336,48 @@ fn expand_inner(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_inner;
+    use quote::quote;
+
+    #[test]
+    fn non_prop_default_converts_with_into() {
+        let out = expand_inner(
+            quote!(),
+            quote! {
+                fn Banner(#[prop(default = "Untitled")] title: String) -> impl IntoView {
+                    Text(title)
+                }
+            },
+        )
+        .expect("expands")
+        .to_string();
+
+        assert!(
+            out.contains("Into :: < String > :: into (\"Untitled\")"),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn duplicate_prop_default_is_rejected() {
+        let err = expand_inner(
+            quote!(),
+            quote! {
+                fn Banner(
+                    #[prop(default = "A")]
+                    #[prop(default = "B")]
+                    title: String,
+                ) -> impl IntoView {
+                    Text(title)
+                }
+            },
+        )
+        .expect_err("duplicate default must fail");
+
+        assert!(err.to_string().contains("duplicate `default`"), "{err}");
+    }
 }

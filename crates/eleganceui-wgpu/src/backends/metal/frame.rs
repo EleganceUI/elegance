@@ -1,5 +1,6 @@
 //! One frame of the Metal backend: its texture, its submission and its payload.
 
+use super::super::scopes::Scopes;
 use super::Hal;
 use super::surface::{make_surface, make_texture};
 use crate::backend::{Encode, SharedImage};
@@ -11,7 +12,6 @@ use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CFRetained;
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::{MTLDevice, MTLSharedEvent};
-use std::task::{Context, Poll, Waker};
 use std::time::Duration;
 
 type Event = Retained<ProtocolObject<dyn MTLSharedEvent>>;
@@ -34,6 +34,9 @@ pub(super) struct MetalFrame {
     texture: wgpu::Texture,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    event_value: u64,
     submitted: Option<wgpu::SubmissionIndex>,
     finished: bool,
 }
@@ -50,6 +53,7 @@ impl MetalFrame {
             hal.raw_device().newSharedEvent().ok_or(Error::Allocation)?
         };
         let size = config.extent();
+        let scopes = Scopes::push(device);
         // SAFETY: the texture is a 2D one of one level and one sample, of the size and the format
         // that the arguments say.
         let hal_texture = unsafe {
@@ -90,46 +94,19 @@ impl MetalFrame {
                 false,
             )
         };
+        scopes.finish()?;
 
         Ok(Self {
             native: Native { surface, event },
             texture,
             device: device.clone(),
             queue: queue.clone(),
+            size: (config.width, config.height),
+            format: config.format,
+            event_value: 0,
             submitted: None,
             finished: false,
         })
-    }
-}
-
-/// Error scopes of the device around one submission, popped to say what went wrong in it.
-struct Scopes(Vec<wgpu::ErrorScopeGuard>);
-
-impl Scopes {
-    fn push(device: &wgpu::Device) -> Self {
-        Self(vec![
-            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
-            device.push_error_scope(wgpu::ErrorFilter::Validation),
-        ])
-    }
-
-    /// The first error, if there was one. A scope that is not finished counts as an error.
-    fn finish(mut self) -> Result<(), Error> {
-        let mut first = None;
-
-        while let Some(scope) = self.0.pop() {
-            let mut future = std::pin::pin!(scope.pop());
-            let mut context = Context::from_waker(Waker::noop());
-            let found = match future.as_mut().poll(&mut context) {
-                Poll::Ready(None) => None,
-                Poll::Ready(Some(error)) => Some(error.to_string()),
-                Poll::Pending => Some("an error scope of the device is not finished".into()),
-            };
-
-            first = first.or(found);
-        }
-
-        first.map_or(Ok(()), |error| Err(Error::Device(error)))
     }
 }
 
@@ -173,12 +150,14 @@ impl SharedImage for MetalFrame {
             event: &self.native.event,
         };
 
+        let next_value = self.event_value.saturating_add(1);
+
         {
             // SAFETY: the queue is only read, while the guard is held.
             let queue = unsafe { self.queue.as_hal::<Hal>() }
                 .ok_or(Error::Unsupported(wgpu::Backend::Metal))?;
 
-            queue.add_signal_event(self.native.event.clone(), 1);
+            queue.add_signal_event(self.native.event.clone(), next_value);
         }
 
         let index = self.queue.submit([commands]);
@@ -195,6 +174,8 @@ impl SharedImage for MetalFrame {
         if refused || !signalled {
             return Err(Error::Device("the submission was refused".into()));
         }
+
+        self.event_value = next_value;
 
         Ok(true)
     }
@@ -223,8 +204,22 @@ impl SharedImage for MetalFrame {
 
         Box::new(IoSurfaceFrame {
             surface,
-            producer_event: gpu_wait.then_some(SharedEvent { event, value: 1 }),
+            producer_event: gpu_wait.then_some(SharedEvent {
+                event,
+                value: self.event_value,
+            }),
         })
+    }
+
+    fn refresh(&mut self, config: &Config) -> bool {
+        if (config.width, config.height) != self.size || config.format != self.format {
+            return false;
+        }
+
+        self.submitted = None;
+        self.finished = false;
+
+        true
     }
 }
 

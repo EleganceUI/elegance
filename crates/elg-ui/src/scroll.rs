@@ -79,6 +79,9 @@ pub(crate) trait ScrollInfo {
     /// Has the list `id` laid out again whenever what shows changes.
     fn watch(&self, id: ElementId);
 
+    /// Stops watching `id` when the lazy list unmounts.
+    fn unwatch(&self, id: ElementId);
+
     /// Moves what shows by `delta` along `axis`, so that a view whose items above it changed size
     /// stays where it is. Returns whether it did.
     fn anchor_shift(&self, axis: Axis, delta: f32) -> bool;
@@ -116,6 +119,10 @@ impl ScrollInfo for RefCell<ScrollState> {
         if !state.lists.contains(&id) {
             state.lists.push(id);
         }
+    }
+
+    fn unwatch(&self, id: ElementId) {
+        self.borrow_mut().lists.retain(|list| *list != id);
     }
 
     fn anchor_shift(&self, axis: Axis, delta: f32) -> bool {
@@ -389,12 +396,12 @@ impl ScrollState {
         self.indicators.set(0.0, Some(&fade));
     }
 
-    fn thumb(&self, axis: Axis) -> Option<Thumb> {
+    fn thumb(&self, axis: Axis, viewport: Rect) -> Option<Thumb> {
         let vertical = axis == Axis::Vertical;
         let (view, content) = if vertical {
-            (self.viewport.height, self.content_size.height)
+            (viewport.height, self.content_size.height)
         } else {
-            (self.viewport.width, self.content_size.width)
+            (viewport.width, self.content_size.width)
         };
 
         if !self.shows_indicators || !self.scrolls(axis) || content <= view + 0.5 {
@@ -402,7 +409,7 @@ impl ScrollState {
         }
 
         // The corner is left free when both bars show.
-        let other = axis == Axis::Horizontal && self.thumb(Axis::Vertical).is_some();
+        let other = axis == Axis::Horizontal && self.thumb(Axis::Vertical, viewport).is_some();
         let track = view
             - 2.0 * BAR_INSET
             - if other {
@@ -410,10 +417,14 @@ impl ScrollState {
             } else {
                 0.0
             };
-        // Not `clamp`, which panics when the track is not a number.
+
+        if !track.is_finite() || track <= 0.0 {
+            return None;
+        }
+
         let full = (track * view / content)
             .max(MIN_THUMB.min(track))
-            .min(track.max(0.0));
+            .min(track);
         let travel = track - full;
         let max = if vertical {
             self.max_offset().y
@@ -433,15 +444,15 @@ impl ScrollState {
         };
         let rect = if vertical {
             Rect::new(
-                self.viewport.max_x() - BAR_INSET - BAR_THICKNESS,
-                self.viewport.y + BAR_INSET + position,
+                viewport.max_x() - BAR_INSET - BAR_THICKNESS,
+                viewport.y + BAR_INSET + position,
                 BAR_THICKNESS,
                 full,
             )
         } else {
             Rect::new(
-                self.viewport.x + BAR_INSET + position,
-                self.viewport.max_y() - BAR_INSET - BAR_THICKNESS,
+                viewport.x + BAR_INSET + position,
+                viewport.max_y() - BAR_INSET - BAR_THICKNESS,
                 full,
                 BAR_THICKNESS,
             )
@@ -451,14 +462,14 @@ impl ScrollState {
     }
 
     /// The scroll bar a point is on, if the bars show.
-    fn thumb_at(&self, point: Point) -> Option<Axis> {
+    fn thumb_at(&self, point: Point, viewport: Rect) -> Option<Axis> {
         // Bars that are hidden do not take clicks from the content.
         if !self.hovered && self.indicators.current() < 0.05 {
             return None;
         }
 
         [Axis::Vertical, Axis::Horizontal].into_iter().find(|axis| {
-            self.thumb(*axis)
+            self.thumb(*axis, viewport)
                 .is_some_and(|thumb| contains(thumb.rect.inset(-THUMB_GRAB_SLOP), point))
         })
     }
@@ -713,27 +724,17 @@ impl ElementKind for ScrollElement {
         });
         let size = layout.size_that_fits(content, inner);
 
-        // The lists inside decide which rows to make by what shows, which a view made taller or wider shows more
-        // of: they are laid out again, though what the content is proposed (no height, in a view that scrolls
-        // down) and its size are what they were, which `place` would take for a reason to leave them alone.
-        let lists = {
+        let (resized, before_target) = {
             let mut state = self.state.borrow_mut();
             let resized =
                 state.viewport.width != bounds.width || state.viewport.height != bounds.height;
+            let before_target = state.target;
 
             state.viewport = bounds;
             state.content_size = size;
 
-            if resized {
-                state.lists.clone()
-            } else {
-                Vec::new()
-            }
+            (resized, before_target)
         };
-
-        for list in lists {
-            layout.invalidate_layout(list);
-        }
 
         {
             let mut state = self.state.borrow_mut();
@@ -763,6 +764,23 @@ impl ElementKind for ScrollElement {
         }
 
         self.aim_at_item(layout, content, bounds);
+
+        // The lists inside decide which rows to make by what shows: invalidate them before placing
+        // `content` whenever the viewport size OR programmatic scroll target changed, because
+        // `Layout::place` would otherwise skip unchanged `content` bounds/proposal.
+        let lists = {
+            let state = self.state.borrow();
+
+            if resized || state.target != before_target {
+                state.lists.clone()
+            } else {
+                Vec::new()
+            }
+        };
+
+        for list in lists {
+            layout.invalidate_layout(list);
+        }
 
         // Along the axes that scroll the content starts at the corner; across them it is centred.
         let state = self.state.borrow();
@@ -821,7 +839,7 @@ impl ElementKind for ScrollElement {
         color.a *= INDICATOR_ALPHA * visibility;
 
         for axis in [Axis::Vertical, Axis::Horizontal] {
-            if let Some(thumb) = state.thumb(axis) {
+            if let Some(thumb) = state.thumb(axis, viewport) {
                 list.commands.push(Command::Rect(RectCommand {
                     rect: thumb.rect,
                     radii: CornerRadii::all(BAR_THICKNESS / 2.0),
@@ -850,7 +868,7 @@ impl ElementKind for ScrollElement {
         let (on_bar, offset) = {
             let state = self.state.borrow();
 
-            (state.thumb_at(point).is_some(), state.offset())
+            (state.thumb_at(point, frame).is_some(), state.offset())
         };
 
         if !on_bar && let Some(content) = Self::content(layout, id) {
@@ -899,7 +917,7 @@ impl ScrollElement {
         let mut state = self.state.borrow_mut();
 
         if let Some((stack, axis, offset)) = found {
-            let frame = layout.frame_of(stack);
+            let frame = layout.target_of(stack);
             let mut target = state.target;
 
             // Along the axis that the list lays out along.
@@ -952,6 +970,19 @@ struct ScrollHandler {
 }
 
 impl ScrollHandler {
+    /// Repaints the scroll view without invalidating lazy lists inside it (for indicator fades).
+    fn repaint(&self) {
+        let (tree, id) = {
+            let state = self.state.borrow();
+
+            (state.tree.as_ref().and_then(WeakTreeRef::upgrade), state.id)
+        };
+
+        if let (Some(tree), Some(id)) = (tree, id) {
+            tree.invalidate_paint(id);
+        }
+    }
+
     /// Another frame is wanted, as what is shown moved.
     fn moved(&self) {
         let (tree, id) = {
@@ -964,7 +995,11 @@ impl ScrollHandler {
             tree.invalidate_paint(id);
 
             // What shows changed, and the lists inside make their rows by it.
-            let lists = self.state.borrow().lists.clone();
+            let lists = {
+                let mut state = self.state.borrow_mut();
+                state.lists.retain(|list| tree.contains(*list));
+                state.lists.clone()
+            };
 
             for list in lists {
                 tree.invalidate_layout(list);
@@ -1056,7 +1091,7 @@ impl EventHandler for ScrollHandler {
             }
         }
 
-        self.moved();
+        self.repaint();
 
         EventResult::NONE
     }
@@ -1065,13 +1100,13 @@ impl EventHandler for ScrollHandler {
         Some(HoverDelay::default())
     }
 
-    fn pointer(&mut self, event: &PointerEvent, _: Rect) -> EventResult {
+    fn pointer(&mut self, event: &PointerEvent, bounds: Rect) -> EventResult {
         let result = {
             let mut state = self.state.borrow_mut();
 
             match event.kind {
                 PointerKind::Down if event.button == PointerButton::Left => {
-                    state.dragging = state.thumb_at(event.location);
+                    state.dragging = state.thumb_at(event.location, bounds);
 
                     if state.dragging.is_none() {
                         return EventResult::NONE;
@@ -1092,7 +1127,8 @@ impl EventHandler for ScrollHandler {
                         return EventResult::NONE;
                     };
 
-                    let Some(thumb) = state.thumb(axis).filter(|thumb| thumb.travel > 0.0) else {
+                    let Some(thumb) = state.thumb(axis, bounds).filter(|thumb| thumb.travel > 0.0)
+                    else {
                         return EventResult::consumed();
                     };
 
@@ -1113,6 +1149,9 @@ impl EventHandler for ScrollHandler {
                         redraw: true,
                         cancellable: false,
                     }
+                }
+                PointerKind::Up if event.button != PointerButton::Left => {
+                    return EventResult::NONE;
                 }
                 PointerKind::Up | PointerKind::Cancel => {
                     if state.dragging.take().is_none() {

@@ -465,8 +465,12 @@ impl State {
             event.prevent_default();
         }
 
-        if in_field && pressed && key == Key::Letter('V') && modifiers == primary_modifier() {
-            self.field.paste_by_keys.set(true);
+        if in_field && key == Key::Letter('V') {
+            if pressed && modifiers == primary_modifier() {
+                self.field.paste_by_keys.set(Some(elg_core::seconds_now()));
+            } else if !pressed {
+                self.field.paste_by_keys.set(None);
+            }
         }
 
         let key_text = event.key();
@@ -627,7 +631,13 @@ impl State {
 
             s.shared.clipboard().received(text.clone());
 
-            if !s.field.paste_by_keys.replace(false) && !text.is_empty() {
+            let by_keys = s
+                .field
+                .paste_by_keys
+                .replace(None)
+                .is_some_and(|at| elg_core::seconds_now() - at < 0.25);
+
+            if !by_keys && !text.is_empty() {
                 s.push(InputEvent::TextCommit(text));
             }
         });
@@ -700,7 +710,18 @@ fn modifiers_of_mouse(event: &MouseEvent) -> Modifiers {
 
 /// The size in device pixels of something `size` points large: at least one pixel each way.
 fn pixels_of(size: (f32, f32), scale: f32) -> (u32, u32) {
-    let pixels = |points: f32| (points * scale).round().clamp(1.0, 16384.0) as u32;
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let pixels = |points: f32| {
+        if points.is_finite() {
+            (points * scale).round().clamp(1.0, 16384.0) as u32
+        } else {
+            1
+        }
+    };
 
     (pixels(size.0), pixels(size.1))
 }

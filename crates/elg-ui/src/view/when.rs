@@ -101,6 +101,26 @@ impl ElementKind for WhenElement {
             .map_or(0.0, |content| layout.layout_priority(content))
     }
 
+    fn is_hidden(&self) -> bool {
+        !self.shown
+    }
+
+    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
+        self.content(layout, id)
+            .is_some_and(|content| layout.is_spacer(content))
+    }
+
+    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
+        self.content(layout, id)
+            .map_or(0.0, |content| layout.z_index(content))
+    }
+
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        if !self.shown {
+            info.hidden = true;
+        }
+    }
+
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         if let Some(content) = self.content(layout, id) {
             layout.paint(content, list);

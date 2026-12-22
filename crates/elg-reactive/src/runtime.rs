@@ -53,14 +53,26 @@ pub(crate) enum Outcome {
 
 type RunFn = Box<dyn FnMut() -> Outcome>;
 
+struct Edge {
+    node: NodeId,
+    /// Index of the matching reverse edge in `node`'s `observers` (for `sources`) or `sources`
+    /// (for `observers`), enabling O(1) swap-remove unlinking.
+    back_index: usize,
+}
+
 struct Node {
     kind: Kind,
     status: Status,
     queued: bool,
     priority: bool,
+    /// Set when `clear_scheduled` cleared a downstream effect while this `Computed` remained
+    /// dirty/check, so the next write still propagates through it.
+    repropagate: bool,
+    /// Stamp of the last transactional `notify_changed` that visited this node.
+    tx_stamp: u64,
     owner: Option<Weak<ScopeInner>>,
-    sources: Vec<NodeId>,
-    observers: Vec<NodeId>,
+    sources: Vec<Edge>,
+    observers: Vec<Edge>,
     transaction: Option<Transaction>,
     run: Option<RunFn>,
 }
@@ -74,6 +86,8 @@ struct Slot {
 pub(crate) struct Runtime {
     nodes: RefCell<Vec<Slot>>,
     free: RefCell<Vec<u32>>,
+    mark_stack: RefCell<Vec<(NodeId, Status)>>,
+    tx_stamp: Cell<u64>,
     observer: Cell<Option<NodeId>>,
     hidden_observers: RefCell<Vec<Option<NodeId>>>,
     pub(crate) scope: RefCell<Option<Rc<ScopeInner>>>,
@@ -104,17 +118,63 @@ pub(crate) fn try_with_runtime(f: impl FnOnce(&Runtime)) {
 }
 
 impl Runtime {
-    fn with_node<R>(&self, id: NodeId, f: impl FnOnce(&mut Node) -> R) -> Option<R> {
-        let mut nodes = self.nodes.borrow_mut();
+    fn slot_mut(nodes: &mut [Slot], id: NodeId) -> Option<&mut Node> {
         let slot = nodes.get_mut(id.index as usize)?;
         if slot.generation != id.generation {
             return None;
         }
-        slot.node.as_mut().map(f)
+        slot.node.as_mut()
     }
 
-    pub(crate) fn exists(&self, id: NodeId) -> bool {
-        self.with_node(id, |_| ()).is_some()
+    fn slot_ref(nodes: &[Slot], id: NodeId) -> Option<&Node> {
+        let slot = nodes.get(id.index as usize)?;
+        if slot.generation != id.generation {
+            return None;
+        }
+        slot.node.as_ref()
+    }
+
+    fn remove_observer_at(nodes: &mut [Slot], source: NodeId, idx: usize) {
+        let moved = {
+            let Some(src) = Self::slot_mut(nodes, source) else {
+                return;
+            };
+            if idx >= src.observers.len() {
+                return;
+            }
+            src.observers.swap_remove(idx);
+            src.observers.get(idx).map(|e| (e.node, e.back_index))
+        };
+        if let Some((moved_obs, moved_src_idx)) = moved
+            && let Some(obs) = Self::slot_mut(nodes, moved_obs)
+            && let Some(edge) = obs.sources.get_mut(moved_src_idx)
+        {
+            edge.back_index = idx;
+        }
+    }
+
+    fn remove_source_at(nodes: &mut [Slot], observer: NodeId, idx: usize) {
+        let moved = {
+            let Some(obs) = Self::slot_mut(nodes, observer) else {
+                return;
+            };
+            if idx >= obs.sources.len() {
+                return;
+            }
+            obs.sources.swap_remove(idx);
+            obs.sources.get(idx).map(|e| (e.node, e.back_index))
+        };
+        if let Some((moved_src, moved_obs_idx)) = moved
+            && let Some(src) = Self::slot_mut(nodes, moved_src)
+            && let Some(edge) = src.observers.get_mut(moved_obs_idx)
+        {
+            edge.back_index = idx;
+        }
+    }
+
+    fn with_node<R>(&self, id: NodeId, f: impl FnOnce(&mut Node) -> R) -> Option<R> {
+        let mut nodes = self.nodes.borrow_mut();
+        Self::slot_mut(&mut nodes, id).map(f)
     }
 
     pub(crate) fn new_node(
@@ -133,6 +193,8 @@ impl Runtime {
             },
             queued: false,
             priority,
+            repropagate: false,
+            tx_stamp: 0,
             owner,
             sources: Vec::new(),
             observers: Vec::new(),
@@ -173,47 +235,55 @@ impl Runtime {
             let Some(node) = slot.node.take() else { return };
             slot.generation = slot.generation.wrapping_add(1);
             self.free.borrow_mut().push(id.index);
+            for edge in &node.sources {
+                Self::remove_observer_at(&mut nodes, edge.node, edge.back_index);
+            }
+            for edge in &node.observers {
+                Self::remove_source_at(&mut nodes, edge.node, edge.back_index);
+            }
             node
         };
-        for &source in &node.sources {
-            self.with_node(source, |s| s.observers.retain(|o| *o != id));
-        }
-        for &observer in &node.observers {
-            self.with_node(observer, |o| o.sources.retain(|s| *s != id));
-        }
-        if node.queued {
-            self.priority_pending.borrow_mut().retain(|n| *n != id);
-            self.pending.borrow_mut().retain(|n| *n != id);
-        }
         drop(node);
     }
 
     fn link(&self, observer: Option<NodeId>, source: NodeId) {
         let Some(observer) = observer else { return };
-        if observer == source || !self.exists(observer) || !self.exists(source) {
+        if observer == source {
             return;
         }
-        let new = self
-            .with_node(observer, |o| {
-                if o.sources.contains(&source) {
-                    false
-                } else {
-                    o.sources.push(source);
-                    true
-                }
-            })
-            .unwrap_or(false);
-        if new {
-            self.with_node(source, |s| s.observers.push(observer));
+        let mut nodes = self.nodes.borrow_mut();
+        if Self::slot_ref(&nodes, observer).is_none() || Self::slot_ref(&nodes, source).is_none() {
+            return;
+        }
+        let already = Self::slot_ref(&nodes, observer)
+            .is_some_and(|o| o.sources.iter().any(|e| e.node == source));
+        if already {
+            return;
+        }
+        let obs_src_idx = Self::slot_ref(&nodes, observer).map_or(0, |o| o.sources.len());
+        let src_obs_idx = Self::slot_ref(&nodes, source).map_or(0, |s| s.observers.len());
+        if let Some(o) = Self::slot_mut(&mut nodes, observer) {
+            o.sources.push(Edge {
+                node: source,
+                back_index: src_obs_idx,
+            });
+        }
+        if let Some(s) = Self::slot_mut(&mut nodes, source) {
+            s.observers.push(Edge {
+                node: observer,
+                back_index: obs_src_idx,
+            });
         }
     }
 
     fn unlink_sources(&self, id: NodeId) {
-        let sources = self
-            .with_node(id, |n| std::mem::take(&mut n.sources))
-            .unwrap_or_default();
-        for source in sources {
-            self.with_node(source, |s| s.observers.retain(|o| *o != id));
+        let mut nodes = self.nodes.borrow_mut();
+        let sources = match Self::slot_mut(&mut nodes, id) {
+            Some(n) => std::mem::take(&mut n.sources),
+            None => return,
+        };
+        for edge in sources {
+            Self::remove_observer_at(&mut nodes, edge.node, edge.back_index);
         }
     }
 
@@ -234,61 +304,89 @@ impl Runtime {
 
     /// Tells the observers of a signal that it changed.
     pub(crate) fn notify_changed(&self, id: NodeId) {
-        let observers = self
-            .with_node(id, |n| n.observers.clone())
-            .unwrap_or_default();
-        for observer in observers {
-            self.mark(observer, Status::Dirty);
-        }
-    }
-
-    fn mark(&self, id: NodeId, status: Status) {
-        let mut stack = vec![(id, status)];
-        while let Some((id, status)) = stack.pop() {
-            let mut wake = false;
-            let propagate = self.with_node(id, |node| {
-                if node.status >= status {
-                    return None;
+        let transaction = self.transaction.borrow().clone();
+        let tx_stamp = if transaction.is_some() {
+            let next = self.tx_stamp.get().wrapping_add(1).max(1);
+            self.tx_stamp.set(next);
+            next
+        } else {
+            0
+        };
+        let mut wake = false;
+        let mut replaced_txs: Vec<Transaction> = Vec::new();
+        {
+            let mut nodes = self.nodes.borrow_mut();
+            let mut stack = self.mark_stack.borrow_mut();
+            stack.clear();
+            if let Some(node) = Self::slot_ref(&nodes, id) {
+                for edge in node.observers.iter().rev() {
+                    stack.push((edge.node, Status::Dirty));
                 }
+            }
+            while let Some((curr, status)) = stack.pop() {
+                let Some(node) = Self::slot_mut(&mut nodes, curr) else {
+                    continue;
+                };
+                let status_upgraded = node.status < status;
                 let was_clean = node.status == Status::Clean;
-                node.status = status;
+                let repropagate = node.repropagate;
+                let tx_fresh = transaction.is_some() && node.tx_stamp != tx_stamp;
+                if !status_upgraded && !repropagate && !tx_fresh {
+                    continue;
+                }
+                if status_upgraded {
+                    node.status = status;
+                }
+                if repropagate {
+                    node.repropagate = false;
+                }
+                if tx_fresh {
+                    node.tx_stamp = tx_stamp;
+                }
                 if node.kind == Kind::Effect {
-                    if let Some(transaction) = self.transaction.borrow().clone() {
-                        node.transaction = Some(transaction);
+                    if let Some(tx) = &transaction
+                        && let Some(old) = node.transaction.replace(tx.clone())
+                    {
+                        replaced_txs.push(old);
                     }
                     if !node.queued {
                         node.queued = true;
                         let mut priority = self.priority_pending.borrow_mut();
                         let mut normal = self.pending.borrow_mut();
-                        wake = priority.is_empty() && normal.is_empty();
+                        wake |= priority.is_empty() && normal.is_empty();
                         if node.priority {
-                            priority.push_back(id)
+                            priority.push_back(curr);
                         } else {
-                            normal.push_back(id)
+                            normal.push_back(curr);
                         }
                     }
                 }
-                was_clean.then(|| node.observers.clone())
-            });
-            if wake {
-                let waker = self.waker.borrow().clone();
-                if let Some(waker) = waker {
-                    waker();
+                if was_clean || repropagate || tx_fresh {
+                    for edge in node.observers.iter().rev() {
+                        stack.push((edge.node, Status::Check));
+                    }
                 }
             }
-            if let Some(Some(observers)) = propagate {
-                for observer in observers.into_iter().rev() {
-                    stack.push((observer, Status::Check));
-                }
+        }
+        drop(replaced_txs);
+        if wake {
+            let waker = self.waker.borrow().clone();
+            if let Some(waker) = waker {
+                waker();
             }
         }
     }
 
     /// Brings a node up to date. Returns false when the node is a computed value that panicked.
     pub(crate) fn update(&self, id: NodeId) -> bool {
-        let Some(status) = self.with_node(id, |n| n.status) else {
+        let Some((status, kind, is_running)) =
+            self.with_node(id, |n| (n.status, n.kind, n.run.is_none()))
+        else {
             return true;
         };
+        if kind != Kind::Signal && is_running {
+            throw_usage("a reactive value depends on itself");
+        }
         if status == Status::Check {
             let mut i = 0;
             loop {
@@ -297,7 +395,7 @@ impl Runtime {
                         if n.status == Status::Dirty {
                             None
                         } else {
-                            n.sources.get(i).copied()
+                            n.sources.get(i).map(|e| e.node)
                         }
                     })
                     .flatten();
@@ -308,18 +406,21 @@ impl Runtime {
                 i += 1;
             }
         }
-        let mut ok = true;
-        if self.with_node(id, |n| n.status) == Some(Status::Dirty) {
-            ok = self.run(id);
+        match self.with_node(id, |n| n.status) {
+            Some(Status::Dirty) => self.run(id),
+            Some(Status::Check) => {
+                self.with_node(id, |n| n.status = Status::Clean);
+                true
+            }
+            _ => true,
         }
-        self.with_node(id, |n| n.status = Status::Clean);
-        ok
     }
 
     /// Runs `f` with the node as what reads, so that it depends on what `f` reads instead of on
     /// what it read before.
     pub(crate) fn run_reading<R>(&self, id: NodeId, f: impl FnOnce() -> R) -> R {
         self.unlink_sources(id);
+        self.with_node(id, |n| n.status = Status::Clean);
 
         let previous = self.observer.replace(Some(id));
 
@@ -329,7 +430,6 @@ impl Runtime {
 
         self.observer.set(previous);
         self.running.set(self.running.get() - 1);
-        self.with_node(id, |n| n.status = Status::Clean);
 
         match result {
             Ok(value) => value,
@@ -345,6 +445,12 @@ impl Runtime {
             throw_usage("a reactive value depends on itself");
         };
         self.unlink_sources(id);
+        // Clear `Dirty` before invoking `f` so writes made by `f` to signals it reads re-mark and
+        // re-queue this node instead of being swallowed and overwritten with `Clean`.
+        self.with_node(id, |n| {
+            n.status = Status::Clean;
+            n.repropagate = false;
+        });
         let previous = self.observer.replace(Some(id));
         self.running.set(self.running.get() + 1);
         let result = catch_unwind(AssertUnwindSafe(&mut f));
@@ -354,17 +460,41 @@ impl Runtime {
         self.with_node(id, |n| n.run = f.take());
         drop(f);
         match result {
-            Err(payload) => {
-                self.with_node(id, |n| n.status = Status::Clean);
-                resume_unwind(payload)
-            }
+            Err(payload) => resume_unwind(payload),
             Ok(outcome) => {
                 if kind == Kind::Computed && outcome != Outcome::Unchanged {
-                    let observers = self
-                        .with_node(id, |n| n.observers.clone())
-                        .unwrap_or_default();
-                    for observer in observers {
-                        self.with_node(observer, |o| o.status = Status::Dirty);
+                    let mut wake = false;
+                    {
+                        let mut nodes = self.nodes.borrow_mut();
+                        let obs_count = Self::slot_ref(&nodes, id).map_or(0, |n| n.observers.len());
+                        for i in 0..obs_count {
+                            let Some(observer) = Self::slot_ref(&nodes, id)
+                                .and_then(|n| n.observers.get(i))
+                                .map(|e| e.node)
+                            else {
+                                break;
+                            };
+                            if let Some(o) = Self::slot_mut(&mut nodes, observer) {
+                                o.status = Status::Dirty;
+                                if o.kind == Kind::Effect && !o.queued {
+                                    o.queued = true;
+                                    let mut priority = self.priority_pending.borrow_mut();
+                                    let mut normal = self.pending.borrow_mut();
+                                    wake |= priority.is_empty() && normal.is_empty();
+                                    if o.priority {
+                                        priority.push_back(observer);
+                                    } else {
+                                        normal.push_back(observer);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if wake {
+                        let waker = self.waker.borrow().clone();
+                        if let Some(waker) = waker {
+                            waker();
+                        }
                     }
                 }
                 outcome != Outcome::Threw
@@ -394,12 +524,29 @@ impl Runtime {
         }
     }
 
+    fn prune_queue(nodes: &[Slot], queue: &mut VecDeque<NodeId>) {
+        while let Some(&front) = queue.front() {
+            if Self::slot_ref(nodes, front).is_some_and(|n| n.queued) {
+                break;
+            }
+            queue.pop_front();
+        }
+    }
+
     pub(crate) fn has_scheduled_effects(&self) -> bool {
-        !self.priority_pending.borrow().is_empty() || !self.pending.borrow().is_empty()
+        let nodes = self.nodes.borrow();
+        let mut priority = self.priority_pending.borrow_mut();
+        Self::prune_queue(&nodes, &mut priority);
+        if !priority.is_empty() {
+            return true;
+        }
+        let mut normal = self.pending.borrow_mut();
+        Self::prune_queue(&nodes, &mut normal);
+        !normal.is_empty()
     }
 
     pub(crate) fn set_waker(&self, waker: Option<Rc<dyn Fn()>>) {
-        *self.waker.borrow_mut() = waker;
+        let _old = self.waker.replace(waker);
     }
 
     pub(crate) fn begin_transaction(
@@ -410,7 +557,7 @@ impl Runtime {
     }
 
     pub(crate) fn end_transaction(&self, previous: Option<Transaction>) {
-        *self.transaction.borrow_mut() = previous;
+        let _old = self.transaction.replace(previous);
     }
 
     pub(crate) fn current_animation(&self) -> Option<Transaction> {
@@ -435,6 +582,8 @@ impl Runtime {
     }
 
     fn clear_scheduled(&self) {
+        let mut nodes = self.nodes.borrow_mut();
+        let mut ancestors: Vec<NodeId> = Vec::new();
         for id in self
             .priority_pending
             .take()
@@ -442,11 +591,27 @@ impl Runtime {
             .chain(self.pending.take())
         {
             // Back to clean as well, or a later write would find the effect dirty already and
-            // never schedule it again.
-            self.with_node(id, |n| {
+            // never schedule it again. Also flag dirty/check upstream computeds to repropagate on
+            // the next write so effects are never permanently detached from them.
+            if let Some(n) = Self::slot_mut(&mut nodes, id) {
                 n.queued = false;
                 n.status = Status::Clean;
-            });
+                for edge in &n.sources {
+                    ancestors.push(edge.node);
+                }
+            }
+        }
+        while let Some(src) = ancestors.pop() {
+            if let Some(n) = Self::slot_mut(&mut nodes, src)
+                && n.kind == Kind::Computed
+                && n.status != Status::Clean
+                && !n.repropagate
+            {
+                n.repropagate = true;
+                for edge in &n.sources {
+                    ancestors.push(edge.node);
+                }
+            }
         }
     }
 
@@ -485,21 +650,24 @@ impl Runtime {
                 n.queued = false;
                 (
                     n.transaction.take(),
-                    n.owner.as_ref().and_then(Weak::upgrade),
+                    n.owner
+                        .as_ref()
+                        .and_then(Weak::upgrade)
+                        .filter(|s| !s.is_ended()),
                 )
             }) else {
                 continue;
             };
             if let Some(transaction) = &transaction {
-                *self.flush_animation.borrow_mut() = Some(transaction.clone());
+                let _old = self.flush_animation.replace(Some(transaction.clone()));
             }
             let previous_animation = self.running_animation.replace(transaction);
             let previous_scope = owner.map(|owner| self.scope.replace(Some(owner)));
             let result = catch_unwind(AssertUnwindSafe(|| self.update(id)));
             if let Some(previous) = previous_scope {
-                *self.scope.borrow_mut() = previous;
+                let _old = self.scope.replace(previous);
             }
-            *self.running_animation.borrow_mut() = previous_animation;
+            let _old = self.running_animation.replace(previous_animation);
             if let Err(payload) = result {
                 if !reporting_app_errors() {
                     resume_unwind(payload);

@@ -3,7 +3,7 @@
 
 use super::dom;
 use super::plan::{Plan, plan};
-use super::shared::{request_turn, set_turn_hook};
+use super::shared::{clear_turn_hook, request_turn, set_turn_hook};
 use crate::NextTurn;
 use elg_core::seconds_now;
 use std::cell::{Cell, OnceCell, RefCell};
@@ -40,6 +40,8 @@ struct Inner {
     pending: Cell<Pending>,
     frame: OnceCell<Closure<dyn FnMut()>>,
     timer: OnceCell<Closure<dyn FnMut()>>,
+    /// Keeps `Inner` alive while the loop runs; cleared when a turn returns `None`.
+    keep_alive: RefCell<Option<Rc<Inner>>>,
 }
 
 impl Scheduler {
@@ -57,6 +59,7 @@ impl Scheduler {
             pending: Cell::new(Pending::Nothing),
             frame: OnceCell::new(),
             timer: OnceCell::new(),
+            keep_alive: RefCell::new(None),
         });
 
         // One closure of each kind for the whole run: a new one for each frame would be a leak.
@@ -75,10 +78,8 @@ impl Scheduler {
             }
         }));
 
+        *inner.keep_alive.borrow_mut() = Some(inner.clone());
         inner.schedule();
-
-        // The browser keeps the closures, and they keep the loop, until a turn says it is over.
-        std::mem::forget(inner);
 
         Ok(Scheduler)
     }
@@ -133,8 +134,12 @@ impl Inner {
                 self.last.set(next);
                 self.schedule();
             }
-            // Over: nothing is asked of the browser again.
-            None => self.cancel(),
+            // Over: nothing is asked of the browser again, and the self-reference and hook go.
+            None => {
+                self.cancel();
+                clear_turn_hook();
+                let _ = self.keep_alive.borrow_mut().take();
+            }
         }
     }
 

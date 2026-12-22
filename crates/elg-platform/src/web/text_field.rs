@@ -22,9 +22,9 @@ pub(super) struct TextField {
     element: HtmlTextAreaElement,
     /// An input method is composing in it.
     pub(super) composing: Cell<bool>,
-    /// A paste was asked for with its keys, which the app handles itself: the text of its `paste` event is only
-    /// kept for it.
-    pub(super) paste_by_keys: Cell<bool>,
+    /// When a paste was asked for with its keys, which the app handles itself: the text of its
+    /// `paste` event is only kept for it while recent.
+    pub(super) paste_by_keys: Cell<Option<f64>>,
 }
 
 impl TextField {
@@ -64,7 +64,7 @@ impl TextField {
         Ok(Self {
             element,
             composing: Cell::new(false),
-            paste_by_keys: Cell::new(false),
+            paste_by_keys: Cell::new(None),
         })
     }
 

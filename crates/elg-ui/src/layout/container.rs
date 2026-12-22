@@ -246,6 +246,10 @@ impl ElementKind for ContainerElement {
         point: Point,
         path: &mut Vec<ElementId>,
     ) -> bool {
+        if self.failed {
+            return false;
+        }
+
         let mut order: Vec<(f32, ElementId)> = layout
             .layout_children(id)
             .into_iter()
@@ -294,8 +298,10 @@ impl ViewNode for Container {
         });
         let contexts = self.child_contexts(context);
 
+        crate::view::update::watch_owned_children(context, id);
+
         for child in &self.children {
-            let child = child.lower(contexts.of(child));
+            let child = child.lower_owned(contexts.of(child));
 
             context.tree().attach(id, child);
         }

@@ -17,7 +17,9 @@ use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaSource, IMFMediaType,
     IMFSourceReader, MF_VERSION, MFSTARTUP_FULL,
 };
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::{
+    COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+};
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
@@ -89,14 +91,31 @@ fn load() -> Result<Functions, String> {
     }
 }
 
-/// The functions of Media Foundation, which is started in the program, with COM started on this thread (in the
-/// apartment of many threads where this thread had none: one that has its own keeps it). The error says why there are
-/// none.
+/// RAII COM apartment guard for a thread using Media Foundation.
+struct ComGuard(bool);
+
+impl ComGuard {
+    fn enter() -> Self {
+        // SAFETY: initialize MTA COM if this thread has no apartment yet; if it already has one
+        // (`RPC_E_CHANGED_MODE`), `is_ok()` is false and `CoUninitialize` is not called.
+        let ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+        Self(ok)
+    }
+}
+
+impl Drop for ComGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            // SAFETY: paired with a successful `CoInitializeEx` on this thread.
+            unsafe { CoUninitialize() };
+        }
+    }
+}
+
+/// The functions of Media Foundation, which is started in the program. Callers must hold a
+/// [`ComGuard`] (or already have COM initialized on this thread).
 fn functions() -> Result<&'static Functions, String> {
     static FUNCTIONS: OnceLock<Result<Functions, String>> = OnceLock::new();
-
-    // SAFETY: a call of the system; a thread whose apartment is set already is told so, which changes nothing.
-    let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
 
     FUNCTIONS.get_or_init(load).as_ref().map_err(Clone::clone)
 }
@@ -116,6 +135,10 @@ fn attributes(count: u32) -> Result<IMFAttributes, String> {
             .ok()
             .map_err(|error| failed("no attributes", error))?;
 
+        if made.is_null() {
+            return Err("no attributes".to_owned());
+        }
+
         Ok(IMFAttributes::from_raw(made))
     }
 }
@@ -129,6 +152,10 @@ fn media_type() -> Result<IMFMediaType, String> {
         (functions.create_media_type)(&mut made)
             .ok()
             .map_err(|error| failed("no media type", error))?;
+
+        if made.is_null() {
+            return Err("no media type".to_owned());
+        }
 
         Ok(IMFMediaType::from_raw(made))
     }
@@ -145,6 +172,10 @@ fn dxgi_manager() -> Result<(u32, IMFDXGIDeviceManager), String> {
         (functions.create_dxgi_manager)(&mut token, &mut made)
             .ok()
             .map_err(|error| failed("no manager of the device", error))?;
+
+        if made.is_null() {
+            return Err("no manager of the device".to_owned());
+        }
 
         Ok((token, IMFDXGIDeviceManager::from_raw(made)))
     }
@@ -192,6 +223,10 @@ fn source_reader(
         (functions.create_source_reader)(source.as_raw(), attributes.as_raw(), &mut made)
             .ok()
             .map_err(|error| failed("the camera can't be read", error))?;
+
+        if made.is_null() {
+            return Err("the camera can't be read".to_owned());
+        }
 
         Ok(IMFSourceReader::from_raw(made))
     }

@@ -35,6 +35,8 @@ struct Inner {
     atlas: Option<GlyphAtlas>,
     /// The places of the members that there are, which an atlas that is made again gives them as they were.
     places: Vec<bool>,
+    /// Incremented whenever fonts or cache settings change so windows invalidate cached text.
+    epoch: u64,
 }
 
 impl Inner {
@@ -93,6 +95,7 @@ impl SharedAtlas {
 
         inner.settings.fonts = Some(fonts);
         inner.atlas = None;
+        inner.epoch = inner.epoch.wrapping_add(1);
     }
 
     /// Chooses whether frames wait for glyph fields. See [`GlyphMode`].
@@ -112,6 +115,7 @@ impl SharedAtlas {
 
         inner.settings.cache = cache;
         inner.atlas = None;
+        inner.epoch = inner.epoch.wrapping_add(1);
     }
 
     /// Sets what is called, from a worker thread, when a glyph field is made.
@@ -226,6 +230,11 @@ impl Member {
     /// The atlas this is a member of.
     pub fn atlas(&self) -> &SharedAtlas {
         &self.atlas
+    }
+
+    /// Monotonic epoch incremented when the atlas's fonts or cache change.
+    pub fn epoch(&self) -> u64 {
+        self.atlas.lock().epoch
     }
 
     /// Whether fields this member waits for are still being made.

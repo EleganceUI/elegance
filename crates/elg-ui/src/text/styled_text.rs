@@ -55,8 +55,8 @@ struct StyledData {
     font: Font,
     color: Color,
     fonts: Option<Fonts>,
-    /// The layout in the width it was last made for: the bits of the width, none for no limit.
-    laid: Option<(Option<u32>, Rc<TextLayout>)>,
+    /// The layout in the width and font library epoch it was last made for.
+    laid: Option<(Option<u32>, u64, Rc<TextLayout>)>,
     /// The run a tap began on.
     pressed: Option<usize>,
 }
@@ -87,15 +87,17 @@ impl StyledData {
 
     /// The text laid out in `width`. None when no font is registered for it.
     fn layout(&mut self, width: Option<f32>) -> Option<Rc<TextLayout>> {
+        let fonts = self.fonts.as_ref()?;
+        let epoch = fonts.library().epoch();
         let key = width.filter(|width| width.is_finite()).map(f32::to_bits);
 
-        if let Some((laid_for, layout)) = &self.laid
+        if let Some((laid_for, laid_epoch, layout)) = &self.laid
             && *laid_for == key
+            && *laid_epoch == epoch
         {
             return Some(layout.clone());
         }
 
-        let fonts = self.fonts.as_ref()?;
         let base = fonts.resolve(&self.font)?;
         let runs: Vec<StyledRun> = self
             .runs
@@ -114,7 +116,7 @@ impl StyledData {
 
         let layout = Rc::new(fonts.library().layout_runs(&self.text, &runs, &options)?);
 
-        self.laid = Some((key, layout.clone()));
+        self.laid = Some((key, epoch, layout.clone()));
 
         Some(layout)
     }

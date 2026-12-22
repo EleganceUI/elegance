@@ -101,7 +101,10 @@ impl<T: 'static> State<T> {
 
         with_runtime(|rt| rt.track(inner.id));
 
-        let value = inner.value.borrow();
+        let value = inner
+            .value
+            .try_borrow()
+            .unwrap_or_else(|_| elg_core::throw_usage("a state is read while it is being written"));
 
         // SAFETY: the borrow is of the cell inside `inner`, which the guard keeps alive.
         unsafe { ReadRef::borrowed(value, inner.clone()) }
@@ -114,13 +117,12 @@ impl<T: 'static> State<T> {
     #[track_caller]
     pub fn write(&self) -> WriteRef<T> {
         let inner = self.inner();
-        let value = inner
-            .value
-            .try_borrow_mut()
-            .expect("a state is written while it is being read");
+        let value = inner.value.try_borrow_mut().unwrap_or_else(|_| {
+            elg_core::throw_usage("a state is written while it is being read or written")
+        });
 
         // SAFETY: the borrow is of the cell inside `inner`, which the guard keeps alive.
-        unsafe { WriteRef::borrowed(value, inner.id, inner.clone()) }
+        unsafe { WriteRef::borrowed(value, inner.id, self.handle, inner.clone()) }
     }
 
     /// A value derived from this state, computed again when it changes:
@@ -137,12 +139,23 @@ impl<T: 'static> State<T> {
 
         with_runtime(|rt| rt.track(inner.id));
 
-        f(&inner.value.borrow())
+        let value = inner
+            .value
+            .try_borrow()
+            .unwrap_or_else(|_| elg_core::throw_usage("a state is read while it is being written"));
+
+        f(&value)
     }
 
     /// Reads the value through `f` without depending on it.
     pub fn peek_with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        f(&self.inner().value.borrow())
+        let inner = self.inner();
+        let value = inner
+            .value
+            .try_borrow()
+            .unwrap_or_else(|_| elg_core::throw_usage("a state is read while it is being written"));
+
+        f(&value)
     }
 
     /// Changes the value in place. Always counts as a change, even if `f` changes nothing. If `f`
@@ -152,7 +165,14 @@ impl<T: 'static> State<T> {
             return;
         };
 
-        f(&mut inner.value.borrow_mut());
+        {
+            let mut value = inner.value.try_borrow_mut().unwrap_or_else(|_| {
+                elg_core::throw_usage("a state is written while it is being read or written")
+            });
+
+            f(&mut value);
+        }
+
         with_runtime(|rt| rt.notify_changed(inner.id));
     }
 
@@ -162,7 +182,13 @@ impl<T: 'static> State<T> {
         let Some(inner) = self.try_inner() else {
             return;
         };
-        let old = std::mem::replace(&mut *inner.value.borrow_mut(), value);
+        let old = {
+            let mut guard = inner.value.try_borrow_mut().unwrap_or_else(|_| {
+                elg_core::throw_usage("a state is written while it is being read or written")
+            });
+
+            std::mem::replace(&mut *guard, value)
+        };
 
         drop(old);
         with_runtime(|rt| rt.notify_changed(inner.id));
@@ -195,8 +221,14 @@ impl<T: PartialEq + 'static> State<T> {
             return;
         };
 
-        if *inner.value.borrow() == value {
-            return;
+        {
+            let current = inner.value.try_borrow().unwrap_or_else(|_| {
+                elg_core::throw_usage("a state is written while it is being read or written")
+            });
+
+            if *current == value {
+                return;
+            }
         }
 
         self.set_unconditional(value);
@@ -234,13 +266,6 @@ impl<T: 'static> PartialEq for State<T> {
 }
 
 impl<T: 'static> Eq for State<T> {}
-
-/// A new state holding the default value.
-impl<T: Default + 'static> Default for State<T> {
-    fn default() -> Self {
-        Self::new(T::default())
-    }
-}
 
 /// A state formats as the value it holds, as `with` reads it.
 impl<T: std::fmt::Debug + 'static> std::fmt::Debug for State<T> {

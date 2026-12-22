@@ -346,21 +346,20 @@ impl FloatingLayer {
         }
     }
 
-    /// The deepest menu that is open, and how deep it is.
-    fn top_menu(&self) -> Option<(ElementId, i32)> {
-        self.0
-            .panels
-            .borrow()
-            .iter()
-            .rev()
-            .find_map(|panel| panel.menu_level.map(|level| (panel.element, level)))
+    /// The deepest menu that is open: its token, element, and depth.
+    fn top_menu(&self) -> Option<(u64, ElementId, i32)> {
+        self.0.panels.borrow().iter().rev().find_map(|panel| {
+            panel
+                .menu_level
+                .map(|level| (panel.token, panel.element, level))
+        })
     }
 
     /// Moves focus among what the deepest menu has that takes it, as the arrow keys do. Returns
     /// whether the key was one of those.
     fn navigate_menu(&self, key: Key) -> bool {
         let focus = self.0.focus.borrow().clone();
-        let (Some(focus), Some((menu, _)), Some(tree)) =
+        let (Some(focus), Some((_, menu, _)), Some(tree)) =
             (focus, self.top_menu(), self.0.tree.upgrade())
         else {
             return false;
@@ -558,11 +557,10 @@ impl EventHandler for LayerHandler {
         }
 
         if event.key == Key::Left
-            && let Some((_, level)) = self.layer.top_menu()
+            && let Some((token, _, level)) = self.layer.top_menu()
             && level > 0
-            && let Some(index) = self.layer.top(true)
         {
-            self.layer.dismiss(index);
+            self.layer.dismiss(token);
 
             return EventResult {
                 consumed: true,

@@ -10,9 +10,9 @@ use std::cell::RefCell;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC, CreateDIBSection,
-    CreateFontW, DIB_RGB_COLORS, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject,
-    DrawTextW, FW_BOLD, GdiFlush, GetDC, HDC, HGDIOBJ, ReleaseDC, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT,
+    CreateFontW, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC,
+    DeleteObject, DrawTextW, FW_BOLD, GdiFlush, GetDC, HDC, HGDIOBJ, ReleaseDC, SelectObject,
+    SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -152,6 +152,19 @@ pub(super) fn set_badge(text: Option<String>) {
     }
 }
 
+/// Releases the COM taskbar pointer and destroys any cached badge icon while COM is still active
+/// on the UI thread (before winit tears down the event loop and calls `OleUninitialize`).
+pub(super) fn end_session() {
+    let _ = TASKBAR.try_with(|cell| {
+        drop(cell.borrow_mut().take());
+    });
+
+    if let Ok(Some(before)) = BADGE.try_with(|cell| cell.borrow_mut().take()) {
+        // SAFETY: an icon that this module created and owns.
+        let _ = unsafe { DestroyIcon(before) };
+    }
+}
+
 /// The icon of a badge: a red disc the size of a small icon, with `text` in white over it.
 fn badge_icon(text: &str) -> Option<HICON> {
     // SAFETY: the metrics of the system.
@@ -162,9 +175,14 @@ fn badge_icon(text: &str) -> Option<HICON> {
     unsafe {
         let screen = GetDC(None);
         let dc = CreateCompatibleDC(Some(screen));
-        let icon = draw_badge(dc, size, wide);
+        let icon = if dc.is_invalid() {
+            None
+        } else {
+            let icon = draw_badge(dc, size, wide);
+            let _ = DeleteDC(dc);
+            icon
+        };
 
-        let _ = DeleteDC(dc);
         ReleaseDC(None, screen);
 
         icon
@@ -237,7 +255,7 @@ unsafe fn draw_badge(dc: HDC, size: i32, mut text: Vec<u16>) -> Option<HICON> {
             dc,
             &mut text,
             &mut area,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
         );
         let _ = GdiFlush();
 

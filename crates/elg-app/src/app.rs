@@ -27,6 +27,8 @@ pub struct App {
     pub(crate) desktop: RefCell<Option<Arc<dyn elg_platform::desktop::DesktopBackend>>>,
     /// Whether the inspector may open in the windows of the app.
     pub(crate) inspector: std::cell::Cell<bool>,
+    /// Whether the F7 / Ctrl+F12 frame-time overlay shortcut is enabled.
+    pub(crate) perf_overlay: std::cell::Cell<bool>,
     /// Whether this app is running, which is not whether any is: a second app that is not running
     /// can still be set up.
     pub(crate) running: std::cell::Cell<bool>,
@@ -148,6 +150,7 @@ impl App {
             menu_bar: elg_ui::MenuBar::new(),
             desktop: RefCell::new(elg_platform::system_desktop_backend()),
             inspector: std::cell::Cell::new(true),
+            perf_overlay: std::cell::Cell::new(true),
             running: std::cell::Cell::new(false),
             first_frame_timeout: std::cell::Cell::new(FIRST_FRAME_TIMEOUT),
             frame_clock: std::cell::Cell::new(FrameClock::from_environment()),
@@ -197,6 +200,21 @@ impl App {
         }
 
         self.inspector.set(enabled);
+
+        self
+    }
+
+    /// Sets whether the F7 / Ctrl+F12 frame-time performance overlay shortcut is active.
+    ///
+    /// Panics with a usage error while the app runs: it can't change then.
+    pub fn perf_overlay(&self, enabled: bool) -> &Self {
+        if self.running.get() {
+            elg_core::throw_usage(
+                "App::perf_overlay(): the setting can't change while the app runs",
+            );
+        }
+
+        self.perf_overlay.set(enabled);
 
         self
     }

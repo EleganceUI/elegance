@@ -609,48 +609,58 @@ impl MenuButton {
 
 impl IntoView for MenuButton {
     fn into_view(self) -> View {
-        let open = State::new(false);
-        let opener = open;
-        let label = If::new(
-            self.options.shows_indicator,
-            HStack::new()
-                .spacing(6.0)
-                .child(self.label.clone())
-                .child(icon(Icon::ChevronDown, 12.0, Weight::Bold)),
-        )
-        .otherwise(self.label)
-        .into_view();
-        let button = View::new(Lowered(Box::new(move |context| {
-            let style = untrack(|| context.environment().get::<ButtonStyleKey>());
-            let (label, opener) = (label.clone(), opener);
-
-            lower_control_with(
-                context,
-                "MenuButton",
-                Rc::new(move || opener.set(true)),
-                ControlOptions::default(),
-                move |state| style.make_body(ButtonConfiguration::new(label, state)),
-            )
-        })))
-        .accessibility_role(AccessRole::PopupButton);
+        let shows_indicator = self.options.shows_indicator;
+        let placement = self.options.placement;
+        let motion = self.options.motion;
+        let label = self.label;
         let menu = self.menu;
 
-        floating_view(
-            button,
-            open.binding(),
-            Rc::new(move |_| menu()),
-            FloatingOptions {
-                placement: self.options.placement,
-                boundary: FloatingBoundary::Screen,
-                dismiss: FloatingDismiss::default(),
-                motion: self.options.motion.clone(),
-            },
-            FloatingKind {
-                menu: true,
-                style_motion: Some(menu_motion),
-                ..FloatingKind::default()
-            },
-        )
+        View::new(Lowered(Box::new(move |context| {
+            let open = State::new(false);
+            let opener = open;
+            let shown_label = If::new(
+                shows_indicator.clone(),
+                HStack::new().spacing(6.0).child(label.clone()).child(icon(
+                    Icon::ChevronDown,
+                    12.0,
+                    Weight::Bold,
+                )),
+            )
+            .otherwise(label.clone())
+            .into_view();
+            let button = View::new(Lowered(Box::new(move |context| {
+                let style = untrack(|| context.environment().get::<ButtonStyleKey>());
+                let (label, opener) = (shown_label.clone(), opener);
+
+                lower_control_with(
+                    context,
+                    "MenuButton",
+                    Rc::new(move || opener.set(true)),
+                    ControlOptions::default(),
+                    move |state| style.make_body(ButtonConfiguration::new(label, state)),
+                )
+            })))
+            .accessibility_role(AccessRole::PopupButton);
+            let menu = menu.clone();
+
+            floating_view(
+                button,
+                open.binding(),
+                Rc::new(move |_| menu()),
+                FloatingOptions {
+                    placement,
+                    boundary: FloatingBoundary::Screen,
+                    dismiss: FloatingDismiss::default(),
+                    motion: motion.clone(),
+                },
+                FloatingKind {
+                    menu: true,
+                    style_motion: Some(menu_motion),
+                    ..FloatingKind::default()
+                },
+            )
+            .lower(context)
+        })))
     }
 }
 
@@ -658,6 +668,7 @@ impl IntoView for MenuButton {
 /// with the Menu key or Shift+F10.
 struct ContextMenuHandler {
     open: State<bool>,
+    reopen: State<u32>,
     at: Rc<Cell<Option<Rect>>>,
     environment: EnvironmentValues,
     /// The tree and the element, which the handler needs for where the view is drawn.
@@ -681,9 +692,9 @@ impl ContextMenuHandler {
     fn show_at(&self, at: Rect) {
         self.at.set(Some(at));
 
-        // Closed and opened again, so that it moves if it was open.
+        // Bump `reopen` when already open so deferred effects still close and reopen at `at`.
         if self.open.peek() {
-            self.open.set(false);
+            self.reopen.set(self.reopen.peek().wrapping_add(1));
         }
 
         self.open.set(true);
@@ -751,6 +762,7 @@ pub trait ContextMenuExt: IntoView + Sized {
 
         View::new(Lowered(Box::new(move |context| {
             let open = State::new(false);
+            let reopen = State::new(0_u32);
             let at: Rc<Cell<Option<Rect>>> = Rc::default();
             let place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>> = Rc::default();
             let menu = menu.clone();
@@ -765,12 +777,13 @@ pub trait ContextMenuExt: IntoView + Sized {
                 FloatingKind {
                     menu: true,
                     at: Some(at.clone()),
+                    reopen: Some(reopen),
                     style_motion: Some(menu_motion),
                     ..FloatingKind::default()
                 },
             );
             let (handler_place, environment) = (place.clone(), context.environment().clone());
-            let (handler_open, handler_at) = (open, at.clone());
+            let (handler_open, handler_reopen, handler_at) = (open, reopen, at.clone());
             let tree = context.tree().downgrade();
 
             handled_then(
@@ -778,6 +791,7 @@ pub trait ContextMenuExt: IntoView + Sized {
                 move |_| {
                     handler_ref(ContextMenuHandler {
                         open: handler_open,
+                        reopen: handler_reopen,
                         at: handler_at.clone(),
                         environment: environment.clone(),
                         place: handler_place.clone(),

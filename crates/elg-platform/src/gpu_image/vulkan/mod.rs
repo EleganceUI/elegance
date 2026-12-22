@@ -369,14 +369,16 @@ impl Gpu {
     /// Runs `make`, and turns what wgpu found wrong with it into an error instead of letting the
     /// device report it.
     fn scoped<T>(&self, make: impl FnOnce() -> T) -> Result<T, GpuImageError> {
+        let internal = self.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let memory = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let validation = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let made = make();
         let invalid = ready(validation.pop());
         let exhausted = ready(memory.pop());
+        let internal_err = ready(internal.pop());
 
-        match (invalid, exhausted) {
-            (Some(None), Some(None)) => Ok(made),
+        match (invalid, exhausted, internal_err) {
+            (Some(None), Some(None), Some(None)) => Ok(made),
             _ => Err(GpuImageError::ImportFailed),
         }
     }

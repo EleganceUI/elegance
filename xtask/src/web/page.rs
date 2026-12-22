@@ -114,7 +114,8 @@ fn config(gpu: &Build, webgl: Option<&Build>, early: &[String]) -> String {
     )
 }
 
-/// A JavaScript string: only what a file name or a path can have needs escaping.
+/// A JavaScript string literal, escaping quotes, backslashes, HTML close tags, line separators,
+/// and ASCII control characters.
 fn string(text: &str) -> String {
     let mut out = String::from("\"");
 
@@ -124,6 +125,13 @@ fn string(text: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '<' => out.push_str("\\u003c"),
             '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\u{2028}' => out.push_str("\\u2028"),
+            '\u{2029}' => out.push_str("\\u2029"),
+            c if (c as u32) < 0x20 => {
+                use std::fmt::Write;
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
             other => out.push(other),
         }
     }

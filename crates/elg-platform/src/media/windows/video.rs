@@ -306,8 +306,9 @@ impl Player {
 
             let _ = engine.SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC);
 
+            let source = source_url(url);
             engine
-                .SetSource(&BSTR::from(url))
+                .SetSource(&BSTR::from(source))
                 .map_err(|error| error.message().to_string())?;
 
             Ok(Self {
@@ -390,11 +391,32 @@ impl Player {
                 .Map(&read, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
                 .ok()?;
 
-            let length = mapped.RowPitch as usize * height as usize;
-            let bytes = std::slice::from_raw_parts(mapped.pData as *const u8, length);
-            let pixels = pack_frame(PixelFormat::Bgra, bytes, width, height, mapped.RowPitch);
+            struct UnmapGuard<'a> {
+                context: &'a ID3D11DeviceContext,
+                resource: &'a ID3D11Texture2D,
+            }
 
-            self.context.Unmap(&read, 0);
+            impl Drop for UnmapGuard<'_> {
+                fn drop(&mut self) {
+                    // SAFETY: balances the successful `Map` call above.
+                    unsafe { self.context.Unmap(self.resource, 0) };
+                }
+            }
+
+            let _unmap = UnmapGuard {
+                context: &self.context,
+                resource: &read,
+            };
+
+            let pixels = if mapped.pData.is_null() {
+                None
+            } else {
+                let length = (mapped.RowPitch as usize).checked_mul(height as usize)?;
+                let bytes = std::slice::from_raw_parts(mapped.pData as *const u8, length);
+                pack_frame(PixelFormat::Bgra, bytes, width, height, mapped.RowPitch)
+            };
+
+            drop(_unmap);
             self.last = Some(time);
 
             Some(FrameData {
@@ -464,6 +486,46 @@ fn error_text(code: u32, extended: i32) -> String {
     }
 }
 
+/// Converts a local Windows filesystem path to a percent-encoded `file:///` URL so `#`, `?`,
+/// and `%` in filenames are not misinterpreted by `IMFMediaEngine::SetSource`.
+fn source_url(source: &str) -> String {
+    let has_scheme = source.find("://").is_some_and(|pos| {
+        pos > 0
+            && source.as_bytes()[0].is_ascii_alphabetic()
+            && source.as_bytes()[1..pos]
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    });
+    if has_scheme {
+        return source.to_owned();
+    }
+
+    let path = source.replace('\\', "/");
+    let prefix = if path.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    };
+    let mut out = String::with_capacity(prefix.len() + path.len());
+    out.push_str(prefix);
+
+    for byte in path.bytes() {
+        match byte {
+            b'%' => out.push_str("%25"),
+            b'#' => out.push_str("%23"),
+            b'?' => out.push_str("%3F"),
+            b' ' => out.push_str("%20"),
+            _ if !(0x20..0x80).contains(&byte) => {
+                use std::fmt::Write;
+                let _ = write!(out, "%{byte:02X}");
+            }
+            _ => out.push(byte as char),
+        }
+    }
+
+    out
+}
+
 /// The thread of the engine.
 struct PlayerThread {
     url: String,
@@ -482,7 +544,8 @@ impl PlayerThread {
     }
 
     fn run(self) {
-        // COM and Media Foundation for this thread.
+        // COM and Media Foundation for this thread, uninitialized cleanly on thread exit.
+        let _com = super::ComGuard::enter();
         if let Err(message) = functions() {
             return self.fail(message);
         }
@@ -492,30 +555,29 @@ impl PlayerThread {
             Ok(player) => player,
             Err(message) => return self.fail(message),
         };
-        let (mut ready, mut failed, mut playing, mut looping) = (false, false, false, false);
+        let (mut ready, mut playing, mut looping) = (false, false, false);
 
         while !self.shared.stop.load(Ordering::Acquire) {
+            if events.ended.swap(false, Ordering::AcqRel) && !looping {
+                playing = false;
+                self.shared.ended.store(true, Ordering::Release);
+                self.host.set_playing(false);
+            }
+
             for command in self.commands.try_iter() {
                 player.apply(command, &mut playing, &mut looping);
             }
 
             let code = events.error.swap(0, Ordering::AcqRel);
 
-            if code != 0 && !failed {
-                failed = true;
-                playing = false;
+            if code != 0 {
                 self.fail(error_text(code, events.extended.load(Ordering::Acquire)));
+                break;
             }
 
-            if !ready && !failed && events.loaded.load(Ordering::Acquire) {
+            if !ready && events.loaded.load(Ordering::Acquire) {
                 ready = true;
                 self.tell_ready(&player);
-            }
-
-            if events.ended.swap(false, Ordering::AcqRel) && !looping {
-                playing = false;
-                self.shared.ended.store(true, Ordering::Release);
-                self.host.set_playing(false);
             }
 
             // SAFETY: a method of the media engine.

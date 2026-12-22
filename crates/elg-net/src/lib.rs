@@ -124,8 +124,60 @@ fn attempt(
     _options: &FetchOptions,
     _remaining: Duration,
     _validators: Option<&Validators>,
+    _cancel: Option<&AtomicU8>,
 ) -> Result<Reply, Error> {
     Err(unavailable())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn read_body_cancellable(
+    body: &mut ureq::Body,
+    limit: u64,
+    cancel: Option<&AtomicU8>,
+    deadline: Option<Instant>,
+) -> Result<Vec<u8>, Error> {
+    use std::io::Read as _;
+
+    let mut reader = body.as_reader();
+    let mut out = Vec::new();
+    let mut chunk = [0_u8; 16 * 1024];
+
+    loop {
+        if cancel.is_some_and(|s| s.load(Ordering::Acquire) == CANCELLED) {
+            return Err(Error::platform("the request was cancelled"));
+        }
+        if deadline.is_some_and(|end| Instant::now() >= end) {
+            return Err(Error::platform(
+                "the request took longer than its time limit",
+            ));
+        }
+        match reader.read(&mut chunk) {
+            Ok(0) => return Ok(out),
+            Ok(n) => {
+                if (out.len() as u64).saturating_add(n as u64) > limit {
+                    return Err(Error::resource(format!(
+                        "the response's body is larger than the limit of {limit} bytes"
+                    )));
+                }
+                out.extend_from_slice(&chunk[..n]);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(Error::platform(err.to_string())),
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn shared_agent() -> &'static ureq::Agent {
+    static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into()
+    })
 }
 
 /// One request, without redirects. The body is read for a success.
@@ -135,15 +187,14 @@ fn attempt(
     options: &FetchOptions,
     remaining: Duration,
     validators: Option<&Validators>,
+    cancel: Option<&AtomicU8>,
 ) -> Result<Reply, Error> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .max_redirects(0)
-        .http_status_as_error(false)
+    let mut request = shared_agent()
+        .get(url)
+        .config()
         .max_response_header_size(options.max_header_bytes)
         .timeout_global(Some(remaining))
-        .build()
-        .into();
-    let mut request = agent.get(url);
+        .build();
 
     if let Some(validators) = validators {
         if !validators.etag.is_empty() {
@@ -168,12 +219,21 @@ fn attempt(
     };
     let location = first(&response, "location");
     let body = if (200..300).contains(&status) {
-        response
-            .body_mut()
-            .with_config()
-            .limit(options.max_body_bytes)
-            .read_to_vec()
-            .map_err(describe)?
+        if cancel.is_some() {
+            read_body_cancellable(
+                response.body_mut(),
+                options.max_body_bytes,
+                cancel,
+                Instant::now().checked_add(remaining),
+            )?
+        } else {
+            response
+                .body_mut()
+                .with_config()
+                .limit(options.max_body_bytes)
+                .read_to_vec()
+                .map_err(describe)?
+        }
     } else {
         Vec::new()
     };
@@ -193,21 +253,35 @@ fn attempt(
 /// unless the server said not to. A redirect is kept under the URL that returned it and the
 /// response under the URL that returned that.
 pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Error> {
+    fetch_blocking_inner(url, options, None)
+}
+
+fn fetch_blocking_inner(
+    url: &str,
+    options: &FetchOptions,
+    cancel: Option<&AtomicU8>,
+) -> Result<Response, Error> {
     // `Instant::now` panics on the web, and nothing is made there to wait for.
     if cfg!(target_arch = "wasm32") {
         return Err(unavailable());
     }
 
-    let deadline = Instant::now() + options.timeout;
+    let is_cancelled = || cancel.is_some_and(|s| s.load(Ordering::Acquire) == CANCELLED);
+    let deadline = Instant::now().checked_add(options.timeout);
     let mut current = url.to_owned();
     let generation = options.cache.as_ref().map_or(0, |cache| cache.generation());
     let keep = |entry: CacheEntry| {
-        if let Some(cache) = &options.cache {
+        if !is_cancelled()
+            && let Some(cache) = &options.cache
+        {
             cache.store(&entry, generation);
         }
     };
 
     for _ in 0..=options.max_redirects {
+        if is_cancelled() {
+            return Err(Error::platform("the request was cancelled"));
+        }
         let key = current.clone();
         let cached = options.cache.as_ref().and_then(|cache| cache.find(&key));
         let location;
@@ -222,10 +296,15 @@ pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Err
 
             location = entry.location.clone();
         } else {
-            let remaining = deadline
-                .checked_duration_since(Instant::now())
-                .filter(|left| !left.is_zero())
-                .ok_or_else(|| Error::platform("the request took longer than its time limit"))?;
+            let remaining = match deadline {
+                Some(end) => end
+                    .checked_duration_since(Instant::now())
+                    .filter(|left| !left.is_zero())
+                    .ok_or_else(|| {
+                        Error::platform("the request took longer than its time limit")
+                    })?,
+                None => options.timeout,
+            };
             let validators = cached
                 .as_ref()
                 .filter(|entry| entry.revalidates())
@@ -234,8 +313,11 @@ pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Err
                     last_modified: entry.headers.last_modified.clone(),
                 });
 
-            match attempt(&current, options, remaining, validators.as_ref()) {
+            match attempt(&current, options, remaining, validators.as_ref(), cancel) {
                 Err(error) => {
+                    if is_cancelled() {
+                        return Err(error);
+                    }
                     // No answer at all: what is stored is better than nothing, unless the server
                     // said otherwise.
                     let Some(entry) = cached.filter(CacheEntry::usable_stale) else {
@@ -294,7 +376,14 @@ pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Err
                     )));
                 }
                 Ok(reply) => {
-                    let entry = (reply.status == 200)
+                    let can_cache = reply.status == 200
+                        && !is_cancelled()
+                        && !forbids_storing(&reply.cache)
+                        && options
+                            .cache
+                            .as_ref()
+                            .is_some_and(|cache| cache.fits_body(reply.body.len()));
+                    let entry = can_cache
                         .then(|| {
                             make_cache_entry(
                                 &key,
@@ -335,37 +424,77 @@ pub fn fetch_blocking(url: &str, options: &FetchOptions) -> Result<Response, Err
     )))
 }
 
-/// Where a `Location` points, from the URL that gave it.
+/// Extracts an RFC 3986 scheme prefix (`scheme:...`) if `url` starts with one, together with
+/// whether `://` immediately follows the colon.
+fn url_scheme(url: &str) -> Option<(&str, bool)> {
+    let bytes = url.as_bytes();
+    let colon = url.find(':')?;
+    if colon == 0 || !bytes[0].is_ascii_alphabetic() {
+        return None;
+    }
+    if !bytes[1..colon]
+        .iter()
+        .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+    {
+        return None;
+    }
+    Some((&url[..colon], url[colon..].starts_with("://")))
+}
+
+/// Where a `Location` points, from the URL that gave it. Only `http` and `https` targets are
+/// permitted, and `https` to `http` downgrades are refused.
 fn resolve(base: &str, location: &str) -> Result<String, Error> {
-    if location.contains("://") {
-        return Ok(location.to_owned());
+    let (base_scheme, base_has_authority) =
+        url_scheme(base).ok_or_else(|| Error::resource("the URL has no scheme"))?;
+    if !base_has_authority {
+        return Err(Error::resource("the URL has no host"));
     }
+    let resolved = if let Some((target_scheme, has_authority)) = url_scheme(location) {
+        if !has_authority
+            || (!target_scheme.eq_ignore_ascii_case("http")
+                && !target_scheme.eq_ignore_ascii_case("https"))
+        {
+            return Err(Error::resource(format!(
+                "refusing redirect to unsupported scheme \"{target_scheme}\""
+            )));
+        }
+        if base_scheme.eq_ignore_ascii_case("https") && target_scheme.eq_ignore_ascii_case("http") {
+            return Err(Error::resource(
+                "refusing insecure redirect from https to http",
+            ));
+        }
+        location.to_owned()
+    } else {
+        let scheme_end = base_scheme.len() + 3;
+        let origin_end = base[scheme_end..]
+            .find(['/', '?', '#'])
+            .map_or(base.len(), |at| scheme_end + at);
 
-    let scheme_end = base
-        .find("://")
-        .ok_or_else(|| Error::resource("the URL has no scheme"))?
-        + 3;
-    let origin_end = base[scheme_end..]
-        .find('/')
-        .map_or(base.len(), |at| scheme_end + at);
+        if let Some(rest) = location.strip_prefix("//") {
+            format!("{base_scheme}://{rest}")
+        } else if location.starts_with('/') {
+            format!("{}{location}", &base[..origin_end])
+        } else if location.starts_with('?') {
+            let path_end = base[origin_end..]
+                .find(['?', '#'])
+                .map_or(base.len(), |at| origin_end + at);
+            format!("{}{location}", &base[..path_end])
+        } else if location.starts_with('#') {
+            let frag_end = base.find('#').unwrap_or(base.len());
+            format!("{}{location}", &base[..frag_end])
+        } else {
+            // Relative to the directory of the URL.
+            let path_end = base[origin_end..]
+                .find(['?', '#'])
+                .map_or(base.len(), |at| origin_end + at);
+            let directory_end = base[origin_end..path_end]
+                .rfind('/')
+                .map_or(origin_end, |at| origin_end + at);
+            format!("{}/{location}", &base[..directory_end])
+        }
+    };
 
-    if let Some(rest) = location.strip_prefix("//") {
-        return Ok(format!("{}//{rest}", &base[..scheme_end - 2]));
-    }
-
-    if location.starts_with('/') {
-        return Ok(format!("{}{location}", &base[..origin_end]));
-    }
-
-    // Relative to the directory of the URL.
-    let path_end = base[origin_end..]
-        .find(['?', '#'])
-        .map_or(base.len(), |at| origin_end + at);
-    let directory_end = base[origin_end..path_end]
-        .rfind('/')
-        .map_or(origin_end, |at| origin_end + at);
-
-    Ok(format!("{}/{location}", &base[..directory_end]))
+    Ok(resolved)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -390,6 +519,8 @@ const STARTED: u8 = 2;
 #[derive(Clone)]
 pub struct FetchTask {
     state: Arc<AtomicU8>,
+    #[cfg(target_arch = "wasm32")]
+    id: u64,
 }
 
 impl FetchTask {
@@ -399,6 +530,8 @@ impl FetchTask {
         let _ =
             self.state
                 .compare_exchange(WAITING, CANCELLED, Ordering::AcqRel, Ordering::Acquire);
+        #[cfg(target_arch = "wasm32")]
+        web::cancel(self.id);
     }
 
     /// Whether the completion was cancelled before it started.
@@ -421,13 +554,16 @@ fn threads() -> &'static Mutex<Sender<Job>> {
         for index in 0..4 {
             let receiver = receiver.clone();
 
-            let _ = std::thread::Builder::new()
+            if let Err(error) = std::thread::Builder::new()
                 .name(format!("elg-fetch-{index}"))
                 .spawn(move || {
                     while let Some(job) = receiver.lock().ok().and_then(|queue| queue.recv().ok()) {
                         job();
                     }
-                });
+                })
+            {
+                elg_core::log_warning(&format!("could not spawn fetch worker {index}: {error}"));
+            }
         }
 
         Mutex::new(sender)
@@ -442,12 +578,16 @@ pub fn fetch(
     done: impl FnOnce(Result<Response, Error>) + Send + 'static,
 ) -> FetchTask {
     let state = Arc::new(AtomicU8::new(WAITING));
+    #[cfg(target_arch = "wasm32")]
+    let id = web::next_id();
     let task = FetchTask {
         state: state.clone(),
+        #[cfg(target_arch = "wasm32")]
+        id,
     };
     // The web has no threads to run it on: the request is a task of the page.
     #[cfg(target_arch = "wasm32")]
-    web::start(url, options, state, done);
+    web::start(id, url, options, state, done);
 
     #[cfg(not(target_arch = "wasm32"))]
     start(url, options, state, done);
@@ -468,19 +608,54 @@ fn start(
             return;
         }
 
-        let result = fetch_blocking(&url, &options);
+        let result = fetch_blocking_inner(&url, &options, Some(&state));
 
         // Cancelled while it went on: nothing is told. Otherwise it has started, and cancel no
-        // longer stops it.
+        // longer stops it. Catch panics in `done` so worker threads never die.
         if state
             .compare_exchange(WAITING, STARTED, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+            && let Err(payload) =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || done(result)))
         {
-            done(result);
+            let exception = elg_core::AppException::new(payload);
+            elg_core::log_error(&format!("panic in fetch callback: {}", exception.message()));
         }
     });
 
     if let Ok(sender) = threads().lock() {
         let _ = sender.send(job);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve;
+
+    #[test]
+    fn redirect_resolution_handles_relative_urls_and_rejects_downgrades_and_unsafe_schemes() {
+        assert_eq!(
+            resolve("https://example.com/a/b?old=1", "?v=2").unwrap(),
+            "https://example.com/a/b?v=2"
+        );
+        assert_eq!(
+            resolve("https://example.com/a/b?old=1#x", "#y").unwrap(),
+            "https://example.com/a/b?old=1#y"
+        );
+        assert_eq!(
+            resolve("https://example.com/a/b", "/next?u=https://other.test").unwrap(),
+            "https://example.com/next?u=https://other.test"
+        );
+        assert_eq!(
+            resolve("https://example.com?q=1", "/next").unwrap(),
+            "https://example.com/next"
+        );
+        assert_eq!(
+            resolve("https://example.com/dir/page", "sub/file.png").unwrap(),
+            "https://example.com/dir/sub/file.png"
+        );
+        assert!(resolve("https://example.com/a", "http://example.com/b").is_err());
+        assert!(resolve("https://example.com/a", "file:///etc/passwd").is_err());
+        assert!(resolve("http://example.com/a", "javascript:alert(1)").is_err());
     }
 }

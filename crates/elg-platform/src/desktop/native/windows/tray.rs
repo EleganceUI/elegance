@@ -35,6 +35,7 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | 1;
 
 /// An icon in the notification area.
 struct Icon {
+    uid: u16,
     menu: Vec<TrayEntry>,
     events: TrayEvents,
     picture: HICON,
@@ -46,6 +47,21 @@ thread_local! {
     /// The message that Explorer sends every window when it starts again, and its icons are gone.
     static TASKBAR_CREATED: Cell<u32> = const { Cell::new(0) };
     static ICONS: RefCell<HashMap<TrayId, Icon>> = RefCell::new(HashMap::new());
+    static NEXT_UID: Cell<u16> = const { Cell::new(1) };
+}
+
+fn allocate_uid(icons: &HashMap<TrayId, Icon>) -> Option<u16> {
+    let start = NEXT_UID.get();
+    for offset in 0..u16::MAX {
+        let candidate = start.wrapping_add(offset);
+        let candidate = if candidate == 0 { 1 } else { candidate };
+        if !icons.values().any(|icon| icon.uid == candidate) {
+            let next = candidate.wrapping_add(1);
+            NEXT_UID.set(if next == 0 { 1 } else { next });
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// The hidden window, made the first time it is needed.
@@ -97,11 +113,11 @@ fn window() -> Option<HWND> {
 }
 
 /// What the icon is given to the system with: what is asked of it is in `flags`.
-fn data(window: HWND, id: TrayId, icon: &Icon) -> NOTIFYICONDATAW {
+fn data(window: HWND, icon: &Icon) -> NOTIFYICONDATAW {
     let mut data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
-        uID: id as u32,
+        uID: u32::from(icon.uid),
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
         uCallbackMessage: ICON_MESSAGE,
         hIcon: icon.picture,
@@ -123,8 +139,8 @@ fn data(window: HWND, id: TrayId, icon: &Icon) -> NOTIFYICONDATAW {
 }
 
 /// Gives the icon to the notification area.
-fn show(window: HWND, id: TrayId, icon: &Icon) {
-    let data = data(window, id, icon);
+fn show(window: HWND, icon: &Icon) {
+    let data = data(window, icon);
 
     // SAFETY: the data is the icon's, alive for the calls.
     unsafe {
@@ -140,14 +156,19 @@ pub(super) fn create(id: TrayId, config: TrayConfig, events: TrayEvents) {
     let Some(window) = window() else {
         return;
     };
+    let Some(uid) = ICONS.with(|icons| allocate_uid(&icons.borrow())) else {
+        log_warning("tray icon: too many active tray icons");
+        return;
+    };
     let icon = Icon {
+        uid,
         picture: picture_of(&config.picture).unwrap_or_default(),
         menu: config.menu,
         events,
         tooltip: config.tooltip,
     };
 
-    show(window, id, &icon);
+    show(window, &icon);
     ICONS.with(|icons| icons.borrow_mut().insert(id, icon));
 }
 
@@ -156,16 +177,20 @@ pub(super) fn set_tooltip(id: TrayId, tooltip: String) {
         return;
     };
 
-    ICONS.with(|icons| {
-        if let Some(icon) = icons.borrow_mut().get_mut(&id) {
+    // Build `NOTIFYICONDATAW` and release the `RefCell` borrow before calling `Shell_NotifyIconW`,
+    // which dispatches incoming sent messages to this thread's `WndProc` synchronously.
+    let updated = ICONS.with(|icons| {
+        icons.borrow_mut().get_mut(&id).map(|icon| {
             icon.tooltip = tooltip;
 
-            let data = data(window, id, icon);
-
-            // SAFETY: the data is the icon's, alive for the call.
-            let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
-        }
+            data(window, icon)
+        })
     });
+
+    if let Some(data) = updated {
+        // SAFETY: the data is the icon's, alive for the call.
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) };
+    }
 }
 
 pub(super) fn set_menu(id: TrayId, menu: Vec<TrayEntry>) {
@@ -181,7 +206,7 @@ pub(super) fn remove(id: TrayId) {
     let (Some(window), Some(icon)) = (WINDOW.get(), icon) else {
         return;
     };
-    let data = data(window, id, &icon);
+    let data = data(window, &icon);
 
     // SAFETY: the icon's data, and its picture, which no icon shows any more.
     unsafe {
@@ -208,28 +233,54 @@ unsafe extern "system" fn procedure(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if message == ICON_MESSAGE {
-        // Version 4: what was done in the low word, the icon's number in the high.
-        let event = (lparam.0 & 0xFFFF) as u32;
-        let id = TrayId::from(((lparam.0 >> 16) & 0xFFFF) as u16);
+    // Never unwind across a Win32 WndProc FFI boundary.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if message == ICON_MESSAGE {
+            // Version 4: what was done in the low word, the icon's `uID` in the high.
+            let event = (lparam.0 & 0xFFFF) as u32;
+            let uid = ((lparam.0 >> 16) & 0xFFFF) as u16;
 
-        if matches!(event, WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT) {
-            open_menu(window, id);
+            if matches!(event, WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT)
+                && let Some(id) = ICONS.with(|icons| {
+                    icons
+                        .borrow()
+                        .iter()
+                        .find_map(|(&id, icon)| (icon.uid == uid).then_some(id))
+                })
+            {
+                open_menu(window, id);
+            }
+
+            return LRESULT(0);
         }
 
-        return LRESULT(0);
-    }
+        if message != 0 && message == TASKBAR_CREATED.get() {
+            // Snapshot `NOTIFYICONDATAW` before releasing the `ICONS` borrow so re-entrant messages
+            // dispatched during `Shell_NotifyIconW` cannot trigger a `RefCell` borrow panic.
+            let snapshot: Vec<NOTIFYICONDATAW> = ICONS.with(|icons| {
+                icons
+                    .borrow()
+                    .values()
+                    .map(|icon| data(window, icon))
+                    .collect()
+            });
 
-    if message != 0 && message == TASKBAR_CREATED.get() {
-        ICONS.with(|icons| {
-            for (id, icon) in icons.borrow().iter() {
-                show(window, *id, icon);
+            for data in &snapshot {
+                // SAFETY: `data` is alive for the duration of the calls.
+                unsafe {
+                    if !Shell_NotifyIconW(NIM_ADD, data).as_bool() {
+                        log_warning("tray icon: the notification area did not take the icon");
+                    }
+
+                    let _ = Shell_NotifyIconW(NIM_SETVERSION, data);
+                }
             }
-        });
-    }
+        }
 
-    // SAFETY: the message as it came, to the system's procedure.
-    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        // SAFETY: the message as it came, to the system's procedure.
+        unsafe { DefWindowProcW(window, message, wparam, lparam) }
+    }))
+    .unwrap_or(LRESULT(0))
 }
 
 /// Opens the menu of the icon where the pointer is, and does what was chosen in it.
@@ -340,10 +391,14 @@ unsafe fn append_all(menu: HMENU, entries: &[TrayEntry]) {
 
 /// The picture as an icon: its pixels in a bitmap of 32 bits, blue, green, red and alpha, from the top down.
 fn picture_of(picture: &elg_render::display::Image) -> Option<HICON> {
-    let (width, height) = (picture.width as i32, picture.height as i32);
-    let count = picture.width as usize * picture.height as usize;
+    let width = i32::try_from(picture.width).ok()?;
+    let height = i32::try_from(picture.height).ok()?;
+    let total = usize::try_from(picture.width)
+        .ok()?
+        .checked_mul(usize::try_from(picture.height).ok()?)?
+        .checked_mul(4)?;
 
-    if width <= 0 || height <= 0 || picture.rgba.len() < count * 4 {
+    if width <= 0 || height <= 0 || picture.rgba.len() < total {
         return None;
     }
 
@@ -364,7 +419,11 @@ fn picture_of(picture: &elg_render::display::Image) -> Option<HICON> {
     // SAFETY: GDI objects made and let go of here; the bitmap's bits are written within its size.
     unsafe {
         let color = CreateDIBSection(None, &info, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
-        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), count * 4);
+        if bits.is_null() {
+            let _ = DeleteObject(HGDIOBJ(color.0));
+            return None;
+        }
+        let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), total);
 
         for (to, from) in pixels.chunks_exact_mut(4).zip(picture.rgba.chunks_exact(4)) {
             to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);

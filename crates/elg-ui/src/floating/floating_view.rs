@@ -27,6 +27,8 @@ pub(crate) struct FloatingKind {
     /// Where the content is near instead of the view, in the window as it is drawn, as a menu
     /// opened at the pointer is.
     pub at: Option<Rc<Cell<Option<Rect>>>>,
+    /// Bumped to reopen at a new `at` even while `is_presented` stays true across deferred effects.
+    pub reopen: Option<State<u32>>,
     /// The motion that the style of the content has, for when the options give none.
     pub style_motion: Option<StyleMotion>,
 }
@@ -70,17 +72,20 @@ struct Shared {
     popup: RefCell<Option<(Rc<dyn PopupHost>, u64)>>,
     /// Where what it is near was last said to be, to the host.
     told: Cell<Option<Rect>>,
+    /// Last seen `kind.reopen` value so a bump while open cleanly closes and reopens at the new place.
+    last_reopen: Cell<Option<u32>>,
 }
 
 impl Shared {
     /// The binding changed. Closing is what the binding says; opening waits for the view to have a
     /// place.
-    fn set_presented(self: &Rc<Self>, presented: bool) {
+    fn set_presented(self: &Rc<Self>, presented: bool, reopen: Option<u32>) {
+        let reopened = self.last_reopen.replace(reopen) != reopen;
         let presented = {
             let mut presence = self.presence.borrow_mut();
 
-            if !presented {
-                // The binding caught up with the user.
+            if !presented || reopened {
+                // The binding caught up with the user, or a fresh reopen was requested.
                 presence.dismissed = false;
             }
 
@@ -94,8 +99,25 @@ impl Shared {
         if !presented {
             self.close();
         } else if self.arranged.get() {
+            if reopened && self.presence.borrow().open {
+                self.close();
+            }
+
             self.open();
         }
+    }
+
+    /// What the options say, even that there is none, and else what the style says.
+    fn resolve_motion(&self, environment: &EnvironmentValues) -> Option<PopupMotion> {
+        self.options
+            .motion
+            .clone()
+            .or_else(|| {
+                self.kind
+                    .style_motion
+                    .and_then(|style| untrack(|| style(environment)))
+            })
+            .filter(PopupMotion::animates)
     }
 
     /// Shows the content in the layer. Does nothing where there is none, as in a view that is not
@@ -126,6 +148,8 @@ impl Shared {
             container.or_else(|| environment.get::<FloatingLayerKey>())
         });
         let (Some(layer), Some(anchor)) = (layer, self.element.get()) else {
+            self.presence.borrow_mut().open = false;
+
             return;
         };
 
@@ -159,17 +183,7 @@ impl Shared {
             scope,
             menu_level,
             anchor_rect: self.kind.at.as_ref().and_then(|at| at.get()),
-            // What the options say, even that there is none, and else what the style says.
-            motion: self
-                .options
-                .motion
-                .clone()
-                .or_else(|| {
-                    self.kind
-                        .style_motion
-                        .and_then(|style| untrack(|| style(&environment)))
-                })
-                .filter(PopupMotion::animates),
+            motion: self.resolve_motion(&environment),
         });
 
         self.token.set(Some(token));
@@ -199,6 +213,7 @@ impl Shared {
             environment.set::<MenuLevelKey>(level);
         }
 
+        let motion = self.resolve_motion(&environment);
         let popup = host.open(PopupRequest {
             tooltip: self.kind.look_only,
             menu: self.kind.menu,
@@ -213,7 +228,7 @@ impl Shared {
             }),
             environment,
             dismiss: self.options.dismiss,
-            motion: self.options.motion.clone().filter(PopupMotion::animates),
+            motion,
             on_close: self.closed_by_user(),
         });
 
@@ -448,6 +463,7 @@ impl ViewNode for FloatingNode {
             layer: RefCell::new(None),
             popup: RefCell::new(None),
             told: Cell::new(None),
+            last_reopen: Cell::new(self.kind.reopen.map(|state| state.peek())),
         });
         let id = context.tree().insert(FloatingAnchor {
             shared: shared.clone(),
@@ -488,13 +504,15 @@ impl ViewNode for FloatingNode {
 
         let following = shared.clone();
         let is_presented = self.is_presented;
+        let reopen_state = self.kind.reopen;
 
         effect(move || {
             dismissals.get();
 
+            let reopen = reopen_state.map(|state| state.get());
             let presented = is_presented.get();
 
-            untrack(|| following.set_presented(presented));
+            untrack(|| following.set_presented(presented, reopen));
         });
 
         // Ends with the scope above, before the elements go: what it shows goes first.

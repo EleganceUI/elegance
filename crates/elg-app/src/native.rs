@@ -19,14 +19,14 @@ impl App {
             ));
         }
 
+        // Validate main thread and create the window system before eagerly loading system fonts.
+        let (system, platform) = elg_platform::system_desktop()?;
+
         // An app that brought no fonts draws text with the platform's, and Inter where that has no glyph.
         if self.fonts.borrow().is_none() {
             *self.fonts.borrow_mut() = Some(crate::fonts::platform_fonts());
         }
 
-        // The loop of the window system runs the app: the platform is given to the run, and the loop is
-        // run with the run in it.
-        let (system, platform) = elg_platform::system_desktop()?;
         let backend = SurfaceBackend {
             options: GpuOptions::from_env(),
         };

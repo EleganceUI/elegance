@@ -55,10 +55,14 @@ pub struct EventDispatcher {
     /// Outermost first.
     hovers: Vec<Hover>,
     captured: Option<EventTarget>,
+    /// The pointer button that holds `captured`, so releasing another button does not drop capture.
+    captured_button: Option<PointerButton>,
     /// Gestures around the captor may take its press.
     captured_cancellable: bool,
     /// A handler threw during this press: the rest of it goes to no handler.
     press_dead: bool,
+    /// The pointer button currently tracked by `watchers` and `companions`.
+    gesture_button: Option<PointerButton>,
     /// Gesture recognizers watching the press that is down: high priority first, and each group
     /// innermost first.
     watchers: Vec<EventTarget>,
@@ -114,8 +118,10 @@ impl EventDispatcher {
             consumed: false,
             hovers: Vec::new(),
             captured: None,
+            captured_button: None,
             captured_cancellable: false,
             press_dead: false,
+            gesture_button: None,
             watchers: Vec::new(),
             companions: Vec::new(),
             last_location: Point::default(),
@@ -166,7 +172,13 @@ impl EventDispatcher {
         targets
             .iter()
             .rev()
-            .map(|target| target.pointer_style(self.last_location))
+            .map(|target| {
+                let mut style = PointerStyle::Automatic;
+                run_app_code(AppCode::EventHandler, || {
+                    style = target.pointer_style(self.last_location);
+                });
+                style
+            })
             .find(|style| *style != PointerStyle::Automatic)
             .unwrap_or(PointerStyle::Arrow)
     }
@@ -232,7 +244,7 @@ impl EventDispatcher {
         self.entry(false, |this| {
             this.pointer_inside = false;
 
-            this.update_hover(&[])
+            this.update_hover(&[], false)
         })
     }
 
@@ -308,7 +320,7 @@ impl EventDispatcher {
                 )
             }
             InputEvent::PointerLeft => self.pointer_left(),
-            InputEvent::Drop(event) => self.drop_event(event),
+            InputEvent::Drop(event) => self.entry(false, |this| this.drop_event(event)),
             InputEvent::Scroll {
                 position,
                 dx,

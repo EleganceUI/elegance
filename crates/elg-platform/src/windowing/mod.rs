@@ -101,9 +101,18 @@ enum Wake {
 struct WinitWindow {
     /// The controls that the window system draws over the content, for a window whose content
     /// covers its title bar. None for a window that has none, which is any window but a macOS one with
-    /// an integrated title bar. Declared first, so that it is dropped (and stops watching the window)
-    /// before the window is closed.
+    /// an integrated title bar. Declared before `window` so it stops watching before the window closes.
     controls: Option<system_controls::SystemControls>,
+    /// The visual of DirectComposition that the window's images are shown in, and the swapchain of the copy model that
+    /// its frames in step go to (Windows). Declared before `window` so COM targets/swapchains release
+    /// before `DestroyWindow`.
+    composition: Option<composition::Composition>,
+    /// The resizes by hand of the window, while which its frames are shown in step with its size.
+    /// Declared before `window` so macOS notification observers unregister before `[NSWindow close]`.
+    live_resize: Option<live_resize::LiveResize>,
+    /// What the window system keeps of a popup of its own (`popup_window`). Declared before `window`
+    /// so popup tracking cleans up before the OS window closes.
+    popup: Option<popup_window::PopupWindow>,
     id: WindowId,
     window: winit::window::Window,
     /// Whether the program has shown the window, as winit cannot always say.
@@ -123,12 +132,11 @@ struct WinitWindow {
     /// Whether the program has started text input in the window.
     text_input: Cell<bool>,
     /// What gives the tree of the window to the screen readers of the system.
-    /// None for a popup, which screen readers are not told of.
+    /// None for a popup, which screen readers are not told of. Kept AFTER `window` so Windows
+    /// delivers `WM_NCDESTROY` before `SubclassingAdapter` drops and avoids corrupting `SetWindowSubclass`.
     access: Option<RefCell<access_adapter::AccessAdapter>>,
     /// The window that this is a popup of, if it is one.
     popup_parent: Option<WindowId>,
-    /// What the window system keeps of a popup of its own (`popup_window`).
-    popup: Option<popup_window::PopupWindow>,
     /// Whether the window has a clock: the window system's own (a Wayland compositor's frame callbacks), or else the
     /// display's (`ticks`).
     frame_clock: bool,
@@ -144,11 +152,6 @@ struct WinitWindow {
     /// surface is made from. Made once, as the window is, on that thread: a layer is added to the view each time one
     /// is asked for, and a view with several lies under the one that is drawn in.
     surface: Option<elg_render::gpu::SurfaceSource>,
-    /// The resizes by hand of the window, while which its frames are shown in step with its size.
-    live_resize: Option<live_resize::LiveResize>,
-    /// The visual of DirectComposition that the window's images are shown in, and the swapchain of the copy model that
-    /// its frames in step go to (Windows).
-    composition: Option<composition::Composition>,
 }
 
 impl WinitWindow {
@@ -726,9 +729,14 @@ impl Shared {
             .with_visible(false)
             .with_fullscreen(desc.fullscreen.then_some(Fullscreen::Borderless(None)));
 
-        if let Some((width, height)) = desc.min_size {
-            attributes = attributes
-                .with_min_inner_size(LogicalSize::new(f64::from(width), f64::from(height)));
+        if let Some((width, height)) = desc.min_size
+            && width.is_finite()
+            && height.is_finite()
+        {
+            attributes = attributes.with_min_inner_size(LogicalSize::new(
+                f64::from(width.max(0.0)),
+                f64::from(height.max(0.0)),
+            ));
         }
 
         // What `outer_position` said of a window, given back as it was.
@@ -1378,9 +1386,14 @@ impl Platform for WinitPlatform {
 
         self.windows.remove(&window);
 
-        if let Some(gone) = self.shared.windows.borrow_mut().remove(&window) {
+        // End the `RefMut` borrow on `shared.windows` and `shared.by_winit` BEFORE dropping `gone`,
+        // because destroying the native OS window synchronously dispatches window-activation events
+        // that re-enter `Handler::window_event` and borrow `shared.windows`.
+        let gone = self.shared.windows.borrow_mut().remove(&window);
+        if let Some(ref gone) = gone {
             self.shared.by_winit.borrow_mut().remove(&gone.window.id());
         }
+        drop(gone);
 
         // What was told of the window and not yet taken is of no use to whoever took it for gone.
         self.shared

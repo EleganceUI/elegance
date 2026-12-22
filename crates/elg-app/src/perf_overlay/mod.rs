@@ -130,6 +130,15 @@ impl PerfOverlay {
         self.next_refresh = now;
     }
 
+    /// Drops all per-window tracking when a window, popup, or tool window closes.
+    pub fn remove_window(&mut self, window: u32) {
+        self.windows.remove(&window);
+        self.refresh_only.remove(&window);
+        self.refresh_frames.retain(|(of, _)| *of != window);
+        self.posted_since.retain(|(of, _), _| *of != window);
+        self.panel_text.retain(|(of, _, _, _), _| *of != window);
+    }
+
     pub fn set_adapter(&mut self, adapter: Option<String>) {
         self.adapter = adapter;
     }
@@ -213,8 +222,6 @@ impl PerfOverlay {
             return;
         }
 
-        let history = self.windows.entry(window).or_default();
-
         // The oldest event that is in this image or one before it that was replaced.
         let later = self.posted_since.split_off(&(window, sequence + 1));
         let oldest = self
@@ -226,16 +233,29 @@ impl PerfOverlay {
         self.posted_since.retain(|(of, _), _| *of != window);
         self.posted_since.extend(later);
 
-        if oldest.is_finite() {
+        let latency_ms = if oldest.is_finite() {
             let ms = (timings.shown_at_micros as f64 / 1000.0 - oldest * 1000.0).max(0.0) as f32;
 
+            elg_core::profile::plot("event to present (microseconds)", (ms * 1000.0) as i64);
+
+            Some(ms)
+        } else {
+            None
+        };
+
+        if !self.enabled {
+            self.refresh_frames.remove(&(window, sequence));
+            return;
+        }
+
+        let history = self.windows.entry(window).or_default();
+
+        if let Some(ms) = latency_ms {
             history.latencies.push_back(ms);
 
             while history.latencies.len() > 240 {
                 history.latencies.pop_front();
             }
-
-            elg_core::profile::plot("event to present (microseconds)", (ms * 1000.0) as i64);
         }
 
         // A frame for the numbers is not the app's: the next one starts over, as after idleness. The
@@ -295,6 +315,10 @@ impl PerfOverlay {
         let ms = (seconds * 1000.0).max(0.0) as f32;
 
         elg_core::profile::plot("held before the build (microseconds)", (ms * 1000.0) as i64);
+
+        if !self.enabled {
+            return;
+        }
 
         let history = self.windows.entry(window).or_default();
 

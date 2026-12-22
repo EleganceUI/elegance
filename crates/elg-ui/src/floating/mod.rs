@@ -259,21 +259,43 @@ pub fn place_floating(
     placement: &FloatingPlacement,
     area: Rect,
 ) -> Point {
-    let mut origin = match placement.position {
-        Some(position) => Point::new(anchor.x + position.x, anchor.y + position.y),
-        None => along_edge(size, anchor, placement, area),
+    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+    let size = Size::new(finite(size.width).max(0.0), finite(size.height).max(0.0));
+    let anchor = Rect::new(
+        finite(anchor.x),
+        finite(anchor.y),
+        finite(anchor.width).max(0.0),
+        finite(anchor.height).max(0.0),
+    );
+    let area = Rect::new(
+        finite(area.x),
+        finite(area.y),
+        finite(area.width).max(0.0),
+        finite(area.height).max(0.0),
+    );
+    let clean_placement = FloatingPlacement {
+        edge: placement.edge,
+        alignment: placement.alignment,
+        spacing: finite(placement.spacing),
+        offset: Point::new(finite(placement.offset.x), finite(placement.offset.y)),
+        position: placement
+            .position
+            .and_then(|p| (p.x.is_finite() && p.y.is_finite()).then_some(p)),
     };
 
-    origin.x += placement.offset.x;
-    origin.y += placement.offset.y;
+    let mut origin = match clean_placement.position {
+        Some(position) => Point::new(anchor.x + position.x, anchor.y + position.y),
+        None => along_edge(size, anchor, &clean_placement, area),
+    };
+
+    origin.x = finite(origin.x + clean_placement.offset.x);
+    origin.y = finite(origin.y + clean_placement.offset.y);
 
     // Inside the area, and at its start where it does not fit.
-    origin.x = origin
-        .x
-        .clamp(area.x, area.x.max(area.max_x() - size.width));
-    origin.y = origin
-        .y
-        .clamp(area.y, area.y.max(area.max_y() - size.height));
+    let max_x = area.x.max(area.max_x() - size.width);
+    let max_y = area.y.max(area.max_y() - size.height);
+    origin.x = origin.x.clamp(area.x, max_x);
+    origin.y = origin.y.clamp(area.y, max_y);
 
     origin
 }
