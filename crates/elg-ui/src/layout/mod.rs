@@ -476,6 +476,7 @@ impl<'a> Layout<'a> {
         state.frame = target;
         state.last_proposal = Some(proposal);
         state.needs_arrange = false;
+        self.tree.bump_layout_revision();
 
         let arranged = catch_unwind(AssertUnwindSafe(|| {
             self.tree.with_taken(id, |tree, kind| {

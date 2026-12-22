@@ -427,38 +427,86 @@ impl ElementKind for EffectElement {
     }
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
-        if self.clip_shape.is_some() {
+        let shown = self.shown();
+
+        if let Some(clip) = &self.clip_shape {
+            out.badges.clip = true;
             out.property("clip", "yes");
+            if let ShapeKind::RoundedRectangle(radii) = clip {
+                out.metrics.corner_radii = Some(*radii);
+            }
         }
 
-        if *self.opacity.target() != 1.0 {
-            out.property("opacity", *self.opacity.target());
+        if shown.opacity != 1.0 || *self.opacity.target() != 1.0 {
+            out.metrics.opacity = Some(shown.opacity);
+            out.property("opacity", shown.opacity);
         }
 
-        if self.shadow.is_some() {
-            out.property("shadow", "yes");
+        if let Some(shadow) = &self.shadow {
+            out.property(
+                "shadow",
+                format!("r {:.1} ({:.1}, {:.1})", shadow.radius, shadow.x, shadow.y),
+            );
+            out.swatch("shadow color", shadow.color);
         }
 
-        if self.inner_shadow.is_some() {
-            out.property("inner shadow", "yes");
+        if let Some(inner) = &self.inner_shadow {
+            out.property(
+                "inner shadow",
+                format!("r {:.1} ({:.1}, {:.1})", inner.radius, inner.x, inner.y),
+            );
+            out.swatch("inner shadow color", inner.color);
         }
 
-        let offset = Point::new(*self.offset_x.target(), *self.offset_y.target());
+        if shown.offset != Point::default()
+            || *self.offset_x.target() != 0.0
+            || *self.offset_y.target() != 0.0
+        {
+            out.metrics.offset = Some(shown.offset);
+            out.property(
+                "offset",
+                format!("{:.1}, {:.1}", shown.offset.x, shown.offset.y),
+            );
+        }
 
-        if offset != Point::default() {
-            out.property("offset", format!("{}, {}", offset.x, offset.y));
+        if shown.scale_x != 1.0
+            || shown.scale_y != 1.0
+            || *self.scale_x.target() != 1.0
+            || *self.scale_y.target() != 1.0
+        {
+            out.metrics.scale = Some((shown.scale_x, shown.scale_y));
+            out.property(
+                "scale",
+                format!("{:.2} × {:.2}", shown.scale_x, shown.scale_y),
+            );
         }
 
         if let Some(z_index) = self.z_index {
             out.property("z", z_index);
         }
 
-        if *self.blur.target() > 0.0 {
-            out.property("blur", *self.blur.target());
+        if shown.blur > 0.0 || *self.blur.target() > 0.0 {
+            out.property("blur", shown.blur);
         }
 
-        if *self.rotation.target() != 0.0 {
-            out.property("rotation", *self.rotation.target());
+        if shown.rotation != 0.0 || *self.rotation.target() != 0.0 {
+            out.metrics.rotation_deg = Some(shown.rotation);
+            out.property("rotation", format!("{:.1}°", shown.rotation));
+        }
+
+        if self.blend != BlendMode::default() {
+            out.property("blend", format!("{:?}", self.blend));
+        }
+
+        if self.offset_x.animating()
+            || self.offset_y.animating()
+            || self.opacity.animating()
+            || self.blur.animating()
+            || self.rotation.animating()
+            || self.scale_x.animating()
+            || self.scale_y.animating()
+        {
+            out.badges.animating = true;
         }
 
         // What needs a layer of its own to be drawn: it costs a pass of the renderer.
@@ -467,6 +515,7 @@ impl ElementKind for EffectElement {
             || self.blend != BlendMode::default()
             || self.compositing_group
         {
+            out.badges.layer = true;
             out.property("cost", "offscreen layer");
         }
     }

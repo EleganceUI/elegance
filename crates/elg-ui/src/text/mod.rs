@@ -292,8 +292,20 @@ impl ElementKind for TextElement {
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         let data = self.data.borrow();
+        let color = data.color.current();
 
         out.detail = crate::accessibility::inspect::detail_of(&data.content);
+        out.property(
+            "font",
+            format!(
+                "{} {:.1} ({:?}{})",
+                data.font.family(),
+                data.font.size(),
+                data.font.font_weight(),
+                if data.font.is_italic() { " italic" } else { "" }
+            ),
+        );
+        out.property("alignment", format!("{:?}", data.alignment));
         out.property(
             "line limit",
             if data.line_limit == 0 {
@@ -302,6 +314,10 @@ impl ElementKind for TextElement {
                 data.line_limit.to_string()
             },
         );
+        out.swatch("color", color);
+        if data.color.animating() {
+            out.badges.animating = true;
+        }
     }
 
     fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {

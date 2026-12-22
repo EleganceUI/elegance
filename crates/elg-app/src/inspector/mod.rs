@@ -1,18 +1,31 @@
-//! The inspector: the developer tool that F12 opens, a window of its own that shows the tree of
-//! another window.
+//! The inspector: the developer tool that F12 opens, a window of its own that shows the live tree,
+//! layout box model, real-time performance telemetry, and accessibility tree of another window.
 //!
-//! This module has what the run keeps of it and decides: whether it may open, which window it
-//! shows, and what F12 asks. The run opens and closes the window, as it does all windows.
+//! Tree updates are driven by the underlying `Tree`'s monotonic revision counters rather than
+//! fixed polling: structural changes refresh immediately, idle windows do zero work, and
+//! continuous animations coalesce smoothly so the inspector stays live without doubling GPU load.
 
 mod model;
 mod overlay;
 mod stats;
 mod view;
 
+use crate::perf_overlay::PerfSnapshot;
+use elg_geometry::Size;
 use elg_platform::{InputEvent, Key, PointerButton, WindowId};
 use elg_ui::{InspectedTree, View};
-use model::Model;
+use model::{InspectorTab, Model};
 use std::rc::Rc;
+
+/// Per-frame context passed to the inspector when the target window builds a frame.
+pub(crate) struct TargetFrame {
+    pub build_seconds: f64,
+    pub animating: bool,
+    pub window_size: Size,
+    pub pixel_size: (u32, u32),
+    pub now: f64,
+    pub perf: Option<PerfSnapshot>,
+}
 
 /// What the run is to do about the inspector, at a place where it is safe to open and close windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,6 +52,17 @@ pub(crate) struct Place {
     pub size: (f32, f32),
 }
 
+/// Minimum interval between layout/animation-only tree refreshes during continuous animations
+/// (30 Hz), keeping live updates responsive without doubling frame cost at 144+ Hz.
+const ANIMATING_ROWS_INTERVAL: f64 = 1.0 / 30.0;
+
+/// Minimum interval between live performance panel / stats refreshes while frames are flowing.
+const PERF_INTERVAL: f64 = 1.0 / 15.0;
+
+/// How often the Performance tab refreshes CPU/RAM and decaying FPS while the inspected window
+/// is idle (only active when the Performance tab is open).
+const IDLE_PERF_INTERVAL: f64 = 0.5;
+
 /// What the run keeps of the inspector.
 pub(crate) struct Host {
     /// Whether the app lets it open. F12 is the app's when it does not.
@@ -52,18 +76,16 @@ pub(crate) struct Host {
     place: Option<Place>,
     /// What the inspector window reads.
     model: Option<Rc<Model>>,
-    /// When the tree and the numbers of the frame are next read, in seconds: each is not read oftener
-    /// than that, and what is left over is read when the time is up.
-    next_rows: f64,
-    next_stats: f64,
-    stale: bool,
+    /// Last observed `(structure_revision, layout_revision)` of the inspected tree.
+    last_revisions: (u64, u64),
+    /// Timestamps of the last tree, stats, and perf snapshot updates.
+    last_rows_at: f64,
+    last_stats_at: f64,
+    last_perf_at: f64,
+    /// True when a layout/animation change was coalesced and should flush once
+    /// `last_rows_at + ANIMATING_ROWS_INTERVAL` arrives.
+    rows_deferred: bool,
 }
-
-/// How long the rows of the tree are left alone between two readings, in seconds.
-const ROWS_INTERVAL: f64 = 0.5;
-
-/// The same for the numbers of the frame.
-const STATS_INTERVAL: f64 = 0.25;
 
 impl Host {
     pub fn new(enabled: bool) -> Self {
@@ -73,9 +95,11 @@ impl Host {
             open: None,
             place: None,
             model: None,
-            next_rows: 0.0,
-            next_stats: 0.0,
-            stale: false,
+            last_revisions: (0, 0),
+            last_rows_at: 0.0,
+            last_stats_at: 0.0,
+            last_perf_at: 0.0,
+            rows_deferred: false,
         }
     }
 
@@ -91,6 +115,11 @@ impl Host {
 
     /// The inspector is open, as `tool`, showing `target`.
     pub fn opened(&mut self, tool: WindowId, target: WindowId, model: Rc<Model>) {
+        self.last_revisions = model.tree().revisions();
+        self.last_rows_at = 0.0;
+        self.last_stats_at = 0.0;
+        self.last_perf_at = 0.0;
+        self.rows_deferred = false;
         self.open = Some((tool, target));
         self.model = Some(model);
     }
@@ -109,7 +138,8 @@ impl Host {
     pub fn closed(&mut self) {
         self.open = None;
         self.model = None;
-        self.stale = false;
+        self.last_revisions = (0, 0);
+        self.rows_deferred = false;
     }
 
     /// The window of the inspector, while it is open.
@@ -117,42 +147,144 @@ impl Host {
         self.open.map(|(tool, _)| tool)
     }
 
-    /// A frame of the window that is inspected was built: the cost of it is told, the tree is read
-    /// again if it has not been lately, and what is selected and hovered is marked in the scene.
+    /// Whether `window` currently has fading damage-tracking boxes that need smooth frame pacing.
+    pub fn has_active_damage(&self, window: WindowId, now: f64) -> bool {
+        self.model
+            .as_ref()
+            .filter(|_| self.target() == Some(window))
+            .is_some_and(|model| {
+                model.overlay_opts.peek().damage_flash && model.has_active_damage(now)
+            })
+    }
+
+    /// Consumes a pending "Clear" request from the Performance tab.
+    pub fn take_perf_clear(&mut self) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| model.take_clear_perf())
+    }
+
+    /// Returns the inspected window id if the Performance tab is visible and ready for an idle
+    /// refresh (so FPS decays to 0 and CPU/RAM stay current even when no frames are drawn).
+    pub fn wants_idle_perf(&self, now: f64) -> Option<WindowId> {
+        let model = self.model.as_ref()?;
+        let target = self.target()?;
+        if model.tab.peek() == InspectorTab::Performance
+            && !model.perf_paused.peek()
+            && now - self.last_perf_at >= IDLE_PERF_INTERVAL
+        {
+            Some(target)
+        } else {
+            None
+        }
+    }
+
+    /// A frame of the inspected window was presented on the render thread: pushes updated GPU,
+    /// submit, present, and FPS telemetry to the Performance tab.
+    pub fn on_target_presented(&mut self, window: WindowId, perf: PerfSnapshot, now: f64) {
+        let Some(model) = self
+            .model
+            .as_ref()
+            .filter(|_| self.target() == Some(window))
+        else {
+            return;
+        };
+        if self.last_perf_at == 0.0 || now - self.last_perf_at >= PERF_INTERVAL {
+            model.set_perf(perf);
+            self.last_perf_at = now;
+        }
+    }
+
+    /// A frame of the window that is inspected was built: updates scene stats, refreshes the tree
+    /// in real time when revisions change, and appends active guide overlays to `scene`.
     pub fn on_target_frame(
         &mut self,
         window: WindowId,
         scene: &mut elg_render::display::Scene,
-        build_seconds: f64,
-        now: f64,
+        frame: TargetFrame,
     ) {
         let Some(model) = self.model.clone().filter(|_| self.target() == Some(window)) else {
             return;
         };
 
-        if now >= self.next_stats {
+        model.set_window_size(frame.window_size);
+
+        let revs = model.tree().revisions();
+        let structure_changed = revs.0 != self.last_revisions.0;
+        let layout_changed = revs.1 != self.last_revisions.1;
+        let mut refreshed = false;
+
+        if structure_changed {
+            model.refresh();
+            self.last_revisions = revs;
+            self.last_rows_at = frame.now;
+            self.rows_deferred = false;
+            refreshed = true;
+        } else if layout_changed || frame.animating {
+            if self.last_rows_at == 0.0 || frame.now - self.last_rows_at >= ANIMATING_ROWS_INTERVAL
+            {
+                model.refresh();
+                self.last_revisions = revs;
+                self.last_rows_at = frame.now;
+                self.rows_deferred = false;
+                refreshed = true;
+            } else {
+                self.rows_deferred = true;
+            }
+        }
+
+        if structure_changed
+            || self.last_stats_at == 0.0
+            || frame.now - self.last_stats_at >= PERF_INTERVAL
+        {
             let mut stats = stats::FrameStats {
-                build_ms: build_seconds * 1000.0,
+                build_ms: frame.build_seconds * 1000.0,
                 elements: model.tree().len(),
                 ..stats::FrameStats::default()
             };
 
             stats.count(&scene.commands);
-            model.stats.set(stats);
-
-            self.next_stats = now + STATS_INTERVAL;
+            if model.stats.peek_with(|prev| *prev != stats) {
+                model.stats.set(stats);
+            }
+            self.last_stats_at = frame.now;
         }
 
-        if now >= self.next_rows {
-            model.refresh();
+        if let Some(perf) = frame.perf
+            && (self.last_perf_at == 0.0 || frame.now - self.last_perf_at >= PERF_INTERVAL)
+        {
+            model.set_perf(perf);
+            self.last_perf_at = frame.now;
+        }
 
-            self.next_rows = now + ROWS_INTERVAL;
-            self.stale = false;
+        if model.tab.peek() == InspectorTab::Accessibility
+            && (refreshed || model.access_rows.peek_with(Vec::is_empty))
+        {
+            model.refresh_access(frame.window_size);
+        }
+
+        let opts = model.overlay_opts.peek();
+        if opts.damage_flash {
+            model.record_damage(scene, frame.pixel_size, frame.now);
+        }
+        let damage = if opts.damage_flash {
+            model.active_damage(frame.now)
         } else {
-            self.stale = true;
-        }
+            Vec::new()
+        };
 
-        let marks = overlay::commands(model.tree(), model.selected.peek(), model.hovered.peek());
+        let marks = model.rows.peek_with(|rows| {
+            overlay::commands(&overlay::OverlayInput {
+                tree: model.tree(),
+                rows,
+                selected: model.selected.peek(),
+                hovered: model.hovered.peek(),
+                selected_access: model.selected_access.peek(),
+                tab: model.tab.peek(),
+                opts,
+                damage: &damage,
+            })
+        });
 
         scene.commands.extend(marks);
     }
@@ -195,6 +327,7 @@ impl Host {
                 model.set_picking(false);
 
                 if let Some(id) = picked {
+                    model.select_tab(InspectorTab::Inspector);
                     model.reveal(id);
                     model.select(Some(id));
                 }
@@ -214,22 +347,43 @@ impl Host {
         }
     }
 
-    /// What is left over of reading the tree is read when its time is up.
+    /// Flushes any coalesced tree refresh or expired damage flash when its deadline arrives.
     pub fn tick(&mut self, now: f64) {
-        if self.stale
-            && now >= self.next_rows
-            && let Some(model) = &self.model
-        {
-            model.refresh();
+        let Some(model) = self.model.clone() else {
+            return;
+        };
 
-            self.next_rows = now + ROWS_INTERVAL;
-            self.stale = false;
+        if self.rows_deferred && now >= self.last_rows_at + ANIMATING_ROWS_INTERVAL {
+            model.refresh();
+            self.last_revisions = model.tree().revisions();
+            self.last_rows_at = now;
+            self.rows_deferred = false;
+        }
+
+        if model.overlay_opts.peek().damage_flash && model.prune_expired_damage(now) {
+            model.redraw_target();
         }
     }
 
-    /// When the loop is to wake for the inspector, if it is waiting for the time to read the tree.
+    /// When the loop is to wake for the inspector (coalesced refresh, idle perf tick, or damage
+    /// flash expiry). Returns `None` when idle so zero background work occurs.
     pub fn next_deadline(&self) -> Option<f64> {
-        (self.stale && self.model.is_some()).then_some(self.next_rows)
+        let model = self.model.as_ref()?;
+        let rows_due = self
+            .rows_deferred
+            .then_some(self.last_rows_at + ANIMATING_ROWS_INTERVAL);
+        let perf_due = (model.tab.peek() == InspectorTab::Performance && !model.perf_paused.peek())
+            .then_some(self.last_perf_at + IDLE_PERF_INTERVAL);
+        let damage_due = if model.overlay_opts.peek().damage_flash {
+            model.next_damage_expiry()
+        } else {
+            None
+        };
+
+        [rows_due, perf_due, damage_due]
+            .into_iter()
+            .flatten()
+            .min_by(f64::total_cmp)
     }
 
     pub fn take_pending(&mut self) -> Option<Toggle> {
@@ -296,6 +450,17 @@ mod tests {
             key,
             modifiers,
             repeat,
+        }
+    }
+
+    fn frame(build_seconds: f64, animating: bool, now: f64) -> TargetFrame {
+        TargetFrame {
+            build_seconds,
+            animating,
+            window_size: Size::new(400.0, 300.0),
+            pixel_size: (400, 300),
+            now,
+            perf: None,
         }
     }
 
@@ -470,7 +635,7 @@ mod tests {
         let mut scene = scene_of(3);
 
         model.select(Some(rows[1].id));
-        host.on_target_frame(WindowId(1), &mut scene, 0.004, 10.0);
+        host.on_target_frame(WindowId(1), &mut scene, frame(0.004, false, 10.0));
 
         let stats = model.stats.get();
 
@@ -483,51 +648,76 @@ mod tests {
         // Another window's frame is none of its business.
         let mut other = scene_of(1);
 
-        host.on_target_frame(WindowId(7), &mut other, 0.001, 20.0);
+        host.on_target_frame(WindowId(7), &mut other, frame(0.001, false, 20.0));
 
         assert_eq!(other.commands.len(), 1);
     }
 
     #[test]
-    fn the_numbers_and_the_tree_are_read_no_oftener_than_their_intervals_and_what_is_left_is_read_in_time()
-     {
+    fn idle_frames_schedule_no_work_and_animating_frames_coalesce_smoothly() {
         let (mut host, model, _mount) = host_over_a_tree();
-        let mut scene = scene_of(1);
 
-        host.on_target_frame(WindowId(1), &mut scene, 0.001, 10.0);
-
-        assert_eq!(host.next_deadline(), None, "just read");
-
-        // A tenth of a second later: neither is due, the tree is to be read again at half a second.
-        host.on_target_frame(WindowId(1), &mut scene_of(1), 0.009, 10.1);
-
-        assert!(
-            (model.stats.get().build_ms - 1.0).abs() < 1e-9,
-            "not read again"
-        );
-        assert_eq!(host.next_deadline(), Some(10.5));
-
-        // The loop wakes then, and reads it.
-        host.tick(10.4);
-
-        assert_eq!(host.next_deadline(), Some(10.5), "not yet");
-
-        host.tick(10.5);
-
+        // An unchanged idle frame schedules no timer deadline.
+        host.on_target_frame(WindowId(1), &mut scene_of(1), frame(0.001, false, 10.0));
         assert_eq!(host.next_deadline(), None);
 
-        // A quarter of a second after the first, the numbers are read again.
-        host.on_target_frame(WindowId(1), &mut scene_of(1), 0.009, 10.76);
+        // First animating frame refreshes immediately; a second one 5 ms later coalesces.
+        host.on_target_frame(WindowId(1), &mut scene_of(1), frame(0.002, true, 10.1));
+        assert_eq!(host.next_deadline(), None);
 
+        host.on_target_frame(WindowId(1), &mut scene_of(1), frame(0.009, true, 10.105));
+        assert!(host.next_deadline().is_some());
+
+        // Once the coalescing interval passes, tick flushes and clears the deadline.
+        host.tick(10.2);
+        assert_eq!(host.next_deadline(), None);
+
+        // After the perf interval passes, stats update immediately.
+        host.on_target_frame(WindowId(1), &mut scene_of(1), frame(0.009, false, 10.3));
         assert!((model.stats.get().build_ms - 9.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn damage_tracking_records_real_scene_damage_and_fades_out_smoothly() {
+        let (mut host, model, _mount) = host_over_a_tree();
+        model.update_overlay(|opts| opts.damage_flash = true);
+
+        // First frame seeds the baseline scene without flashing the whole window.
+        let mut s1 = scene_of(1);
+        host.on_target_frame(WindowId(1), &mut s1, frame(0.001, false, 10.0));
+        assert_eq!(s1.commands.len(), 1);
+        assert!(!host.has_active_damage(WindowId(1), 10.0));
+
+        // Second frame adds a second rect -> real renderer damage is flashed over it.
+        let mut s2 = scene_of(2);
+        s2.commands[1] = elg_render::display::Command::Rect(elg_render::display::RectCommand {
+            rect: elg_geometry::Rect::new(20.0, 20.0, 30.0, 30.0),
+            radii: elg_geometry::CornerRadii::default(),
+            fill: elg_paint::ShapeStyle::Color(elg_paint::Color::BLACK),
+            border: elg_paint::Color::CLEAR,
+            border_width: 0.0,
+        });
+        host.on_target_frame(WindowId(1), &mut s2, frame(0.001, false, 10.1));
+        assert!(host.has_active_damage(WindowId(1), 10.1));
+        assert_eq!(s2.commands.len(), 3, "app scene + 1 damage flash rect");
+        assert_eq!(model.damage_summary.get().rects, 1);
+
+        let alpha_start = model.active_damage(10.1)[0].alpha;
+        let alpha_mid = model.active_damage(10.3)[0].alpha;
+        assert!(alpha_start > alpha_mid && alpha_mid > 0.0);
+
+        // Once the fade finishes, active damage clears cleanly.
+        assert!(!host.has_active_damage(WindowId(1), 10.6));
+        assert!(model.prune_expired_damage(10.6));
+        assert!(model.active_damage(10.6).is_empty());
     }
 
     #[test]
     fn nothing_is_waited_for_when_the_inspector_is_closed() {
         let (mut host, _model, _mount) = host_over_a_tree();
 
-        host.on_target_frame(WindowId(1), &mut scene_of(1), 0.001, 10.0);
-        host.on_target_frame(WindowId(1), &mut scene_of(1), 0.001, 10.1);
+        host.on_target_frame(WindowId(1), &mut scene_of(1), frame(0.001, true, 10.0));
+        host.on_target_frame(WindowId(1), &mut scene_of(1), frame(0.001, true, 10.005));
 
         assert!(host.next_deadline().is_some());
 

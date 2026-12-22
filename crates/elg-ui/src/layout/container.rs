@@ -49,6 +49,9 @@ pub trait ContainerLayout: 'static {
         short.strip_suffix("Layout").unwrap_or(short).to_owned()
     }
 
+    /// Reports layout-specific properties, badges, and container guides for the inspector.
+    fn inspect(&self, _out: &mut crate::accessibility::inspect::Inspection) {}
+
     /// Whether the cells of a list among the children are the rows that a selection is of. Only
     /// stacks have rows: the cells of a grid, or of a layout of your own, are not rows, and are not
     /// given the look of one.
@@ -92,6 +95,8 @@ trait Host {
     fn invalidated(&mut self);
 
     fn inspect_name(&self) -> String;
+
+    fn inspect(&self, _out: &mut crate::accessibility::inspect::Inspection) {}
 }
 
 /// Makes the hosts of a layout, one for each element it is lowered into (a view can be lowered more
@@ -140,6 +145,10 @@ impl Host for PlainHost {
     fn inspect_name(&self) -> String {
         self.0.inspect_name()
     }
+
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        self.0.inspect(out);
+    }
 }
 
 impl HostFactory for PlainFactory {
@@ -186,6 +195,7 @@ impl ElementKind for ContainerElement {
 
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.name = self.host.inspect_name();
+        self.host.inspect(out);
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -467,6 +477,9 @@ pub trait CachedLayout: 'static {
         short.strip_suffix("Layout").unwrap_or(short).to_owned()
     }
 
+    /// Reports layout-specific properties, badges, and container guides for the inspector.
+    fn inspect(&self, _out: &mut crate::accessibility::inspect::Inspection) {}
+
     /// Whether the cells of a list among the children are rows (see
     /// [`ContainerLayout::has_rows`]).
     fn has_rows(&self) -> bool {
@@ -548,6 +561,10 @@ impl<L: CachedLayout> Host for CachedHost<L> {
 
     fn inspect_name(&self) -> String {
         self.layout.inspect_name()
+    }
+
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        self.layout.inspect(out);
     }
 }
 

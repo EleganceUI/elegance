@@ -225,6 +225,14 @@ impl ElementKind for ControlElement {
         self.name
     }
 
+    fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
+        out.badges.interactive = true;
+        out.property("enabled", if self.binding.enabled { "yes" } else { "no" });
+        if self.focus.is_some() {
+            out.property("focusable", "yes");
+        }
+    }
+
     fn event_binding(&self) -> Option<EventBinding> {
         Some(self.binding.clone())
     }

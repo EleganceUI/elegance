@@ -32,7 +32,7 @@ impl Run<'_> {
         let place = self.inspector.place();
         let desc = elg_platform::WindowDesc {
             title: format!("Inspector — {name}"),
-            size: place.map_or((480.0, 720.0), |place| place.size),
+            size: place.map_or((860.0, 560.0), |place| place.size),
             position: place.and_then(|place| place.position),
             ..elg_platform::WindowDesc::default()
         };
@@ -42,11 +42,23 @@ impl Run<'_> {
         let (view, model) = crate::inspector::make(&name, tree);
 
         model.set_target(self.live[index].handle.clone());
+        let now = seconds_now();
+        self.perf.set_inspector_watching(true, now);
+        self.perf
+            .set_adapter(self.thread.as_ref().and_then(RenderThread::adapter));
+        let hertz = self.live[index]
+            .refresh_told
+            .map_or(60.0, |milli| milli as f32 / 1000.0);
+        model.set_perf(self.perf.snapshot(render_id(target).0, hertz, now));
+
         let content = ViewContent::new(view);
 
         match self.open_tool_window(&desc, Box::new(content)) {
             Ok(tool) => self.inspector.opened(tool, target, model),
-            Err(error) => elg_core::log_warning(&format!("the inspector can't open: {error}")),
+            Err(error) => {
+                self.perf.set_inspector_watching(false, seconds_now());
+                elg_core::log_warning(&format!("the inspector can't open: {error}"));
+            }
         }
     }
 
@@ -54,6 +66,8 @@ impl Run<'_> {
         let Some(tool) = self.inspector.tool() else {
             return;
         };
+
+        self.perf.set_inspector_watching(false, seconds_now());
 
         match self.platform().window(tool).map(place_of) {
             Some(place) => self.inspector.closed_at(place),

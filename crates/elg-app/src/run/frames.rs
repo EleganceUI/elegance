@@ -53,17 +53,9 @@ impl Run<'_> {
             return;
         };
 
-        // What the inspector says of the frame, and what it marks in it.
-        {
-            elg_core::elg_zone!("inspector marks");
-
-            self.inspector
-                .on_target_frame(id, &mut built.scene, build_seconds, seconds_now());
-        }
-
-        // The overlay of frame times is drawn over the rest, after the inspector's marks.
+        // Record frame build and hold timings before capturing the inspector snapshot so the
+        // Performance tab sees this frame's build time immediately.
         let now = seconds_now();
-
         let refresh_only = self.perf.take_refresh_only(render_id(id).0);
         let since = self.live[index].event_since.take();
 
@@ -75,12 +67,39 @@ impl Run<'_> {
             self.perf.note_held(render_id(id).0, started - since);
         }
 
+        let hertz = self.live[index]
+            .refresh_told
+            .map_or(60.0, |milli| milli as f32 / 1000.0);
+
+        // What the inspector says of the frame, and what it marks in it.
+        {
+            elg_core::elg_zone!("inspector marks");
+
+            if self.inspector.take_perf_clear() {
+                self.perf.clear_history();
+            }
+
+            let perf = (self.inspector.target() == Some(id))
+                .then(|| self.perf.snapshot(render_id(id).0, hertz, now));
+
+            self.inspector.on_target_frame(
+                id,
+                &mut built.scene,
+                crate::inspector::TargetFrame {
+                    build_seconds,
+                    animating: built.animating,
+                    window_size: request.size,
+                    pixel_size: request.pixel_size,
+                    now,
+                    perf,
+                },
+            );
+        }
+
+        // The overlay of frame times is drawn over the rest, after the inspector's marks.
         // Not over a popup, which is small and is not the window.
         if self.perf.enabled() && self.live[index].popup.is_none() {
             let fonts = self.app.fonts.borrow().clone();
-            let hertz = self.live[index]
-                .refresh_told
-                .map_or(60.0, |milli| milli as f32 / 1000.0);
             let commands =
                 self.perf
                     .commands(render_id(id).0, fonts.as_ref(), request.scale, hertz, now);
@@ -90,9 +109,10 @@ impl Run<'_> {
 
         self.tell_background(index, built.scene.background);
 
+        let damage_fading = self.inspector.has_active_damage(id, now);
         let live = &mut self.live[index];
 
-        live.animating = built.animating;
+        live.animating = built.animating || damage_fading;
 
         let mut frame = WindowFrame::new(
             render_id(id),
@@ -426,12 +446,20 @@ impl Run<'_> {
             let window = index.map(|index| &self.live[index]);
 
             if result.outcome == elg_render::FrameOutcome::Presented {
-                self.perf.note_shown(
-                    result.window.0,
-                    result.sequence,
-                    result.timings,
-                    seconds_now(),
-                );
+                let now = seconds_now();
+                self.perf
+                    .note_shown(result.window.0, result.sequence, result.timings, now);
+
+                if let Some(index) = index {
+                    let target_id = self.live[index].id;
+                    if self.inspector.target() == Some(target_id) {
+                        let hertz = self.live[index]
+                            .refresh_told
+                            .map_or(60.0, |milli| milli as f32 / 1000.0);
+                        let snapshot = self.perf.snapshot(result.window.0, hertz, now);
+                        self.inspector.on_target_presented(target_id, snapshot, now);
+                    }
+                }
             } else {
                 self.perf.note_not_shown(result.window.0, result.sequence);
             }
@@ -544,7 +572,24 @@ impl Run<'_> {
 
     /// Draws every window again when the overlay has new numbers for them.
     pub(super) fn tick_perf_overlay(&mut self) {
-        if self.perf.tick(seconds_now()) {
+        let now = seconds_now();
+
+        if self.inspector.take_perf_clear() {
+            self.perf.clear_history();
+        }
+
+        if let Some(target_id) = self.inspector.wants_idle_perf(now)
+            && let Some(index) = self.live_index(target_id)
+        {
+            let hertz = self.live[index]
+                .refresh_told
+                .map_or(60.0, |milli| milli as f32 / 1000.0);
+            let snapshot = self.perf.snapshot(render_id(target_id).0, hertz, now);
+
+            self.inspector.on_target_presented(target_id, snapshot, now);
+        }
+
+        if self.perf.tick(now) {
             for window in &self.live {
                 // A window that has nothing else to do is drawn again only for the numbers.
                 let idle =
