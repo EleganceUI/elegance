@@ -157,9 +157,33 @@ struct State {
     swapchain: Option<(IDXGISwapChain1, (u32, u32))>,
 }
 
+/// Shared DirectComposition device reused across all windows of the process while any window is
+/// alive, avoiding a fresh compositor device per popup or tool window.
+struct DCompDevice(IDCompositionDevice);
+
+// SAFETY: `IDCompositionDevice` is free-threaded on Windows.
+unsafe impl Send for DCompDevice {}
+// SAFETY: `IDCompositionDevice` is free-threaded on Windows.
+unsafe impl Sync for DCompDevice {}
+
+static SHARED_DCOMP: Mutex<Option<Weak<DCompDevice>>> = Mutex::new(None);
+
+fn shared_dcomp() -> windows::core::Result<Arc<DCompDevice>> {
+    let mut slot = SHARED_DCOMP.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(existing) = slot.as_ref().and_then(Weak::upgrade) {
+        return Ok(existing);
+    }
+
+    // SAFETY: a device of DirectComposition with no device of DXGI, for content that swapchains give it.
+    let device: IDCompositionDevice = unsafe { DCompositionCreateDevice(None)? };
+    let shared = Arc::new(DCompDevice(device));
+    *slot = Some(Arc::downgrade(&shared));
+    Ok(shared)
+}
+
 /// The visual of a window, laid over its own surface while it is the root of the window's target.
 struct Visual {
-    device: IDCompositionDevice,
+    device: Arc<DCompDevice>,
     target: IDCompositionTarget,
     visual: IDCompositionVisual,
     /// Whether it is the root of the target, and so shown.
@@ -168,17 +192,16 @@ struct Visual {
 
 impl Visual {
     fn over(window: HWND) -> windows::core::Result<Self> {
-        // SAFETY: a device of DirectComposition with no device of DXGI, for content that swapchains give it.
-        let device: IDCompositionDevice = unsafe { DCompositionCreateDevice(None)? };
+        let device = shared_dcomp()?;
         // SAFETY: the window is a live one of this process; the visual goes above its own surface.
-        let target = unsafe { device.CreateTargetForHwnd(window, true)? };
+        let target = unsafe { device.0.CreateTargetForHwnd(window, true)? };
         // SAFETY: a new visual of the device.
-        let visual = unsafe { device.CreateVisual()? };
+        let visual = unsafe { device.0.CreateVisual()? };
 
         // SAFETY: the visual and the target are of the device.
         unsafe {
             target.SetRoot(&visual)?;
-            device.Commit()?;
+            device.0.Commit()?;
         }
 
         Ok(Self {
@@ -203,12 +226,25 @@ impl Visual {
                 self.target.SetRoot(None)?;
             }
 
-            self.device.Commit()?;
+            self.device.0.Commit()?;
         }
 
         self.shown = shown;
 
         Ok(())
+    }
+}
+
+impl Drop for Visual {
+    fn drop(&mut self) {
+        // Detach any DXGI swapchain bound to this visual and commit so DirectComposition releases
+        // the swapchain buffers promptly when a tool or popup window closes.
+        // SAFETY: `self.visual`, `self.target`, and `self.device` belong together and are live.
+        unsafe {
+            let _ = self.visual.SetContent(None);
+            let _ = self.target.SetRoot(None);
+            let _ = self.device.0.Commit();
+        }
     }
 }
 
@@ -557,7 +593,7 @@ impl StepTarget for Shared {
             let state = self.lock();
             // A new swapchain of wgpu was given to the visual, which shows once that is committed.
             // SAFETY: the device is the visual's.
-            if let Err(error) = unsafe { state.visual.device.Commit() } {
+            if let Err(error) = unsafe { state.visual.device.0.Commit() } {
                 drop(state);
                 self.fail("committing the visual", &error);
             }

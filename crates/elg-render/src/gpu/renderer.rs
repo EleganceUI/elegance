@@ -55,7 +55,9 @@ const CACHED_VIEW_GROUPS: usize = 32;
 /// Draws scenes. Pipelines are created when a frame first needs them.
 #[derive(Default)]
 pub struct Renderer {
-    quads: LazyQuadPipeline,
+    quads: Arc<LazyQuadPipeline>,
+    /// Device generation that `quads` belongs to when shared across windows.
+    quads_generation: u64,
     mips: OnceLock<MipPipeline>,
     textures: TextureCache,
     masks: PathMasks,
@@ -121,6 +123,13 @@ impl Renderer {
     /// is made once for every window of the device.
     pub fn share_glyph_atlas(&mut self, atlas: &SharedAtlas) {
         self.glyphs = atlas.join();
+    }
+
+    /// Reuses `quads` across windows on the same device so opening tool or popup windows does not
+    /// recompile quad shaders and allocate new pipeline states and scratch buffers.
+    pub fn share_quad_pipeline(&mut self, quads: &Arc<LazyQuadPipeline>, generation: u64) {
+        self.quads = Arc::clone(quads);
+        self.quads_generation = generation;
     }
 
     /// Whether glyph fields are still being made or have been put on the page since text was last
@@ -757,6 +766,8 @@ impl Renderer {
 
         // The atlas is the device's, and is made again for the new one by whoever asks it for glyphs next.
         let glyphs = std::mem::take(&mut self.glyphs);
+        let shared_quads =
+            (self.quads_generation == context.generation()).then(|| Arc::clone(&self.quads));
         let keep_tiles = self.keep_tiles;
         let video_frames = self.video_frames.take();
         let direct_scrolls = self.direct_scrolls;
@@ -764,6 +775,10 @@ impl Renderer {
 
         *self = Self::new();
         self.glyphs = glyphs;
+        if let Some(quads) = shared_quads {
+            self.quads = quads;
+            self.quads_generation = context.generation();
+        }
         self.keep_tiles = keep_tiles;
         self.video_frames = video_frames;
         self.direct_scrolls = direct_scrolls;

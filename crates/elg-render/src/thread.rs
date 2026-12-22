@@ -215,6 +215,8 @@ struct Worker {
     /// The glyph atlas that every window draws its text from: the fields of a glyph are made once for the
     /// device, with the fonts and the disk cache it was given.
     atlas: SharedAtlas,
+    /// Shared quad pipeline reused across all windows on the current device generation.
+    quads: Arc<crate::gpu::LazyQuadPipeline>,
     /// What a source of video calls when it has a new frame: it wakes this thread. The sources keep
     /// it weakly, so it is kept here.
     video_wake: Arc<dyn Fn() + Send + Sync>,
@@ -265,6 +267,7 @@ impl Worker {
             windows: HashMap::new(),
             held,
             atlas,
+            quads: Arc::new(crate::gpu::LazyQuadPipeline::default()),
             video_wake,
             fruitless: 0,
             turns,
@@ -280,6 +283,7 @@ impl Worker {
         let mut renderer = FrameRenderer::new();
 
         renderer.share_glyph_atlas(&self.atlas);
+        renderer.share_quad_pipeline(&self.quads, self.context.generation());
 
         let surfaces = presenter.surfaces_made();
 
@@ -325,7 +329,20 @@ impl Worker {
                         held.remove(&window);
                     }
 
-                    self.windows.remove(&window);
+                    if self.windows.remove(&window).is_some() {
+                        // Drain completed GPU work and wgpu's deferred drops so the closed
+                        // window's swapchain, render targets, and buffers are freed promptly.
+                        // Threads that must not wait (web) use a non-blocking poll.
+                        let poll = if self.recover {
+                            wgpu::PollType::Wait {
+                                submission_index: None,
+                                timeout: Some(Duration::from_millis(100)),
+                            }
+                        } else {
+                            wgpu::PollType::Poll
+                        };
+                        let _ = self.context.device.poll(poll);
+                    }
                 }
                 RenderCommand::SetRefreshRate { window, millihertz } => {
                     if let Some(state) = self.windows.get_mut(&window) {
@@ -661,6 +678,13 @@ impl Worker {
 
         // A new device may be another kind of adapter, which draws other effects.
         publish_effects(&self.effects, &self.context);
+
+        // Replace the shared quad pipeline for the new device generation and rebind live windows.
+        self.quads = Arc::new(crate::gpu::LazyQuadPipeline::default());
+        let generation = self.context.generation();
+        for window in self.windows.values_mut() {
+            window.renderer.share_quad_pipeline(&self.quads, generation);
+        }
 
         // Frames in GPU memory are imported into the new device from now on.
         self.importer = crate::gpu::announce_importer(&self.context).or(self.importer.take());

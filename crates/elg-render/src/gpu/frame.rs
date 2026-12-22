@@ -147,6 +147,15 @@ impl FrameRenderer {
         self.renderer.share_glyph_atlas(atlas);
     }
 
+    /// Reuses the shared quad pipeline across windows on the same device.
+    pub fn share_quad_pipeline(
+        &mut self,
+        quads: &std::sync::Arc<crate::gpu::LazyQuadPipeline>,
+        generation: u64,
+    ) {
+        self.renderer.share_quad_pipeline(quads, generation);
+    }
+
     /// Sets the directory glyph fields are kept in between runs, or none.
     pub fn set_glyph_cache(&mut self, cache: Option<elg_text::GlyphCache>) {
         self.renderer.set_glyph_cache(cache);

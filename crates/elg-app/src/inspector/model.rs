@@ -99,7 +99,10 @@ impl Model {
             });
         }
 
-        self.rows.set(rows);
+        // Skip notifying subscribers when nothing in the inspected tree changed.
+        if self.rows.peek_with(|prev| *prev != rows) {
+            self.rows.set(rows);
+        }
     }
 
     /// Starts picking, or stops it. What was hovered is let go.
