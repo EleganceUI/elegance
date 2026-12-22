@@ -293,18 +293,19 @@ struct Noting {
 }
 
 impl Backend for Noting {
-    fn start(
+    unsafe fn start(
         &mut self,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         first: (elg_render::WindowId, &dyn elg_platform::Window),
         see_through: bool,
-    ) -> Result<RenderThread, elg_core::Error> {
+    ) -> Result<RenderThread, elg_render::StartError> {
         self.told.borrow_mut().push(see_through);
 
-        self.inside.start(mailbox, first, see_through)
+        // SAFETY: upheld by `Backend::start`'s caller contract.
+        unsafe { self.inside.start(mailbox, first, see_through) }
     }
 
-    fn add_window(
+    unsafe fn add_window(
         &mut self,
         id: elg_render::WindowId,
         window: &dyn elg_platform::Window,
@@ -312,7 +313,8 @@ impl Backend for Noting {
     ) -> Result<RenderCommand, elg_core::Error> {
         self.told.borrow_mut().push(see_through);
 
-        self.inside.add_window(id, window, see_through)
+        // SAFETY: upheld by `Backend::add_window`'s caller contract.
+        unsafe { self.inside.add_window(id, window, see_through) }
     }
 }
 

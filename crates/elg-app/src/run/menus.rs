@@ -72,6 +72,8 @@ impl Run<'_> {
                     let on_close = popup.on_close.clone();
 
                     run_app_code(AppCode::EventHandler, || on_close());
+                } else if !self.dismiss_popups(window, event) {
+                    self.deliver_to(top, event);
                 }
 
                 true

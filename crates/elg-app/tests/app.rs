@@ -681,23 +681,23 @@ impl Presenter for Dying {
 struct DyingBackend;
 
 impl Backend for DyingBackend {
-    fn start(
+    unsafe fn start(
         &mut self,
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         first: (elg_render::WindowId, &dyn elg_platform::Window),
         _see_through: bool,
-    ) -> Result<RenderThread, elg_core::Error> {
+    ) -> Result<RenderThread, elg_render::StartError> {
         let id = first.0;
 
-        RenderThread::start_with_context(mailbox, move || {
+        Ok(RenderThread::start_with_context(mailbox, move || {
             Ok(Prepared {
                 context: GpuContext::new(GpuOptions::from_env())?,
                 first: Some((id, Box::new(Dying { shown: 0 }))),
             })
-        })
+        })?)
     }
 
-    fn add_window(
+    unsafe fn add_window(
         &mut self,
         _id: elg_render::WindowId,
         _window: &dyn elg_platform::Window,

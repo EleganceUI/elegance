@@ -134,19 +134,31 @@ impl Run<'_> {
             // A popup is never given the keyboard: what is typed in it is typed in the window it is
             // near, and where the text goes is told in that window's points.
             let (target, (shift_x, shift_y)) = self.text_input_target(id);
-            let Some(window) = self.platform().window(target) else {
-                continue;
-            };
-
             for request in requests {
                 match request {
-                    TextInputRequest::Start { secure } => window.start_text_input(secure),
-                    TextInputRequest::Stop => window.stop_text_input(),
+                    TextInputRequest::Start { secure } => {
+                        if let Some(live) = self.live.iter_mut().find(|w| w.id == id) {
+                            live.text_input_active = true;
+                        }
+                        if let Some(window) = self.platform().window(target) {
+                            window.start_text_input(secure);
+                        }
+                    }
+                    TextInputRequest::Stop => {
+                        if let Some(live) = self.live.iter_mut().find(|w| w.id == id) {
+                            live.text_input_active = false;
+                        }
+                        if let Some(window) = self.platform().window(target) {
+                            window.stop_text_input();
+                        }
+                    }
                     TextInputRequest::Area { area, cursor } => {
-                        window.set_text_input_area(
-                            (area.0 + shift_x, area.1 + shift_y, area.2, area.3),
-                            cursor,
-                        );
+                        if let Some(window) = self.platform().window(target) {
+                            window.set_text_input_area(
+                                (area.0 + shift_x, area.1 + shift_y, area.2, area.3),
+                                cursor,
+                            );
+                        }
                     }
                 }
             }

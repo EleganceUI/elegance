@@ -42,7 +42,7 @@ impl Host for DesktopHost<'_> {
             .take()
             .ok_or_else(|| Error::new(ErrorKind::Usage, "the run was started twice"))?;
 
-        let (session, run) = begin(self.app, platform, backend)?;
+        let (session, run) = begin(AppRef::Borrowed(self.app), platform, backend)?;
 
         self.started = Some(Started { run, session });
 

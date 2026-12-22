@@ -79,10 +79,15 @@ impl Run<'_> {
                 .window(id)
                 .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))
                 .and_then(|window| {
-                    self.backend
-                        .as_mut()
-                        .expect("the backend is there")
-                        .add_window(render_id(id), window, self.live[index].see_through)
+                    // SAFETY: `Run::close_tool_window` removes the window from the render thread
+                    // (and drains any held image) before destroying it, and `Run::teardown` leaks
+                    // `platform` if the render thread does not stop.
+                    unsafe {
+                        self.backend
+                            .as_mut()
+                            .expect("the backend is there")
+                            .add_window(render_id(id), window, self.live[index].see_through)
+                    }
                 })
         };
 
@@ -131,6 +136,7 @@ impl Run<'_> {
 
         self.live[index].closed = true;
         self.live[index].state.open.set(false);
+        self.perf.remove_window(window.0);
 
         if !self.take_down(window) {
             // The render thread may still draw in it: it is left hidden to the end of the run.

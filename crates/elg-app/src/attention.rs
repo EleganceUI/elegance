@@ -24,6 +24,11 @@ pub fn request_attention(critical: bool) {
     ASKED.with(|asked| asked.set(Some(asked.get().unwrap_or(false) || critical)));
 }
 
+/// Whether an attention request is waiting to be handed to the platform.
+pub(crate) fn has_pending() -> bool {
+    ASKED.with(|asked| asked.get().is_some())
+}
+
 /// What was asked, and so no longer.
 pub(crate) fn take() -> Option<bool> {
     ASKED.with(Cell::take)

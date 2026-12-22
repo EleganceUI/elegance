@@ -156,7 +156,10 @@ impl WindowDesc {
         PlatformWindowDesc {
             title: self.title.clone(),
             size: (self.width.max(1) as f32, self.height.max(1) as f32),
-            min_size: self.min_size.map(|size| (size.width, size.height)),
+            min_size: self.min_size.and_then(|size| {
+                (size.width.is_finite() && size.height.is_finite())
+                    .then(|| (size.width.max(0.0), size.height.max(0.0)))
+            }),
             position: None,
             resizable: self.resizable,
             fullscreen: self.fullscreen,
@@ -164,9 +167,10 @@ impl WindowDesc {
             title_bar: self.title_bar,
             transparent: self.transparent || self.fades(),
             material: self.material,
-            system_controls_position: self
-                .system_controls_position
-                .map(|position| (position.x, position.y)),
+            system_controls_position: self.system_controls_position.and_then(|position| {
+                (position.x.is_finite() && position.y.is_finite())
+                    .then_some((position.x, position.y))
+            }),
         }
     }
 }
@@ -269,6 +273,12 @@ pub trait WindowContent {
     /// tree of views.
     fn inspected(&self) -> Option<elg_ui::InspectedTree> {
         None
+    }
+
+    /// Whether the content replaced its view tree (e.g. on hot reload) since the last check, so an
+    /// open inspector can reattach to the new tree.
+    fn take_remounted(&mut self) -> bool {
+        false
     }
 
     /// The tree that a screen reader is told of the window, which has `title` and is `size` points

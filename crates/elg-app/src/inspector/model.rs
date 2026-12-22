@@ -6,6 +6,7 @@ use crate::window::WindowHandle;
 use elg_reactive::{State, without_scope};
 use elg_ui::{ElementId, InspectRow, InspectedTree, ScrollPosition};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// The state of an inspector. Its states belong to no scope, as the window that reads them is not
@@ -19,7 +20,7 @@ pub(crate) struct Model {
     /// The element that is selected, if it is still there.
     pub selected: State<Option<ElementId>>,
     /// The elements whose insides are folded.
-    pub collapsed: State<Vec<ElementId>>,
+    pub collapsed: State<HashSet<ElementId>>,
     /// Where the list of rows is scrolled to.
     pub scroll: ScrollPosition,
     /// What the last frame of the window cost.
@@ -39,7 +40,7 @@ impl Model {
             (
                 State::new(rows),
                 State::new(None),
-                State::new(Vec::new()),
+                State::new(HashSet::new()),
                 State::new(FrameStats::default()),
                 State::new(None),
                 State::new(false),
@@ -80,22 +81,22 @@ impl Model {
     /// named by its id, which says that it is not there any more.
     pub fn refresh(&self) {
         let rows = self.tree.rows();
+        let live_ids: HashSet<ElementId> = rows.iter().map(|row| row.id).collect();
 
         if let Some(selected) = self.selected.peek()
-            && !rows.iter().any(|row| row.id == selected)
+            && !live_ids.contains(&selected)
         {
             self.selected.set(None);
         }
 
-        let collapsed = self.collapsed.peek();
-        let still: Vec<ElementId> = collapsed
-            .iter()
-            .copied()
-            .filter(|id| rows.iter().any(|row| row.id == *id))
-            .collect();
+        let prune = self
+            .collapsed
+            .peek_with(|collapsed| collapsed.iter().any(|id| !live_ids.contains(id)));
 
-        if still.len() != collapsed.len() {
-            self.collapsed.set(still);
+        if prune {
+            self.collapsed.update(|collapsed| {
+                collapsed.retain(|id| live_ids.contains(id));
+            });
         }
 
         self.rows.set(rows);
@@ -119,15 +120,16 @@ impl Model {
     /// scrolled to it.
     pub fn reveal(&self, id: ElementId) {
         let above = self.tree.ancestors(id);
-        let collapsed = self.collapsed.peek();
+        let needs_unfold = self
+            .collapsed
+            .peek_with(|collapsed| above.iter().any(|ancestor| collapsed.contains(ancestor)));
 
-        if collapsed.iter().any(|folded| above.contains(folded)) {
-            self.collapsed.set(
-                collapsed
-                    .into_iter()
-                    .filter(|folded| !above.contains(folded))
-                    .collect(),
-            );
+        if needs_unfold {
+            self.collapsed.update(|collapsed| {
+                for ancestor in &above {
+                    collapsed.remove(ancestor);
+                }
+            });
         }
 
         self.scroll.scroll_to(id);
@@ -140,26 +142,23 @@ impl Model {
 
     /// Folds the element, or unfolds it.
     pub fn toggle(&self, id: ElementId) {
-        let mut collapsed = self.collapsed.peek();
-
-        if let Some(at) = collapsed.iter().position(|folded| *folded == id) {
-            collapsed.remove(at);
-        } else {
-            collapsed.push(id);
-        }
-
-        self.collapsed.set(collapsed);
+        self.collapsed.update(|collapsed| {
+            if !collapsed.remove(&id) {
+                collapsed.insert(id);
+            }
+        });
     }
 
     pub fn is_collapsed(&self, id: ElementId) -> bool {
-        self.collapsed.get().contains(&id)
+        self.collapsed.with(|collapsed| collapsed.contains(&id))
     }
 
     /// The row of the element that is selected.
     pub fn selected_row(&self) -> Option<InspectRow> {
         let selected = self.selected.get()?;
 
-        self.rows.get().into_iter().find(|row| row.id == selected)
+        self.rows
+            .with(|rows| rows.iter().find(|row| row.id == selected).cloned())
     }
 }
 
@@ -175,7 +174,7 @@ impl Drop for Model {
 }
 
 /// The rows that are shown: all of them but what is inside an element that is folded.
-pub fn visible_rows(rows: &[InspectRow], collapsed: &[ElementId]) -> Vec<InspectRow> {
+pub fn visible_rows(rows: &[InspectRow], collapsed: &HashSet<ElementId>) -> Vec<InspectRow> {
     let mut shown = Vec::with_capacity(rows.len());
     // The depth of the folded element whose insides are being skipped.
     let mut skipping: Option<usize> = None;
@@ -276,14 +275,14 @@ mod tests {
 
         // Folding the inner stack hides a and b.
         let inner = rows[1].id;
-        let shown = visible_rows(&rows, &[inner]);
+        let shown = visible_rows(&rows, &HashSet::from([inner]));
         let details: Vec<&str> = shown.iter().map(|row| row.info.detail.as_str()).collect();
 
         assert_eq!(details, ["", "", "c"]);
 
         // Folding the root hides everything under it.
-        assert_eq!(visible_rows(&rows, &[rows[0].id]).len(), 1);
-        assert_eq!(visible_rows(&rows, &[]).len(), 5);
+        assert_eq!(visible_rows(&rows, &HashSet::from([rows[0].id])).len(), 1);
+        assert_eq!(visible_rows(&rows, &HashSet::new()).len(), 5);
     }
 
     #[test]
