@@ -19,7 +19,7 @@ pub struct MacDesktop;
 
 impl DesktopBackend for MacDesktop {
     fn choose(&self, request: DialogRequest, done: Done<Vec<PathBuf>>) {
-        super::dialogs::choose(request, done);
+        super::rfd_dialogs::choose(request, done);
     }
 
     fn notify(&self, request: NotificationRequest, done: Option<Done<NotificationOutcome>>) {

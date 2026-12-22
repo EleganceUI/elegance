@@ -44,7 +44,7 @@ change; they say what is settled, how the code is built, and how work gets check
 - On Linux the build links with `ld.lld` (Debian package `lld`), on Windows with `rust-lld`, as `.cargo/config.toml`
   says; debug builds keep only line tables.
 - Generated files, never edited by hand: `cargo xtask dx12-shaders` (on Windows) writes the renderer's FXC-compiled
-  shaders to `crates/elg-platform/src/gpu_image/dx12/shaders.bin`, which only the build on the patched wgpu-hal uses
+  shaders to `crates/elg-platform/assets/dx12_shaders.bin`, which only the build on the patched wgpu-hal uses
   (below); run it when a shader, a renderer layout or wgpu changes (the test `dx12_built_in_shaders` of that build fails
   on Windows while it is stale). `cargo xtask design-tokens` writes
   `crates/elg-ui/src/styles/tokens/default_tokens.rs` from `assets/tokens/`; change the JSON and run the task.
