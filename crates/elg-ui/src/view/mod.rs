@@ -235,10 +235,11 @@ impl View {
     }
 
     /// A view whose `body` runs when it is mounted, once for each mount, in a scope of its own.
-    pub fn component(body: impl Fn() -> View + 'static) -> Self {
+    pub fn component<F: Fn() -> View + 'static>(body: F) -> Self {
         Self::new(Deferred {
             body: Rc::new(body),
             compared: None,
+            body_type: Some(std::any::TypeId::of::<F>()),
         })
     }
 
@@ -345,6 +346,7 @@ impl<C: Component> IntoView for C {
                 value: component,
                 same: same_component::<C>,
             }),
+            body_type: None,
         })
     }
 }
@@ -384,16 +386,18 @@ impl ElementKind for BodyFailed {
     }
 }
 
-struct Deferred {
+pub(crate) struct Deferred {
     body: Rc<dyn Fn() -> View>,
     /// The component the body is of: none for a body alone, which is never the same as another.
     compared: Option<Compared>,
+    /// Closure type of `View::component`, so distinct closures never match in `of_same_component`.
+    body_type: Option<std::any::TypeId>,
 }
 
 /// What a mounted body keeps to run again: its fields end in their order, the effects of the elements first.
 struct BodyMount {
     /// Owns the effects of the elements that the body's view made.
-    elements: Scope,
+    elements: RefCell<Scope>,
     /// Owns what the last run of the body made, which the view it made reads.
     run: RefCell<Scope>,
     /// The states of the body, which last from run to run.
@@ -424,8 +428,94 @@ impl Deferred {
             (Some(one), Some(other)) => {
                 one.value.as_ref().type_id() == other.value.as_ref().type_id()
             }
-            (None, None) => true,
+            (None, None) => self.body_type.is_some() && self.body_type == other.body_type,
             _ => false,
+        }
+    }
+
+    /// Runs the body again with its kept states, updating in place or building a replacement root
+    /// element while preserving `KeptStates` and without re-running the body.
+    pub(crate) fn update_outcome(
+        &self,
+        old: &Deferred,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        if !self.of_same_component(old) {
+            return UpdateOutcome::Failed;
+        }
+
+        let Some(mount) = context
+            .tree
+            .component(id, depth)
+            .and_then(|mount| mount.downcast::<std::rc::Weak<BodyMount>>().ok())
+            .and_then(|mount| mount.upgrade())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        let Some((run, view)) = self.run(&mount.kept) else {
+            let made = context.tree.insert(BodyFailed);
+            let old_elements = mount.elements.replace(Scope::new());
+            let old_run = mount.run.replace(Scope::new());
+
+            mount.view.replace(View::empty());
+            context
+                .tree
+                .add_component(made, Rc::new(Rc::downgrade(&mount)));
+            drop(old_elements);
+            drop(old_run);
+
+            return UpdateOutcome::Replaced(made);
+        };
+
+        let shown = mount.view.borrow().clone();
+        let outcome = {
+            let _guard = mount.elements.borrow().enter();
+
+            view.update_outcome(&shown, id, depth + 1, context)
+        };
+
+        match outcome {
+            UpdateOutcome::Updated => {
+                // What the last run made ends once nothing that is shown reads it.
+                let last = mount.run.replace(run);
+
+                mount.view.replace(view);
+                drop(last);
+
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                let last = mount.run.replace(run);
+
+                mount.view.replace(view);
+                context
+                    .tree
+                    .add_component(made, Rc::new(Rc::downgrade(&mount)));
+                drop(last);
+
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => {
+                let new_elements = Scope::new();
+                let made = new_elements.run(|| untrack(|| view.lower(context)));
+                let old_elements = mount.elements.replace(new_elements);
+                let old_run = mount.run.replace(run);
+
+                mount.view.replace(view);
+                context
+                    .tree
+                    .add_component(made, Rc::new(Rc::downgrade(&mount)));
+                // End old element effects before the caller removes `id`.
+                drop(old_elements);
+                drop(old_run);
+
+                UpdateOutcome::Replaced(made)
+            }
         }
     }
 }
@@ -465,7 +555,7 @@ impl ViewNode for Deferred {
         let elements = Scope::new();
         let id = elements.run(|| view.lower(context));
         let mount = Rc::new(BodyMount {
-            elements,
+            elements: RefCell::new(elements),
             run: RefCell::new(run),
             kept,
             view: RefCell::new(view),
@@ -492,39 +582,10 @@ impl ViewNode for Deferred {
             return false;
         };
 
-        if !self.of_same_component(old) {
-            return false;
-        }
-
-        let Some(mount) = context
-            .tree
-            .component(id, depth)
-            .and_then(|mount| mount.downcast::<std::rc::Weak<BodyMount>>().ok())
-            .and_then(|mount| mount.upgrade())
-        else {
-            return false;
-        };
-
-        let Some((run, view)) = self.run(&mount.kept) else {
-            return false;
-        };
-
-        let shown = mount.view.borrow().clone();
-        let updated = mount
-            .elements
-            .run(|| view.update(&shown, id, depth + 1, context));
-
-        if !updated {
-            return false;
-        }
-
-        // What the last run made ends once nothing that is shown reads it.
-        let last = mount.run.replace(run);
-
-        mount.view.replace(view);
-        drop(last);
-
-        true
+        matches!(
+            self.update_outcome(old, id, depth, context),
+            crate::view::update::UpdateOutcome::Updated
+        )
     }
 }
 

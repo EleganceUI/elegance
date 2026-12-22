@@ -90,10 +90,15 @@ pub(crate) type Items = Rc<dyn Fn(&EnvironmentValues) -> Vec<ForEachItem>>;
 /// SwiftUI, a row is kept by its key, with its state, its focus and a screen reader's place in it.
 #[derive(Clone)]
 pub struct ForEach {
-    pub(crate) items: Items,
+    make_items: Rc<dyn Fn() -> Items>,
 }
 
 impl ForEach {
+    /// Creates a per-mount item producer so signal states belong to each mount and end on unmount.
+    pub(crate) fn mount_items(&self) -> Items {
+        (self.make_items)()
+    }
+
     /// A view for each item, as `content` makes it. An item is kept while its key is in the list and
     /// its value is equal to what it was, or the view `content` makes of its new value is the same as
     /// the one it made (`View::same_as`); one whose view changed is made again.
@@ -109,26 +114,27 @@ impl ForEach {
     {
         let items = items.into_prop();
         let (key, content) = (Rc::new(key), Rc::new(content));
+        let producer: Items = Rc::new(move |environment: &EnvironmentValues| {
+            items
+                .get(environment)
+                .into_iter()
+                .map(|item| {
+                    let key = key(&item).into_item_key();
+                    let content = content.clone();
+                    let shown = item.clone();
+
+                    ForEachItem {
+                        key,
+                        value: Some(Rc::new(item)),
+                        equals: same_value::<T>,
+                        view: Rc::new(move || content(&shown).into_view()),
+                    }
+                })
+                .collect()
+        });
 
         Self {
-            items: Rc::new(move |environment: &EnvironmentValues| {
-                items
-                    .get(environment)
-                    .into_iter()
-                    .map(|item| {
-                        let key = key(&item).into_item_key();
-                        let content = content.clone();
-                        let shown = item.clone();
-
-                        ForEachItem {
-                            key,
-                            value: Some(Rc::new(item)),
-                            equals: same_value::<T>,
-                            view: Rc::new(move || content(&shown).into_view()),
-                        }
-                    })
-                    .collect()
-            }),
+            make_items: Rc::new(move || producer.clone()),
         }
     }
 
@@ -146,59 +152,79 @@ impl ForEach {
     {
         let items = items.into_prop();
         let (key, content) = (Rc::new(key), Rc::new(content));
-        let states: Rc<ItemStates<T>> = Rc::default();
 
         Self {
-            items: Rc::new(move |environment: &EnvironmentValues| {
-                let list = items.get(environment);
-                let mut states = states.0.borrow_mut();
-                let mut kept = HashSet::new();
-                let mut made = Vec::new();
+            make_items: Rc::new(move || {
+                let items = items.clone();
+                let key = key.clone();
+                let content = content.clone();
+                // Owned by this mount's effect closure; dropped and disposed when the mount unmounts.
+                let states: Rc<ItemStates<T>> = Rc::default();
 
-                for item in list {
-                    let key = key(&item).into_item_key();
+                Rc::new(move |environment: &EnvironmentValues| {
+                    let list = items.get(environment);
+                    let mut seen: HashMap<ItemKey, usize> = HashMap::new();
+                    let mut kept = HashSet::new();
+                    let mut updates: Vec<(State<T>, T)> = Vec::new();
+                    let mut made = Vec::with_capacity(list.len());
 
-                    // Each key has a state that follows its item.
-                    let state = match states.get(&key) {
-                        Some(state) => {
-                            state.set(item.clone());
+                    {
+                        let mut states = states.0.borrow_mut();
 
-                            *state
+                        for item in list {
+                            let item_key = key(&item).into_item_key();
+                            let count = seen.entry(item_key.clone()).or_insert(0);
+                            let slot_key = (item_key.clone(), *count);
+                            *count += 1;
+
+                            // Each `(key, occurrence)` has a state that follows its item.
+                            let state = match states.get(&slot_key) {
+                                Some(&state) => {
+                                    updates.push((state, item));
+
+                                    state
+                                }
+                                None => {
+                                    let state = without_scope(|| State::new(item));
+
+                                    states.insert(slot_key.clone(), state);
+
+                                    state
+                                }
+                            };
+
+                            kept.insert(slot_key);
+
+                            let content = content.clone();
+
+                            made.push(ForEachItem {
+                                key: item_key,
+                                value: None,
+                                equals: always,
+                                view: Rc::new(move || content(Signal::from(state)).into_view()),
+                            });
                         }
-                        None => {
-                            let state = without_scope(|| State::new(item.clone()));
 
-                            states.insert(key.clone(), state);
+                        // A state that is not kept ends now: with no scope of its own to end it, it
+                        // would stay for as long as the mount does.
+                        states.retain(|slot_key, state| {
+                            let keep = kept.contains(slot_key);
 
-                            state
-                        }
-                    };
+                            if !keep {
+                                state.dispose();
+                            }
 
-                    kept.insert(key.clone());
-
-                    let content = content.clone();
-
-                    made.push(ForEachItem {
-                        key,
-                        value: None,
-                        equals: always,
-                        view: Rc::new(move || content(Signal::from(state)).into_view()),
-                    });
-                }
-
-                // A state that is not kept ends now: with no scope of its own to end it, it would
-                // stay for as long as the list does.
-                states.retain(|key, state| {
-                    let keep = kept.contains(key);
-
-                    if !keep {
-                        state.dispose();
+                            keep
+                        });
                     }
 
-                    keep
-                });
+                    // Apply item updates after releasing `states.0` borrow so re-entrant reads are safe.
+                    for (state, value) in updates {
+                        state.set(value);
+                    }
 
-                made
+                    made
+                })
             }),
         }
     }
@@ -206,14 +232,14 @@ impl ForEach {
 
 impl IntoView for ForEach {
     fn into_view(self) -> View {
-        View::new(Fragment { items: self.items })
+        View::new(Fragment { list: self })
     }
 }
 
-/// The states that follow the items of a `ForEach::signals`, by key. They belong to the list and
-/// not to a mount, since the list may be mounted again, so they are made with no scope and end with
-/// the list or when their key leaves it.
-struct ItemStates<T: 'static>(RefCell<HashMap<ItemKey, State<T>>>);
+/// The states that follow the items of one mount of a `ForEach::signals`, by `(key, occurrence)`.
+/// They are created without a scope so removed items can be disposed immediately, and all remaining
+/// states are disposed when the mount's effect drops.
+struct ItemStates<T: 'static>(RefCell<HashMap<(ItemKey, usize), State<T>>>);
 
 impl<T: 'static> Default for ItemStates<T> {
     fn default() -> Self {
@@ -260,7 +286,7 @@ impl RowBody {
     /// The row of `item`.
     pub(crate) fn make(item: &ForEachItem, context: &LowerContext) -> Self {
         let kept = KeptStates::new();
-        let built = run_view(&kept, item);
+        let built = run_view(&kept, item, context);
 
         Self::made_with(kept, built, context)
     }
@@ -293,23 +319,34 @@ impl RowBody {
         item: &ForEachItem,
         context: &LowerContext,
     ) -> Option<Built> {
+        use crate::view::update::UpdateOutcome;
+
         if value_is_kept(value, item) {
             return None;
         }
 
-        let (run, view) = run_view(&self.kept, item);
+        let (run, view) = run_view(&self.kept, item, context);
 
         // A view that is the same keeps the row: what was made for the comparison ends.
         if view.same_as(&self.view) {
             return None;
         }
 
-        let updated = self
+        let outcome = self
             .scope
-            .run(|| untrack(|| view.update(&self.view, self.element, 0, context)));
+            .run(|| untrack(|| view.update_outcome(&self.view, self.element, 0, context)));
 
-        if !updated {
-            return Some((run, view));
+        match outcome {
+            UpdateOutcome::Updated => {}
+            UpdateOutcome::Replaced(made) => {
+                let Some(parent) = context.tree().parent(self.element) else {
+                    return Some((run, view));
+                };
+
+                context.tree().replace_child(parent, self.element, made);
+                self.element = made;
+            }
+            UpdateOutcome::Failed => return Some((run, view)),
         }
 
         // What the last run made ends once nothing that is shown reads it.
@@ -326,11 +363,20 @@ impl RowBody {
 pub(crate) type Built = (Scope, View);
 
 /// The view of `item`, made in a scope of its own, with its states kept in `kept`.
-fn run_view(kept: &KeptStates, item: &ForEachItem) -> Built {
+fn run_view(kept: &KeptStates, item: &ForEachItem, context: &LowerContext) -> Built {
     let scope = Scope::new();
-    let view = scope.run(|| untrack(|| kept.run(|| (item.view)())));
+    let _environment = crate::environment::EnvironmentScope::enter(context.environment());
+    let mut built = None;
 
-    (scope, view)
+    scope.run(|| {
+        untrack(|| {
+            elg_core::run_app_code(elg_core::AppCode::Body, || {
+                built = Some(kept.run(|| (item.view)()));
+            })
+        })
+    });
+
+    (scope, built.unwrap_or_else(View::empty))
 }
 
 /// What a list remembers between changes of its items.
@@ -343,7 +389,7 @@ struct ListState {
 }
 
 struct Fragment {
-    items: Items,
+    list: ForEach,
 }
 
 // TODO(update): update in place (`ViewNode::update`): take the new items; the rows that stay follow their items already
@@ -354,19 +400,18 @@ impl ViewNode for Fragment {
     }
 
     fn as_for_each(&self) -> Option<ForEach> {
-        Some(ForEach {
-            items: self.items.clone(),
-        })
+        Some(self.list.clone())
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
+        let mounted = self.list.mount_items();
         // The first list to take the selection of rows has them; what is inside its rows does not.
         let (items, context) = match context.rows() {
             Some(rows) => (
-                rows.claim(&self.items, context.spacer_axis()),
+                rows.claim(&mounted, context.spacer_axis()),
                 context.with_rows(None),
             ),
-            None => (self.items.clone(), context.clone()),
+            None => (mounted, context.clone()),
         };
         let context = &context;
 
@@ -435,7 +480,18 @@ fn set_items(
 
     state.started.set(true);
     let mut old: Vec<Option<Child>> = shown.borrow_mut().drain(..).map(Some).collect();
-    let mut seen: HashSet<ItemKey> = HashSet::new();
+    let mut by_key: std::collections::HashMap<ItemKey, usize> =
+        std::collections::HashMap::with_capacity(old.len());
+
+    for (index, slot) in old.iter().enumerate() {
+        if let Some(child) = slot
+            && child.occurrence == 0
+        {
+            by_key.entry(child.key.clone()).or_insert(index);
+        }
+    }
+
+    let mut seen: HashSet<ItemKey> = HashSet::with_capacity(items.len());
     let mut next: Vec<Child> = Vec::with_capacity(items.len());
 
     for item in &items {
@@ -448,15 +504,7 @@ fn set_items(
         }
 
         // The first item with a key can keep the child that had it.
-        let had = first
-            .then(|| {
-                old.iter().position(|child| {
-                    child
-                        .as_ref()
-                        .is_some_and(|child| child.key == item.key && child.occurrence == 0)
-                })
-            })
-            .flatten();
+        let had = first.then(|| by_key.remove(&item.key)).flatten();
         let made = match had.and_then(|index| old[index].as_mut().map(|child| (index, child))) {
             Some((index, child)) => match child.body.follow(&child.value, item, context) {
                 Some(built) => Some(child.body.again(built, context)),

@@ -32,6 +32,14 @@ impl ElementId {
     pub fn number(self) -> u64 {
         u64::from(self.generation) << 32 | u64::from(self.index)
     }
+
+    /// Recovers an `ElementId` from its [`number`](Self::number).
+    pub(crate) fn from_number(number: u64) -> Self {
+        Self {
+            index: number as u32,
+            generation: (number >> 32) as u32,
+        }
+    }
 }
 
 /// What an element is and does. Layout, painting and hit testing are methods of it in the slices
@@ -84,6 +92,11 @@ pub trait ElementKind: Any {
     /// Where the element is in front of or behind the others of its parent: higher is in front.
     fn z_index(&mut self, _layout: &mut Layout<'_>, _element: ElementId) -> f32 {
         0.0
+    }
+
+    /// Whether this element hides its subtree from layout, accessibility, and focus (as `when(false, ...)` does).
+    fn is_hidden(&self) -> bool {
+        false
     }
 
     /// Whether this element is flexible space, which stacks give no default gap next to and fill
@@ -228,6 +241,9 @@ struct Taken {
     kinds: Vec<Box<dyn ElementKind>>,
     /// The bindings and the components of each element.
     held: Vec<(Bindings, Vec<Rc<dyn Any>>)>,
+    syncs: Vec<Rc<dyn Fn()>>,
+    after_paint: Vec<Rc<dyn Fn()>>,
+    size_observers: Vec<Rc<crate::layout::size_observer::SizeObserver>>,
 }
 
 /// The arena. Use it through a [`TreeRef`].
@@ -248,9 +264,9 @@ pub struct Tree {
     /// What elements do once a frame has been painted, outside the pass: they ask where things are
     /// drawn, which they cannot while it goes on.
     after_paint: std::collections::HashMap<ElementId, Rc<dyn Fn()>>,
-    /// The elements whose size is told to an observer, once placed.
+    /// The elements whose size is told to observers, once placed.
     pub(crate) size_observers:
-        std::collections::HashMap<ElementId, Rc<crate::layout::size_observer::SizeObserver>>,
+        std::collections::HashMap<ElementId, Vec<Rc<crate::layout::size_observer::SizeObserver>>>,
     /// The elements that asked, in the layout that is going on or was, to be synced.
     pub(crate) pending_syncs: Vec<ElementId>,
 }
@@ -361,29 +377,63 @@ impl Tree {
         }
     }
 
-    pub(crate) fn access_of(&self, id: ElementId) -> Option<crate::accessibility::Access> {
+    pub(crate) fn raw_access_of(&self, id: ElementId) -> Option<crate::accessibility::RawAccess> {
         let content = self.get(id)?;
         let kind = content.kind.as_ref()?;
         let mut info = crate::accessibility::AccessibilityInfo::default();
 
         kind.accessibility(&mut info);
 
-        // What is on its way out is gone for a screen reader, as it is for the pointer: it is only drawn until its
-        // transition is over, and the scope that it was made in, with its state and bindings, has ended.
-        let exiting = kind.exiting_children();
-        let children = content
-            .children
-            .iter()
-            .copied()
-            .filter(|child| !exiting.contains(child))
-            .collect();
+        // What is hidden or on its way out is gone for a screen reader, as it is for the pointer:
+        // exiting children are only drawn until their transition is over, and their scope has ended.
+        let children = if kind.is_hidden() {
+            Vec::new()
+        } else {
+            let exiting = kind.exiting_children();
+            content
+                .children
+                .iter()
+                .copied()
+                .filter(|child| !exiting.contains(child))
+                .collect()
+        };
 
-        Some(crate::accessibility::Access {
+        Some(crate::accessibility::RawAccess {
             info,
-            spec: kind.accessibility_spec().map(|spec| spec.resolve()),
+            spec: kind.accessibility_spec().cloned(),
             children,
-            frame: content.layout.frame,
+            // Drawn frame (two-frames invariant) and child content offset for O(N) shift accumulation.
+            frame: content.layout.shown.current(),
+            content_offset: kind.content_offset(),
         })
+    }
+
+    /// Takes the owned scopes of `id` and its descendants, descendants before ancestors, while the
+    /// elements are still in the tree so `on_scope_end` hooks run before elements are removed.
+    fn take_subtree_scopes(&mut self, id: ElementId) -> Vec<elg_reactive::Scope> {
+        let mut order = Vec::new();
+        let mut stack = vec![id];
+
+        while let Some(next) = stack.pop() {
+            if let Some(content) = self.get(next) {
+                // Push children in reverse so `order` visits siblings in creation order, and
+                // reversing `order` ends descendants before ancestors and later siblings before earlier ones.
+                stack.extend(content.children.iter().rev().copied());
+                order.push(next);
+            }
+        }
+
+        let mut scopes = Vec::new();
+
+        for id in order.into_iter().rev() {
+            if let Some(content) = self.get_mut(id)
+                && let Some(scope) = content.owned.take()
+            {
+                scopes.push(scope);
+            }
+        }
+
+        scopes
     }
 
     /// Takes `id` and everything below it out of the tree, children before their parents.
@@ -400,7 +450,9 @@ impl Tree {
 
         while let Some(next) = stack.pop() {
             if let Some(content) = self.get(next) {
-                stack.extend(content.children.iter().copied());
+                // Push children in reverse so `order` visits siblings in creation order, and
+                // reversing `order` ends descendants before ancestors and later siblings before earlier ones.
+                stack.extend(content.children.iter().rev().copied());
                 order.push(next);
             }
         }
@@ -411,8 +463,18 @@ impl Tree {
             let slot = &mut self.slots[id.index as usize];
 
             if let Some(content) = slot.content.take() {
-                self.after_paint.remove(&id);
-                self.size_observers.remove(&id);
+                if let Some(sync) = self.syncs.remove(&id) {
+                    taken.syncs.push(sync);
+                }
+
+                if let Some(after) = self.after_paint.remove(&id) {
+                    taken.after_paint.push(after);
+                }
+
+                if let Some(observers) = self.size_observers.remove(&id) {
+                    taken.size_observers.extend(observers);
+                }
+
                 taken.scopes.extend(content.owned);
                 taken.kinds.extend(content.kind);
                 taken.held.push((content.bindings, content.components));
@@ -540,8 +602,17 @@ impl TreeRef {
     }
 
     /// What a screen reader is to know of the element, if it is there.
+    /// Clones `AccessibilitySpec` out of the tree borrow before resolving app `Prop` closures.
     pub(crate) fn access_of(&self, id: ElementId) -> Option<crate::accessibility::Access> {
-        self.borrow().access_of(id)
+        let raw = self.borrow().raw_access_of(id)?;
+
+        Some(crate::accessibility::Access {
+            info: raw.info,
+            spec: raw.spec.map(|spec| spec.resolve()),
+            children: raw.children,
+            frame: raw.frame,
+            content_offset: raw.content_offset,
+        })
     }
 
     /// Does what a screen reader asked of the element; false when it is gone or cannot.
@@ -622,7 +693,7 @@ impl TreeRef {
                 id,
                 key: id.number(),
                 depth,
-                children: content.children.len() + exiting.len(),
+                children: content.children.len(),
                 info,
                 frame,
                 proposal: layout.last_proposal,
@@ -640,7 +711,12 @@ impl TreeRef {
                 next.push((*child, depth + 1, inside, true));
             }
 
-            for child in content.children.iter().rev() {
+            for child in content
+                .children
+                .iter()
+                .rev()
+                .filter(|child| !exiting.contains(child))
+            {
                 next.push((*child, depth + 1, inside, false));
             }
         }
@@ -651,6 +727,43 @@ impl TreeRef {
     /// Whether the element is still in the tree.
     pub fn contains(&self, id: ElementId) -> bool {
         self.borrow().get(id).is_some()
+    }
+
+    /// Whether the element hides its subtree from layout, focus, and accessibility.
+    pub(crate) fn is_hidden(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .is_some_and(|kind| kind.is_hidden())
+    }
+
+    /// Children of `id` that are visible and active (excluding exiting transition children and
+    /// children of hidden elements).
+    pub(crate) fn active_children(&self, id: ElementId) -> Vec<ElementId> {
+        let tree = self.borrow();
+        let Some(content) = tree.get(id) else {
+            return Vec::new();
+        };
+        let Some(kind) = content.kind.as_ref() else {
+            return content.children.clone();
+        };
+
+        if kind.is_hidden() {
+            return Vec::new();
+        }
+
+        let exiting = kind.exiting_children();
+
+        if exiting.is_empty() {
+            content.children.clone()
+        } else {
+            content
+                .children
+                .iter()
+                .copied()
+                .filter(|child| !exiting.contains(child))
+                .collect()
+        }
     }
 
     /// How many elements the tree has.
@@ -807,19 +920,32 @@ impl TreeRef {
             return;
         };
 
-        let mut children: Vec<ElementId> = order
-            .iter()
-            .copied()
-            .filter(|id| content.children.contains(id))
-            .collect();
+        // Fast path: the leading children are already in `order` (and `content.children` has no duplicates).
+        if order.len() <= content.children.len() && content.children[..order.len()] == *order {
+            return;
+        }
 
-        children.extend(
-            content
-                .children
-                .iter()
-                .copied()
-                .filter(|id| !order.contains(id)),
-        );
+        let existing: std::collections::HashSet<ElementId> =
+            content.children.iter().copied().collect();
+        let mut placed: std::collections::HashSet<ElementId> =
+            std::collections::HashSet::with_capacity(order.len());
+        let mut children: Vec<ElementId> = Vec::with_capacity(content.children.len());
+
+        for &id in order {
+            if existing.contains(&id) && placed.insert(id) {
+                children.push(id);
+            }
+        }
+
+        for &id in &content.children {
+            if !placed.contains(&id) {
+                children.push(id);
+            }
+        }
+
+        if children == content.children {
+            return;
+        }
 
         content.children = children;
 
@@ -1134,10 +1260,47 @@ impl TreeRef {
             .is_some_and(|content| content.layout.needs_arrange)
     }
 
+    /// Ends all owned scopes in the subtree rooted at `id` outside any tree borrow, while the
+    /// elements are still in the tree.
+    pub(crate) fn end_subtree_scopes(&self, id: ElementId) {
+        let scopes = self.borrow_mut().take_subtree_scopes(id);
+
+        for scope in scopes {
+            drop(scope);
+        }
+    }
+
+    /// Runs `f` inside `id`'s owned scope if it has one, otherwise in the current scope.
+    pub(crate) fn with_owned_scope<R>(&self, id: ElementId, f: impl FnOnce() -> R) -> R {
+        let scope = self
+            .borrow_mut()
+            .get_mut(id)
+            .and_then(|content| content.owned.take());
+
+        let Some(scope) = scope else {
+            return f();
+        };
+
+        let result = scope.run(f);
+        let leftover = {
+            let mut tree = self.borrow_mut();
+
+            if let Some(content) = tree.get_mut(id) {
+                content.owned.replace(scope)
+            } else {
+                Some(scope)
+            }
+        };
+
+        drop(leftover);
+
+        result
+    }
+
     /// Removes the element and what is below it. While an event is dispatched this waits until
     /// the dispatch has ended.
     pub fn remove(&self, id: ElementId) {
-        let taken = {
+        let scopes = {
             let mut tree = self.borrow_mut();
 
             if tree.dispatching > 0 {
@@ -1146,21 +1309,32 @@ impl TreeRef {
                 return;
             }
 
-            tree.take_subtree(id)
+            tree.take_subtree_scopes(id)
         };
 
-        // What the elements held is dropped outside the borrow: what they made apart first, as a scope ends
-        // before the elements it made are gone, and then the elements.
+        // End owned scopes before removing the elements they made, outside the tree borrow.
+        for scope in scopes {
+            drop(scope);
+        }
+
+        let taken = self.borrow_mut().take_subtree(id);
+
         let Taken {
             scopes,
             kinds,
             held,
+            syncs,
+            after_paint,
+            size_observers,
         } = taken;
 
-        for scope in scopes.into_iter().rev() {
+        for scope in scopes {
             drop(scope);
         }
 
+        drop(syncs);
+        drop(after_paint);
+        drop(size_observers);
         drop(held);
         drop(kinds);
     }

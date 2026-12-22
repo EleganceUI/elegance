@@ -84,6 +84,21 @@ impl EnvironmentValues {
         Self::default()
     }
 
+    /// Whether a value for `K` was explicitly set in this environment.
+    pub fn contains<K: EnvironmentKey>(&self) -> bool {
+        let id = KeyId::of::<K>();
+        let mut entry = self.head.as_deref();
+
+        while let Some(found) = entry {
+            if found.key == id {
+                return true;
+            }
+            entry = found.next.as_deref();
+        }
+
+        false
+    }
+
     /// The value for `K`: the nearest one set above, else the key's default. A tracked read when
     /// the value was set from state.
     pub fn get<K: EnvironmentKey>(&self) -> K::Value {

@@ -56,19 +56,26 @@ pub fn access_id(element: ElementId) -> u64 {
     element.number() + 2
 }
 
-/// The element a number names, if it was one.
+/// The element a number names, if it is live and within `root`'s subtree.
 pub fn element_of_access_id(id: u64, tree: &TreeRef, root: ElementId) -> Option<ElementId> {
-    fn find(tree: &TreeRef, at: ElementId, id: u64) -> Option<ElementId> {
-        if access_id(at) == id {
-            return Some(at);
-        }
+    let number = id.checked_sub(2)?;
+    let candidate = ElementId::from_number(number);
 
-        tree.children(at)
-            .into_iter()
-            .find_map(|child| find(tree, child, id))
+    if !tree.contains(candidate) {
+        return None;
     }
 
-    find(tree, root, id)
+    let mut at = Some(candidate);
+
+    while let Some(current) = at {
+        if current == root {
+            return Some(candidate);
+        }
+
+        at = tree.parent(current);
+    }
+
+    None
 }
 
 /// Tells what a view is to a screen reader.
@@ -124,8 +131,21 @@ impl AccessibilitySpec {
     pub(crate) fn resolve(&self) -> ResolvedSpec {
         let environment = self.environment.clone().unwrap_or_default();
         let read = |prop: &Option<Prop<String>>| {
-            prop.as_ref().map(|prop| untrack(|| prop.get(&environment)))
+            prop.as_ref().and_then(|prop| {
+                let mut value = None;
+
+                elg_core::run_app_code(elg_core::AppCode::Body, || {
+                    value = Some(untrack(|| prop.get(&environment)));
+                });
+
+                value
+            })
         };
+        let mut action_disabled = false;
+
+        elg_core::run_app_code(elg_core::AppCode::Body, || {
+            action_disabled = untrack(|| environment.get::<DisabledKey>());
+        });
 
         ResolvedSpec {
             label: read(&self.label),
@@ -135,12 +155,21 @@ impl AccessibilitySpec {
             hidden: self.hidden.unwrap_or(false),
             combine: self.combine,
             action: self.action.clone(),
-            action_disabled: untrack(|| environment.get::<DisabledKey>()),
+            action_disabled,
             toggled: self.toggled.clone(),
             selected: self.selected.clone(),
             describe: self.describe.clone(),
         }
     }
+}
+
+/// Snapshot taken inside `Tree::borrow()` before resolving app `Prop` closures outside the borrow.
+pub(crate) struct RawAccess {
+    pub info: AccessibilityInfo,
+    pub spec: Option<AccessibilitySpec>,
+    pub children: Vec<ElementId>,
+    pub frame: Rect,
+    pub content_offset: elg_geometry::Point,
 }
 
 /// What the tree knows of one element.
@@ -149,6 +178,7 @@ pub(crate) struct Access {
     pub spec: Option<ResolvedSpec>,
     pub children: Vec<ElementId>,
     pub frame: Rect,
+    pub content_offset: elg_geometry::Point,
 }
 
 /// Settings on their way down to the element they describe: the outermost wins.
@@ -179,7 +209,7 @@ impl Pending {
             || self.describe.is_some()
     }
 
-    fn absorb(&mut self, spec: &ResolvedSpec) {
+    fn absorb(&mut self, spec: &ResolvedSpec, already_described: bool) {
         fn first(own: &mut Option<String>, theirs: &Option<String>) {
             if own.is_none() {
                 *own = theirs.clone();
@@ -209,12 +239,18 @@ impl Pending {
             self.selected = spec.selected.clone();
         }
 
-        if self.describe.is_none() {
+        if !already_described && self.describe.is_none() {
             self.describe = spec.describe.clone();
         }
     }
 
     fn apply(&self, info: &mut AccessibilityInfo) {
+        // Run inherited `describe` first so outer modifiers (`.accessibility_role`, `.accessibility_label`, ...)
+        // always take precedence over the described control's defaults.
+        if let Some(describe) = &self.describe {
+            elg_core::run_app_code(elg_core::AppCode::Body, || describe(info));
+        }
+
         if let Some(role) = self.role {
             info.role = role;
         }
@@ -238,15 +274,15 @@ impl Pending {
         }
 
         if let Some(toggled) = &self.toggled {
-            info.toggled = untrack(|| toggled());
+            elg_core::run_app_code(elg_core::AppCode::Body, || {
+                info.toggled = untrack(|| toggled());
+            });
         }
 
         if let Some(selected) = &self.selected {
-            info.selected = untrack(|| selected());
-        }
-
-        if let Some(describe) = &self.describe {
-            describe(info);
+            elg_core::run_app_code(elg_core::AppCode::Body, || {
+                info.selected = untrack(|| selected());
+            });
         }
     }
 }
@@ -257,7 +293,13 @@ struct Builder<'a> {
 }
 
 impl Builder<'_> {
-    fn visit(&mut self, element: ElementId, children_out: &mut Vec<u64>, mut pending: Pending) {
+    fn visit(
+        &mut self,
+        element: ElementId,
+        children_out: &mut Vec<u64>,
+        mut pending: Pending,
+        shift: elg_geometry::Point,
+    ) {
         let Some(access) = self.tree.access_of(element) else {
             return;
         };
@@ -267,16 +309,24 @@ impl Builder<'_> {
                 return;
             }
 
-            // Its settings are for the element inside, such as the button of a toggle.
-            pending.absorb(spec);
+            // `AccessibilityElement::accessibility` already ran `spec.describe` on `access.info`
+            // if this element stops the walk; only absorb `describe` when passing through.
+            let already_described = access.info.role != AccessRole::None;
+
+            pending.absorb(spec, already_described);
         }
 
         if access.info.hidden {
             return;
         }
 
+        let child_shift = elg_geometry::Point::new(
+            shift.x + access.content_offset.x,
+            shift.y + access.content_offset.y,
+        );
+
         if access.info.role != AccessRole::None {
-            self.add(element, access, children_out, &pending);
+            self.add(element, access, children_out, &pending, shift, child_shift);
 
             return;
         }
@@ -292,7 +342,7 @@ impl Builder<'_> {
 
             let access = Access { info, ..access };
 
-            self.add(element, access, children_out, &pending);
+            self.add(element, access, children_out, &pending, shift, child_shift);
 
             return;
         }
@@ -308,6 +358,7 @@ impl Builder<'_> {
                 } else {
                     Pending::default()
                 },
+                child_shift,
             );
         }
     }
@@ -318,6 +369,8 @@ impl Builder<'_> {
         access: Access,
         children_out: &mut Vec<u64>,
         pending: &Pending,
+        shift: elg_geometry::Point,
+        child_shift: elg_geometry::Point,
     ) {
         let mut info = access.info;
 
@@ -327,11 +380,7 @@ impl Builder<'_> {
             id: access_id(element),
             info: AccessibilityInfo::default(),
             // Where it is drawn: what scrolls or is offset is not where it was laid out.
-            bounds: {
-                let shift = self.tree.drawn_shift(element);
-
-                access.frame.translated(shift.x, shift.y)
-            },
+            bounds: access.frame.translated(shift.x, shift.y),
             children: Vec::new(),
         };
 
@@ -342,7 +391,7 @@ impl Builder<'_> {
             }
         } else {
             for child in access.children {
-                self.visit(child, &mut node.children, Pending::default());
+                self.visit(child, &mut node.children, Pending::default(), child_shift);
             }
         }
 
@@ -453,7 +502,12 @@ pub fn build_accessibility_tree(
 
     let mut children = Vec::new();
 
-    builder.visit(root, &mut children, Pending::default());
+    builder.visit(
+        root,
+        &mut children,
+        Pending::default(),
+        elg_geometry::Point::default(),
+    );
 
     window.children = children;
     builder.out.nodes[0] = window;
@@ -741,32 +795,38 @@ pub fn perform_access_request(
         return false;
     };
 
-    match action.kind {
-        AccessibilityActionKind::Focus => {
-            // Only what can take focus does.
-            if elements
-                .event_target(element)
-                .is_some_and(|handler| handler.focusable())
-            {
-                focus.focus(Some(element), true, false)
-            } else {
-                false
-            }
-        }
-        AccessibilityActionKind::ScrollIntoView => elements.reveal(element),
-        AccessibilityActionKind::Click => {
-            if known.disabled {
-                return false;
-            }
+    let _defer = elg_reactive::DeferEffects::new();
+    let _dispatch = elements.begin_dispatch();
+    let mut acted = false;
 
-            if let Some(custom) = &known.action {
-                custom();
-
-                return true;
+    elg_core::run_app_code(elg_core::AppCode::EventHandler, || {
+        acted = match action.kind {
+            AccessibilityActionKind::Focus => {
+                // Only what can take focus does.
+                if elements
+                    .event_target(element)
+                    .is_some_and(|handler| handler.focusable())
+                {
+                    focus.focus(Some(element), true, false)
+                } else {
+                    false
+                }
             }
+            AccessibilityActionKind::ScrollIntoView => elements.reveal(element),
+            AccessibilityActionKind::Click => {
+                if known.disabled {
+                    false
+                } else if let Some(custom) = &known.action {
+                    custom();
 
-            elements.accessibility_action(element, action)
-        }
-        _ => elements.accessibility_action(element, action),
-    }
+                    true
+                } else {
+                    elements.accessibility_action(element, action)
+                }
+            }
+            _ => elements.accessibility_action(element, action),
+        };
+    });
+
+    acted
 }

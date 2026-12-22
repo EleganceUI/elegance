@@ -2,18 +2,30 @@
 //! what they hold (their state, the focus, the place of a screen reader), as SwiftUI updates a view.
 
 use crate::environment::prop::Prop;
+use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
-use crate::view::{LowerContext, View};
+use crate::view::{Deferred, LowerContext, View};
 use elg_animation::{Animation, current_animation};
-use elg_reactive::{Scope, State, effect, untrack};
+use elg_reactive::{Scope, State, effect, has_scope, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type Apply<K, T> = dyn Fn(&mut K, T, Option<&Animation>) -> Change;
 
+/// Outcome of attempting to update an existing element in place.
+pub(crate) enum UpdateOutcome {
+    /// Updated `id` in place.
+    Updated,
+    /// Built a replacement element (preserving component state) that should replace `id`.
+    Replaced(ElementId),
+    /// Could not update in place; caller should lower the new view from scratch.
+    Failed,
+}
+
 /// A property of an element that follows a prop which can be swapped for another.
 struct Binding<K, T: 'static> {
     prop: RefCell<Prop<T>>,
+    environment: RefCell<EnvironmentValues>,
     apply: Rc<Apply<K, T>>,
     /// Whether a change of the value glides, in an animation that the change is made in.
     animated: bool,
@@ -60,6 +72,7 @@ impl LowerContext {
     ) {
         let binding = Rc::new(Binding {
             prop: RefCell::new(prop.clone()),
+            environment: RefCell::new(self.environment.clone()),
             apply: Rc::new(apply),
             animated,
             swapped: Cell::new(None),
@@ -97,16 +110,29 @@ impl LowerContext {
             return false;
         };
 
-        if *binding.prop.borrow() == prop {
+        let same_prop = *binding.prop.borrow() == prop;
+
+        // A static value does not depend on environment, so an equal static prop is a true no-op.
+        if same_prop && prop.static_value().is_some() {
             return true;
         }
 
-        binding.prop.replace(prop);
+        *binding.environment.borrow_mut() = self.environment.clone();
+
+        if !same_prop {
+            binding.prop.replace(prop.clone());
+        }
 
         match binding.swapped.get() {
             Some(swapped) => swapped.set(swapped.peek() + 1),
-            // The value glides from what it was, as a change that the element sees.
-            None => self.follow(id, &binding, false),
+            None => match prop.static_value() {
+                // Rebinding a static prop to another static prop needs no reactive effect.
+                Some(value) => {
+                    follow_value(&self.tree.downgrade(), id, &binding, value.clone(), false)
+                }
+                // The value glides from what it was, as a change that the element sees.
+                None => self.follow(id, &binding, false),
+            },
         }
 
         true
@@ -124,17 +150,14 @@ impl LowerContext {
 
         binding.swapped.set(Some(swapped));
 
-        let (binding, tree, environment) = (
-            binding.clone(),
-            self.tree.downgrade(),
-            self.environment.clone(),
-        );
+        let (binding, tree) = (binding.clone(), self.tree.downgrade());
         let starting = Cell::new(first);
 
         effect(move || {
             swapped.get();
 
             let prop = binding.prop.borrow().clone();
+            let environment = binding.environment.borrow().clone();
             let value = prop.get(&environment);
 
             follow_value(&tree, id, &binding, value, starting.replace(false));
@@ -165,26 +188,63 @@ fn follow_value<K: ElementKind, T: 'static>(
     });
 }
 
+/// Registers a single cleanup on the current scope so child owned scopes under `parent` end
+/// whenever the enclosing scope ends (even before elements are removed from the tree).
+pub(crate) fn watch_owned_children(context: &LowerContext, parent: ElementId) {
+    if has_scope() {
+        let tree = context.tree().downgrade();
+
+        on_scope_end(move || {
+            if let Some(tree) = tree.upgrade() {
+                tree.end_subtree_scopes(parent);
+            }
+        });
+    }
+}
+
 impl View {
-    /// Makes `id`, the element that `old` made `depth` components inside the outermost it is, show this view: true
-    /// where it does, as this view is the same as `old` or updates it in place (`ViewNode::update`); false where it
-    /// has to be made again.
-    ///
-    /// Must be called while the scope that owns the effects of the element is current.
-    pub(crate) fn update(
+    /// Lowers this view in a scope owned by the returned element, so replacing the child later
+    /// disposes its effects, states, and hooks immediately instead of leaking into the parent scope.
+    pub(crate) fn lower_owned(&self, context: &LowerContext) -> ElementId {
+        let scope = Scope::new();
+        let made = scope.run(|| untrack(|| self.lower(context)));
+
+        context.tree().own_scope(made, scope);
+
+        made
+    }
+
+    /// Like [`update`](Self::update), but distinguishes a component that built a replacement root
+    /// element while preserving its kept state from a full fallback.
+    pub(crate) fn update_outcome(
         &self,
         old: &View,
         id: ElementId,
         depth: usize,
         context: &LowerContext,
-    ) -> bool {
+    ) -> UpdateOutcome {
         if self.same_as(old) {
-            return true;
+            return UpdateOutcome::Updated;
         }
 
+        let _environment = EnvironmentScope::enter(&context.environment);
+
         match (&self.node, &old.node) {
-            (Some(node), Some(old)) => node.update(old.as_ref(), id, depth, context),
-            _ => false,
+            (Some(node), Some(old)) => {
+                if let (Some(new_deferred), Some(old_deferred)) = (
+                    node.as_any().and_then(|n| n.downcast_ref::<Deferred>()),
+                    old.as_any().and_then(|n| n.downcast_ref::<Deferred>()),
+                ) {
+                    return new_deferred.update_outcome(old_deferred, id, depth, context);
+                }
+
+                if node.update(old.as_ref(), id, depth, context) {
+                    UpdateOutcome::Updated
+                } else {
+                    UpdateOutcome::Failed
+                }
+            }
+            _ => UpdateOutcome::Failed,
         }
     }
 
@@ -197,15 +257,20 @@ impl View {
         id: ElementId,
         context: &LowerContext,
     ) {
-        if self.update(old, id, 0, context) {
-            return;
+        match context
+            .tree()
+            .with_owned_scope(id, || self.update_outcome(old, id, 0, context))
+        {
+            UpdateOutcome::Updated => {}
+            UpdateOutcome::Replaced(made) => {
+                context.tree().replace_child(parent, id, made);
+            }
+            UpdateOutcome::Failed => {
+                let made = self.lower_owned(context);
+
+                context.tree().replace_child(parent, id, made);
+            }
         }
-
-        let scope = Scope::new();
-        let made = scope.run(|| untrack(|| self.lower(context)));
-
-        context.tree().replace_child(parent, id, made);
-        context.tree().own_scope(made, scope);
     }
 }
 
