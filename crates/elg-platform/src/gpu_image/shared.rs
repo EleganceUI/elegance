@@ -9,7 +9,45 @@ use elg_render::display::{
     ExternalFrame, ExternalImporter, GpuImageError, ImportRequest, ReleaseStatus,
 };
 use std::sync::mpsc::{Sender, channel};
+use std::task::{Context, Poll, Waker};
 use std::time::Duration;
+
+/// Error scopes around HAL texture wrapping/viewing, popped in strict LIFO order.
+pub(super) struct Scopes(Vec<wgpu::ErrorScopeGuard>);
+
+impl Scopes {
+    pub fn push(device: &wgpu::Device) -> Self {
+        Self(vec![
+            device.push_error_scope(wgpu::ErrorFilter::OutOfMemory),
+            device.push_error_scope(wgpu::ErrorFilter::Validation),
+            device.push_error_scope(wgpu::ErrorFilter::Internal),
+        ])
+    }
+
+    pub fn finish(mut self) -> Result<(), GpuImageError> {
+        let mut failed = false;
+
+        while let Some(scope) = self.0.pop() {
+            let mut future = std::pin::pin!(scope.pop());
+            let mut context = Context::from_waker(Waker::noop());
+            if !matches!(future.as_mut().poll(&mut context), Poll::Ready(None)) {
+                failed = true;
+            }
+        }
+
+        if failed {
+            Err(GpuImageError::ImportFailed)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for Scopes {
+    fn drop(&mut self) {
+        while self.0.pop().is_some() {}
+    }
+}
 
 /// How long the GPU is waited for to be done with a frame: past it the release says that
 /// synchronization failed.
@@ -49,9 +87,11 @@ pub(super) fn spawn(name: &str) -> std::io::Result<Sender<Work>> {
 /// frames that were drawn.
 pub(super) fn idle(device: &wgpu::Device, queue: &wgpu::Queue) -> ReleaseStatus {
     // An empty submission is behind everything submitted before it on the queue.
-    let index = queue.submit(std::iter::empty());
+    let Some(index) = queue.submit(std::iter::empty()) else {
+        return ReleaseStatus::SyncFailed;
+    };
     let wait = wgpu::PollType::Wait {
-        submission_index: index,
+        submission_index: Some(index),
         timeout: Some(WAIT),
     };
 

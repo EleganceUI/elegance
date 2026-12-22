@@ -3,7 +3,7 @@
 //! when there is one, and the release is delivered once the GPU is idle again after the frame was drawn.
 
 use super::IoSurfaceFrame;
-use super::shared::{Refuses, Work, idle, spawn};
+use super::shared::{Refuses, Work, spawn};
 use elg_render::display::{
     ExternalFrame, ExternalImporter, GpuImageError, GpuImageFormat, ImportRequest,
 };
@@ -73,6 +73,16 @@ impl MetalImporter {
             return Err(GpuImageError::Unsupported);
         }
 
+        // Strict event sync ensures `add_wait_event` orders the producer's shared event before
+        // subsequent renderer draws instead of letting Metal overlap the wait command buffer.
+        {
+            // SAFETY: the queue is only accessed while the guard is held.
+            let queue =
+                unsafe { context.queue.as_hal::<Hal>() }.ok_or(GpuImageError::DeviceUnavailable)?;
+
+            queue.enable_strict_event_sync();
+        }
+
         let retirer =
             spawn("elg-gpu-image-release").map_err(|_| GpuImageError::DeviceUnavailable)?;
 
@@ -119,7 +129,7 @@ impl MetalImporter {
         formats: &Formats,
         width: u32,
         height: u32,
-    ) -> (wgpu::Texture, wgpu::TextureView) {
+    ) -> Result<(wgpu::Texture, wgpu::TextureView), GpuImageError> {
         let size = wgpu::Extent3d {
             width,
             height,
@@ -155,6 +165,8 @@ impl MetalImporter {
             )
         };
 
+        let scopes = super::shared::Scopes::push(&self.device);
+
         // SAFETY: the texture is of this device and was made as `desc` says. Its contents are the
         // producer's, who finished them (or whose event the queue waits for), so they are initialized
         // and in the state that sampling needs.
@@ -171,7 +183,9 @@ impl MetalImporter {
             ..Default::default()
         });
 
-        (texture, view)
+        scopes.finish()?;
+
+        Ok((texture, view))
     }
 
     /// Has the next submission of the queue wait for `payload`'s event, if there is one.
@@ -192,16 +206,24 @@ impl MetalImporter {
         Ok(())
     }
 
-    /// What is done when the frame is let go of: the job goes to the thread that waits for the GPU and
-    /// then gives the frame back, which keeps the texture alive until then.
+    /// What is done when the frame is let go of: the job goes to the thread that waits for already
+    /// submitted GPU work (without submitting an extra empty command buffer that would race with
+    /// Metal's strict event sync) and then gives the frame back, keeping the texture alive until
+    /// then.
     fn retire_with(&self, texture: wgpu::Texture) -> Retire {
         let device = self.device.clone();
-        let queue = self.queue.clone();
         let sender = self.retirer.clone();
 
         Box::new(move |release| {
             let work: Work = Box::new(move || {
-                let status = idle(&device, &queue);
+                let wait = wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(2)),
+                };
+                let status = match device.poll(wait) {
+                    Ok(_) => elg_render::display::ReleaseStatus::Ok,
+                    Err(_) => elg_render::display::ReleaseStatus::SyncFailed,
+                };
 
                 release.deliver(status, None);
 
@@ -243,7 +265,7 @@ impl ExternalImporter for MetalImporter {
 
         let formats = Formats::of(request.format);
         let metal = self.metal_texture(&surface, &formats, width, height)?;
-        let (texture, view) = self.wrap(metal, &formats, width, height);
+        let (texture, view) = self.wrap(metal, &formats, width, height)?;
 
         // The last step that can fail: a frame that is refused leaves the queue as it is.
         self.wait_for_producer(payload)?;

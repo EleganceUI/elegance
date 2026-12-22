@@ -103,13 +103,10 @@ extern "C-unwind" fn can_become_main(window: *mut AnyObject, selector: Sel) -> B
     answer(window, selector, |answers| answers.1)
 }
 
-/// Replaces the class's answer to `selector` with `new`, and gives the one it had.
-///
-/// # Safety
-///
-/// `new` has the signature of the selector's method, which the class has.
-unsafe fn replace(class: &AnyClass, selector: Sel, new: Answer) -> Option<Imp> {
-    // SAFETY: as the caller says; the type encoding is the method's own.
+/// Reads a class's current method implementation and type encoding for `selector` (including
+/// inherited implementations).
+unsafe fn method_info(class: &AnyClass, selector: Sel) -> Option<(Imp, *const std::ffi::c_char)> {
+    // SAFETY: `class` is a valid ObjC class.
     unsafe {
         let method = objc2::ffi::class_getInstanceMethod(class, selector);
 
@@ -117,14 +114,10 @@ unsafe fn replace(class: &AnyClass, selector: Sel, new: Answer) -> Option<Imp> {
             return None;
         }
 
+        let imp = objc2::ffi::method_getImplementation(method);
         let types = objc2::ffi::method_getTypeEncoding(method);
 
-        objc2::ffi::class_replaceMethod(
-            class as *const AnyClass as *mut AnyClass,
-            selector,
-            std::mem::transmute::<Answer, Imp>(new),
-            types,
-        )
+        Some((imp, types))
     }
 }
 
@@ -133,12 +126,28 @@ fn never_key(window: &NSWindow) {
     WINIT_ANSWERS.get_or_init(|| {
         let class: &AnyClass = AnyObject::class(window);
 
-        // SAFETY: both selectors' methods take the window and the selector and give a BOOL, as the answers do.
+        // SAFETY: both selectors' methods take the window and the selector and give a BOOL, as the
+        // answers do. Read BOTH existing implementations (including inherited ones, for which
+        // `class_replaceMethod` returns `None`) before modifying the class so neither selector is
+        // left half-swizzled.
         unsafe {
-            let key = replace(class, sel!(canBecomeKeyWindow), can_become_key)?;
-            let main = replace(class, sel!(canBecomeMainWindow), can_become_main)?;
+            let (key_imp, key_types) = method_info(class, sel!(canBecomeKeyWindow))?;
+            let (main_imp, main_types) = method_info(class, sel!(canBecomeMainWindow))?;
 
-            Some((key, main))
+            let _ = objc2::ffi::class_replaceMethod(
+                class as *const AnyClass as *mut AnyClass,
+                sel!(canBecomeKeyWindow),
+                std::mem::transmute::<Answer, Imp>(can_become_key),
+                key_types,
+            );
+            let _ = objc2::ffi::class_replaceMethod(
+                class as *const AnyClass as *mut AnyClass,
+                sel!(canBecomeMainWindow),
+                std::mem::transmute::<Answer, Imp>(can_become_main),
+                main_types,
+            );
+
+            Some((key_imp, main_imp))
         }
     });
 

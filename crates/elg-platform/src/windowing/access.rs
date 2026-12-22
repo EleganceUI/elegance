@@ -171,9 +171,16 @@ pub(crate) fn convert(tree: &AccessSnapshot, scale: f32) -> TreeUpdate {
     }
 }
 
+/// Maximum byte length accepted from an untrusted screen reader `SetValue` text payload.
+const MAX_ACTION_TEXT_BYTES: usize = 1 << 20;
+
 /// What a screen reader asked, as Elegance knows it: the node and the action. What is not known is
 /// not an action.
 pub(crate) fn action_of(request: &ActionRequest) -> Option<(u64, AccessibilityAction)> {
+    if request.target_tree != TreeId::ROOT {
+        return None;
+    }
+
     let kind = match (&request.action, &request.data) {
         (Action::Click, _) => AccessibilityActionKind::Click,
         (Action::Focus, _) => AccessibilityActionKind::Focus,
@@ -181,7 +188,7 @@ pub(crate) fn action_of(request: &ActionRequest) -> Option<(u64, AccessibilityAc
         (Action::Decrement, _) => AccessibilityActionKind::Decrement,
         (Action::ScrollIntoView, _) => AccessibilityActionKind::ScrollIntoView,
         (Action::SetValue, Some(ActionData::Value(_))) => AccessibilityActionKind::SetValue,
-        (Action::SetValue, Some(ActionData::NumericValue(_))) => {
+        (Action::SetValue, Some(ActionData::NumericValue(number))) if number.is_finite() => {
             AccessibilityActionKind::SetNumeric
         }
         _ => return None,
@@ -189,7 +196,14 @@ pub(crate) fn action_of(request: &ActionRequest) -> Option<(u64, AccessibilityAc
     let mut action = AccessibilityAction::new(kind);
 
     match &request.data {
-        Some(ActionData::Value(text)) => action.text = text.to_string(),
+        Some(ActionData::Value(text)) => {
+            let end = if text.len() > MAX_ACTION_TEXT_BYTES {
+                text.floor_char_boundary(MAX_ACTION_TEXT_BYTES)
+            } else {
+                text.len()
+            };
+            action.text = text[..end].to_owned();
+        }
         Some(ActionData::NumericValue(number)) => action.number = *number,
         _ => {}
     }

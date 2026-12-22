@@ -83,8 +83,15 @@ impl ExternalBackend for Dx12Backend {
 
         // SAFETY: the device is only read, while the guard is held.
         let hal = unsafe { device.as_hal::<Hal>() }?;
+        let stored = hal.stored_shaders();
 
-        Some(hal.stored_shaders())
+        // Avoid re-writing the embedded built-in shaders to the user's disk cache when no new
+        // runtime shaders were compiled.
+        if stored.as_slice() == BUILT_IN_SHADERS {
+            return None;
+        }
+
+        Some(stored)
     }
 }
 
@@ -128,6 +135,30 @@ fn handle(value: usize) -> HANDLE {
 impl Dx12Importer {
     fn new(context: &GpuContext) -> Result<Self, GpuImageError> {
         if context.adapter.get_info().backend != wgpu::Backend::Dx12 {
+            return Err(GpuImageError::Unsupported);
+        }
+
+        // Wrapping a fully-typed `*_UNORM` shared resource with an `*_UNORM_SRGB` view requires
+        // `D3D12_FEATURE_DATA_D3D12_OPTIONS3::CastingFullyTypedFormatSupported`.
+        let supports_srgb_cast = {
+            // SAFETY: the device is only read while the guard is held.
+            let hal = unsafe { context.device.as_hal::<Hal>() }
+                .ok_or(GpuImageError::DeviceUnavailable)?;
+            let mut options3 =
+                windows::Win32::Graphics::Direct3D12::D3D12_FEATURE_DATA_D3D12_OPTIONS3::default();
+            // SAFETY: `options3` matches `D3D12_FEATURE_D3D12_OPTIONS3` and its byte size.
+            let ok = unsafe {
+                hal.raw_device().CheckFeatureSupport(
+                    windows::Win32::Graphics::Direct3D12::D3D12_FEATURE_D3D12_OPTIONS3,
+                    std::ptr::from_mut(&mut options3).cast(),
+                    std::mem::size_of_val(&options3) as u32,
+                )
+            }
+            .is_ok();
+            ok && options3.CastingFullyTypedFormatSupported.as_bool()
+        };
+
+        if !supports_srgb_cast {
             return Err(GpuImageError::Unsupported);
         }
 
@@ -213,7 +244,7 @@ impl Dx12Importer {
         formats: &Formats,
         width: u32,
         height: u32,
-    ) -> (wgpu::Texture, wgpu::TextureView) {
+    ) -> Result<(wgpu::Texture, wgpu::TextureView), GpuImageError> {
         let size = wgpu::Extent3d {
             width,
             height,
@@ -245,6 +276,8 @@ impl Dx12Importer {
             )
         };
 
+        let scopes = super::shared::Scopes::push(&self.device);
+
         // SAFETY: the texture is of this device and was made as `desc` says. It is in the common state
         // (which wgpu calls the present one), the producer having finished with it or the queue waiting
         // for its fence.
@@ -261,7 +294,9 @@ impl Dx12Importer {
             ..Default::default()
         });
 
-        (texture, view)
+        scopes.finish()?;
+
+        Ok((texture, view))
     }
 
     /// Has the next submission of the queue wait for the fence.
@@ -321,7 +356,7 @@ impl ExternalImporter for Dx12Importer {
         let formats = Formats::of(request.format);
         let resource = self.open_texture(payload, &formats, width, height)?;
         let fence = self.open_fence(payload)?;
-        let (texture, view) = self.wrap(resource, &formats, width, height);
+        let (texture, view) = self.wrap(resource, &formats, width, height)?;
 
         // The last step that can fail: a frame that is refused leaves the queue as it is.
         self.wait_for_producer(fence)?;

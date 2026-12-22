@@ -7,13 +7,14 @@ use raw_window_handle::{
 };
 use std::num::NonZeroIsize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, GENERIC_ALL, HMODULE, HWND, LUID};
 use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_UNKNOWN;
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION, D3D11CreateDevice,
-    ID3D11Device, ID3D11Device1, ID3D11DeviceContext, ID3D11Texture2D,
+    D3D11_BOX, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_QUERY_DESC, D3D11_QUERY_EVENT,
+    D3D11_SDK_VERSION, D3D11CreateDevice, ID3D11Device, ID3D11Device1, ID3D11DeviceContext,
+    ID3D11Query, ID3D11Texture2D,
 };
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_FLAG_SHARED, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
@@ -74,6 +75,7 @@ impl Composition {
                         visual,
                         copier: None,
                         texture: None,
+                        copy_done: None,
                         swapchain: None,
                     }),
                 }),
@@ -148,7 +150,9 @@ struct State {
     /// The device of Direct3D 11 of the adapter of the renderer's device, and that device's generation: the app's one
     /// (`shared_copier`).
     copier: Option<Arc<Copier>>,
-    texture: Option<SharedTexture>,
+    texture: Option<Arc<SharedTexture>>,
+    /// Event query used to wait for D3D11 to finish reading `texture` before D3D12 can overwrite it.
+    copy_done: Option<ID3D11Query>,
     /// The swapchain of the copy model of the window, and the size of its buffer.
     swapchain: Option<(IDXGISwapChain1, (u32, u32))>,
 }
@@ -212,18 +216,21 @@ impl Visual {
 struct Copier {
     generation: u64,
     device: ID3D11Device,
-    context: ID3D11DeviceContext,
+    /// The immediate `ID3D11DeviceContext` is not thread-safe, so every use is serialized under
+    /// this mutex (making `Sync` sound regardless of which thread calls `HeldImage::present`).
+    context: Mutex<ID3D11DeviceContext>,
 }
 
-// SAFETY: a device of Direct3D 11 may be used from any thread. Its immediate context may not be used from two at once:
-// it copies only on the thread of the windows (`copy_and_present`), which is one.
+// SAFETY: `ID3D11Device` is free-threaded, and all uses of the immediate `ID3D11DeviceContext` are
+// serialized by `self.context`.
 unsafe impl Send for Copier {}
 // SAFETY: as above.
 unsafe impl Sync for Copier {}
 
-/// The app's device of Direct3D 11 for copies, which its windows share: making one takes long (tens of milliseconds,
-/// and more on some drivers), and each window made one as its first frame was shown.
-static SHARED_COPIER: Mutex<Option<Arc<Copier>>> = Mutex::new(None);
+/// The app's device of Direct3D 11 for copies, which its windows share while any window holds it:
+/// making one takes long (tens of milliseconds, and more on some drivers), and holding a weak
+/// reference lets it drop cleanly once the last window closes.
+static SHARED_COPIER: Mutex<Option<Weak<Copier>>> = Mutex::new(None);
 
 /// A texture of the renderer's device that Direct3D 11 opened too, which frames in step are drawn into.
 struct SharedTexture {
@@ -285,12 +292,12 @@ impl Shared {
         }
     }
 
-    /// Copies `size` of the shared texture into the window's swapchain and presents it, on the thread of the window,
-    /// and takes the visual away so that the window's surface shows. The image is shown with the size the window has.
-    fn present(&self, size: (u32, u32)) {
+    /// Copies `size` of the captured `texture` into the window's swapchain and presents it, on the
+    /// thread of the window, and takes the visual away so that the window's surface shows.
+    fn present(&self, texture: &SharedTexture, size: (u32, u32)) {
         let mut state = self.lock();
 
-        if let Err(error) = state.copy_and_present(hwnd(self.window), size) {
+        if let Err(error) = state.copy_and_present(hwnd(self.window), texture, size) {
             self.fail("presenting a frame", &error);
         }
     }
@@ -308,6 +315,7 @@ impl State {
             // What was of the device before goes with it.
             self.swapchain = None;
             self.texture = None;
+            self.copy_done = None;
             self.copier = Some(shared_copier(luid_of(context)?, context.generation())?);
         }
 
@@ -319,7 +327,7 @@ impl State {
         &mut self,
         context: &GpuContext,
         size: (u32, u32),
-    ) -> windows::core::Result<&SharedTexture> {
+    ) -> windows::core::Result<&Arc<SharedTexture>> {
         let generation = context.generation();
         let fits = self.texture.as_ref().is_some_and(|texture| {
             texture.generation == generation && texture.size.0 >= size.0 && texture.size.1 >= size.1
@@ -336,18 +344,28 @@ impl State {
             let size = (up(size.0), up(size.1));
             let copier = self.copier(context)?;
 
-            self.texture = Some(shared_texture(context, copier, size)?);
+            self.texture = Some(Arc::new(shared_texture(context, copier, size)?));
         }
 
         Ok(self.texture.as_ref().expect("made"))
     }
 
-    fn copy_and_present(&mut self, window: HWND, size: (u32, u32)) -> windows::core::Result<()> {
-        let (Some(copier), Some(texture)) = (&self.copier, &self.texture) else {
+    fn copy_and_present(
+        &mut self,
+        window: HWND,
+        texture: &SharedTexture,
+        size: (u32, u32),
+    ) -> windows::core::Result<()> {
+        let Some(copier) = self.copier.as_ref() else {
             return Ok(());
         };
 
-        if size.0 == 0 || size.1 == 0 || size.0 > texture.size.0 || size.1 > texture.size.1 {
+        if copier.generation != texture.generation
+            || size.0 == 0
+            || size.1 == 0
+            || size.0 > texture.size.0
+            || size.1 > texture.size.1
+        {
             return Ok(());
         }
 
@@ -372,6 +390,17 @@ impl State {
             *buffer_size = size;
         }
 
+        if self.copy_done.is_none() {
+            let desc = D3D11_QUERY_DESC {
+                Query: D3D11_QUERY_EVENT,
+                MiscFlags: 0,
+            };
+            let mut query = None;
+            // SAFETY: valid query descriptor on this live D3D11 device.
+            unsafe { copier.device.CreateQuery(&desc, Some(&mut query))? };
+            self.copy_done = query;
+        }
+
         // SAFETY: the buffer is of the swapchain of this device; the region is inside both textures (checked above),
         // and the GPU finished drawing the shared one before it was handed over.
         unsafe {
@@ -385,16 +414,34 @@ impl State {
                 back: 1,
             };
 
-            copier.context.CopySubresourceRegion(
-                &buffer,
-                0,
-                0,
-                0,
-                0,
-                &texture.opened,
-                0,
-                Some(&region),
-            );
+            let d3d_ctx = copier
+                .context
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            d3d_ctx.CopySubresourceRegion(&buffer, 0, 0, 0, 0, &texture.opened, 0, Some(&region));
+            // Wait for D3D11 to finish reading the shared texture before returning, so D3D12 on
+            // the render thread cannot overwrite it while D3D11 is still sampling from it.
+            if let Some(query) = &self.copy_done {
+                d3d_ctx.End(query);
+                d3d_ctx.Flush();
+                let deadline = std::time::Instant::now() + DRAWN_TIMEOUT;
+                let mut done: u32 = 0;
+                while done == 0
+                    && d3d_ctx
+                        .GetData(
+                            query,
+                            Some(std::ptr::from_mut(&mut done).cast()),
+                            std::mem::size_of::<u32>() as u32,
+                            0,
+                        )
+                        .is_ok()
+                {
+                    if std::time::Instant::now() >= deadline {
+                        break;
+                    }
+                    std::thread::yield_now();
+                }
+            }
         }
 
         // SAFETY: a swapchain of a window of the copy model, presented on the thread of the window, which made it.
@@ -451,7 +498,8 @@ impl StepTarget for Shared {
     }
 
     fn hand_over(self: Arc<Self>, context: &GpuContext, size: (u32, u32)) -> Option<HeldImage> {
-        let texture = self.lock().texture.as_ref()?.texture.clone();
+        let shared_tex = self.lock().texture.as_ref()?.clone();
+        let texture = shared_tex.texture.clone();
         let mut encoder = context
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -480,26 +528,33 @@ impl StepTarget for Shared {
             return None;
         }
 
-        Some(HeldImage::new(move || self.present(size)))
+        Some(HeldImage::new(move || self.present(&shared_tex, size)))
     }
 
     fn surface_presented(&self, context: &GpuContext, configured: bool) {
-        let mut state = self.lock();
-        let put_back = !state.visual.shown && !self.stepping.load(Ordering::Relaxed);
+        let put_back = {
+            let state = self.lock();
+            !state.visual.shown && !self.stepping.load(Ordering::Relaxed)
+        };
 
         if put_back {
-            // The image that was just presented is to be on the screen when the visual is: until it is, the swapchain
-            // shows what it had before the window was resized.
+            // Poll the GPU without holding `self.state` so the UI thread never stalls if a new
+            // resize starts while waiting for presentation.
             let _ = context.device.poll(wgpu::PollType::Wait {
                 submission_index: None,
                 timeout: Some(DRAWN_TIMEOUT),
             });
 
-            if let Err(error) = state.visual.show(true) {
+            let mut state = self.lock();
+            if !state.visual.shown
+                && !self.stepping.load(Ordering::Relaxed)
+                && let Err(error) = state.visual.show(true)
+            {
                 drop(state);
                 self.fail("putting the visual back", &error);
             }
         } else if configured {
+            let state = self.lock();
             // A new swapchain of wgpu was given to the visual, which shows once that is committed.
             // SAFETY: the device is the visual's.
             if let Err(error) = unsafe { state.visual.device.Commit() } {
@@ -531,14 +586,15 @@ fn shared_copier(luid: LUID, generation: u64) -> windows::core::Result<Arc<Copie
 
     if let Some(copier) = shared
         .as_ref()
+        .and_then(Weak::upgrade)
         .filter(|copier| copier.generation == generation)
     {
-        return Ok(copier.clone());
+        return Ok(copier);
     }
 
     let made = Arc::new(make_copier(luid, generation)?);
 
-    *shared = Some(made.clone());
+    *shared = Some(Arc::downgrade(&made));
 
     Ok(made)
 }
@@ -577,7 +633,7 @@ fn make_copier(luid: LUID, generation: u64) -> windows::core::Result<Copier> {
     Ok(Copier {
         generation,
         device: device.ok_or_else(failed)?,
-        context: device_context.ok_or_else(failed)?,
+        context: Mutex::new(device_context.ok_or_else(failed)?),
     })
 }
 

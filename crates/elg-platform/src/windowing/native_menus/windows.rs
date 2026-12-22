@@ -38,6 +38,18 @@ pub(super) fn set(window: &winit::window::Window, id: WindowId, menus: &[MenuEnt
     // SAFETY: the window is a live one of this thread. The menus are made here and given to the window, which
     // destroys them with itself; the one that it had is destroyed once it has another.
     unsafe {
+        let before = GetMenu(hwnd);
+
+        if menus.is_empty() {
+            if !before.is_invalid() {
+                let _ = SetMenu(hwnd, None);
+                let _ = DrawMenuBar(hwnd);
+                let _ = DestroyMenu(before);
+            }
+
+            return;
+        }
+
         let Ok(bar) = CreateMenu() else {
             return;
         };
@@ -47,8 +59,6 @@ pub(super) fn set(window: &winit::window::Window, id: WindowId, menus: &[MenuEnt
         }
 
         let _ = SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, id.0 as usize);
-
-        let before = GetMenu(hwnd);
 
         if SetMenu(hwnd, Some(bar)).is_err() {
             let _ = DestroyMenu(bar);
@@ -83,7 +93,8 @@ unsafe fn append(menu: HMENU, entry: &MenuEntry) {
 
     let mut flags = MF_STRING;
 
-    if !entry.enabled || entry.id > LARGEST_COMMAND {
+    if !entry.enabled || (entry.submenu.is_empty() && (entry.id == 0 || entry.id > LARGEST_COMMAND))
+    {
         flags |= MF_GRAYED;
     }
 
@@ -140,18 +151,25 @@ unsafe extern "system" fn subclass(
     _subclass: usize,
     window: usize,
 ) -> LRESULT {
-    // A menu's command: 0 in the high word (1 is an accelerator's) and no control.
-    if message == WM_COMMAND && (wparam.0 >> 16) & 0xFFFF == 0 && lparam.0 == 0 {
-        super::chosen(Some(WindowId(window as u32)), (wparam.0 & 0xFFFF) as u32);
+    // Never unwind across a Win32 subclass FFI boundary.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        // A menu's command: 0 in the high word (1 is an accelerator's) and no control.
+        if message == WM_COMMAND && (wparam.0 >> 16) & 0xFFFF == 0 && lparam.0 == 0 {
+            let command = (wparam.0 & 0xFFFF) as u32;
+            if command != 0 {
+                super::chosen(Some(WindowId(window as u32)), command);
+            }
 
-        return LRESULT(0);
-    }
+            return LRESULT(0);
+        }
 
-    if message == WM_NCDESTROY {
-        // SAFETY: the subclass of this window, taken away as the window ends.
-        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS) };
-    }
+        if message == WM_NCDESTROY {
+            // SAFETY: the subclass of this window, taken away as the window ends.
+            let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS) };
+        }
 
-    // SAFETY: the message as it came, to the procedure that the subclass is in front of.
-    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+        // SAFETY: the message as it came, to the procedure that the subclass is in front of.
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }))
+    .unwrap_or(LRESULT(0))
 }
