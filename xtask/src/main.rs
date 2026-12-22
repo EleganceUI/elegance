@@ -116,7 +116,7 @@ fn have(program: &str) -> bool {
 /// have; the test must not pass by skipping on any of them, so an adapter that can present is required. The tests
 /// of popups that are windows of their own say that they have nothing to check where popups are panels (macOS and
 /// Windows).
-fn window_smoke() -> bool {
+fn window_smoke(patched: bool) -> bool {
     // A virtual display is what makes a window system where there is none: Linux has `xvfb-run`, and the other
     // systems do not need it, as they are in the session of a user.
     let virtual_display = have("xvfb-run");
@@ -152,28 +152,53 @@ fn window_smoke() -> bool {
 
             scales
                 .iter()
-                .map(move |scale| window_test(virtual_display, package, test, scale))
+                .map(move |scale| window_test(virtual_display, package, test, scale, patched))
         })
         .collect();
 
     results.iter().all(|passed| *passed)
 }
 
+/// The cargo options that build on the patched wgpu-hal of this repository (`patches/wgpu-hal.toml`), or none.
+fn patch_config(patched: bool) -> &'static [&'static str] {
+    if patched {
+        &["--config", "patches/wgpu-hal.toml"]
+    } else {
+        &[]
+    }
+}
+
+/// The features of the window tests: the system, and with the patched wgpu-hal the feature that says so.
+fn system_features(patched: bool) -> &'static str {
+    if patched {
+        "elg-platform/system,elg-platform/patched-wgpu-hal"
+    } else {
+        "elg-platform/system"
+    }
+}
+
 /// One window test, at one scale in a virtual display (`""` in the session as it is, where the scale is the
 /// screen's).
-fn window_test(virtual_display: bool, package: &str, test: &str, scale: &str) -> bool {
+fn window_test(
+    virtual_display: bool,
+    package: &str,
+    test: &str,
+    scale: &str,
+    patched: bool,
+) -> bool {
     // What the window tests are of is behind a feature that nothing else turns on when only this
     // package is asked for.
-    let cargo = [
-        "cargo",
+    let mut cargo = vec!["cargo"];
+
+    cargo.extend(patch_config(patched));
+    cargo.extend([
         "test",
         "-p",
         package,
         "--features",
-        "elg-platform/system",
-        "--test",
-        test,
-    ];
+        system_features(patched),
+    ]);
+    cargo.extend(["--test", test]);
 
     // The input that the tests make is Elegance's own, on every system: where the window system can be given
     // input (all of them but a Wayland session) a test that cannot make it fails and does not skip.
@@ -188,7 +213,7 @@ fn window_test(virtual_display: bool, package: &str, test: &str, scale: &str) ->
     // No reset: a server that has its last client go starts again, and refuses the next for a moment.
     let mut args = vec!["-a", "-s", "-screen 0 1024x768x24 -noreset"];
 
-    args.extend(cargo);
+    args.extend(cargo.iter().copied());
 
     // A session of Wayland has `WAYLAND_DISPLAY`, which winit prefers to the virtual display: it is taken out, so that
     // the windows are on the virtual one, where input can be made.
@@ -386,7 +411,7 @@ fn ci() -> bool {
                 &["test", "-p", "elg-core", "--features", "puffin", "--lib"],
             ),
         ),
-        ("the window tests", window_smoke()),
+        ("the window tests", window_smoke(false)),
     ];
     let failed: Vec<&str> = steps
         .iter()
@@ -414,11 +439,13 @@ fn dx12_shaders() -> bool {
 
     let write = [("ELG_WRITE_DX12_SHADERS", "1")];
     let test = [
+        "--config",
+        "patches/wgpu-hal.toml",
         "test",
         "-p",
         "elg-platform",
         "--features",
-        "system",
+        "system,patched-wgpu-hal",
         "--test",
         "dx12_built_in_shaders",
     ];
@@ -434,10 +461,82 @@ fn dx12_shaders() -> bool {
     verified
 }
 
+/// What only the build on the patched wgpu-hal (`third_party/wgpu-hal`, `patches/wgpu-hal.toml`) can show: it passes
+/// clippy with the feature `patched-wgpu-hal`, a Vulkan window that is resized does not wait for the device at each size
+/// (`resize_smoke`), and on Windows the renderer's shaders are the ones that Elegance ships compiled
+/// (`dx12_built_in_shaders`, `dx12_shaders`). `ci` runs on the wgpu-hal of crates.io and does none of it. A build with the
+/// patch changes the wgpu-hal entry of `Cargo.lock`, which a build without it changes back.
+fn patched() -> bool {
+    let passed = patched_checks();
+
+    // A build without the patch puts the `wgpu-hal` entry of `Cargo.lock` back as it is committed, whatever the checks said.
+    let _ = run("cargo", &["check", "-q", "-p", "xtask"]);
+
+    passed
+}
+
+fn patched_checks() -> bool {
+    let features = "elg-platform/patched-wgpu-hal,elg-render/patched-wgpu-hal";
+    let clippy = run(
+        "cargo",
+        // After the subcommand: `cargo --config .. clippy` does not hand the option to the cargo that clippy runs.
+        &[
+            "clippy",
+            "--config",
+            "patches/wgpu-hal.toml",
+            "--workspace",
+            "--all-targets",
+            "--features",
+            features,
+            "--",
+            "-D",
+            "warnings",
+        ],
+    );
+
+    if !clippy {
+        return false;
+    }
+
+    let virtual_display = have("xvfb-run");
+    let scales: &[&str] = if virtual_display {
+        &["1", "1.5"]
+    } else {
+        &[""]
+    };
+    let resized: Vec<bool> = scales
+        .iter()
+        .map(|scale| window_test(virtual_display, "elg-platform", "resize_smoke", scale, true))
+        .collect();
+    let mut passed = resized.iter().all(|ok| *ok);
+
+    if std::env::consts::OS == "windows" {
+        for test in ["dx12_built_in_shaders", "dx12_shaders"] {
+            passed &= run(
+                "cargo",
+                &[
+                    "--config",
+                    "patches/wgpu-hal.toml",
+                    "test",
+                    "-p",
+                    "elg-platform",
+                    "--features",
+                    "system,patched-wgpu-hal",
+                    "--test",
+                    test,
+                ],
+            );
+        }
+    }
+
+    passed
+}
+
 fn main() -> ExitCode {
     let command = std::env::args().nth(1).unwrap_or_default();
     let ok = match command.as_str() {
         "ci" => ci(),
+        "patched" => patched(),
         "wasm-check" => wasm_check(),
         "web" => web::web(&std::env::args().skip(2).collect::<Vec<_>>()),
         "web-perf" => web::perf(&std::env::args().skip(2).collect::<Vec<_>>()),
@@ -447,7 +546,7 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: cargo xtask <ci|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]|dx12-shaders>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
+                "usage: cargo xtask <ci|patched|wasm-check|web [EXAMPLE] [--release] [--no-webgl] [--serve [PORT]]|web-perf [EXAMPLE] [--webgl] [--cpu N] [--kbps N] [--rtt MS] [--scheme light|dark]|design-tokens [--check]|dx12-shaders>\n\nGPU tests skip when there is no adapter; set ELG_GPU_REQUIRED=1 to make that a failure."
             );
             false
         }

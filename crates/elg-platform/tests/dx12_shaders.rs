@@ -1,5 +1,6 @@
 //! The compiled shaders of a Direct3D 12 device, which wgpu keeps no pipeline cache of, kept on disk between
-//! runs through the platform's backend.
+//! runs through the platform's backend. Of the patched wgpu-hal (`stored_shaders`): the wgpu-hal of crates.io keeps none.
+#![cfg(feature = "patched-wgpu-hal")]
 
 use elg_geometry::{CornerRadii, Rect, Size};
 use elg_paint::Color;

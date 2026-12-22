@@ -19,7 +19,7 @@ members = [
     "examples",
     "xtask",
 ]
-# Code of others that the build uses in place of a published crate (see `[patch.crates-io]`): built as a
+# Code of others that a build can use in place of a published crate (`patches/wgpu-hal.toml`): built as a
 # dependency, never formatted, linted or tested as ours.
 exclude = ["third_party"]
 
@@ -164,10 +164,10 @@ opt-level = 3
 inherits = "release"
 debug = "line-tables-only"
 
-# wgpu-hal 31.0.1 as published (`third_party/wgpu-hal`, extracted from the crate whose checksum Cargo.lock had,
-# upstream commit in its `.cargo_vcs_info.json`), with the changes of this repository on top, each its own
-# commit: `git log -- third_party/wgpu-hal` lists them. Its version stays 31.0.1, so wgpu's exact pin holds. To
-# take another release of wgpu, extract its wgpu-hal here and make the changes again, or drop them where it has
-# its own.
-[patch.crates-io]
-wgpu-hal = { path = "third_party/wgpu-hal" }
+# The wgpu-hal that is built is the one of crates.io. `third_party/wgpu-hal` is wgpu-hal 31.0.1 as published
+# (extracted from the crate whose checksum Cargo.lock had, upstream commit in its `.cargo_vcs_info.json`) with the
+# changes of this repository on top, each its own commit: `git log -- third_party/wgpu-hal` lists them. It is not
+# patched in here: a `[patch]` of a workspace does not reach an app that depends on Elegance, and no feature
+# can switch one. `patches/wgpu-hal.toml` is the patch, for `cargo --config patches/wgpu-hal.toml ...` together with
+# the feature `patched-wgpu-hal` (see AGENTS.md). Its version stays 31.0.1, so wgpu's exact pin holds. To take
+# another release of wgpu, extract its wgpu-hal there and make the changes again, or drop them where it has its own.

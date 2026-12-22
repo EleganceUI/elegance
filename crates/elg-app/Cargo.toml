@@ -45,6 +45,8 @@ hotreload = ["dep:subsecond", "dep:dioxus-devtools"]
 puffin = ["elg-core/puffin", "elg-render/puffin", "dep:puffin_http"]
 # On Windows, compiles shaders with DXC linked in (see the feature of `elg-render`).
 dxc = ["elg-render/dxc"]
+# The build uses the patched wgpu-hal (see the feature of `elg-platform`).
+patched-wgpu-hal = ["elg-render/patched-wgpu-hal", "elg-platform/patched-wgpu-hal"]
 
 [lints]
 workspace = true

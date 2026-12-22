@@ -94,10 +94,14 @@ An app is written once. `App::run()` starts it on every platform; in a page it g
 
 ## Getting started
 
-Elegance is not on crates.io yet, and it builds against patched copies of `winit` and `wgpu-hal` that
-this repository keeps in `third_party/` (see `[patch.crates-io]` in the root `Cargo.toml`). A patch
-only applies in the workspace being built, so for now an app lives in a clone of this repository:
-clone it and add your app to the workspace, or start from a package of [`examples/`](examples).
+Elegance is not on crates.io yet, so for now an app lives in a clone of this repository: clone it and add
+your app to the workspace, or start from a package of [`examples/`](examples).
+
+It builds on the `wgpu-hal` of crates.io. This repository also keeps a patched copy in `third_party/wgpu-hal` that
+makes resizing a window smoother (a Vulkan window does not wait for the GPU at each size, a Direct3D 12 window shows
+an image of another size unstretched) and keeps the renderer's compiled shaders on Windows. It is optional: build with
+`cargo --config patches/wgpu-hal.toml` and the feature `patched-wgpu-hal`, or, in an app, add a `[patch.crates-io]`
+entry for `wgpu-hal` with a `path` to that folder of a clone and turn the same feature on. See `AGENTS.md` for what it changes.
 
 The [`examples/`](examples) package holds apps to start from, from the smallest (`counter`) to
 `components`, `todos`, `split-view`, `popover`, `effects-gallery` and the wgpu ports `wgpu-image`
@@ -145,7 +149,7 @@ Other tasks:
 | `cargo xtask wasm-check` | Checks that the layers of an app build for `wasm32-unknown-unknown` |
 | `cargo xtask web-perf [EXAMPLE]` | Loads the page in headless Chromium and prints its timings |
 | `cargo xtask design-tokens` | Regenerates the token table from `assets/tokens/` |
-| `cargo xtask dx12-shaders` | On Windows, compiles the renderer's shaders into the program |
+| `cargo xtask dx12-shaders` | On Windows, compiles the renderer's shaders into the program (the patched `wgpu-hal`) |
 
 Some environment variables help while developing: `ELG_PROFILE=1` prints where each thread spends
 its time, `ELG_PERF_OVERLAY=1` starts with the overlay on, and `ELG_GPU_REQUIRED=1` makes the GPU
@@ -173,8 +177,8 @@ The crates depend only on those above them in this table.
 Beside them, [`eleganceui`](crates/eleganceui) is the facade that apps use,
 [`eleganceui-macros`](crates/eleganceui-macros) holds `elg!` and the attributes,
 [`eleganceui-wgpu`](crates/eleganceui-wgpu) shows your own wgpu rendering in a view, `examples/` holds the
-sample apps, `xtask/` the build tasks, and `third_party/` the patched `wgpu-hal` and `winit` that
-the build uses.
+sample apps, `xtask/` the build tasks, and `third_party/` the patched `wgpu-hal` that a build can opt into
+(`patches/wgpu-hal.toml`).
 
 ## Design decisions
 
