@@ -43,8 +43,9 @@ change; they say what is settled, how the code is built, and how work gets check
 - On Linux the build links with `ld.lld` (Debian package `lld`), on Windows with `rust-lld`, as `.cargo/config.toml`
   says; debug builds keep only line tables.
 - Generated files, never edited by hand: `cargo xtask dx12-shaders` (on Windows) writes the renderer's FXC-compiled
-  shaders to `crates/elg-platform/src/gpu_image/dx12/shaders.bin`; run it when a shader, a renderer layout or wgpu
-  changes (the test `dx12_built_in_shaders` fails on Windows while it is stale). `cargo xtask design-tokens` writes
+  shaders to `crates/elg-platform/src/gpu_image/dx12/shaders.bin`, which only the build on the patched wgpu-hal uses
+  (below); run it when a shader, a renderer layout or wgpu changes (the test `dx12_built_in_shaders` of that build fails
+  on Windows while it is stale). `cargo xtask design-tokens` writes
   `crates/elg-ui/src/styles/tokens/default_tokens.rs` from `assets/tokens/`; change the JSON and run the task.
 
 
@@ -130,24 +131,36 @@ Do not reopen these in a change; if one is in the way, say so and ask.
   `provide_outlines`); a desktop has the complete fonts in the program. `Font::platform` is the default font, Inter
   on the web and the system's on a desktop; there is no `Font::system`.
 - Rendering is wgpu, pinned to exactly `=31.0.1`: GPU image interop uses wgpu-hal hooks that semver
-  does not cover. Its wgpu-hal is not the one of crates.io but `third_party/wgpu-hal` (`[patch.crates-io]` in the
-  root `Cargo.toml`; `third_party` is excluded from the workspace, so it is not formatted, linted or tested as
-  ours): the published 31.0.1, unchanged in the first commit that has it, and the changes of this repository on top,
-  each a commit of its own (`git log -- third_party/wgpu-hal`). They are marked `(Elegance)` in the code. Today there
-  are three: a swapchain that a surface replaces is retired and destroyed once the GPU is past it, as Dawn does, and the
-  device is not waited for (`vkDeviceWaitIdle` took a refresh for every size of a window being resized); the DX12
-  swapchain of a window shows an image that is not the window's size at its own size (`DXGI_SCALING_NONE`), where
-  it was stretched; and a DX12 device keeps the shaders it compiled for an app to save and give back to a device of a
-  later run (`Device::stored_shaders`, `add_stored_shaders`), as wgpu keeps no pipeline cache there, each under all
-  that its bytecode was made from, the compiler and whether it compiled for debugging included. On Windows the shaders
-  are compiled with FXC, the compiler that Windows has, which took a second over the renderer's main shader: the
-  renderer's own come compiled in the program (`elg-platform`'s `gpu_image/dx12/shaders.bin`, given to each device as
-  it is made), and the `dxc` feature of `eleganceui` compiles the rest with DXC linked in (wgpu's `static-dxc`: the crate
-  `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as it is built, and it needs the "C++ ATL" component of
-  Visual Studio 2022 17.11 or later, which is why it is not on by default). To take another wgpu, extract its wgpu-hal
-  into `third_party/wgpu-hal` and make the changes again,
-  or drop those that it has itself. Do not change what is in `third_party` for anything else
-  without the maintainer's agreement.
+  does not cover. What is built is the wgpu-hal of crates.io, so that the crates build for an app that depends on them:
+  a `[patch]` of this workspace does not reach an app, and no feature can switch one. `third_party/wgpu-hal` is a
+  patched copy that a build can opt into: the published 31.0.1, unchanged in the first commit that has it, and the
+  changes of this repository on top, each a commit of its own (`git log -- third_party/wgpu-hal`), marked `(Elegance)`
+  in the code (`third_party` is excluded from the workspace, so it is not formatted, linted or tested as ours).
+  `patches/wgpu-hal.toml` is that patch as a cargo config: `cargo --config patches/wgpu-hal.toml ...` builds on it
+  (after the subcommand for `clippy`, which does not pass the option on to the cargo it runs), together with the feature
+  `patched-wgpu-hal` of `eleganceui`, `elg-app`, `elg-render` or `elg-platform`; an app takes it with a `[patch.crates-io]`
+  of `wgpu-hal` whose `path` is that folder of a clone of this repository (a `git` source was not tried), and the feature. The feature says that the patch is there:
+  without the patch, the test `resize_smoke` of a build with the feature fails on Linux, and the Windows build does not
+  compile. `cargo xtask ci` runs on the wgpu-hal of crates.io; `cargo xtask patched` runs what only the patched build
+  can show (clippy with the feature, `resize_smoke`, and on Windows the tests of the compiled shaders). A build with
+  the patch changes the `wgpu-hal` entry of `Cargo.lock` (its source and checksum), and one without it changes it back, so
+  a build with `--locked` and the patch fails. Today the patch has three changes: a swapchain that a surface replaces is
+  retired and destroyed once the GPU is past it, as Dawn does, and the device is not waited for (`vkDeviceWaitIdle`
+  took a refresh for every size of a window being resized); the DX12 swapchain of a window shows an image that is not
+  the window's size at its own size (`DXGI_SCALING_NONE`), where it was stretched; and a DX12 device keeps the shaders
+  it compiled for an app to save and give back to a device of a later run (`Device::stored_shaders`,
+  `add_stored_shaders`), as wgpu keeps no pipeline cache there, each under all that its bytecode was made from, the
+  compiler and whether it compiled for debugging included. What the feature changes in this code: only with it does
+  the Windows importer call those two functions and carry `shaders.bin` (the renderer's own shaders, compiled with FXC
+  in the program, given to each device as it is made), and does the renderer make the surface of a DX12 window larger
+  than its image. Without the patch a Vulkan window that is resized waits for the device at each size, a DX12 window
+  that is resized shows an image that is stretched, and the renderer's shaders are compiled when they are first used,
+  which took a second over the main one with FXC, the compiler that Windows has. The `dxc` feature of `eleganceui`
+  compiles with DXC linked in (wgpu's `static-dxc`: the crate `mach-dxcompiler-rs`, which wgpu-hal names, downloads it as
+  it is built, and it needs the "C++ ATL" component of Visual Studio 2022 17.11 or later, which is why it is not on by
+  default). To take another wgpu, extract its wgpu-hal into `third_party/wgpu-hal` and make the changes again, or drop
+  those that it has itself. Do not change what is in `third_party` for anything else without the maintainer's
+  agreement.
 - HTTP is `ureq`, blocking, on worker threads; redirects, limits and the cache are done by `elg-net`.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
   that depends on unwinding.
@@ -271,7 +284,8 @@ The perf overlay (F7 or Ctrl+F12) and these variables are for finding where time
 - `ELG_FRAME_LATENCY=1|2|3` is how many frames the swapchain may hold ahead (default 2). `ELG_RESIZE_PACE=start` counts
   the wait after a frame of a new size from its start (`RESIZE_PACE` in `elg-render/src/thread.rs`).
 - `ELG_GPU_CHECKPOINTS=1` waits for the GPU after each submit and reports a lost device; `ELG_SWAPCHAIN_RETIRE=0` makes
-  a replaced Vulkan swapchain wait for the device to go idle, as wgpu-hal did before our patch.
+  a replaced Vulkan swapchain wait for the device to go idle, as wgpu-hal did before our patch (it has an effect only in the
+  patched build: the wgpu-hal of crates.io always waits).
 - `ELG_GLYPH_CACHE=<folder>|off` and `ELG_PIPELINE_CACHE=<folder>|off` (with `ELG_PIPELINE_CACHE_LIMIT`, 32 MiB) move or
   turn off the disk caches of glyph fields and compiled pipelines. Tests that run an app write to the default folders.
 - One glyph atlas serves every window of the render thread (`elg-render`'s `SharedAtlas`; a window's renderer is a
@@ -300,12 +314,13 @@ How a window is shown is subtle and each system differs; read the code named bef
 - Windows: DX12 swapchains are of the flip model and give no tie to the window's size, so images are shown in a
   DirectComposition visual (`windowing/composition`); in the modal loop each frame is drawn in step into a texture
   shared with Direct3D 11 (`StepTarget`) and copied into a copy-model swapchain; the first image presented through wgpu after the loop puts the visual back. See-through windows and popups are
-  shown in a visual too and have a window class of their own. The swapchain is made larger than the image in steps of
-  256 pixels, since each change of it waits for the GPU. The renderer prefers DX12 over Vulkan there (`adapter_rank` in
+  shown in a visual too and have a window class of their own. With the patched wgpu-hal the swapchain is made larger
+  than the image in steps of 256 pixels, since each change of it waits for the GPU (without it the swapchain is the image's
+  size: it would be stretched to the window). The renderer prefers DX12 over Vulkan there (`adapter_rank` in
   `elg-render`'s `gpu/context.rs`). The program's loop does not turn inside the modal loop, so the platform runs its
   turns there as events come.
 - An image that is not the window's size is shown at its own size from the top left, never stretched
-  (`contentsGravity` on macOS, `DXGI_SCALING_NONE` on Windows). After a frame is shown the platform waits for a refresh
+  (`contentsGravity` on macOS, `DXGI_SCALING_NONE` on Windows, with the patched wgpu-hal). After a frame is shown the platform waits for a refresh
   (`DisplayClock::pace_change`) so a drag gives one size per refresh, and a turn builds no frame of its own between
   them (`IN_STEP_QUIET`). On X11 a window takes part in the window manager's resize sync, answered once the frame is
   shown or at the end of the turn.

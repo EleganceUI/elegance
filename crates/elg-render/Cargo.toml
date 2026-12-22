@@ -33,6 +33,10 @@ puffin = ["elg-core/puffin", "dep:profiling"]
 # Visual Studio 2022 17.11 or later. Elegance's own shaders come compiled with FXC in the program; what this
 # speeds up is the first compile of an app's own shaders.
 dxc = ["wgpu/static-dxc"]
+# The build uses `third_party/wgpu-hal` (`cargo --config patches/wgpu-hal.toml`), whose DX12 swapchain shows an image
+# that is not the window's size unstretched: the surface of a window may then be larger than its image (see
+# `SurfacePresenter::surface_size`). Without the patch it is stretched to the window, so the surface is the image's size.
+patched-wgpu-hal = []
 
 [dev-dependencies]
 # `gvar-alloc`: a glyph with more than 32 variation tuples, as those of San Francisco have, is read

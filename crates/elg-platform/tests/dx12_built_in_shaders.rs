@@ -2,7 +2,7 @@
 //! device is given as it is made): every one that the renderer makes is there, so that no device compiles it. With
 //! `ELG_WRITE_DX12_SHADERS=1` (`cargo xtask dx12-shaders`) the test writes them instead. A program of its own, as it
 //! has wgpu compile with FXC for the whole process. Windows only: it is the only system with Direct3D 12.
-#![cfg(windows)]
+#![cfg(all(windows, feature = "patched-wgpu-hal"))]
 
 use elg_platform::gpu_image::backend;
 use elg_render::gpu::{GpuContext, GpuOptions, make_every_pipeline, set_external_backend};

@@ -270,17 +270,21 @@ fn run() -> Result<(), String> {
             return Err(format!("{made} swapchains were made for {SIZES} sizes"));
         }
 
-        if waited > 0 {
-            return Err(format!(
-                "making {made} swapchains waited {waited} times for the device to go idle"
-            ));
-        }
+        // The change that retires a replaced swapchain is the patched wgpu-hal's: with the one of crates.io each
+        // size waits for the device, as it always did.
+        if cfg!(feature = "patched-wgpu-hal") {
+            if waited > 0 {
+                return Err(format!(
+                    "making {made} swapchains waited {waited} times for the device to go idle"
+                ));
+            }
 
-        // Each is destroyed at an acquire once the GPU is past it: the last one or two may still be waiting.
-        if destroyed + 2 < made {
-            return Err(format!(
-                "{destroyed} of {made} replaced swapchains were destroyed: the rest are kept"
-            ));
+            // Each is destroyed at an acquire once the GPU is past it: the last one or two may still be waiting.
+            if destroyed + 2 < made {
+                return Err(format!(
+                    "{destroyed} of {made} replaced swapchains were destroyed: the rest are kept"
+                ));
+            }
         }
     } else {
         println!(
