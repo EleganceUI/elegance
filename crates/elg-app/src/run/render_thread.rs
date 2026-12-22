@@ -13,7 +13,13 @@ impl Run<'_> {
             platform_window.hide();
         }
 
-        self.remove_from_render_thread(window)
+        let removed = self.remove_from_render_thread(window);
+
+        if removed && let Some(thread) = &self.thread {
+            drop(thread.take_held(render_id(window)));
+        }
+
+        removed
     }
 
     pub(super) fn remove_from_render_thread(&mut self, window: WindowId) -> bool {

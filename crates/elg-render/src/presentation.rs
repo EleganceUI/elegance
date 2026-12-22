@@ -68,6 +68,11 @@ impl WindowPresentation {
         Self::default()
     }
 
+    /// Whether any presentation callbacks are currently tracked (unbound, awaiting, bound, or deferred).
+    pub fn has_callbacks(&self) -> bool {
+        !self.entries.is_empty()
+    }
+
     /// Keeps `callback` until it is called. One asked while callbacks are being called waits for the
     /// next turn, and one asked of a window that has closed is dropped.
     pub fn ask(&mut self, callback: Callback) {

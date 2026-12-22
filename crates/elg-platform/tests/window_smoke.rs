@@ -225,12 +225,18 @@ fn run() -> Result<(), String> {
 
     let thread = match started {
         Ok(thread) => thread,
-        Err(error) if std::env::var_os("ELG_GPU_REQUIRED").is_none() => {
-            println!("window_smoke: no adapter that can present, skipping: {error}");
+        Err(error) => {
+            if error.window_in_use {
+                std::mem::forget(platform);
+            }
+            if std::env::var_os("ELG_GPU_REQUIRED").is_none() {
+                println!("window_smoke: no adapter that can present, skipping: {error}");
 
-            return Ok(());
+                return Ok(());
+            }
+
+            return Err(error.to_string());
         }
-        Err(error) => return Err(error.to_string()),
     };
 
     // 1. The window is put on the screen unseen, its first frame is presented, and then it is shown.

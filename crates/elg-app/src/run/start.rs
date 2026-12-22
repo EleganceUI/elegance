@@ -81,6 +81,7 @@ impl Run<'_> {
             native_menus: false,
             gate: gate::FrameGate::default(),
             clock_told: false,
+            text_input_active: false,
         });
 
         Ok(self.live.len() - 1)
@@ -112,18 +113,34 @@ impl Run<'_> {
         let first = self.live[0].id;
         let mailbox = self.mailbox.clone();
 
-        let thread = {
+        let started = {
             let platform = self.platform.as_deref().expect("there");
             let window = platform
                 .window(first)
                 .ok_or_else(|| Error::new(ErrorKind::Platform, "the first window is not there"))?;
             let see_through = self.live[0].see_through;
 
-            self.backend.as_mut().expect("the backend is there").start(
-                mailbox,
-                (render_id(first), window),
-                see_through,
-            )?
+            // SAFETY: `Run` destroys windows only after the render thread has removed them (and
+            // dropped any held images) and stopped, and leaks `platform` if stopping fails or if
+            // `start` returns `window_in_use == true`.
+            unsafe {
+                self.backend.as_mut().expect("the backend is there").start(
+                    mailbox,
+                    (render_id(first), window),
+                    see_through,
+                )
+            }
+        };
+
+        let thread = match started {
+            Ok(thread) => thread,
+            Err(err) => {
+                if err.window_in_use {
+                    self.window_in_use = true;
+                }
+
+                return Err(err.into_error());
+            }
         };
 
         self.thread = Some(thread);
@@ -160,10 +177,14 @@ impl Run<'_> {
                     .window(id)
                     .ok_or_else(|| Error::new(ErrorKind::Platform, "a window is not there"))?;
 
-                self.backend
-                    .as_mut()
-                    .expect("the backend is there")
-                    .add_window(render_id(id), window, self.live[index].see_through)?
+                // SAFETY: `Run` destroys this window only after `RemoveWindow` completes and the
+                // render thread stops, or leaks `platform` on timeout.
+                unsafe {
+                    self.backend
+                        .as_mut()
+                        .expect("the backend is there")
+                        .add_window(render_id(id), window, self.live[index].see_through)?
+                }
             };
 
             self.mailbox.post_command(command);

@@ -14,7 +14,7 @@ use elg_core::{Error, log_error, seconds_now};
 use elg_text::FontLibrary;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -321,6 +321,10 @@ impl Worker {
                     }
                 },
                 RenderCommand::RemoveWindow(window) => {
+                    if let Ok(mut held) = self.held.lock() {
+                        held.remove(&window);
+                    }
+
                     self.windows.remove(&window);
                 }
                 RenderCommand::SetRefreshRate { window, millihertz } => {
@@ -341,8 +345,22 @@ impl Worker {
                         state.visible = visible;
                     }
                 }
-                RenderCommand::SetFonts(fonts) => self.atlas.set_fonts(fonts),
-                RenderCommand::SetGlyphCache(cache) => self.atlas.set_cache(cache),
+                RenderCommand::SetFonts(fonts) => {
+                    self.atlas.set_fonts(fonts);
+                    for state in self.windows.values_mut() {
+                        if state.last.is_some() {
+                            state.owes_show = true;
+                        }
+                    }
+                }
+                RenderCommand::SetGlyphCache(cache) => {
+                    self.atlas.set_cache(cache);
+                    for state in self.windows.values_mut() {
+                        if state.last.is_some() {
+                            state.owes_show = true;
+                        }
+                    }
+                }
                 RenderCommand::SetPipelineCache(settings) => {
                     self.context.apply_pipeline_cache_settings(&settings)
                 }
@@ -424,19 +442,16 @@ impl Worker {
             window.gpu_timer = crate::gpu::GpuTimer::new(context);
         }
 
-        if let Some(timer) = &mut window.gpu_timer {
-            timer.begin(context);
-        }
-
-        match window.renderer.render_sized(context, &frame.scene, pixels) {
+        match window.renderer.render_sized_timed(
+            context,
+            &frame.scene,
+            pixels,
+            window.gpu_timer.as_mut(),
+        ) {
             Drew::Drawn(damage) => {
                 let whole = damage.area() >= u64::from(pixels.0) * u64::from(pixels.1);
                 let rects: &[PixelRect] = if whole { &[] } else { &damage.rects };
                 let submitted = seconds_now();
-
-                if let Some(timer) = &mut window.gpu_timer {
-                    timer.end(context);
-                }
 
                 let keep = frame.hand_over.then_some((&*self.held, id));
                 let outcome = show(window, context, rects, keep);
@@ -466,17 +481,11 @@ impl Worker {
                 outcome
             }
             Drew::NoDamage if show_again => {
-                cancel_timing(window);
-
                 let keep = frame.hand_over.then_some((&*self.held, id));
 
                 show(window, context, &[], keep)
             }
-            Drew::NoDamage => {
-                cancel_timing(window);
-
-                Some(FrameOutcome::NoDamage)
-            }
+            Drew::NoDamage => Some(FrameOutcome::NoDamage),
         }
     }
 
@@ -514,8 +523,6 @@ impl Worker {
                     "redraw unasked: an image that was not shown, again"
                 } else if w.renderer.glyphs_arrived() {
                     "redraw unasked: glyphs arrived"
-                } else if w.renderer.glyphs_in_flight() {
-                    "redraw unasked: glyphs are being made"
                 } else if w.renderer.tiles_ahead_pending() {
                     "redraw unasked: tiles to draw ahead"
                 } else if w
@@ -636,6 +643,11 @@ impl Worker {
             return answers;
         }
 
+        // Any held swapchain textures belong to the lost device and must go before recovery.
+        if let Ok(mut held) = self.held.lock() {
+            held.clear();
+        }
+
         let surface = self
             .windows
             .values()
@@ -736,19 +748,20 @@ impl Worker {
 
     fn run(&mut self) {
         loop {
-            if let Some(wait) = self.pace_wait() {
-                elg_core::elg_zone!("resize pace wait");
-
-                std::thread::sleep(wait);
-            }
-
-            // Rest rounds interleave with whatever the UI thread posts: a take that does not wait.
+            // Wait via the mailbox condvar rather than sleeping unconditionally so shutdown,
+            // window removal, and frames for other windows are processed immediately.
             let batch = {
                 elg_core::elg_zone!("wait for frames");
 
+                let pace = self.pace_wait();
+                let wait = match (pace, self.own_wait()) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
+
                 if self.rest_pending() {
                     self.mailbox.take_for(Duration::ZERO)
-                } else if let Some(wait) = self.own_wait() {
+                } else if let Some(wait) = wait {
                     self.mailbox.take_for(wait)
                 } else {
                     self.mailbox.take()
@@ -855,7 +868,7 @@ impl Worker {
         let glyphs = self
             .windows
             .values()
-            .any(|w| w.visible && (w.renderer.glyphs_in_flight() || w.renderer.glyphs_arrived()));
+            .any(|w| w.visible && w.renderer.glyphs_arrived());
 
         if self.rest_pending() || glyphs {
             RenderWake::Now
@@ -876,6 +889,11 @@ impl Worker {
             crate::gpu::withdraw_importer(&own);
         }
 
+        // Held swapchain images go before their surfaces, and surfaces before the device.
+        if let Ok(mut held) = self.held.lock() {
+            held.clear();
+        }
+
         // Presenters, with their surfaces, go before the device.
         self.windows.clear();
 
@@ -892,13 +910,6 @@ pub enum RenderWake {
     Now,
     /// After this long: what could not be shown is tried again.
     After(Duration),
-}
-
-/// A frame that drew nothing is not timed: the mark written before it is let go of.
-fn cancel_timing(window: &mut Window) {
-    if let Some(timer) = &mut window.gpu_timer {
-        timer.cancel();
-    }
 }
 
 /// Shows the window's image, or with `keep` holds it in the store for the thread of the window, by the window's id.
@@ -1065,16 +1076,18 @@ impl RenderThread {
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         make_context: impl FnOnce() -> Result<Prepared, Error> + Send + 'static,
     ) -> Result<Self, Error> {
-        Self::start_inner(mailbox, make_context, Arc::new(AtomicBool::new(false)))
+        let state = Arc::new(Mutex::new(StartState::Running));
+
+        Self::start_inner(mailbox, make_context, state).map_err(StartError::into_error)
     }
 
-    /// `abandoned` is set when starting gives up waiting, so that what the thread makes late is not
-    /// used.
+    /// `start_state` coordinates timeout abandonment with surface creation on the startup thread so
+    /// the caller knows whether a live `wgpu::Surface` may still reference the initial window.
     fn start_inner(
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         make_context: impl FnOnce() -> Result<Prepared, Error> + Send + 'static,
-        abandoned: Arc<AtomicBool>,
-    ) -> Result<Self, Error> {
+        start_state: Arc<Mutex<StartState>>,
+    ) -> Result<Self, StartError> {
         let finished = Arc::new((Mutex::new(false), Condvar::new()));
         let failure = Arc::new(Mutex::new(None));
         let turns = Arc::new(AtomicU64::new(0));
@@ -1130,8 +1143,10 @@ impl RenderThread {
                 })
         };
 
-        let handle =
-            spawned.map_err(|e| Error::gpu(format!("could not start the render thread: {e}")))?;
+        let handle = spawned.map_err(|e| StartError {
+            error: Error::gpu(format!("could not start the render thread: {e}")),
+            window_in_use: false,
+        })?;
 
         match started.recv_timeout(START_TIMEOUT) {
             Ok(Ok(())) => Ok(Self {
@@ -1148,23 +1163,39 @@ impl RenderThread {
             Ok(Err(error)) => {
                 let _ = handle.join();
 
-                Err(error)
+                Err(StartError {
+                    error,
+                    window_in_use: false,
+                })
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                // Too late is never used: the thread sees the stop when it has its device, and
-                // the window is not touched once this is set.
-                abandoned.store(true, Ordering::SeqCst);
+                let window_in_use = {
+                    let mut state = start_state.lock().unwrap_or_else(|e| e.into_inner());
+                    match *state {
+                        StartState::Running => {
+                            *state = StartState::Abandoned;
+                            false
+                        }
+                        StartState::SurfaceMade => true,
+                        StartState::Abandoned => false,
+                    }
+                };
                 mailbox.request_stop();
 
-                Err(Error::gpu("the graphics device took too long to start"))
+                Err(StartError {
+                    error: Error::gpu("the graphics device took too long to start"),
+                    window_in_use,
+                })
             }
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                // The thread ended without saying anything: it panicked making its context.
-                abandoned.store(true, Ordering::SeqCst);
-
+                // The thread ended without saying anything: it panicked making its context, so any
+                // surface created on its stack has already been dropped once joined.
                 let _ = handle.join();
 
-                Err(Error::gpu("the render thread stopped while starting"))
+                Err(StartError {
+                    error: Error::gpu("the render thread stopped while starting"),
+                    window_in_use: false,
+                })
             }
         }
     }
@@ -1172,14 +1203,19 @@ impl RenderThread {
     /// Starts the thread on a device chosen for the window `first` shows, if there is one. That
     /// window is added at once, and is see-through if `see_through` says so, as in
     /// [`RenderCommand::add_raw_window`].
+    ///
+    /// When this returns `Err(err)` with `err.window_in_use == true`, the startup thread timed out
+    /// after creating a surface for `first` and may still hold it; the caller must leak `first` and
+    /// its display (just as when [`stop`](Self::stop) returns `false`).
     pub fn start(
         mailbox: Arc<FrameMailbox<RenderCommand>>,
         options: GpuOptions,
         first: Option<(WindowId, RawWindow)>,
         see_through: bool,
-    ) -> Result<Self, Error> {
-        let abandoned = Arc::new(AtomicBool::new(false));
-        let gave_up = abandoned.clone();
+    ) -> Result<Self, StartError> {
+        let start_state = Arc::new(Mutex::new(StartState::Running));
+        let worker_state = start_state.clone();
+        let stop_check = mailbox.clone();
 
         let make = move || match first {
             None => Ok(Prepared {
@@ -1187,20 +1223,25 @@ impl RenderThread {
                 first: None,
             }),
             Some((id, raw)) => {
-                // The caller may destroy the window once starting has failed, so it is not touched
-                // after that. A start that gives up in the very moment the surface is made is the
-                // one case this does not cover.
                 let touch = |instance: &wgpu::Instance| {
-                    if gave_up.load(Ordering::SeqCst) {
+                    let mut state = worker_state.lock().unwrap_or_else(|e| e.into_inner());
+                    if *state == StartState::Abandoned {
                         return None;
                     }
+                    *state = StartState::SurfaceMade;
+                    drop(state);
 
-                    raw.make_surface(instance).ok()
+                    // SAFETY: `StartState::SurfaceMade` is published under the lock before
+                    // creating the surface, so a caller that times out sees `window_in_use == true`
+                    // and keeps the window alive; otherwise the caller keeps it alive until the
+                    // window is removed and the render thread stops.
+                    unsafe { raw.make_surface(instance).ok() }
                 };
 
                 let (context, surface) = GpuContext::new_for_surface(options, touch)?;
 
-                if gave_up.load(Ordering::SeqCst) {
+                if stop_check.stop_requested() {
+                    drop(surface);
                     return Err(Error::gpu("starting was given up"));
                 }
 
@@ -1214,7 +1255,7 @@ impl RenderThread {
             }
         };
 
-        Self::start_inner(mailbox, make, abandoned)
+        Self::start_inner(mailbox, make, start_state)
     }
 
     pub fn mailbox(&self) -> &Arc<FrameMailbox<RenderCommand>> {
@@ -1223,11 +1264,17 @@ impl RenderThread {
 
     /// The image of `window` that the render thread drew for a frame it was to hand over
     /// ([`WindowFrame::hand_over`]), and holds: the caller presents it. None when it holds none.
+    ///
+    /// Any image returned here must be presented or dropped before the window is removed from the
+    /// render thread or destroyed.
     pub fn take_held(&self, window: WindowId) -> Option<crate::gpu::HeldImage> {
         self.held.lock().ok()?.remove(&window)
     }
 
     /// Every image that the render thread holds, with its window.
+    ///
+    /// Any image returned here must be presented or dropped before its window is removed from the
+    /// render thread or destroyed.
     pub fn take_all_held(&self) -> Vec<(WindowId, crate::gpu::HeldImage)> {
         self.held
             .lock()
@@ -1310,6 +1357,10 @@ impl RenderThread {
         if let Some(inline) = &self.inline {
             self.mailbox.request_stop();
 
+            if let Ok(mut held) = self.held.lock() {
+                held.clear();
+            }
+
             let worker = inline
                 .try_borrow_mut()
                 .ok()
@@ -1342,6 +1393,10 @@ impl RenderThread {
         if *done {
             let _ = handle.join();
 
+            if let Ok(mut held) = self.held.lock() {
+                held.clear();
+            }
+
             true
         } else {
             log_error("the render thread did not stop in time and is left to finish by itself");
@@ -1355,6 +1410,53 @@ impl Drop for RenderThread {
     fn drop(&mut self) {
         self.stop_in_place(STOP_TIMEOUT);
     }
+}
+
+/// Why [`RenderThread::start`] failed, and whether the startup thread may still hold a surface
+/// referencing the initial window.
+#[derive(Debug, Clone)]
+pub struct StartError {
+    pub error: Error,
+    /// `true` when startup timed out after creating a surface for the initial window. The caller
+    /// must not destroy that window or its display (leak them instead), just as when
+    /// [`RenderThread::stop`] returns `false`.
+    pub window_in_use: bool,
+}
+
+impl StartError {
+    pub fn into_error(self) -> Error {
+        self.error
+    }
+}
+
+impl std::fmt::Display for StartError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.error, formatter)
+    }
+}
+
+impl std::error::Error for StartError {}
+
+impl From<Error> for StartError {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            window_in_use: false,
+        }
+    }
+}
+
+impl From<StartError> for Error {
+    fn from(value: StartError) -> Self {
+        value.error
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartState {
+    Running,
+    SurfaceMade,
+    Abandoned,
 }
 
 /// What the render thread starts with: its context, and perhaps the window it was made for.

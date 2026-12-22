@@ -322,6 +322,11 @@ impl<C> FrameMailbox<C> {
         }
     }
 
+    /// Whether a stop has been requested on this mailbox.
+    pub fn stop_requested(&self) -> bool {
+        self.lock().stop
+    }
+
     /// The render thread is exiting: drops what is pending and lets every waiter go. Posts after it
     /// queue nothing.
     pub fn close(&self) {
