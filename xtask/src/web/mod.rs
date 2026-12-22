@@ -38,8 +38,13 @@ pub fn web(args: &[String]) -> bool {
         return false;
     };
 
-    let Some(folder) = build(&options) else {
-        return false;
+    let folder = match build(&options) {
+        Ok(folder) => folder,
+        Err(error) => {
+            eprintln!("xtask: {error}");
+
+            return false;
+        }
     };
 
     println!("xtask: the page is in {}", folder.display());
@@ -111,7 +116,7 @@ fn parse(args: &[String]) -> Option<Options> {
 
 /// Builds the example and writes the folder that a host serves: the builds, the files that the
 /// program asks for, the page, the compressed copies, the manifest and the headers. Returns the folder.
-fn build(options: &Options) -> Option<PathBuf> {
+fn build(options: &Options) -> Result<PathBuf, String> {
     check_bindgen_version()?;
 
     let target =
@@ -122,12 +127,14 @@ fn build(options: &Options) -> Option<PathBuf> {
     // What an earlier build left is not what is served.
     let _ = fs::remove_dir_all(&work);
     let _ = fs::remove_dir_all(&folder);
-    fs::create_dir_all(&folder).ok()?;
+    fs::create_dir_all(&folder)
+        .map_err(|error| format!("could not create {}: {error}", folder.display()))?;
 
-    // Read once: the features the example names for its page, if it names any, and the names of the
-    // complete fonts that the program fetches (it is built with them).
-    let named = metadata::features_of(&options.example);
-    let fonts = outlines::outlines()?;
+    // Read once: the features, page metadata, and early fonts of the example from `cargo metadata`.
+    let example_meta = metadata::ExampleMeta::load(&options.example)
+        .map_err(|error| format!("the example metadata could not be read: {error}"))?;
+    let named = example_meta.features();
+    let fonts = outlines::outlines().ok_or("could not read bundled font outlines")?;
     let names = outlines::environment(&fonts);
 
     build_variant(
@@ -139,8 +146,10 @@ fn build(options: &Options) -> Option<PathBuf> {
         },
         &target,
         &work.join("gpu"),
-    )?;
-    let gpu = put_build(&folder, "gpu", &options.example, &work.join("gpu"))?;
+    )
+    .ok_or("building the WebGPU variant failed")?;
+    let gpu = put_build(&folder, "gpu", &options.example, &work.join("gpu"))
+        .ok_or("packaging the WebGPU build failed")?;
     let webgl = if options.webgl {
         build_variant(
             options,
@@ -151,31 +160,25 @@ fn build(options: &Options) -> Option<PathBuf> {
             },
             &target,
             &work.join("webgl"),
-        )?;
+        )
+        .ok_or("building the WebGL variant failed")?;
 
-        Some(put_build(
-            &folder,
-            "webgl",
-            &options.example,
-            &work.join("webgl"),
-        )?)
+        Some(
+            put_build(&folder, "webgl", &options.example, &work.join("webgl"))
+                .ok_or("packaging the WebGL build failed")?,
+        )
     } else {
         None
     };
 
-    copy_icon_fonts(&folder)?;
-    copy_extended_fonts(&folder)?;
+    copy_icon_fonts(&folder).ok_or("copying icon fonts failed")?;
+    copy_extended_fonts(&folder).ok_or("copying extended fonts failed")?;
 
-    outlines::copy(&folder, &fonts)?;
+    outlines::copy(&folder, &fonts).ok_or("copying font outlines failed")?;
 
-    let meta = match metadata::meta_of(&options.example) {
-        Ok(meta) => meta,
-        Err(error) => {
-            eprintln!("xtask: the page metadata could not be read: {error}");
-
-            return None;
-        }
-    };
+    let meta = example_meta
+        .meta()
+        .map_err(|error| format!("the page metadata could not be read: {error}"))?;
 
     fs::write(
         folder.join("index.html"),
@@ -183,13 +186,10 @@ fn build(options: &Options) -> Option<PathBuf> {
             &meta,
             &gpu,
             webgl.as_ref(),
-            &outlines::early(
-                &fonts,
-                metadata::early_fonts_of(&options.example).as_deref(),
-            ),
+            &outlines::early(&fonts, example_meta.early_fonts().as_deref()),
         ),
     )
-    .ok()?;
+    .map_err(|error| format!("could not write index.html: {error}"))?;
 
     // The folders whose files have a hash of their content in their names: kept for a year.
     let builds: Vec<&str> = if webgl.is_some() {
@@ -198,8 +198,10 @@ fn build(options: &Options) -> Option<PathBuf> {
         vec!["gpu", outlines::FONTS]
     };
 
-    fs::write(folder.join("_headers"), dist::headers(&builds)).ok()?;
-    fs::write(folder.join("Caddyfile"), dist::caddyfile(&builds)).ok()?;
+    fs::write(folder.join("_headers"), dist::headers(&builds))
+        .map_err(|error| format!("could not write _headers: {error}"))?;
+    fs::write(folder.join("Caddyfile"), dist::caddyfile(&builds))
+        .map_err(|error| format!("could not write Caddyfile: {error}"))?;
 
     let quality = if options.release {
         dist::BROTLI_RELEASE
@@ -208,10 +210,11 @@ fn build(options: &Options) -> Option<PathBuf> {
     };
     let entries = dist::finish(&folder, quality);
 
-    fs::write(folder.join("manifest.json"), dist::manifest(&entries)).ok()?;
+    fs::write(folder.join("manifest.json"), dist::manifest(&entries))
+        .map_err(|error| format!("could not write manifest.json: {error}"))?;
     report(&entries);
 
-    Some(folder)
+    Ok(folder)
 }
 
 /// What the folder weighs, for the person who built it.
@@ -382,23 +385,25 @@ fn copy_extended_fonts(folder: &Path) -> Option<()> {
 }
 
 /// The tool and the library it makes the module for must be of one version.
-fn check_bindgen_version() -> Option<()> {
-    let wanted = locked_version("wasm-bindgen")?;
+fn check_bindgen_version() -> Result<(), String> {
+    let wanted =
+        locked_version("wasm-bindgen").ok_or("could not find `wasm-bindgen` in Cargo.lock")?;
     let output = Command::new("wasm-bindgen").arg("--version").output();
-    let said = output
-        .as_ref()
-        .ok()
-        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let matched = output.as_ref().ok().is_some_and(|output| {
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout)
+                .split_whitespace()
+                .nth(1)
+                == Some(wanted.as_str())
+    });
 
-    if said.as_deref().is_some_and(|said| said.contains(&wanted)) {
-        return Some(());
+    if matched {
+        return Ok(());
     }
 
-    eprintln!(
-        "xtask: wasm-bindgen {wanted} is needed (Cargo.lock has that version of the library); `cargo install wasm-bindgen-cli --version {wanted} --locked` installs it"
-    );
-
-    None
+    Err(format!(
+        "wasm-bindgen {wanted} is needed (Cargo.lock has that version of the library); `cargo install wasm-bindgen-cli --version {wanted} --locked` installs it"
+    ))
 }
 
 /// The version of the package `name` in `Cargo.lock`.

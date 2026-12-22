@@ -33,6 +33,12 @@ fn the_helpers_of_builders_say_the_alignment_of_their_own_axis() {
     target_is::<Alignment>(ZStack::new().__elg_dot_alignment_0());
     target_is::<HorizontalAlignment>(LazyVStack::new(rows).__elg_dot_alignment_0());
     target_is::<VerticalAlignment>(LazyHStack::new(columns).__elg_dot_alignment_0());
+    target_is::<HorizontalAlignment>(
+        <LazyVStack as eleganceui::__private::ElgNew<()>>::elg_new(()).__elg_dot_alignment_0(),
+    );
+    target_is::<VerticalAlignment>(
+        <LazyHStack as eleganceui::__private::ElgNew<()>>::elg_new(()).__elg_dot_alignment_0(),
+    );
     target_is::<Alignment>(FrameOptions::default().__elg_dot_alignment_0());
     target_is::<f32>(FrameOptions::default().__elg_dot_max_width_0());
 }

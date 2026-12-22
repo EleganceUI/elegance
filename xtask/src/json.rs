@@ -81,6 +81,20 @@ impl Reader<'_> {
             .ok_or_else(|| format!("a number is wrong at byte {start}"))
     }
 
+    fn hex4(&mut self) -> Result<u16, String> {
+        let Some(bytes) = self.text.get(self.at..self.at + 4) else {
+            return Err(format!("incomplete \\u escape at byte {}", self.at));
+        };
+        let digits = std::str::from_utf8(bytes)
+            .map_err(|_| format!("invalid \\u escape at byte {}", self.at))?;
+        let value = u16::from_str_radix(digits, 16)
+            .map_err(|_| format!("invalid hex in \\u escape at byte {}", self.at))?;
+
+        self.at += 4;
+
+        Ok(value)
+    }
+
     fn string(&mut self) -> Result<String, String> {
         self.eat(b'"')?;
 
@@ -104,8 +118,43 @@ impl Reader<'_> {
                         Some(b'"') => out.push(b'"'),
                         Some(b'\\') => out.push(b'\\'),
                         Some(b'/') => out.push(b'/'),
+                        Some(b'b') => out.push(0x08),
+                        Some(b'f') => out.push(0x0c),
                         Some(b'n') => out.push(b'\n'),
+                        Some(b'r') => out.push(b'\r'),
                         Some(b't') => out.push(b'\t'),
+                        Some(b'u') => {
+                            let unit = self.hex4()?;
+                            let ch = if (0xD800..=0xDBFF).contains(&unit) {
+                                // High surrogate must be followed by `\uXXXX` low surrogate.
+                                if self.text.get(self.at..self.at + 2) != Some(b"\\u") {
+                                    return Err(format!(
+                                        "unpaired high surrogate at byte {}",
+                                        self.at
+                                    ));
+                                }
+                                self.at += 2;
+                                let low = self.hex4()?;
+                                if !(0xDC00..=0xDFFF).contains(&low) {
+                                    return Err(format!(
+                                        "invalid low surrogate at byte {}",
+                                        self.at
+                                    ));
+                                }
+                                let code = 0x10000
+                                    + ((u32::from(unit) - 0xD800) << 10)
+                                    + (u32::from(low) - 0xDC00);
+                                char::from_u32(code).ok_or_else(|| {
+                                    format!("invalid surrogate pair at byte {}", self.at)
+                                })?
+                            } else {
+                                char::from_u32(u32::from(unit)).ok_or_else(|| {
+                                    format!("invalid unicode scalar at byte {}", self.at)
+                                })?
+                            };
+                            let mut buf = [0_u8; 4];
+                            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        }
                         other => return Err(format!("an escape {other:?} is not handled")),
                     }
                 }
