@@ -387,6 +387,18 @@ impl ButtonStyle for SwatchButtonStyle {
     }
 }
 
+/// Defers building the color picker popover's reactive states and effects until `lower`, so they
+/// always run inside the owning `Scope` (both in in-window overlays and native popup windows).
+struct ColorPopoverNode {
+    picker: ColorPickerConfiguration,
+}
+
+impl ViewNode for ColorPopoverNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        color_popover_body(self.picker.clone()).lower(context)
+    }
+}
+
 fn color_popover_body(picker: ColorPickerConfiguration) -> View {
     const SV_W: f32 = 220.0;
     const SV_H: f32 = 150.0;
@@ -723,7 +735,11 @@ impl ColorPickerStyle for DefaultColorPickerStyle {
             .button_style(SwatchButtonStyle)
             .popover_with(
                 picker.open,
-                move || color_popover_body(pop_picker.clone()),
+                move || {
+                    View::new(ColorPopoverNode {
+                        picker: pop_picker.clone(),
+                    })
+                },
                 |options| {
                     options
                         .edge(FloatingEdge::Bottom)

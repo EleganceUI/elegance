@@ -160,6 +160,75 @@ fn color_picker_opens_popover_and_updates_color_from_sv_and_hue_clicks() {
 }
 
 #[test]
+fn color_picker_popover_builds_its_view_safely_outside_a_reactive_scope() {
+    use elg_ui::{EnvironmentValues, Mount, PopupHost, PopupHostKey, PopupRequest, TreeRef};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct CaptureHost {
+        opened: RefCell<Option<PopupRequest>>,
+    }
+
+    impl PopupHost for CaptureHost {
+        fn open(&self, request: PopupRequest) -> u64 {
+            *self.opened.borrow_mut() = Some(request);
+            1
+        }
+
+        fn move_to(&self, _id: u64, _anchor: elg_geometry::Rect) {}
+        fn close(&self, _id: u64) {}
+        fn close_menus(&self, _level: i32) {}
+    }
+
+    let host = Rc::new(CaptureHost {
+        opened: RefCell::new(None),
+    });
+    let color = State::new(Color::rgb(0.2, 0.5, 0.9));
+    let tree = TreeRef::new();
+    let mut env = EnvironmentValues::new();
+    env.set::<PopupHostKey>(Some(host.clone() as Rc<dyn PopupHost>));
+    let view = ColorPicker::new("Tint", color).frame(200.0, 28.0);
+    let mount = Mount::new(&tree, &view, env);
+    tree.place_settled(
+        mount.root(),
+        elg_geometry::Point::default(),
+        elg_geometry::ProposedSize {
+            width: Some(200.0),
+            height: Some(28.0),
+        },
+    );
+
+    let mut events =
+        elg_ui::EventDispatcher::new(&tree, mount.root(), elg_ui::FocusManager::new(&tree));
+    events.pointer_button(
+        PointerKind::Down,
+        elg_geometry::Point::new(186.0, 14.0),
+        PointerButton::Left,
+        1,
+        Modifiers::default(),
+    );
+    events.pointer_button(
+        PointerKind::Up,
+        elg_geometry::Point::new(186.0, 14.0),
+        PointerButton::Left,
+        1,
+        Modifiers::default(),
+    );
+    elg_reactive::flush_effects();
+
+    // PopupHost invokes request.content outside any reactive Scope (just like elg-app popup
+    // windows), then mounts the returned View inside its own Mount/Scope.
+    let request = host
+        .opened
+        .borrow_mut()
+        .take()
+        .expect("color picker opened popup");
+    let popup_view = (request.content)(&request.environment);
+    let popup_tree = TreeRef::new();
+    let _popup_mount = Mount::new(&popup_tree, &popup_view, request.environment);
+}
+
+#[test]
 fn table_sorts_rows_when_clicking_a_sortable_column_header() {
     #[derive(Clone, PartialEq)]
     struct Item {
