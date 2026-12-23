@@ -48,6 +48,7 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 impl Error {
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn device(error: impl fmt::Display) -> Self {
         Error::Device(error.to_string())
     }

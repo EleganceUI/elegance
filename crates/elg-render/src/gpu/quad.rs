@@ -818,7 +818,7 @@ impl QuadPipeline {
         {
             elg_core::elg_zone!("gpu submit: quads");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         self.end_submission();
         context.checkpoint(format_args!("a quad pass"));

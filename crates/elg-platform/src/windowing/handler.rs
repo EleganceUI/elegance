@@ -357,6 +357,7 @@ impl Shared {
                     id,
                     window,
                     modal_resized: Cell::new(false),
+                    wayland,
                     shown: Cell::new(false),
                     cloaked: Cell::new(false),
                     closes: self.closes.clone(),

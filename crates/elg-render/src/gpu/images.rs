@@ -287,7 +287,7 @@ impl TextureCache {
         {
             elg_core::elg_zone!("gpu submit: image upload");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         context.checkpoint(format_args!("the mips of an image"));
         group

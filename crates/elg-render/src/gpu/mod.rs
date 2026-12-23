@@ -64,7 +64,7 @@ fn buffer_with_contents(
 /// The surface of a window, as [`GpuContext::new_for_surface`] makes it.
 pub type WindowSurface = wgpu::Surface<'static>;
 
-pub use blit::Blit;
+pub use blit::{Blit, BlitTarget};
 pub use blur::{Blur, Blurred, Channels, downsample_factor};
 pub use context::{
     AdapterKind, Effects, EffectsSetting, ErrorLog, GpuContext, GpuOptions, best_adapter,
@@ -83,7 +83,10 @@ pub use paths::{MASK_FORMAT, MASK_SAMPLES, MaskKey, PathMask, PathMasks};
 pub use pipeline_cache::{CacheIdentity, DEFAULT_CAP as PIPELINE_CACHE_CAP, PipelineCacheStore};
 pub use pipeline_settings::PipelineCacheSettings;
 pub(crate) use pool::TexturePool;
-pub use present::{HeldImage, RawWindow, Shown, StepTarget, SurfacePresenter, SurfaceSource};
+pub use present::{
+    CustomDraw, CustomDrawArgs, CustomSwapchain, HeldImage, RawWindow, Shown, StepTarget,
+    SurfacePresenter, SurfaceSource, SwapchainMaker,
+};
 pub use quad::{Draw, Kind, LazyQuadPipeline, Paint, QuadInstance, QuadPipeline, Run};
 pub use quads::{
     BlurSpec, Pass, Plan, QuadBatch, ReaderSpec, Source, TileOptions, build_plan, build_plan_ahead,

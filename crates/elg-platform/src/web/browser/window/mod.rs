@@ -150,6 +150,7 @@ pub(in crate::web::browser) fn canvas_handles(id: WindowId) -> Handles {
         window: RawWindowHandle::Web(WebWindowHandle::new(id.0)),
         surface: None,
         step: None,
+        swapchain: None,
     }
 }
 

@@ -131,21 +131,41 @@ impl Run<'_> {
 
         // While the window system changes the window and waits, the frame is shown before it goes on: by the render
         // thread, which this thread waits for, or where the window system takes it only from this thread, by this one.
-        let (in_step, hand_over) = self
+        let (in_step, hand_over, always_hand_over, visible) = self
             .platform
             .as_deref()
             .and_then(|platform| platform.window(id))
-            .map_or((false, false), |window| {
+            .map_or((false, false, false, false), |window| {
                 let in_step = window.frames_in_step();
                 // The first frame of a window that is not shown yet is held where the window shows it as it is shown.
                 let first = window.hands_first_frame_over();
+                let always = window.hands_all_frames_over();
+                let visible = window.visible();
 
-                (in_step, (in_step && window.hands_frames_over()) || first)
+                (
+                    in_step,
+                    always || (in_step && window.hands_frames_over()) || first,
+                    always,
+                    visible,
+                )
             });
+
+        let step_resize =
+            always_hand_over && visible && live.last_presented_size != Some(request.pixel_size);
 
         frame.hand_over = hand_over;
 
+        if always_hand_over && !live.hand_over_told {
+            live.hand_over_told = true;
+            self.mailbox.post_command(RenderCommand::SetHandOver {
+                window: render_id(id),
+                hand_over: true,
+            });
+        }
+
         elg_core::elg_zone!("post the frame");
+
+        let mut closed_gate = false;
 
         // A window that the display's clock paces asks for its next tick before the frame is posted, so that the
         // window system ties it to the present of this frame, and no frame is built until it comes.
@@ -185,6 +205,7 @@ impl Run<'_> {
                 }
 
                 live.gate.close(seconds_now());
+                closed_gate = true;
 
                 // The answer that the frame was not presented is what opens the gate, and it is wanted at once.
                 self.mailbox.wake_for_results(true);
@@ -203,6 +224,8 @@ impl Run<'_> {
         live.last_frame = self.mailbox.post_frame(frame);
 
         let posted = live.last_frame;
+
+        live.unpresented_gate_frame = (closed_gate && hand_over).then_some(posted);
 
         // Answered, or replaced by a newer frame that is answered, within a few frames.
         live.posted_sizes
@@ -226,8 +249,8 @@ impl Run<'_> {
 
         self.posted_a_frame = true;
 
-        if in_step {
-            self.show_in_step(id, posted, hand_over);
+        if in_step || step_resize {
+            self.show_in_step(id, posted, request.pixel_size, hand_over);
         }
     }
 
@@ -239,7 +262,13 @@ impl Run<'_> {
     /// Waits for the render thread to draw and show the frame `sequence` of the window, while the window system waits
     /// with the change it made; with `hand_over`, the render thread holds the image, and it is presented here, on the
     /// thread of the window.
-    fn show_in_step(&mut self, id: WindowId, sequence: u64, hand_over: bool) {
+    fn show_in_step(
+        &mut self,
+        id: WindowId,
+        sequence: u64,
+        pixel_size: (u32, u32),
+        hand_over: bool,
+    ) {
         elg_core::elg_zone!("show a frame in step with the window");
 
         let drawn = self.wait_render(sequence, IN_STEP_TIMEOUT);
@@ -252,10 +281,13 @@ impl Run<'_> {
             return;
         }
 
-        let image = self
-            .thread
-            .as_ref()
-            .and_then(|thread| thread.take_held(render_id(id)));
+        // Only present an image that matches this resize's size and sequence: after a timeout, an
+        // older held image would commit a stale buffer onto Wayland's already-updated viewport.
+        let image = self.thread.as_ref().and_then(|thread| {
+            thread.take_held_if(render_id(id), |held| {
+                held.pixel_size() == pixel_size && held.sequence() >= sequence
+            })
+        });
 
         match (&image, drawn) {
             (Some(_), _) => {
@@ -268,7 +300,13 @@ impl Run<'_> {
         }
 
         if let Some(image) = image {
+            let size = image.pixel_size();
             image.present();
+
+            if let Some(index) = self.live_index(id) {
+                self.live[index].last_presented_size = Some(size);
+                self.live[index].unpresented_gate_frame = None;
+            }
 
             // Outside the window system's handling of a change, the image is committed now, with the window as it is.
             if !self.in_change() {
@@ -308,7 +346,14 @@ impl Run<'_> {
         }
 
         if let Some(image) = held {
+            let size = image.pixel_size();
             image.present();
+
+            if let Some(index) = self.live_index(id) {
+                self.live[index].last_presented_size = Some(size);
+                self.live[index].unpresented_gate_frame = None;
+            }
+
             self.platform().commit_shown();
         }
     }
@@ -320,28 +365,76 @@ impl Run<'_> {
             return;
         };
 
-        let held = thread.take_all_held();
+        type ExpectedSize = (usize, RenderId, Option<(u32, u32)>);
+
+        let expected: Vec<ExpectedSize> = (0..self.live.len())
+            .filter(|&i| !self.live[i].closed)
+            .map(|i| (i, render_id(self.live[i].id), self.expected_pixel_size(i)))
+            .collect();
+        let mut skipped: Vec<(usize, u64)> = Vec::new();
+
+        // Only present images that still match their window's current size so a frame drawn before
+        // a resize never commits onto a resized Wayland viewport.
+        let held = thread.take_held_matching(|window, image| {
+            let Some(&(index, _, size)) = expected.iter().find(|(_, id, _)| *id == window) else {
+                return false;
+            };
+
+            if size == Some(image.pixel_size()) {
+                true
+            } else {
+                skipped.push((index, image.sequence()));
+                false
+            }
+        });
+
+        for (index, seq) in skipped {
+            self.live[index].dirty = true;
+
+            if seq > 0 && self.live[index].unpresented_gate_frame == Some(seq) {
+                self.live[index].unpresented_gate_frame = None;
+                self.live[index].gate.open();
+            }
+        }
 
         if held.is_empty() {
             return;
         }
 
-        let mut presented = false;
-
         for (window, image) in held {
-            if self
-                .live
-                .iter()
-                .any(|live| !live.closed && render_id(live.id) == window)
-            {
-                image.present();
-                presented = true;
+            let size = image.pixel_size();
+            image.present();
+
+            if let Some(&(index, _, _)) = expected.iter().find(|(_, id, _)| *id == window) {
+                self.live[index].last_presented_size = Some(size);
+                self.live[index].unpresented_gate_frame = None;
             }
         }
 
-        if presented {
-            self.platform().commit_shown();
-        }
+        self.platform().commit_shown();
+    }
+
+    /// The pixel size a live window's next image is drawn at: a popup's own placed size, or the
+    /// window's surface size.
+    fn expected_pixel_size(&self, index: usize) -> Option<(u32, u32)> {
+        let id = self.live[index].id;
+        let window = self.platform.as_deref()?.window(id)?;
+        let scale = window.scale();
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+
+        let size = match &self.live[index].popup {
+            Some(popup) => (
+                (popup.frame.2 * scale - 0.01).ceil().max(1.0) as u32,
+                (popup.frame.3 * scale - 0.01).ceil().max(1.0) as u32,
+            ),
+            None => window.pixel_size(),
+        };
+
+        Some(size)
     }
 
     /// Tells the render thread how often the screen of the window refreshes, when that has changed, so
@@ -497,6 +590,7 @@ impl Run<'_> {
 
                 let spacing = super::frame_spacing(&self.live[index]);
 
+                self.live[index].unpresented_gate_frame = None;
                 self.live[index].gate.space(seconds_now(), spacing);
             }
         }

@@ -315,7 +315,7 @@ impl GlyphAtlas {
         {
             elg_core::elg_zone!("gpu submit: glyph page");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         context.checkpoint(format_args!("glyphs"));
 

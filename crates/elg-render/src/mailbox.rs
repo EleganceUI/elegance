@@ -314,6 +314,13 @@ impl<C> FrameMailbox<C> {
     /// in the same step so they are there for whoever sees `sequence` done. Progress never goes
     /// back.
     pub fn mark_done(&self, sequence: u64, results: &[FrameResult]) {
+        self.mark_done_and_wake(sequence, results, false);
+    }
+
+    /// Like [`mark_done`](Self::mark_done), and with `force_wake` calls the results waker even
+    /// when `results` is empty or the caller did not say it waits (for an image held for the UI
+    /// thread to present).
+    pub fn mark_done_and_wake(&self, sequence: u64, results: &[FrameResult], force_wake: bool) {
         let waker = {
             let mut state = self.lock();
 
@@ -322,7 +329,7 @@ impl<C> FrameMailbox<C> {
 
             self.work_done.notify_all();
 
-            let wanted = state.waiting && !results.is_empty();
+            let wanted = force_wake || (state.waiting && !results.is_empty());
 
             wanted.then(|| state.results_waker.clone()).flatten()
         };

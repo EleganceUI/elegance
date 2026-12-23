@@ -1479,3 +1479,181 @@ fn removing_a_window_drops_its_held_image_before_dropping_its_presenter() {
         vec!["held_dropped", "presenter_dropped"]
     );
 }
+
+#[test]
+fn set_hand_over_holds_every_frame_and_unasked_redraw_and_wakes_the_ui_thread() {
+    let Some(h) = start() else { return };
+    let record = h.add(1);
+    let woken = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let wakes = woken.clone();
+
+    h.mailbox.set_results_waker(Arc::new(move || {
+        wakes.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }));
+
+    // Not waiting on results: the waker must still fire whenever an image is held for the UI thread.
+    let mut ignored = Vec::new();
+    h.mailbox.take_results(&mut ignored, false);
+
+    h.mailbox.post_command(RenderCommand::SetHandOver {
+        window: WindowId(1),
+        hand_over: true,
+    });
+
+    let source = Wakes::new();
+    source.show(1, 0);
+
+    let scene = Arc::new(Scene {
+        size: Size::new(16.0, 16.0),
+        scale: 1.0,
+        background: Color::BLACK,
+        commands: vec![Command::Video(elg_render::display::VideoCommand {
+            rect: Rect::new(0.0, 0.0, 16.0, 16.0),
+            uv: Rect::new(0.0, 0.0, 1.0, 1.0),
+            source: source.clone(),
+            frame_version: 1,
+            opacity: 1.0,
+            content_mode: None,
+        })],
+    });
+
+    // `frame.hand_over` is false, yet `SetHandOver` still holds the image for the UI thread.
+    let seq = h
+        .mailbox
+        .post_frame(WindowFrame::new(WindowId(1), (16, 16), 1.0, scene));
+    h.wait(seq);
+
+    assert_eq!(count(&record), 0, "not presented directly by render thread");
+    assert!(
+        woken.load(std::sync::atomic::Ordering::SeqCst) >= 1,
+        "UI thread woken for held image"
+    );
+
+    // Size-filtered take rejects mismatched sizes without dropping the held image.
+    assert!(
+        h.thread
+            .take_held_if(WindowId(1), |img| img.pixel_size() == (32, 32))
+            .is_none()
+    );
+    let held = h
+        .thread
+        .take_held_if(WindowId(1), |img| {
+            img.pixel_size() == (16, 16) && img.sequence() == seq
+        })
+        .expect("matching held image is present");
+    held.present();
+    assert_eq!(count(&record), 1);
+
+    // An unasked background redraw (new video frame) must also be held and wake the UI thread.
+    let wakes_before = woken.load(std::sync::atomic::Ordering::SeqCst);
+    source.show(2, 255);
+
+    let deadline = Instant::now() + LONG;
+    while woken.load(std::sync::atomic::Ordering::SeqCst) == wakes_before
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+
+    assert!(
+        woken.load(std::sync::atomic::Ordering::SeqCst) > wakes_before,
+        "UI thread woken for held unasked redraw"
+    );
+    assert_eq!(
+        count(&record),
+        1,
+        "unasked redraw not presented directly by render thread"
+    );
+
+    let redraw = h
+        .thread
+        .take_held_if(WindowId(1), |img| img.pixel_size() == (16, 16))
+        .expect("unasked redraw image is held");
+    assert_eq!(redraw.sequence(), 0, "unasked redraw carries sequence 0");
+    redraw.present();
+    assert_eq!(count(&record), 2);
+}
+
+#[test]
+fn discarding_an_unpresented_held_image_notifies_presenter_and_shows_no_damage_frame() {
+    let Some(h) = start() else { return };
+    let discards = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let holds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+    struct TrackingPresenter {
+        discards: Arc<std::sync::atomic::AtomicUsize>,
+        holds: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Presenter for TrackingPresenter {
+        fn show(
+            &mut self,
+            _: &GpuContext,
+            _: &elg_render::gpu::Target,
+            _: &[elg_render::display::PixelRect],
+        ) -> elg_render::gpu::Shown {
+            elg_render::gpu::Shown::Presented
+        }
+
+        fn hold(
+            &mut self,
+            _: &GpuContext,
+            _: &elg_render::gpu::Target,
+            _: &[elg_render::display::PixelRect],
+        ) -> Result<elg_render::gpu::HeldImage, elg_render::gpu::Shown> {
+            self.holds.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(elg_render::gpu::HeldImage::new(|| {}))
+        }
+
+        fn discarded_held(&mut self) {
+            self.discards
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+
+        fn surfaces_made(&self) -> u64 {
+            1
+        }
+    }
+
+    let d = discards.clone();
+    let c = holds.clone();
+    h.mailbox.post_command(RenderCommand::AddWindow {
+        window: WindowId(8),
+        make_presenter: Box::new(move |_| {
+            Ok(Box::new(TrackingPresenter {
+                discards: d,
+                holds: c,
+            }))
+        }),
+    });
+    h.mailbox.post_command(RenderCommand::SetHandOver {
+        window: WindowId(8),
+        hand_over: true,
+    });
+
+    let scene = bar(5.0, red());
+    let seq1 = h
+        .mailbox
+        .post_frame(WindowFrame::new(WindowId(8), (16, 16), 1.0, scene.clone()));
+    h.wait(seq1);
+    assert_eq!(holds.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(discards.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    // Leave seq1 unpresented and post an identical (no-damage) frame at the same size:
+    // the render thread must notify the presenter about the discarded image and still hold a
+    // replacement image so the prior unpresented pixels are not lost.
+    let seq2 = h
+        .mailbox
+        .post_frame(WindowFrame::new(WindowId(8), (16, 16), 1.0, scene));
+    h.wait(seq2);
+
+    assert_eq!(discards.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(holds.load(std::sync::atomic::Ordering::SeqCst), 2);
+    let held = h
+        .thread
+        .take_held_if(WindowId(8), |img| {
+            img.pixel_size() == (16, 16) && img.sequence() == seq2
+        })
+        .expect("replacement image held for no-damage frame");
+    held.present();
+}

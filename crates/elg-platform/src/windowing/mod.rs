@@ -28,6 +28,7 @@ mod window;
 
 pub use hosted::DesktopLoop;
 pub use platform::WinitPlatform;
+pub use presentation::vulkan_swapchain::stats as vulkan_swapchain_stats;
 
 use crate::WindowId;
 use handler::{Handler, Shared};

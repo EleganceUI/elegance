@@ -133,6 +133,8 @@ pub struct Handles {
     /// Where the frames of the window that are shown in step with a change of the window system go, where that is not
     /// its surface (Windows).
     pub step: Option<std::sync::Arc<dyn elg_render::gpu::StepTarget>>,
+    /// Custom swapchain factory where the platform manages presentation directly (Linux Vulkan).
+    pub swapchain: Option<elg_render::gpu::SwapchainMaker>,
 }
 
 impl std::fmt::Debug for Handles {
@@ -143,6 +145,7 @@ impl std::fmt::Debug for Handles {
             .field("window", &self.window)
             .field("surface", &self.surface.is_some())
             .field("step", &self.step.is_some())
+            .field("swapchain", &self.swapchain.is_some())
             .finish()
     }
 }
@@ -158,6 +161,7 @@ impl Handles {
         unsafe { elg_render::gpu::RawWindow::new(self.display, self.window) }
             .with_source(self.surface.clone())
             .with_step(self.step.clone())
+            .with_swapchain(self.swapchain.clone())
     }
 }
 
@@ -246,6 +250,16 @@ pub trait Window {
     /// swapchain of DX12 or Vulkan must have every image that it gave presented, so an image is handed over only where
     /// this says so. False by default.
     fn hands_frames_over(&self) -> bool {
+        false
+    }
+
+    /// Whether every image of the window—including steady-state frames and background redraws—is
+    /// handed back to the thread of the window to be presented instead of being presented directly
+    /// by the render thread. On Wayland, `winit` updates `wp_viewport` destination and window
+    /// geometry on this thread as `configure` arrives; presenting from the render thread would race
+    /// those pending updates and commit an old-size buffer onto a new-size viewport. False by
+    /// default.
+    fn hands_all_frames_over(&self) -> bool {
         false
     }
 

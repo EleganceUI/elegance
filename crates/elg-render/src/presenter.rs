@@ -33,6 +33,10 @@ pub trait Presenter: Send {
     ) -> Result<HeldImage, Shown> {
         Err(self.show(context, image, damage))
     }
+
+    /// Notes that an image previously returned by [`hold`](Self::hold) was dropped without being
+    /// presented, so a swapchain that cannot discard acquired images can reconfigure itself.
+    fn discarded_held(&mut self) {}
 }
 
 impl Presenter for SurfacePresenter {
@@ -47,6 +51,10 @@ impl Presenter for SurfacePresenter {
         damage: &[PixelRect],
     ) -> Result<HeldImage, Shown> {
         SurfacePresenter::hold(self, context, image, damage).ok_or(Shown::Skipped)
+    }
+
+    fn discarded_held(&mut self) {
+        SurfacePresenter::discarded_held(self);
     }
 
     fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
