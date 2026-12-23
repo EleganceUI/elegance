@@ -330,6 +330,7 @@ fn the_view_scrolls_to_the_row_with_a_key_even_when_it_is_not_made() {
     };
 
     assert!(near(offset, 10_000.0), "{offset}");
+    assert!(near(position.offset().y, 10_000.0));
 
     // A key that is not in the list does nothing.
     position.scroll_to(5000);

@@ -18,6 +18,7 @@ use elg_animation::{Animated, Animation};
 use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{GesturePhase, Key, PointerButton};
+use elg_reactive::{DeferEffects, State, without_scope};
 use elg_render::display::{Command, RectCommand, Scroll};
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
@@ -61,6 +62,10 @@ enum Request {
         animated: bool,
     },
     End {
+        animated: bool,
+    },
+    Offset {
+        offset: Point,
         animated: bool,
     },
     /// The item of a lazy list with this key to the top, aimed at again for a few layouts, as the
@@ -151,21 +156,41 @@ impl ScrollInfo for RefCell<ScrollState> {
             state.offset_x.shift(delta);
         }
 
+        state.tell_offset();
+
         true
     }
 }
 
-/// Scrolls a scroll view from code: make one, give it to the scroll view, and call it from event
-/// handlers. Copies are of the same scroll view.
+/// Scrolls a scroll view from code, and says where it is: make one, give it to the scroll view, and call
+/// it from event handlers. Copies are of the same scroll view.
 #[derive(Clone, Default)]
 pub struct ScrollPosition {
     target: Rc<RefCell<Target>>,
 }
 
-#[derive(Default)]
 struct Target {
     state: Option<Weak<RefCell<ScrollState>>>,
     request: Option<Request>,
+    /// Where the scroll view is heading, for what reads it.
+    offset: State<Point>,
+}
+
+impl Default for Target {
+    fn default() -> Self {
+        Self {
+            state: None,
+            request: None,
+            // It lasts as long as the position, which a scope need not own.
+            offset: without_scope(|| State::new(Point::default())),
+        }
+    }
+}
+
+impl Drop for Target {
+    fn drop(&mut self) {
+        self.offset.dispose();
+    }
 }
 
 impl ScrollPosition {
@@ -191,6 +216,21 @@ impl ScrollPosition {
     /// Scrolls to the end, keeping the horizontal offset.
     pub fn scroll_to_end(&self, animated: bool) {
         self.ask(Request::End { animated });
+    }
+
+    /// Scrolls so that `offset` of the content, in points from its top left corner, is at the top left of
+    /// the view, or as near to that as it scrolls. What a lazy list above it has not made yet is as long as
+    /// the list estimates: to come back to a row of one, use [`scroll_to`](Self::scroll_to).
+    pub fn scroll_to_offset(&self, offset: Point, animated: bool) {
+        self.ask(Request::Offset { offset, animated });
+    }
+
+    /// How far the scroll view is scrolled, in points; while it glides, where it will come to rest. Reading
+    /// it depends on it. It is zero until the scroll view is laid out, and stays as it was once that is gone.
+    pub fn offset(&self) -> Point {
+        let offset = self.target.borrow().offset;
+
+        offset.get()
     }
 
     fn ask(&self, request: Request) {
@@ -377,8 +417,20 @@ impl ScrollState {
         self.offset_y.set(target.y, animation);
         // At the end: it follows the end as the content grows.
         self.pinned = target.y >= max.y - 0.5;
+        self.tell_offset();
 
         true
+    }
+
+    /// Tells what reads the offset of the scroll position where the view is heading. The effects of it wait,
+    /// as this is called while the state of the view is borrowed.
+    fn tell_offset(&self) {
+        if let Some(position) = &self.position {
+            let offset = position.target.borrow().offset;
+            let _later = DeferEffects::new();
+
+            offset.set(self.target);
+        }
     }
 
     fn show_indicators(&mut self) {
@@ -502,6 +554,9 @@ impl ScrollState {
             }
             Request::End { animated } => {
                 self.scroll_to(Point::new(self.target.x, max.y), how(animated));
+            }
+            Request::Offset { offset, animated } => {
+                self.scroll_to(offset, how(animated));
             }
             // Done where the lists inside can be asked.
             Request::Item { .. } => {}
@@ -784,6 +839,7 @@ impl ElementKind for ScrollElement {
         }
 
         self.aim_at_item(layout, content, bounds);
+        self.state.borrow().tell_offset();
 
         // The lists inside decide which rows to make by what shows: invalidate them before placing
         // `content` whenever the viewport size OR programmatic scroll target changed, because

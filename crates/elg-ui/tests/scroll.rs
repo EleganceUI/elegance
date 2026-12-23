@@ -8,7 +8,7 @@ use elg_animation::set_frame_time;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
 use elg_platform::Key;
-use elg_reactive::State;
+use elg_reactive::{Scope, State, effect};
 use elg_render::display::{Command, RectCommand, Scroll};
 use elg_ui::{
     EventExt, If, KeyKind, ScrollAxes, ScrollEvent, ScrollPosition, ScrollView, VStack, ViewExt,
@@ -561,4 +561,149 @@ fn a_view_that_shrinks_its_content_is_held_in_range() {
     window.relayout();
 
     assert_eq!(offset(&window).y, 100.0);
+}
+
+#[test]
+fn a_scroll_position_scrolls_to_an_offset_as_far_as_the_view_scrolls() {
+    let position = ScrollPosition::new();
+
+    position.scroll_to_offset(Point::new(0.0, 120.0), false);
+
+    let window = Window::sized(
+        ScrollView::new(square().frame(20.0, 400.0)).position(position.clone()),
+        20.0,
+        100.0,
+    );
+
+    assert_eq!(offset(&window).y, 120.0, "asked before it was built");
+
+    // It scrolls up and down only, over 300 points.
+    for (asked, reached) in [
+        (Point::new(50.0, 80.5), 80.5),
+        (Point::new(0.0, 1000.0), 300.0),
+        (Point::new(0.0, -10.0), 0.0),
+        (Point::new(0.0, f32::INFINITY), 300.0),
+        (Point::new(f32::NAN, f32::NAN), 0.0),
+    ] {
+        position.scroll_to_offset(asked, false);
+        window.relayout();
+
+        assert_eq!(position.offset(), Point::new(0.0, reached), "{asked:?}");
+        assert!(
+            near(scrolls(&window, 2.0)[0].offset.y, reached),
+            "{asked:?}"
+        );
+    }
+
+    position.scroll_to_offset(Point::new(0.0, 200.0), true);
+    window.relayout();
+
+    assert_eq!(offset(&window).y, 0.0, "it glides");
+    assert_eq!(position.offset().y, 200.0, "to there");
+
+    set_frame_time(100.0);
+    assert_eq!(offset(&window).y, 200.0);
+    set_frame_time(0.0);
+}
+
+#[test]
+fn what_reads_the_offset_is_told_of_each_change_and_of_nothing_else() {
+    let position = ScrollPosition::new();
+    let more = State::new(true);
+    let seen = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let mut window = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(square().frame(20.0, 200.0))
+                .child(If::new(more, square().frame(20.0, 200.0))),
+        )
+        .position(position.clone()),
+        20.0,
+        100.0,
+    );
+    let scope = Scope::new();
+
+    scope.run(|| {
+        let (position, seen) = (position.clone(), seen.clone());
+
+        effect(move || seen.borrow_mut().push(position.offset().y));
+    });
+
+    wheel(&mut window, 0.0, 30.0, true);
+    window.frame();
+    wheel(&mut window, 0.0, 1000.0, true);
+    window.frame();
+
+    // It is at the end already.
+    wheel(&mut window, 0.0, 10.0, true);
+    window.frame();
+    assert_eq!(*seen.borrow(), [0.0, 30.0, 300.0]);
+
+    // The content is 200 tall now, and the view is held in range.
+    more.set(false);
+    window.frame();
+    window.relayout();
+    window.frame();
+    assert_eq!(*seen.borrow(), [0.0, 30.0, 300.0, 100.0]);
+}
+
+#[test]
+fn an_offset_that_is_read_can_scroll_another_view_along() {
+    let (left, right) = (ScrollPosition::new(), ScrollPosition::new());
+    let side = |position: &ScrollPosition| {
+        ScrollView::new(square().frame(20.0, 400.0))
+            .position(position.clone())
+            .frame(20.0, 100.0)
+    };
+    let mut window = Window::sized(
+        elg_ui::HStack::new()
+            .spacing(0.0)
+            .child(side(&left))
+            .child(side(&right)),
+        40.0,
+        100.0,
+    );
+    let scope = Scope::new();
+
+    scope.run(|| {
+        let (left, right) = (left.clone(), right.clone());
+
+        effect(move || right.scroll_to_offset(left.offset(), false));
+    });
+
+    wheel(&mut window, 0.0, 70.0, true);
+    window.frame();
+    window.relayout();
+
+    let drawn: Vec<f32> = scrolls(&window, 1.0)
+        .iter()
+        .map(|scroll| scroll.offset.y)
+        .collect();
+
+    assert_eq!(drawn, [70.0, 70.0]);
+}
+
+#[test]
+fn a_position_keeps_the_offset_of_a_view_that_is_gone_to_give_it_to_the_next() {
+    let position = ScrollPosition::new();
+    let view = || {
+        Window::sized(
+            ScrollView::new(square().frame(20.0, 400.0)).position(position.clone()),
+            20.0,
+            100.0,
+        )
+    };
+
+    {
+        let mut window = view();
+
+        wheel(&mut window, 0.0, 90.0, true);
+    }
+
+    assert_eq!(position.offset().y, 90.0);
+
+    position.scroll_to_offset(position.offset(), false);
+
+    assert_eq!(offset(&view()).y, 90.0);
 }
