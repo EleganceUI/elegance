@@ -22,10 +22,30 @@ pub fn modifiers_from(shift: bool, control: bool, alt: bool, meta: bool) -> Modi
     }
 }
 
+/// The character that a key makes without Shift, where `typed` is what a US keyboard makes with it. In another
+/// layout the page has no way to know, and it is `typed`.
+fn without_shift(code: &str, typed: char) -> char {
+    match (code, typed) {
+        ("Backquote", '~') => '`',
+        ("Minus", '_') => '-',
+        ("Equal", '+') => '=',
+        ("BracketLeft", '{') => '[',
+        ("BracketRight", '}') => ']',
+        ("Backslash", '|') => '\\',
+        ("Semicolon", ':') => ';',
+        ("Quote", '"') => '\'',
+        ("Comma", '<') => ',',
+        ("Period", '>') => '.',
+        ("Slash", '?') => '/',
+        _ => typed,
+    }
+}
+
 /// The key that `KeyboardEvent.key` (what it means in the layout of the user) and `.code` (where it
 /// is on the keyboard) say. A letter is told by what it means, so that it is the letter that is
 /// typed in any layout that has one; a digit by where it is, so that Shift+1 is still the 1 of the row
-/// of digits. The keys of the keypad, but Enter, and the modifier keys, are `Unknown`.
+/// of digits; and punctuation by what it means, where Shift+/ of a US keyboard is still `/`. The keys of the
+/// keypad, but Enter, and the modifier keys, are `Unknown`.
 pub fn key_from_dom(code: &str, key: &str) -> Key {
     if let Some(digit) = code
         .strip_prefix("Digit")
@@ -44,6 +64,10 @@ pub fn key_from_dom(code: &str, key: &str) -> Key {
 
         if only.is_ascii_alphabetic() {
             return Key::Letter(only.to_ascii_uppercase());
+        }
+
+        if only.is_ascii_punctuation() && !code.starts_with("Numpad") {
+            return Key::Symbol(without_shift(code, only));
         }
     }
 
@@ -255,6 +279,35 @@ mod tests {
         // The keys of the keypad but Enter are not told.
         assert_eq!(key_from_dom("Numpad5", "5"), Key::Unknown);
         assert_eq!(key_from_dom("NumpadEnter", "Enter"), Key::Enter);
+    }
+
+    #[test]
+    fn punctuation_is_told_by_what_it_means_without_shift() {
+        for (code, plain, shifted) in [
+            ("Backquote", "`", "~"),
+            ("Minus", "-", "_"),
+            ("Equal", "=", "+"),
+            ("BracketLeft", "[", "{"),
+            ("BracketRight", "]", "}"),
+            ("Backslash", "\\", "|"),
+            ("Semicolon", ";", ":"),
+            ("Quote", "'", "\""),
+            ("Comma", ",", "<"),
+            ("Period", ".", ">"),
+            ("Slash", "/", "?"),
+        ] {
+            let expected = Key::Symbol(plain.chars().next().unwrap());
+
+            assert_eq!(key_from_dom(code, plain), expected);
+            assert_eq!(key_from_dom(code, shifted), expected);
+        }
+
+        // On a German keyboard this key makes "-", and Shift+7 makes "/".
+        assert_eq!(key_from_dom("Slash", "-"), Key::Symbol('-'));
+        assert_eq!(key_from_dom("Digit7", "/"), Key::Digit(7));
+        // A letter that is not Latin is no punctuation, and the keypad is not told.
+        assert_eq!(key_from_dom("Semicolon", "\u{f6}"), Key::Unknown);
+        assert_eq!(key_from_dom("NumpadDivide", "/"), Key::Unknown);
     }
 
     #[test]

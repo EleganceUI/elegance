@@ -68,7 +68,8 @@ pub enum GesturePhase {
     Cancelled,
 }
 
-/// A key by what it means in the layout the user has, without the modifiers: Shift+1 is `Digit(1)`.
+/// A key by what it means in the layout the user has, without the modifiers: Shift+1 is `Digit(1)`, and
+/// Shift+/ is `Symbol('/')`.
 /// Keys that are not here, and the modifier keys themselves, are `Unknown`; a modifier key goes with
 /// the state of [`Modifiers`] it makes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +78,13 @@ pub enum Key {
     Letter(char),
     /// A digit of the row above the letters, 0 to 9.
     Digit(u8),
+    /// A key that types ASCII punctuation when no modifier is held: `Symbol('/')`, `Symbol('[')`. A layout that
+    /// has the character only with Shift has no such key: `/` is on the 7 of a German keyboard, which is
+    /// `Digit(7)` there.
+    ///
+    /// In a browser with Shift held, a key of a layout other than the US one can be told by the character that
+    /// it makes with Shift, since a page is not told what it makes without.
+    Symbol(char),
     /// A function key, 1 to 12.
     Function(u8),
     Enter,

@@ -436,6 +436,17 @@ dots! {
     digit7 { Key => Key::Digit(7) }
     digit8 { Key => Key::Digit(8) }
     digit9 { Key => Key::Digit(9) }
+    backquote { Key => Key::Symbol('`') }
+    minus { Key => Key::Symbol('-') }
+    equal { Key => Key::Symbol('=') }
+    left_bracket { Key => Key::Symbol('[') }
+    right_bracket { Key => Key::Symbol(']') }
+    backslash { Key => Key::Symbol('\\') }
+    semicolon { Key => Key::Symbol(';') }
+    quote { Key => Key::Symbol('\'') }
+    comma { Key => Key::Symbol(',') }
+    period { Key => Key::Symbol('.') }
+    slash { Key => Key::Symbol('/') }
     f1 { Key => Key::Function(1) }
     f2 { Key => Key::Function(2) }
     f3 { Key => Key::Function(3) }

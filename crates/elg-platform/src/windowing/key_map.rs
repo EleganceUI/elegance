@@ -119,6 +119,7 @@ pub(crate) fn key_of(key: &WinitKey, location: KeyLocation) -> Key {
                 (Some(c), None) if c.is_ascii_alphabetic() => Key::Letter(c.to_ascii_uppercase()),
                 (Some(c), None) if c.is_ascii_digit() => Key::Digit(c as u8 - b'0'),
                 (Some(' '), None) => Key::Space,
+                (Some(c), None) if c.is_ascii_punctuation() => Key::Symbol(c),
                 _ => Key::Unknown,
             }
         }
@@ -765,7 +766,18 @@ mod tests {
         assert_eq!(key_of(&character("A"), standard), Key::Letter('A'));
         assert_eq!(key_of(&character("7"), standard), Key::Digit(7));
         assert_eq!(key_of(&character(" "), standard), Key::Space);
-        assert_eq!(key_of(&character("!"), standard), Key::Unknown);
+        // The key of a French keyboard; Shift+1 comes as the 1 that it is without Shift.
+        assert_eq!(key_of(&character("!"), standard), Key::Symbol('!'));
+
+        for symbol in "`-=[]\\;',./".chars() {
+            assert_eq!(
+                key_of(&character(&symbol.to_string()), standard),
+                Key::Symbol(symbol)
+            );
+        }
+
+        assert_eq!(key_of(&character("\u{f6}"), standard), Key::Unknown);
+        assert_eq!(key_of(&character("/"), KeyLocation::Numpad), Key::Unknown);
         assert_eq!(key_of(&character("ab"), standard), Key::Unknown);
         assert_eq!(key_of(&character("я"), standard), Key::Unknown);
         assert_eq!(key_of(&character("7"), KeyLocation::Numpad), Key::Unknown);

@@ -332,6 +332,7 @@ fn key_name(key: Key) -> String {
     match key {
         Key::Letter(c) => c.to_string(),
         Key::Digit(d) => d.to_string(),
+        Key::Symbol(c) => c.to_string(),
         Key::Function(n) => format!("F{n}"),
         Key::Enter => "Enter".to_owned(),
         Key::Escape => "Esc".to_owned(),
@@ -971,8 +972,10 @@ mod tests {
     fn a_shortcut_is_written_with_apples_symbols_in_apples_order_or_with_words() {
         let redo = shortcut(Key::Letter('Z'), false, false, true, true);
         let every = shortcut(Key::Function(5), true, true, true, true);
+        let comment = shortcut(Key::Symbol('/'), false, false, false, true);
 
         assert_eq!(shortcut_text_for(&redo, true), "⇧⌘Z");
+        assert_eq!(shortcut_text_for(&comment, true), "⌘/");
         assert_eq!(shortcut_text_for(&every, true), "⌃⌥⇧⌘F5");
         assert_eq!(
             shortcut_text_for(&every, false).replace("Win+", "Super+"),

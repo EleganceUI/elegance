@@ -696,7 +696,7 @@ impl Editor {
         let shortcut = (modifiers.control && !modifiers.alt) || modifiers.super_key;
         let printable = matches!(
             event.key,
-            Key::Letter(_) | Key::Digit(_) | Key::Space | Key::Unknown
+            Key::Letter(_) | Key::Digit(_) | Key::Symbol(_) | Key::Space | Key::Unknown
         );
 
         KeyOutcome {
