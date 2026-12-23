@@ -401,6 +401,14 @@ impl<'a> Layout<'a> {
         if priority.is_nan() { 0.0 } else { priority }
     }
 
+    /// The size that the view in `id`'s place keeps as a pane of a split view; see
+    /// [`ElementKind::pane_size`](crate::tree::ElementKind::pane_size).
+    pub fn pane_size(&mut self, id: ElementId) -> Option<elg_reactive::Binding<Option<f32>>> {
+        self.tree
+            .with_taken(id, |tree, kind| kind.pane_size(&mut Layout::new(tree), id))
+            .flatten()
+    }
+
     /// What a grid reads of the view in `id`'s place; see [`ElementKind::grid_cell`](crate::tree::ElementKind::grid_cell).
     pub fn grid_cell(&mut self, id: ElementId) -> crate::stacks::grid_view::GridCell {
         self.tree

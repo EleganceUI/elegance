@@ -10,6 +10,7 @@ use crate::view::update::update_only_child;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, EdgeInsets, Edges, Point, ProposedSize, Rect, Size};
+use elg_reactive::Binding;
 use std::rc::Rc;
 
 /// The view a modifier wraps, as the modifier sees it. It names an element of the pass it was
@@ -98,6 +99,11 @@ pub trait LayoutModifier: 'static {
         None
     }
 
+    /// The size that the modified view keeps as a pane of a split view, which otherwise is its content's.
+    fn pane_size(&self) -> Option<Binding<Option<f32>>> {
+        None
+    }
+
     /// What a grid reads of the view that it adds to what its content has.
     fn grid_cell(&self) -> Option<crate::stacks::grid_view::GridCell> {
         None
@@ -167,6 +173,21 @@ impl ElementKind for LayoutModifierElement {
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+    }
+
+    fn pane_size(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> Option<Binding<Option<f32>>> {
+        let mut own = None;
+
+        // Its answer is app code: a panic is reported and counts as none.
+        run_app_code(AppCode::Layout, || own = self.modifier.pane_size());
+
+        own.or_else(|| {
+            Self::content(layout, id).and_then(|content| layout.pane_size(content.element()))
+        })
     }
 
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
@@ -463,6 +484,18 @@ impl ElementKind for PaddingElement {
             .first()
             .copied()
             .map_or_else(Default::default, |content| layout.grid_cell(content))
+    }
+
+    fn pane_size(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> Option<Binding<Option<f32>>> {
+        layout
+            .children(id)
+            .first()
+            .copied()
+            .and_then(|content| layout.pane_size(content))
     }
 
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {

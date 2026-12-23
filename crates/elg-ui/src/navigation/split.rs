@@ -1,6 +1,7 @@
 //! Split views: panes side by side, or one above the other, with a divider between each two that
 //! can be dragged, and the navigation split view made of them.
 
+use crate::controls::control::IntoBinding;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::event_element::handler_ref;
@@ -11,16 +12,17 @@ use crate::events::{
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, LayoutModifier, ViewExt};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::transition::TransitionExt;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Transition;
-use elg_core::throw_usage;
+use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, Axis, CornerRadii, Edges, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::PointerButton;
+use elg_reactive::{Binding, Tracker, tracker};
 use elg_render::display::{Clip, Command, RectCommand};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -110,6 +112,10 @@ struct SplitState {
     dividers: Vec<ElementId>,
     /// The size each pane keeps unless the room says otherwise: where it started or was dragged.
     preferred: HashMap<ElementId, f32>,
+    /// The sizes of the panes that were given one with [`PaneExt::pane_size`].
+    given: HashMap<ElementId, Binding<Option<f32>>>,
+    /// Tells when what was read of the sizes that were given changes.
+    reads: Tracker,
     sizes: Vec<f32>,
     /// The sizes when the divider that is dragged was pressed.
     drag_sizes: Vec<f32>,
@@ -220,10 +226,16 @@ impl SplitState {
     }
 
     /// The divider `index`, between that pane and the next, was dragged by `offset` from where the
-    /// press began. Only the two panes next to it change.
-    fn drag(&mut self, layout: &mut Layout<'_>, divider: usize, offset: f32) {
+    /// press began. Only the two panes next to it change. Returns the sizes to write for those that were
+    /// given one.
+    fn drag(
+        &mut self,
+        layout: &mut Layout<'_>,
+        divider: usize,
+        offset: f32,
+    ) -> Vec<(Binding<Option<f32>>, f32)> {
         if divider + 1 >= self.panes.len() || self.drag_sizes.len() != self.panes.len() {
-            return;
+            return Vec::new();
         }
 
         let across = Some(self.across);
@@ -238,8 +250,50 @@ impl SplitState {
             0.0
         };
 
-        self.preferred.insert(self.panes[divider], a + delta);
-        self.preferred.insert(self.panes[divider + 1], b - delta);
+        let mut written = Vec::new();
+
+        for (pane, size) in [
+            (self.panes[divider], a + delta),
+            (self.panes[divider + 1], b - delta),
+        ] {
+            self.preferred.insert(pane, size);
+
+            if let Some(given) = self.given.get(&pane) {
+                written.push((*given, size));
+            }
+        }
+
+        written
+    }
+
+    /// Takes the sizes that panes were given, and is told when they change. A pane whose size is none, or no
+    /// size, is at its ideal one.
+    fn read_given(&mut self, layout: &mut Layout<'_>, across: f32) {
+        self.given = self
+            .panes
+            .iter()
+            .filter_map(|pane| Some((*pane, layout.pane_size(*pane)?)))
+            .collect();
+
+        let sizes: Vec<(ElementId, Option<f32>)> = self.reads.track(|| {
+            self.given
+                .iter()
+                .map(|(pane, given)| {
+                    let mut size = None;
+
+                    // The binding is the app's: one that panics is reported and counts as none.
+                    run_app_code(AppCode::Layout, || size = given.get());
+
+                    (*pane, size.filter(|size| size.is_finite()))
+                })
+                .collect()
+        });
+
+        for (pane, size) in sizes {
+            let size = size.unwrap_or_else(|| limits(layout, self.axis, pane, Some(across)).ideal);
+
+            self.preferred.insert(pane, size);
+        }
     }
 }
 
@@ -303,8 +357,15 @@ impl EventHandler for DividerHandler {
                     let shared = self.shared.clone();
                     let index = self.index;
 
-                    tree.layout(|layout| shared.borrow_mut().drag(layout, index, offset));
+                    let written =
+                        tree.layout(|layout| shared.borrow_mut().drag(layout, index, offset));
+
                     tree.invalidate_layout(id);
+
+                    // The app hears of it with nothing borrowed, as what it does may come back here.
+                    for (given, size) in written {
+                        given.set(Some(size));
+                    }
                 }
 
                 redraw
@@ -516,6 +577,8 @@ impl ElementKind for SplitElement {
         state.panes = panes;
         state.across = across;
 
+        state.read_given(layout, across);
+
         for pane in state.panes.clone() {
             if let std::collections::hash_map::Entry::Vacant(entry) = state.preferred.entry(pane) {
                 entry.insert(limits(layout, axis, pane, Some(across)).ideal);
@@ -663,12 +726,22 @@ impl ViewNode for SplitNode {
             color: Color::CLEAR,
             active: Color::CLEAR,
         };
+        // The sizes that panes were given are read as they are laid out: when one changes, they are laid out again.
+        let element: Rc<Cell<Option<ElementId>>> = Rc::default();
+        let (tree, slot) = (context.tree().downgrade(), element.clone());
+        let reads = tracker(move || {
+            if let (Some(id), Some(tree)) = (slot.get(), tree.upgrade()) {
+                tree.invalidate_layout(id);
+            }
+        });
         let shared: Shared = Rc::new(RefCell::new(SplitState {
             axis: self.axis,
             look,
             panes: Vec::new(),
             dividers: Vec::new(),
             preferred: HashMap::new(),
+            given: HashMap::new(),
+            reads,
             sizes: Vec::new(),
             drag_sizes: Vec::new(),
             across: 0.0,
@@ -680,6 +753,7 @@ impl ViewNode for SplitNode {
         });
 
         shared.borrow_mut().id = Some(id);
+        element.set(Some(id));
 
         // The look of the dividers follows the environment.
         context.bind(
@@ -772,6 +846,51 @@ fn fit_dividers(tree: &TreeRef, id: ElementId, shared: &Shared, environment: &En
     tree.invalidate_layout(id);
 }
 
+/// Says what size a view keeps as a pane.
+struct PaneSizeModifier(Binding<Option<f32>>);
+
+impl LayoutModifier for PaneSizeModifier {
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        content.size_that_fits(layout, proposal)
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        content.place(layout, Point::new(bounds.x, bounds.y), proposal);
+    }
+
+    fn pane_size(&self) -> Option<Binding<Option<f32>>> {
+        Some(self.0)
+    }
+}
+
+/// The modifiers that say what a split view is to do with a pane.
+#[crate::dot_helpers]
+pub trait PaneExt: IntoView + Sized {
+    /// The size of the view as a pane of an [`HSplitView`] (its width) or a [`VSplitView`] (its height), in points.
+    /// None is its ideal size. Dragging a divider writes the sizes of the panes on both sides of it, so an app can
+    /// save them and give them back, and setting it moves the dividers.
+    ///
+    /// It is the size that the pane has when there is room for it: it is held to what the pane can be, and what the
+    /// window gains or loses goes to a pane as [`HSplitView`] says, without being written. A pane that is hidden by
+    /// an `If` and shown again has the size that it had.
+    fn pane_size(self, size: impl IntoBinding<Option<f32>>) -> View {
+        self.layout_modifier(PaneSizeModifier(size.into_binding()))
+    }
+}
+
+impl<V: IntoView> PaneExt for V {}
+
 macro_rules! split_view {
     ($name:ident, $axis:expr, $doc:literal) => {
         #[doc = $doc]
@@ -829,7 +948,7 @@ split_view!(
     "Panes from left to right, with a divider between each two that can be dragged. A pane is at \
      its ideal size at first, and then where it was dragged; what the window gains or loses goes \
      to the pane with the highest layout priority, and to the last of equals, up to what it can \
-     be."
+     be. [`PaneExt::pane_size`] reads and sets the size of a pane."
 );
 split_view!(
     VSplitView,

@@ -1031,6 +1031,18 @@ impl crate::tree::ElementKind for ListBoxElement {
             .map_or_else(Default::default, |content| layout.grid_cell(content))
     }
 
+    fn pane_size(
+        &mut self,
+        layout: &mut crate::layout::Layout<'_>,
+        id: ElementId,
+    ) -> Option<elg_reactive::Binding<Option<f32>>> {
+        layout
+            .children(id)
+            .first()
+            .copied()
+            .and_then(|content| layout.pane_size(content))
+    }
+
     fn layout_priority(&mut self, layout: &mut crate::layout::Layout<'_>, id: ElementId) -> f32 {
         layout
             .children(id)

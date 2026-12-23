@@ -94,6 +94,14 @@ impl ElementKind for DecorationElement {
             .map_or_else(Default::default, |(content, _)| layout.grid_cell(content))
     }
 
+    fn pane_size(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> Option<elg_reactive::Binding<Option<f32>>> {
+        Self::parts(layout, id).and_then(|(content, _)| layout.pane_size(content))
+    }
+
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
         Self::parts(layout, id).map_or(0.0, |(content, _)| layout.layout_priority(content))
     }

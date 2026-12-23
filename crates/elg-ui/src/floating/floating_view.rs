@@ -411,6 +411,14 @@ impl ElementKind for FloatingAnchor {
         Self::content(layout, id).map_or_else(Default::default, |content| layout.grid_cell(content))
     }
 
+    fn pane_size(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+    ) -> Option<elg_reactive::Binding<Option<f32>>> {
+        Self::content(layout, id).and_then(|content| layout.pane_size(content))
+    }
+
     fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
         Self::content(layout, id).map_or(0.0, |content| layout.layout_priority(content))
     }
