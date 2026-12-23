@@ -139,8 +139,8 @@ fn FlowTab() -> impl IntoView {
                     (HorizontalAlignment::Trailing, "Trailing"),
                 ])
 
-                match align_value.get() {
-                    row_align => HFlow(spacing: 8, line_spacing: 8, line_alignment: row_align) {
+                match (align_value.get(), width_value.get().round() as i32) {
+                    (row_align, w) => HFlow(spacing: 8, line_spacing: 8, line_alignment: row_align) {
                         ForEach(items.clone(), id: |item| item.0) { item in
                             Text(item.0)
                                 .frame(width: item.1, height: 30)
@@ -149,9 +149,13 @@ fn FlowTab() -> impl IntoView {
                         }
                     }
                     .padding(12)
-                    .frame_size(
-                        Prop::from_fn(move || Size::new(width_value.get(), 140.0)),
-                        .top_leading,
+                    .frame(
+                        width: w as f32,
+                        alignment: match row_align {
+                            HorizontalAlignment::Leading => Alignment::TOP_LEADING,
+                            HorizontalAlignment::Center => Alignment::TOP,
+                            HorizontalAlignment::Trailing => Alignment::TOP_TRAILING,
+                        },
                     )
                     .background_in(.surface, Shape::rounded_rectangle(8.0))
                     .overlay(Shape::rounded_rectangle(8.0).stroke_border(.outline, 1.0)),
