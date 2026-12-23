@@ -536,6 +536,9 @@ impl GpuContext {
             new_native_instance(options.prefer_software)
         };
 
+        #[cfg(target_arch = "wasm32")]
+        let surface = make_surface(&instance);
+        #[cfg(not(target_arch = "wasm32"))]
         let mut surface = make_surface(&instance);
         let adapter = {
             let _zone = elg_core::profile::Zone::new("pick the GPU adapter");

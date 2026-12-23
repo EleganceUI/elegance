@@ -28,6 +28,7 @@ impl App {
             menu_bar: self.menu_bar.clone(),
             desktop: RefCell::new(self.desktop.take()),
             inspector: std::cell::Cell::new(self.inspector.get()),
+            perf_overlay: std::cell::Cell::new(self.perf_overlay.get()),
             running: std::cell::Cell::new(false),
             first_frame_timeout: std::cell::Cell::new(self.first_frame_timeout.get()),
             frame_clock: std::cell::Cell::new(self.frame_clock.get()),
