@@ -370,3 +370,43 @@ fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
     let (width, height) = size_of(view.into_view());
     assert!(width > 0.0 && height > 0.0, "({width}, {height})");
 }
+
+#[test]
+fn range_slider_combo_box_color_picker_and_table_work_in_the_dsl() {
+    #[derive(Clone, PartialEq)]
+    struct Entry {
+        id: usize,
+        name: String,
+    }
+
+    let interval = State::new(10.0..=90.0_f32);
+    let font = State::new(String::from("Inter"));
+    let tint = State::new(Color::rgb(0.2, 0.5, 0.9));
+    let rows = vec![
+        Entry {
+            id: 1,
+            name: "Alpha".into(),
+        },
+        Entry {
+            id: 2,
+            name: "Beta".into(),
+        },
+    ];
+
+    let view = elg! {
+        VStack(spacing: 8) {
+            RangeSlider(interval).min(0.0).max(100.0).step(5.0).min_distance(10.0)
+            ComboBox("Font", font, ["Inter", "JetBrains Mono"])
+            ColorPicker("Tint", tint)
+            Table(rows, |e: &Entry| e.id) {
+                TableColumn("Name", |e: &Entry| Text(e.name.clone()))
+                    .width(TableWidth::Flex(1.0))
+                    .sort_by(|a, b| a.name.cmp(&b.name))
+            }
+            .frame(height: 120)
+        }
+    };
+
+    let (width, height) = size_of(view.into_view());
+    assert!(width > 0.0 && height > 0.0, "({width}, {height})");
+}

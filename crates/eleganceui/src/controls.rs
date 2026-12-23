@@ -6,17 +6,20 @@ use crate::images::IntoImage;
 use elg_core::throw_usage;
 use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
 use elg_media::{Camera, VideoFeed, VideoPlayer};
+use elg_paint::Color;
 use elg_reactive::{Binding, State};
 use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
-    CameraView, Capsule, Checkbox, Circle, DisclosureGroup, Grid, GridItem, GridRow, HGrid,
-    HSplitView, Image, IntoBinding, IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack,
-    Link, Menu, MenuButton, MenuItem, NavigationSplitView, NavigationStack, Number, NumberInput,
-    Picker, Progress, ScrollView, Separator, Slider, StackSeparators, Stepper, Submenu, Tab,
-    TabView, TextArea, TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView,
-    VideoView, View, WindowControls, canvas,
+    CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, DisclosureGroup, Grid, GridItem,
+    GridRow, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel, IntoProp, IntoView,
+    Label, LazyHStack, LazyVStack, Link, Menu, MenuButton, MenuItem, NavigationSplitView,
+    NavigationStack, Number, NumberInput, Picker, Progress, RangeSlider, ScrollView, Separator,
+    Slider, StackSeparators, Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea,
+    TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View,
+    WindowControls, canvas,
 };
+use std::ops::RangeInclusive;
 
 /// `WindowControls()` of the DSL: the buttons of a custom title bar, with the options of the
 /// builder (`WindowControls::new().minimize(false)`) where they are wanted.
@@ -712,5 +715,108 @@ impl<T: 'static> ElgChildren for Tab<T> {
 
     fn elg_children(self, children: Vec<View>) -> Tab<T> {
         self.content(single(children))
+    }
+}
+
+/// What a `RangeSlider` of the DSL edits: a state or binding of `RangeInclusive<f32>` or `(f32, f32)`.
+pub trait RangeSliderSource {
+    fn into_range_slider(self) -> RangeSlider;
+}
+
+impl RangeSliderSource for State<RangeInclusive<f32>> {
+    fn into_range_slider(self) -> RangeSlider {
+        RangeSlider::new(self)
+    }
+}
+
+impl RangeSliderSource for Binding<RangeInclusive<f32>> {
+    fn into_range_slider(self) -> RangeSlider {
+        RangeSlider::new(self)
+    }
+}
+
+impl RangeSliderSource for State<(f32, f32)> {
+    fn into_range_slider(self) -> RangeSlider {
+        RangeSlider::tuple(self)
+    }
+}
+
+impl RangeSliderSource for Binding<(f32, f32)> {
+    fn into_range_slider(self) -> RangeSlider {
+        RangeSlider::tuple(self)
+    }
+}
+
+impl<S: RangeSliderSource> ElgNew<(S,)> for RangeSlider {
+    type Out = RangeSlider;
+
+    fn elg_new((range,): (S,)) -> RangeSlider {
+        range.into_range_slider()
+    }
+}
+
+/// `ComboBox("Placeholder", value, options)` of the DSL.
+impl<P, B, I, S> ElgNew<(P, B, I)> for ComboBox
+where
+    P: IntoProp<String>,
+    B: IntoBinding<String>,
+    I: IntoIterator<Item = S>,
+    S: Into<String>,
+{
+    type Out = ComboBox;
+
+    fn elg_new((placeholder, value, options): (P, B, I)) -> ComboBox {
+        ComboBox::new(placeholder, value, options)
+    }
+}
+
+/// `ColorPicker(color)` and `ColorPicker("Label", color)` of the DSL.
+impl<B: IntoBinding<Color>> ElgNew<(B,)> for ColorPicker {
+    type Out = ColorPicker;
+
+    fn elg_new((color,): (B,)) -> ColorPicker {
+        ColorPicker::unlabeled(color)
+    }
+}
+
+impl<L: IntoLabel, B: IntoBinding<Color>> ElgNew<(L, B)> for ColorPicker {
+    type Out = ColorPicker;
+
+    fn elg_new((label, color): (L, B)) -> ColorPicker {
+        ColorPicker::new(label, color)
+    }
+}
+
+/// `Table(items, id) { TableColumn(...) }` of the DSL.
+impl<T, P, K, F> ElgNew<(P, F)> for Table<T>
+where
+    T: Clone + PartialEq + 'static,
+    P: IntoProp<Vec<T>>,
+    K: IntoItemKey,
+    F: Fn(&T) -> K + 'static,
+{
+    type Out = Table<T>;
+
+    fn elg_new((items, id): (P, F)) -> Table<T> {
+        Table::new(items, id)
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> ElgChildren for Table<T> {
+    type Out = Table<T>;
+
+    fn elg_children(self, children: Vec<View>) -> Table<T> {
+        self.columns(children)
+    }
+}
+
+/// `TableColumn("Title", |row: &T| ...)` inside a `Table`.
+impl<T: 'static, S: Into<String>, V: IntoView, F: Fn(&T) -> V + 'static> ElgNew<(S, F)>
+    for TableColumn<T>
+{
+    type Out = TableColumn<T>;
+
+    fn elg_new((title, cell): (S, F)) -> TableColumn<T> {
+        TableColumn::new(title, cell)
     }
 }

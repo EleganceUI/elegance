@@ -40,6 +40,14 @@ pub use controls::checkbox::{
     AnyCheckboxStyle, BoxCheckboxStyle, Checkbox, CheckboxConfiguration, CheckboxExt,
     CheckboxStyle, CheckboxStyleKey,
 };
+pub use controls::color_picker::{
+    AnyColorPickerStyle, ColorPicker, ColorPickerConfiguration, ColorPickerExt, ColorPickerStyle,
+    ColorPickerStyleKey, DefaultColorPickerStyle,
+};
+pub use controls::combo_box::{
+    AnyComboBoxStyle, ComboBox, ComboBoxConfiguration, ComboBoxExt, ComboBoxStyle,
+    ComboBoxStyleKey, DefaultComboBoxStyle,
+};
 pub use controls::control::IntoBinding;
 pub use controls::disclosure::{
     AnyDisclosureGroupStyle, DefaultDisclosureGroupStyle, DisclosureGroup,
@@ -63,6 +71,10 @@ pub use controls::progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
     ProgressConfiguration, ProgressExt, ProgressStyle, ProgressStyleKey, RING_PERIOD,
 };
+pub use controls::range_slider::{
+    AnyRangeSliderStyle, KnobRangeSliderStyle, RangeSlider, RangeSliderConfiguration,
+    RangeSliderExt, RangeSliderStyle, RangeSliderStyleKey, RangeThumb,
+};
 pub use controls::row_selection::{
     AnyRowStyle, HighlightRowStyle, PlainRowStyle, RowConfiguration, RowSelectedKey, RowStyle,
     RowStyleExt, RowStyleKey, Selection, SelectionExt, SelectionKey, SelectionOptions,
@@ -75,6 +87,10 @@ pub use controls::slider::{
 pub use controls::stepper::{
     AnyStepperStyle, DefaultStepperStyle, Stepper, StepperConfiguration, StepperExt, StepperStyle,
     StepperStyleKey,
+};
+pub use controls::table::{
+    AnyTableStyle, DefaultTableStyle, SortOrder, Table, TableColumn, TableConfiguration, TableExt,
+    TableSort, TableStyle, TableStyleKey, TableWidth,
 };
 pub use controls::tabs::{
     AnyTabViewStyle, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewExt, TabViewStyle,

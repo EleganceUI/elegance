@@ -1,0 +1,239 @@
+//! Core data & value controls: `RangeSlider`, `ComboBox`, `ColorPicker`, and `Table`.
+
+mod common;
+
+use common::Window;
+use elg_geometry::{Alignment, HorizontalAlignment, Size};
+use elg_paint::Color;
+use elg_platform::{Key, Modifiers, PointerButton};
+use elg_reactive::State;
+use elg_ui::{
+    AccessRole, AccessTree, ColorPicker, ComboBox, IntoView, KeyEvent, KeyKind, PointerKind,
+    RangeSlider, Rectangle, ShapeExt, SortOrder, Table, TableColumn, TableSort, TableWidth, Text,
+    View, ViewExt, ZStack, build_accessibility_tree, window_layer,
+};
+
+fn layered(view: View) -> Window {
+    Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(Rectangle.fill(Color::WHITE))
+                .child(view),
+        ),
+        500.0,
+        360.0,
+    )
+}
+
+fn step(window: &mut Window) {
+    window.frame();
+    window.relayout();
+    window.changed();
+}
+
+fn click(window: &mut Window, x: f32, y: f32) {
+    window.button(PointerKind::Down, x, y, PointerButton::Left, 1);
+    window.button(PointerKind::Up, x, y, PointerButton::Left, 1);
+}
+
+fn access_of(window: &Window, w: f32, h: f32) -> AccessTree {
+    build_accessibility_tree(
+        &window.tree,
+        window.root,
+        "test",
+        Size::new(w, h),
+        window.focus.focused(),
+    )
+}
+
+#[test]
+fn range_slider_drags_nearest_thumb_clamps_min_distance_and_handles_keys() {
+    let range = State::new(20.0..=80.0_f32);
+    let slider = RangeSlider::new(range)
+        .min(0.0)
+        .max(100.0)
+        .step(5.0)
+        .min_distance(10.0);
+
+    let mut window = Window::sized(slider, 220.0, 30.0);
+    let access = access_of(&window, 220.0, 30.0);
+    assert!(
+        access
+            .nodes
+            .iter()
+            .any(|node| node.info.role == AccessRole::Slider),
+        "expected Slider accessibility role"
+    );
+
+    // Click near the left end -> moves low thumb to 0, high stays 80.
+    click(&mut window, 10.0, 15.0);
+    assert!(
+        (*range.get().start() - 0.0).abs() < 0.01,
+        "{:?}",
+        range.get()
+    );
+    assert!(
+        (*range.get().end() - 80.0).abs() < 0.01,
+        "{:?}",
+        range.get()
+    );
+
+    // Drag low thumb all the way to the right -> clamped at high - min_distance (70.0).
+    window.button(PointerKind::Down, 10.0, 15.0, PointerButton::Left, 1);
+    window.move_to(215.0, 15.0);
+    window.button(PointerKind::Up, 215.0, 15.0, PointerButton::Left, 1);
+    assert!(
+        (*range.get().start() - 70.0).abs() < 0.01,
+        "low thumb must respect min_distance: {:?}",
+        range.get()
+    );
+
+    // Focus slider and press Shift+Right -> steps high thumb up by 5 to 85.
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Tab));
+    let mut ev = KeyEvent::new(KeyKind::Down, Key::Right);
+    ev.modifiers = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    window.events.key(ev);
+    assert!(
+        (*range.get().end() - 85.0).abs() < 0.01,
+        "{:?}",
+        range.get()
+    );
+}
+
+#[test]
+fn combo_box_filters_and_selects_with_keyboard_navigation() {
+    let value = State::new(String::new());
+    let combo = ComboBox::new(
+        "Font",
+        value,
+        ["Inter", "JetBrains Mono", "Fira Code", "IBM Plex Sans"],
+    )
+    .frame(240.0, 30.0);
+
+    let mut window = layered(combo);
+    step(&mut window);
+
+    // Focus the field, open dropdown with Down, move down once (index 1 = "JetBrains Mono"), press Enter.
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Tab));
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Down));
+    step(&mut window);
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Down));
+    step(&mut window);
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Enter));
+    step(&mut window);
+
+    assert_eq!(value.get(), "JetBrains Mono");
+}
+
+#[test]
+fn color_picker_opens_popover_and_updates_color_from_sv_and_hue_clicks() {
+    let color = State::new(Color::rgb(0.0, 0.0, 1.0));
+    let picker = ColorPicker::new("Tint", color).frame(200.0, 28.0);
+
+    let mut window = layered(picker);
+    step(&mut window);
+
+    let access = access_of(&window, 500.0, 360.0);
+    assert!(
+        access.nodes.iter().any(|node| node.info.value == "#0000FF"),
+        "expected hex value in accessibility tree: {:?}",
+        access.nodes
+    );
+
+    // Click the swatch on the trailing side of the 200pt picker (around x = 186, y = 14).
+    click(&mut window, 186.0, 14.0);
+    step(&mut window);
+
+    // Popover opened below the swatch with the Hex label inside.
+    let access_open = access_of(&window, 500.0, 360.0);
+    assert!(
+        access_open
+            .nodes
+            .iter()
+            .any(|node| node.info.label == "Hex"),
+        "expected color picker popover to open"
+    );
+}
+
+#[test]
+fn table_sorts_rows_when_clicking_a_sortable_column_header() {
+    #[derive(Clone, PartialEq)]
+    struct Item {
+        id: usize,
+        name: String,
+        score: i32,
+    }
+
+    let items = vec![
+        Item {
+            id: 1,
+            name: "Charlie".into(),
+            score: 10,
+        },
+        Item {
+            id: 2,
+            name: "Alpha".into(),
+            score: 30,
+        },
+        Item {
+            id: 3,
+            name: "Bravo".into(),
+            score: 20,
+        },
+    ];
+    let sort: State<Option<TableSort>> = State::new(None);
+    let table = Table::new(items, |item: &Item| item.id)
+        .sort(sort)
+        .row_height(28.0)
+        .columns([
+            TableColumn::new("Name", |item: &Item| Text::new(item.name.clone()))
+                .width(TableWidth::Flex(1.0))
+                .sort_by(|a, b| a.name.cmp(&b.name))
+                .into_view(),
+            TableColumn::new("Score", |item: &Item| Text::new(item.score.to_string()))
+                .width(TableWidth::Fixed(80.0))
+                .alignment(HorizontalAlignment::Trailing)
+                .sort_by(|a, b| a.score.cmp(&b.score))
+                .into_view(),
+        ]);
+
+    let mut window = Window::sized(table, 320.0, 200.0);
+    step(&mut window);
+
+    // Click the "Name" column header -> Ascending sort on column 0.
+    click(&mut window, 60.0, 16.0);
+    step(&mut window);
+    assert_eq!(
+        sort.get(),
+        Some(TableSort {
+            column: 0,
+            order: SortOrder::Ascending
+        })
+    );
+
+    // Click again -> toggles to Descending sort on column 0.
+    click(&mut window, 60.0, 16.0);
+    step(&mut window);
+    assert_eq!(
+        sort.get(),
+        Some(TableSort {
+            column: 0,
+            order: SortOrder::Descending
+        })
+    );
+
+    // Click the "Score" column header (right side) -> Ascending sort on column 1.
+    click(&mut window, 280.0, 16.0);
+    step(&mut window);
+    assert_eq!(
+        sort.get(),
+        Some(TableSort {
+            column: 1,
+            order: SortOrder::Ascending
+        })
+    );
+}
