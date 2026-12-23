@@ -130,6 +130,11 @@ path = "wgpu-direct/main.rs"
 name = "animation"
 path = "animation.rs"
 
+# Core elements showcase: HFlow, VFlow, TabView, DisclosureGroup, Stepper, RadioPickerStyle, Link, Sheet, and Alert.
+[[example]]
+name = "core-elements"
+path = "core-elements.rs"
+
 [lints]
 workspace = true
 
