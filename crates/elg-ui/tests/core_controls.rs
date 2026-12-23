@@ -245,3 +245,32 @@ fn tab_view_mounts_only_the_active_tab_switches_on_click_and_keys_and_sets_tab_r
             .any(|node| node.info.label == "Pane One")
     );
 }
+
+#[test]
+fn leading_tab_view_clamps_its_sidebar_to_tab_content_width() {
+    let selected = State::new(0i32);
+    let tabs = TabView::new(selected)
+        .placement(TabPlacement::Leading)
+        .tabs([
+            Tab::new(0, "Short").content(Text::new("Body")).into_view(),
+            Tab::new(1, "Longer Tab")
+                .content(Text::new("Other"))
+                .into_view(),
+        ]);
+
+    let window = Window::sized(tabs, 600.0, 300.0);
+    let children = window.tree.children(window.root);
+    assert_eq!(children.len(), 3, "strip, divider, content");
+
+    let strip_frame = window.tree.frame(children[0]).expect("strip frame");
+    let content_frame = window.tree.frame(children[2]).expect("content frame");
+
+    assert!(
+        strip_frame.width > 40.0 && strip_frame.width < 180.0,
+        "vertical tab strip should fit its labels, not split 50/50: {strip_frame:?}"
+    );
+    assert!(
+        content_frame.width > 400.0,
+        "tab content should get the remaining width: {content_frame:?}"
+    );
+}

@@ -10,10 +10,12 @@ use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
 use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
 use crate::layout::Layout;
-use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
+use crate::layout::container::{ContainerLayout, container};
+use crate::layout::modifiers::{FlexibleFrameOptions, LayoutChild, ViewExt};
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::font::{Font, FontExt, Weight};
@@ -501,6 +503,72 @@ impl ButtonStyle for UnderlineTabButtonStyle {
     }
 }
 
+/// Vertical tab strip layout: sizes horizontally to the widest tab label (clamped to the
+/// proposed width) and stretches every tab button to that uniform width so hover fills and
+/// indicator bars align flush against the divider.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct VerticalTabStripLayout {
+    spacing: f32,
+}
+
+impl ContainerLayout for VerticalTabStripLayout {
+    fn same_as(&self, other: &dyn Any) -> bool {
+        crate::view::same_value(self, other)
+    }
+
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) -> Size {
+        let mut max_w = 0.0_f32;
+        let mut total_h = 0.0_f32;
+
+        for (i, child) in children.iter().enumerate() {
+            let size = child.size_that_fits(layout, ProposedSize::default());
+            max_w = max_w.max(size.width);
+            total_h += size.height;
+            if i > 0 {
+                total_h += self.spacing;
+            }
+        }
+
+        if let Some(limit) = proposal.width
+            && limit.is_finite()
+        {
+            max_w = max_w.min(limit.max(0.0));
+        }
+
+        let height = proposal
+            .height
+            .filter(|h| h.is_finite())
+            .map_or(total_h, |h| h.max(total_h));
+
+        Size::new(max_w, height)
+    }
+
+    fn place_children(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        _proposal: ProposedSize,
+        children: &[LayoutChild],
+    ) {
+        let child_proposal = ProposedSize {
+            width: Some(bounds.width.max(0.0)),
+            height: None,
+        };
+        let mut y = bounds.y;
+
+        for child in children {
+            let size = child.size_that_fits(layout, child_proposal);
+            child.place(layout, Point::new(bounds.x, y), child_proposal);
+            y += size.height + self.spacing;
+        }
+    }
+}
+
 /// The default tab view look: a tab strip with an accent indicator bar along the active tab,
 /// separated from the content by a thin hairline.
 #[derive(Debug, Clone, Copy, Default)]
@@ -545,12 +613,7 @@ impl TabViewStyle for UnderlineTabViewStyle {
                 .child(Spacer::new())
                 .into_view()
         } else {
-            VStack::new()
-                .alignment(HorizontalAlignment::Leading)
-                .spacing(2.0)
-                .children(buttons)
-                .child(Spacer::new())
-                .into_view()
+            container(VerticalTabStripLayout { spacing: 2.0 }, buttons)
         };
 
         let nav = tabs.clone();
@@ -590,11 +653,15 @@ impl TabViewStyle for UnderlineTabViewStyle {
                 })
         };
 
-        let content = tabs.content().frame_flexible(FlexibleFrameOptions {
-            max_width: Some(f32::INFINITY),
-            max_height: Some(f32::INFINITY),
-            ..FlexibleFrameOptions::default()
-        });
+        let content = tabs
+            .content()
+            .frame_flexible(FlexibleFrameOptions {
+                max_width: Some(f32::INFINITY),
+                max_height: Some(f32::INFINITY),
+                alignment: elg_geometry::Alignment::TOP_LEADING,
+                ..FlexibleFrameOptions::default()
+            })
+            .clipped();
 
         match placement {
             TabPlacement::Top => VStack::new()
