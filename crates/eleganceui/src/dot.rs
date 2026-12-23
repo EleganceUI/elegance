@@ -35,8 +35,8 @@ use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
     ColorScheme, ContentMode, FloatingAlignment, FloatingBoundary, FloatingEdge, Font,
-    GesturePriority, IntoProp, PageTransition, PointerStyle, Prop, ScrollAxes, TextAlignment,
-    ThemeBlur, ThemeColor, Weight, WindowControlsStyle,
+    GesturePriority, IntoProp, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement,
+    TextAlignment, ThemeBlur, ThemeColor, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -183,6 +183,7 @@ dots! {
         Edges => Edges::LEADING,
         UnitPoint => UnitPoint::LEADING,
         FloatingEdge => FloatingEdge::Leading,
+        TabPlacement => TabPlacement::Leading,
     }
     center {
         HorizontalAlignment => HorizontalAlignment::Center,
@@ -199,6 +200,7 @@ dots! {
         Edges => Edges::TRAILING,
         UnitPoint => UnitPoint::TRAILING,
         FloatingEdge => FloatingEdge::Trailing,
+        TabPlacement => TabPlacement::Trailing,
     }
     top {
         VerticalAlignment => VerticalAlignment::Top,
@@ -206,6 +208,7 @@ dots! {
         Edges => Edges::TOP,
         UnitPoint => UnitPoint::TOP,
         FloatingEdge => FloatingEdge::Top,
+        TabPlacement => TabPlacement::Top,
     }
     bottom {
         VerticalAlignment => VerticalAlignment::Bottom,
@@ -213,6 +216,7 @@ dots! {
         Edges => Edges::BOTTOM,
         UnitPoint => UnitPoint::BOTTOM,
         FloatingEdge => FloatingEdge::Bottom,
+        TabPlacement => TabPlacement::Bottom,
     }
     top_leading { Alignment => Alignment::TOP_LEADING, UnitPoint => UnitPoint::TOP_LEADING }
     top_trailing { Alignment => Alignment::TOP_TRAILING, UnitPoint => UnitPoint::TOP_TRAILING }

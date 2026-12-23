@@ -267,6 +267,14 @@ impl View {
         self.node.as_ref().and_then(|node| node.as_for_each())
     }
 
+    /// Downcasts the underlying `ViewNode` when it exposes itself through [`ViewNode::as_any`].
+    pub(crate) fn downcast_node<T: 'static>(&self) -> Option<&T> {
+        self.node
+            .as_ref()
+            .and_then(|node| node.as_any())
+            .and_then(|any| any.downcast_ref::<T>())
+    }
+
     /// Mounts the view into the tree of `context`, in the environment of `context`.
     pub fn lower(&self, context: &LowerContext) -> ElementId {
         let Some(node) = &self.node else {

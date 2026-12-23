@@ -42,6 +42,8 @@ struct Panel {
     /// In a container, the entry that the layer of the window has for it.
     stub: Option<u64>,
     motion: Option<PopupMotion>,
+    /// Fills the whole window bounds (e.g. a modal sheet or alert with a scrim).
+    full_window: bool,
 }
 
 /// What the layer of a window has for content that a container shows: the press outside and Escape
@@ -67,6 +69,7 @@ pub(crate) struct NewPanel {
     pub menu_level: Option<i32>,
     pub anchor_rect: Option<Rect>,
     pub motion: Option<PopupMotion>,
+    pub full_window: bool,
 }
 
 struct LayerInner {
@@ -141,6 +144,8 @@ impl FloatingLayer {
         if let Some(level) = panel.menu_level {
             self.close_menus_from(level);
             self.take_focus_for_menus();
+        } else if panel.full_window {
+            self.take_focus_for_menus();
         }
 
         let token = self.0.next_token.get();
@@ -191,6 +196,7 @@ impl FloatingLayer {
             anchor_rect: panel.anchor_rect,
             stub,
             motion: panel.motion,
+            full_window: panel.full_window,
         });
 
         token
@@ -252,7 +258,7 @@ impl FloatingLayer {
             }
         }
 
-        if panel.menu_level.is_some() {
+        if panel.menu_level.is_some() || panel.full_window {
             self.give_focus_back();
         }
     }
@@ -307,7 +313,7 @@ impl FloatingLayer {
             .panels
             .borrow()
             .iter()
-            .any(|panel| panel.menu_level.is_some());
+            .any(|panel| panel.menu_level.is_some() || panel.full_window);
 
         if menus_open || self.0.saved_focus.get().is_some() {
             return;
@@ -327,7 +333,7 @@ impl FloatingLayer {
             .panels
             .borrow()
             .iter()
-            .any(|panel| panel.menu_level.is_some());
+            .any(|panel| panel.menu_level.is_some() || panel.full_window);
         let focus = self.0.focus.borrow().clone();
 
         if still_open {
@@ -622,7 +628,7 @@ impl FloatingLayerElement {
         // The anchors are where they are drawn, and what is shown here is drawn moved by what moves
         // this layer, so it is put that much back.
         let moved = layout.drawn_shift(id);
-        let panels: Vec<(ElementId, ElementId, FloatingPlacement, Option<Rect>)> = self
+        let panels: Vec<(ElementId, ElementId, FloatingPlacement, Option<Rect>, bool)> = self
             .layer
             .0
             .panels
@@ -634,12 +640,25 @@ impl FloatingLayerElement {
                     panel.anchor,
                     panel.placement,
                     panel.anchor_rect,
+                    panel.full_window,
                 )
             })
             .collect();
 
-        for (element, anchor, placement, anchor_rect) in panels {
+        for (element, anchor, placement, anchor_rect, full_window) in panels {
             if !layout.contains(anchor) || (!in_layout && layout.needs_arrange(element)) {
+                continue;
+            }
+
+            if full_window {
+                layout.place(
+                    element,
+                    Point::new(bounds.x, bounds.y),
+                    ProposedSize {
+                        width: Some(bounds.width),
+                        height: Some(bounds.height),
+                    },
+                );
                 continue;
             }
 

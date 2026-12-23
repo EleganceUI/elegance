@@ -1,0 +1,335 @@
+//! The disclosure group: a collapsible section with a header and expandable body. A style draws
+//! the header and reveals the body; collapsed content is not mounted until expanded.
+
+use crate::accessibility::{AccessRole, AccessibilitySpec, ToggleState, with_accessibility};
+use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
+use crate::controls::control::IntoBinding;
+use crate::environment::environment_ext::EnvironmentExt;
+use crate::environment::prop::Prop;
+use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::events::PointerStyle;
+use crate::events::event_element::DisabledKey;
+use crate::events::handlers::EventExt;
+use crate::graphics::decoration::DecorationExt;
+use crate::graphics::effects::EffectsExt;
+use crate::graphics::shapes::{PathShapeOptions, Shape};
+use crate::layout::modifiers::ViewExt;
+use crate::stacks::{HStack, Spacer, VStack};
+use crate::styles::theme::ThemeColor;
+use crate::text::font::FontExt;
+use crate::tree::ElementId;
+use crate::view::branch::If;
+use crate::view::{IntoView, LowerContext, View, ViewNode};
+use elg_animation::Animation;
+use elg_geometry::{EdgeInsets, Edges, HorizontalAlignment, Path, Point, VerticalAlignment};
+use elg_paint::{Color, ShapeStyle};
+use elg_reactive::{Binding, State, untrack};
+use std::rc::Rc;
+
+/// What a [`DisclosureGroupStyle`] draws a disclosure group from: its header label, lazily mounted
+/// content, expansion state, and toggle action. Reads are tracked; the style body is made once.
+#[derive(Clone)]
+pub struct DisclosureGroupConfiguration {
+    label: View,
+    content: View,
+    is_expanded: Binding<bool>,
+    enabled: Rc<dyn Fn() -> bool>,
+    animation: Option<Animation>,
+}
+
+impl DisclosureGroupConfiguration {
+    /// The header label shown next to the disclosure chevron.
+    pub fn label(&self) -> View {
+        self.label.clone()
+    }
+
+    /// The expandable content view, mounted only while expanded.
+    pub fn content(&self) -> View {
+        self.content.clone()
+    }
+
+    /// Whether the group is currently expanded. A tracked read.
+    pub fn is_expanded(&self) -> bool {
+        self.is_expanded.get()
+    }
+
+    /// Flips the expansion state inside the style's animation.
+    pub fn toggle(&self) {
+        let next = !untrack(|| self.is_expanded.get());
+
+        match &self.animation {
+            Some(animation) => {
+                elg_animation::with_animation(animation.clone(), || self.is_expanded.set(next));
+            }
+            None => self.is_expanded.set(next),
+        }
+    }
+
+    /// False inside `.disabled(true)`. A tracked read.
+    pub fn is_enabled(&self) -> bool {
+        (self.enabled)()
+    }
+}
+
+/// How a disclosure group looks.
+pub trait DisclosureGroupStyle: 'static {
+    fn make_body(&self, group: DisclosureGroupConfiguration) -> View;
+
+    /// The animation used when the user toggles the disclosure group.
+    fn animation(&self) -> Option<Animation> {
+        Some(Animation::smooth(0.2))
+    }
+}
+
+/// A style of disclosure groups as the environment holds it.
+#[derive(Clone)]
+pub struct AnyDisclosureGroupStyle(Rc<dyn DisclosureGroupStyle>);
+
+impl AnyDisclosureGroupStyle {
+    pub fn new(style: impl DisclosureGroupStyle) -> Self {
+        Self(Rc::new(style))
+    }
+}
+
+/// The style of the disclosure groups below, which is read when one is made.
+pub struct DisclosureGroupStyleKey;
+
+impl EnvironmentKey for DisclosureGroupStyleKey {
+    type Value = AnyDisclosureGroupStyle;
+
+    const NAME: &'static str = "elg.disclosure_group_style";
+
+    fn default_value(_: &EnvironmentValues) -> AnyDisclosureGroupStyle {
+        AnyDisclosureGroupStyle::new(DefaultDisclosureGroupStyle)
+    }
+}
+
+/// The style of the disclosure groups inside a view.
+#[crate::dot_helpers]
+pub trait DisclosureGroupExt: IntoView + Sized {
+    fn disclosure_group_style(self, style: impl DisclosureGroupStyle) -> View {
+        self.environment::<DisclosureGroupStyleKey>(AnyDisclosureGroupStyle::new(style))
+    }
+}
+
+impl<V: IntoView> DisclosureGroupExt for V {}
+
+/// A collapsible section with a header label and expandable content.
+///
+/// May be controlled by an external `Binding<bool>` (via [`DisclosureGroup::new`]) or manage its
+/// own expansion state internally (via [`DisclosureGroup::uncontrolled`]).
+pub struct DisclosureGroup {
+    label: View,
+    is_expanded: Option<Binding<bool>>,
+    initially_expanded: bool,
+    content: View,
+}
+
+#[crate::dot_helpers]
+impl DisclosureGroup {
+    /// A controlled disclosure group whose expansion follows `is_expanded`.
+    pub fn new(label: impl IntoLabel, is_expanded: impl IntoBinding<bool>) -> Self {
+        Self {
+            label: label.into_label(),
+            is_expanded: Some(is_expanded.into_binding()),
+            initially_expanded: false,
+            content: View::empty(),
+        }
+    }
+
+    /// An uncontrolled disclosure group that owns its own expansion state, collapsed by default.
+    pub fn uncontrolled(label: impl IntoLabel) -> Self {
+        Self {
+            label: label.into_label(),
+            is_expanded: None,
+            initially_expanded: false,
+            content: View::empty(),
+        }
+    }
+
+    /// Sets whether an uncontrolled disclosure group starts expanded.
+    pub fn initially_expanded(mut self, expanded: bool) -> Self {
+        self.initially_expanded = expanded;
+
+        self
+    }
+
+    /// Sets the content revealed when the group is expanded.
+    pub fn content(mut self, content: impl IntoView) -> Self {
+        self.content = content.into_view();
+
+        self
+    }
+}
+
+impl IntoView for DisclosureGroup {
+    fn into_view(self) -> View {
+        let node = View::new(DisclosureGroupNode {
+            label: self.label,
+            is_expanded: self.is_expanded,
+            initially_expanded: self.initially_expanded,
+            content: self.content,
+        });
+
+        with_accessibility(
+            node,
+            AccessibilitySpec {
+                role: Some(AccessRole::Group),
+                ..AccessibilitySpec::default()
+            },
+        )
+    }
+}
+
+struct DisclosureGroupNode {
+    label: View,
+    is_expanded: Option<Binding<bool>>,
+    initially_expanded: bool,
+    content: View,
+}
+
+// TODO(update): update in place (`ViewNode::update`) by rebinding the expansion state and updating
+// the label and content without resetting uncontrolled state.
+impl ViewNode for DisclosureGroupNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let style = untrack(|| context.environment().get::<DisclosureGroupStyleKey>());
+        let environment = context.environment().clone();
+        let is_expanded = self
+            .is_expanded
+            .unwrap_or_else(|| State::new(self.initially_expanded).binding());
+
+        let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || !environment.get::<DisabledKey>());
+        let content = If::new(
+            Prop::from_fn(move || is_expanded.get()),
+            self.content.clone(),
+        )
+        .into_view();
+
+        let config = DisclosureGroupConfiguration {
+            label: self.label.clone(),
+            content,
+            is_expanded,
+            enabled,
+            animation: style.0.animation(),
+        };
+
+        style.0.make_body(config).lower(context)
+    }
+}
+
+struct DisclosureHeaderStyle;
+
+impl ButtonStyle for DisclosureHeaderStyle {
+    fn make_body(&self, button: ButtonConfiguration) -> View {
+        let state = button.clone();
+        let bg = Prop::from_environment(move |environment: &EnvironmentValues| {
+            let color = if !state.is_enabled() {
+                Color::CLEAR
+            } else if state.is_pressed() {
+                environment.color(ThemeColor::Outline).with_opacity(0.32)
+            } else if state.is_hovered() {
+                environment.color(ThemeColor::Outline).with_opacity(0.18)
+            } else {
+                Color::CLEAR
+            };
+            ShapeStyle::Color(color)
+        });
+
+        let state = button.clone();
+        let cursor = Prop::from_fn(move || {
+            if state.is_enabled() {
+                PointerStyle::Pointer
+            } else {
+                PointerStyle::Automatic
+            }
+        });
+
+        button
+            .label()
+            .padding_insets(EdgeInsets::symmetric(6.0, 5.0))
+            .background_in(bg, Shape::rounded_rectangle(6.0))
+            .pointer_style(cursor)
+    }
+}
+
+fn chevron_path() -> Path {
+    let mut path = Path::new();
+    path.move_to(Point::new(3.5, 2.0));
+    path.line_to(Point::new(7.5, 5.5));
+    path.line_to(Point::new(3.5, 9.0));
+    path
+}
+
+/// The default disclosure group look: a clickable header row with a rotating chevron beside the
+/// label, and indented content below when expanded.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct DefaultDisclosureGroupStyle;
+
+impl DisclosureGroupStyle for DefaultDisclosureGroupStyle {
+    fn make_body(&self, group: DisclosureGroupConfiguration) -> View {
+        let state = group.clone();
+        let angle = Prop::from_fn(move || if state.is_expanded() { 90.0 } else { 0.0 });
+
+        let state = group.clone();
+        let chevron_color = Prop::from_environment(move |environment: &EnvironmentValues| {
+            environment.color(if state.is_enabled() {
+                ThemeColor::Secondary
+            } else {
+                ThemeColor::Tertiary
+            })
+        });
+
+        let state = group.clone();
+        let label_color = Prop::from_environment(move |environment: &EnvironmentValues| {
+            environment.color(if state.is_enabled() {
+                ThemeColor::Primary
+            } else {
+                ThemeColor::Tertiary
+            })
+        });
+
+        let chevron = Shape::path(chevron_path(), PathShapeOptions::default())
+            .stroke(chevron_color, 1.6)
+            .frame(11.0, 11.0)
+            .rotation_effect(angle);
+
+        let header_row = HStack::new()
+            .alignment(VerticalAlignment::Center)
+            .spacing(6.0)
+            .child(chevron)
+            .child(group.label().foreground_style(label_color))
+            .child(Spacer::new())
+            .into_view();
+
+        let toggle_group = group.clone();
+        let toggle_state = group.clone();
+        let header = Button::new(header_row, move || toggle_group.toggle())
+            .into_view()
+            .button_style(DisclosureHeaderStyle);
+        let header = with_accessibility(
+            header,
+            AccessibilitySpec {
+                toggled: Some(Rc::new(move || {
+                    Some(if toggle_state.is_expanded() {
+                        ToggleState::On
+                    } else {
+                        ToggleState::Off
+                    })
+                })),
+                ..AccessibilitySpec::default()
+            },
+        );
+
+        let body = group
+            .content()
+            .padding_edges(Edges::LEADING, 18.0)
+            .padding_edges(Edges::TOP, 4.0);
+
+        VStack::new()
+            .alignment(HorizontalAlignment::Leading)
+            .spacing(0.0)
+            .child(header)
+            .child(body)
+            .into_view()
+    }
+}

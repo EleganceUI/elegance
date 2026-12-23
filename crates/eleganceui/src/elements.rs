@@ -4,8 +4,8 @@
 use crate::dsl::{ElgChildren, ElgNew};
 use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
-    Button, ForEach, HStack, IntoItemKey, IntoLabel, IntoProp, IntoView, Prop, Rectangle, RunStyle,
-    Spacer, StyledText, Text, TextRun, VStack, View, ZStack,
+    Button, ForEach, HFlow, HStack, IntoItemKey, IntoLabel, IntoProp, IntoView, Prop, Rectangle,
+    RunStyle, Spacer, StyledText, Text, TextRun, VFlow, VStack, View, ZStack,
 };
 use std::rc::Rc;
 
@@ -109,7 +109,7 @@ macro_rules! stacks {
     )*};
 }
 
-stacks!(VStack, HStack, ZStack);
+stacks!(VStack, HStack, ZStack, HFlow, VFlow);
 
 /// Makes a view of the children of a block that takes exactly one.
 #[allow(dead_code)]

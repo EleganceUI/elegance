@@ -320,3 +320,53 @@ fn a_text_run_and_a_style_are_elements_of_a_block_too() {
     assert!(run.style.underline);
     assert_eq!(style, RunStyle::new());
 }
+
+#[test]
+fn core_flow_controls_and_modal_overlays_work_in_the_dsl() {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Section {
+        General,
+        Advanced,
+    }
+
+    let count = State::new(2i32);
+    let expanded = State::new(true);
+    let tab = State::new(Section::General);
+    let choice = State::new(0i32);
+    let show_sheet = State::new(false);
+    let show_alert = State::new(false);
+
+    let view = elg! {
+        VStack(spacing: 8) {
+            HFlow(spacing: 6, line_spacing: 4, alignment: .center, line_alignment: .leading) {
+                Rectangle().frame(60, 20)
+                Rectangle().frame(60, 20)
+                Rectangle().frame(60, 20)
+            }
+            VFlow(spacing: 4, line_spacing: 4) {
+                Rectangle().frame(20, 20)
+                Rectangle().frame(20, 20)
+            }
+            Link("Documentation", move || {})
+            Stepper("Copies", count).min(0).max(10)
+            Picker(choice, vec![(0, "Fast"), (1, "Quality")])
+                .picker_style(RadioPickerStyle::new())
+            DisclosureGroup("Details", expanded) {
+                Text("Expanded body")
+            }
+            TabView(tab, placement: .top) {
+                Tab(Section::General, "General") {
+                    Text("General tab")
+                }
+                Tab(Section::Advanced, "Advanced") {
+                    Text("Advanced tab")
+                }
+            }
+        }
+        .sheet(show_sheet, || Text("Sheet body"))
+        .alert(show_alert, "Confirm", "Continue?", [AlertAction::cancel("Cancel")])
+    };
+
+    let (width, height) = size_of(view.into_view());
+    assert!(width > 0.0 && height > 0.0, "({width}, {height})");
+}

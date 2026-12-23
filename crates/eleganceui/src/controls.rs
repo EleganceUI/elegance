@@ -10,11 +10,12 @@ use elg_reactive::{Binding, State};
 use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
-    CameraView, Capsule, Checkbox, Circle, Grid, GridItem, GridRow, HGrid, HSplitView, Image,
-    IntoBinding, IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack, Menu, MenuButton,
-    MenuItem, NavigationSplitView, NavigationStack, Number, NumberInput, Picker, Progress,
-    ScrollView, Separator, Slider, StackSeparators, Submenu, TextArea, TextField, Toggle, VGrid,
-    VSplitView, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
+    CameraView, Capsule, Checkbox, Circle, DisclosureGroup, Grid, GridItem, GridRow, HGrid,
+    HSplitView, Image, IntoBinding, IntoLabel, IntoProp, IntoView, Label, LazyHStack, LazyVStack,
+    Link, Menu, MenuButton, MenuItem, NavigationSplitView, NavigationStack, Number, NumberInput,
+    Picker, Progress, ScrollView, Separator, Slider, StackSeparators, Stepper, Submenu, Tab,
+    TabView, TextArea, TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView,
+    VideoView, View, WindowControls, canvas,
 };
 
 /// `WindowControls()` of the DSL: the buttons of a custom title bar, with the options of the
@@ -583,5 +584,133 @@ impl<C: IntoProp<bool>, T: IntoView, E: IntoView> ElgNew<(C, T, E)> for elg_ui::
         elg_ui::If::new(condition, then)
             .otherwise(otherwise)
             .into_view()
+    }
+}
+
+/// `Link(action: ..) { .. }` of the DSL.
+impl ElgNew<()> for Link {
+    type Out = Link;
+
+    fn elg_new((): ()) -> Link {
+        Link::default()
+    }
+}
+
+impl<L: IntoLabel, F: FnMut() + 'static> ElgNew<(L, F)> for Link {
+    type Out = Link;
+
+    fn elg_new((label, action): (L, F)) -> Link {
+        Link::new(label, action)
+    }
+}
+
+impl ElgChildren for Link {
+    type Out = Link;
+
+    fn elg_children(self, children: Vec<View>) -> Link {
+        self.label(single(children))
+    }
+}
+
+/// What a `Stepper` of the DSL edits: a state or binding of `f64`, `f32`, or `i32`.
+pub trait StepperSource {
+    fn into_stepper(self) -> Stepper;
+}
+
+macro_rules! stepper_sources {
+    ($($ty:ty => $make:ident),*) => {$(
+        impl StepperSource for State<$ty> {
+            fn into_stepper(self) -> Stepper {
+                Stepper::$make(self)
+            }
+        }
+
+        impl StepperSource for Binding<$ty> {
+            fn into_stepper(self) -> Stepper {
+                Stepper::$make(self)
+            }
+        }
+    )*};
+}
+
+stepper_sources!(f64 => new, f32 => float, i32 => integer);
+
+impl<S: StepperSource> ElgNew<(S,)> for Stepper {
+    type Out = Stepper;
+
+    fn elg_new((value,): (S,)) -> Stepper {
+        value.into_stepper()
+    }
+}
+
+impl<L: IntoLabel, S: StepperSource> ElgNew<(L, S)> for Stepper {
+    type Out = Stepper;
+
+    fn elg_new((label, value): (L, S)) -> Stepper {
+        value.into_stepper().label(label)
+    }
+}
+
+/// `DisclosureGroup("Title") { ... }` (uncontrolled) of the DSL.
+impl<L: IntoLabel> ElgNew<(L,)> for DisclosureGroup {
+    type Out = DisclosureGroup;
+
+    fn elg_new((label,): (L,)) -> DisclosureGroup {
+        DisclosureGroup::uncontrolled(label)
+    }
+}
+
+/// `DisclosureGroup("Title", is_expanded) { ... }` (controlled) of the DSL.
+impl<L: IntoLabel, B: IntoBinding<bool>> ElgNew<(L, B)> for DisclosureGroup {
+    type Out = DisclosureGroup;
+
+    fn elg_new((label, is_expanded): (L, B)) -> DisclosureGroup {
+        DisclosureGroup::new(label, is_expanded)
+    }
+}
+
+impl ElgChildren for DisclosureGroup {
+    type Out = DisclosureGroup;
+
+    fn elg_children(self, children: Vec<View>) -> DisclosureGroup {
+        self.content(single(children))
+    }
+}
+
+/// `TabView(selection) { Tab(id, "Label") { ... } }` of the DSL.
+impl<T, B> ElgNew<(B,)> for TabView<T>
+where
+    T: PartialEq + Clone + 'static,
+    B: IntoBinding<T>,
+{
+    type Out = TabView<T>;
+
+    fn elg_new((selection,): (B,)) -> TabView<T> {
+        TabView::new(selection)
+    }
+}
+
+impl<T: PartialEq + Clone + 'static> ElgChildren for TabView<T> {
+    type Out = TabView<T>;
+
+    fn elg_children(self, children: Vec<View>) -> TabView<T> {
+        self.tabs(children)
+    }
+}
+
+/// `Tab(value, "Label") { ... }` inside a `TabView`.
+impl<T: 'static, L: IntoLabel> ElgNew<(T, L)> for Tab<T> {
+    type Out = Tab<T>;
+
+    fn elg_new((value, label): (T, L)) -> Tab<T> {
+        Tab::new(value, label)
+    }
+}
+
+impl<T: 'static> ElgChildren for Tab<T> {
+    type Out = Tab<T>;
+
+    fn elg_children(self, children: Vec<View>) -> Tab<T> {
+        self.content(single(children))
     }
 }

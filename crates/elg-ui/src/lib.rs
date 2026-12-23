@@ -41,6 +41,15 @@ pub use controls::checkbox::{
     CheckboxStyle, CheckboxStyleKey,
 };
 pub use controls::control::IntoBinding;
+pub use controls::disclosure::{
+    AnyDisclosureGroupStyle, DefaultDisclosureGroupStyle, DisclosureGroup,
+    DisclosureGroupConfiguration, DisclosureGroupExt, DisclosureGroupStyle,
+    DisclosureGroupStyleKey,
+};
+pub use controls::link::{
+    AnyLinkStyle, DefaultLinkStyle, Link, LinkConfiguration, LinkExt, LinkStyle, LinkStyleKey,
+    PlainLinkStyle,
+};
 pub use controls::number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
     NumberInputExt, NumberInputStyle, NumberInputStyleKey, PlainNumberInputStyle, default_format,
@@ -48,7 +57,7 @@ pub use controls::number_input::{
 };
 pub use controls::picker::{
     AnyPickerStyle, Picker, PickerConfiguration, PickerExt, PickerStyle, PickerStyleKey,
-    SegmentedPickerStyle,
+    RadioPickerStyle, SegmentedPickerStyle,
 };
 pub use controls::progress::{
     AnyProgressStyle, CircularProgressStyle, DefaultProgressStyle, LinearProgressStyle, Progress,
@@ -62,6 +71,14 @@ pub use controls::separator::Separator;
 pub use controls::slider::{
     AnySliderStyle, KnobSliderStyle, Slider, SliderConfiguration, SliderExt, SliderStyle,
     SliderStyleKey,
+};
+pub use controls::stepper::{
+    AnyStepperStyle, DefaultStepperStyle, Stepper, StepperConfiguration, StepperExt, StepperStyle,
+    StepperStyleKey,
+};
+pub use controls::tabs::{
+    AnyTabViewStyle, Tab, TabPlacement, TabView, TabViewConfiguration, TabViewExt, TabViewStyle,
+    TabViewStyleKey, UnderlineTabViewStyle,
 };
 pub use controls::toggle::{
     AnyToggleStyle, SwitchToggleStyle, Toggle, ToggleConfiguration, ToggleExt, ToggleStyle,
@@ -87,6 +104,10 @@ pub use events::{
     GesturePriority, GestureRecognizer, HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent,
     PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
+pub use floating::alert::{
+    AlertAction, AlertConfiguration, AlertExt, AlertOptions, AlertRole, AlertStyle, AlertStyleKey,
+    AnyAlertStyle, DefaultAlertStyle,
+};
 pub use floating::floating_layer::{
     ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, MenuLevelKey,
     window_layer,
@@ -97,6 +118,10 @@ pub use floating::popover::{
     PopoverOptions, PopoverStyle, PopoverStyleKey,
 };
 pub use floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
+pub use floating::sheet::{
+    AnySheetStyle, DefaultSheetStyle, PlainSheetStyle, SheetConfiguration, SheetExt, SheetOptions,
+    SheetStyle, SheetStyleKey,
+};
 pub use floating::tooltip::{
     AnyTooltipStyle, DefaultTooltipStyle, PlainTooltipStyle, TooltipConfiguration, TooltipExt,
     TooltipOptions, TooltipStyle, TooltipStyleKey,
@@ -161,6 +186,7 @@ pub use navigation::split::{
 };
 pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};
+pub use stacks::flow::{HFlow, HFlowLayout, VFlow, VFlowLayout};
 pub use stacks::grid::{GridItem, GridKind, GridTrack, grid_tracks_length, resolve_grid_tracks};
 pub use stacks::grid_view::{Grid, GridCell, GridExt, GridRow, HGrid, VGrid};
 pub use stacks::lazy::{LazyHStack, LazyVStack, StackSeparators};
