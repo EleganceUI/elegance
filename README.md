@@ -25,9 +25,6 @@ views, style it with chained modifiers, and bind it to reactive state: when stat
 views that read it update. Rendering goes through [wgpu](https://wgpu.rs), on Metal, Direct3D 12 and
 Vulkan, and in a browser on WebGPU or WebGL.
 
-This repository is the pure-Rust rewrite of the C++ framework of the same name. It is a Cargo
-workspace with one crate for each layer, and its goal is feature parity with the original.
-
 ```rust
 use eleganceui::prelude::*;
 
@@ -187,13 +184,6 @@ sample apps, `xtask/` the build tasks, and `third_party/` the patched `wgpu-hal`
 - Panics from app code are caught at the boundary and reported, so the build keeps `panic = "unwind"`.
 
 [AGENTS.md](AGENTS.md) says how the code is built and how changes are checked in.
-
-## Related repositories
-
-| Repository | Description |
-| --- | --- |
-| [elegance](https://github.com/EleganceUI/elegance) | The C++ original, the reference for what Elegance does |
-| [elegance-rs](https://github.com/EleganceUI/elegance-rs) | The older Rust bindings to it, whose `elg!` macro and ergonomics the API here follows |
 
 ## Contributing
 
