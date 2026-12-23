@@ -181,3 +181,48 @@ fn a_shallow_diagonal_triangle_has_fine_anti_aliasing_levels() {
         interior_levels
     );
 }
+
+#[test]
+fn identical_paths_with_distinct_arcs_share_one_cached_mask() {
+    let Some(context) = context() else { return };
+    // Immediate-mode Canvas rebuilds a fresh Arc<Vec<Polyline>> every frame for unchanged geometry;
+    // content hashing must reuse the cached mask instead of allocating and rasterizing again.
+    let make = || {
+        path(
+            &[&[(2.0, 22.0), (16.0, 2.0), (30.0, 22.0)]],
+            Rect::new(2.0, 2.0, 28.0, 20.0),
+            Point::default(),
+            Color::BLACK,
+            FillRule::NonZero,
+        )
+    };
+    let target = Target::offscreen(&context, 34, 26);
+    let mut renderer = Renderer::new();
+
+    renderer.render(
+        &context,
+        &scene(34, 26, Color::WHITE, vec![make()]),
+        &target,
+    );
+    let first = target.read_pixels(&context);
+    assert_eq!(renderer.masks().len(), 1);
+
+    renderer.render(
+        &context,
+        &scene(34, 26, Color::WHITE, vec![make()]),
+        &target,
+    );
+    let second = target.read_pixels(&context);
+    assert_eq!(
+        renderer.masks().len(),
+        1,
+        "rebuilt Arc with identical geometry must hit the mask cache"
+    );
+    assert_eq!(first, second);
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}

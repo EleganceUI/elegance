@@ -52,6 +52,43 @@ struct Done {
 /// snapshots, and shadow masks).
 const CACHED_VIEW_GROUPS: usize = 32;
 
+/// Maximum bytes of cached blurred offscreen layers kept across frames.
+const BLUR_LAYER_CACHE_BUDGET: u64 = 16 << 20;
+
+/// Frames an unused cached blurred layer stays alive before returning to `TexturePool`.
+const BLUR_LAYER_IDLE_FRAMES: u64 = 60;
+
+/// A cached blurred offscreen layer reused across damage rects and frames while its geometry and
+/// blur parameters remain unchanged.
+struct CachedBlurLayer {
+    size: (u32, u32),
+    blur: crate::gpu::BlurSpec,
+    instances: Vec<QuadInstance>,
+    stops: Vec<[f32; 4]>,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    group: wgpu::BindGroup,
+    last_frame: u64,
+    bytes: u64,
+}
+
+fn hash_blur_layer(
+    size: (u32, u32),
+    blur: crate::gpu::BlurSpec,
+    instances: &[QuadInstance],
+    stops: &[[f32; 4]],
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    size.hash(&mut hasher);
+    blur.sigma.to_bits().hash(&mut hasher);
+    blur.clamp_edges.hash(&mut hasher);
+    bytemuck::cast_slice::<QuadInstance, u8>(instances).hash(&mut hasher);
+    bytemuck::cast_slice::<[f32; 4], u8>(stops).hash(&mut hasher);
+    hasher.finish()
+}
+
 /// Draws scenes. Pipelines are created when a frame first needs them.
 #[derive(Default)]
 pub struct Renderer {
@@ -73,6 +110,9 @@ pub struct Renderer {
     blur: Blur,
     /// Pool of transient layer, blur, and snapshot textures reused across frames.
     pool: TexturePool,
+    /// Cached static blurred offscreen layers keyed by content hash.
+    blurred_layers: HashMap<u64, CachedBlurLayer>,
+    blurred_layer_bytes: u64,
     /// Cached bind groups for the glyph atlas and pooled transient texture views, stamped with
     /// the last frame used so evicted views are dropped promptly.
     view_groups: Vec<(wgpu::TextureView, wgpu::BindGroup, u64)>,
@@ -199,12 +239,12 @@ impl Renderer {
     }
 
     /// Groups consecutive instances that sample the same texture, recording any uploads/masks into
-    /// `encoder`.
+    /// `encoder`. Updates `Kind::Path` instance UVs to match bucketed mask dimensions.
     fn runs(
         &mut self,
         context: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
-        batch: &QuadBatch,
+        batch: &mut QuadBatch,
         done: &Done,
     ) -> Vec<Run> {
         // Bound once for every glyph quad of the pass (reused from cache while atlas view stays valid).
@@ -246,6 +286,18 @@ impl Renderer {
             if let Some(run) = runs.last_mut()
                 && key == current
             {
+                if let Some(Source::Mask(mask)) = source
+                    && let Some((_, uv_max)) = self.masks.bind_group_into(
+                        context,
+                        encoder,
+                        mask,
+                        samples,
+                        &pipeline.image_layout,
+                        &pipeline.sampler,
+                    )
+                {
+                    batch.instances[index as usize].shape = [0.0, 0.0, uv_max[0], uv_max[1]];
+                }
                 run.instances.end = index + 1;
                 continue;
             }
@@ -259,14 +311,20 @@ impl Renderer {
                     &pipeline.sampler,
                     mips,
                 ),
-                Some(Source::Mask(mask)) => self.masks.bind_group_into(
-                    context,
-                    encoder,
-                    mask,
-                    samples,
-                    &pipeline.image_layout,
-                    &pipeline.sampler,
-                ),
+                Some(Source::Mask(mask)) => self
+                    .masks
+                    .bind_group_into(
+                        context,
+                        encoder,
+                        mask,
+                        samples,
+                        &pipeline.image_layout,
+                        &pipeline.sampler,
+                    )
+                    .map(|(group, uv_max)| {
+                        batch.instances[index as usize].shape = [0.0, 0.0, uv_max[0], uv_max[1]];
+                        group
+                    }),
                 Some(Source::Atlas) => atlas_group.clone(),
                 Some(Source::Video(frame)) => self.videos.bind_group_into(
                     context,
@@ -457,7 +515,7 @@ impl Renderer {
         size: (u32, u32),
         clear: [f32; 4],
         region: Option<[u32; 4]>,
-        batch: &QuadBatch,
+        batch: &mut QuadBatch,
         done: &Done,
         keep: &mut Vec<(wgpu::Texture, wgpu::TextureView)>,
     ) {
@@ -583,7 +641,7 @@ impl Renderer {
 
         let glyphs = self.prepare_glyphs(context, scene);
         let videos = self.frames_of(scene);
-        let plan = self.plan(
+        let mut plan = self.plan(
             context,
             scene,
             &glyphs,
@@ -600,7 +658,15 @@ impl Renderer {
             t.begin_in(&mut encoder);
         }
         let mut keep = Vec::new();
-        let report = self.run_plan(context, &mut encoder, scene, &plan, target, None, &mut keep);
+        let report = self.run_plan(
+            context,
+            &mut encoder,
+            scene,
+            &mut plan,
+            target,
+            None,
+            &mut keep,
+        );
         let timed = timer.as_deref_mut().is_some_and(|t| t.end_in(&mut encoder));
         {
             elg_core::elg_zone!("gpu submit: frame");
@@ -610,6 +676,7 @@ impl Renderer {
         if self.quads.is_created() {
             self.quads.get(context).end_submission();
         }
+        self.masks.end_submission();
         self.blur.end_submission();
         context.checkpoint(format_args!("a frame"));
         if timed && let Some(t) = timer {
@@ -697,7 +764,7 @@ impl Renderer {
             lookup: &mut self.tiles,
             direct: &direct,
         };
-        let plan = build_plan_ahead(
+        let mut plan = build_plan_ahead(
             scene,
             context.effects(),
             &glyphs,
@@ -716,7 +783,15 @@ impl Renderer {
                         label: Some("tiles ahead"),
                     });
             let mut keep = Vec::new();
-            self.run_plan(context, &mut encoder, scene, &plan, target, None, &mut keep);
+            self.run_plan(
+                context,
+                &mut encoder,
+                scene,
+                &mut plan,
+                target,
+                None,
+                &mut keep,
+            );
             {
                 elg_core::elg_zone!("gpu submit: tiles ahead");
 
@@ -725,6 +800,7 @@ impl Renderer {
             if self.quads.is_created() {
                 self.quads.get(context).end_submission();
             }
+            self.masks.end_submission();
             self.blur.end_submission();
             context.checkpoint(format_args!("tiles ahead"));
             for (texture, view) in keep {
@@ -821,6 +897,8 @@ impl Renderer {
 
         self.textures.end_frame();
         self.videos.end_frame();
+        self.masks.end_frame_scratch();
+        self.evict_blurred_layers();
         self.pool.end_frame(self.frame);
         self.blur.end_frame(self.frame);
         // Drop cached bind groups whose texture views were not used recently so evicted pooled
@@ -910,7 +988,7 @@ impl Renderer {
                 scissor[2] as f32,
                 scissor[3] as f32,
             );
-            let plan = self.plan(
+            let mut plan = self.plan(
                 context,
                 scene,
                 &glyphs,
@@ -922,7 +1000,7 @@ impl Renderer {
                 context,
                 &mut encoder,
                 scene,
-                &plan,
+                &mut plan,
                 target,
                 Some(scissor),
                 &mut keep,
@@ -938,6 +1016,7 @@ impl Renderer {
         if self.quads.is_created() {
             self.quads.get(context).end_submission();
         }
+        self.masks.end_submission();
         self.blur.end_submission();
         context.checkpoint(format_args!("a damaged frame"));
         if timed && let Some(t) = timer {
@@ -950,13 +1029,44 @@ impl Renderer {
         report
     }
 
+    fn evict_blurred_layers(&mut self) {
+        let current = self.frame;
+        let expired: Vec<u64> = self
+            .blurred_layers
+            .iter()
+            .filter(|(_, e)| current.saturating_sub(e.last_frame) > BLUR_LAYER_IDLE_FRAMES)
+            .map(|(k, _)| *k)
+            .collect();
+        for key in expired {
+            if let Some(entry) = self.blurred_layers.remove(&key) {
+                self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_sub(entry.bytes);
+                self.pool.release(entry.texture, entry.view, current);
+            }
+        }
+        while self.blurred_layer_bytes > BLUR_LAYER_CACHE_BUDGET {
+            let Some(oldest) = self
+                .blurred_layers
+                .iter()
+                .filter(|(_, e)| e.last_frame != current)
+                .min_by_key(|(_, e)| e.last_frame)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            if let Some(entry) = self.blurred_layers.remove(&oldest) {
+                self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_sub(entry.bytes);
+                self.pool.release(entry.texture, entry.view, current);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_plan(
         &mut self,
         context: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
         scene: &Scene,
-        plan: &Plan,
+        plan: &mut Plan,
         target: &Target,
         region: Option<[u32; 4]>,
         keep: &mut Vec<(wgpu::Texture, wgpu::TextureView)>,
@@ -976,7 +1086,7 @@ impl Renderer {
             | wgpu::TextureUsages::COPY_SRC
             | wgpu::TextureUsages::TEXTURE_BINDING;
         let mut unsupported = 0;
-        for pass in &plan.passes {
+        for pass in &mut plan.passes {
             unsupported += pass.batch.unsupported;
             let Some(id) = pass.layer else {
                 let clear = clear_color(scene.background);
@@ -988,7 +1098,7 @@ impl Renderer {
                     (target.width, target.height),
                     clear,
                     region,
-                    &pass.batch,
+                    &mut pass.batch,
                     &done,
                     keep,
                 );
@@ -1003,6 +1113,39 @@ impl Renderer {
                 continue;
             }
             let drawn_tile = plan.tiles.iter().find(|t| t.drawn && t.layer == id);
+
+            // Cache static self-contained blurred layers across damage rects and frames so
+            // ambient blurred backdrops (like a glow behind animated content) are blurred once
+            // instead of on every damage rect of every frame.
+            let blur_cache_key = pass
+                .blur
+                .filter(|_| {
+                    drawn_tile.is_none()
+                        && pass.mask.is_none()
+                        && pass.shadow_blur.is_none()
+                        && pass.inner_shadow_blur.is_none()
+                        && pass.batch.sources.iter().all(Option::is_none)
+                        && pass.batch.readers.iter().all(Option::is_none)
+                })
+                .map(|blur| {
+                    (
+                        blur,
+                        hash_blur_layer(pass.size, blur, &pass.batch.instances, &pass.batch.stops),
+                    )
+                });
+
+            if let Some((blur, key)) = blur_cache_key
+                && let Some(cached) = self.blurred_layers.get_mut(&key)
+                && cached.size == pass.size
+                && cached.blur == blur
+                && cached.instances == pass.batch.instances
+                && cached.stops == pass.batch.stops
+            {
+                cached.last_frame = self.frame;
+                done.layers.insert(id, cached.group.clone());
+                continue;
+            }
+
             let (layer_texture, layer_view) = if drawn_tile.is_some() {
                 let target = Target::offscreen(context, pass.size.0, pass.size.1);
                 (target.texture, target.view)
@@ -1025,7 +1168,7 @@ impl Renderer {
                 layer_size,
                 [0.0; 4],
                 None,
-                &pass.batch,
+                &mut pass.batch,
                 &done,
                 keep,
             );
@@ -1048,6 +1191,51 @@ impl Renderer {
                     b.clamp_edges,
                 )
             });
+
+            if let (Some((blur, key)), Some(_)) = (blur_cache_key, &blurred)
+                && let Some((blur_tex, blur_view)) = keep.pop()
+            {
+                let quad = self.quads.get(context);
+                let group = context
+                    .device
+                    .create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("cached blurred layer"),
+                        layout: &quad.image_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(&blur_view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&quad.sampler),
+                            },
+                        ],
+                    });
+                let bytes = u64::from(blur_tex.width()) * u64::from(blur_tex.height()) * 8;
+                if let Some(prev) = self.blurred_layers.insert(
+                    key,
+                    CachedBlurLayer {
+                        size: pass.size,
+                        blur,
+                        instances: pass.batch.instances.clone(),
+                        stops: pass.batch.stops.clone(),
+                        texture: blur_tex,
+                        view: blur_view,
+                        group: group.clone(),
+                        last_frame: self.frame,
+                        bytes,
+                    },
+                ) {
+                    self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_sub(prev.bytes);
+                    keep.push((prev.texture, prev.view));
+                }
+                self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_add(bytes);
+                done.layers.insert(id, group);
+                keep.push((layer_texture, layer_view));
+                continue;
+            }
+
             let group = self.bind(context, blurred.as_ref().unwrap_or(&layer_view));
             done.layers.insert(id, group.clone());
 
