@@ -109,6 +109,16 @@ fn split_views_take_their_panes_from_the_block_and_a_navigation_split_view_its_c
     // The panes share what is offered, which a split view takes whole.
     assert_eq!(size_of(panes.into_view()), (200.0, 300.0));
 
+    let width = State::new(Some(80.0));
+    let sized = elg! {
+        HSplitView {
+            Rectangle().frame(50, 20).pane_size(width)
+            Rectangle().frame(50, 20)
+        }
+    };
+
+    assert_eq!(size_of(sized.into_view()), (200.0, 300.0));
+
     let columns = elg! {
         NavigationSplitView {
             Rectangle().frame(10, 10)

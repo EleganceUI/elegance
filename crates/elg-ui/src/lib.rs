@@ -197,8 +197,8 @@ pub use navigation::navigation_style::{
     NavigationStackStyleKey, PlainNavigationStackStyle,
 };
 pub use navigation::split::{
-    ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, SplitViewOptions,
-    VSplitView,
+    ColumnWidth, HSplitView, NavigationSplitView, NavigationSplitViewOptions, PaneExt,
+    SplitViewOptions, VSplitView,
 };
 pub use navigation::{NavigationStack, NavigationStackOptions, PageTransition, RouteTitle};
 pub use scroll::{ScrollAxes, ScrollPosition, ScrollView};

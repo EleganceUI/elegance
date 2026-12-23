@@ -64,6 +64,16 @@ pub trait ElementKind: Any {
         0.0
     }
 
+    /// The size that the view in this place keeps as a pane of a split view, where it was given one. An element that
+    /// wraps a view says what the view does.
+    fn pane_size(
+        &mut self,
+        _layout: &mut Layout<'_>,
+        _element: ElementId,
+    ) -> Option<elg_reactive::Binding<Option<f32>>> {
+        None
+    }
+
     /// What a grid reads of the view in this place: how many columns it spans, how it is aligned in
     /// its cell, and which row it is of. An element that wraps a view says what the view does.
     fn grid_cell(

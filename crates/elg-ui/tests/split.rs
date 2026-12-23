@@ -5,10 +5,12 @@ mod common;
 use common::{Window, square};
 use elg_geometry::Rect;
 use elg_paint::ShapeStyle;
+use elg_reactive::{Binding, State};
 use elg_render::display::{Clip, Command};
 use elg_ui::FlexibleFrameOptions;
 use elg_ui::{
-    HSplitView, IntoView, NavigationSplitView, SplitViewOptions, Text, VSplitView, View, ViewExt,
+    HSplitView, If, IntoView, NavigationSplitView, PaneExt, SplitViewOptions, Text, VSplitView,
+    View, ViewExt,
 };
 
 fn near(a: f32, b: f32) -> bool {
@@ -485,4 +487,179 @@ fn a_sidebar_that_was_dragged_and_is_shown_again_has_its_ideal_width() {
         "{:?}",
         clips(&window)[0].rect
     );
+}
+
+/// The widths of the panes, from the first.
+fn widths(window: &Window) -> Vec<f32> {
+    clips(window).iter().map(|clip| clip.rect.width).collect()
+}
+
+/// Lays the window out again after what changed, as the app does.
+fn settle(window: &mut Window) {
+    window.frame();
+    window.relayout();
+}
+
+/// Presses the divider after the first pane, moves it by `offset` and lets go.
+fn drag_first_divider(window: &mut Window, offset: f32) {
+    let start = clips(window)[0].rect.max_x() + 0.5;
+
+    window.move_to(start, 50.0);
+    window.down(start, 50.0);
+    window.move_to(start + offset, 50.0);
+    window.up(start + offset, 50.0);
+    settle(window);
+}
+
+#[test]
+fn a_pane_has_the_size_it_is_given_and_its_ideal_one_when_that_is_none() {
+    let size = State::new(Some(120.0));
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(side("Left").pane_size(size))
+            .pane(side("Right"))
+            .into_view()
+            .frame(301.0, 100.0),
+        301.0,
+        100.0,
+    );
+
+    assert_eq!(widths(&window), [120.0, 180.0]);
+
+    size.set(Some(80.0));
+    settle(&mut window);
+    assert_eq!(widths(&window), [80.0, 220.0]);
+
+    for none in [None, Some(f32::NAN), Some(f32::INFINITY)] {
+        size.set(none);
+        settle(&mut window);
+        assert!(near(widths(&window)[0], 26.895), "{:?}", widths(&window));
+    }
+}
+
+#[test]
+fn dragging_a_divider_writes_the_sizes_of_the_panes_next_to_it_as_they_can_be() {
+    let sizes = [100.0, 100.0, 100.0].map(|size| State::new(Some(size)));
+    let pane = |index: usize| {
+        side("Pane")
+            .frame_flexible(FlexibleFrameOptions {
+                min_width: Some(60.0),
+                max_width: Some(f32::INFINITY),
+                ..FlexibleFrameOptions::default()
+            })
+            .pane_size(sizes[index])
+    };
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(pane(0))
+            .pane(pane(1))
+            .pane(pane(2))
+            .into_view()
+            .frame(302.0, 100.0),
+        302.0,
+        100.0,
+    );
+
+    drag_first_divider(&mut window, 25.0);
+
+    assert_eq!(
+        sizes.map(|size| size.get()),
+        [Some(125.0), Some(75.0), Some(100.0)]
+    );
+    assert_eq!(widths(&window), [125.0, 75.0, 100.0]);
+
+    // The second pane is at least 60 wide.
+    drag_first_divider(&mut window, 200.0);
+
+    assert_eq!(
+        sizes.map(|size| size.get()),
+        [Some(140.0), Some(60.0), Some(100.0)]
+    );
+}
+
+#[test]
+fn what_an_app_makes_of_a_dragged_size_is_the_size() {
+    let size = State::new(Some(100.0));
+    let in_tens = Binding::new(
+        move || size.get(),
+        move |dragged: Option<f32>| size.set(dragged.map(|size| (size / 10.0).round() * 10.0)),
+    );
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(side("Left").pane_size(in_tens))
+            .pane(side("Right"))
+            .into_view()
+            .frame(301.0, 100.0),
+        301.0,
+        100.0,
+    );
+
+    drag_first_divider(&mut window, 23.0);
+
+    assert_eq!(size.get(), Some(120.0));
+    assert_eq!(widths(&window), [120.0, 180.0]);
+}
+
+#[test]
+fn room_that_a_window_gains_or_loses_is_not_written() {
+    let left = State::new(Some(100.0));
+    let right = State::new(Some(100.0));
+    let window = Window::sized(
+        HSplitView::new()
+            .pane(side("Left").pane_size(left))
+            .pane(side("Right").pane_size(right)),
+        301.0,
+        100.0,
+    );
+
+    assert_eq!(widths(&window), [100.0, 200.0]);
+    assert_eq!((left.get(), right.get()), (Some(100.0), Some(100.0)));
+}
+
+#[test]
+fn a_pane_that_is_hidden_and_shown_again_has_the_size_that_it_was_dragged_to() {
+    let shown = State::new(true);
+    let size = State::new(None);
+    let mut window = Window::sized(
+        HSplitView::new()
+            .pane(If::new(shown, side("Left").pane_size(size)))
+            .pane(side("Right"))
+            .into_view()
+            .frame(301.0, 100.0),
+        301.0,
+        100.0,
+    );
+    let ideal = widths(&window)[0];
+
+    drag_first_divider(&mut window, 40.0);
+    assert!(near(widths(&window)[0], ideal + 40.0));
+
+    shown.set(false);
+    settle(&mut window);
+    assert_eq!(widths(&window), [301.0]);
+
+    shown.set(true);
+    settle(&mut window);
+    assert!(
+        near(widths(&window)[0], ideal + 40.0),
+        "{:?}",
+        widths(&window)
+    );
+}
+
+#[test]
+fn a_column_of_a_navigation_split_view_has_the_size_it_is_given_as_its_width_allows() {
+    let size = State::new(Some(300.0));
+    let mut window = Window::sized(
+        NavigationSplitView::new(side("Sidebar").pane_size(size), side("Detail"))
+            .frame(701.0, 100.0),
+        701.0,
+        100.0,
+    );
+
+    assert_eq!(widths(&window), [300.0, 400.0]);
+
+    drag_first_divider(&mut window, 500.0);
+    assert_eq!(widths(&window), [360.0, 340.0]);
+    assert_eq!(size.get(), Some(360.0));
 }
