@@ -43,6 +43,47 @@ pub trait StepTarget: Send + Sync {
     fn surface_presented(&self, context: &GpuContext, configured: bool);
 }
 
+/// Result of drawing into a [`CustomSwapchain`].
+pub enum CustomDraw {
+    Ready(HeldImage),
+    Skipped,
+    SurfaceLost,
+}
+
+/// Inputs for [`CustomSwapchain::draw`].
+pub struct CustomDrawArgs<'a> {
+    pub surface: &'a wgpu::Surface<'static>,
+    pub image: &'a Target,
+    pub damage: &'a [PixelRect],
+    pub margin: [f32; 4],
+    pub transparent: bool,
+}
+
+/// A platform-managed swapchain that replaces `wgpu::Surface::configure` and
+/// `wgpu::Surface::get_current_texture` for a window.
+pub trait CustomSwapchain: Send {
+    /// Acquires a swapchain image, blits `args.image` into it, submits the work, and returns a
+    /// [`HeldImage`] that presents it.
+    fn draw(
+        &mut self,
+        context: &GpuContext,
+        blit: &mut Blit,
+        args: CustomDrawArgs<'_>,
+    ) -> CustomDraw;
+
+    /// Notes that the last [`HeldImage`] returned by [`draw`](Self::draw) was dropped without
+    /// being presented.
+    fn discarded_held(&mut self);
+
+    /// Waits for in-flight uses of the swapchain and destroys all active and retired swapchains.
+    fn clear(&mut self);
+}
+
+/// Creates a [`CustomSwapchain`] for a window surface, or returns `None` to use `wgpu::Surface`.
+pub type SwapchainMaker = Arc<
+    dyn Fn(&GpuContext, &wgpu::Surface<'static>) -> Option<Box<dyn CustomSwapchain>> + Send + Sync,
+>;
+
 /// A window as the render thread knows it: the handles a surface is made from, which own nothing.
 /// They stay with the presenter, so a surface that is lost can be made again.
 ///
@@ -55,6 +96,7 @@ pub struct RawWindow {
     window: RawWindowHandle,
     source: Option<SurfaceSource>,
     step: Option<Arc<dyn StepTarget>>,
+    swapchain: Option<SwapchainMaker>,
 }
 
 impl std::fmt::Debug for RawWindow {
@@ -64,6 +106,7 @@ impl std::fmt::Debug for RawWindow {
             .field("display", &self.display)
             .field("window", &self.window)
             .field("source", &self.source.is_some())
+            .field("swapchain", &self.swapchain.is_some())
             .finish()
     }
 }
@@ -81,12 +124,20 @@ impl RawWindow {
             window,
             source: None,
             step: None,
+            swapchain: None,
         }
     }
 
     /// The window with where its frames in step go, where that is not its surface.
     pub fn with_step(mut self, step: Option<Arc<dyn StepTarget>>) -> Self {
         self.step = step;
+
+        self
+    }
+
+    /// The window with a custom swapchain maker, where the platform manages presentation directly.
+    pub fn with_swapchain(mut self, swapchain: Option<SwapchainMaker>) -> Self {
+        self.swapchain = swapchain;
 
         self
     }
@@ -134,6 +185,8 @@ unsafe impl Sync for RawWindow {}
 /// system makes to the window there (a size that the person drags it to). One that is dropped is not shown.
 pub struct HeldImage {
     present: Box<dyn FnOnce() + Send>,
+    pixel_size: (u32, u32),
+    sequence: u64,
 }
 
 impl HeldImage {
@@ -143,7 +196,24 @@ impl HeldImage {
     pub fn new(present: impl FnOnce() + Send + 'static) -> Self {
         Self {
             present: Box::new(present),
+            pixel_size: (0, 0),
+            sequence: 0,
         }
+    }
+
+    /// The size, in pixels, of the frame this image was drawn for.
+    pub fn pixel_size(&self) -> (u32, u32) {
+        self.pixel_size
+    }
+
+    /// The mailbox sequence of the frame this image was drawn for.
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+
+    pub(crate) fn set_frame(&mut self, pixel_size: (u32, u32), sequence: u64) {
+        self.pixel_size = pixel_size;
+        self.sequence = sequence;
     }
 
     /// Gives the image to the window system, on the thread that calls this.
@@ -235,6 +305,8 @@ struct Configured {
 /// Shows images in one window.
 pub struct SurfacePresenter {
     window: RawWindow,
+    /// Declared before `surface` so all swapchains are destroyed before the `VkSurfaceKHR`.
+    custom: Option<Box<dyn CustomSwapchain>>,
     surface: wgpu::Surface<'static>,
     configured: Option<Configured>,
     /// Set when the surface reported that its configuration no longer fits.
@@ -251,6 +323,8 @@ pub struct SurfacePresenter {
     drawn_size: Option<(u32, u32)>,
     /// The surface was configured since an image was last presented through it (`StepTarget::surface_presented`).
     configured_unshown: bool,
+    /// The last [`hold`](Self::hold) acquired its image directly from `self.surface` rather than a [`StepTarget`].
+    last_hold_used_surface: bool,
 }
 
 /// The steps, in pixels, that the swapchain of a window grows by where it may be larger than the window's image
@@ -270,12 +344,18 @@ impl SurfacePresenter {
             None => make_surface(context, &window)?,
         };
 
+        let custom = window
+            .swapchain
+            .as_ref()
+            .and_then(|make| make(context, &surface));
+
         if let Some(step) = &window.step {
             step.clone().prepare(context);
         }
 
         Ok(Self {
             window,
+            custom,
             surface,
             configured: None,
             stale: false,
@@ -285,6 +365,7 @@ impl SurfacePresenter {
             margin: [0.0, 0.0, 0.0, 1.0],
             drawn_size: None,
             configured_unshown: false,
+            last_hold_used_surface: false,
         })
     }
 
@@ -385,6 +466,7 @@ impl SurfacePresenter {
         self.surface.configure(&context.device, &config);
         self.stale = false;
         self.configured_unshown = true;
+        self.last_hold_used_surface = false;
         // A surface configured anew holds nothing of what was drawn.
         self.drawn_size = None;
         self.configured = Some(Configured {
@@ -396,10 +478,24 @@ impl SurfacePresenter {
         true
     }
 
+    /// Notes that an image returned by [`hold`](Self::hold) was dropped without being presented.
+    /// On Vulkan `discard_texture` is a no-op, so keeping the swapchain would leak the acquired
+    /// image; marking the surface stale forces a reconfigure before the next acquire.
+    pub fn discarded_held(&mut self) {
+        if std::mem::take(&mut self.last_hold_used_surface) {
+            if let Some(custom) = &mut self.custom {
+                custom.discarded_held();
+            } else {
+                self.stale = true;
+            }
+        }
+    }
+
     /// Shows `image`, the window's whole image, in the window. `damage` is the part of it that
     /// changed since the last image shown, as a hint to the window system; empty for all of it.
     pub fn show(&mut self, context: &GpuContext, image: &Target, damage: &[PixelRect]) -> Shown {
         elg_core::elg_zone!("present");
+        self.last_hold_used_surface = false;
 
         match self.draw_into_surface(context, image, damage) {
             Some(held) => {
@@ -433,10 +529,16 @@ impl SurfacePresenter {
         if let Some(step) = self.window.step.clone()
             && let Some(held) = self.draw_into_step(step, context, image)
         {
+            self.last_hold_used_surface = false;
+
             return Some(held);
         }
 
-        self.draw_into_surface(context, image, damage)
+        let held = self.draw_into_surface(context, image, damage);
+
+        self.last_hold_used_surface = held.is_some();
+
+        held
     }
 
     /// Draws `image` into the texture of `step`, and gives back what shows it; none where the step target cannot take
@@ -470,6 +572,10 @@ impl SurfacePresenter {
         image: &Target,
         damage: &[PixelRect],
     ) -> Option<HeldImage> {
+        if self.custom.is_some() {
+            return self.draw_into_custom(context, image, damage);
+        }
+
         let size = self.surface_size(context, (image.width, image.height));
 
         let prepared = {
@@ -523,11 +629,56 @@ impl SurfacePresenter {
         None
     }
 
+    fn draw_into_custom(
+        &mut self,
+        context: &GpuContext,
+        image: &Target,
+        damage: &[PixelRect],
+    ) -> Option<HeldImage> {
+        for attempt in 0..2 {
+            let custom = self.custom.as_mut()?;
+
+            let outcome = custom.draw(
+                context,
+                &mut self.blit,
+                CustomDrawArgs {
+                    surface: &self.surface,
+                    image,
+                    damage,
+                    margin: self.margin,
+                    transparent: self.transparent,
+                },
+            );
+
+            match outcome {
+                CustomDraw::Ready(held) => return Some(held),
+                CustomDraw::Skipped => return None,
+                CustomDraw::SurfaceLost => {
+                    if attempt == 1 || !self.replace_surface(context) {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        None
+    }
+
     fn replace_surface(&mut self, context: &GpuContext) -> bool {
+        if let Some(mut custom) = self.custom.take() {
+            custom.clear();
+        }
+
         match make_surface(context, &self.window) {
             Ok(surface) => {
                 self.surface = surface;
+                self.custom = self
+                    .window
+                    .swapchain
+                    .as_ref()
+                    .and_then(|make| make(context, &self.surface));
                 self.configured = None;
+                self.drawn_size = None;
                 self.surfaces_made += 1;
 
                 true

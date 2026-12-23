@@ -250,6 +250,8 @@ fn run() -> Result<(), String> {
     GlobalProfiler::lock().new_frame();
 
     let view = GlobalFrameView::default();
+    let (custom_made_before, custom_destroyed_before) =
+        elg_platform::windowing::vulkan_swapchain_stats();
 
     for step in 1..=SIZES {
         resize(&mut platform, window, (120.0 + 10.0 * step as f32, 80.0))?;
@@ -262,33 +264,43 @@ fn run() -> Result<(), String> {
     GlobalProfiler::lock().new_frame();
     puffin::set_scopes_on(false);
 
+    let (custom_made_after, custom_destroyed_after) =
+        elg_platform::windowing::vulkan_swapchain_stats();
+    let custom_made = custom_made_after.saturating_sub(custom_made_before);
+    let custom_destroyed = custom_destroyed_after.saturating_sub(custom_destroyed_before);
     let made = runs_of(&view, "Device::create_swapchain");
     let waited = runs_of(&view, "vkDeviceWaitIdle");
     let destroyed = runs_of(&view, "destroy retired swapchain");
+    // Custom swapchain zones also emit `Device::create_swapchain` / `destroy retired swapchain`
+    // into puffin, so take the max with the atomic counters rather than double-counting.
+    let total_made = made.max(custom_made);
+    let total_destroyed = destroyed.max(custom_destroyed);
 
     println!(
-        "resize_smoke: {SIZES} sizes, {made} swapchains made, {waited} waits for the device, {destroyed} \
-         retired swapchains destroyed"
+        "resize_smoke: {SIZES} sizes, {total_made} swapchains made (custom {custom_made}), \
+         {waited} waits for the device, {total_destroyed} retired swapchains destroyed (custom {custom_destroyed})"
     );
 
     if backend == wgpu::Backend::Vulkan {
-        if made < SIZES as usize {
-            return Err(format!("{made} swapchains were made for {SIZES} sizes"));
+        if total_made < SIZES as usize {
+            return Err(format!(
+                "{total_made} swapchains were made for {SIZES} sizes"
+            ));
         }
 
-        // The change that retires a replaced swapchain is the patched wgpu-hal's: with the one of crates.io each
-        // size waits for the device, as it always did.
-        if cfg!(feature = "patched-wgpu-hal") {
+        // Retired swapchains are destroyed without waiting for the device either by the patched
+        // wgpu-hal or by the custom Vulkan swapchain path.
+        if cfg!(feature = "patched-wgpu-hal") || custom_made > 0 {
             if waited > 0 {
                 return Err(format!(
-                    "making {made} swapchains waited {waited} times for the device to go idle"
+                    "making {total_made} swapchains waited {waited} times for the device to go idle"
                 ));
             }
 
             // Each is destroyed at an acquire once the GPU is past it: the last one or two may still be waiting.
-            if destroyed + 2 < made {
+            if total_destroyed + 2 < total_made {
                 return Err(format!(
-                    "{destroyed} of {made} replaced swapchains were destroyed: the rest are kept"
+                    "{total_destroyed} of {total_made} replaced swapchains were destroyed: the rest are kept"
                 ));
             }
         }

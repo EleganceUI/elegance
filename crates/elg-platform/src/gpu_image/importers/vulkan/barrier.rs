@@ -152,6 +152,8 @@ pub(super) fn submit(
 
     let finished = encoder.finish();
 
+    let _guard = gpu.queue_lock.lock().unwrap_or_else(|e| e.into_inner());
+
     if let Some(semaphore) = wait {
         // SAFETY: the queue is only read, while the guard is held, which is dropped before the
         // submission.

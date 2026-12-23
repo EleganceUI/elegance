@@ -127,6 +127,9 @@ pub struct GpuContext {
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
+    /// Serializes `queue.submit` with raw Vulkan queue operations such as `vkQueuePresentKHR` and
+    /// external semaphore waits. Replaced when the device is recovered.
+    queue_lock: Arc<Mutex<()>>,
     info: wgpu::AdapterInfo,
     options: GpuOptions,
     effects: Effects,
@@ -563,6 +566,7 @@ impl GpuContext {
             adapter,
             device,
             queue,
+            queue_lock: Arc::new(Mutex::new(())),
             info,
             options,
             effects,
@@ -607,6 +611,7 @@ impl GpuContext {
 
         self.device = device;
         self.queue = queue;
+        self.queue_lock = Arc::new(Mutex::new(()));
 
         // A different kind of adapter changes how many effects are drawn.
         self.effects = resolve_effects(self.options.effects, &self.adapter);
@@ -824,6 +829,21 @@ impl GpuContext {
     /// Which effects are drawn.
     pub fn effects(&self) -> Effects {
         self.effects
+    }
+
+    /// The lock serializing `queue.submit` with raw Vulkan queue operations on the current device.
+    pub fn queue_lock(&self) -> &Arc<Mutex<()>> {
+        &self.queue_lock
+    }
+
+    /// Submits `command_buffers` to the queue while holding [`queue_lock`](Self::queue_lock).
+    pub fn submit<I: IntoIterator<Item = wgpu::CommandBuffer>>(
+        &self,
+        command_buffers: I,
+    ) -> Option<wgpu::SubmissionIndex> {
+        let _guard = self.queue_lock.lock().unwrap_or_else(|e| e.into_inner());
+
+        self.queue.submit(command_buffers)
     }
 
     /// The device's error log.

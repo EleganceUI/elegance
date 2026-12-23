@@ -92,6 +92,9 @@ pub struct WindowLog {
     /// Whether, in step, the window system takes the window's images from the thread of the window only, which a
     /// test says.
     pub hands_over: Cell<bool>,
+    /// Whether every image of the window (including steady-state frames and background redraws) is handed over to
+    /// the thread of the window, as on Wayland.
+    pub hands_all_over: Cell<bool>,
 }
 
 pub struct FakeWindow {
@@ -131,7 +134,11 @@ impl Window for FakeWindow {
     }
 
     fn hands_frames_over(&self) -> bool {
-        self.log.hands_over.get()
+        self.log.hands_over.get() || self.log.hands_all_over.get()
+    }
+
+    fn hands_all_frames_over(&self) -> bool {
+        self.log.hands_all_over.get()
     }
 
     fn expect_frame_due(&self) {
@@ -283,6 +290,8 @@ pub struct Control {
     /// Whether a window made from now on has its first frame held for the thread of the window to present as it is
     /// shown.
     pub initial_hands_first_frame_over: Cell<bool>,
+    /// Whether a window made from now on hands every frame over to the thread of the window (Wayland behaviour).
+    pub initial_hands_all_over: Cell<bool>,
     /// The accent colour that the fake system has, and how many times the app asked for it.
     pub accent: Cell<Option<Color>>,
     pub accent_asked: Cell<u32>,
@@ -509,6 +518,8 @@ impl Platform for FakePlatform {
             .set(self.control.initial_frame_clock.get());
         log.hands_first_frame_over
             .set(self.control.initial_hands_first_frame_over.get());
+        log.hands_all_over
+            .set(self.control.initial_hands_all_over.get());
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let position = Rc::new(Cell::new(desc.position));

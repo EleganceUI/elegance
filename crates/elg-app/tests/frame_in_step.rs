@@ -178,3 +178,131 @@ fn while_frames_are_in_step_a_turn_builds_one_of_its_own_only_after_two_refreshe
 
     outcome.expect("the run ends well");
 }
+
+#[test]
+fn a_window_that_hands_all_frames_over_coalesces_resizes_steps_size_changes_and_reopens_stalled_gates()
+ {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let control = h.control.clone();
+    let seen = Rc::new(Seen::default());
+    let shown = h.shown.clone();
+
+    // Match Wayland: compositor frame callbacks pace frames and every frame is handed over.
+    h.control.initial_frame_clock.set(true);
+    h.control.initial_hands_all_over.set(true);
+    h.app.set_gate_timeout(Duration::from_secs(600));
+    h.control.hosted.set(true);
+
+    h.app.window(
+        WindowDesc::new("wayland hand-over").size(60, 40),
+        Counting::new(seen, |_, _| false),
+    );
+
+    let outcome = h.run_on_loop(move |host| {
+        host.start()?;
+
+        let long = Duration::from_secs(10);
+        let window = control.created.borrow()[0].0;
+        let log = control.log(window);
+        let presented_size = || {
+            shown
+                .lock()
+                .unwrap()
+                .get(&elg_render::WindowId(window.0))
+                .unwrap()
+                .lock()
+                .unwrap()
+                .size
+        };
+
+        assert!(log.shown.get(), "shown with first frame");
+        assert_eq!(held_in(&shown, window.0), 1, "first frame was held");
+        assert_eq!(
+            images_in(&shown, window.0),
+            1,
+            "first frame presented by UI thread on show"
+        );
+        assert_eq!(presented_size(), (60, 40));
+
+        // 1. A size change after a tick steps synchronously before returning from `turn()`,
+        //    closing the gate so subsequent resizes coalesce instead of queueing FIFO frames.
+        control.send(elg_platform::Event::FrameDue(window));
+        control.resize(window, (80, 50));
+        host.turn();
+
+        assert_eq!(held_in(&shown, window.0), 2, "resize frame held");
+        assert_eq!(
+            images_in(&shown, window.0),
+            2,
+            "resize frame presented in step before turn returns"
+        );
+        assert_eq!(presented_size(), (80, 50));
+
+        // Rapid resizes arriving before the next tick build zero intermediate frames.
+        for size in [(82, 51), (84, 52), (86, 53), (88, 54), (90, 55)] {
+            control.resize(window, size);
+        }
+        host.turn();
+
+        assert_eq!(
+            held_in(&shown, window.0),
+            2,
+            "intermediate resizes coalesced while gate is closed"
+        );
+        assert_eq!(images_in(&shown, window.0), 2);
+
+        // Once the compositor tick arrives, a single turn presents only the latest size.
+        control.send(elg_platform::Event::FrameDue(window));
+        host.turn();
+
+        assert_eq!(held_in(&shown, window.0), 3);
+        assert_eq!(images_in(&shown, window.0), 3);
+        assert_eq!(presented_size(), (90, 55));
+
+        // 2. An async steady-state frame at (90, 55) closes the gate; if a resize arrives before
+        //    `present_held()` runs, the stale image is skipped, the gate reopens immediately
+        //    (no 100ms timeout stall), and (120, 70) is built and presented in that same turn.
+        control.send(elg_platform::Event::FrameDue(window));
+        control.send(elg_platform::Event::Exposed(window));
+        host.turn();
+
+        let deadline = Instant::now() + long;
+        while held_in(&shown, window.0) < 4 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+
+        assert_eq!(held_in(&shown, window.0), 4, "steady-state frame held");
+        assert_eq!(
+            images_in(&shown, window.0),
+            3,
+            "steady-state frame not presented directly by render thread"
+        );
+
+        // No FrameDue sent here: reopening must happen because the gated frame was skipped.
+        control.resize(window, (120, 70));
+        host.turn();
+
+        assert_eq!(
+            held_in(&shown, window.0),
+            5,
+            "resized frame built immediately after reopening gate"
+        );
+        assert_eq!(
+            images_in(&shown, window.0),
+            4,
+            "stale (90, 55) held image skipped and (120, 70) presented in step"
+        );
+        assert_eq!(presented_size(), (120, 70));
+
+        host.finish()?;
+
+        Ok(ExitCode::SUCCESS)
+    });
+
+    outcome.expect("the run ends well");
+}

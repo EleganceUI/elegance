@@ -93,6 +93,7 @@ impl ExternalImporter for Refuses {
 struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    pub(super) queue_lock: Arc<std::sync::Mutex<()>>,
     /// Valid as long as `device` is: wgpu keeps the `VkDevice` until the last handle of it goes.
     raw: ash::Device,
     family: u32,
@@ -270,6 +271,7 @@ impl Gpu {
         Ok(Self {
             device: context.device.clone(),
             queue: context.queue.clone(),
+            queue_lock: context.queue_lock().clone(),
             raw: hal.raw_device().clone(),
             family: hal.queue_family_index(),
             memory_type_count: memory.memory_type_count,

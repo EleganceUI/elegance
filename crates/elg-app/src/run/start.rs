@@ -81,6 +81,9 @@ impl Run<'_> {
             native_menus: false,
             gate: gate::FrameGate::default(),
             clock_told: false,
+            hand_over_told: false,
+            last_presented_size: None,
+            unpresented_gate_frame: None,
             text_input_active: false,
         });
 

@@ -671,7 +671,7 @@ impl Renderer {
         {
             elg_core::elg_zone!("gpu submit: frame");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         if self.quads.is_created() {
             self.quads.get(context).end_submission();
@@ -795,7 +795,7 @@ impl Renderer {
             {
                 elg_core::elg_zone!("gpu submit: tiles ahead");
 
-                context.queue.submit([encoder.finish()]);
+                context.submit([encoder.finish()]);
             }
             if self.quads.is_created() {
                 self.quads.get(context).end_submission();
@@ -1011,7 +1011,7 @@ impl Renderer {
         {
             elg_core::elg_zone!("gpu submit: frame damage");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         if self.quads.is_created() {
             self.quads.get(context).end_submission();

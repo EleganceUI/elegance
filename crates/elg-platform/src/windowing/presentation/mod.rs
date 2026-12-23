@@ -6,3 +6,4 @@ pub(in crate::windowing) mod composition;
 pub(in crate::windowing) mod display_clock;
 pub(in crate::windowing) mod live_resize;
 pub(in crate::windowing) mod metal_layer;
+pub(in crate::windowing) mod vulkan_swapchain;

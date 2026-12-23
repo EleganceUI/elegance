@@ -456,7 +456,7 @@ impl Blur {
         {
             elg_core::elg_zone!("gpu submit: blur");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         self.end_submission();
         context.checkpoint(format_args!("a blur into {:?}", channels.format()));

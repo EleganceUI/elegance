@@ -228,6 +228,14 @@ struct Live {
     gate: gate::FrameGate,
     /// The render thread was told that the clock paces the window.
     clock_told: bool,
+    /// The render thread was told that every image of the window is handed back to this thread.
+    hand_over_told: bool,
+    /// Pixel size of the last held image presented on this thread for the window.
+    last_presented_size: Option<(u32, u32)>,
+    /// Sequence of a handed-over frame that closed `gate` and has not yet been presented on this
+    /// thread: if a resize invalidates that image before it is presented, no compositor tick will
+    /// come for it and the gate must reopen.
+    unpresented_gate_frame: Option<u64>,
     /// Platform IME text input is currently active for this window (or for this popup via its parent).
     text_input_active: bool,
 }

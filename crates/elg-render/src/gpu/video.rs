@@ -321,7 +321,7 @@ impl VideoTextures {
             {
                 elg_core::elg_zone!("gpu submit: video convert");
 
-                context.queue.submit([encoder.finish()]);
+                context.submit([encoder.finish()]);
             }
             context.checkpoint(format_args!("a video conversion"));
         }

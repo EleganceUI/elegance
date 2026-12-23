@@ -23,7 +23,7 @@ pub struct Blit {
 }
 
 /// Destination parameters for [`Blit::draw_into`].
-pub(crate) struct BlitTarget<'a> {
+pub struct BlitTarget<'a> {
     pub view: &'a wgpu::TextureView,
     pub format: wgpu::TextureFormat,
     pub area: (u32, u32),
@@ -121,7 +121,7 @@ impl Blit {
     }
 
     /// Records a blit pass into `encoder`.
-    pub(crate) fn draw_into(
+    pub fn draw_into(
         &mut self,
         context: &GpuContext,
         encoder: &mut wgpu::CommandEncoder,
@@ -226,7 +226,7 @@ impl Blit {
         {
             elg_core::elg_zone!("gpu submit: blit");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         context.checkpoint(format_args!("a blit"));
     }

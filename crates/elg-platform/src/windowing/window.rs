@@ -35,6 +35,9 @@ pub(super) struct WinitWindow {
     /// Whether a `Resized` event arrived during the current Windows modal size/move loop,
     /// distinguishing a border resize (which needs frames in step) from a pure title-bar move.
     pub(super) modal_resized: Cell<bool>,
+    /// Whether this window is on a Wayland compositor, where all frames are presented on the UI
+    /// thread so commits never race `winit`'s `wp_viewport` / geometry updates on `configure`.
+    pub(super) wayland: bool,
     /// Whether the program has shown the window, as winit cannot always say.
     pub(super) shown: Cell<bool>,
     /// Whether the window is on the screen and kept from being seen (`cloak`) until its first frame is shown.
@@ -255,6 +258,10 @@ impl Window for WinitWindow {
         self.window.set_visible(false);
     }
 
+    fn hands_all_frames_over(&self) -> bool {
+        self.wayland
+    }
+
     fn hands_frames_over(&self) -> bool {
         let live_resize = self
             .live_resize
@@ -422,6 +429,7 @@ impl Window for WinitWindow {
                 .composition
                 .as_ref()
                 .map(|composition| composition.step()),
+            swapchain: super::presentation::vulkan_swapchain::maker(),
         })
     }
 }

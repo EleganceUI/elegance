@@ -87,7 +87,7 @@ impl Target {
         {
             elg_core::elg_zone!("gpu submit: target");
 
-            context.queue.submit([encoder.finish()]);
+            context.submit([encoder.finish()]);
         }
         context.checkpoint(format_args!("a readback of a target"));
         let slice = buffer.slice(..);

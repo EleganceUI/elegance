@@ -176,7 +176,7 @@ impl GpuTimer {
 
         encoder.resolve_query_set(&self.marks, 0..MARKS, &self.resolved, 0);
         encoder.copy_buffer_to_buffer(&self.resolved, 0, &self.readback, 0, MARKS_SIZE);
-        context.queue.submit([encoder.finish()]);
+        context.submit([encoder.finish()]);
 
         let state = self.state.clone();
 
@@ -239,7 +239,7 @@ impl GpuTimer {
 
         self.mark_in(&mut encoder, index);
 
-        context.queue.submit([encoder.finish()]);
+        context.submit([encoder.finish()]);
     }
 
     /// The span of the drawing, in microseconds; 0 for marks that make no sense (a device that reset its clock between

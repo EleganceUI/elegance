@@ -60,6 +60,9 @@ pub enum RenderCommand {
     /// frame for each tick of it), so that this thread has no wait of its own for the window: `RESIZE_PACE` is for a
     /// window that nothing else paces.
     SetClocked { window: WindowId, clocked: bool },
+    /// Says that every image of the window—including unasked background redraws and recovery frames—is held for the
+    /// thread of the window to present instead of being presented directly on this thread.
+    SetHandOver { window: WindowId, hand_over: bool },
     /// Gives every window the fonts its glyph runs refer to.
     SetFonts(Arc<FontLibrary>),
     /// Says where the fields of glyphs are kept on the disk between runs, for every window, or that they are
@@ -98,6 +101,8 @@ struct Window {
     paced_until: Option<f64>,
     /// The window system's clock paces the window, and this thread waits for nothing of its own for it.
     clocked: bool,
+    /// Every image of this window is held for the UI thread to present (`RenderCommand::SetHandOver`).
+    always_hand_over: bool,
     /// What the last image shown of the window took.
     timings: crate::FrameTimings,
     /// The GPU time of the window's frames, where the device tells it.
@@ -233,6 +238,9 @@ struct Worker {
     /// Whether a device that is lost is replaced by a new one. Replacing waits for the adapter, which
     /// a thread that must not wait cannot; there the run ends, with the loss as its error.
     recover: bool,
+    /// Set during [`round`](Self::round) when at least one image was stored in `self.held`, so the
+    /// UI thread is woken to present it even if no frame result was waited on.
+    held_inserted: bool,
     context: GpuContext,
 }
 
@@ -276,6 +284,7 @@ impl Worker {
             failure: None,
             importer: None,
             recover: true,
+            held_inserted: false,
         }
     }
 
@@ -297,6 +306,7 @@ impl Worker {
                 shown_size: None,
                 paced_until: None,
                 clocked: false,
+                always_hand_over: false,
                 timings: crate::FrameTimings::default(),
                 gpu_timer: None,
                 last: None,
@@ -353,6 +363,11 @@ impl Worker {
                     if let Some(state) = self.windows.get_mut(&window) {
                         state.clocked = clocked;
                         state.paced_until = None;
+                    }
+                }
+                RenderCommand::SetHandOver { window, hand_over } => {
+                    if let Some(state) = self.windows.get_mut(&window) {
+                        state.always_hand_over = hand_over;
                     }
                 }
                 RenderCommand::SetVisible { window, visible } => {
@@ -422,7 +437,18 @@ impl Worker {
             window.renderer.invalidate();
         }
 
-        let show_again = frame.show_again || window.owes_show;
+        // An image held for the thread of the window and not taken yet is let go of before the next is drawn: the next
+        // replaces it, and a surface is not made again while one of its images is out. If one was discarded without
+        // being presented, the swapchain must be reconfigured (Vulkan cannot discard acquired images) and the frame
+        // must still be shown even if the new scene has no damage of its own.
+        let discarded = self.held.lock().ok().and_then(|mut held| held.remove(&id));
+
+        if discarded.is_some() {
+            window.presenter.discarded_held();
+        }
+
+        let show_again = frame.show_again || window.owes_show || discarded.is_some();
+        let hand_over = frame.hand_over || window.always_hand_over;
 
         // The versions of the sources are read before the frame is drawn from them: one that gets
         // a new frame meanwhile is drawn again.
@@ -445,12 +471,6 @@ impl Worker {
 
         window.presenter.set_margin(frame.scene.background);
 
-        // An image held for the thread of the window and not taken yet is let go of before the next is drawn: the next
-        // replaces it, and a surface is not made again while one of its images is out.
-        if let Ok(mut held) = self.held.lock() {
-            held.remove(&id);
-        }
-
         if window
             .gpu_timer
             .as_ref()
@@ -470,7 +490,13 @@ impl Worker {
                 let rects: &[PixelRect] = if whole { &[] } else { &damage.rects };
                 let submitted = seconds_now();
 
-                let keep = frame.hand_over.then_some((&*self.held, id));
+                let keep = hand_over.then_some(HoldTarget {
+                    held: &self.held,
+                    window: id,
+                    pixel_size: pixels,
+                    sequence: frame.sequence,
+                    inserted: &mut self.held_inserted,
+                });
                 let outcome = show(window, context, rects, keep);
                 let shown = seconds_now();
                 let gpu_micros = window
@@ -498,7 +524,13 @@ impl Worker {
                 outcome
             }
             Drew::NoDamage if show_again => {
-                let keep = frame.hand_over.then_some((&*self.held, id));
+                let keep = hand_over.then_some(HoldTarget {
+                    held: &self.held,
+                    window: id,
+                    pixel_size: pixels,
+                    sequence: frame.sequence,
+                    inserted: &mut self.held_inserted,
+                });
 
                 show(window, context, &[], keep)
             }
@@ -582,9 +614,10 @@ impl Worker {
             };
 
             // Unasked background redraws (glyph arrivals, tiles drawn ahead, video frames) present
-            // directly on the render thread rather than reusing a one-shot `hand_over` flag from
-            // the window's initial frame and stalling the UI thread during a drag.
-            frame.hand_over = false;
+            // directly on the render thread unless this window always hands every frame over to the
+            // UI thread (e.g. Wayland, where direct commits would race `wp_viewport` updates).
+            frame.hand_over = self.windows.get(&id).is_some_and(|w| w.always_hand_over);
+            frame.sequence = 0;
 
             // Nothing is answered for a redraw that no frame of the UI thread asked for, except a
             // frame that was drawn and could not be shown, once it is.
@@ -695,9 +728,12 @@ impl Worker {
         let ids: Vec<WindowId> = self.windows.keys().copied().collect();
 
         for id in ids {
-            let Some(frame) = self.windows.get(&id).and_then(|w| w.last.clone()) else {
+            let Some(mut frame) = self.windows.get(&id).and_then(|w| w.last.clone()) else {
                 continue;
             };
+
+            frame.hand_over = self.windows.get(&id).is_some_and(|w| w.always_hand_over);
+            frame.sequence = 0;
 
             let outcome = self.draw(id, &frame);
 
@@ -807,6 +843,7 @@ impl Worker {
         elg_core::elg_zone!("render round");
 
         self.turns.fetch_add(1, Ordering::Relaxed);
+        self.held_inserted = false;
 
         let mut results = Vec::new();
 
@@ -866,7 +903,8 @@ impl Worker {
             .glyph_fields_made
             .store(self.glyph_fields_made(), Ordering::Relaxed);
 
-        self.mailbox.mark_done(batch.sequence, &results);
+        self.mailbox
+            .mark_done_and_wake(batch.sequence, &results, self.held_inserted);
     }
 
     /// How many glyph fields the atlases of the windows have made from outlines, each atlas once: the one that
@@ -935,23 +973,35 @@ pub enum RenderWake {
     After(Duration),
 }
 
+/// Where a held image is stored for the thread of its window to present.
+struct HoldTarget<'a> {
+    held: &'a HeldImages,
+    window: WindowId,
+    pixel_size: (u32, u32),
+    sequence: u64,
+    inserted: &'a mut bool,
+}
+
 /// Shows the window's image, or with `keep` holds it in the store for the thread of the window, by the window's id.
 /// An image that is held counts as presented: it is, when that thread gives it.
 fn show(
     window: &mut Window,
     context: &GpuContext,
     damage: &[PixelRect],
-    keep: Option<(&HeldImages, WindowId)>,
+    keep: Option<HoldTarget<'_>>,
 ) -> Option<FrameOutcome> {
     let image = window.renderer.image()?;
 
     let shown = match keep {
         None => window.presenter.show(context, image, damage),
-        Some((held, id)) => match window.presenter.hold(context, image, damage) {
-            Ok(image) => {
+        Some(target) => match window.presenter.hold(context, image, damage) {
+            Ok(mut image) => {
+                image.set_frame(target.pixel_size, target.sequence);
+
                 // A newer image replaces one that was not taken, which is dropped and never shown.
-                if let Ok(mut held) = held.lock() {
-                    held.insert(id, image);
+                if let Ok(mut held) = target.held.lock() {
+                    held.insert(target.window, image);
+                    *target.inserted = true;
                 }
 
                 Shown::Presented
@@ -1294,6 +1344,22 @@ impl RenderThread {
         self.held.lock().ok()?.remove(&window)
     }
 
+    /// Takes the held image of `window` only if `predicate` accepts it, leaving any other held
+    /// image untouched for the render thread to replace.
+    pub fn take_held_if(
+        &self,
+        window: WindowId,
+        predicate: impl FnOnce(&crate::gpu::HeldImage) -> bool,
+    ) -> Option<crate::gpu::HeldImage> {
+        let mut held = self.held.lock().ok()?;
+
+        if held.get(&window).is_some_and(predicate) {
+            held.remove(&window)
+        } else {
+            None
+        }
+    }
+
     /// Every image that the render thread holds, with its window.
     ///
     /// Any image returned here must be presented or dropped before its window is removed from the
@@ -1303,6 +1369,28 @@ impl RenderThread {
             .lock()
             .map(|mut held| held.drain().collect())
             .unwrap_or_default()
+    }
+
+    /// Takes every held image for which `predicate` returns true, leaving unmatched images in
+    /// place so stale-size frames are not presented onto a resized surface.
+    pub fn take_held_matching(
+        &self,
+        mut predicate: impl FnMut(WindowId, &crate::gpu::HeldImage) -> bool,
+    ) -> Vec<(WindowId, crate::gpu::HeldImage)> {
+        let Ok(mut held) = self.held.lock() else {
+            return Vec::new();
+        };
+
+        let matching: Vec<WindowId> = held
+            .iter()
+            .filter(|&(&id, image)| predicate(id, image))
+            .map(|(&id, _)| id)
+            .collect();
+
+        matching
+            .into_iter()
+            .filter_map(|id| held.remove(&id).map(|image| (id, image)))
+            .collect()
     }
 
     /// The error the thread ended with, if it did.
