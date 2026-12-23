@@ -1,9 +1,9 @@
-# The checks of the repository on each system the framework runs on: all three run `cargo xtask ci`, the one gate
-# of AGENTS.md (formatting, clippy, every test, and the checks of the generated files). macOS runs non-blocking
-# (`continue-on-error: true`) because GitHub-hosted macOS runners can decline to schedule when at capacity. The
-# window tests run under
-# Xvfb on the software adapter where `xvfb-run` is installed, which is Linux; on the other two they say that
-# there is no display and end well. A fourth job, on Linux, builds on the patched wgpu-hal of `third_party` and runs
+# The checks of the repository on Linux and Windows: both run `cargo xtask ci`, the one gate of AGENTS.md
+# (formatting, clippy, every test, and the checks of the generated files). macOS runs on demand via
+# `.github/workflows/macos.yml` (`workflow_dispatch`) because GitHub-hosted macOS runners can decline to schedule
+# when at capacity. The window tests run under
+# Xvfb on the software adapter where `xvfb-run` is installed, which is Linux; on Windows they say that
+# there is no display and end well. A third job, on Linux, builds on the patched wgpu-hal of `third_party` and runs
 # `cargo xtask patched`: what only that build can show (a Vulkan window that is resized does not wait for the device).
 name: CI
 
@@ -36,7 +36,6 @@ jobs:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.timeout }}
-    continue-on-error: ${{ matrix.continue-on-error || false }}
     strategy:
       fail-fast: false
       matrix:
@@ -44,11 +43,6 @@ jobs:
           - name: Linux
             os: ubuntu-24.04
             timeout: 90
-          # Non-blocking because GitHub-hosted macOS runners can fail to schedule when at capacity.
-          - name: macOS
-            os: macos-latest
-            timeout: 90
-            continue-on-error: true
           # Not windows-2022: the software adapter of that image (WARP 10.0.20348) removes its device after the first
           # submit of a frame ("Plug-and-play stop has been exercised on this adapter") and every test that draws then
           # fails. The probes of that failure pass on the WARP of this image.
