@@ -1,15 +1,11 @@
-# Working in the Elegance rewrite
+# Working on Elegance
 
-Elegance is a declarative, reactive, GPU-rendered UI framework. This repository is its Rust rewrite:
-a Cargo workspace, one crate for each layer of the original C++ framework, with the goal of full
-feature parity. These notes are for anyone, human or AI, who changes it. Read them before the first
-change; they say what is settled, how the code is built, and how work gets checked in.
+Elegance is a declarative, reactive, GPU-rendered UI framework. These notes are for anyone,
+human or AI, who changes it. Read them before the first change; they say what is settled,
+how the code is built, and how work gets checked in.
 
 ## Where things are
 
-- The Rust workspace is this repository. The C++ original and the older Rust bindings to it, whose
-  `elg!` macro and ergonomics the public API follows, are separate repositories; check them out
-  next to this one when you need them.
 - `cargo xtask ci` is the main check: formatting, `clippy -D warnings`, every test, and the checks of the
   generated files. Work goes in through pull requests, and `.github/workflows/ci.yml` runs it on Linux, macOS and
   Windows for each pull request and each push to `main`, and a fourth job runs `cargo xtask patched` on Linux (the build on
@@ -45,7 +41,6 @@ change; they say what is settled, how the code is built, and how work gets check
   says; debug builds keep only line tables.
 - Generated files, never edited by hand: `cargo xtask design-tokens` writes
   `crates/elg-ui/src/styles/tokens/default_tokens.rs` from `assets/tokens/`; change the JSON and run the task.
-
 
 ## The crates, from the bottom up
 
@@ -163,20 +158,6 @@ Do not reopen these in a change; if one is in the way, say so and ask.
 - The build is `panic = "unwind"`. Panics from app code are caught at the boundary and reported, and
   that depends on unwinding.
 - New dependencies and system packages need the maintainer's agreement. Say what is needed and why.
-
-## Porting from the C++
-
-The C++ is the reference for what Elegance does. Port its intent and what it does that people can
-see, in Rust that reads like Rust.
-
-- Port behaviour, not code. Do not carry over the C++ shape of a function, its argument-order
-  accidents, `std::min` and `std::max` semantics, or what it happens to do with NaN. Non-finite
-  numbers get an ordinary fallback (treat as zero, ignore, or snap), and never a panic or a hang.
-- The C++ tests say what is meant. Port their intent; skip an assertion that only pins down an
-  accident of the C++.
-- Where the C++ is plainly wrong or surprising, say so in the commit and do the sensible thing.
-- Ask for a description of the C++ behaviour before guessing at it, when you can: where it lives,
-  what is observable, which tests cover it.
 
 ## How the view layer works
 
