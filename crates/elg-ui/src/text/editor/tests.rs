@@ -745,7 +745,13 @@ fn keys_that_the_field_does_not_use_go_on_and_typing_keys_do_not() {
     }
 
     // What is typed comes as text, and is kept from what is outside.
-    for key in [Key::Letter('Q'), Key::Digit(4), Key::Space, Key::Unknown] {
+    for key in [
+        Key::Letter('Q'),
+        Key::Digit(4),
+        Key::Symbol('/'),
+        Key::Space,
+        Key::Unknown,
+    ] {
         let outcome = f.press(key);
 
         assert!(outcome.consumed && !outcome.redraw, "{key:?}");

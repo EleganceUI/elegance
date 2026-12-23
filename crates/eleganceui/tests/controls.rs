@@ -223,6 +223,7 @@ fn leading_dot_names_reach_blend_modes_pointer_shapes_keys_and_strokes() {
             .on_key_press(.a, || {})
             .on_key_press(.f5, || {})
             .on_key_press(.digit3, || {})
+            .on_key_press(.slash, || {})
     };
 
     assert_eq!(size_of(view.into_view()), (30.0, 30.0));

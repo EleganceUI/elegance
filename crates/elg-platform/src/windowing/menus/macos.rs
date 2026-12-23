@@ -214,6 +214,8 @@ fn key_equivalent(shortcut: MenuShortcut) -> (String, NSEventModifierFlags) {
         Key::Digit(d) => char::from_digit(u32::from(d), 10)
             .map(String::from)
             .unwrap_or_default(),
+        // With Shift in the mask, AppKit matches the character that the key has without it.
+        Key::Symbol(c) => c.to_string(),
         Key::Function(n @ 1..=35) => function(0xF704 + u32::from(n) - 1),
         Key::Function(_) | Key::Menu | Key::Unknown => String::new(),
         Key::Enter => "\r".to_owned(),
@@ -241,4 +243,28 @@ fn key_equivalent(shortcut: MenuShortcut) -> (String, NSEventModifierFlags) {
     flags.set(NSEventModifierFlags::Shift, held.shift);
 
     (key, flags)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Modifiers;
+
+    #[test]
+    fn a_shortcut_of_punctuation_is_the_character_without_shift_and_shift_in_the_mask() {
+        let (key, held) = key_equivalent(MenuShortcut {
+            key: Key::Symbol('/'),
+            modifiers: Modifiers {
+                shift: true,
+                super_key: true,
+                ..Modifiers::default()
+            },
+        });
+
+        assert_eq!(key, "/");
+        assert_eq!(
+            held,
+            NSEventModifierFlags::Command | NSEventModifierFlags::Shift
+        );
+    }
 }
