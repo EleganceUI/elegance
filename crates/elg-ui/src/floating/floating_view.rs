@@ -31,6 +31,9 @@ pub(crate) struct FloatingKind {
     pub reopen: Option<State<u32>>,
     /// The motion that the style of the content has, for when the options give none.
     pub style_motion: Option<StyleMotion>,
+    /// Renders full-window inside the window's floating layer (modal sheets and alerts), never in
+    /// a separate OS popup window.
+    pub full_window: bool,
 }
 
 /// What the style of a popup says of how it comes and goes, in the environment of its view.
@@ -184,6 +187,7 @@ impl Shared {
             menu_level,
             anchor_rect: self.kind.at.as_ref().and_then(|at| at.get()),
             motion: self.resolve_motion(&environment),
+            full_window: self.kind.full_window,
         });
 
         self.token.set(Some(token));
@@ -193,7 +197,7 @@ impl Shared {
     /// Asks the host of popup windows to show the content, if there is one and the content is for
     /// the screen. Returns whether it was asked.
     fn open_in_window_of_its_own(self: &Rc<Self>) -> bool {
-        if self.options.boundary != FloatingBoundary::Screen {
+        if self.kind.full_window || self.options.boundary != FloatingBoundary::Screen {
             return false;
         }
 

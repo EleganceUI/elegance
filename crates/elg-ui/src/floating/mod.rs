@@ -1,10 +1,12 @@
 //! Floating content: what is shown above the views of a window, near one of them, such as a menu, a
 //! popover or a tooltip. This is where it is put.
 
+pub(crate) mod alert;
 pub(crate) mod floating_layer;
 pub(crate) mod floating_view;
 pub(crate) mod popover;
 pub(crate) mod popup_host;
+pub(crate) mod sheet;
 pub(crate) mod tooltip;
 
 use crate::environment::prop::Number;

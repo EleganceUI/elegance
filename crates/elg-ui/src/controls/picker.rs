@@ -286,3 +286,197 @@ impl PickerStyle for SegmentedPickerStyle {
         )
     }
 }
+
+/// One radio option inside a [`RadioPickerStyle`]: an outer ring with an inner dot when selected,
+/// beside the option's label.
+struct RadioOptionStyle {
+    selected: Rc<dyn Fn() -> bool>,
+}
+
+impl ButtonStyle for RadioOptionStyle {
+    fn make_body(&self, button: ButtonConfiguration) -> View {
+        let (state, selected) = (button.clone(), self.selected.clone());
+        let ring_color = Prop::from_environment(move |environment: &EnvironmentValues| {
+            if !state.is_enabled() {
+                environment.color(ThemeColor::Tertiary)
+            } else if selected() {
+                environment.get::<crate::styles::theme::TintKey>()
+            } else if state.is_hovered() {
+                environment.color(ThemeColor::Secondary)
+            } else {
+                environment.color(ThemeColor::Outline)
+            }
+        });
+
+        let (state, selected) = (button.clone(), self.selected.clone());
+        let dot_color = Prop::from_environment(move |environment: &EnvironmentValues| {
+            let color = if !selected() {
+                Color::CLEAR
+            } else if !state.is_enabled() {
+                environment.color(ThemeColor::Tertiary)
+            } else {
+                environment.get::<crate::styles::theme::TintKey>()
+            };
+
+            ShapeStyle::Color(color)
+        });
+
+        let state = button.clone();
+        let text_color = Prop::from_environment(move |environment: &EnvironmentValues| {
+            environment.color(if state.is_enabled() {
+                ThemeColor::Primary
+            } else {
+                ThemeColor::Tertiary
+            })
+        });
+
+        use crate::graphics::shapes::ShapeExt;
+
+        let indicator = crate::stacks::ZStack::new()
+            .child(
+                crate::graphics::shapes::Circle
+                    .stroke_border(ring_color, 1.5)
+                    .frame(16.0, 16.0),
+            )
+            .child(
+                crate::graphics::shapes::Circle
+                    .fill(dot_color)
+                    .frame(8.0, 8.0),
+            )
+            .into_view();
+
+        HStack::new()
+            .alignment(VerticalAlignment::Center)
+            .spacing(8.0)
+            .child(indicator)
+            .child(button.label().foreground_style(text_color))
+            .into_view()
+    }
+}
+
+/// Every option shown as a radio circle with its label, stacked vertically by default. Arrow keys
+/// move the selection between options.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RadioPickerStyle {
+    axis: elg_geometry::Axis,
+    spacing: f32,
+}
+
+impl Default for RadioPickerStyle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[crate::dot_helpers]
+impl RadioPickerStyle {
+    pub fn new() -> Self {
+        Self {
+            axis: elg_geometry::Axis::Vertical,
+            spacing: 8.0,
+        }
+    }
+
+    /// Arranges the radio options horizontally instead of vertically.
+    pub fn horizontal() -> Self {
+        Self {
+            axis: elg_geometry::Axis::Horizontal,
+            spacing: 14.0,
+        }
+    }
+
+    /// Sets whether the radio options stack vertically or horizontally.
+    pub fn axis(mut self, axis: impl Into<elg_geometry::Axis>) -> Self {
+        self.axis = axis.into();
+
+        self
+    }
+
+    /// Sets the spacing between radio options.
+    pub fn spacing(mut self, spacing: impl crate::environment::prop::Number) -> Self {
+        let spacing = spacing.to_f32();
+        self.spacing = if spacing.is_finite() {
+            spacing.max(0.0)
+        } else {
+            0.0
+        };
+
+        self
+    }
+}
+
+impl PickerStyle for RadioPickerStyle {
+    fn make_body(&self, picker: PickerConfiguration) -> View {
+        use crate::events::KeyKind;
+        use crate::events::handlers::EventExt;
+        use elg_platform::Key;
+
+        let count = picker.labels().len();
+        let items: Vec<View> = picker
+            .labels()
+            .iter()
+            .enumerate()
+            .map(|(index, label)| {
+                let (chosen, choose) = (picker.clone(), picker.clone());
+                let is_selected: Rc<dyn Fn() -> bool> =
+                    Rc::new(move || chosen.selected() == Some(index));
+                let button = Button::new(Text::new(label.clone()), move || choose.select(index))
+                    .into_view()
+                    .button_style(RadioOptionStyle {
+                        selected: is_selected.clone(),
+                    });
+
+                crate::accessibility::with_accessibility(
+                    button,
+                    crate::accessibility::AccessibilitySpec {
+                        role: Some(crate::accessibility::AccessRole::ListBoxOption),
+                        selected: Some(is_selected),
+                        ..crate::accessibility::AccessibilitySpec::default()
+                    },
+                )
+            })
+            .collect();
+
+        let container = match self.axis {
+            elg_geometry::Axis::Vertical => crate::stacks::VStack::new()
+                .alignment(elg_geometry::HorizontalAlignment::Leading)
+                .spacing(self.spacing)
+                .children(items)
+                .into_view(),
+            elg_geometry::Axis::Horizontal => HStack::new()
+                .alignment(VerticalAlignment::Center)
+                .spacing(self.spacing)
+                .children(items)
+                .into_view(),
+        };
+
+        let nav = picker.clone();
+        let axis = self.axis;
+        let container = container.on_key(move |event| {
+            if event.kind != KeyKind::Down || count == 0 {
+                return false;
+            }
+
+            let step = match (axis, event.key) {
+                (elg_geometry::Axis::Vertical, Key::Down)
+                | (elg_geometry::Axis::Horizontal, Key::Right) => 1isize,
+                (elg_geometry::Axis::Vertical, Key::Up)
+                | (elg_geometry::Axis::Horizontal, Key::Left) => -1isize,
+                _ => return false,
+            };
+
+            let current = untrack(|| nav.selected()).unwrap_or(0) as isize;
+            let next = (current + step).rem_euclid(count as isize) as usize;
+            nav.select(next);
+            true
+        });
+
+        crate::accessibility::with_accessibility(
+            container,
+            crate::accessibility::AccessibilitySpec {
+                role: Some(crate::accessibility::AccessRole::ListBox),
+                ..crate::accessibility::AccessibilitySpec::default()
+            },
+        )
+    }
+}

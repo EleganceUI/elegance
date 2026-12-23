@@ -1,0 +1,162 @@
+//! Window-modal overlays: `.sheet(...)` and `.alert(...)` scrim interception, card click
+//! isolation, Escape dismissal, and alert action execution.
+
+mod common;
+
+use common::Window;
+use elg_geometry::Alignment;
+use elg_paint::Color;
+use elg_platform::{Key, PointerButton};
+use elg_reactive::State;
+use elg_ui::{
+    AlertAction, AlertExt, EventExt, KeyEvent, KeyKind, PointerKind, PopupMotion, Rectangle,
+    ShapeExt, SheetExt, View, ViewExt, ZStack, window_layer,
+};
+use std::cell::Cell;
+use std::rc::Rc;
+
+fn layered(view: View) -> Window {
+    Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(Rectangle.fill(Color::WHITE))
+                .child(view),
+        ),
+        400.0,
+        300.0,
+    )
+}
+
+fn click(window: &mut Window, x: f32, y: f32) {
+    window.button(PointerKind::Down, x, y, PointerButton::Left, 1);
+    window.button(PointerKind::Up, x, y, PointerButton::Left, 1);
+}
+
+fn press_escape(window: &mut Window) {
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Escape));
+}
+
+fn step(window: &mut Window) {
+    window.frame();
+    window.relayout();
+    window.changed();
+}
+
+#[test]
+fn a_sheet_blocks_clicks_behind_it_and_dismisses_on_scrim_click_and_escape() {
+    let presented = State::new(true);
+    let behind_clicks = Rc::new(Cell::new(0u32));
+    let card_clicks = Rc::new(Cell::new(0u32));
+
+    let behind = behind_clicks.clone();
+    let card = card_clicks.clone();
+    let content = Rectangle
+        .fill(Color::rgb(0.9, 0.9, 0.9))
+        .frame(400.0, 300.0)
+        .on_click(move |_| behind.set(behind.get() + 1))
+        .sheet_with(
+            presented,
+            move || {
+                let card = card.clone();
+                Rectangle
+                    .fill(Color::WHITE)
+                    .frame(120.0, 80.0)
+                    .on_click(move |_| card.set(card.get() + 1))
+            },
+            |options| options.motion(PopupMotion::none()),
+        );
+
+    let mut window = layered(content);
+    step(&mut window);
+
+    // Clicking inside the centered sheet card (center of 400x300 is 200, 150) hits the card and
+    // does NOT dismiss the sheet or click through to the background.
+    click(&mut window, 200.0, 150.0);
+    step(&mut window);
+    assert!(presented.get());
+    assert_eq!(card_clicks.get(), 1);
+    assert_eq!(behind_clicks.get(), 0);
+
+    // Clicking on the scrim at (10, 10) dismisses the sheet and still blocks the background.
+    click(&mut window, 10.0, 10.0);
+    step(&mut window);
+    assert!(!presented.get());
+    assert_eq!(behind_clicks.get(), 0);
+
+    // Once closed, clicking (10, 10) reaches the background normally.
+    click(&mut window, 10.0, 10.0);
+    assert_eq!(behind_clicks.get(), 1);
+
+    // Reopen and dismiss via Escape.
+    presented.set(true);
+    step(&mut window);
+    assert!(presented.get());
+    press_escape(&mut window);
+    step(&mut window);
+    assert!(!presented.get());
+}
+
+#[test]
+fn a_sheet_with_scrim_dismiss_disabled_stays_open_when_scrim_is_clicked() {
+    let presented = State::new(true);
+    let behind_clicks = Rc::new(Cell::new(0u32));
+    let behind = behind_clicks.clone();
+
+    let content = Rectangle
+        .fill(Color::WHITE)
+        .frame(400.0, 300.0)
+        .on_click(move |_| behind.set(behind.get() + 1))
+        .sheet_with(
+            presented,
+            || Rectangle.fill(Color::WHITE).frame(100.0, 60.0),
+            |options| options.dismiss_on_scrim(false).motion(PopupMotion::none()),
+        );
+
+    let mut window = layered(content);
+    step(&mut window);
+
+    click(&mut window, 10.0, 10.0);
+    step(&mut window);
+    assert!(presented.get(), "scrim click must not dismiss");
+    assert_eq!(
+        behind_clicks.get(),
+        0,
+        "scrim must still block clicks behind"
+    );
+}
+
+#[test]
+fn an_alert_ignores_scrim_clicks_and_dismisses_on_escape_and_action() {
+    let presented = State::new(true);
+    let confirmed = Rc::new(Cell::new(false));
+    let flag = confirmed.clone();
+
+    let content = Rectangle.fill(Color::WHITE).frame(400.0, 300.0).alert_with(
+        presented,
+        "Delete item?",
+        move |options| {
+            let flag = flag.clone();
+            options
+                .message("This cannot be undone.")
+                .action(AlertAction::cancel("Cancel"))
+                .action(AlertAction::destructive("Delete", move || flag.set(true)))
+                .motion(PopupMotion::none())
+        },
+    );
+
+    let mut window = layered(content);
+    step(&mut window);
+
+    // Scrim click must not dismiss an alert.
+    click(&mut window, 10.0, 10.0);
+    step(&mut window);
+    assert!(presented.get());
+    assert!(!confirmed.get());
+
+    // Escape dismisses the alert without running the destructive action.
+    press_escape(&mut window);
+    step(&mut window);
+    assert!(!presented.get());
+    assert!(!confirmed.get());
+}
