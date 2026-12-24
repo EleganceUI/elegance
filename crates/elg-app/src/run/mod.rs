@@ -8,7 +8,7 @@ use crate::app::PendingWindow;
 use crate::custom_frame::{CustomFrame, FrameNow, PressAction};
 use crate::facts::WindowFacts;
 use crate::fullscreen::WindowFullscreen;
-use crate::popup::{POPUP_MARGIN, PopupLive, PopupOp};
+use crate::popup::{POPUP_MARGIN, PopupLive, PopupOp, ShownIn};
 use crate::text_input::{TextInputRequest, TextInputRequests};
 use crate::window::{ChromeRequest, WindowState};
 use crate::{
@@ -48,6 +48,7 @@ mod events;
 mod frames;
 mod gate;
 mod input;
+mod joined;
 mod menus;
 mod popups;
 mod render_thread;
@@ -244,6 +245,11 @@ impl Live {
     /// Whether a frame is wanted, though it may be held back.
     fn wants_a_frame(&self) -> bool {
         self.has_changes() || self.animating
+    }
+
+    /// Whether it is a popup that its parent shows: it has no frames of its own.
+    fn draws_in_parent(&self) -> bool {
+        self.popup.as_ref().is_some_and(PopupLive::draws_in_parent)
     }
 
     /// Whether something changed that no frame has shown.
@@ -554,6 +560,9 @@ impl Run<'_> {
         // What views asked of the host of popups, once effects have run and before the frames.
         self.process_popups();
 
+        // Which of them are behind a sheet, now that those are open or closed.
+        self.join_popups();
+
         // What F12 asked, here and not where the key came: a window is made between events.
         #[cfg(feature = "inspector")]
         self.process_inspector();
@@ -597,7 +606,8 @@ impl Run<'_> {
         for index in 0..self.live.len() {
             let live = &self.live[index];
 
-            if live.closed || !live.wants_a_frame() {
+            // What a window shows of others is built with its own frame.
+            if live.closed || !live.wants_a_frame() || live.draws_in_parent() {
                 continue;
             }
 
@@ -785,13 +795,12 @@ impl Run<'_> {
     /// Whether something needs doing at once, so that a turn does not wait for an event.
     fn busy(&self, presented_due: bool) -> bool {
         // A window that has closed and is kept until the end of the run asks for nothing.
-        let animating = self
-            .live
-            .iter()
-            .any(|w| !w.closed && w.animating && self.held_until(w).is_none());
+        let animating = self.live.iter().any(|w| {
+            !w.closed && w.animating && !w.draws_in_parent() && self.held_until(w).is_none()
+        });
         let wanted = self.live.iter().any(|w| {
             !w.closed
-                && (((w.dirty || w.state.frame_requested.get()) && self.held_until(w).is_none())
+                && ((w.has_changes() && !w.draws_in_parent() && self.held_until(w).is_none())
                     || w.state.close_requested.get()
                     || w.state.fullscreen.has_requests()
                     || !w.state.chrome.borrow().is_empty()
@@ -830,14 +839,20 @@ impl Run<'_> {
         let held = self
             .live
             .iter()
-            .filter(|w| !w.closed && (w.dirty || w.animating || w.state.frame_requested.get()))
+            .filter(|w| !w.closed && w.wants_a_frame() && !w.draws_in_parent())
             .filter_map(|w| self.frame_due(w));
+        let joined = self
+            .live
+            .iter()
+            .filter(|w| !w.closed)
+            .filter_map(|w| w.popup.as_ref()?.due());
 
         next_timer_due()
             .into_iter()
             .chain(wakes)
             .chain(access)
             .chain(held)
+            .chain(joined)
             .chain(self.inspector.next_deadline())
             .chain(self.perf.next_deadline())
             .min_by(f64::total_cmp)

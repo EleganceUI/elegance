@@ -9,6 +9,15 @@ impl Run<'_> {
             return;
         };
 
+        // Its window is still seen for a moment after a sheet has opened in front of it.
+        if self.live[index]
+            .popup
+            .as_ref()
+            .is_some_and(|popup| popup.covered)
+        {
+            return;
+        }
+
         self.live[index].event_since.get_or_insert_with(seconds_now);
         self.note_pointer(index, &event);
 
@@ -48,6 +57,12 @@ impl Run<'_> {
                 modal,
             )
         {
+            return;
+        }
+
+        if self.press_on_joined(window, &event) {
+            self.live[index].swallowing_press = true;
+
             return;
         }
 

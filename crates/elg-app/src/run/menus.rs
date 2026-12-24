@@ -25,7 +25,7 @@ impl Run<'_> {
         }
     }
 
-    /// The menu that has the keys: the deepest one.
+    /// The menu that has the keys: the deepest one that no sheet is in front of.
     pub(super) fn top_menu(&self) -> Option<usize> {
         self.live
             .iter()
@@ -34,7 +34,7 @@ impl Run<'_> {
             .filter_map(|(index, w)| {
                 w.popup
                     .as_ref()
-                    .filter(|p| p.menu || p.dismiss.outside_click)
+                    .filter(|p| !p.covered && (p.menu || p.dismiss.outside_click))
                     .map(|p| (index, p.level))
             })
             .max_by_key(|(_, level)| *level)

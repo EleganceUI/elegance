@@ -94,6 +94,14 @@ impl PopupHost for WindowPopups {
 
 /// What a popup window is, besides a window.
 pub(crate) struct PopupLive {
+    /// What was shown next in the parent's layer had this name: a sheet from it on is in front of the popup.
+    pub since: u64,
+    /// A sheet is open in front of it, so that nothing that the user does is for it.
+    pub covered: bool,
+    pub shown_in: ShownIn,
+    /// What it draws, in its own points, and the sheet that this is under, while its parent shows it.
+    pub drawn: Vec<elg_render::display::Command>,
+    pub under: Option<u64>,
     /// The window whose views asked for it, which the popup is placed relative to.
     pub parent: WindowId,
     /// The name that the parent's views know it by.
@@ -113,6 +121,34 @@ pub(crate) struct PopupLive {
     pub frame: (f32, f32, f32, f32),
     /// The anchor or the size changed since it was last put.
     pub stale: bool,
+}
+
+/// Which window shows a popup: its own, or its parent while a sheet is in front of it there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum ShownIn {
+    Own,
+    /// Its parent shows it, and its own window still does: until the time, on the clock of `seconds_now`, if the frame
+    /// with that sequence, the first of its parent that has it, is drawn by then. None before that is posted.
+    Joining(Option<(u64, f64)>),
+    Parent,
+    /// Its own window shows it again, and its parent still does, until then.
+    Parting(f64),
+}
+
+impl PopupLive {
+    /// Whether what it draws goes to its parent, and not to its own window.
+    pub fn draws_in_parent(&self) -> bool {
+        matches!(self.shown_in, ShownIn::Joining(_) | ShownIn::Parent)
+    }
+
+    /// When it is to be looked at whether one of the two windows that show it can stop.
+    pub fn due(&self) -> Option<f64> {
+        match self.shown_in {
+            ShownIn::Joining(first) => first.map(|(_, due)| due),
+            ShownIn::Parting(due) => Some(due),
+            ShownIn::Own | ShownIn::Parent => None,
+        }
+    }
 }
 
 /// The room around the panel of a popup that its window holds, for what is drawn around it, such as

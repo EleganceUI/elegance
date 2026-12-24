@@ -85,6 +85,11 @@ impl Run<'_> {
             ..elg_platform::WindowDesc::default()
         };
         let live = PopupLive {
+            since: request.since,
+            covered: false,
+            shown_in: ShownIn::Own,
+            drawn: Vec::new(),
+            under: None,
             parent,
             popup,
             anchor: request.anchor,
@@ -178,9 +183,16 @@ impl Run<'_> {
             self.live[index].text_input_active = false;
             let (target, _) = self.text_input_target(id);
 
-            if let Some(window) = self.platform().window(target) {
-                window.stop_text_input();
-            }
+            self.stop_text_input_in(target);
+        }
+
+        // Its parent may show it, and has to stop.
+        if let Some(popup) = &self.live[index].popup
+            && popup.shown_in != ShownIn::Own
+        {
+            let parent = popup.parent;
+
+            self.mark_dirty(parent);
         }
 
         // Release view mount, reactive state, and presentation callbacks unconditionally so a
@@ -331,7 +343,11 @@ impl Run<'_> {
         let mut closing: Vec<Rc<dyn Fn()>> = Vec::new();
 
         for live in self.live.iter().rev() {
-            let Some(popup) = live.popup.as_ref().filter(|_| !live.closed) else {
+            let Some(popup) = live
+                .popup
+                .as_ref()
+                .filter(|popup| !live.closed && !popup.covered)
+            else {
                 continue;
             };
 

@@ -156,7 +156,8 @@ impl Run<'_> {
             .iter()
             .filter(|w| !w.closed)
             .filter_map(|w| w.popup.as_ref())
-            .filter(|popup| popup.dismiss.outside_click || popup.tooltip)
+            // What is behind a sheet is shown in the window of the sheet, and stays there with it.
+            .filter(|popup| !popup.covered && (popup.dismiss.outside_click || popup.tooltip))
             .map(|popup| popup.on_close.clone())
             .collect();
 
@@ -181,7 +182,7 @@ impl Run<'_> {
             .iter()
             .filter(|w| !w.closed)
             .filter_map(|w| w.popup.as_ref())
-            .filter(|popup| popup.parent == window)
+            .filter(|popup| popup.parent == window && !popup.covered)
             .map(|popup| popup.on_close.clone())
             .collect();
 
