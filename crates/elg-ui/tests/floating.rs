@@ -810,8 +810,10 @@ fn an_inlay_is_drawn_under_the_sheet_that_opened_after_it_and_in_front_once_that
     };
 
     assert_eq!((moved.rect.x, moved.rect.y), (11.0, 22.0));
-    layer.set_inlays(vec![inlay]);
+    layer.set_inlays(vec![inlay.clone()]);
     assert!(window.tree.take_changed(), "the window has to draw it");
+    layer.set_inlays(vec![inlay]);
+    assert!(!window.tree.take_changed(), "it draws it already");
 
     let order = |window: &Window| -> Vec<Color> {
         drawn_colors(window)

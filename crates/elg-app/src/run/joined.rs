@@ -10,7 +10,6 @@
 
 use super::*;
 use elg_geometry::Point;
-use elg_ui::Inlay;
 
 /// How long both windows show a popup, in seconds: two refreshes of a slow screen, and some.
 const OVERLAP: f64 = 0.04;
@@ -142,7 +141,7 @@ impl Run<'_> {
             }
             ShownIn::Parting(due) if now >= due => {
                 popup.shown_in = ShownIn::Own;
-                popup.drawn = Vec::new();
+                popup.drawn = Drawn::default();
             }
             ShownIn::Joining(Some((first, due))) if now >= due => {
                 if self.mailbox.is_done(first) {
@@ -228,12 +227,12 @@ impl Run<'_> {
                 animating |= self.build_for_parent(popup, scale);
             }
 
-            if let Some(popup) = &self.live[popup].popup {
+            if let Some(popup) = &mut self.live[popup].popup {
                 // On the pixel that its own window is put at.
                 let on_pixel = |at: f32| (at * scale).round() / scale;
                 let origin = Point::new(on_pixel(popup.frame.0), on_pixel(popup.frame.1));
 
-                inlays.push(Inlay::new(popup.under, popup.drawn.clone(), origin));
+                inlays.push(popup.drawn.inlay(popup.under, origin));
             }
         }
 
@@ -289,7 +288,7 @@ impl Run<'_> {
         // Content that threw is drawn as it was.
         if let (Some(built), Some(popup)) = (built, &mut live.popup) {
             live.animating = built.animating || inlays_animate;
-            popup.drawn = built.scene.commands;
+            popup.drawn = Drawn::new(built.scene.commands);
         }
 
         live.animating

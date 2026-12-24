@@ -8,7 +8,7 @@ use crate::app::PendingWindow;
 use crate::custom_frame::{CustomFrame, FrameNow, PressAction};
 use crate::facts::WindowFacts;
 use crate::fullscreen::WindowFullscreen;
-use crate::popup::{POPUP_MARGIN, PopupLive, PopupOp, ShownIn};
+use crate::popup::{Drawn, POPUP_MARGIN, PopupLive, PopupOp, ShownIn};
 use crate::text_input::{TextInputRequest, TextInputRequests};
 use crate::window::{ChromeRequest, WindowState};
 use crate::{

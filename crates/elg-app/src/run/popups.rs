@@ -88,7 +88,7 @@ impl Run<'_> {
             since: request.since,
             covered: false,
             shown_in: ShownIn::Own,
-            drawn: Vec::new(),
+            drawn: Drawn::default(),
             under: None,
             parent,
             popup,

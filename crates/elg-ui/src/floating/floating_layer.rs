@@ -93,13 +93,20 @@ pub struct SheetInFront {
 }
 
 /// What the layer of a window draws that is not in its tree: content with a window of its own, while it is shown in
-/// this one.
-#[derive(Debug, Clone, PartialEq)]
+/// this one. Copies of it share what is drawn, and two are equal only if they do: to compare what they draw would cost
+/// as much as to draw it.
+#[derive(Debug, Clone)]
 pub struct Inlay {
     /// The sheet that it is drawn under ([`SheetInFront::sheet`]); none to be in front of everything.
     pub under: Option<u64>,
     /// In the points of the window.
-    pub commands: Vec<Command>,
+    pub commands: Rc<[Command]>,
+}
+
+impl PartialEq for Inlay {
+    fn eq(&self, other: &Self) -> bool {
+        self.under == other.under && Rc::ptr_eq(&self.commands, &other.commands)
+    }
 }
 
 impl Inlay {
@@ -107,7 +114,10 @@ impl Inlay {
     pub fn new(under: Option<u64>, mut commands: Vec<Command>, origin: Point) -> Self {
         translate(&mut commands, origin.x, origin.y);
 
-        Self { under, commands }
+        Self {
+            under,
+            commands: commands.into(),
+        }
     }
 }
 
@@ -611,7 +621,7 @@ impl FloatingLayer {
             let sheet = inlay.under.filter(|sheet| there.contains(sheet));
 
             if sheet == under {
-                list.commands.extend(inlay.commands.iter().cloned());
+                list.commands.extend_from_slice(&inlay.commands);
             }
         }
     }
