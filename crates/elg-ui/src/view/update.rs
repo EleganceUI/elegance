@@ -264,8 +264,9 @@ impl View {
             UpdateOutcome::Updated => {}
             UpdateOutcome::Replaced(made) => {
                 // The component that goes on in the new element is held by the scope of the old one.
-                context.tree().hand_over_scope(id, made);
-                context.tree().replace_child(parent, id, made);
+                context
+                    .tree()
+                    .replace_child_and_keep_scope(parent, id, made);
             }
             UpdateOutcome::Failed => {
                 let made = self.lower_owned(context);
