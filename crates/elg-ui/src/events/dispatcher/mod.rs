@@ -452,6 +452,15 @@ impl EventDispatcher {
             .collect()
     }
 
+    /// The handlers that a scroll or a pinch at `location` goes to, outermost first.
+    fn scroll_path_at(&self, location: Point) -> Vec<EventTarget> {
+        self.tree
+            .hit_test_scroll(self.root, location)
+            .into_iter()
+            .filter_map(|id| self.tree.event_target(id))
+            .collect()
+    }
+
     /// The handlers of the element and of what is above it, outermost first.
     fn chain_to(&self, id: ElementId) -> Vec<EventTarget> {
         let mut chain = Vec::new();

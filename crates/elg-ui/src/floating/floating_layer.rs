@@ -53,6 +53,8 @@ struct Stub {
     dismiss: FloatingDismiss,
     dismissed: Option<Rc<dyn Fn()>>,
     interactive: bool,
+    /// Whether what is behind it stays as it is while it is open.
+    holds_scrolls: bool,
     /// The top of what the container shows.
     hosted: ElementId,
 }
@@ -179,6 +181,7 @@ impl FloatingLayer {
                     dismiss: panel.dismiss,
                     dismissed: panel.dismissed.clone(),
                     interactive: panel.interactive,
+                    holds_scrolls: panel.menu_level.is_some() || panel.full_window,
                     hosted: panel.element,
                 })
             });
@@ -491,6 +494,19 @@ impl FloatingLayer {
             .is_some_and(|panel| panel.menu_level.is_some())
     }
 
+    /// Whether something is open that nothing scrolls behind: a menu or a sheet, also with a popover above
+    /// it. Behind popovers alone it does.
+    fn holds_scrolls(&self) -> bool {
+        let own = self
+            .0
+            .panels
+            .borrow()
+            .iter()
+            .any(|panel| panel.menu_level.is_some() || panel.full_window);
+
+        own || self.0.stubs.borrow().iter().any(|stub| stub.holds_scrolls)
+    }
+
     /// Whether the press on content that is hit by `path` is on what a container shows, for a
     /// panel as new as `from` or newer: it is the container's, and not outside.
     fn hosted_in(&self, from: u64, path: &[ElementId]) -> bool {
@@ -796,9 +812,10 @@ impl ElementKind for FloatingLayerElement {
         }
 
         // While something closes on a press outside, the press is the layer's, unless it is on
-        // what a container shows for it or something newer.
+        // what a container shows for it or something newer. A scroll closes nothing.
         if !self.layer.0.container
             && let Some(modal) = self.layer.top(false)
+            && (!layout.hit_scrolls() || self.layer.holds_scrolls())
         {
             let depth = path.len();
 

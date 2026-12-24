@@ -721,6 +721,104 @@ fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
     assert!(x + width <= 800.0 && y + height <= 600.0);
 }
 
+/// Opens what is in the middle of a window over a list by `open` at the sixth turn, scrolls the list beside it at the
+/// fourteenth, and gives how far that went by the twentieth, and how many popups were made and destroyed.
+fn scrolled_behind(over: elg_ui::View, open: impl Fn(&Control) + 'static) -> (f32, usize, usize) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let offset = State::new(0.0);
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let left: Rc<RefCell<(f32, usize, usize)>> = Rc::default();
+    let noted = left.clone();
+    let window = elg_platform::WindowId(1);
+    let list = Rectangle
+        .fill(Color::hex(0xFF3B30))
+        .frame(400.0, 300.0)
+        .on_scroll(move |event: &elg_ui::ScrollEvent| {
+            offset.set(offset.peek() + event.dy);
+
+            true
+        });
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Scrolls").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(ZStack::new().child(list).child(over).into_view()),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    6 => open(&log),
+                    14 => log.send(Event::Input {
+                        window,
+                        event: InputEvent::Scroll {
+                            position: (20.0, 280.0),
+                            dx: 0.0,
+                            dy: 30.0,
+                            precise: true,
+                            phase: elg_platform::GesturePhase::None,
+                            momentum: false,
+                            time: 0.0,
+                            modifiers: elg_app::Modifiers::default(),
+                        },
+                    }),
+                    20 => {
+                        *noted.borrow_mut() = (
+                            offset.get(),
+                            log.popup_windows.borrow().len(),
+                            log.destroyed.borrow().len(),
+                        );
+                        handle.quit();
+                    }
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    left.take()
+}
+
+#[test]
+fn what_is_behind_a_popover_with_a_window_of_its_own_scrolls_and_behind_a_menu_it_does_not() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let window = elg_platform::WindowId(1);
+    let shown = State::new(false);
+
+    let popover = scrolled_behind(view(&shown), move |_| shown.set(true));
+
+    assert_eq!(
+        popover,
+        (30.0, 1, 0),
+        "it scrolled, and the popover is still open"
+    );
+
+    let menu = scrolled_behind(menu_view(&Rc::default()), move |control| {
+        control.send(pointer(window, true, (200.0, 150.0)));
+        control.send(pointer(window, false, (200.0, 150.0)));
+    });
+
+    assert_eq!(menu, (0.0, 1, 0));
+}
+
 #[test]
 fn right_opens_a_submenu_as_a_popup_of_the_menu_and_left_closes_it() {
     if !have_gpu() {

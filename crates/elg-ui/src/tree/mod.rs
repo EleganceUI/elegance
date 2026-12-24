@@ -1208,6 +1208,21 @@ impl TreeRef {
         })
     }
 
+    /// The elements that a scroll or a pinch at a point goes to, outermost first. These are the ones
+    /// that a press there hits, except beside an open popover: a press there is the popover's, which it
+    /// closes, and what is behind it still scrolls.
+    pub fn hit_test_scroll(&self, root: ElementId, point: Point) -> Vec<ElementId> {
+        elg_core::elg_zone!("hit test");
+
+        let _defer = DeferEffects::new();
+        let mut tree = self.borrow_mut();
+        let mut path = Vec::new();
+
+        Layout::for_scrolls(&mut tree).hit_test(root, point, &mut path);
+
+        path
+    }
+
     /// The size the element takes for `proposal`.
     pub fn size_that_fits(&self, id: ElementId, proposal: ProposedSize) -> Size {
         self.layout(|layout| layout.size_that_fits(id, proposal))
