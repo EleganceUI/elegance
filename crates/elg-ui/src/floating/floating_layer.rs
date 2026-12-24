@@ -721,6 +721,14 @@ impl ElementKind for FloatingLayerElement {
         self.binding.clone()
     }
 
+    fn drag_region_role(&self) -> crate::tree::DragRegionRole {
+        if !self.layer.0.container && self.layer.top(false).is_some() {
+            crate::tree::DragRegionRole::Block
+        } else {
+            crate::tree::DragRegionRole::Pass
+        }
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         Self::content(layout, id).map_or(Size::default(), |content| {
             layout.size_that_fits(content, proposal)

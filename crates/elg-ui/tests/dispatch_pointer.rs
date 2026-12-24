@@ -839,6 +839,74 @@ fn only_the_innermost_handler_decides_whether_a_press_moves_the_window() {
 }
 
 #[test]
+fn drag_areas_match_hit_testing_with_controls_and_nested_areas() {
+    let contains = |rects: &[elg_geometry::Rect], point: Point| {
+        rects.iter().any(|r| {
+            point.x >= r.x && point.x < r.x + r.width && point.y >= r.y && point.y < r.y + r.height
+        })
+    };
+
+    let area = Window::new(square().window_drag_area(true));
+    let control_inside = Window::new(square().on_click(|_| {}).window_drag_area(true));
+    let area_inside = Window::new(square().window_drag_area(true).on_click(|_| {}));
+    let bar_with_button = Window::sized(
+        HStack::new()
+            .spacing(0.0)
+            .child(square().frame(40.0, 40.0).on_click(|_| {}))
+            .child(elg_ui::Spacer::new())
+            .window_drag_area(true),
+        200.0,
+        100.0,
+    );
+    let at = Point::new(50.0, 50.0);
+
+    assert!(contains(&area.events.drag_areas(), at));
+    assert!(!contains(&area.events.drag_areas(), Point::new(5.0, 5.0)));
+    assert!(!contains(&control_inside.events.drag_areas(), at));
+    assert!(contains(&area_inside.events.drag_areas(), at));
+
+    let bar_areas = bar_with_button.events.drag_areas();
+
+    assert!(
+        !bar_with_button
+            .events
+            .drags_window_at(Point::new(20.0, 20.0))
+    );
+    assert!(
+        bar_with_button
+            .events
+            .drags_window_at(Point::new(150.0, 20.0))
+    );
+    assert!(
+        !contains(&bar_areas, Point::new(20.0, 20.0)),
+        "button inside drag bar is carved out"
+    );
+    assert!(
+        contains(&bar_areas, Point::new(150.0, 20.0)),
+        "open spacer inside drag bar remains draggable"
+    );
+
+    let shaped_control = Window::sized(
+        HStack::new()
+            .spacing(0.0)
+            .child(elg_ui::Spacer::new().frame(80.0, 40.0))
+            .content_shape(elg_ui::Rectangle)
+            .on_click(|_| {})
+            .window_drag_area(true),
+        200.0,
+        100.0,
+    );
+
+    assert!(
+        !shaped_control
+            .events
+            .drags_window_at(Point::new(40.0, 20.0))
+            && !contains(&shaped_control.events.drag_areas(), Point::new(40.0, 20.0)),
+        "content_shape inside on_click blocks dragging across empty gaps too"
+    );
+}
+
+#[test]
 fn a_view_that_a_handler_disables_lets_go_of_the_pointer_before_the_next_event() {
     let off = State::new(false);
     let log: Log = Rc::default();

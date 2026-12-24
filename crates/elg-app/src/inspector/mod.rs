@@ -289,6 +289,13 @@ impl Host {
         scene.commands.extend(marks);
     }
 
+    /// Whether an element is currently being picked in `window`.
+    pub fn is_picking(&self, window: WindowId) -> bool {
+        self.model
+            .as_ref()
+            .is_some_and(|model| self.target() == Some(window) && model.picking.peek())
+    }
+
     /// Looks at what the pointer or a key did in the window that is inspected, while an element is
     /// being picked: the pointer over an element hovers it, a press picks it and is not for the
     /// window (nor is the release that follows), and Escape stops picking. `Some(true)` says that a

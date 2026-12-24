@@ -61,6 +61,10 @@ impl Host {
         false
     }
 
+    pub fn is_picking(&self, _window: WindowId) -> bool {
+        false
+    }
+
     pub fn pointer(&mut self, _window: WindowId, _event: &InputEvent) -> Option<bool> {
         None
     }

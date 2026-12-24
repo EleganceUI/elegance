@@ -207,7 +207,7 @@ impl<'a> Layout<'a> {
     }
 
     /// The same, with what is on its way out, which is drawn and takes no place.
-    fn children_seen(&self, id: ElementId, with_leaving: bool) -> Vec<ElementId> {
+    pub(crate) fn children_seen(&self, id: ElementId, with_leaving: bool) -> Vec<ElementId> {
         let mut found = Vec::new();
 
         for child in self.children(id) {
@@ -441,6 +441,17 @@ impl<'a> Layout<'a> {
         self.tree
             .with_taken(id, |tree, kind| kind.is_spacer(&mut Layout::new(tree), id))
             .unwrap_or(false)
+    }
+
+    /// Reads properties of `id`'s element kind without modifying the tree.
+    pub(crate) fn with_kind<R>(
+        &self,
+        id: ElementId,
+        f: impl FnOnce(&dyn crate::tree::ElementKind) -> R,
+    ) -> Option<R> {
+        let kind = self.tree.get(id)?.kind.as_deref()?;
+
+        Some(f(kind))
     }
 
     /// The size the element takes for `proposal`: what it said before for the same proposal, or

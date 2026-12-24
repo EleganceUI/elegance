@@ -1,11 +1,12 @@
 //! What a press on content that is under the title bar of a window does, with real input: it is the content's, and
-//! the window moves only when the program asks for it. The window system would move the window for each such press
-//! by itself, those on a button too.
+//! the window moves only where `set_drag_areas` says it does. The window system would move the window for each such
+//! press by itself, those on a button too.
 //!
 //! Only macOS puts content under a title bar. It is one program, as winit makes one event loop to a process, and it
 //! says so and ends well where there is nothing to look at, or no way to make input; set `ELG_INPUT_REQUIRED` to
 //! make the last a failure.
 
+use elg_geometry::Rect;
 use elg_platform::windowing::WinitPlatform;
 use elg_platform::windowing::synthetic::SyntheticInput;
 use elg_platform::{
@@ -13,22 +14,30 @@ use elg_platform::{
 };
 use std::time::{Duration, Instant};
 
-/// How far the pointer is dragged, to the right and down, in pixels.
-const FAR: i32 = 80;
+/// How far the pointer is dragged, to the right and down, in points.
+const FAR_POINTS: f32 = 60.0;
+
+fn skip(why: &str) {
+    if std::env::var("ELG_INPUT_REQUIRED").is_ok_and(|v| !v.is_empty()) {
+        eprintln!("title_bar_smoke: {why}");
+        std::process::exit(1);
+    }
+
+    println!("title_bar_smoke: {why}, skipping");
+}
 
 fn main() {
-    if !cfg!(target_os = "macos") || !system_has_display() {
+    if !cfg!(target_os = "macos") {
         return println!("title_bar_smoke: no content is under a title bar here, skipping");
+    }
+
+    if !system_has_display() {
+        return skip("no display");
     }
 
     let input = match SyntheticInput::new() {
         Ok(input) => input,
-        Err(error) => {
-            let required = std::env::var("ELG_INPUT_REQUIRED").is_ok_and(|v| !v.is_empty());
-
-            eprintln!("title_bar_smoke: no way to make input: {error}");
-            std::process::exit(i32::from(required));
-        }
+        Err(error) => return skip(&format!("no way to make input: {error}")),
     };
 
     match run(&input) {
@@ -53,24 +62,50 @@ fn run(input: &SyntheticInput) -> Result<(), String> {
             })
             .map_err(|error| error.to_string())?;
 
-        platform.window(window).ok_or("no window")?.show();
+        let scale = {
+            let known = platform.window(window).ok_or("no window")?;
+
+            known.show();
+            known.scale()
+        };
+
         platform.focus_window_of(window);
         pump(&mut platform, Duration::from_millis(500));
 
-        let (moved, heard) = drag(&mut platform, input, window, false)?;
+        // With no drag areas set, dragging inside the title bar stays the content's.
+        let (moved, heard) = drag(&mut platform, input, window, scale, (220.0, 14.0))?;
 
         if moved != (0, 0) || !heard.is_the_whole_drag() {
             return Err(format!(
-                "{title_bar:?}: a drag of the content moved the window by {moved:?}, and the content heard {heard:?}"
+                "{title_bar:?}: a drag with no drag areas moved the window by {moved:?}, and the content heard {heard:?}"
             ));
         }
 
-        let (moved, _) = drag(&mut platform, input, window, true)?;
+        // With drag areas flanking a carved-out button at x = 180..280, dragging the button still
+        // stays the content's while dragging in the open area beside it moves the window natively.
+        platform
+            .window(window)
+            .ok_or("no window")?
+            .set_drag_areas(&[
+                Rect::new(80.0, 0.0, 100.0, 40.0),
+                Rect::new(280.0, 0.0, 120.0, 40.0),
+            ]);
+        pump(&mut platform, Duration::from_millis(100));
 
-        // The window system may take the first of the way to see that it is a drag.
-        if moved.0 < FAR / 2 || moved.1 < FAR / 2 {
+        let (moved, heard) = drag(&mut platform, input, window, scale, (220.0, 14.0))?;
+
+        if moved != (0, 0) || !heard.is_the_whole_drag() {
             return Err(format!(
-                "{title_bar:?}: the window was asked to move with the pointer and moved by {moved:?}"
+                "{title_bar:?}: a drag on a carved-out button moved the window by {moved:?}, and the content heard {heard:?}"
+            ));
+        }
+
+        let (moved, _) = drag(&mut platform, input, window, scale, (320.0, 14.0))?;
+        let min_move = (FAR_POINTS * scale * 0.5) as i32;
+
+        if moved.0 < min_move || moved.1 < min_move {
+            return Err(format!(
+                "{title_bar:?}: a drag in the drag area moved the window by {moved:?}"
             ));
         }
 
@@ -105,33 +140,31 @@ impl Heard {
     }
 }
 
-/// Drags with the left button from a place in the title bar, away from the controls of the system, and says how far
-/// the window went. With `ask` the program asks for the window to move, as it does for a press on a drag area.
+/// Drags with the left button from `at` (points from the window's top left) and says how far the
+/// window moved in pixels.
 fn drag(
     platform: &mut WinitPlatform,
     input: &SyntheticInput,
     window: WindowId,
-    ask: bool,
+    scale: f32,
+    at: (f32, f32),
 ) -> Result<((i32, i32), Heard), String> {
     let failed = |error: elg_core::Error| error.to_string();
     let before = platform.outer_position_of(window).ok_or("no position")?;
-    let (x, y) = (before.0 + 400, before.1 + 24);
+    let (x, y) = (
+        before.0 + (at.0 * scale) as i32,
+        before.1 + (at.1 * scale) as i32,
+    );
+    let far_px = (FAR_POINTS * scale) as i32;
     let mut heard = Heard::default();
 
     input.move_pointer_to(x, y).map_err(failed)?;
     pump(platform, Duration::from_millis(100));
     input.button(PointerButton::Left, true).map_err(failed)?;
-    heard.take(pump(platform, Duration::from_millis(100)));
-
-    if ask {
-        platform
-            .window(window)
-            .ok_or("no window")?
-            .request_drag_move();
-    }
+    heard.take(pump(platform, Duration::from_millis(16)));
 
     for step in 1..=8 {
-        let far = FAR * step / 8;
+        let far = far_px * step / 8;
 
         input.move_pointer_to(x + far, y + far).map_err(failed)?;
         heard.take(pump(platform, Duration::from_millis(16)));

@@ -770,6 +770,10 @@ impl ElementKind for ScrollElement {
         Point::new(-offset.x, -offset.y)
     }
 
+    fn clips_hit_testing(&self) -> bool {
+        true
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         let Some(content) = Self::content(layout, id) else {
             return Size::default();

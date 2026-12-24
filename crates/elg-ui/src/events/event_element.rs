@@ -104,6 +104,14 @@ impl ElementKind for EventElement {
         Some(self.binding.clone())
     }
 
+    fn drag_region_role(&self) -> crate::tree::DragRegionRole {
+        match self.binding.handler.try_borrow() {
+            Ok(handler) if handler.drags_window() => crate::tree::DragRegionRole::Drag,
+            Ok(handler) if handler.covers_frame() => crate::tree::DragRegionRole::Block,
+            _ => crate::tree::DragRegionRole::BlockChildren,
+        }
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         Self::content(layout, id).map_or(Size::default(), |content| {
             layout.size_that_fits(content, proposal)
