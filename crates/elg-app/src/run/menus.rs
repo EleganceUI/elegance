@@ -3,14 +3,15 @@
 use super::*;
 
 impl Run<'_> {
-    /// The menus at `from_level` and deeper close, deepest first, as the user closing them does.
+    /// The menus at `from_level` and deeper close, deepest first, as the user closing them does. Those behind a sheet
+    /// stay: what is done in front of it, or to the window, is not about them.
     pub(super) fn close_menus_from(&mut self, from_level: i32) {
         let mut menus: Vec<(i32, WindowId, OnClose)> = self
             .live
             .iter()
             .filter(|w| !w.closed)
             .filter_map(|w| w.popup.as_ref().map(|popup| (w.id, popup)))
-            .filter(|(_, popup)| popup.menu && popup.level >= from_level)
+            .filter(|(_, popup)| popup.menu && popup.level >= from_level && !popup.covered)
             .map(|(id, popup)| (popup.level, id, popup.on_close.clone()))
             .collect();
 

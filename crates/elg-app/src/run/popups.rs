@@ -247,7 +247,8 @@ impl Run<'_> {
 
     /// What floats near a window is put again by where the window is, as it moved or changed size.
     pub(super) fn replace_popups_of(&mut self, window: WindowId) {
-        // Menus do not follow: they close, as they are the user's passing business.
+        // Menus do not follow: they close, as they are the user's passing business. Those behind a sheet are a part of
+        // the window for now, and follow as all that is behind it does.
         let moved_is_popup = self
             .live
             .iter()
@@ -256,7 +257,7 @@ impl Run<'_> {
             !w.closed
                 && w.popup
                     .as_ref()
-                    .is_some_and(|popup| popup.menu && popup.parent == window)
+                    .is_some_and(|popup| popup.menu && popup.parent == window && !popup.covered)
         });
 
         // A popup that fits itself again moves and changes size without the menus closing.

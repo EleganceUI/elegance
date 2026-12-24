@@ -15,8 +15,8 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
-    EventExt, FloatingExt, FloatingOptions, IntoView, LifecycleExt, PopupMotion, Rectangle,
-    ShapeExt, SheetExt, TextField, View, ViewExt, ZStack,
+    EventExt, FloatingExt, FloatingOptions, IntoView, LifecycleExt, Menu, MenuButton, MenuItem,
+    PopupMotion, Rectangle, ShapeExt, SheetExt, TextField, View, ViewExt, ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -680,6 +680,74 @@ fn a_popup_behind_a_sheet_comes_back_though_the_window_was_minimized_meanwhile()
                     assert!(floats.get());
                     assert!(seen.control.destroyed.borrow().is_empty());
                 },
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_menu_behind_a_sheet_stays_as_the_window_changes_and_as_another_opens_in_the_sheet() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let sheet = State::new(false);
+    let button = |title: &'static str| {
+        MenuButton::new(title, || {
+            Menu::new().child(MenuItem::new("Item", || {})).into_view()
+        })
+    };
+    let view = ZStack::new()
+        .child(Rectangle.fill(Color::hex(BEHIND)).frame(400.0, 300.0))
+        .child(button("Behind"))
+        .sheet_with(
+            sheet.binding(),
+            move || button("In front"),
+            |options| options.motion(PopupMotion::none()),
+        )
+        .into_view();
+    let gone = |seen: &Seen| seen.control.destroyed.borrow().clone();
+
+    go_through(
+        view,
+        |_| {},
+        vec![
+            step(|_| true, |seen| seen.click((200.0, 150.0))),
+            step(|seen| seen.popup_shows(0), move |_| sheet.set(true)),
+            step(
+                |seen| !seen.popup_shows(0),
+                move |seen| {
+                    assert_eq!(gone(seen), []);
+                    seen.control.send(Event::Moved(MAIN));
+                    seen.control.resize(MAIN, (440, 320));
+                },
+            ),
+            // The sheet is in the middle, and the button in the middle of that.
+            step(
+                |_| true,
+                move |seen| {
+                    assert_eq!(gone(seen), [], "it stays as a popover does");
+                    seen.click((220.0, 160.0));
+                },
+            ),
+            step(
+                |seen| seen.popup(1).is_some() && seen.popup_shows(1),
+                move |seen| {
+                    assert_eq!(gone(seen), [], "the menus of the sheet are its own");
+                    seen.key(Key::Escape);
+                },
+            ),
+            step(
+                move |seen| !gone(seen).is_empty(),
+                move |seen| {
+                    assert_eq!(gone(seen), [seen.popup(1).expect("it was made")]);
+                    sheet.set(false);
+                },
+            ),
+            step(
+                |seen| seen.popup_shows(0),
+                move |seen| assert_eq!(gone(seen).len(), 1),
             ),
         ],
     );
