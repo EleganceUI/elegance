@@ -1434,6 +1434,18 @@ impl TreeRef {
         drop(replaced);
     }
 
+    /// Makes `to` own the scope that `from` owns, if it owns one, so that it lasts as long as `to`.
+    pub(crate) fn hand_over_scope(&self, from: ElementId, to: ElementId) {
+        let scope = self
+            .borrow_mut()
+            .get_mut(from)
+            .and_then(|content| content.owned.take());
+
+        if let Some(scope) = scope {
+            self.own_scope(to, scope);
+        }
+    }
+
     /// Puts `new`, which has no parent, where `old` is among the children of `parent`, and removes `old`.
     pub(crate) fn replace_child(&self, parent: ElementId, old: ElementId, new: ElementId) {
         {
