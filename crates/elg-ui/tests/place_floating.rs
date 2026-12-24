@@ -1,7 +1,10 @@
 //! Where floating content goes: the numbers of the C++ tests.
 
 use elg_geometry::{Point, Rect, Size};
-use elg_ui::{FloatingAlignment, FloatingEdge, FloatingPlacement, FloatingSide, place_floating};
+use elg_ui::{
+    FloatingAlignment, FloatingEdge, FloatingOverflow, FloatingPlacement, FloatingSide,
+    place_floating,
+};
 
 const AREA: Rect = Rect::new(0.0, 0.0, 400.0, 300.0);
 const ANCHOR: Rect = Rect::new(100.0, 100.0, 50.0, 20.0);
@@ -215,6 +218,27 @@ fn what_is_open_goes_by_a_new_spacing_on_the_side_that_it_has() {
     // There is only room above it.
     assert_eq!(place(270.0, 4.0), Point::new(100.0, 226.0));
     assert_eq!(place(200.0, 10.0), Point::new(100.0, 150.0));
+}
+
+#[test]
+fn what_may_flip_goes_to_the_other_side_when_there_is_only_room_there() {
+    let mut side = FloatingSide::default();
+    let mut place = |y: f32, height: f32| {
+        side.place(
+            Size::new(80.0, height),
+            Rect::new(100.0, y, 50.0, 20.0),
+            &FloatingPlacement::default().overflow(FloatingOverflow::Flip),
+            AREA,
+        )
+    };
+
+    // As it grows, and it stays there as it gets smaller.
+    assert_eq!(place(200.0, 40.0), Point::new(100.0, 220.0));
+    assert_eq!(place(200.0, 120.0), Point::new(100.0, 80.0));
+    assert_eq!(place(200.0, 40.0), Point::new(100.0, 160.0));
+
+    // As the anchor moves.
+    assert_eq!(place(30.0, 40.0), Point::new(100.0, 50.0));
 }
 
 #[test]

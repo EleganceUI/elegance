@@ -9,7 +9,7 @@ use crate::floating::floating_view::{FloatingKind, floating_view};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
-    FloatingPlacement, PopupMotion,
+    FloatingOverflow, FloatingPlacement, PopupMotion,
 };
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
@@ -233,6 +233,15 @@ impl TooltipOptions {
         let alignment = alignment.into();
 
         self.placement.alignment = alignment;
+
+        self
+    }
+
+    /// What it does when the room on that side runs out while it is open.
+    pub fn overflow(mut self, overflow: impl Into<FloatingOverflow>) -> Self {
+        let overflow = overflow.into();
+
+        self.placement.overflow = overflow;
 
         self
     }

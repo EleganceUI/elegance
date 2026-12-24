@@ -8,7 +8,7 @@ use elg_reactive::{Binding, State};
 use elg_ui::PopoverExt;
 use elg_ui::{
     EffectsExt, EventExt, FloatingBoundary, FloatingDismiss, FloatingExt, FloatingOptions,
-    IntoView, Prop, ShapeExt, View, ViewExt, ZStack, window_layer,
+    FloatingOverflow, IntoView, Prop, ShapeExt, View, ViewExt, ZStack, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -1077,7 +1077,7 @@ fn what_moves_in_floating_content_glides_when_the_pointer_moves_before_the_frame
 }
 
 /// Something of 80 by the height that `high` says, that floats below a view of 50 by 20 at the height that `at` says.
-fn below_what_moves(at: State<f32>, high: State<f32>) -> Window {
+fn below_what_moves(at: State<f32>, high: State<f32>, overflow: FloatingOverflow) -> Window {
     let size = Prop::from_fn(move || elg_geometry::Size::new(80.0, high.get()));
     let content = move || {
         square()
@@ -1088,7 +1088,9 @@ fn below_what_moves(at: State<f32>, high: State<f32>) -> Window {
         square()
             .frame(50.0, 20.0)
             .floating_with(State::new(true), content, move |options| {
-                options.boundary(FloatingBoundary::Window)
+                options
+                    .boundary(FloatingBoundary::Window)
+                    .overflow(overflow)
             });
     let mut window = layered(anchor.offset(100.0, move || at.get()).into_view());
 
@@ -1111,7 +1113,7 @@ fn floats_at(window: &mut Window) -> (f32, f32) {
 #[test]
 fn what_floats_stops_at_the_edge_as_its_view_moves_there_and_does_not_jump_over_it() {
     let (at, high) = (State::new(100.0), State::new(40.0));
-    let mut window = below_what_moves(at, high);
+    let mut window = below_what_moves(at, high, FloatingOverflow::Clamp);
 
     assert_eq!(floats_at(&mut window), (120.0, 40.0));
 
@@ -1129,7 +1131,7 @@ fn what_floats_stops_at_the_edge_as_its_view_moves_there_and_does_not_jump_over_
 #[test]
 fn what_floats_near_the_edge_grows_away_from_it_and_stays_on_its_side() {
     let (at, high) = (State::new(200.0), State::new(40.0));
-    let mut window = below_what_moves(at, high);
+    let mut window = below_what_moves(at, high, FloatingOverflow::Clamp);
 
     assert_eq!(floats_at(&mut window), (220.0, 40.0));
 
@@ -1138,4 +1140,15 @@ fn what_floats_near_the_edge_grows_away_from_it_and_stays_on_its_side() {
 
     high.set(40.0);
     assert_eq!(floats_at(&mut window), (220.0, 40.0));
+}
+
+#[test]
+fn what_may_flip_leaves_its_view_free_as_it_grows() {
+    let (at, high) = (State::new(200.0), State::new(40.0));
+    let mut window = below_what_moves(at, high, FloatingOverflow::Flip);
+
+    assert_eq!(floats_at(&mut window), (220.0, 40.0));
+
+    high.set(120.0);
+    assert_eq!(floats_at(&mut window), (80.0, 120.0));
 }

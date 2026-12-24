@@ -3,7 +3,7 @@
 mod common;
 
 use common::Window;
-use elg_geometry::{Alignment, HorizontalAlignment, Size};
+use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Size};
 use elg_paint::Color;
 use elg_platform::{Key, Modifiers, PointerButton};
 use elg_reactive::State;
@@ -127,6 +127,37 @@ fn combo_box_filters_and_selects_with_keyboard_navigation() {
     step(&mut window);
 
     assert_eq!(value.get(), "JetBrains Mono");
+}
+
+#[test]
+fn the_options_of_a_combo_box_at_the_bottom_do_not_cover_it_as_there_are_more_of_them() {
+    let value = State::new("Int".to_owned());
+    let names = ["Inter", "Fira Code", "IBM Plex Sans", "Menlo", "Monaco"];
+    let combo = ComboBox::new("Font", value, names).frame(240.0, 30.0);
+    let mut window = layered(combo.padding_insets(EdgeInsets {
+        top: 270.0,
+        ..EdgeInsets::default()
+    }));
+
+    step(&mut window);
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Tab));
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Down));
+    step(&mut window);
+
+    let one = window.floats_at();
+
+    assert!(
+        one.y >= 300.0,
+        "below the field while there is room: {one:?}"
+    );
+
+    value.set(String::new());
+    step(&mut window);
+
+    let all = window.floats_at();
+
+    assert!(all.height > one.height);
+    assert!(all.max_y() <= 270.0, "above the field: {all:?}");
 }
 
 #[test]

@@ -45,12 +45,26 @@ pub enum FloatingAlignment {
     End,
 }
 
+/// What floating content does while it is open and there is no room left for it on its side of the anchor, because the
+/// anchor moved or it grew. The side that it opens on is one with room either way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FloatingOverflow {
+    /// It stops at the edge of the area, over the anchor if it has to, and does not jump.
+    #[default]
+    Clamp,
+    /// It goes to the opposite side, or the other end of the anchor, if it fits there: for what must not cover the
+    /// anchor, such as suggestions for what is being typed in it.
+    Flip,
+}
+
 /// Where floating content goes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FloatingPlacement {
     /// The side of the anchor it is on, and the opposite one when there is no room as it opens.
     pub edge: FloatingEdge,
     pub alignment: FloatingAlignment,
+    /// What it does when the room on that side runs out while it is open.
+    pub overflow: FloatingOverflow,
     /// The space between it and the anchor; negative for overlapping it.
     pub spacing: f32,
     /// How far it is moved after it was placed.
@@ -141,6 +155,13 @@ impl FloatingPlacement {
         self
     }
 
+    /// What it does when the room on that side runs out while it is open.
+    pub fn overflow(mut self, overflow: impl Into<FloatingOverflow>) -> Self {
+        self.overflow = overflow.into();
+
+        self
+    }
+
     /// The space between it and the view, in points; negative, they overlap.
     pub fn spacing(mut self, spacing: impl Number) -> Self {
         self.spacing = spacing.to_f32();
@@ -199,6 +220,15 @@ impl FloatingOptions {
         let alignment = alignment.into();
 
         self.placement.alignment = alignment;
+
+        self
+    }
+
+    /// What it does when the room on that side runs out while it is open.
+    pub fn overflow(mut self, overflow: impl Into<FloatingOverflow>) -> Self {
+        let overflow = overflow.into();
+
+        self.placement.overflow = overflow;
 
         self
     }
@@ -268,7 +298,8 @@ pub fn place_floating(
 }
 
 /// The side of its anchor that floating content is on while it is open. It is chosen as the content opens and kept as
-/// the anchor moves and as the content grows: where there is no room left it stops at the edge of the area.
+/// the anchor moves and as the content grows, unless [`FloatingOverflow::Flip`] lets it change where there is no room
+/// left.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FloatingSide {
     /// The edge and the alignment that there was room for.
@@ -300,6 +331,7 @@ impl FloatingSide {
         let mut placement = FloatingPlacement {
             edge,
             alignment,
+            overflow: placement.overflow,
             spacing: finite(placement.spacing),
             offset: Point::new(finite(placement.offset.x), finite(placement.offset.y)),
             position: placement
@@ -307,7 +339,7 @@ impl FloatingSide {
                 .filter(|p| p.x.is_finite() && p.y.is_finite()),
         };
 
-        if self.chosen.is_none() {
+        if self.chosen.is_none() || placement.overflow == FloatingOverflow::Flip {
             placement = with_room(size, anchor, placement, area);
         }
 

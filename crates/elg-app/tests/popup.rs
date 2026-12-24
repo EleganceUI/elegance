@@ -11,7 +11,7 @@ use elg_app::{
 use elg_paint::Color;
 use elg_platform::Event;
 use elg_reactive::State;
-use elg_ui::{ContextMenuExt, PopoverExt};
+use elg_ui::{ContextMenuExt, FloatingOverflow, PopoverExt};
 use elg_ui::{
     EffectsExt, EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt,
     ZStack,
@@ -834,9 +834,9 @@ fn the_window_of_a_menu_moves_with_the_row_it_was_opened_on_and_goes_once_that_i
     assert!(went.is_some_and(|turn| turn > 26), "{went:?}");
 }
 
-/// Where the window of a popover ends on a display of 600 points of height, while there is room for it
+/// Where the window of a popover with `overflow` ends on a display of 600 points of height, while there is room for it
 /// below its view and after that moved to where there is only room above.
-fn ends_of_a_popover_that_moves_down() -> (f32, f32) {
+fn ends_of_a_popover_that_moves_down(overflow: FloatingOverflow) -> (f32, f32) {
     let mut h = Harness::new();
 
     h.control.popups_supported.set(true);
@@ -865,7 +865,7 @@ fn ends_of_a_popover_that_moves_down() -> (f32, f32) {
                     .frame(80.0, 40.0)
                     .into_view()
             },
-            move |options| options.padded(false),
+            move |options| options.padded(false).overflow(overflow),
         )
         .offset(0.0, move || at.get())
         .frame_flexible(elg_ui::FlexibleFrameOptions {
@@ -907,14 +907,21 @@ fn ends_of_a_popover_that_moves_down() -> (f32, f32) {
 }
 
 #[test]
-fn the_window_of_a_popover_stops_at_the_edge_of_the_display() {
+fn the_window_of_a_popover_stops_at_the_edge_of_the_display_and_only_flips_when_it_may() {
     if !have_gpu() {
         return;
     }
 
     let _one = one_at_a_time();
 
-    assert_eq!(ends_of_a_popover_that_moves_down(), (164.0, 600.0));
+    assert_eq!(
+        ends_of_a_popover_that_moves_down(FloatingOverflow::Clamp),
+        (164.0, 600.0)
+    );
+    assert_eq!(
+        ends_of_a_popover_that_moves_down(FloatingOverflow::Flip),
+        (164.0, 546.0)
+    );
 }
 
 /// What a scroll beside a popup did to the list that is behind it, and how many popups there were.

@@ -11,7 +11,7 @@ use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
 use crate::floating::popover::PopoverExt;
-use crate::floating::{FloatingAlignment, FloatingBoundary, FloatingEdge};
+use crate::floating::{FloatingAlignment, FloatingBoundary, FloatingEdge, FloatingOverflow};
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::shapes::{PathShapeOptions, Shape};
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
@@ -400,6 +400,8 @@ impl ViewNode for ComboBoxNode {
                     options
                         .edge(FloatingEdge::Bottom)
                         .alignment(FloatingAlignment::Start)
+                        // Fewer letters bring more options, which must not cover the field.
+                        .overflow(FloatingOverflow::Flip)
                         .spacing(4.0)
                         .boundary(FloatingBoundary::Window)
                         .padded(false)
