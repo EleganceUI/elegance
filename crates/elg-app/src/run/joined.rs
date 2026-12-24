@@ -23,6 +23,7 @@ impl Run<'_> {
     /// by their own windows.
     pub(super) fn join_popups(&mut self) {
         let mut covered_changed = false;
+        let mut closing: Vec<OnClose> = Vec::new();
 
         // A popup comes after its parent: one that floats near another popup goes where that one goes.
         for index in 0..self.live.len() {
@@ -30,6 +31,7 @@ impl Run<'_> {
             let Some(popup) = live.popup.as_ref().filter(|_| !live.closed) else {
                 continue;
             };
+            let on_close = popup.on_close.clone();
             let (id, near, since, was_covered) =
                 (live.id, popup.parent, popup.since, popup.covered);
             let Some(parent) = self.live_index(near) else {
@@ -49,18 +51,48 @@ impl Run<'_> {
             let covered = sheet.is_some_and(|sheet| !sheet.leaving)
                 || above.is_some_and(|above| above.covered);
             let joins = sheet.is_some() || above.is_some_and(PopupLive::draws_in_parent);
+            let near_window = above.is_none();
+            let seen = self.floats_over_something(near);
 
             if covered != was_covered {
                 covered_changed = true;
                 self.set_covered(index, covered);
+
+                // It was kept only for the sheet (`close_popups_near`). What floats near it goes with it.
+                if !covered && !seen && near_window {
+                    closing.push(on_close);
+                }
             }
 
-            self.go_between(index, parent, joins, sheet.map(|sheet| sheet.sheet));
+            self.go_between(index, parent, joins, seen, sheet.map(|sheet| sheet.sheet));
+        }
+
+        for on_close in closing {
+            run_app_code(AppCode::EventHandler, || on_close());
         }
 
         if covered_changed {
             flush_effects();
         }
+    }
+
+    /// Whether the window can be seen that `window` is, or that it floats near if it is a popup.
+    fn floats_over_something(&self, window: WindowId) -> bool {
+        let mut at = window;
+
+        while let Some(popup) = self
+            .live
+            .iter()
+            .find(|w| w.id == at)
+            .and_then(|w| w.popup.as_ref())
+        {
+            at = popup.parent;
+        }
+
+        self.platform
+            .as_deref()
+            .and_then(|platform| platform.window(at))
+            .is_some_and(|window| window.visible())
     }
 
     fn set_covered(&mut self, index: usize, covered: bool) {
@@ -76,8 +108,16 @@ impl Run<'_> {
         live.dirty = true;
     }
 
-    /// Moves a popup on between its own window and its parent, to which it goes if it `joins`, under `under`.
-    fn go_between(&mut self, index: usize, parent: usize, joins: bool, under: Option<u64>) {
+    /// Moves a popup on between its own window and its parent, to which it goes if it `joins`, under `under`. Its own
+    /// window comes back only while the one that it floats over is `seen`.
+    fn go_between(
+        &mut self,
+        index: usize,
+        parent: usize,
+        joins: bool,
+        seen: bool,
+        under: Option<u64>,
+    ) {
         let now = seconds_now();
         let id = self.live[index].id;
         let Some(popup) = &mut self.live[index].popup else {
@@ -93,7 +133,10 @@ impl Run<'_> {
             // Its own window is still there.
             ShownIn::Joining(_) if !joins => popup.shown_in = ShownIn::Parting(now),
             ShownIn::Parent if !joins => {
-                self.give_own_window_back(index);
+                if seen {
+                    self.give_own_window_back(index);
+                }
+
                 // Its parent goes on showing it for now, as it was.
                 return;
             }

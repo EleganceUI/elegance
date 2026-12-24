@@ -73,6 +73,15 @@ impl Seen {
         at.iter().all(Option::is_some) && at.is_sorted()
     }
 
+    /// Minimizes the window or puts something over all of it, or undoes that.
+    fn set_visible(&self, visible: bool) {
+        self.control.log(MAIN).shown.set(visible);
+        self.control.send(Event::VisibilityChanged {
+            window: MAIN,
+            visible,
+        });
+    }
+
     fn input(&self, event: InputEvent) {
         self.control.send(Event::Input {
             window: MAIN,
@@ -602,6 +611,73 @@ fn a_menu_near_a_popup_goes_behind_the_sheet_with_it() {
                 |seen| seen.popup_shows(0) && seen.popup_shows(1) && seen.find(CHANGED).is_none(),
                 move |seen| {
                     assert!(outer.get() && inner.get());
+                    assert!(seen.control.destroyed.borrow().is_empty());
+                },
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_popup_whose_sheet_closes_while_the_window_cannot_be_seen_closes_too() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let scene = Scene::new();
+    let (floats, sheet) = (scene.floats, scene.sheet);
+
+    let control = go_through(
+        scene.view(PopupMotion::none()),
+        |_| {},
+        vec![
+            step(|_| true, move |_| floats.set(true)),
+            step(|seen| seen.popup_shows(0), move |_| sheet.set(true)),
+            step(|seen| !seen.popup_shows(0), |seen| seen.set_visible(false)),
+            step(
+                |_| true,
+                move |seen| {
+                    assert!(floats.get() && seen.control.destroyed.borrow().is_empty());
+                    sheet.set(false);
+                },
+            ),
+            step(|seen| !seen.control.destroyed.borrow().is_empty(), |_| {}),
+        ],
+    );
+    let popup = control.popup_windows.borrow()[0].0;
+
+    assert!(!floats.get(), "its views know");
+    assert_eq!(
+        control.log(popup).shown_count.get(),
+        1,
+        "it did not come back over what is there now"
+    );
+}
+
+#[test]
+fn a_popup_behind_a_sheet_comes_back_though_the_window_was_minimized_meanwhile() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let scene = Scene::new();
+    let (floats, sheet) = (scene.floats, scene.sheet);
+
+    go_through(
+        scene.view(PopupMotion::none()),
+        |_| {},
+        vec![
+            step(|_| true, move |_| floats.set(true)),
+            step(|seen| seen.popup_shows(0), move |_| sheet.set(true)),
+            step(|seen| !seen.popup_shows(0), |seen| seen.set_visible(false)),
+            step(|_| true, |seen| seen.set_visible(true)),
+            step(|_| true, move |_| sheet.set(false)),
+            step(
+                |seen| seen.popup_shows(0) && seen.find(PANEL).is_none(),
+                move |seen| {
+                    assert!(floats.get());
                     assert!(seen.control.destroyed.borrow().is_empty());
                 },
             ),
