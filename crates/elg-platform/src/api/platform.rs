@@ -14,6 +14,9 @@ use std::time::Duration;
 /// [`Event::Wake`] at the latest.
 pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
+/// Says whether the program may end now, which the window system asks and waits for.
+pub type QuitQuery = Rc<dyn Fn() -> bool>;
+
 /// The system clipboard, as plain text. It belongs to the UI thread.
 pub trait Clipboard {
     /// The text on the clipboard; none where there is no text on it.
@@ -47,6 +50,11 @@ pub trait Platform {
 
     /// What wakes [`wait_event`](Self::wait_event) from another thread.
     fn waker(&self) -> Waker;
+
+    /// Has the window system ask `may_quit` before it ends the program on its own account, as macOS does when the user
+    /// chooses Quit in the Dock or logs out. It is asked on this thread, between turns. With none, which a run says as
+    /// it ends, the program may always end. Where the system does not ask, nothing is done.
+    fn ask_before_quitting(&mut self, _may_quit: Option<QuitQuery>) {}
 
     /// Gives the window system now what this thread gave it (an image of a window whose frames are in step,
     /// [`Window::frames_in_step`]), where it would otherwise keep it until the end of the loop's turn, by when it may

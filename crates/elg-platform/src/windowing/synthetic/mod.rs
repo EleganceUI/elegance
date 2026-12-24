@@ -237,3 +237,9 @@ impl ScreenView {
         }
     }
 }
+
+/// Tells AppKit to end this program, as Quit in the Dock does, once what runs now has returned.
+#[cfg(target_os = "macos")]
+pub fn terminate_app() {
+    macos::terminate_app();
+}

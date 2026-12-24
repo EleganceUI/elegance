@@ -16,6 +16,7 @@ impl Run<'_> {
             presentation: RefCell::default(),
             frame_requested: Default::default(),
             close_requested: Default::default(),
+            close_agreed: Default::default(),
             open: Default::default(),
             fullscreen: WindowFullscreen::new(),
             facts: WindowFacts::new(desc.title_bar),

@@ -426,3 +426,20 @@ fn describe_window(number: u32) -> String {
 
     "it is not in the list of windows".to_owned()
 }
+
+pub(super) fn terminate_app() {
+    let Some(mtm) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let app = objc2_app_kit::NSApplication::sharedApplication(mtm);
+
+    // SAFETY: `terminate:` takes an object, which can be nil, and the app outlives the program's loop.
+    unsafe {
+        let _: () = objc2::msg_send![
+            &*app,
+            performSelector: objc2::sel!(terminate:),
+            withObject: std::ptr::null_mut::<objc2::runtime::AnyObject>(),
+            afterDelay: 0.0f64,
+        ];
+    }
+}

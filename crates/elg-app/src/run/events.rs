@@ -79,7 +79,7 @@ impl Run<'_> {
                     Some(on_close) => {
                         run_app_code(AppCode::EventHandler, || on_close());
                     }
-                    None => self.close_window(window),
+                    None => self.ask_to_close(window),
                 }
             }
             Event::AccessibilityRequested(window) => {

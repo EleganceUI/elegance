@@ -1,6 +1,7 @@
 //! Keeping the windows: contents, exposure, damage and closing.
 
 use super::*;
+use crate::CloseAnswer;
 
 impl Run<'_> {
     /// Lets each window's content see what the turn did, once effects have run: what became
@@ -53,6 +54,65 @@ impl Run<'_> {
         }
     }
 
+    /// Closes the windows that were asked to close since the last turn, and quits if the app was asked to, as far as
+    /// the app agrees.
+    pub(super) fn close_what_was_asked(&mut self) {
+        // An app whose last window has closed in this turn is over, and one that agrees to quit is not asked about its
+        // windows as well.
+        if self.app.quit.swap(false, Ordering::SeqCst) && !self.quit {
+            self.quit = self.app.closing.ask(None, true) == CloseAnswer::Proceed;
+        }
+
+        if !self.quit {
+            for window in self.windows_with(|state| &state.close_requested) {
+                self.ask_to_close(window);
+            }
+        }
+
+        // The effects of what the app did when it was asked, one of which can agree.
+        flush_effects();
+
+        for window in self.windows_with(|state| &state.close_agreed) {
+            self.close_window(window);
+        }
+
+        self.quit |= self.app.closing.take_quit();
+    }
+
+    /// The open windows for which the flag was set since this was last asked.
+    fn windows_with(&self, flag: impl Fn(&WindowState) -> &std::cell::Cell<bool>) -> Vec<WindowId> {
+        self.live
+            .iter()
+            .filter(|w| flag(&w.state).replace(false) && !w.closed)
+            .map(|w| w.id)
+            .collect()
+    }
+
+    /// Closes the window if the app lets it go. Only windows of the app are asked about.
+    pub(super) fn ask_to_close(&mut self, window: WindowId) {
+        let Some(live) = self.live.iter().find(|w| w.id == window && !w.closed) else {
+            return;
+        };
+
+        if live.popup.is_none() && !self.inspector.is_tool(window) {
+            let handle = live.handle.clone();
+
+            if self.app.closing.ask(Some(handle), self.open_windows() <= 1) == CloseAnswer::Stay {
+                return;
+            }
+        }
+
+        self.close_window(window);
+    }
+
+    /// How many windows of the app are open. The inspector is not one, and neither is a popup.
+    fn open_windows(&self) -> usize {
+        self.live
+            .iter()
+            .filter(|w| !w.closed && w.popup.is_none() && !self.inspector.is_tool(w.id))
+            .count()
+    }
+
     pub(super) fn close_window(&mut self, window: WindowId) {
         if !self.live.iter().any(|w| w.id == window && !w.closed) {
             return;
@@ -79,11 +139,7 @@ impl Run<'_> {
         let Some(index) = self.live.iter().position(|w| w.id == window && !w.closed) else {
             return;
         };
-        let open = self
-            .live
-            .iter()
-            .filter(|w| !w.closed && w.popup.is_none())
-            .count();
+        let open = self.open_windows();
 
         self.live[index].closed = true;
         self.live[index].state.open.set(false);

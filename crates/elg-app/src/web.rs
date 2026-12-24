@@ -24,6 +24,7 @@ impl App {
             windows: RefCell::new(self.windows.take()),
             error_handler: self.error_handler.clone(),
             quit: self.quit.clone(),
+            closing: self.closing.clone(),
             fonts: RefCell::new(self.fonts.take()),
             menu_bar: self.menu_bar.clone(),
             desktop: RefCell::new(self.desktop.take()),

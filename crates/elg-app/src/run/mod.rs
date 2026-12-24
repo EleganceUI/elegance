@@ -372,7 +372,7 @@ pub(crate) fn run(
 /// windows open and their first frames drawn. When it fails, everything it made is taken down.
 fn begin<'a>(
     app: AppRef<'a>,
-    platform: Box<dyn Platform>,
+    mut platform: Box<dyn Platform>,
     backend: Box<dyn Backend>,
 ) -> Result<(Session, Run<'a>), Error> {
     let desktop = app
@@ -383,6 +383,7 @@ fn begin<'a>(
     let session = Session::begin(platform.as_ref(), desktop)?;
 
     app.quit.store(false, Ordering::SeqCst);
+    app.closing.begin_run();
 
     let pending = std::mem::take(&mut *app.windows.borrow_mut());
 
@@ -397,6 +398,18 @@ fn begin<'a>(
 
     // Before the render thread starts, as the mailbox asks.
     mailbox.set_results_waker(platform.waker());
+
+    // The window system asks between turns, outside of the run: it is told by what the app and the run share, and woken
+    // to show what the app did when it was asked.
+    let (closing, wake) = (app.closing.clone(), platform.waker());
+
+    platform.ask_before_quitting(Some(Rc::new(move || {
+        let may_quit = closing.ask(None, true) == crate::CloseAnswer::Proceed;
+
+        wake();
+
+        may_quit
+    })));
 
     let inspector_enabled = app.inspector.get();
     let mut run = Run {
@@ -479,10 +492,6 @@ impl Run<'_> {
         // ends the run must not wait for an event.
         self.handle_errors();
 
-        if self.app.quit.load(Ordering::SeqCst) {
-            self.quit = true;
-        }
-
         self.poll_changes();
 
         let busy = self.busy(presented_due);
@@ -535,20 +544,7 @@ impl Run<'_> {
             flush_effects();
         }
 
-        if self.app.quit.load(Ordering::SeqCst) {
-            self.quit = true;
-        }
-
-        let closing: Vec<WindowId> = self
-            .live
-            .iter()
-            .filter(|w| w.state.close_requested.replace(false) && !w.closed)
-            .map(|w| w.id)
-            .collect();
-
-        for window in closing {
-            self.close_window(window);
-        }
+        self.close_what_was_asked();
 
         // After everything that can change state in the turn, so that what that disabled lets
         // go, and what follows focus reaches the platform, in this turn.
@@ -802,6 +798,7 @@ impl Run<'_> {
             !w.closed
                 && ((w.has_changes() && !w.draws_in_parent() && self.held_until(w).is_none())
                     || w.state.close_requested.get()
+                    || w.state.close_agreed.get()
                     || w.state.fullscreen.has_requests()
                     || !w.state.chrome.borrow().is_empty()
                     || w.state.title.borrow().is_some()
@@ -818,6 +815,8 @@ impl Run<'_> {
             || crate::attention::has_pending()
             || presented_due
             || self.quit
+            || self.app.quit.load(Ordering::SeqCst)
+            || self.app.closing.agreed_to_quit()
             || has_lifecycle_actions()
             || has_scheduled_effects()
             || elg_core::has_app_errors()
@@ -1000,6 +999,9 @@ impl Run<'_> {
         let Some(mut platform) = self.platform.take() else {
             return;
         };
+
+        // Also where the platform is not freed: an answer would be for a run that does not hear it.
+        platform.ask_before_quitting(None);
 
         if !stopped || self.window_in_use {
             // The render thread (or an abandoned startup thread) may still use them: nothing of

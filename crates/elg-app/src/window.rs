@@ -351,6 +351,8 @@ pub(crate) struct WindowState {
     pub frame_requested: Cell<bool>,
     /// Set to have the window closed, as the user would.
     pub close_requested: Cell<bool>,
+    /// Set to have it closed without asking the app, which agreed.
+    pub close_agreed: Cell<bool>,
     /// Whether the window is open.
     pub open: Cell<bool>,
     pub fullscreen: WindowFullscreen,
@@ -447,10 +449,17 @@ impl WindowHandle {
         }
     }
 
-    /// Closes the window, as the user does. The app quits when its last window closes.
+    /// Closes the window, as the user does: [`App::on_close_request`](crate::App::on_close_request) is asked first.
+    /// The app quits when its last window closes.
     pub fn close(&self) {
         if let Some(state) = &self.state {
             state.close_requested.set(true);
+        }
+    }
+
+    pub(crate) fn close_unasked(&self) {
+        if let Some(state) = &self.state {
+            state.close_agreed.set(true);
         }
     }
 
