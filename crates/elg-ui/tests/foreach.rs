@@ -628,3 +628,51 @@ fn a_body_that_runs_again_keeps_the_states_it_made() {
     assert_eq!(again, first, "and got back its state");
     assert_eq!(again.get(), 3);
 }
+
+/// The place of a task, in a frame once the task is done: a view of another kind, which is made again.
+struct PlaceRow {
+    done: bool,
+    place: State<i32>,
+}
+
+impl Component for PlaceRow {
+    fn body(&self) -> impl IntoView {
+        let place = self.place;
+        let text = Text::new(move || format!("place {}", place.get()));
+
+        if self.done {
+            text.frame(80.0, 20.0).into_view()
+        } else {
+            text.into_view()
+        }
+    }
+}
+
+#[test]
+fn a_component_that_is_made_again_inside_a_row_that_stays_goes_on_following_what_it_reads() {
+    let place = State::new(1);
+    let tasks = State::new(vec![(1, "Read", false)]);
+    let mut window = Window::fill(VStack::new().spacing(0.0).child(ForEach::new(
+        tasks,
+        |task: &Task| task.0,
+        move |task| {
+            PlaceRow {
+                done: task.2,
+                place,
+            }
+            .padding(4.0)
+        },
+    )));
+    let row = rows(&window);
+
+    // Twice, since the component goes on in an element that it was not made in.
+    for (done, now) in [(true, 2), (false, 3)] {
+        tasks.set(vec![(1, "Read", done)]);
+        refresh(&mut window);
+        place.set(now);
+        refresh(&mut window);
+
+        assert_eq!(rows(&window), row, "the row is kept");
+        assert_eq!(texts(&window), [format!("place {now}")]);
+    }
+}

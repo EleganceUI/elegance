@@ -1483,31 +1483,58 @@ impl TreeRef {
 
     /// Puts `new`, which has no parent, where `old` is among the children of `parent`, and removes `old`.
     pub(crate) fn replace_child(&self, parent: ElementId, old: ElementId, new: ElementId) {
-        {
-            let mut tree = self.borrow_mut();
-            let index = tree
-                .get(parent)
-                .and_then(|content| content.children.iter().position(|child| *child == old));
-            let free = tree
-                .get(new)
-                .is_some_and(|content| content.parent.is_none());
+        if self.put_before(parent, old, new) {
+            self.remove(old);
+        }
+    }
 
-            let (Some(index), true) = (index, free) else {
-                return;
-            };
+    /// As `replace_child`, for a `new` that goes on with what `old` was made for: it owns the scope that `old` owned.
+    pub(crate) fn replace_child_and_keep_scope(
+        &self,
+        parent: ElementId,
+        old: ElementId,
+        new: ElementId,
+    ) {
+        if self.put_before(parent, old, new) {
+            let scope = self
+                .borrow_mut()
+                .get_mut(old)
+                .and_then(|content| content.owned.take());
 
-            if let Some(content) = tree.get_mut(new) {
-                content.parent = Some(parent);
+            if let Some(scope) = scope {
+                self.own_scope(new, scope);
             }
 
-            if let Some(content) = tree.get_mut(parent) {
-                content.children.insert(index, new);
-            }
+            self.remove(old);
+        }
+    }
 
-            tree.invalidate_layout(parent);
+    /// Puts `new` before `old` among the children of `parent`, and says whether it did: `new` must have no parent, and
+    /// `old` this one.
+    fn put_before(&self, parent: ElementId, old: ElementId, new: ElementId) -> bool {
+        let mut tree = self.borrow_mut();
+        let index = tree
+            .get(parent)
+            .and_then(|content| content.children.iter().position(|child| *child == old));
+        let free = tree
+            .get(new)
+            .is_some_and(|content| content.parent.is_none());
+
+        let (Some(index), true) = (index, free) else {
+            return false;
+        };
+
+        if let Some(content) = tree.get_mut(new) {
+            content.parent = Some(parent);
         }
 
-        self.remove(old);
+        if let Some(content) = tree.get_mut(parent) {
+            content.children.insert(index, new);
+        }
+
+        tree.invalidate_layout(parent);
+
+        true
     }
 
     /// Marks the start of an event dispatch: elements are not removed until the guard is dropped.
