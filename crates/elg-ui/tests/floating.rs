@@ -138,7 +138,7 @@ fn what_closes_it_can_be_chosen() {
     let mut window = scene.window(FloatingOptions {
         dismiss: FloatingDismiss {
             outside_click: false,
-            escape: true,
+            ..FloatingDismiss::default()
         },
         ..FloatingOptions::default()
     });
@@ -480,7 +480,7 @@ fn what_is_shown_follows_its_anchor_when_the_view_it_is_in_scrolls() {
                         // Open, and the window still takes the scroll.
                         dismiss: FloatingDismiss {
                             outside_click: false,
-                            escape: true,
+                            ..FloatingDismiss::default()
                         },
                         ..FloatingOptions::default()
                     },

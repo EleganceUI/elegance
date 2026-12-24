@@ -95,6 +95,9 @@ pub struct FloatingDismiss {
     pub outside_click: bool,
     /// Escape closes it, unless a focused view handles the key first.
     pub escape: bool,
+    /// It closes once nothing of the view that it is near is in sight, as when that is scrolled away. Opened for a view
+    /// that is out of sight, it stays until that was seen.
+    pub out_of_sight: bool,
 }
 
 impl Default for FloatingDismiss {
@@ -102,6 +105,7 @@ impl Default for FloatingDismiss {
         Self {
             outside_click: true,
             escape: true,
+            out_of_sight: true,
         }
     }
 }

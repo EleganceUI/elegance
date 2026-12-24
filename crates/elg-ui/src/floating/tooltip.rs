@@ -185,10 +185,11 @@ impl ViewNode for TooltipNode {
             FloatingOptions {
                 placement: self.options.placement,
                 boundary: self.options.boundary,
-                // Nothing closes it but the pointer leaving.
+                // It closes as the pointer leaves, or its view goes out of sight.
                 dismiss: FloatingDismiss {
                     outside_click: false,
                     escape: false,
+                    out_of_sight: true,
                 },
                 motion: self.options.motion.clone(),
             },

@@ -1,4 +1,4 @@
-//! Where a menu is while what it was opened on moves: it goes with that, and closes once that is out of sight.
+//! Where a menu or a popover is while what it is for moves: it goes with that, and closes once that is out of sight.
 
 mod common;
 
@@ -7,8 +7,9 @@ use elg_geometry::{Point, Rect};
 use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    ContextMenuExt, ElementId, EventExt, If, IntoView, KeyEvent, KeyKind, MenuButton, MenuItem,
-    PointerKind, ScrollEvent, ScrollView, VStack, View, ViewExt, ZStack, window_layer,
+    ContextMenuExt, ElementId, EventExt, FloatingBoundary, FloatingDismiss, FloatingExt, If,
+    IntoView, KeyEvent, KeyKind, MenuButton, MenuItem, PointerKind, PopoverExt, ScrollEvent,
+    ScrollView, SheetExt, VStack, View, ViewExt, ZStack, when, window_layer,
 };
 
 /// Lays the window out and paints it, which is when a menu hears that what it is for moved, and does what came of it.
@@ -128,6 +129,87 @@ fn the_menu_of_a_button_closes_once_nothing_of_the_button_is_in_sight() {
     assert!(item(&window).is_some());
     scroll(&mut window, 40.0);
     assert_eq!(item(&window), None);
+}
+
+/// A row 100 down in a list, which shows `content` while `shown` is on.
+fn with_a_popover(shown: State<bool>, out_of_sight: bool) -> Window {
+    let row = square().floating_with(shown, copy, move |options| {
+        options
+            .boundary(FloatingBoundary::Window)
+            .dismiss(FloatingDismiss {
+                out_of_sight,
+                ..FloatingDismiss::default()
+            })
+    });
+
+    window(in_a_list(100.0, row))
+}
+
+#[test]
+fn a_popover_closes_once_nothing_of_its_view_is_in_sight_and_can_be_opened_again() {
+    let shown = State::new(false);
+    let mut window = window(in_a_list(100.0, square().popover(shown.binding(), copy)));
+
+    shown.set(true);
+    frame(&mut window);
+    scroll(&mut window, 139.0);
+    assert!(item(&window).is_some(), "a point of its view is left");
+
+    scroll(&mut window, 2.0);
+    assert_eq!(item(&window), None);
+    assert!(!shown.get(), "it closed as the user closes it");
+
+    scroll(&mut window, -100.0);
+    shown.set(true);
+    frame(&mut window);
+    assert!(item(&window).is_some());
+}
+
+#[test]
+fn a_popover_closes_when_its_view_is_hidden_and_does_not_come_back_with_it() {
+    let (shown, there) = (State::new(true), State::new(true));
+    let row = when(move || there.get(), square().popover(shown.binding(), copy));
+    let mut window = window(in_a_list(100.0, row));
+
+    assert!(item(&window).is_some());
+    there.set(false);
+    frame(&mut window);
+    frame(&mut window);
+    assert_eq!((item(&window), shown.get()), (None, false));
+
+    there.set(true);
+    frame(&mut window);
+    assert_eq!(item(&window), None);
+}
+
+#[test]
+fn what_floats_can_stay_when_its_view_goes_out_of_sight() {
+    for (closes, stays) in [(true, false), (false, true)] {
+        let shown = State::new(true);
+        let mut window = with_a_popover(shown, closes);
+
+        assert!(item(&window).is_some());
+        scroll(&mut window, 200.0);
+        assert_eq!((item(&window).is_some(), shown.get()), (stays, stays));
+    }
+}
+
+#[test]
+fn a_dialog_stays_when_the_view_that_asked_for_it_is_scrolled_away() {
+    let (shown, far) = (State::new(false), State::new(false));
+    let list = VStack::new()
+        .spacing(0.0)
+        .child(If::new(move || far.get(), square().frame(400.0, 900.0)))
+        .child(square().frame(400.0, 40.0).sheet(shown, copy));
+    let mut window = window(ScrollView::new(list));
+
+    shown.set(true);
+    frame(&mut window);
+    assert!(item(&window).is_some());
+
+    far.set(true);
+    frame(&mut window);
+    assert!(item(&window).is_some());
 }
 
 #[test]

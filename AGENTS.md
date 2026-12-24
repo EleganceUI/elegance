@@ -194,8 +194,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   once shown, with winit's answer replaced; on Windows one owned by its parent that a click does not activate). Never ask
   winit whether a popup is maximized: on macOS it gives a window without a frame a title bar for a moment, which moved
   the popup and lost the release of a press in it. A popup's windows are its panel and 14 points of room around it. Dismissal only sets the binding false.
-  A menu at the pointer keeps its place in what it was opened on (`floating/opened_at.rs`), and a menu closes when what
-  it is for is scrolled out of sight.
+  A menu at the pointer keeps its place in what it was opened on (`floating/opened_at.rs`), and floating
+  content closes when what it is for is scrolled out of sight (`FloatingDismiss::out_of_sight`).
   The side of its view that content is on is chosen as it opens and then kept (`FloatingSide`, in both paths): as the
   view moves or the content grows it stops at the edge of the area. Only `FloatingOverflow::Flip` lets it change.
   A popup is never given the keyboard: the app routes keys and text to the deepest popup. A popup that a press outside

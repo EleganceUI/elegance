@@ -293,10 +293,10 @@ impl Shared {
         }
     }
 
-    /// Closes a menu, as the user does, once what it is for is scrolled out of sight or is gone. One that was opened
-    /// for what cannot be seen, as from the keyboard, stays until that was seen.
+    /// Closes the content, as the user does, once what it is for is scrolled out of sight or is gone. What was opened
+    /// for something that cannot be seen, as a menu from the keyboard, stays until that was seen.
     fn close_out_of_sight(self: &Rc<Self>, anchor: Option<Rect>) {
-        if !self.kind.menu || !self.presence.borrow().open {
+        if !self.options.dismiss.out_of_sight || !self.presence.borrow().open {
             return;
         }
 
@@ -556,7 +556,7 @@ impl ViewNode for FloatingNode {
         );
 
         // A popup in a window of its own is told where it is to be near as it moves, once what is
-        // drawn is known. That is also when a menu can have lost what it is for.
+        // drawn is known. That is also when it can have lost what it is for.
         let watching = Rc::downgrade(&shared);
 
         context.tree().register_after_paint(

@@ -1255,13 +1255,17 @@ impl TreeRef {
     }
 
     /// The part of the element's drawn frame that the views around it, such as a scroll view, and the window leave
-    /// to be seen; empty when there is none.
+    /// to be seen; empty when there is none, as in a view that hides what is in it.
     pub(crate) fn frame_in_sight(&self, id: ElementId) -> elg_geometry::Rect {
         let mut seen = self.drawn_frame(id).unwrap_or_default();
         let mut above = self.parent(id);
 
         while let Some(parent) = above {
             above = self.parent(parent);
+
+            if self.is_hidden(parent) {
+                return elg_geometry::Rect::default();
+            }
 
             let clips = above.is_none()
                 || self
