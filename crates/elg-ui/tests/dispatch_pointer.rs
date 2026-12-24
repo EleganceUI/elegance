@@ -6,9 +6,13 @@ mod common;
 
 use common::{Clock, Window, square};
 use elg_geometry::Point;
+use elg_paint::Color;
 use elg_platform::{Modifiers, PointerButton};
 use elg_reactive::{State, effect, flush_effects};
-use elg_ui::{EffectsExt, EventExt, HStack, HoverDelay, PointerKind, PointerStyle, ViewExt};
+use elg_ui::{
+    DecorationExt, EffectsExt, EventExt, HStack, HoverDelay, PointerKind, PointerStyle, Rectangle,
+    ShapeExt, Spacer, VStack, View, ViewExt,
+};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -853,7 +857,7 @@ fn drag_areas_match_hit_testing_with_controls_and_nested_areas() {
         HStack::new()
             .spacing(0.0)
             .child(square().frame(40.0, 40.0).on_click(|_| {}))
-            .child(elg_ui::Spacer::new())
+            .child(Spacer::new())
             .window_drag_area(true),
         200.0,
         100.0,
@@ -889,8 +893,8 @@ fn drag_areas_match_hit_testing_with_controls_and_nested_areas() {
     let shaped_control = Window::sized(
         HStack::new()
             .spacing(0.0)
-            .child(elg_ui::Spacer::new().frame(80.0, 40.0))
-            .content_shape(elg_ui::Rectangle)
+            .child(Spacer::new().frame(80.0, 40.0))
+            .content_shape(Rectangle)
             .on_click(|_| {})
             .window_drag_area(true),
         200.0,
@@ -994,4 +998,55 @@ fn the_modifiers_held_as_the_pointer_moves_are_told_with_the_move() {
             (PointerKind::Move, true)
         ]
     );
+}
+
+/// The places in a window with `view` in it, which has a handler around it as most of an app does, where a press moves
+/// the window and the drag areas say that it does not, or the other way around.
+fn misplaced_drag_areas(view: View) -> Vec<(f32, f32)> {
+    let window = Window::sized(VStack::new().child(view).on_click(|_| {}), 200.0, 100.0);
+    let areas = window.events.drag_areas();
+
+    (0..50)
+        .flat_map(|x| (0..25).map(move |y| (x as f32 * 4.0 + 2.0, y as f32 * 4.0 + 2.0)))
+        .filter(|&(x, y)| {
+            let given = areas.iter().any(|area| {
+                (area.x..area.x + area.width).contains(&x)
+                    && (area.y..area.y + area.height).contains(&y)
+            });
+
+            given != window.events.drags_window_at(Point::new(x, y))
+        })
+        .collect()
+}
+
+fn drag_bar() -> View {
+    HStack::new()
+        .spacing(0.0)
+        .child(square().frame(40.0, 40.0).on_click(|_| {}))
+        .child(Spacer::new())
+        .frame(200.0, 40.0)
+        .window_drag_area(true)
+}
+
+#[test]
+fn a_drag_area_moves_the_window_over_its_background() {
+    assert_eq!(
+        misplaced_drag_areas(drag_bar().background(Color::BLACK)),
+        []
+    );
+}
+
+#[test]
+fn a_drag_area_moves_the_window_within_an_outline() {
+    // Not on the line, which is thinner than what is looked at.
+    let outline = Rectangle.stroke_border(Color::BLACK, 1.0);
+
+    assert_eq!(misplaced_drag_areas(drag_bar().overlay(outline)), []);
+}
+
+#[test]
+fn what_is_over_a_drag_area_takes_the_press() {
+    let over = Rectangle.fill(Color::BLACK).frame(60.0, 20.0);
+
+    assert_eq!(misplaced_drag_areas(drag_bar().overlay(over)), []);
 }

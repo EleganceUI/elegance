@@ -106,15 +106,18 @@ fn visit(
     inside_non_drag: bool,
     region: &mut Region,
 ) {
-    let Some((hidden, allows_hit, clips, covers_hit, offset, role)) =
-        layout.with_kind(id, |kind| {
+    let children = layout.children_seen(id, false);
+    let Some((hidden, allows_hit, clips, covers_hit, fills_hit, offset, role, children)) = layout
+        .with_kind(id, |kind| {
             (
                 kind.is_hidden(),
                 kind.allows_hit_testing(),
                 kind.clips_hit_testing(),
                 kind.covers_hit_frame(),
+                kind.fills_hit_frame(),
                 kind.content_offset(),
                 kind.drag_region_role(),
+                kind.hit_order(children),
             )
         })
     else {
@@ -130,7 +133,6 @@ fn visit(
         Some(clip) => intersect(drawn, clip),
         None => drawn,
     };
-    let children = layout.children_seen(id, false);
     let is_spacer = children.is_empty() && layout.is_spacer(id);
 
     let child_block = match role {
@@ -146,7 +148,7 @@ fn visit(
         }
         DragRegionRole::BlockChildren => true,
         DragRegionRole::Pass => {
-            if inside_non_drag && (covers_hit || (children.is_empty() && !is_spacer)) {
+            if inside_non_drag && (covers_hit || (children.is_empty() && fills_hit && !is_spacer)) {
                 region.subtract(clipped);
             }
 
