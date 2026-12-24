@@ -702,7 +702,7 @@ impl ContextMenuHandler {
     fn below(&self) -> Option<OpenedAt> {
         let (_, id, frame) = self.view()?;
 
-        Some(OpenedAt::new(id, Point::new(0.0, frame.height)))
+        Some(OpenedAt::for_view(id, Point::new(0.0, frame.height)))
     }
 
     fn show_at(&self, at: OpenedAt) {
@@ -760,7 +760,8 @@ impl EventHandler for ContextMenuHandler {
 #[crate::dot_helpers]
 pub trait ContextMenuExt: IntoView + Sized {
     /// Shows `menu` at the pointer when the right button is released over this view, or below it
-    /// when the Menu key or Shift+F10 is pressed while it has focus. It moves with what it was opened on.
+    /// when the Menu key or Shift+F10 is pressed while it has focus. It moves with what it was opened on, and closes
+    /// when that is scrolled out of sight.
     fn context_menu(self, menu: impl Fn() -> View + 'static) -> View {
         let content = self.into_view();
         let menu: Rc<dyn Fn() -> View> = Rc::new(menu);

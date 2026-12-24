@@ -722,8 +722,9 @@ fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
     assert!(x + width <= 800.0 && y + height <= 600.0);
 }
 
-/// Opens the menu of a row in a list that scrolls, and scrolls the list by 30 points. Gives where the menu was put.
-fn menu_of_a_row_that_scrolls() -> Vec<(f32, f32)> {
+/// Opens the menu of a row in a list that scrolls, and scrolls the list by 30 points and then far. Gives where the menu
+/// was put, and the turn at which its window was gone, if it was.
+fn menu_of_a_row_that_scrolls() -> (Vec<(f32, f32)>, Option<usize>) {
     let mut h = Harness::new();
 
     h.control.popups_supported.set(true);
@@ -732,6 +733,8 @@ fn menu_of_a_row_that_scrolls() -> Vec<(f32, f32)> {
     let handle: AppHandle = h.app.handle();
     let log = h.control.clone();
     let send = h.control.sender();
+    let went = Rc::new(std::cell::Cell::new(None));
+    let noted = went.clone();
     let window = elg_platform::WindowId(1);
     let row = Rectangle
         .fill(Color::hex(0xDDDDDD))
@@ -788,8 +791,13 @@ fn menu_of_a_row_that_scrolls() -> Vec<(f32, f32)> {
                         }
                     }
                     16 => scroll(30.0),
-                    26 => handle.quit(),
+                    26 => scroll(170.0),
+                    40 => handle.quit(),
                     _ => {}
+                }
+
+                if noted.get().is_none() && !log.destroyed.borrow().is_empty() {
+                    noted.set(Some(turn));
                 }
 
                 log.send(Event::Wake);
@@ -809,20 +817,21 @@ fn menu_of_a_row_that_scrolls() -> Vec<(f32, f32)> {
 
     places.dedup();
 
-    places
+    (places, went.get())
 }
 
 #[test]
-fn the_window_of_a_menu_moves_with_the_row_it_was_opened_on() {
+fn the_window_of_a_menu_moves_with_the_row_it_was_opened_on_and_goes_once_that_is_out_of_sight() {
     if !have_gpu() {
         return;
     }
 
     let _one = one_at_a_time();
-    let places = menu_of_a_row_that_scrolls();
+    let (places, went) = menu_of_a_row_that_scrolls();
     let (opened, moved) = (places[0], places[1]);
 
     assert_eq!(moved, (opened.0, opened.1 - 30.0), "{places:?}");
+    assert!(went.is_some_and(|turn| turn > 26), "{went:?}");
 }
 
 /// What a scroll beside a popup did to the list that is behind it, and how many popups there were.

@@ -10,12 +10,18 @@ pub(crate) struct OpenedAt {
     pub on: ElementId,
     /// Where it is from the top left corner of what is in `on`, which is scrolled with that.
     from: Point,
+    /// The content is for the view, and only near this point of it: it is in sight for as long as the view is.
+    pub of_the_view: bool,
 }
 
 impl OpenedAt {
-    /// At `from` in the view `on`.
-    pub fn new(on: ElementId, from: Point) -> Self {
-        Self { on, from }
+    /// At `from` in the view `on`, for all of the view.
+    pub fn for_view(on: ElementId, from: Point) -> Self {
+        Self {
+            on,
+            from,
+            of_the_view: true,
+        }
     }
 
     /// At `location` in the view `id`, in the coordinates that the view was laid out in, on what is there.
@@ -33,7 +39,10 @@ impl OpenedAt {
             location.y + shift.y - corner.y - scrolled.y,
         );
 
-        Some(Self::new(on, from))
+        Some(Self {
+            of_the_view: false,
+            ..Self::for_view(on, from)
+        })
     }
 
     /// Where it is in the window as it is drawn, where the top left corner of `on` is at `corner` and what is in it

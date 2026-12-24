@@ -1254,6 +1254,30 @@ impl TreeRef {
         Some(self.frame(id)?.translated(shift.x, shift.y))
     }
 
+    /// The part of the element's drawn frame that the views around it, such as a scroll view, and the window leave
+    /// to be seen; empty when there is none.
+    pub(crate) fn frame_in_sight(&self, id: ElementId) -> elg_geometry::Rect {
+        let mut seen = self.drawn_frame(id).unwrap_or_default();
+        let mut above = self.parent(id);
+
+        while let Some(parent) = above {
+            above = self.parent(parent);
+
+            let clips = above.is_none()
+                || self
+                    .borrow()
+                    .get(parent)
+                    .and_then(|content| content.kind.as_ref())
+                    .is_some_and(|kind| kind.clips_hit_testing());
+
+            if clips {
+                seen = seen.intersection(self.drawn_frame(parent).unwrap_or_default());
+            }
+        }
+
+        seen
+    }
+
     /// What the element draws is different: a frame is needed.
     pub fn invalidate_paint(&self, id: ElementId) {
         let mut tree = self.borrow_mut();

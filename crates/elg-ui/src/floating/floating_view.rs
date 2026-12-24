@@ -14,7 +14,7 @@ use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_reactive::{Binding, Scope, State, effect, on_scope_end, untrack};
+use elg_reactive::{Binding, DeferEffects, Scope, State, effect, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -78,6 +78,8 @@ struct Shared {
     told: Cell<Option<Rect>>,
     /// Where in the view it was opened, if that is not near all of it.
     opened_at: Cell<Option<OpenedAt>>,
+    /// Whether what it is near was in sight since it opened.
+    was_in_sight: Cell<bool>,
     /// Last seen `kind.reopen` value so a bump while open cleanly closes and reopens at the new place.
     last_reopen: Cell<Option<u32>>,
 }
@@ -142,6 +144,7 @@ impl Shared {
 
         self.opened_at
             .set(self.kind.at.as_ref().and_then(|at| at.get()));
+        self.was_in_sight.set(false);
 
         if self.open_in_window_of_its_own() {
             return;
@@ -264,6 +267,47 @@ impl Shared {
         }
 
         tree.drawn_frame(self.element.get()?)
+    }
+
+    /// Whether any of the view that the content is near can be seen, or the place at `anchor` that it is near instead.
+    /// There is no such place once the scroll view that it is in is gone.
+    fn is_in_sight(&self, anchor: Option<Rect>) -> bool {
+        let tree = self.context.tree();
+
+        match self.opened_at.get() {
+            Some(at) if !at.of_the_view => anchor.is_some_and(|place| {
+                let seen = tree.frame_in_sight(at.on);
+
+                !seen.is_empty()
+                    && (seen.x..=seen.max_x()).contains(&place.x)
+                    && (seen.y..=seen.max_y()).contains(&place.y)
+            }),
+            _ => self
+                .element
+                .get()
+                .is_some_and(|id| !tree.frame_in_sight(id).is_empty()),
+        }
+    }
+
+    /// Closes a menu, as the user does, once what it is for is scrolled out of sight or is gone. One that was opened
+    /// for what cannot be seen, as from the keyboard, stays until that was seen.
+    fn close_out_of_sight(self: &Rc<Self>, anchor: Option<Rect>) {
+        if !self.kind.menu || !self.presence.borrow().open {
+            return;
+        }
+
+        if self.is_in_sight(anchor) {
+            self.was_in_sight.set(true);
+
+            return;
+        }
+
+        if self.was_in_sight.get() {
+            // The frame that is being made shows it: it goes with the next one.
+            let _defer = DeferEffects::new();
+
+            (self.closed_by_user())();
+        }
     }
 
     fn close(&self) {
@@ -480,6 +524,7 @@ impl ViewNode for FloatingNode {
             popup: RefCell::new(None),
             told: Cell::new(None),
             opened_at: Cell::new(None),
+            was_in_sight: Cell::new(false),
             last_reopen: Cell::new(self.kind.reopen.map(|state| state.peek())),
         });
         let id = context.tree().insert(FloatingAnchor {
@@ -505,17 +550,23 @@ impl ViewNode for FloatingNode {
         );
 
         // A popup in a window of its own is told where it is to be near as it moves, once what is
-        // drawn is known.
+        // drawn is known. That is also when a menu can have lost what it is for.
         let watching = Rc::downgrade(&shared);
 
         context.tree().register_after_paint(
             id,
             Rc::new(move || {
-                if let Some(shared) = watching.upgrade()
-                    && let Some(anchor) = shared.anchor_rect()
-                {
+                let Some(shared) = watching.upgrade() else {
+                    return;
+                };
+
+                let anchor = shared.anchor_rect();
+
+                if let Some(anchor) = anchor {
                     shared.follow(anchor);
                 }
+
+                shared.close_out_of_sight(anchor);
             }),
         );
 

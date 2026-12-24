@@ -1,13 +1,14 @@
-//! Where a menu is while what it was opened on moves: it goes with that.
+//! Where a menu is while what it was opened on moves: it goes with that, and closes once that is out of sight.
 
 mod common;
 
 use common::{Window, square};
 use elg_geometry::{Point, Rect};
 use elg_platform::{Key, PointerButton};
+use elg_reactive::State;
 use elg_ui::{
-    ContextMenuExt, ElementId, EventExt, IntoView, KeyEvent, KeyKind, MenuItem, PointerKind,
-    ScrollEvent, ScrollView, VStack, View, ViewExt, window_layer,
+    ContextMenuExt, ElementId, EventExt, If, IntoView, KeyEvent, KeyKind, MenuButton, MenuItem,
+    PointerKind, ScrollEvent, ScrollView, VStack, View, ViewExt, ZStack, window_layer,
 };
 
 /// Lays the window out and paints it, which is when a menu hears that what it is for moved, and does what came of it.
@@ -76,8 +77,8 @@ fn in_a_list(above: f32, row: impl IntoView) -> ScrollView {
     )
 }
 
-/// Scrolls by 30 points, which the menu that is open goes along with.
-fn moves_along(window: &mut Window) {
+/// Scrolls until the place that the menu was opened at is just in sight, and then until it is not.
+fn follows_until_out_of_sight(window: &mut Window, from_the_top: f32) {
     let opened = item(window).expect("the menu is open");
 
     scroll(window, 30.0);
@@ -85,14 +86,22 @@ fn moves_along(window: &mut Window) {
     let moved = item(window).expect("it is still open");
 
     assert_eq!((moved.x, moved.y), (opened.x, opened.y - 30.0));
+
+    scroll(window, from_the_top - 31.0);
+    assert!(item(window).is_some(), "a point of it is left");
+
+    scroll(window, 2.0);
+    assert_eq!(item(window), None, "nothing is left of what it is for");
 }
 
 #[test]
-fn a_menu_at_the_pointer_moves_with_the_row_it_was_opened_on() {
+fn a_menu_at_the_pointer_moves_with_the_row_it_was_opened_on_and_closes_when_that_is_out_of_sight()
+{
     let mut window = window(in_a_list(100.0, square().context_menu(copy)));
 
     right_click(&mut window, 60.0, 120.0);
-    moves_along(&mut window);
+
+    follows_until_out_of_sight(&mut window, 120.0);
 }
 
 #[test]
@@ -101,17 +110,92 @@ fn a_menu_of_a_scroll_view_moves_with_what_is_scrolled_in_it() {
 
     scroll(&mut window, 10.0);
     right_click(&mut window, 60.0, 120.0);
-    moves_along(&mut window);
+
+    follows_until_out_of_sight(&mut window, 120.0);
 }
 
 #[test]
-fn a_menu_from_the_keyboard_moves_with_its_view() {
+fn the_menu_of_a_button_closes_once_nothing_of_the_button_is_in_sight() {
+    let button = MenuButton::new("File", copy).into_view().frame(400.0, 40.0);
+    let mut window = window(in_a_list(100.0, button));
+
+    window.click(200.0, 120.0);
+    frame(&mut window);
+
+    // It has its own height in the middle of the 40 points.
+    assert!(item(&window).is_some());
+    scroll(&mut window, 100.0);
+    assert!(item(&window).is_some());
+    scroll(&mut window, 40.0);
+    assert_eq!(item(&window), None);
+}
+
+#[test]
+fn a_menu_that_the_user_opens_again_after_it_closed_out_of_sight_is_there() {
+    let mut window = window(in_a_list(100.0, square().context_menu(copy)));
+
+    right_click(&mut window, 60.0, 120.0);
+    scroll(&mut window, 130.0);
+    assert_eq!(item(&window), None);
+
+    scroll(&mut window, -130.0);
+    assert_eq!(item(&window), None, "it does not come back by itself");
+
+    right_click(&mut window, 60.0, 120.0);
+    assert!(item(&window).is_some());
+}
+
+#[test]
+fn a_menu_from_the_keyboard_is_there_for_as_long_as_any_of_its_view_is_in_sight() {
+    // The corner that the menu is below is 20 points under the bottom of the window.
     let row = square().focusable(true).context_menu(copy);
-    let mut window = window(in_a_list(100.0, row));
+    let mut window = window(in_a_list(280.0, row));
     let focused = window.focus.order(window.root)[0];
 
     window.focus.focus(Some(focused), false, false);
     window.events.key(KeyEvent::new(KeyKind::Down, Key::Menu));
     frame(&mut window);
-    moves_along(&mut window);
+    assert!(item(&window).is_some());
+
+    // The corner goes past the top, by less than the view.
+    scroll(&mut window, 319.0);
+    assert!(item(&window).is_some());
+
+    scroll(&mut window, 2.0);
+    assert_eq!(item(&window), None);
+}
+
+#[test]
+fn a_menu_from_the_keyboard_opens_for_a_view_that_is_out_of_sight_and_stays_until_it_was_seen() {
+    let row = square().focusable(true).context_menu(copy);
+    let mut window = window(in_a_list(100.0, row));
+    let focused = window.focus.order(window.root)[0];
+
+    scroll(&mut window, 500.0);
+    window.focus.focus(Some(focused), false, false);
+    window.events.key(KeyEvent::new(KeyKind::Down, Key::Menu));
+    frame(&mut window);
+    assert!(item(&window).is_some());
+
+    scroll(&mut window, -400.0);
+    assert!(item(&window).is_some());
+
+    scroll(&mut window, 400.0);
+    assert_eq!(item(&window), None);
+}
+
+#[test]
+fn a_menu_closes_when_the_list_that_it_was_opened_on_is_gone_from_its_view() {
+    let shown = State::new(true);
+    let content = ZStack::new()
+        .child(square())
+        .child(If::new(move || shown.get(), in_a_list(100.0, square())));
+    let mut window = window(content.context_menu(copy));
+
+    right_click(&mut window, 60.0, 120.0);
+    assert!(item(&window).is_some());
+
+    shown.set(false);
+    frame(&mut window);
+    assert_eq!(item(&window), None);
 }
