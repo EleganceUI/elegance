@@ -315,6 +315,10 @@ impl Shared {
                     .filter(|_| desc.popup.is_none())
                     .and_then(|proxy| access::AccessAdapter::new(&window, proxy));
 
+                if desc.popup.is_none() {
+                    chrome::moving::prepare(&window);
+                }
+
                 // The content of this window covers its title bar, and the system's controls are
                 // over it: they are put where they were asked to go.
                 let controls = (desc.title_bar == TitleBar::Integrated && desc.popup.is_none())

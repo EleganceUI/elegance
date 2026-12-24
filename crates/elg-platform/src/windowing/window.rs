@@ -1,7 +1,7 @@
 //! A winit window and its [`Window`] trait implementation.
 
 use super::access;
-use super::chrome::{background, color_scheme, controls as system_controls};
+use super::chrome::{background, color_scheme, controls as system_controls, moving};
 use super::popups as popup_window;
 use super::presentation::{cloak, composition, display_clock, live_resize};
 use crate::{Cursor, Handles, ResizeEdge, Window, WindowId};
@@ -352,8 +352,7 @@ impl Window for WinitWindow {
     }
 
     fn request_drag_move(&self) {
-        // Refused where the system does not know the press: nothing to do then.
-        let _ = self.window.drag_window();
+        moving::begin(&self.window);
     }
 
     fn request_drag_resize(&self, edge: ResizeEdge) {

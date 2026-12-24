@@ -97,7 +97,7 @@ x11rb = { version = "0.13", default-features = false, optional = true, features 
 # VoiceOver (windowing/access_adapter): the adapter that subclasses the view of the window.
 accesskit_macos = { version = "0.27.3", optional = true }
 objc2 = { version = "0.6", optional = true }
-objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSBox", "NSButton", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSBox", "NSButton", "NSCell", "NSColor", "NSColorSpace", "NSControl", "NSDockTile", "NSEvent", "NSGraphics", "NSImage", "NSImageRep", "NSImageView", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "block2", "NSArray", "NSBundle", "NSDictionary", "NSGeometry", "NSNotification", "NSOperation", "NSSet", "NSString", "NSUserDefaults", "NSValue"] }
 block2 = { version = "0.6", optional = true }
 # Frames in GPU memory (gpu_image): the IOSurface of a producer as a Metal texture. The versions are those
@@ -185,6 +185,12 @@ required-features = ["system"]
 # Real input into a window, made by Elegance's own `SyntheticInput` (on a virtual X server on Linux): one program like window_smoke.
 [[test]]
 name = "input_smoke"
+harness = false
+required-features = ["system"]
+
+# Which presses move a window whose content is under its title bar, on macOS: real input, one program like window_smoke.
+[[test]]
+name = "title_bar_smoke"
 harness = false
 required-features = ["system"]
 

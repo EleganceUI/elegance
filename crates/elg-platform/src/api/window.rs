@@ -30,7 +30,9 @@ pub enum TitleBar {
     /// its title and its buttons.
     Hidden,
     /// The content goes under the title bar and the controls of the system stay over it, as the
-    /// traffic lights do on macOS. Where there is no such thing it is the same as `System`.
+    /// traffic lights do on macOS. There the app says which of its views drag the window, as with
+    /// `Hidden`: the title bar does not, or a press on a button in it would. Where there is no such
+    /// thing it is the same as `System`.
     Integrated,
 }
 

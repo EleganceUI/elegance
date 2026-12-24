@@ -4,6 +4,7 @@
 pub(in crate::windowing) mod background;
 pub(in crate::windowing) mod color_scheme;
 pub(in crate::windowing) mod controls;
+pub(in crate::windowing) mod moving;
 
 use crate::{TitleBar, WindowDesc};
 use winit::window::WindowAttributes;
