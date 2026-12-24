@@ -228,3 +228,57 @@ fn a_system_that_ends_the_app_hears_what_the_app_answers() {
 
     assert!(may_quit());
 }
+
+#[test]
+fn an_app_that_agrees_to_quit_is_not_asked_about_its_windows_too() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let asked = answering(&h, CloseAnswer::Proceed);
+    let handle = h.app.handle();
+
+    h.app.window(
+        desc("only"),
+        Counting::new(Rc::default(), move |number, request| {
+            if number == 1 {
+                handle.quit();
+                request.window.close();
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(told(&asked), vec![(false, true)]);
+}
+
+#[test]
+fn an_app_whose_last_window_closes_is_not_asked_whether_it_quits_too() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let asked = answering(&h, CloseAnswer::Proceed);
+    let (handle, control) = (h.app.handle(), h.control.clone());
+
+    h.app.window(
+        desc("only"),
+        Counting::new(Rc::default(), move |number, _| {
+            if number == 1 {
+                handle.quit();
+                control.send(Event::CloseRequested(WindowId(1)));
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(told(&asked), vec![(true, true)]);
+}

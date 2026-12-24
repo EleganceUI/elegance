@@ -57,12 +57,16 @@ impl Run<'_> {
     /// Closes the windows that were asked to close since the last turn, and quits if the app was asked to, as far as
     /// the app agrees.
     pub(super) fn close_what_was_asked(&mut self) {
-        if self.app.quit.swap(false, Ordering::SeqCst) {
-            self.quit |= self.app.closing.ask(None, true) == CloseAnswer::Proceed;
+        // An app whose last window has closed in this turn is over, and one that agrees to quit is not asked about its
+        // windows as well.
+        if self.app.quit.swap(false, Ordering::SeqCst) && !self.quit {
+            self.quit = self.app.closing.ask(None, true) == CloseAnswer::Proceed;
         }
 
-        for window in self.windows_with(|state| &state.close_requested) {
-            self.ask_to_close(window);
+        if !self.quit {
+            for window in self.windows_with(|state| &state.close_requested) {
+                self.ask_to_close(window);
+            }
         }
 
         // The effects of what the app did when it was asked, one of which can agree.
