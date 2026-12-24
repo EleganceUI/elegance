@@ -26,6 +26,9 @@ pub struct PopupRequest {
     pub environment: EnvironmentValues,
     pub dismiss: FloatingDismiss,
     pub motion: Option<PopupMotion>,
+    /// What [`FloatingLayer::next`](crate::FloatingLayer::next) said in the window as it was asked for: a sheet that
+    /// opens there later is in front of it.
+    pub since: u64,
     /// Called when the user closes it, by a press outside it or by Escape. It is not called when
     /// the view closes it with [`PopupHost::close`].
     pub on_close: Rc<dyn Fn()>,

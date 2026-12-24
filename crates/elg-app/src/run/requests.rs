@@ -189,9 +189,8 @@ impl Run<'_> {
                         if let Some(live) = self.live.iter_mut().find(|w| w.id == id) {
                             live.text_input_active = false;
                         }
-                        if let Some(window) = self.platform().window(target) {
-                            window.stop_text_input();
-                        }
+
+                        self.stop_text_input_in(target);
                     }
                     TextInputRequest::Area { area, cursor } => {
                         if let Some(window) = self.platform().window(target) {
@@ -203,6 +202,19 @@ impl Run<'_> {
                     }
                 }
             }
+        }
+    }
+
+    /// Stops the text input of a window that has the keyboard for what ended it. It goes on where something else has it
+    /// there: a sheet took it from what it is in front of, or a popup closed over a field that has the focus.
+    pub(super) fn stop_text_input_in(&mut self, target: WindowId) {
+        let goes_on = self
+            .live
+            .iter()
+            .any(|w| !w.closed && w.text_input_active && self.text_input_target(w.id).0 == target);
+
+        if !goes_on && let Some(window) = self.platform().window(target) {
+            window.stop_text_input();
         }
     }
 

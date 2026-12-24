@@ -134,8 +134,12 @@ pub(crate) fn translate(commands: &mut [Command], dx: f32, dy: f32) {
                 c.rect = c.rect.translated(dx, dy);
                 translate(&mut c.children, dx, dy);
             }
-            // The content of a scroll view is in its own coordinates and moves with the viewport.
-            Command::Scroll(c) => c.viewport = c.viewport.translated(dx, dy),
+            // The content stays where it was laid out, and is drawn away from there by the offset.
+            Command::Scroll(c) => {
+                c.viewport = c.viewport.translated(dx, dy);
+                c.offset.x -= dx;
+                c.offset.y -= dy;
+            }
             Command::Layer(layer) => {
                 layer.bounds = layer.bounds.translated(dx, dy);
 
@@ -396,7 +400,40 @@ pub(crate) fn scaled(commands: &mut [Command], scale: f32, pivot: Point) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use elg_render::display::{GlyphRun, InnerShadowCommand, PlacedGlyph};
+    use elg_render::display::{GlyphRun, InnerShadowCommand, PlacedGlyph, RectCommand, Scroll};
+
+    #[test]
+    fn what_a_scroll_view_shows_moves_with_it() {
+        let row = Rect::new(10.0, 60.0, 80.0, 20.0);
+        let mut commands = vec![Command::Scroll(Scroll {
+            id: 1,
+            viewport: Rect::new(10.0, 20.0, 80.0, 50.0),
+            offset: Point::new(0.0, 30.0),
+            children: vec![Command::Rect(RectCommand {
+                rect: row,
+                radii: CornerRadii::default(),
+                fill: ShapeStyle::Color(Color::BLACK),
+                border: Color::CLEAR,
+                border_width: 0.0,
+            })],
+        })];
+
+        translate(&mut commands, 100.0, 200.0);
+
+        let Command::Scroll(scroll) = &commands[0] else {
+            panic!("a scroll view");
+        };
+        let Command::Rect(child) = &scroll.children[0] else {
+            panic!("a row");
+        };
+
+        assert_eq!(scroll.viewport, Rect::new(110.0, 220.0, 80.0, 50.0));
+        // The renderer draws it at its place less the offset, which was (10, 30) before.
+        assert_eq!(
+            child.rect.translated(-scroll.offset.x, -scroll.offset.y),
+            row.translated(100.0, 200.0 - 30.0)
+        );
+    }
 
     #[test]
     fn scaling_reaches_text_and_inner_shadows() {

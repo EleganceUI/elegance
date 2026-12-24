@@ -46,6 +46,8 @@ impl Run<'_> {
                 live.dirty = true;
             }
         }
+
+        self.pass_changes_up();
         self.sync_menus();
     }
 

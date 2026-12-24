@@ -258,6 +258,19 @@ pub trait WindowContent {
         None
     }
 
+    /// The sheet or alert that opened in the window since `since` ([`elg_ui::FloatingLayer::sheet_since`]). What
+    /// floated near the window in a window of its own is behind it, and is shown in this window until it has gone.
+    fn sheet_since(&self, _since: u64) -> Option<elg_ui::SheetInFront> {
+        None
+    }
+
+    /// What this window shows of what floats near it, from the next frame on ([`elg_ui::FloatingLayer::set_inlays`]).
+    fn set_inlays(&mut self, _inlays: Vec<elg_ui::Inlay>) {}
+
+    /// For content that floats: a sheet opened in front of it, or the last one closed. In between nothing that the
+    /// user does is for it. Called as an event handler, like [`input`](Self::input).
+    fn set_covered(&mut self, _covered: bool) {}
+
     /// Whether pressing at `point` (in points) moves the window: a view there is a drag area.
     fn drags_window_at(&self, _point: elg_geometry::Point) -> bool {
         false

@@ -57,6 +57,8 @@ pub struct WindowLog {
     /// Whether the window's first frame is held for the thread of the window to present as it is shown, which a test
     /// says.
     pub hands_first_frame_over: Cell<bool>,
+    /// Whether the window system has no way to hide the window, which a test says.
+    pub cannot_hide: Cell<bool>,
     /// The requests to be fullscreen or not, as the app made them.
     pub fullscreen_requests: RefCell<Vec<bool>>,
     /// What the title bar was asked to do: minimize or toggle maximize; and the icon, to ask for attention.
@@ -192,6 +194,10 @@ impl Window for FakeWindow {
         self.log.shown.set(false);
     }
 
+    fn can_hide(&self) -> bool {
+        !self.log.cannot_hide.get()
+    }
+
     fn request_size(&self, _size: (f32, f32)) {}
 
     fn request_fullscreen(&self, fullscreen: bool) {
@@ -292,6 +298,8 @@ pub struct Control {
     pub initial_hands_first_frame_over: Cell<bool>,
     /// Whether a window made from now on hands every frame over to the thread of the window (Wayland behaviour).
     pub initial_hands_all_over: Cell<bool>,
+    /// Whether the window system has no way to hide a window made from now on (Wayland behaviour).
+    pub initial_cannot_hide: Cell<bool>,
     /// The accent colour that the fake system has, and how many times the app asked for it.
     pub accent: Cell<Option<Color>>,
     pub accent_asked: Cell<u32>,
@@ -520,6 +528,7 @@ impl Platform for FakePlatform {
             .set(self.control.initial_hands_first_frame_over.get());
         log.hands_all_over
             .set(self.control.initial_hands_all_over.get());
+        log.cannot_hide.set(self.control.initial_cannot_hide.get());
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let position = Rc::new(Cell::new(desc.position));

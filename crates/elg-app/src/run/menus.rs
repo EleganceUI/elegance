@@ -3,14 +3,15 @@
 use super::*;
 
 impl Run<'_> {
-    /// The menus at `from_level` and deeper close, deepest first, as the user closing them does.
+    /// The menus at `from_level` and deeper close, deepest first, as the user closing them does. Those behind a sheet
+    /// stay: what is done in front of it, or to the window, is not about them.
     pub(super) fn close_menus_from(&mut self, from_level: i32) {
         let mut menus: Vec<(i32, WindowId, OnClose)> = self
             .live
             .iter()
             .filter(|w| !w.closed)
             .filter_map(|w| w.popup.as_ref().map(|popup| (w.id, popup)))
-            .filter(|(_, popup)| popup.menu && popup.level >= from_level)
+            .filter(|(_, popup)| popup.menu && popup.level >= from_level && !popup.covered)
             .map(|(id, popup)| (popup.level, id, popup.on_close.clone()))
             .collect();
 
@@ -25,7 +26,7 @@ impl Run<'_> {
         }
     }
 
-    /// The menu that has the keys: the deepest one.
+    /// The menu that has the keys: the deepest one that no sheet is in front of.
     pub(super) fn top_menu(&self) -> Option<usize> {
         self.live
             .iter()
@@ -34,7 +35,7 @@ impl Run<'_> {
             .filter_map(|(index, w)| {
                 w.popup
                     .as_ref()
-                    .filter(|p| p.menu || p.dismiss.outside_click)
+                    .filter(|p| !p.covered && (p.menu || p.dismiss.outside_click))
                     .map(|p| (index, p.level))
             })
             .max_by_key(|(_, level)| *level)

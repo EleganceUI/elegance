@@ -31,6 +31,9 @@ impl Run<'_> {
             return;
         };
 
+        // What floats near the window and is behind a sheet in it is a part of its frame.
+        let inlays_animate = self.build_inlays(index, request.scale);
+
         self.tell_refresh_rate(index, id);
         self.live[index].last_built = Some(seconds_now());
 
@@ -118,7 +121,7 @@ impl Run<'_> {
         let damage_fading = self.inspector.has_active_damage(id, now);
         let live = &mut self.live[index];
 
-        live.animating = built.animating || damage_fading;
+        live.animating = built.animating || damage_fading || inlays_animate;
 
         let mut frame = WindowFrame::new(
             render_id(id),
@@ -246,6 +249,8 @@ impl Run<'_> {
         });
 
         live.state.presentation.borrow_mut().posted(live.last_frame);
+
+        self.note_joined(id, posted);
 
         self.posted_a_frame = true;
 

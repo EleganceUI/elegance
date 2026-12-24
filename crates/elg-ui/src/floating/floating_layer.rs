@@ -10,13 +10,14 @@ use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
 use crate::floating::{FloatingDismiss, FloatingPlacement, PopupMotion, place_floating};
-use crate::graphics::paint::DisplayList;
+use crate::graphics::paint::{DisplayList, translate};
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef, WeakTreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_platform::Key;
 use elg_reactive::{Scope, untrack};
+use elg_render::display::Command;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -74,6 +75,52 @@ pub(crate) struct NewPanel {
     pub full_window: bool,
 }
 
+/// What was closed and is still drawn, until its motion is over.
+#[derive(Clone, Copy)]
+struct Leaving {
+    element: ElementId,
+    token: u64,
+    full_window: bool,
+}
+
+/// A sheet or an alert in front of what floated in its window before it opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SheetInFront {
+    /// Its name in the layer, for [`Inlay::under`].
+    pub sheet: u64,
+    /// It is closed, and drawn until its motion is over: nothing is its own any more.
+    pub leaving: bool,
+}
+
+/// What the layer of a window draws that is not in its tree: content with a window of its own, while it is shown in
+/// this one. Copies of it share what is drawn, and two are equal only if they do: to compare what they draw would cost
+/// as much as to draw it.
+#[derive(Debug, Clone)]
+pub struct Inlay {
+    /// The sheet that it is drawn under ([`SheetInFront::sheet`]); none to be in front of everything.
+    pub under: Option<u64>,
+    /// In the points of the window.
+    pub commands: Rc<[Command]>,
+}
+
+impl PartialEq for Inlay {
+    fn eq(&self, other: &Self) -> bool {
+        self.under == other.under && Rc::ptr_eq(&self.commands, &other.commands)
+    }
+}
+
+impl Inlay {
+    /// `commands`, made as if they were at the corner of a window, with that corner at `origin`.
+    pub fn new(under: Option<u64>, mut commands: Vec<Command>, origin: Point) -> Self {
+        translate(&mut commands, origin.x, origin.y);
+
+        Self {
+            under,
+            commands: commands.into(),
+        }
+    }
+}
+
 struct LayerInner {
     id: Cell<Option<ElementId>>,
     tree: WeakTreeRef,
@@ -85,7 +132,9 @@ struct LayerInner {
     /// What had focus when the first menu opened, and whether the ring showed.
     saved_focus: Cell<Option<(ElementId, bool)>>,
     /// What is leaving, still drawn: its transition, and when it is over it goes.
-    exiting: Rc<RefCell<Vec<ElementId>>>,
+    exiting: Rc<RefCell<Vec<Leaving>>>,
+    /// What is drawn from outside the tree, in the order that it is drawn in.
+    inlays: RefCell<Vec<Inlay>>,
     /// Entries for what containers show.
     stubs: RefCell<Vec<Stub>>,
     /// A layer of a container: it is within a view, and the window's layer closes what it shows.
@@ -134,6 +183,7 @@ impl FloatingLayer {
             focus: RefCell::new(None),
             saved_focus: Cell::new(None),
             exiting: Rc::default(),
+            inlays: RefCell::default(),
             stubs: RefCell::new(Vec::new()),
             container,
             window: RefCell::new(None),
@@ -251,7 +301,11 @@ impl FloatingLayer {
                 .is_some_and(|motion| tree.transition_out(panel.element, Some(&motion.animation)));
 
             if leaving {
-                self.0.exiting.borrow_mut().push(panel.element);
+                self.0.exiting.borrow_mut().push(Leaving {
+                    element: panel.element,
+                    token: panel.token,
+                    full_window: panel.full_window,
+                });
             } else {
                 tree.remove(panel.element);
             }
@@ -512,6 +566,66 @@ impl FloatingLayer {
             .any(|stub| stub.token >= from && stub.interactive && path.contains(&stub.hosted))
     }
 
+    /// The layer of the window whose content is under `root`, as [`window_layer`] made it.
+    pub fn of_window(tree: &TreeRef, root: ElementId) -> Option<Self> {
+        tree.with_kind_mut(root, |element: &mut FloatingLayerElement| {
+            element.layer.clone()
+        })
+    }
+
+    /// The name that what is shown next in the layer gets. What has this name or a later one is in front of what is
+    /// there now.
+    pub fn next(&self) -> u64 {
+        self.0.next_token.get()
+    }
+
+    /// The first sheet or alert that opened in the window since `since` ([`next`](Self::next) of then) and is still
+    /// drawn. It says that it is leaving only if none of the others is open either.
+    pub fn sheet_since(&self, since: u64) -> Option<SheetInFront> {
+        let panels = self.0.panels.borrow();
+        let exiting = self.0.exiting.borrow();
+        let open = panels
+            .iter()
+            .filter(|panel| panel.full_window && panel.token >= since)
+            .map(|panel| panel.token)
+            .min();
+        let leaving = exiting
+            .iter()
+            .filter(|old| old.full_window && old.token >= since)
+            .map(|old| old.token)
+            .min();
+
+        Some(SheetInFront {
+            sheet: open.into_iter().chain(leaving).min()?,
+            leaving: open.is_none(),
+        })
+    }
+
+    /// Draws `inlays` from the next frame on, in place of those before.
+    pub fn set_inlays(&self, inlays: Vec<Inlay>) {
+        if *self.0.inlays.borrow() == inlays {
+            return;
+        }
+
+        *self.0.inlays.borrow_mut() = inlays;
+
+        if let (Some(tree), Some(id)) = (self.0.tree.upgrade(), self.0.id.get()) {
+            tree.invalidate_paint(id);
+        }
+    }
+
+    /// Draws the inlays that are under the sheet `under`, or those in front of everything that is there.
+    fn paint_inlays(&self, under: Option<u64>, there: &[u64], list: &mut DisplayList) {
+        for inlay in self.0.inlays.borrow().iter() {
+            // One whose sheet has gone is in front, as it is in the window of its own that it goes back to.
+            let sheet = inlay.under.filter(|sheet| there.contains(sheet));
+
+            if sheet == under {
+                list.commands.extend_from_slice(&inlay.commands);
+            }
+        }
+    }
+
     /// What is shown, oldest first: the element and whether the pointer reaches it.
     fn shown(&self) -> Vec<(ElementId, bool)> {
         self.0
@@ -754,28 +868,34 @@ impl ElementKind for FloatingLayerElement {
             layout.paint(content, list);
         }
 
-        let shown: Vec<ElementId> = self
+        let shown: Vec<(ElementId, u64)> = self
             .layer
-            .shown()
-            .into_iter()
-            .map(|(element, _)| element)
+            .0
+            .panels
+            .borrow()
+            .iter()
+            .map(|panel| (panel.element, panel.token))
             .collect();
         let leaving = self.layer.0.exiting.borrow().clone();
 
-        if leaving.iter().any(|old| layout.exit_finished(*old)) {
+        if leaving.iter().any(|old| layout.exit_finished(old.element)) {
             layout.request_sync(id);
 
             list.animating = true;
         }
 
         // What is leaving is drawn where it was, behind what is shown, and goes when it is over.
-        let elements: Vec<ElementId> = leaving.into_iter().chain(shown).collect();
+        let elements: Vec<(ElementId, u64)> = leaving
+            .into_iter()
+            .map(|old| (old.element, old.token))
+            .chain(shown)
+            .collect();
 
         // What a container shows is cut to it.
         if self.layer.0.container && !elements.is_empty() {
             let mut inside = list.scratch();
 
-            for element in elements {
+            for (element, _) in elements {
                 layout.paint(element, &mut inside);
             }
 
@@ -791,9 +911,14 @@ impl ElementKind for FloatingLayerElement {
             return;
         }
 
-        for element in elements {
+        let there: Vec<u64> = elements.iter().map(|(_, token)| *token).collect();
+
+        for (element, token) in elements {
+            self.layer.paint_inlays(Some(token), &there, list);
             layout.paint(element, list);
         }
+
+        self.layer.paint_inlays(None, &there, list);
     }
 
     fn hit(
@@ -852,13 +977,13 @@ impl FloatingLayer {
                 let gone: Vec<ElementId> = leaving
                     .borrow()
                     .iter()
-                    .copied()
+                    .map(|old| old.element)
                     .filter(|element| tree.exit_is_over(*element))
                     .collect();
 
                 leaving
                     .borrow_mut()
-                    .retain(|element| !gone.contains(element));
+                    .retain(|old| !gone.contains(&old.element));
 
                 for element in gone {
                     tree.remove(element);

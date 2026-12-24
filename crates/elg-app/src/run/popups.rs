@@ -21,7 +21,7 @@ impl Run<'_> {
         for (parent, ops) in parents {
             for op in ops {
                 match op {
-                    PopupOp::Open { popup, request } => self.open_popup(parent, popup, request),
+                    PopupOp::Open { popup, request } => self.open_popup(parent, popup, *request),
                     PopupOp::Close(popup) => self.close_popup(parent, popup),
                     PopupOp::CloseMenus(level) => self.close_menus_from(level),
                     PopupOp::Move(popup, anchor) => {
@@ -85,6 +85,11 @@ impl Run<'_> {
             ..elg_platform::WindowDesc::default()
         };
         let live = PopupLive {
+            since: request.since,
+            covered: false,
+            shown_in: ShownIn::Own,
+            drawn: Drawn::default(),
+            under: None,
             parent,
             popup,
             anchor: request.anchor,
@@ -178,9 +183,16 @@ impl Run<'_> {
             self.live[index].text_input_active = false;
             let (target, _) = self.text_input_target(id);
 
-            if let Some(window) = self.platform().window(target) {
-                window.stop_text_input();
-            }
+            self.stop_text_input_in(target);
+        }
+
+        // Its parent may show it, and has to stop.
+        if let Some(popup) = &self.live[index].popup
+            && popup.shown_in != ShownIn::Own
+        {
+            let parent = popup.parent;
+
+            self.mark_dirty(parent);
         }
 
         // Release view mount, reactive state, and presentation callbacks unconditionally so a
@@ -235,7 +247,8 @@ impl Run<'_> {
 
     /// What floats near a window is put again by where the window is, as it moved or changed size.
     pub(super) fn replace_popups_of(&mut self, window: WindowId) {
-        // Menus do not follow: they close, as they are the user's passing business.
+        // Menus do not follow: they close, as they are the user's passing business. Those behind a sheet are a part of
+        // the window for now, and follow as all that is behind it does.
         let moved_is_popup = self
             .live
             .iter()
@@ -244,7 +257,7 @@ impl Run<'_> {
             !w.closed
                 && w.popup
                     .as_ref()
-                    .is_some_and(|popup| popup.menu && popup.parent == window)
+                    .is_some_and(|popup| popup.menu && popup.parent == window && !popup.covered)
         });
 
         // A popup that fits itself again moves and changes size without the menus closing.
@@ -331,7 +344,11 @@ impl Run<'_> {
         let mut closing: Vec<Rc<dyn Fn()>> = Vec::new();
 
         for live in self.live.iter().rev() {
-            let Some(popup) = live.popup.as_ref().filter(|_| !live.closed) else {
+            let Some(popup) = live
+                .popup
+                .as_ref()
+                .filter(|popup| !live.closed && !popup.covered)
+            else {
                 continue;
             };
 

@@ -261,6 +261,10 @@ impl Window for WinitWindow {
         self.window.set_visible(false);
     }
 
+    fn can_hide(&self) -> bool {
+        !self.wayland
+    }
+
     fn hands_all_frames_over(&self) -> bool {
         self.wayland
     }

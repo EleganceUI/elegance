@@ -49,6 +49,8 @@ pub struct ViewContent {
     transparent: bool,
     /// Whether the arrows, Home and End move among what takes focus, as in a menu.
     menu_navigation: bool,
+    /// What had focus when a sheet opened in front of this content, and whether the ring showed.
+    covered_focus: Option<(ElementId, bool)>,
     /// How the view is made again: for content that was made from a function of the app, which is
     /// patched while the app runs.
     root: Option<Rc<dyn Fn() -> View>>,
@@ -169,6 +171,7 @@ impl ViewContent {
             access: None,
             transparent: false,
             menu_navigation: false,
+            covered_focus: None,
             root: None,
             #[cfg(feature = "hotreload")]
             patching: None,
@@ -359,6 +362,11 @@ impl ViewContent {
         root
     }
 
+    /// The layer that is above the view, once that is mounted.
+    fn layer(&self) -> Option<elg_ui::FloatingLayer> {
+        elg_ui::FloatingLayer::of_window(&self.tree, self.mount.as_ref()?.root())
+    }
+
     /// What the items that were chosen in the bar ask of the app and of this window.
     fn serve_bar_requests(&mut self, window: &WindowHandle) -> bool {
         let Some((bar, _)) = &self.menu_bar else {
@@ -504,6 +512,40 @@ impl WindowContent for ViewContent {
         Built {
             scene: crate::window::faded(frame.scene, request.opacity),
             animating: frame.animating,
+        }
+    }
+
+    fn sheet_since(&self, since: u64) -> Option<elg_ui::SheetInFront> {
+        self.layer()?.sheet_since(since)
+    }
+
+    fn set_inlays(&mut self, inlays: Vec<elg_ui::Inlay>) {
+        if let Some(layer) = self.layer() {
+            layer.set_inlays(inlays);
+        }
+    }
+
+    fn set_covered(&mut self, covered: bool) {
+        let Some(events) = &mut self.events else {
+            return;
+        };
+
+        if covered {
+            events.pointer_left();
+
+            let focus = events.focus();
+
+            self.covered_focus = focus
+                .focused()
+                .map(|focused| (focused, focus.ring_visible()));
+            focus.focus(None, false, false);
+        } else if let Some((focused, ring)) = self.covered_focus.take() {
+            let focus = events.focus();
+
+            // Where it was, unless focus went somewhere on its own since.
+            if self.tree.contains(focused) && focus.focused().is_none() {
+                focus.focus(Some(focused), ring, false);
+            }
         }
     }
 

@@ -125,8 +125,8 @@ pub use floating::alert::{
     AnyAlertStyle, DefaultAlertStyle,
 };
 pub use floating::floating_layer::{
-    ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, MenuLevelKey,
-    window_layer,
+    ContainerLayerKey, FloatingContainerExt, FloatingLayer, FloatingLayerKey, Inlay, MenuLevelKey,
+    SheetInFront, window_layer,
 };
 pub use floating::floating_view::FloatingExt;
 pub use floating::popover::{
