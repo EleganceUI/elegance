@@ -181,7 +181,7 @@ impl FloatingLayer {
                     dismiss: panel.dismiss,
                     dismissed: panel.dismissed.clone(),
                     interactive: panel.interactive,
-                    holds_scrolls: panel.menu_level.is_some() || panel.full_window,
+                    holds_scrolls: panel.full_window,
                     hosted: panel.element,
                 })
             });
@@ -494,15 +494,10 @@ impl FloatingLayer {
             .is_some_and(|panel| panel.menu_level.is_some())
     }
 
-    /// Whether something is open that nothing scrolls behind: a menu or a sheet, also with a popover above
-    /// it. Behind popovers alone it does.
+    /// Whether a sheet is open, which nothing scrolls behind, also with something above it. Beside menus and
+    /// popovers what is under the pointer scrolls.
     fn holds_scrolls(&self) -> bool {
-        let own = self
-            .0
-            .panels
-            .borrow()
-            .iter()
-            .any(|panel| panel.menu_level.is_some() || panel.full_window);
+        let own = self.0.panels.borrow().iter().any(|panel| panel.full_window);
 
         own || self.0.stubs.borrow().iter().any(|stub| stub.holds_scrolls)
     }

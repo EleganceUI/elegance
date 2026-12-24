@@ -634,30 +634,47 @@ fn a_double_tap_of_two_fingers_goes_to_what_is_behind_a_popover() {
     assert!(shown.get());
 }
 
-#[test]
-fn what_is_behind_a_menu_does_not_scroll_with_a_popover_above_it() {
-    let shown = State::new(false);
-    let (mut window, offset) = over_a_list(|_| {
-        elg_ui::MenuButton::new("File", move || {
-            elg_ui::MenuItem::new("New", || {})
-                .into_view()
-                .popover(shown.binding(), || square().frame(80.0, 40.0).into_view())
-        })
-        .into_view()
-    });
+/// Where the item of the menu that is open is.
+fn menu_item(window: &Window) -> Option<elg_geometry::Rect> {
+    fn within(window: &Window, id: elg_ui::ElementId) -> Option<elg_geometry::Rect> {
+        if window.tree.name(id) == Some("MenuItem") {
+            return window.tree.frame(id);
+        }
 
-    layout(&mut window);
-    window.click(10.0, 10.0);
-    layout(&mut window);
-    shown.set(true);
-    layout(&mut window);
-    scroll_at(&mut window, 300.0, 250.0);
+        window
+            .tree
+            .children(id)
+            .into_iter()
+            .find_map(|child| within(window, child))
+    }
+
+    within(window, window.root)
+}
+
+/// Scrolls over the menu that is open and then beside it: only the second is for what is behind it.
+fn scrolls_only_beside_the_menu(window: &mut Window, offset: State<f32>) {
+    let item = menu_item(window).expect("the menu is open");
+
+    scroll_at(
+        window,
+        item.x + item.width / 2.0,
+        item.y + item.height / 2.0,
+    );
 
     assert_eq!(offset.get(), 0.0);
+
+    scroll_at(window, 300.0, 250.0);
+
+    assert_eq!(offset.get(), 50.0);
+    assert_eq!(
+        menu_item(window),
+        Some(item),
+        "it is still open, where it was"
+    );
 }
 
 #[test]
-fn what_is_behind_a_menu_does_not_scroll() {
+fn what_is_behind_a_menu_scrolls_and_the_menu_stays_open() {
     let (mut window, offset) = over_a_list(|_| {
         elg_ui::MenuButton::new("File", || elg_ui::MenuItem::new("New", || {}).into_view())
             .into_view()
@@ -666,9 +683,43 @@ fn what_is_behind_a_menu_does_not_scroll() {
     layout(&mut window);
     window.click(10.0, 10.0);
     layout(&mut window);
-    scroll_at(&mut window, 300.0, 250.0);
+    scrolls_only_beside_the_menu(&mut window, offset);
+}
+
+#[test]
+fn what_is_behind_a_context_menu_scrolls_and_the_menu_stays_open() {
+    use elg_platform::PointerButton::Right;
+    use elg_ui::{ContextMenuExt, PointerKind};
+
+    let (mut window, offset) = over_a_list(|anchor| {
+        anchor.context_menu(|| elg_ui::MenuItem::new("Copy", || {}).into_view())
+    });
+
+    layout(&mut window);
+    window.button(PointerKind::Down, 10.0, 10.0, Right, 1);
+    window.button(PointerKind::Up, 10.0, 10.0, Right, 1);
+    layout(&mut window);
+    scrolls_only_beside_the_menu(&mut window, offset);
+}
+
+#[test]
+fn what_is_behind_a_sheet_does_not_scroll_with_a_popover_above_it() {
+    use elg_ui::SheetExt;
+
+    let (sheet, shown) = (State::new(true), State::new(true));
+    let (mut window, offset) = over_a_list(|anchor| {
+        anchor.sheet(sheet.binding(), move || {
+            square()
+                .frame(100.0, 60.0)
+                .popover(shown.binding(), || square().frame(40.0, 20.0).into_view())
+        })
+    });
+
+    layout(&mut window);
+    scroll_at(&mut window, 10.0, 290.0);
 
     assert_eq!(offset.get(), 0.0);
+    assert!(sheet.get() && shown.get());
 }
 
 #[test]

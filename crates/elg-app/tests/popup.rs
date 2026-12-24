@@ -794,7 +794,7 @@ fn scrolled_behind(over: elg_ui::View, open: impl Fn(&Control) + 'static) -> (f3
 }
 
 #[test]
-fn what_is_behind_a_popover_with_a_window_of_its_own_scrolls_and_behind_a_menu_it_does_not() {
+fn what_is_behind_a_popover_or_a_menu_with_a_window_of_its_own_scrolls() {
     if !have_gpu() {
         return;
     }
@@ -816,7 +816,11 @@ fn what_is_behind_a_popover_with_a_window_of_its_own_scrolls_and_behind_a_menu_i
         control.send(pointer(window, false, (200.0, 150.0)));
     });
 
-    assert_eq!(menu, (0.0, 1, 0));
+    assert_eq!(
+        menu,
+        (30.0, 1, 0),
+        "it scrolled, and the menu is still open"
+    );
 }
 
 #[test]
