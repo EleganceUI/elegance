@@ -1,29 +1,25 @@
 <h1 align="center">Elegance</h1>
 
 <p align="center">
-  <strong>Declarative, reactive UI for Rust, rendered on the GPU, on the desktop and in the browser.</strong>
+  <strong>Declarative, reactive, GPU-rendered UI for Rust, on desktop and the web.</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/EleganceUI/elegance-rewrite/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/EleganceUI/elegance-rewrite/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/EleganceUI/elegance/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/EleganceUI/elegance/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://eleganceui.github.io/elegance-docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-online-blue.svg"></a>
   <a href="LICENSE"><img alt="License: MPL-2.0" src="https://img.shields.io/badge/license-MPL--2.0-blue.svg"></a>
-  <img alt="Rust 1.96+" src="https://img.shields.io/badge/rust-1.96%2B-orange.svg">
 </p>
 
 <p align="center">
-  <a href="#getting-started">Getting started</a> ·
-  <a href="#building-from-source">Building</a> ·
-  <a href="#repository-layout">Layout</a> ·
-  <a href="AGENTS.md">Working on Elegance</a> ·
-  <a href="#contributing">Contributing</a>
+  <a href="https://eleganceui.github.io/elegance-docs/">Documentation</a> ·
+  <a href="https://eleganceui.github.io/elegance-docs/demos/">Live Demos</a> ·
+  <a href="#examples">Examples</a> ·
+  <a href="#getting-started">Getting Started</a>
 </p>
 
 ---
 
-Elegance is a framework for building applications in Rust. You describe the interface as a tree of
-views, style it with chained modifiers, and bind it to reactive state: when state changes, only the
-views that read it update. Rendering goes through [wgpu](https://wgpu.rs), on Metal, Direct3D 12 and
-Vulkan, and in a browser on WebGPU or WebGL.
+Elegance is a UI framework for building desktop and web applications in Rust. You write interfaces as declarative view trees with chained modifiers and reactive state. When state changes, only the views that read it update.
 
 ```rust
 use eleganceui::prelude::*;
@@ -45,157 +41,143 @@ fn Counter() -> impl IntoView {
 }
 
 fn main() -> Result<std::process::ExitCode, Error> {
-    let app = App::new();
-
-    app.window(WindowDesc::new("Counter").size(360, 280), Counter);
-    app.run()
+    App::new()
+        .window(WindowDesc::new("Counter").size(360, 280), Counter)
+        .run()
 }
 ```
 
-An app is written once. `App::run()` starts it on every platform; in a page it goes to the element
-`app`.
-
 > [!NOTE]
-> Elegance is in early development (0.x). The API can change between releases.
+> Elegance is in early development (`0.x`). APIs may change between releases.
 
-## Features
+## What's Included
 
-- **Declarative views.** Stacks, grids, lists, navigation and split views, popovers, tooltips,
-  menus, text fields and more, composed as plain functions, in the `elg!` macro or in plain Rust.
-- **Fine-grained reactivity.** `State`, `Binding`, `Computed` and `Signal` are `Copy` handles into
-  an arena; a component's body runs once and only what reads a value reruns when it changes.
-- **Styling and theming.** Light and dark themes that follow the system, design tokens, and
-  custom styles.
-- **Rendering.** Gradients, paths and shapes, a `Canvas`, blur, shadows, blend modes, and
-  animated layout and transitions, all on the GPU.
-- **Text in pure Rust.** `rustybuzz` shapes, `ttf-parser` reads fonts, and `fdsm` makes the
-  distance fields of glyphs. Inter and JetBrains Mono are bundled, with colour emoji and variable
-  fonts.
-- **Media and desktop integration.** Images (local and remote), sound, cameras and video, file
-  dialogs, notifications, a tray icon, and a native menu bar on macOS and Windows.
-- **Accessibility.** Screen reader support through [AccessKit](https://accesskit.dev) on each
-  system.
-- **wgpu interop.** [`eleganceui-wgpu`](crates/eleganceui-wgpu) shows what your own wgpu code draws in
-  a view, through memory that your device and the renderer share, without a copy through the CPU.
-- **Hot patching.** `dx serve --hot-patch` swaps the code of a running app.
-- **Tools built in.** An inspector (F12) and a performance overlay (F7).
+- **Views & layouts:** `VStack`, `HStack`, `ZStack`, wrapping `HFlow`/`VFlow`, grids, lazy scrolling lists, split views, and custom layouts, written with the `elg!` macro or plain Rust.
+- **Built-in controls & overlays:** buttons, toggles, checkboxes, text fields, sliders, range sliders, steppers, pickers, combo boxes, color pickers, tabs, disclosure groups, virtualized tables, popovers, sheets, alerts, tooltips, and context menus.
+- **Fine-grained reactivity:** `State`, `Binding`, `Computed`, and `effect` use lightweight `Copy` handles with automatic dependency tracking and scoped cleanup.
+- **GPU visuals & animation:** light and dark theming, gradients, vector shapes, frosted-glass backdrop blur, shadows, blend modes, masks, spring and curve animations, transitions, a 2D `Canvas`, and direct `wgpu` rendering via `GpuImageView`.
+- **Rich text & icons:** bundled Inter, JetBrains Mono, and Phosphor icon sets with variable fonts, OpenType shaping, and color emoji.
+- **Desktop & media:** native menu bars, file dialogs, notifications, tray icons, badge/progress indicators, screen-reader accessibility, local/remote images, audio, video, and camera feeds.
+- **Developer tools:** built-in live Inspector (`F12`), performance overlay (`F7`), and hot patching.
 
-## Platform support
+## Examples
 
-| Platform | Graphics | Notes |
-| --- | --- | --- |
-| Windows | Direct3D 12 | Tested in CI |
-| macOS | Metal | Tested in CI |
-| Linux | Vulkan; X11 and Wayland | Tested in CI, in a virtual display |
-| Web | WebGPU, with WebGL where there is none | Built with `cargo xtask web` |
+### Reactive Lists & Transitions
 
-## Getting started
+```rust
+use eleganceui::prelude::*;
 
-Elegance is not on crates.io yet, so for now an app lives in a clone of this repository: clone it and add
-your app to the workspace, or start from a package of [`examples/`](examples).
+#[component]
+fn TaskList() -> impl IntoView {
+    let items = State::new(vec!["Read the docs".to_string(), "Build an app".to_string()]);
+    let draft = State::new(String::new());
+    let remaining = items.map(Vec::len);
 
-It builds on the `wgpu-hal` of crates.io. This repository also keeps a patched copy in `third_party/wgpu-hal` that
-makes resizing a window smoother (a Vulkan window does not wait for the GPU at each size, a Direct3D 12 window shows
-an image of another size unstretched) and keeps the renderer's compiled shaders on Windows. It is optional: build with
-`cargo --config patches/wgpu-hal.toml` and the feature `patched-wgpu-hal`, or, in an app, add a `[patch.crates-io]`
-entry for `wgpu-hal` with a `path` to that folder of a clone and turn the same feature on. See `AGENTS.md` for what it changes.
+    let add = move || {
+        if draft.read().is_empty() {
+            return;
+        }
+        with_animation(Animation::smooth(0.3), || {
+            items.write().push(draft.get());
+        });
+        draft.set(String::new());
+    };
 
-The [`examples/`](examples) package holds apps to start from, from the smallest (`counter`) to
-`components`, `todos`, `split-view`, `popover`, `effects-gallery` and the wgpu ports `wgpu-image`
-and `wgpu-direct`. Run one with:
+    elg! {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Tasks").font(.large_title)
+            HStack(spacing: 8) {
+                TextField("New task...", draft, on_submit: add)
+                Button("Add", add).disabled(draft.map(String::is_empty))
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(items, id: |item| item.clone()) { item in
+                        Text(item)
+                            .padding(horizontal: 12, vertical: 8)
+                            .frame(max_width: .infinity, alignment: .leading)
+                            .background_in(.surface, RoundedRectangle(8))
+                            .transition(Transition::opacity())
+                    }
+                }
+            }
+            Text("{remaining} tasks").font(.caption).foreground_style(.secondary)
+        }
+        .padding(24)
+    }
+}
+```
+
+### Controls & Popovers
+
+```rust
+use eleganceui::prelude::*;
+
+#[component]
+fn SettingsCard() -> impl IntoView {
+    let notifications = State::new(true);
+    let copies = State::new(2i32);
+    let show_info = State::new(false);
+
+    elg! {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Preferences").font(.headline)
+                Spacer()
+                Button("About", move || show_info.set(true))
+                    .popover(show_info, || elg! {
+                        Text("Settings save automatically.").padding(12)
+                    })
+            }
+            Toggle("Enable notifications", notifications)
+            Stepper("Copies", copies).min(1).max(10).step(1)
+            Text("Printing {copies} copies").font(.caption).foreground_style(.secondary)
+        }
+        .padding(20)
+        .background_in(.surface, RoundedRectangle(12))
+    }
+}
+```
+
+More full apps live in [`examples/`](examples), including `counter`, `todos`, `core-elements`, `effects-gallery`, `grids`, `split-view`, `popover`, `desktop`, and `wgpu-direct`.
+
+## Getting Started
+
+Elegance is not published on crates.io yet. Add it to your `Cargo.toml` directly from Git:
+
+```toml
+[dependencies]
+eleganceui = { git = "https://github.com/EleganceUI/elegance", branch = "main" }
+```
+
+Or clone the repository and run any of the included examples:
 
 ```sh
+git clone https://github.com/EleganceUI/elegance
+cd elegance
+
 cargo run -p eleganceui-examples --example counter
+cargo run -p eleganceui-examples --example todos
+cargo run -p eleganceui-examples --example core-elements
+cargo run -p eleganceui-examples --example effects-gallery
 ```
 
-To see one in a browser:
+You can also try the examples compiled to WebAssembly in the [Live Demos](https://eleganceui.github.io/elegance-docs/demos/) gallery or serve one locally with `cargo xtask web counter --serve`.
 
-```sh
-cargo xtask web counter --serve
-```
+## Platforms
 
-## Building from source
-
-### Prerequisites
-
-- Rust 1.96.0 (edition 2024), which `rust-toolchain.toml` pins; `rustup` installs it.
-- **Linux:** the `lld` linker (`.cargo/config.toml` uses `ld.lld`) and the development packages of
-  the windowing, audio and video crates; the list that CI installs is in
-  [`ci.yml`](.github/workflows/ci.yml). `xvfb-run` runs the window tests without a display.
-- **Windows:** the linker is `rust-lld`, which the toolchain ships. The optional `dxc` feature
-  needs the "C++ ATL" component of Visual Studio 2022 17.11 or later.
-- **Web:** `rustup target add wasm32-unknown-unknown`, and `wasm-bindgen`'s CLI at the version
-  `Cargo.lock` has.
-
-### Build and test
-
-```sh
-cargo build --workspace
-cargo xtask ci
-```
-
-`cargo xtask ci` is the one gate: formatting, `clippy -D warnings`, every test, and the checks of
-the generated files. The same command runs on Linux, macOS and Windows in
-[GitHub Actions](.github/workflows/ci.yml).
-
-Other tasks:
-
-| Task | What it does |
+| Platform | Graphics |
 | --- | --- |
-| `cargo xtask web [EXAMPLE]` | Builds an example for the browser; `--serve` serves it |
-| `cargo xtask wasm-check` | Checks that the layers of an app build for `wasm32-unknown-unknown` |
-| `cargo xtask web-perf [EXAMPLE]` | Loads the page in headless Chromium and prints its timings |
-| `cargo xtask design-tokens` | Regenerates the token table from `assets/tokens/` |
+| **Windows** | Direct3D 12 |
+| **macOS** | Metal |
+| **Linux** (X11 & Wayland) | Vulkan |
+| **Web** (WebAssembly) | WebGPU, with WebGL fallback |
 
-Some environment variables help while developing: `ELG_PROFILE=1` prints where each thread spends
-its time, `ELG_PERF_OVERLAY=1` starts with the overlay on, and `ELG_GPU_REQUIRED=1` makes the GPU
-tests fail instead of skip where there is no adapter. [AGENTS.md](AGENTS.md) lists the rest.
+## Documentation & Contributing
 
-## Repository layout
-
-The crates depend only on those above them in this table.
-
-| Crate | What it holds |
-| --- | --- |
-| `elg-core` | Errors, logging, UI tasks, panic handling, which OS this is |
-| `elg-geometry` | Points, rectangles, transforms, paths |
-| `elg-reactive` | State, bindings, computed values, effects, scopes, timers |
-| `elg-animation` | Frame clock, curves, springs, transactions |
-| `elg-paint` | Colours, gradients, shape styles, filters |
-| `elg-text` | Fonts, shaping, layout of text, glyph fields |
-| `elg-render` | The display list, the wgpu renderer, the render thread |
-| `elg-net` | HTTP fetching and its cache |
-| `elg-media` | Sound, image decoding, and the feeds of video |
-| `elg-platform` | Windows, input, and everything that is specific to a system |
-| `elg-ui` | Elements, layout, events, focus, views, styles, accessibility |
-| `elg-app` | The app, its windows and the run loop |
-
-Beside them, [`eleganceui`](crates/eleganceui) is the facade that apps use,
-[`eleganceui-macros`](crates/eleganceui-macros) holds `elg!` and the attributes,
-[`eleganceui-wgpu`](crates/eleganceui-wgpu) shows your own wgpu rendering in a view, `examples/` holds the
-sample apps, `xtask/` the build tasks, and `third_party/` the patched `wgpu-hal` that a build can opt into
-(`patches/wgpu-hal.toml`).
-
-## Design decisions
-
-- Rust is the only public surface: there is no C API.
-- Windowing is winit 0.30 and rendering is wgpu, pinned to `=31.0.1`.
-- Text is pure Rust: no HarfBuzz, FreeType or msdfgen.
-- Panics from app code are caught at the boundary and reported, so the build keeps `panic = "unwind"`.
-
-[AGENTS.md](AGENTS.md) says how the code is built and how changes are checked in.
-
-## Contributing
-
-Bug reports, feature requests and pull requests are welcome.
-
-- **Bugs:** open an issue with a minimal reproduction, your platform, your Rust version, and the
-  output.
-- **Pull requests:** keep each to one logical change with the tests that show it. Run `cargo fmt`
-  and `cargo clippy --workspace --all-targets -- -D warnings` before a commit, and `cargo xtask ci`
-  before a push. Read [AGENTS.md](AGENTS.md) first.
+- **Guides, API reference, and live demos:** [eleganceui.github.io/elegance-docs](https://eleganceui.github.io/elegance-docs/)
+- **Contributing:** Issues and pull requests are welcome. See [AGENTS.md](AGENTS.md) for local build, test, and PR guidelines.
 
 ## License
 
-Elegance is licensed under the [Mozilla Public License 2.0](LICENSE). Dependencies are distributed
-under their own licenses.
+Elegance is licensed under the [Mozilla Public License 2.0](LICENSE).
