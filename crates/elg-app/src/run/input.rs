@@ -101,6 +101,14 @@ impl Run<'_> {
         set_frame_time(seconds_now());
 
         let mut needs_frame = false;
+        // What is behind a menu or a popover scrolls and is not hovered: it is not told where the pointer goes from
+        // there, and what was under it would stay hovered.
+        let unhovered = modal
+            && self.live[index].popup.is_none()
+            && matches!(
+                event,
+                InputEvent::Scroll { .. } | InputEvent::Magnify { .. } | InputEvent::Rotate { .. }
+            );
 
         {
             let _defer = DeferEffects::new();
@@ -109,6 +117,10 @@ impl Run<'_> {
 
             run_app_code(AppCode::EventHandler, || {
                 needs_frame = live.content.input(&handle, &event);
+
+                if unhovered {
+                    needs_frame |= live.content.input(&handle, &InputEvent::PointerLeft);
+                }
             });
         }
 

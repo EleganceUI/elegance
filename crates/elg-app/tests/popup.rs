@@ -13,7 +13,8 @@ use elg_platform::Event;
 use elg_reactive::State;
 use elg_ui::ContextMenuExt;
 use elg_ui::{
-    EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt, ZStack,
+    EffectsExt, EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt,
+    ZStack,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -721,29 +722,42 @@ fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
     assert!(x + width <= 800.0 && y + height <= 600.0);
 }
 
+/// What a scroll beside a popup did to the list that is behind it, and how many popups there were.
+#[derive(Debug, Default, PartialEq)]
+struct Behind {
+    offset: f32,
+    hovered: bool,
+    opened: usize,
+    closed: usize,
+}
+
 /// Opens what is in the middle of a window over a list by `open` at the sixth turn, scrolls the list beside it at the
-/// fourteenth, and gives how far that went by the twentieth, and how many popups were made and destroyed.
-fn scrolled_behind(over: elg_ui::View, open: impl Fn(&Control) + 'static) -> (f32, usize, usize) {
+/// fourteenth, and gives what came of it by the twentieth.
+fn scrolled_behind(over: elg_ui::View, open: impl Fn(&Control) + 'static) -> Behind {
     let mut h = Harness::new();
 
     h.control.popups_supported.set(true);
     h.app.set_fonts(test_fonts());
 
     let offset = State::new(0.0);
+    let hovered = State::new(false);
     let handle: AppHandle = h.app.handle();
     let log = h.control.clone();
     let send = h.control.sender();
-    let left: Rc<RefCell<(f32, usize, usize)>> = Rc::default();
+    let left: Rc<RefCell<Behind>> = Rc::default();
     let noted = left.clone();
     let window = elg_platform::WindowId(1);
     let list = Rectangle
         .fill(Color::hex(0xFF3B30))
         .frame(400.0, 300.0)
+        // What scrolls is drawn again, and what is under the pointer is looked for again with that.
+        .opacity(move || 1.0 - offset.get() / 100.0)
         .on_scroll(move |event: &elg_ui::ScrollEvent| {
             offset.set(offset.peek() + event.dy);
 
             true
-        });
+        })
+        .on_hover_change(move |inside| hovered.set(inside));
 
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(4));
@@ -773,11 +787,12 @@ fn scrolled_behind(over: elg_ui::View, open: impl Fn(&Control) + 'static) -> (f3
                         },
                     }),
                     20 => {
-                        *noted.borrow_mut() = (
-                            offset.get(),
-                            log.popup_windows.borrow().len(),
-                            log.destroyed.borrow().len(),
-                        );
+                        *noted.borrow_mut() = Behind {
+                            offset: offset.get(),
+                            hovered: hovered.get(),
+                            opened: log.popup_windows.borrow().len(),
+                            closed: log.destroyed.borrow().len(),
+                        };
                         handle.quit();
                     }
                     _ => {}
@@ -794,7 +809,7 @@ fn scrolled_behind(over: elg_ui::View, open: impl Fn(&Control) + 'static) -> (f3
 }
 
 #[test]
-fn what_is_behind_a_popover_with_a_window_of_its_own_scrolls_and_behind_a_menu_it_does_not() {
+fn what_is_behind_a_popover_or_a_menu_with_a_window_of_its_own_scrolls() {
     if !have_gpu() {
         return;
     }
@@ -803,20 +818,23 @@ fn what_is_behind_a_popover_with_a_window_of_its_own_scrolls_and_behind_a_menu_i
     let window = elg_platform::WindowId(1);
     let shown = State::new(false);
 
+    let scrolled = Behind {
+        offset: 30.0,
+        hovered: false,
+        opened: 1,
+        closed: 0,
+    };
+
     let popover = scrolled_behind(view(&shown), move |_| shown.set(true));
 
-    assert_eq!(
-        popover,
-        (30.0, 1, 0),
-        "it scrolled, and the popover is still open"
-    );
+    assert_eq!(popover, scrolled);
 
     let menu = scrolled_behind(menu_view(&Rc::default()), move |control| {
         control.send(pointer(window, true, (200.0, 150.0)));
         control.send(pointer(window, false, (200.0, 150.0)));
     });
 
-    assert_eq!(menu, (0.0, 1, 0));
+    assert_eq!(menu, scrolled);
 }
 
 #[test]

@@ -1267,7 +1267,7 @@ impl TreeRef {
     }
 
     /// The elements that a scroll or a pinch at a point goes to, outermost first. These are the ones
-    /// that a press there hits, except beside an open popover: a press there is the popover's, which it
+    /// that a press there hits, except beside an open popover or menu: a press there is that one's, which it
     /// closes, and what is behind it still scrolls.
     pub fn hit_test_scroll(&self, root: ElementId, point: Point) -> Vec<ElementId> {
         elg_core::elg_zone!("hit test");

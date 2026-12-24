@@ -41,17 +41,11 @@ impl Run<'_> {
             .map(|(index, _)| index)
     }
 
-    fn menu_is_open(&self) -> bool {
-        self.live
-            .iter()
-            .any(|w| !w.closed && w.popup.as_ref().is_some_and(|popup| popup.menu))
-    }
-
     /// What the user types and does while a menu is open belongs to the menus: keys and text go
     /// to the deepest one, Escape closes it, and Left closes a submenu, and what the pointer does
     /// in a window that is not a popup is not for what is under it, but that it left the window is.
-    /// A popover that closes on a press outside takes the same, but for what scrolls, pinches and
-    /// turns: that closes nothing, and is for what is under it. Returns whether it was taken.
+    /// A popover that closes on a press outside takes the same. What scrolls, pinches and turns
+    /// closes nothing, and is for what is under the pointer. Returns whether it was taken.
     pub(super) fn menus_take(&mut self, window: WindowId, event: &InputEvent) -> bool {
         let Some(top) = self.top_menu() else {
             return false;
@@ -108,17 +102,16 @@ impl Run<'_> {
                 true
             }
             InputEvent::PointerMoved { .. } => !in_popup,
-            // Behind a menu nothing scrolls, also with a popover above it.
-            InputEvent::Scroll { .. } | InputEvent::Magnify { .. } | InputEvent::Rotate { .. } => {
-                !in_popup && self.menu_is_open()
-            }
             // That the pointer left the window is told to the window under a popup as well: it is not the pointer's
             // doing there, and a view that is still hovered, or hovered again where the pointer was as the window
             // is laid out anew, is not what the user sees (the C++ original keeps the last place of the pointer and
             // has the view hovered from it, as the window is resized by its edge, which sends no pointer event).
-            InputEvent::PointerLeft | InputEvent::PointerButton { .. } | InputEvent::Drop(_) => {
-                false
-            }
+            InputEvent::PointerLeft
+            | InputEvent::PointerButton { .. }
+            | InputEvent::Scroll { .. }
+            | InputEvent::Magnify { .. }
+            | InputEvent::Rotate { .. }
+            | InputEvent::Drop(_) => false,
         }
     }
 
