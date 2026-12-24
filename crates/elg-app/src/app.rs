@@ -307,7 +307,14 @@ impl App {
     /// An app that is ended by an error, or by a system that does not wait for it, is not asked. The handler is called
     /// on the UI thread, as an event handler. It can be set before or during the run.
     ///
+    /// macOS asks as it ends the app on its own account, for Quit in the Dock or as the user logs out. The answer
+    /// [`CloseAnswer::Proceed`] lets it: the windows close and what they show is taken down as at the end of any run,
+    /// but then AppKit ends the process, so that [`run`](Self::run) does not return and nothing after it is reached.
+    /// What has to be done before the app is gone belongs in the handler. The answer [`CloseAnswer::Stay`] keeps the
+    /// app open, which cancels a logout as well, and an app that proceeds later returns from `run`.
+    ///
     /// [`WindowHandle::close`]: crate::WindowHandle::close
+    /// [`CloseAnswer::Proceed`]: crate::CloseAnswer::Proceed
     /// [`CloseAnswer::Stay`]: crate::CloseAnswer::Stay
     /// [`CloseRequest::proceed`]: crate::CloseRequest::proceed
     /// [`CloseRequest::ends_app`]: crate::CloseRequest::ends_app
@@ -334,7 +341,8 @@ impl App {
 
     /// Opens the windows and runs the app until its last window closes or it quits. Returns when
     /// it has stopped, with an error if the run could not start, or if the error handler ended it
-    /// with one; a panic the handler ends it with is raised again here.
+    /// with one; a panic the handler ends it with is raised again here. It does not return where macOS ends the app
+    /// ([`on_close_request`](Self::on_close_request)).
     ///
     /// This must be called on the process's main thread. Only one app runs in a process at a time.
     ///
