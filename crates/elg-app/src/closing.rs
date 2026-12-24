@@ -18,6 +18,10 @@ pub enum CloseAnswer {
 /// A window that is about to close, or the app that is about to quit, for the handler of
 /// [`App::on_close_request`](crate::App::on_close_request). It is cheap to copy and can be kept for as long as it
 /// takes the user to answer.
+///
+/// It belongs to the UI thread and cannot be sent to another one, which an [`AppHandle`](crate::AppHandle) can. An app
+/// that saves on another thread keeps the request on the UI thread, as in what its dialog knows, has the thread say
+/// with [`post_to_ui_thread`](elg_core::post_to_ui_thread) that it is done, and calls [`proceed`](Self::proceed) then.
 #[derive(Clone)]
 pub struct CloseRequest {
     window: Option<WindowHandle>,
