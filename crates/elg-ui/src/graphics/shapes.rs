@@ -941,6 +941,10 @@ impl ElementKind for ShapeElement {
         }));
     }
 
+    fn fills_hit_frame(&self) -> bool {
+        self.filled || self.stroke.is_none()
+    }
+
     fn hit(
         &mut self,
         layout: &mut Layout<'_>,
@@ -951,9 +955,7 @@ impl ElementKind for ShapeElement {
         let frame = layout.frame_of(id);
 
         // Filled, or with neither fill nor line (which fills with the foreground): hit inside.
-        if (self.filled || self.stroke.is_none())
-            && self.kind.contains(point, frame, &mut self.fill_area)
-        {
+        if self.fills_hit_frame() && self.kind.contains(point, frame, &mut self.fill_area) {
             return true;
         }
 

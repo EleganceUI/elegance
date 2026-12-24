@@ -160,6 +160,17 @@ impl ElementKind for DecorationElement {
         }
     }
 
+    fn hit_order(&self, mut children: Vec<ElementId>) -> Vec<ElementId> {
+        match self.placement {
+            Placement::InFront => {}
+            Placement::Behind => children.reverse(),
+            // The mask takes no hits.
+            Placement::Mask => children.truncate(1),
+        }
+
+        children
+    }
+
     fn hit(
         &mut self,
         layout: &mut Layout<'_>,

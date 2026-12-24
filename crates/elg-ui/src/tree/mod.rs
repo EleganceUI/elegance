@@ -149,6 +149,17 @@ pub trait ElementKind: Any {
         false
     }
 
+    /// Which of its `children` hit testing visits, what is behind the others first.
+    fn hit_order(&self, children: Vec<ElementId>) -> Vec<ElementId> {
+        children
+    }
+
+    /// Whether this element, with nothing inside it, takes hits across its drawn frame, and not only on
+    /// a line in it (as a shape with a stroke and no fill does).
+    fn fills_hit_frame(&self) -> bool {
+        true
+    }
+
     /// Whether this element itself takes hits across its whole drawn frame even when its children
     /// have gaps (as `content_shape` does).
     fn covers_hit_frame(&self) -> bool {
