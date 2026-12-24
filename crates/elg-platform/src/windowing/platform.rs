@@ -355,7 +355,7 @@ impl Platform for WinitPlatform {
     }
 
     #[cfg(target_os = "macos")]
-    fn ask_before_quitting(&mut self, may_quit: crate::QuitQuery) {
+    fn ask_before_quitting(&mut self, may_quit: Option<crate::QuitQuery>) {
         super::quitting::ask(may_quit);
     }
 

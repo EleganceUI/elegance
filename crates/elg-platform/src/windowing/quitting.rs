@@ -18,13 +18,19 @@ thread_local! {
 type ShouldTerminate =
     extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> NSApplicationTerminateReply;
 
-/// Has AppKit ask `may_quit`. Not on the main thread, which AppKit's delegate belongs to, nothing is done.
-pub(super) fn ask(may_quit: QuitQuery) {
+/// Has AppKit ask `may_quit`, or nobody with none. Not on the main thread, which AppKit's delegate belongs to, nothing
+/// is done.
+pub(super) fn ask(may_quit: Option<QuitQuery>) {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
     };
+    let asks = may_quit.is_some();
+    // What was asked before is dropped once the slot is free again.
+    let _before = MAY_QUIT.replace(may_quit);
 
-    MAY_QUIT.with(|slot| *slot.borrow_mut() = Some(may_quit));
+    if !asks {
+        return;
+    }
 
     let Some(delegate) = NSApplication::sharedApplication(mtm).delegate() else {
         return;

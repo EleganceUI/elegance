@@ -221,12 +221,8 @@ fn a_system_that_ends_the_app_hears_what_the_app_answers() {
     assert_eq!(*answers.borrow(), vec![false]);
     assert_eq!(told(&asked), vec![(false, true)]);
 
-    // With no app there is nobody to ask.
-    let may_quit = h.control.may_quit.borrow().clone().unwrap();
-
-    drop(h);
-
-    assert!(may_quit());
+    // The app is still there, and nothing of it runs that could be ended.
+    assert!(h.control.may_quit.borrow().is_none());
 }
 
 #[test]

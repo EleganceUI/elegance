@@ -457,8 +457,8 @@ impl Platform for FakePlatform {
         self.control.popups_supported.get()
     }
 
-    fn ask_before_quitting(&mut self, may_quit: elg_platform::QuitQuery) {
-        *self.control.may_quit.borrow_mut() = Some(may_quit);
+    fn ask_before_quitting(&mut self, may_quit: Option<elg_platform::QuitQuery>) {
+        *self.control.may_quit.borrow_mut() = may_quit;
     }
 
     fn shows_menus(&self) -> bool {

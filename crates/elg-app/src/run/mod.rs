@@ -395,18 +395,15 @@ fn begin<'a>(
 
     // The window system asks between turns, outside of the run: it is told by what the app and the run share, and woken
     // to show what the app did when it was asked.
-    let (closing, wake) = (Rc::downgrade(&app.closing), platform.waker());
+    let (closing, wake) = (app.closing.clone(), platform.waker());
 
-    platform.ask_before_quitting(Rc::new(move || {
-        let Some(closing) = closing.upgrade() else {
-            return true;
-        };
+    platform.ask_before_quitting(Some(Rc::new(move || {
         let may_quit = closing.ask(None, true) == crate::CloseAnswer::Proceed;
 
         wake();
 
         may_quit
-    }));
+    })));
 
     let inspector_enabled = app.inspector.get();
     let mut run = Run {
@@ -987,6 +984,9 @@ impl Run<'_> {
         let Some(mut platform) = self.platform.take() else {
             return;
         };
+
+        // Also where the platform is not freed: an answer would be for a run that does not hear it.
+        platform.ask_before_quitting(None);
 
         if !stopped || self.window_in_use {
             // The render thread (or an abandoned startup thread) may still use them: nothing of
