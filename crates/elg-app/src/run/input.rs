@@ -195,7 +195,11 @@ impl Run<'_> {
         if let Some(window) = self.platform().window(id) {
             match action {
                 PressAction::Resize(edge) => window.request_drag_resize(edge),
-                PressAction::Move => window.request_drag_move(),
+                PressAction::Move => {
+                    if !window.uses_drag_areas() {
+                        window.request_drag_move();
+                    }
+                }
                 // What the person set for a double press of a title bar, where the system has a setting.
                 PressAction::ToggleMaximized => match window.title_bar_double_click() {
                     elg_platform::controls::DoubleClick::Maximize => {

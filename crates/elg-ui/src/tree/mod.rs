@@ -42,6 +42,19 @@ impl ElementId {
     }
 }
 
+/// How an element affects window drag regions in its drawn frame.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum DragRegionRole {
+    /// Transparent to drag regions unless enclosed by a non-drag handler (`BlockChildren`).
+    Pass,
+    /// Marks its drawn frame as a window drag area.
+    Drag,
+    /// Excludes its drawn frame from window drag areas.
+    Block,
+    /// Excludes hit-testable leaf descendants from window drag areas without blocking gaps.
+    BlockChildren,
+}
+
 /// What an element is and does. Layout, painting and hit testing are methods of it in the slices
 /// that bring them.
 pub trait ElementKind: Any {
@@ -124,6 +137,40 @@ pub trait ElementKind: Any {
     /// The handler of events the element has, if it has one.
     fn event_binding(&self) -> Option<EventBinding> {
         None
+    }
+
+    /// Whether hit testing visits this element and its subtree.
+    fn allows_hit_testing(&self) -> bool {
+        true
+    }
+
+    /// Whether hit testing clips this element's subtree to its drawn frame.
+    fn clips_hit_testing(&self) -> bool {
+        false
+    }
+
+    /// Whether this element itself takes hits across its whole drawn frame even when its children
+    /// have gaps (as `content_shape` does).
+    fn covers_hit_frame(&self) -> bool {
+        false
+    }
+
+    /// How this element contributes to or carves out window drag regions.
+    fn drag_region_role(&self) -> DragRegionRole {
+        match self.event_binding() {
+            Some(binding) => {
+                if binding
+                    .handler
+                    .try_borrow()
+                    .is_ok_and(|handler| handler.drags_window())
+                {
+                    DragRegionRole::Drag
+                } else {
+                    DragRegionRole::Block
+                }
+            }
+            None => DragRegionRole::Pass,
+        }
     }
 
     /// What the element is to a screen reader: its role, its name, its value and what it can do. The

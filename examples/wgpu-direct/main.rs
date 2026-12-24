@@ -99,7 +99,9 @@ impl Component for Cube {
                     .corner_radius(12)
                     .padding(12)
                 }
-            }.padding(12)
+            }
+            .padding(12)
+            .window_drag_area(true)
         }
     }
 }

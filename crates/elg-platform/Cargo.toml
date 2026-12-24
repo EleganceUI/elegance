@@ -188,6 +188,12 @@ name = "input_smoke"
 harness = false
 required-features = ["system"]
 
+# Which presses move a window whose content is under its title bar, on macOS: real input, one program like window_smoke.
+[[test]]
+name = "title_bar_smoke"
+harness = false
+required-features = ["system"]
+
 [[test]]
 name = "resize_smoke"
 harness = false

@@ -30,7 +30,9 @@ pub enum TitleBar {
     /// its title and its buttons.
     Hidden,
     /// The content goes under the title bar and the controls of the system stay over it, as the
-    /// traffic lights do on macOS. Where there is no such thing it is the same as `System`.
+    /// traffic lights do on macOS. There the app says which of its views drag the window, as with
+    /// `Hidden`: the title bar does not, or a press on a button in it would. Where there is no such
+    /// thing it is the same as `System`.
     Integrated,
 }
 
@@ -298,6 +300,20 @@ pub trait Window {
     /// when the button is released. Only for a press of the left button that has just happened; a
     /// window system that has no such thing leaves it as it is.
     fn request_drag_move(&self) {}
+
+    /// Whether the window system moves the window itself from the regions given to
+    /// [`set_drag_areas`](Self::set_drag_areas), so the app need not call
+    /// [`request_drag_move`](Self::request_drag_move) on press.
+    fn uses_drag_areas(&self) -> bool {
+        false
+    }
+
+    /// Tells the window system which rectangles of the content, in points from its top left corner,
+    /// move the window when dragged, where the window system tracks drag regions ahead of time
+    /// (macOS, for [`TitleBar::Integrated`] and [`TitleBar::Hidden`]). Elsewhere this does nothing.
+    fn set_drag_areas(&self, areas: &[elg_geometry::Rect]) {
+        let _ = areas;
+    }
 
     /// The same for resizing the window by `edge`.
     fn request_drag_resize(&self, edge: ResizeEdge) {

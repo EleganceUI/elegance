@@ -1,7 +1,7 @@
 //! A winit window and its [`Window`] trait implementation.
 
 use super::access;
-use super::chrome::{background, color_scheme, controls as system_controls};
+use super::chrome::{background, color_scheme, controls as system_controls, moving};
 use super::popups as popup_window;
 use super::presentation::{cloak, composition, display_clock, live_resize};
 use crate::{Cursor, Handles, ResizeEdge, Window, WindowId};
@@ -20,6 +20,9 @@ pub(super) struct WinitWindow {
     /// covers its title bar. None for a window that has none, which is any window but a macOS one with
     /// an integrated title bar. Declared before `window` so it stops watching before the window closes.
     pub(super) controls: Option<system_controls::SystemControls>,
+    /// The server-side drag region exclusions for a window whose content covers its title bar
+    /// (macOS, `Integrated` and `Hidden`). Declared before `window` so subviews detach before close.
+    pub(super) drag_areas: Option<RefCell<moving::DragAreas>>,
     /// The visual of DirectComposition that the window's images are shown in, and the swapchain of the copy model that
     /// its frames in step go to (Windows). Declared before `window` so COM targets/swapchains release
     /// before `DestroyWindow`.
@@ -352,8 +355,21 @@ impl Window for WinitWindow {
     }
 
     fn request_drag_move(&self) {
-        // Refused where the system does not know the press: nothing to do then.
-        let _ = self.window.drag_window();
+        // When server-side drag areas handle moves, WindowServer starts the drag directly.
+        if self.drag_areas.is_none() {
+            // Refused where the system does not know the press: nothing to do then.
+            let _ = self.window.drag_window();
+        }
+    }
+
+    fn uses_drag_areas(&self) -> bool {
+        self.drag_areas.is_some()
+    }
+
+    fn set_drag_areas(&self, areas: &[elg_geometry::Rect]) {
+        if let Some(drag_areas) = &self.drag_areas {
+            drag_areas.borrow_mut().set_areas(areas);
+        }
     }
 
     fn request_drag_resize(&self, edge: ResizeEdge) {

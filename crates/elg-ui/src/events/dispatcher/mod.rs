@@ -19,6 +19,7 @@ use elg_platform::{
 use elg_reactive::DeferEffects;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+mod drag;
 mod drops;
 mod hover;
 mod keys;
@@ -189,6 +190,11 @@ impl EventDispatcher {
         self.path_at(location)
             .last()
             .is_some_and(EventTarget::drags_window)
+    }
+
+    /// Disjoint rectangles in window points where pressing moves the window.
+    pub fn drag_areas(&self) -> Vec<Rect> {
+        drag::collect(&self.tree, self.root)
     }
 
     /// When the next change of hover is due, on the clock of [`seconds_now`].

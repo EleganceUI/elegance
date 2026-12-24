@@ -263,6 +263,11 @@ pub trait WindowContent {
         false
     }
 
+    /// Disjoint rectangles in window points where pressing moves the window.
+    fn drag_areas(&self) -> Vec<elg_geometry::Rect> {
+        Vec::new()
+    }
+
     /// The shape of the mouse pointer that the content wants where it is now, or none while the
     /// pointer is not over the window. Asked once each turn, after the frames are made.
     fn cursor(&self) -> Option<elg_platform::Cursor> {

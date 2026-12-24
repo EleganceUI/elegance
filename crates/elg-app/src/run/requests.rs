@@ -60,6 +60,47 @@ impl Run<'_> {
         }
     }
 
+    /// Gives the platform the drag areas of windows whose window system tracks them ahead of time.
+    pub(super) fn sync_drag_areas(&mut self) {
+        let modal = self.top_menu().is_some()
+            || self.live.iter().any(|live| {
+                !live.closed
+                    && live
+                        .popup
+                        .as_ref()
+                        .is_some_and(|popup| popup.dismiss.outside_click)
+            });
+
+        for index in 0..self.live.len() {
+            if self.live[index].closed || self.live[index].popup.is_some() {
+                continue;
+            }
+
+            let id = self.live[index].id;
+            let uses_drag_areas = self
+                .platform()
+                .window(id)
+                .is_some_and(|window| window.uses_drag_areas());
+
+            if !uses_drag_areas {
+                continue;
+            }
+
+            let areas = if modal
+                || self.live[index].state.fullscreen.read()
+                || self.inspector.is_picking(id)
+            {
+                Vec::new()
+            } else {
+                self.live[index].content.drag_areas()
+            };
+
+            if let Some(window) = self.platform().window(id) {
+                window.set_drag_areas(&areas);
+            }
+        }
+    }
+
     /// Gives the platform the titles that the app set.
     pub(super) fn give_titles(&mut self) {
         let titles: Vec<(WindowId, String)> = self

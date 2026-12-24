@@ -315,6 +315,13 @@ impl Shared {
                     .filter(|_| desc.popup.is_none())
                     .and_then(|proxy| access::AccessAdapter::new(&window, proxy));
 
+                // For windows whose content covers the title bar, AppKit's server-side drag region
+                // starts empty so only the drag areas the app reports move the window.
+                let drag_areas = (desc.title_bar != TitleBar::System && desc.popup.is_none())
+                    .then(|| chrome::moving::DragAreas::new(&window))
+                    .flatten()
+                    .map(RefCell::new);
+
                 // The content of this window covers its title bar, and the system's controls are
                 // over it: they are put where they were asked to go.
                 let controls = (desc.title_bar == TitleBar::Integrated && desc.popup.is_none())
@@ -374,6 +381,7 @@ impl Shared {
                     expecting_frame: Cell::new(false),
                     deferred_sizes: self.pumped.get().then(|| self.size_requests.clone()),
                     controls,
+                    drag_areas,
                     surface,
                     live_resize,
                     composition,

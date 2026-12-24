@@ -613,6 +613,12 @@ impl WindowContent for ViewContent {
             .is_some_and(|events| events.drags_window_at(point))
     }
 
+    fn drag_areas(&self) -> Vec<elg_geometry::Rect> {
+        self.events
+            .as_ref()
+            .map_or_else(Vec::new, EventDispatcher::drag_areas)
+    }
+
     fn cursor(&self) -> Option<Cursor> {
         let events = self.events.as_ref()?;
 

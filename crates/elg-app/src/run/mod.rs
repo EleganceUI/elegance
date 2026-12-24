@@ -618,6 +618,7 @@ impl Run<'_> {
 
         self.give_accessibility_after_frames();
         self.follow_pointer_style();
+        self.sync_drag_areas();
         // Handle any app errors or panics raised in timers, lifecycle actions, updates, popups, or build().
         self.handle_errors();
 

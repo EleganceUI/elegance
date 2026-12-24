@@ -28,6 +28,8 @@ pub(super) struct Input {
     pixels_per_point: f64,
     /// Where the pointer was put: the events of the buttons say where they are.
     at: Cell<(f64, f64)>,
+    /// Which pointer button is held, so a move sends the matching drag event.
+    held: Cell<Option<PointerButton>>,
     /// Whether the shift key is held, which the events of the keys say.
     shift: Cell<bool>,
 }
@@ -113,6 +115,7 @@ impl Input {
         Ok(Self {
             pixels_per_point,
             at: Cell::new((0.0, 0.0)),
+            held: Cell::new(None),
             shift: Cell::new(false),
         })
     }
@@ -140,12 +143,16 @@ impl Input {
             ));
         }
 
-        post(CGEvent::new_mouse_event(
-            None,
-            CGEventType::MouseMoved,
-            self.point(),
-            CGMouseButton::Left,
-        ))
+        let (kind, which) = match self.held.get() {
+            Some(PointerButton::Left) => (CGEventType::LeftMouseDragged, CGMouseButton::Left),
+            Some(PointerButton::Right) => (CGEventType::RightMouseDragged, CGMouseButton::Right),
+            Some(PointerButton::Middle | PointerButton::Other) => {
+                (CGEventType::OtherMouseDragged, CGMouseButton::Center)
+            }
+            None => (CGEventType::MouseMoved, CGMouseButton::Left),
+        };
+
+        post(CGEvent::new_mouse_event(None, kind, self.point(), which))
     }
 
     pub(super) fn button(&self, button: PointerButton, pressed: bool) -> Result<(), Error> {
@@ -166,6 +173,12 @@ impl Input {
                 CGMouseButton::Center,
             ),
         };
+
+        if pressed {
+            self.held.set(Some(button));
+        } else if self.held.get() == Some(button) {
+            self.held.set(None);
+        }
 
         post(CGEvent::new_mouse_event(
             None,
