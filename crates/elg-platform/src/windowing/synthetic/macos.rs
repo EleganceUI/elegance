@@ -28,6 +28,8 @@ pub(super) struct Input {
     pixels_per_point: f64,
     /// Where the pointer was put: the events of the buttons say where they are.
     at: Cell<(f64, f64)>,
+    /// Whether the left button is held: a move is a drag then, which is an event of its own here.
+    dragging: Cell<bool>,
     /// Whether the shift key is held, which the events of the keys say.
     shift: Cell<bool>,
 }
@@ -113,6 +115,7 @@ impl Input {
         Ok(Self {
             pixels_per_point,
             at: Cell::new((0.0, 0.0)),
+            dragging: Cell::new(false),
             shift: Cell::new(false),
         })
     }
@@ -142,7 +145,11 @@ impl Input {
 
         post(CGEvent::new_mouse_event(
             None,
-            CGEventType::MouseMoved,
+            if self.dragging.get() {
+                CGEventType::LeftMouseDragged
+            } else {
+                CGEventType::MouseMoved
+            },
             self.point(),
             CGMouseButton::Left,
         ))
@@ -166,6 +173,10 @@ impl Input {
                 CGMouseButton::Center,
             ),
         };
+
+        if button == PointerButton::Left {
+            self.dragging.set(pressed);
+        }
 
         post(CGEvent::new_mouse_event(
             None,
