@@ -16,6 +16,7 @@ use crate::events::{
 };
 use crate::floating::floating_layer::MenuLevelKey;
 use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::opened_at::OpenedAt;
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
@@ -30,7 +31,7 @@ use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
-use crate::tree::{ElementId, WeakTreeRef};
+use crate::tree::{ElementId, TreeRef, WeakTreeRef};
 use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, Rect, VerticalAlignment};
@@ -669,7 +670,7 @@ impl IntoView for MenuButton {
 struct ContextMenuHandler {
     open: State<bool>,
     reopen: State<u32>,
-    at: Rc<Cell<Option<Rect>>>,
+    at: Rc<Cell<Option<OpenedAt>>>,
     environment: EnvironmentValues,
     /// The tree and the element, which the handler needs for where the view is drawn.
     place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>>,
@@ -680,16 +681,31 @@ impl ContextMenuHandler {
         untrack(|| self.environment.get::<DisabledKey>())
     }
 
-    /// Where the view is drawn, in the window.
-    fn drawn(&self) -> Option<(Rect, Point)> {
+    /// The tree and the view in it, if it has its place there.
+    fn view(&self) -> Option<(TreeRef, ElementId, Rect)> {
         let place = self.place.borrow();
         let (tree, id) = place.as_ref()?;
         let tree = tree.upgrade()?;
+        let frame = tree.frame(*id)?;
 
-        Some((tree.frame(*id)?, tree.drawn_shift(*id)))
+        Some((tree, *id, frame))
     }
 
-    fn show_at(&self, at: Rect) {
+    /// The place under the pointer, whose `location` is in the coordinates that the view was laid out in.
+    fn at_pointer(&self, location: Point) -> Option<OpenedAt> {
+        let (tree, id, _) = self.view()?;
+
+        OpenedAt::pointer(&tree, id, location)
+    }
+
+    /// Below the bottom leading corner of the view.
+    fn below(&self) -> Option<OpenedAt> {
+        let (_, id, frame) = self.view()?;
+
+        Some(OpenedAt::new(id, Point::new(0.0, frame.height)))
+    }
+
+    fn show_at(&self, at: OpenedAt) {
         self.at.set(Some(at));
 
         // Bump `reopen` when already open so deferred effects still close and reopen at `at`.
@@ -709,14 +725,9 @@ impl EventHandler for ContextMenuHandler {
 
         // Opens on release; the press is taken so that nothing else reacts to it.
         if event.kind == PointerKind::Up
-            && let Some((_, shift)) = self.drawn()
+            && let Some(at) = self.at_pointer(event.location)
         {
-            self.show_at(Rect::new(
-                event.location.x + shift.x,
-                event.location.y + shift.y,
-                0.0,
-                0.0,
-            ));
+            self.show_at(at);
         }
 
         EventResult {
@@ -734,14 +745,8 @@ impl EventHandler for ContextMenuHandler {
         let shift_f10 = event.key == Key::Function(10) && event.modifiers.shift;
 
         if event.key == Key::Menu || shift_f10 {
-            if let Some((frame, shift)) = self.drawn() {
-                // Below the bottom leading corner of the view.
-                self.show_at(Rect::new(
-                    frame.x + shift.x,
-                    frame.max_y() + shift.y,
-                    0.0,
-                    0.0,
-                ));
+            if let Some(at) = self.below() {
+                self.show_at(at);
             }
 
             return EventResult::consumed();
@@ -755,7 +760,7 @@ impl EventHandler for ContextMenuHandler {
 #[crate::dot_helpers]
 pub trait ContextMenuExt: IntoView + Sized {
     /// Shows `menu` at the pointer when the right button is released over this view, or below it
-    /// when the Menu key or Shift+F10 is pressed while it has focus.
+    /// when the Menu key or Shift+F10 is pressed while it has focus. It moves with what it was opened on.
     fn context_menu(self, menu: impl Fn() -> View + 'static) -> View {
         let content = self.into_view();
         let menu: Rc<dyn Fn() -> View> = Rc::new(menu);
@@ -763,7 +768,7 @@ pub trait ContextMenuExt: IntoView + Sized {
         View::new(Lowered(Box::new(move |context| {
             let open = State::new(false);
             let reopen = State::new(0_u32);
-            let at: Rc<Cell<Option<Rect>>> = Rc::default();
+            let at: Rc<Cell<Option<OpenedAt>>> = Rc::default();
             let place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>> = Rc::default();
             let menu = menu.clone();
             let anchor = floating_view(

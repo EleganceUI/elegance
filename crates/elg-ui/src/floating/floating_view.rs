@@ -6,6 +6,7 @@ use crate::floating::FloatingBoundary;
 use crate::floating::floating_layer::{
     ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
 };
+use crate::floating::opened_at::OpenedAt;
 use crate::floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
 use crate::floating::{FloatingOptions, PopupMotion};
 use crate::graphics::paint::DisplayList;
@@ -24,9 +25,9 @@ pub(crate) struct FloatingKind {
     pub look_only: bool,
     /// The content is a menu: one deeper than the menu it is opened from, if any.
     pub menu: bool,
-    /// Where the content is near instead of the view, in the window as it is drawn, as a menu
-    /// opened at the pointer is.
-    pub at: Option<Rc<Cell<Option<Rect>>>>,
+    /// Where in the view the content is near instead of all of it, as a menu opened at the pointer is. Read as the
+    /// content opens.
+    pub at: Option<Rc<Cell<Option<OpenedAt>>>>,
     /// Bumped to reopen at a new `at` even while `is_presented` stays true across deferred effects.
     pub reopen: Option<State<u32>>,
     /// The motion that the style of the content has, for when the options give none.
@@ -75,6 +76,8 @@ struct Shared {
     popup: RefCell<Option<(Rc<dyn PopupHost>, u64)>>,
     /// Where what it is near was last said to be, to the host.
     told: Cell<Option<Rect>>,
+    /// Where in the view it was opened, if that is not near all of it.
+    opened_at: Cell<Option<OpenedAt>>,
     /// Last seen `kind.reopen` value so a bump while open cleanly closes and reopens at the new place.
     last_reopen: Cell<Option<u32>>,
 }
@@ -137,6 +140,9 @@ impl Shared {
             presence.generation += 1;
         }
 
+        self.opened_at
+            .set(self.kind.at.as_ref().and_then(|at| at.get()));
+
         if self.open_in_window_of_its_own() {
             return;
         }
@@ -176,8 +182,9 @@ impl Shared {
             })
         });
 
+        let opened_at = self.opened_at.get();
         let token = layer.add(NewPanel {
-            anchor,
+            anchor: opened_at.as_ref().map_or(anchor, |at| at.on),
             placement: self.options.placement,
             dismiss: self.options.dismiss,
             dismissed: Some(self.closed_by_user()),
@@ -185,7 +192,7 @@ impl Shared {
             element,
             scope,
             menu_level,
-            anchor_rect: self.kind.at.as_ref().and_then(|at| at.get()),
+            opened_at,
             motion: self.resolve_motion(&environment),
             full_window: self.kind.full_window,
         });
@@ -244,19 +251,19 @@ impl Shared {
         true
     }
 
-    /// Where the view the content is near is in the window, as it is drawn: or where the content
-    /// is to be near instead.
+    /// Where the view the content is near is in the window, as it is drawn: or the place in it that the content is
+    /// near instead.
     fn anchor_rect(&self) -> Option<Rect> {
-        if let Some(at) = self.kind.at.as_ref().and_then(|at| at.get()) {
-            return Some(at);
+        let tree = self.context.tree();
+
+        if let Some(at) = self.opened_at.get() {
+            let frame = tree.drawn_frame(at.on)?;
+            let place = at.place(Point::new(frame.x, frame.y), tree.content_offset(at.on));
+
+            return Some(Rect::new(place.x, place.y, 0.0, 0.0));
         }
 
-        let tree = self.context.tree();
-        let id = self.element.get()?;
-        let frame = tree.frame(id)?;
-        let shift = tree.drawn_shift(id);
-
-        Some(frame.translated(shift.x, shift.y))
+        tree.drawn_frame(self.element.get()?)
     }
 
     fn close(&self) {
@@ -329,11 +336,6 @@ impl Shared {
 
     /// Tells the host of the popup, if there is one, that what it is near is somewhere else now.
     fn follow(&self, anchor: Rect) {
-        // The content near a point stays where it was opened.
-        if self.kind.at.is_some() {
-            return;
-        }
-
         if self.told.get() == Some(anchor) {
             return;
         }
@@ -477,6 +479,7 @@ impl ViewNode for FloatingNode {
             layer: RefCell::new(None),
             popup: RefCell::new(None),
             told: Cell::new(None),
+            opened_at: Cell::new(None),
             last_reopen: Cell::new(self.kind.reopen.map(|state| state.peek())),
         });
         let id = context.tree().insert(FloatingAnchor {

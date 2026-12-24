@@ -244,6 +244,11 @@ pub trait ElementKind: Any {
         Point::default()
     }
 
+    /// Whether `content_offset` is how far the user scrolled what is inside the element.
+    fn scrolls_content(&self) -> bool {
+        false
+    }
+
     /// The sizes kept for the element were dropped: it, or something inside it, changed. Runs
     /// inside a borrow of the tree, so it must only set what the element remembers.
     fn layout_invalidated(&mut self) {}
@@ -344,6 +349,13 @@ pub struct Tree {
 }
 
 impl Tree {
+    /// How far what is inside the element is drawn from where it was laid out, by the element alone.
+    pub(crate) fn content_offset(&self, id: ElementId) -> Point {
+        self.get(id)
+            .and_then(|content| content.kind.as_ref())
+            .map_or(Point::default(), |kind| kind.content_offset())
+    }
+
     /// The animation of the nearest `animation` modifier around the element that fired in this
     /// update, if there is one.
     pub(crate) fn implicit_animation(&self, id: ElementId) -> Option<Rc<elg_animation::Animation>> {
@@ -1220,6 +1232,26 @@ impl TreeRef {
         }
 
         shift
+    }
+
+    /// How far what is inside the element is drawn from where it was laid out, by the element alone.
+    pub(crate) fn content_offset(&self, id: ElementId) -> Point {
+        self.borrow().content_offset(id)
+    }
+
+    /// Whether the element is one that the user scrolls.
+    pub(crate) fn scrolls_content(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .and_then(|content| content.kind.as_ref())
+            .is_some_and(|kind| kind.scrolls_content())
+    }
+
+    /// Where the element is in the window, as it is drawn; `None` for one that is gone or was never placed.
+    pub(crate) fn drawn_frame(&self, id: ElementId) -> Option<elg_geometry::Rect> {
+        let shift = self.drawn_shift(id);
+
+        Some(self.frame(id)?.translated(shift.x, shift.y))
     }
 
     /// What the element draws is different: a frame is needed.

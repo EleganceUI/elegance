@@ -770,6 +770,10 @@ impl ElementKind for ScrollElement {
         Point::new(-offset.x, -offset.y)
     }
 
+    fn scrolls_content(&self) -> bool {
+        true
+    }
+
     fn clips_hit_testing(&self) -> bool {
         true
     }

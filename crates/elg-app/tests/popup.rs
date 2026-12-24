@@ -722,6 +722,109 @@ fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
     assert!(x + width <= 800.0 && y + height <= 600.0);
 }
 
+/// Opens the menu of a row in a list that scrolls, and scrolls the list by 30 points. Gives where the menu was put.
+fn menu_of_a_row_that_scrolls() -> Vec<(f32, f32)> {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let window = elg_platform::WindowId(1);
+    let row = Rectangle
+        .fill(Color::hex(0xDDDDDD))
+        .frame(400.0, 200.0)
+        .context_menu(|| elg_ui::MenuItem::new("Copy", || {}).into_view());
+    let list = elg_ui::ScrollView::new(
+        elg_ui::VStack::new()
+            .spacing(0.0)
+            .child(row)
+            .child(Rectangle.fill(Color::hex(0xFF3B30)).frame(400.0, 2000.0)),
+    );
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Row").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(list.into_view()),
+            turns: 0,
+            act: Box::new(move |turn| {
+                let scroll = |dy| {
+                    log.send(Event::Input {
+                        window,
+                        event: InputEvent::Scroll {
+                            position: (390.0, 290.0),
+                            dx: 0.0,
+                            dy,
+                            precise: true,
+                            phase: elg_platform::GesturePhase::None,
+                            momentum: false,
+                            time: 0.0,
+                            modifiers: elg_app::Modifiers::default(),
+                        },
+                    });
+                };
+
+                match turn {
+                    6 => {
+                        for pressed in [true, false] {
+                            log.send(Event::Input {
+                                window,
+                                event: InputEvent::PointerButton {
+                                    pressed,
+                                    position: (60.0, 150.0),
+                                    button: elg_app::PointerButton::Right,
+                                    clicks: 1,
+                                    modifiers: elg_app::Modifiers::default(),
+                                },
+                            });
+                        }
+                    }
+                    16 => scroll(30.0),
+                    26 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let mut places: Vec<(f32, f32)> = h
+        .control
+        .popup_frames
+        .borrow()
+        .iter()
+        .map(|(_, (x, y, _, _))| (*x, *y))
+        .collect();
+
+    places.dedup();
+
+    places
+}
+
+#[test]
+fn the_window_of_a_menu_moves_with_the_row_it_was_opened_on() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let places = menu_of_a_row_that_scrolls();
+    let (opened, moved) = (places[0], places[1]);
+
+    assert_eq!(moved, (opened.0, opened.1 - 30.0), "{places:?}");
+}
+
 /// What a scroll beside a popup did to the list that is behind it, and how many popups there were.
 #[derive(Debug, Default, PartialEq)]
 struct Behind {
