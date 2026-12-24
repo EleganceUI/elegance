@@ -22,6 +22,8 @@ pub struct App {
     pub(crate) windows: RefCell<Vec<PendingWindow>>,
     pub(crate) error_handler: Rc<RefCell<Option<ErrorHandler>>>,
     pub(crate) quit: Arc<AtomicBool>,
+    /// What is asked before a window closes or the app quits.
+    pub(crate) closing: Rc<crate::closing::Closing>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
     pub(crate) menu_bar: elg_ui::MenuBar,
     pub(crate) desktop: RefCell<Option<Arc<dyn elg_platform::desktop::DesktopBackend>>>,
@@ -99,7 +101,7 @@ impl Default for App {
     }
 }
 
-/// Ends a run from anywhere. A handle to an app that is not running does nothing.
+/// Quits an app from anywhere. A handle to an app that is not running does nothing.
 #[derive(Clone)]
 pub struct AppHandle {
     quit: Arc<AtomicBool>,
@@ -121,7 +123,8 @@ impl Drop for RunningGuard<'_> {
 }
 
 impl AppHandle {
-    /// Asks the run to end after the event it is handling. Callable from any thread: it is carried
+    /// Asks the app to quit after the event it is handling, which it does unless its
+    /// [`on_close_request`](App::on_close_request) says otherwise. Callable from any thread: it is carried
     /// to the UI thread as a task of the run, so it ends the run it is made in and no later one.
     pub fn quit(&self) {
         let flag = self.quit.clone();
@@ -146,6 +149,7 @@ impl App {
             windows: RefCell::new(Vec::new()),
             error_handler: Rc::new(RefCell::new(None)),
             quit: Arc::new(AtomicBool::new(false)),
+            closing: Rc::default(),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
             desktop: RefCell::new(elg_platform::system_desktop_backend()),
@@ -277,14 +281,53 @@ impl App {
         self
     }
 
-    /// A handle that ends the run from any thread.
+    /// Sets what is asked before a window closes and before the app quits, whoever wants that: the user, by the
+    /// window's close button, a menu, a key or the Dock, or the app itself, by [`WindowHandle::close`] and
+    /// [`quit`](Self::quit). It is the place to ask about work that is not saved: open a dialog, answer
+    /// [`CloseAnswer::Stay`], and call [`CloseRequest::proceed`] when the user agreed.
+    ///
+    /// ```no_run
+    /// # use elg_app::{App, CloseAnswer};
+    /// # let app = App::new();
+    /// # let (unsaved, ask) = (|| true, |_: Box<dyn Fn()>| {});
+    /// app.on_close_request(move |request| {
+    ///     if !unsaved() {
+    ///         return CloseAnswer::Proceed;
+    ///     }
+    ///
+    ///     let request = request.clone();
+    ///
+    ///     ask(Box::new(move || request.proceed()));
+    ///
+    ///     CloseAnswer::Stay
+    /// });
+    /// ```
+    ///
+    /// The last window that closes ends the app, which is not asked about again: [`CloseRequest::ends_app`] says so.
+    /// An app that is ended by an error, or by a system that does not wait for it, is not asked. The handler is called
+    /// on the UI thread, as an event handler. It can be set before or during the run.
+    ///
+    /// [`WindowHandle::close`]: crate::WindowHandle::close
+    /// [`CloseAnswer::Stay`]: crate::CloseAnswer::Stay
+    /// [`CloseRequest::proceed`]: crate::CloseRequest::proceed
+    /// [`CloseRequest::ends_app`]: crate::CloseRequest::ends_app
+    pub fn on_close_request(
+        &self,
+        handler: impl Fn(&crate::CloseRequest) -> crate::CloseAnswer + 'static,
+    ) -> &Self {
+        self.closing.set_handler(Rc::new(handler));
+
+        self
+    }
+
+    /// A handle that quits the app from any thread.
     pub fn handle(&self) -> AppHandle {
         AppHandle {
             quit: self.quit.clone(),
         }
     }
 
-    /// Ends the run after the event it is handling.
+    /// Quits after the event it is handling, unless [`on_close_request`](Self::on_close_request) says otherwise.
     pub fn quit(&self) {
         self.handle().quit();
     }

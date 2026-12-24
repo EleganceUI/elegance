@@ -7,7 +7,7 @@ use super::window::WindowId;
 /// Something that happened to a window, or to the program.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    /// The program is asked to end.
+    /// The window system ended the loop: nothing comes after this, and the program ends.
     Quit,
     /// A thread asked for a turn of the loop with the waker.
     Wake,

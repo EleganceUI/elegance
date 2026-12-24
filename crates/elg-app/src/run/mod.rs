@@ -377,6 +377,7 @@ fn begin<'a>(
     let session = Session::begin(platform.as_ref(), desktop)?;
 
     app.quit.store(false, Ordering::SeqCst);
+    app.closing.begin_run();
 
     let pending = std::mem::take(&mut *app.windows.borrow_mut());
 
@@ -473,10 +474,6 @@ impl Run<'_> {
         // ends the run must not wait for an event.
         self.handle_errors();
 
-        if self.app.quit.load(Ordering::SeqCst) {
-            self.quit = true;
-        }
-
         self.poll_changes();
 
         let busy = self.busy(presented_due);
@@ -529,20 +526,7 @@ impl Run<'_> {
             flush_effects();
         }
 
-        if self.app.quit.load(Ordering::SeqCst) {
-            self.quit = true;
-        }
-
-        let closing: Vec<WindowId> = self
-            .live
-            .iter()
-            .filter(|w| w.state.close_requested.replace(false) && !w.closed)
-            .map(|w| w.id)
-            .collect();
-
-        for window in closing {
-            self.close_window(window);
-        }
+        self.close_what_was_asked();
 
         // After everything that can change state in the turn, so that what that disabled lets
         // go, and what follows focus reaches the platform, in this turn.
@@ -793,6 +777,7 @@ impl Run<'_> {
             !w.closed
                 && (((w.dirty || w.state.frame_requested.get()) && self.held_until(w).is_none())
                     || w.state.close_requested.get()
+                    || w.state.close_agreed.get()
                     || w.state.fullscreen.has_requests()
                     || !w.state.chrome.borrow().is_empty()
                     || w.state.title.borrow().is_some()
@@ -809,6 +794,8 @@ impl Run<'_> {
             || crate::attention::has_pending()
             || presented_due
             || self.quit
+            || self.app.quit.load(Ordering::SeqCst)
+            || self.app.closing.agreed_to_quit()
             || has_lifecycle_actions()
             || has_scheduled_effects()
             || elg_core::has_app_errors()

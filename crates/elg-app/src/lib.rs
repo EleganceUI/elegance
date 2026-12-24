@@ -4,6 +4,7 @@ mod accent;
 mod app;
 mod attention;
 mod backend;
+mod closing;
 mod custom_frame;
 mod error;
 mod facts;
@@ -33,6 +34,7 @@ pub use accent::system_accent_color;
 pub use app::{App, AppHandle, FrameClock};
 pub use attention::request_attention;
 pub use backend::{Backend, InlineBackend, OffscreenBackend, Shown, SurfaceBackend};
+pub use closing::{CloseAnswer, CloseRequest};
 pub use elg_platform::{
     GesturePhase, InputEvent, Key, Modifiers, PointerButton, TitleBar, WindowMaterial,
     primary_modifier,
