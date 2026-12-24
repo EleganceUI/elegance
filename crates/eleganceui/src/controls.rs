@@ -3,6 +3,7 @@
 
 use crate::dsl::{ElgChildren, ElgNew, single};
 use crate::images::IntoImage;
+use elg_animation::{KeyframeProperty, KeyframeTimeline};
 use elg_core::throw_usage;
 use elg_geometry::{Axis, HorizontalAlignment, VerticalAlignment};
 use elg_media::{Camera, VideoFeed, VideoPlayer};
@@ -11,13 +12,14 @@ use elg_reactive::{Binding, State};
 use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
-    CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, DisclosureGroup, Grid, GridItem,
-    GridRow, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel, IntoProp, IntoView,
-    Label, LazyHStack, LazyVStack, Link, Menu, MenuButton, MenuItem, NavigationSplitView,
-    NavigationStack, Number, NumberInput, Picker, Progress, RangeSlider, ScrollView, Separator,
-    Slider, StackSeparators, Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea,
-    TextField, Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View,
-    WindowControls, canvas,
+    CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, CubicKeyframe, DisclosureGroup,
+    Grid, GridItem, GridRow, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel,
+    IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link, Menu,
+    MenuButton, MenuItem, MoveKeyframe, NavigationSplitView, NavigationStack, Number, NumberInput,
+    Picker, Progress, RangeSlider, ScrollView, Separator, Slider, SpringKeyframe, StackSeparators,
+    Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, Toggle, VGrid,
+    VSplitView, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
+    keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
 
@@ -818,5 +820,103 @@ impl<T: 'static, S: Into<String>, V: IntoView, F: Fn(&T) -> V + 'static> ElgNew<
 
     fn elg_new((title, cell): (S, F)) -> TableColumn<T> {
         TableColumn::new(title, cell)
+    }
+}
+
+/// `KeyframeTimeline { KeyframeTrack(.offset_y) { ... } }` of the DSL.
+impl ElgNew<()> for KeyframeTimeline {
+    type Out = KeyframeTimeline;
+
+    fn elg_new((): ()) -> KeyframeTimeline {
+        KeyframeTimeline::new()
+    }
+}
+
+impl ElgChildren for KeyframeTimeline {
+    type Out = KeyframeTimeline;
+
+    fn elg_children(self, children: Vec<View>) -> KeyframeTimeline {
+        self.tracks(keyframe_tracks_from_views(children))
+    }
+}
+
+/// `KeyframeTrack(.offset_y) { LinearKeyframe(...); SpringKeyframe(...) }` inside a
+/// `KeyframeTimeline`.
+impl<P: Into<KeyframeProperty>> ElgNew<(P,)> for KeyframeTrack {
+    type Out = KeyframeTrack;
+
+    fn elg_new((property,): (P,)) -> KeyframeTrack {
+        KeyframeTrack::new(property)
+    }
+}
+
+impl ElgChildren for KeyframeTrack {
+    type Out = KeyframeTrack;
+
+    fn elg_children(self, children: Vec<View>) -> KeyframeTrack {
+        self.keyframes(children)
+    }
+}
+
+/// `LinearKeyframe(target, duration: 0.2)` or `LinearKeyframe(target, 0.2)` inside a
+/// `KeyframeTrack`.
+impl<V: Number> ElgNew<(V,)> for LinearKeyframe {
+    type Out = LinearKeyframe;
+
+    fn elg_new((target,): (V,)) -> LinearKeyframe {
+        LinearKeyframe::new(target, 0.25)
+    }
+}
+
+impl<V: Number, D: Number> ElgNew<(V, D)> for LinearKeyframe {
+    type Out = LinearKeyframe;
+
+    fn elg_new((target, duration): (V, D)) -> LinearKeyframe {
+        LinearKeyframe::new(target, duration)
+    }
+}
+
+/// `CubicKeyframe(target, duration: 0.3)` or `CubicKeyframe(target, 0.3)` inside a
+/// `KeyframeTrack`.
+impl<V: Number> ElgNew<(V,)> for CubicKeyframe {
+    type Out = CubicKeyframe;
+
+    fn elg_new((target,): (V,)) -> CubicKeyframe {
+        CubicKeyframe::new(target, 0.25)
+    }
+}
+
+impl<V: Number, D: Number> ElgNew<(V, D)> for CubicKeyframe {
+    type Out = CubicKeyframe;
+
+    fn elg_new((target, duration): (V, D)) -> CubicKeyframe {
+        CubicKeyframe::new(target, duration)
+    }
+}
+
+/// `SpringKeyframe(target, duration: 0.4, spring: .bouncy)` or `SpringKeyframe(target, 0.4)`
+/// inside a `KeyframeTrack`.
+impl<V: Number> ElgNew<(V,)> for SpringKeyframe {
+    type Out = SpringKeyframe;
+
+    fn elg_new((target,): (V,)) -> SpringKeyframe {
+        SpringKeyframe::new(target, 0.4)
+    }
+}
+
+impl<V: Number, D: Number> ElgNew<(V, D)> for SpringKeyframe {
+    type Out = SpringKeyframe;
+
+    fn elg_new((target, duration): (V, D)) -> SpringKeyframe {
+        SpringKeyframe::new(target, duration)
+    }
+}
+
+/// `MoveKeyframe(target)` inside a `KeyframeTrack`.
+impl<V: Number> ElgNew<(V,)> for MoveKeyframe {
+    type Out = MoveKeyframe;
+
+    fn elg_new((target,): (V,)) -> MoveKeyframe {
+        MoveKeyframe::new(target)
     }
 }
