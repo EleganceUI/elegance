@@ -28,8 +28,8 @@ pub(super) struct Input {
     pixels_per_point: f64,
     /// Where the pointer was put: the events of the buttons say where they are.
     at: Cell<(f64, f64)>,
-    /// Whether the left button is held: a move is a drag then, which is an event of its own here.
-    dragging: Cell<bool>,
+    /// Which pointer button is held, so a move sends the matching drag event.
+    held: Cell<Option<PointerButton>>,
     /// Whether the shift key is held, which the events of the keys say.
     shift: Cell<bool>,
 }
@@ -115,7 +115,7 @@ impl Input {
         Ok(Self {
             pixels_per_point,
             at: Cell::new((0.0, 0.0)),
-            dragging: Cell::new(false),
+            held: Cell::new(None),
             shift: Cell::new(false),
         })
     }
@@ -143,16 +143,16 @@ impl Input {
             ));
         }
 
-        post(CGEvent::new_mouse_event(
-            None,
-            if self.dragging.get() {
-                CGEventType::LeftMouseDragged
-            } else {
-                CGEventType::MouseMoved
-            },
-            self.point(),
-            CGMouseButton::Left,
-        ))
+        let (kind, which) = match self.held.get() {
+            Some(PointerButton::Left) => (CGEventType::LeftMouseDragged, CGMouseButton::Left),
+            Some(PointerButton::Right) => (CGEventType::RightMouseDragged, CGMouseButton::Right),
+            Some(PointerButton::Middle | PointerButton::Other) => {
+                (CGEventType::OtherMouseDragged, CGMouseButton::Center)
+            }
+            None => (CGEventType::MouseMoved, CGMouseButton::Left),
+        };
+
+        post(CGEvent::new_mouse_event(None, kind, self.point(), which))
     }
 
     pub(super) fn button(&self, button: PointerButton, pressed: bool) -> Result<(), Error> {
@@ -174,8 +174,10 @@ impl Input {
             ),
         };
 
-        if button == PointerButton::Left {
-            self.dragging.set(pressed);
+        if pressed {
+            self.held.set(Some(button));
+        } else if self.held.get() == Some(button) {
+            self.held.set(None);
         }
 
         post(CGEvent::new_mouse_event(
