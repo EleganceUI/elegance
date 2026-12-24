@@ -649,3 +649,98 @@ fn a_multiplying_colour_that_is_not_a_number_multiplies_by_white() {
 
     assert_eq!(rect_of(&commands[0]).fill, style(red()));
 }
+
+#[test]
+fn skew_and_flip_produce_the_expected_layer_matrices() {
+    let commands = paint(&square().skew_effect(45.0, 0.0));
+    let transform = only_layer(&commands).transform.expect("a skew layer");
+
+    assert!(near(transform.a, 1.0) && near(transform.b, 0.0));
+    assert!(near(transform.c, 1.0) && near(transform.d, 1.0));
+    assert_eq!(transform.pivot, Point::new(20.0, 10.0));
+
+    let commands = paint(&square().skew_y(45.0));
+    let transform = only_layer(&commands).transform.expect("a vertical skew");
+
+    assert!(near(transform.a, 1.0) && near(transform.b, 1.0));
+    assert!(near(transform.c, 0.0) && near(transform.d, 1.0));
+
+    let commands = paint(&square().skew_effect_with(45.0, 0.0, |options| {
+        options.anchor(UnitPoint::new(0.0, 0.0))
+    }));
+    let transform = only_layer(&commands).transform.expect("anchored skew");
+
+    assert_eq!(transform.pivot, Point::new(0.0, 0.0));
+
+    let commands = paint(&square().flip_horizontal());
+    let transform = only_layer(&commands).transform.expect("horizontal flip");
+
+    assert_eq!((transform.a, transform.d), (-1.0, 1.0));
+
+    let commands = paint(&square().flip_vertical());
+    let transform = only_layer(&commands).transform.expect("vertical flip");
+
+    assert_eq!((transform.a, transform.d), (1.0, -1.0));
+}
+
+#[test]
+fn transform_effect_supports_arbitrary_2d_affine_matrices_and_handles_edge_cases() {
+    use elg_geometry::Transform2D;
+
+    // Pure translation skips the offscreen layer and translates commands directly.
+    let commands = paint(&square().transform_effect(Transform2D::translation(10.0, 5.0)));
+
+    assert_eq!(rect_of(&commands[0]).rect, Rect::new(10.0, 5.0, 40.0, 20.0));
+
+    // Singular matrix draws nothing instead of emitting a degenerate quad.
+    assert!(paint(&square().transform_effect(Transform2D::scale(0.0, 1.0))).is_empty());
+
+    // Non-finite matrix falls back to identity.
+    let nan_matrix = Transform2D::from_matrix(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0);
+    let commands = paint(&square().transform_effect(nan_matrix));
+
+    assert_eq!(rect_of(&commands[0]).rect, Rect::new(0.0, 0.0, 40.0, 20.0));
+
+    // Combined matrix + translation shifts commands and pivot together.
+    let combo = Transform2D::skew(45.0, 0.0).translated(10.0, 5.0);
+    let commands = paint(&square().transform_effect(combo));
+    let layer = only_layer(&commands);
+    let transform = layer.transform.expect("a transform");
+
+    assert!(near(transform.c, 1.0));
+    assert_eq!(transform.pivot, Point::new(30.0, 15.0));
+    assert_eq!(
+        rect_of(&layer.children[0]).rect,
+        Rect::new(10.0, 5.0, 40.0, 20.0)
+    );
+}
+
+#[test]
+fn skew_and_transform_effects_animate_with_state() {
+    use elg_geometry::Transform2D;
+
+    let tree = TreeRef::new();
+    let skew = State::new(0.0_f32);
+    let view = square().skew_x(skew);
+    let mounted = Mount::new(&tree, &view, EnvironmentValues::new());
+
+    tree.size_that_fits(mounted.root(), ProposedSize::unspecified());
+    tree.place(
+        mounted.root(),
+        Point::default(),
+        ProposedSize::unspecified(),
+    );
+
+    let initial = tree.paint(mounted.root(), 1.0).commands;
+    assert!(matches!(initial[0], Command::Rect(_)));
+
+    let _ = tree.take_changed();
+    skew.set(30.0);
+    flush_effects();
+    assert!(tree.take_changed());
+
+    let skewed = tree.paint(mounted.root(), 1.0).commands;
+    let transform = only_layer(&skewed).transform.expect("skew layer");
+    let expected = Transform2D::skew(30.0, 0.0);
+    assert!(near(transform.c, expected.c));
+}

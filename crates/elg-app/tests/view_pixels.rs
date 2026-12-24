@@ -653,3 +653,39 @@ fn the_same_rectangle_clipped_twice_keeps_the_enclosing_radius_as_the_c_plus_plu
     assert_colour(&pixels, 14, 6, rgb(red()), "inside the enclosing radius");
     assert_colour(&pixels, 32, 24, rgb(red()), "the middle");
 }
+
+#[test]
+fn a_skewed_view_shears_about_its_centre() {
+    let Some(context) = context() else {
+        return;
+    };
+    // 20 by 20 centred at (32, 24): (22, 14) to (42, 34).
+    // Skewing X by 45 degrees about (32, 24) maps y = 16 (dy = -8) by dx = -8 to x = [14..34],
+    // and y = 32 (dy = +8) by dx = +8 to x = [30..50].
+    let view = Rectangle.fill(red()).frame(20.0, 20.0).skew_x(45.0);
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 32, 24, rgb(red()), "the centre stays put");
+    assert_colour(&pixels, 18, 16, rgb(red()), "top shifts left");
+    assert_colour(&pixels, 46, 32, rgb(red()), "bottom shifts right");
+    assert_colour(&pixels, 38, 16, background(), "old top-right is empty");
+    assert_colour(&pixels, 24, 32, background(), "old bottom-left is empty");
+}
+
+#[test]
+fn a_flipped_view_mirrors_its_content_horizontally() {
+    let Some(context) = context() else {
+        return;
+    };
+    // Left half red, right half blue inside a 40 by 20 box centred at (32, 24).
+    // Flipped horizontally: left half becomes blue, right half becomes red.
+    let view = HStack::new()
+        .spacing(0.0)
+        .child(Rectangle.fill(red()).frame(20.0, 20.0))
+        .child(Rectangle.fill(blue()).frame(20.0, 20.0))
+        .flip_horizontal();
+    let pixels = render(&context, &view);
+
+    assert_colour(&pixels, 22, 24, rgb(blue()), "left side is now blue");
+    assert_colour(&pixels, 42, 24, rgb(red()), "right side is now red");
+}

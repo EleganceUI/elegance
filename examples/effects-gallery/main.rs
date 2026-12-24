@@ -1,11 +1,21 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-// Effects: frosted glass (backdrop blur), blur, color adjustments, blend modes, shadows (layered,
-// spread, inner), gradients, rotation and scale, and masks. (The Rust version of effects-cpp.)
+// Effects gallery: frosted glass (backdrop blur), blur, color adjustments, blend modes, shadows
+// (layered, spread, inner), gradients, 2D transforms (rotation, scale, skew, flip, affine matrix),
+// and masks, laid out responsively with `TabView` and `HFlow`.
 
 use std::process::ExitCode;
 
 use eleganceui::prelude::*;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GalleryTab {
+    All,
+    GlassAndBlur,
+    ColorAndBlend,
+    ShadowsAndGradients,
+    TransformsAndMasks,
+}
 
 // Something colorful to put effects over.
 fn backdrop() -> impl IntoView {
@@ -36,6 +46,7 @@ fn section(title: &str, content: impl IntoView) -> impl IntoView {
             Text(title).font(.headline)
             { content }
         }
+        .frame(max_width: .infinity, alignment: .leading)
     }
 }
 
@@ -66,7 +77,7 @@ fn materials() -> impl IntoView {
                 }
                 .padding(14)
             }
-            .frame(height: 140)
+            .frame(max_width: .infinity, height: 140)
             .corner_radius(16)
         },
     )
@@ -78,10 +89,13 @@ fn blur() -> impl IntoView {
         "Blur",
         elg! {
             VStack(spacing: 8) {
-                { backdrop() }.frame(height: 110).corner_radius(16).blur(radius)
-                HStack {
-                    Text("Radius")
-                    Slider(radius,min: 0, max: 30)
+                { backdrop() }
+                    .frame(max_width: .infinity, height: 110)
+                    .corner_radius(16)
+                    .blur(radius)
+                HStack(spacing: 12) {
+                    Text("Radius: {radius:.0} pt").frame(width: 100, alignment: .leading)
+                    Slider(radius, min: 0, max: 30)
                 }
             }
         },
@@ -102,7 +116,7 @@ fn color_adjustments() -> impl IntoView {
     section(
         "Color adjustments",
         elg! {
-            HStack(spacing: 12) {
+            HFlow(spacing: 14, line_spacing: 14) {
                 { caption(tile(), "original") }
                 { caption(tile().grayscale(1), "grayscale") }
                 { caption(tile().sepia(1), "sepia") }
@@ -138,23 +152,19 @@ fn blend_modes() -> impl IntoView {
     section(
         "Blend modes",
         elg! {
-            VStack(spacing: 10) {
-                HStack(spacing: 10) {
-                    { blend_sample(Normal, "normal") }
-                    { blend_sample(Multiply, "multiply") }
-                    { blend_sample(Screen, "screen") }
-                    { blend_sample(Overlay, "overlay") }
-                    { blend_sample(Darken, "darken") }
-                    { blend_sample(Lighten, "lighten") }
-                }
-                HStack(spacing: 10) {
-                    { blend_sample(ColorDodge, "dodge") }
-                    { blend_sample(ColorBurn, "burn") }
-                    { blend_sample(SoftLight, "soft light") }
-                    { blend_sample(Difference, "difference") }
-                    { blend_sample(Hue, "hue") }
-                    { blend_sample(Luminosity, "luminosity") }
-                }
+            HFlow(spacing: 12, line_spacing: 12) {
+                { blend_sample(Normal, "normal") }
+                { blend_sample(Multiply, "multiply") }
+                { blend_sample(Screen, "screen") }
+                { blend_sample(Overlay, "overlay") }
+                { blend_sample(Darken, "darken") }
+                { blend_sample(Lighten, "lighten") }
+                { blend_sample(ColorDodge, "dodge") }
+                { blend_sample(ColorBurn, "burn") }
+                { blend_sample(SoftLight, "soft light") }
+                { blend_sample(Difference, "difference") }
+                { blend_sample(Hue, "hue") }
+                { blend_sample(Luminosity, "luminosity") }
             }
         },
     )
@@ -165,7 +175,7 @@ fn shadows() -> impl IntoView {
     section(
         "Shadows",
         elg! {
-            HStack(spacing: 22) {
+            HFlow(spacing: 22, line_spacing: 18) {
                 {
                     caption(
                         card()
@@ -188,6 +198,7 @@ fn shadows() -> impl IntoView {
                 }
             }
             .padding(18)
+            .frame(max_width: .infinity, alignment: .leading)
             .background_in(Color::hex(0xF4F5F8), RoundedRectangle(16))
         },
     )
@@ -201,7 +212,7 @@ fn gradients() -> impl IntoView {
     section(
         "Gradients",
         elg! {
-            HStack(spacing: 12) {
+            HFlow(spacing: 16, line_spacing: 14) {
                 { caption(Circle().fill(AngularGradient::colors(rainbow)).frame(64, 64), "angular") }
                 {
                     caption(
@@ -224,12 +235,14 @@ fn gradients() -> impl IntoView {
 
 fn transforms_and_masks() -> impl IntoView {
     let turned = State::new(false);
+    let skewed = State::new(false);
+    let warped = State::new(false);
     let fade = LinearGradient::colors([Color::BLACK, Color::CLEAR])
         .from_to(UnitPoint::LEADING, UnitPoint::TRAILING);
     section(
-        "Rotation, scale, masks",
+        "Transforms & masks",
         elg! {
-            HStack(spacing: 22) {
+            HFlow(spacing: 22, line_spacing: 18) {
                 {
                     caption(
                         RoundedRectangle(12)
@@ -242,6 +255,44 @@ fn transforms_and_masks() -> impl IntoView {
                     )
                 }
                 { caption(Text("Wide").font(Font::platform(28.0, .bold)).scale_effect_xy(1.6, 0.8), "scale_effect") }
+                {
+                    caption(
+                        RoundedRectangle(12)
+                            .fill(LinearGradient::colors([Color::hex(0xFF8A5B), Color::hex(0xFF5F6D)]))
+                            .overlay(Text("Skew").foreground_style(.white))
+                            .frame(68, 56)
+                            .skew_x(move || if skewed.get() { -20.0 } else { 20.0 })
+                            .on_click(move |_| with_animation(Animation::spring(0.45, 0.8), move || skewed.set(!skewed.get()))),
+                        "skew_effect",
+                    )
+                }
+                {
+                    caption(
+                        RoundedRectangle(12)
+                            .fill(LinearGradient::colors([Color::hex(0x7B5BFF), Color::hex(0x3EA6FF)]))
+                            .overlay(Text("Flip").foreground_style(.white))
+                            .frame(64, 56)
+                            .flip_horizontal(),
+                        "flip_horizontal",
+                    )
+                }
+                {
+                    caption(
+                        RoundedRectangle(12)
+                            .fill(LinearGradient::colors([Color::hex(0xFFC371), Color::hex(0xFF5F6D)]))
+                            .overlay(Text("2D").foreground_style(.white))
+                            .frame(64, 56)
+                            .transform_effect(move || {
+                                if warped.get() {
+                                    Transform2D::skew(-14.0, 6.0).rotated(10.0)
+                                } else {
+                                    Transform2D::skew(14.0, -6.0).rotated(-10.0)
+                                }
+                            })
+                            .on_click(move |_| with_animation(Animation::smooth(0.35), move || warped.set(!warped.get()))),
+                        "transform_effect",
+                    )
+                }
                 { caption(backdrop().frame(150, 64).clipped().mask(fade), "gradient mask") }
                 { caption(backdrop().frame(64, 64).clipped().mask(Image("heart").font(Font::platform(60.0, .regular))), "icon mask") }
                 { caption(backdrop().frame(120, 64).clipped().compositing_group().opacity(0.4), "group opacity") }
@@ -251,29 +302,167 @@ fn transforms_and_masks() -> impl IntoView {
 }
 
 #[component]
-fn Effects() -> impl IntoView {
-    elg! {
-        ScrollView {
-            HStack(alignment: .top, spacing: 32) {
-                VStack(alignment: .leading, spacing: 26) {
-                    { materials() }
-                    { blur() }
-                    { gradients() }
+fn TransformPlayground() -> impl IntoView {
+    let rotation = State::new(0.0f32);
+    let skew_x = State::new(12.0f32);
+    let skew_y = State::new(0.0f32);
+    let scale = State::new(1.0f32);
+    let flip_h = State::new(false);
+    let flip_v = State::new(false);
+
+    let reset = move || {
+        with_animation(Animation::smooth(0.25), || {
+            rotation.set(0.0);
+            skew_x.set(0.0);
+            skew_y.set(0.0);
+            scale.set(1.0);
+            flip_h.set(false);
+            flip_v.set(false);
+        });
+    };
+
+    section(
+        "Interactive 2D transform playground",
+        elg! {
+            HFlow(spacing: 24, line_spacing: 20) {
+                ZStack {
+                    RoundedRectangle(16)
+                        .fill(LinearGradient::colors([Color::hex(0x3EA6FF), Color::hex(0x7B5BFF)]))
+                        .overlay(
+                            elg! {
+                                VStack(spacing: 4) {
+                                    Image("sparkle").font(Font::platform(24.0, .regular)).foreground_style(.white)
+                                    Text("Transform2D").font(.headline).foreground_style(.white)
+                                }
+                            },
+                        )
+                        .frame(150, 96)
+                        .transform_effect(move || {
+                            let sx = scale.get() * if flip_h.get() { -1.0 } else { 1.0 };
+                            let sy = scale.get() * if flip_v.get() { -1.0 } else { 1.0 };
+
+                            Transform2D::scale(sx, sy)
+                                .skewed(skew_x.get(), skew_y.get())
+                                .rotated(rotation.get())
+                        })
                 }
-                VStack(alignment: .leading, spacing: 26) {
-                    { color_adjustments() }
-                    { blend_modes() }
-                    { shadows() }
-                    { transforms_and_masks() }
+                .frame(280, 180)
+                .background_in(.surface, RoundedRectangle(14))
+                .corner_radius(14)
+                .overlay(Shape::rounded_rectangle(14.0).stroke_border(.outline, 1.0))
+
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 10) {
+                        Text("Rotate: {rotation:.0}°").frame(width: 110, alignment: .leading)
+                        Slider(rotation, min: -180, max: 180).frame(width: 200)
+                    }
+                    HStack(spacing: 10) {
+                        Text("Skew X: {skew_x:.0}°").frame(width: 110, alignment: .leading)
+                        Slider(skew_x, min: -45, max: 45).frame(width: 200)
+                    }
+                    HStack(spacing: 10) {
+                        Text("Skew Y: {skew_y:.0}°").frame(width: 110, alignment: .leading)
+                        Slider(skew_y, min: -45, max: 45).frame(width: 200)
+                    }
+                    HStack(spacing: 10) {
+                        Text("Scale: {scale:.2}x").frame(width: 110, alignment: .leading)
+                        Slider(scale, min: 0.5, max: 1.5).frame(width: 200)
+                    }
+                    HStack(spacing: 16) {
+                        Toggle("Flip H", flip_h)
+                        Toggle("Flip V", flip_v)
+                        Button("Reset", reset).button_style(BorderedButtonStyle)
+                    }
                 }
             }
-            .padding(24)
+        },
+    )
+}
+
+fn page(content: impl IntoView) -> impl IntoView {
+    let content = content.into_view();
+    elg! {
+        ScrollView {
+            { content }
+                .padding(24)
+                .frame(max_width: .infinity, alignment: .top_leading)
+        }
+    }
+}
+
+#[component]
+fn Effects() -> impl IntoView {
+    let tab = State::new(GalleryTab::All);
+
+    elg! {
+        TabView(tab) {
+            Tab(GalleryTab::All, "All") {
+                {
+                    page(elg! {
+                        VStack(alignment: .leading, spacing: 26) {
+                            { materials() }
+                            { blur() }
+                            { color_adjustments() }
+                            { blend_modes() }
+                            { shadows() }
+                            { gradients() }
+                            { transforms_and_masks() }
+                            TransformPlayground()
+                        }
+                    })
+                }
+            }
+            Tab(GalleryTab::GlassAndBlur, "Glass & Blur") {
+                {
+                    page(elg! {
+                        VStack(alignment: .leading, spacing: 26) {
+                            { materials() }
+                            { blur() }
+                        }
+                    })
+                }
+            }
+            Tab(GalleryTab::ColorAndBlend, "Color & Blend") {
+                {
+                    page(elg! {
+                        VStack(alignment: .leading, spacing: 26) {
+                            { color_adjustments() }
+                            { blend_modes() }
+                        }
+                    })
+                }
+            }
+            Tab(GalleryTab::ShadowsAndGradients, "Shadows & Gradients") {
+                {
+                    page(elg! {
+                        VStack(alignment: .leading, spacing: 26) {
+                            { shadows() }
+                            { gradients() }
+                        }
+                    })
+                }
+            }
+            Tab(GalleryTab::TransformsAndMasks, "Transforms & Masks") {
+                {
+                    page(elg! {
+                        VStack(alignment: .leading, spacing: 26) {
+                            TransformPlayground()
+                            { transforms_and_masks() }
+                        }
+                    })
+                }
+            }
         }
     }
 }
 
 fn main() -> Result<ExitCode, Error> {
     App::new()
-        .window(WindowDesc::new("Effects").size(1240, 900), Effects)
+        .window(
+            WindowDesc::new("Effects")
+                .size(1040, 780)
+                .min_size(480.0, 420.0),
+            Effects,
+        )
         .run()
 }

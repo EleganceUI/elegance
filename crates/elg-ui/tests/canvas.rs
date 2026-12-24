@@ -267,3 +267,43 @@ fn the_whole_frame_of_a_canvas_is_hit() {
     assert!(!window.path_at(5.0, 5.0).is_empty());
     assert!(GraphicsContext::time() >= 0.0);
 }
+
+#[test]
+fn canvas_transforms_wrap_drawing_and_avoid_layers_for_pure_translations() {
+    use elg_geometry::Transform2D;
+
+    let window = Window::fill(
+        canvas(|context| {
+            context.with_transform(Transform2D::translation(5.0, 7.0), |ctx| {
+                ctx.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), black());
+            });
+            context.with_transform(Transform2D::skew(45.0, 0.0), |ctx| {
+                ctx.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), black());
+            });
+            // Singular transforms draw nothing.
+            context.with_transform(Transform2D::scale(0.0, 1.0), |ctx| {
+                ctx.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), black());
+            });
+        })
+        .frame(40.0, 30.0),
+    );
+    let drawn = commands(&window, 1.0);
+    let frame = window.tree.frame(window.root).unwrap();
+
+    assert_eq!(drawn.len(), 2, "{drawn:?}");
+
+    let Command::Rect(translated) = &drawn[0] else {
+        panic!("pure translation should not allocate a layer: {drawn:?}");
+    };
+    assert_eq!(
+        translated.rect,
+        Rect::new(frame.x + 5.0, frame.y + 7.0, 10.0, 10.0)
+    );
+
+    let Command::Layer(skewed) = &drawn[1] else {
+        panic!("skew should emit a transformed layer: {drawn:?}");
+    };
+    let transform = skewed.transform.expect("layer transform");
+    assert!((transform.c - 1.0).abs() < 1e-4);
+    assert_eq!(transform.pivot, Point::new(frame.x, frame.y));
+}

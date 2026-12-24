@@ -356,12 +356,20 @@ impl Path {
     /// A copy scaled by `(sx, sy)` and then moved by `(dx, dy)`. A negative scale mirrors the
     /// path and reverses its winding.
     pub fn transformed(&self, sx: f32, sy: f32, dx: f32, dy: f32) -> Path {
-        let map = |p: Point| Point::new(p.x * sx + dx, p.y * sy + dy);
+        self.transform(crate::Transform2D::from_matrix(sx, 0.0, 0.0, sy, dx, dy))
+    }
+
+    /// A copy with every control point mapped through `transform`.
+    pub fn transform(&self, transform: crate::Transform2D) -> Path {
         Path {
             verbs: self.verbs.clone(),
-            points: self.points.iter().map(|&p| map(p)).collect(),
-            start: map(self.start),
-            current: map(self.current),
+            points: self
+                .points
+                .iter()
+                .map(|&p| transform.apply_point(p))
+                .collect(),
+            start: transform.apply_point(self.start),
+            current: transform.apply_point(self.current),
             open: self.open,
         }
     }
@@ -505,5 +513,14 @@ mod tests {
         let moved = path.transformed(2.0, -1.0, 10.0, 0.0);
         assert_eq!(moved.current_point(), p(16.0, -4.0));
         assert_eq!(moved.segments().next(), Some(Segment::Move(p(12.0, -2.0))));
+    }
+
+    #[test]
+    fn transform_applies_full_2d_affine_matrix_to_paths() {
+        let mut path = Path::new();
+        path.move_to(p(0.0, 0.0)).line_to(p(0.0, 10.0));
+        let skewed = path.transform(crate::Transform2D::skew(45.0, 0.0).translated(2.0, 3.0));
+        let end = skewed.current_point();
+        assert!(near(end, p(12.0, 13.0)));
     }
 }
