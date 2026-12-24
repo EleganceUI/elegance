@@ -5,7 +5,7 @@ use crate::events::{HoverDelay, PointerStyle};
 use crate::styles::theme::{ColorScheme, Theme, ThemeColor};
 use crate::styles::tokens::TokenSet;
 use crate::text::font::{Font, Weight};
-use elg_geometry::{EdgeInsets, Size};
+use elg_geometry::{EdgeInsets, Size, Transform2D};
 use elg_paint::{
     AngularGradient, BackdropFill, Color, EllipticalGradient, LinearGradient, RadialGradient,
     ShapeStyle,
@@ -186,6 +186,7 @@ closure_props!(
     HoverDelay,
     PointerStyle,
     TokenSet,
+    Transform2D,
     Option<f32>,
 );
 

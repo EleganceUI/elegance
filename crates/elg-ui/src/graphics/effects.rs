@@ -11,7 +11,7 @@ use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, Interpolate};
-use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
+use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size, Transform2D};
 use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, UnitPoint};
 use elg_render::display::{BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer};
 
@@ -51,7 +51,9 @@ pub struct Effects {
     pub compositing_group: bool,
     pub rotation: Option<Prop<f32>>,
     pub scale: Option<(Prop<f32>, Prop<f32>)>,
-    /// What rotation and scale turn about.
+    pub skew: Option<(Prop<f32>, Prop<f32>)>,
+    pub transform: Option<Prop<Transform2D>>,
+    /// What rotation, scale, skew, and transform turn about.
     pub anchor: UnitPoint,
 }
 
@@ -166,6 +168,9 @@ struct EffectElement {
     rotation: Animated<f32>,
     scale_x: Animated<f32>,
     scale_y: Animated<f32>,
+    skew_x: Animated<f32>,
+    skew_y: Animated<f32>,
+    transform: Animated<Transform2D>,
 }
 
 /// The animated values of an effect, at the time of a frame.
@@ -179,6 +184,9 @@ struct Shown {
     rotation: f32,
     scale_x: f32,
     scale_y: f32,
+    skew_x: f32,
+    skew_y: f32,
+    transform: Transform2D,
 }
 
 impl EffectElement {
@@ -192,6 +200,9 @@ impl EffectElement {
             rotation: self.rotation.current(),
             scale_x: self.scale_x.current(),
             scale_y: self.scale_y.current(),
+            skew_x: self.skew_x.current(),
+            skew_y: self.skew_y.current(),
+            transform: self.transform.current(),
         }
     }
 
@@ -206,30 +217,51 @@ impl EffectElement {
             || self.rotation.animating()
             || self.scale_x.animating()
             || self.scale_y.animating()
+            || self.skew_x.animating()
+            || self.skew_y.animating()
+            || self.transform.animating()
     }
 
     fn content(layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
         layout.children(id).first().copied()
     }
 
-    /// Rotation and scale about the anchor, which moves with the offset; none when there is
-    /// neither.
-    fn layer_transform(&self, shown: &Shown, frame: Rect) -> Option<LayerTransform> {
-        if shown.rotation == 0.0 && shown.scale_x == 1.0 && shown.scale_y == 1.0 {
+    /// Pivot point in drawn coordinates, moving with `shown.offset`.
+    fn pivot(&self, shown: &Shown, frame: Rect) -> Point {
+        Point::new(
+            frame.x + shown.offset.x + self.anchor.x * frame.width,
+            frame.y + shown.offset.y + self.anchor.y * frame.height,
+        )
+    }
+
+    /// Combined 2D affine transform of scale, skew, rotation, and any explicit `Transform2D`;
+    /// none when all are identity.
+    fn combined_transform(&self, shown: &Shown) -> Option<Transform2D> {
+        if shown.rotation == 0.0
+            && shown.scale_x == 1.0
+            && shown.scale_y == 1.0
+            && shown.skew_x == 0.0
+            && shown.skew_y == 0.0
+            && shown.transform.is_identity()
+        {
             return None;
         }
 
-        let pivot = Point::new(
-            frame.x + shown.offset.x + self.anchor.x * frame.width,
-            frame.y + shown.offset.y + self.anchor.y * frame.height,
-        );
+        let mut matrix = Transform2D::scale(shown.scale_x, shown.scale_y);
 
-        Some(LayerTransform::rotate_scale(
-            shown.rotation,
-            shown.scale_x,
-            shown.scale_y,
-            pivot,
-        ))
+        if shown.skew_x != 0.0 || shown.skew_y != 0.0 {
+            matrix = matrix.skewed(shown.skew_x, shown.skew_y);
+        }
+
+        if shown.rotation != 0.0 {
+            matrix = matrix.rotated(shown.rotation);
+        }
+
+        if !shown.transform.is_identity() {
+            matrix = matrix.then(shown.transform);
+        }
+
+        Some(matrix)
     }
 
     fn color_matrix(&self, shown: &Shown) -> Option<ColorMatrix> {
@@ -247,20 +279,44 @@ impl EffectElement {
         frame: Rect,
         list: &mut DisplayList,
     ) {
-        let mut transform = self.layer_transform(shown, frame);
+        let mut transform: Option<LayerTransform> = None;
 
-        if let Some(layer) = transform {
-            if shown.scale_x == 0.0 || shown.scale_y == 0.0 {
+        if let Some(combined) = self.combined_transform(shown) {
+            if shown.scale_x == 0.0
+                || shown.scale_y == 0.0
+                || !combined.is_finite()
+                || combined.determinant().abs() <= 1e-12
+            {
                 return;
             }
 
+            let pivot = self.pivot(shown, frame);
+
             // A uniform scale stays sharp, and is made in the commands, when it can be.
-            let uniform = shown.rotation == 0.0 && shown.scale_x == shown.scale_y;
+            let uniform_scale_only = shown.rotation == 0.0
+                && shown.skew_x == 0.0
+                && shown.skew_y == 0.0
+                && shown.transform.is_identity()
+                && shown.scale_x == shown.scale_y
+                && shown.scale_x > 0.0;
 
-            if uniform && shown.scale_x > 0.0 && !contains_scroll(&commands) {
-                scaled(&mut commands, shown.scale_x, layer.pivot);
+            if uniform_scale_only && !contains_scroll(&commands) {
+                scaled(&mut commands, shown.scale_x, pivot);
+            } else {
+                if combined.tx != 0.0 || combined.ty != 0.0 {
+                    translate(&mut commands, combined.tx, combined.ty);
+                }
 
-                transform = None;
+                let pure_translation = combined.a == 1.0
+                    && combined.b == 0.0
+                    && combined.c == 0.0
+                    && combined.d == 1.0;
+
+                if !pure_translation {
+                    let shifted_pivot = Point::new(pivot.x + combined.tx, pivot.y + combined.ty);
+
+                    transform = Some(LayerTransform::from_transform(combined, shifted_pivot));
+                }
             }
         }
 
@@ -494,6 +550,29 @@ impl ElementKind for EffectElement {
             out.property("rotation", format!("{:.1}°", shown.rotation));
         }
 
+        if shown.skew_x != 0.0
+            || shown.skew_y != 0.0
+            || *self.skew_x.target() != 0.0
+            || *self.skew_y.target() != 0.0
+        {
+            out.property(
+                "skew",
+                format!("{:.1}°, {:.1}°", shown.skew_x, shown.skew_y),
+            );
+        }
+
+        if !shown.transform.is_identity() || !self.transform.target().is_identity() {
+            let t = shown.transform;
+
+            out.property(
+                "transform",
+                format!(
+                    "[{:.2}, {:.2}, {:.2}, {:.2}, {:.1}, {:.1}]",
+                    t.a, t.b, t.c, t.d, t.tx, t.ty
+                ),
+            );
+        }
+
         if self.blend != BlendMode::default() {
             out.property("blend", format!("{:?}", self.blend));
         }
@@ -505,6 +584,9 @@ impl ElementKind for EffectElement {
             || self.rotation.animating()
             || self.scale_x.animating()
             || self.scale_y.animating()
+            || self.skew_x.animating()
+            || self.skew_y.animating()
+            || self.transform.animating()
         {
             out.badges.animating = true;
         }
@@ -737,6 +819,9 @@ impl ViewNode for Effected {
             rotation: Animated::new(0.0),
             scale_x: Animated::new(1.0),
             scale_y: Animated::new(1.0),
+            skew_x: Animated::new(0.0),
+            skew_y: Animated::new(0.0),
+            transform: Animated::new(Transform2D::IDENTITY),
         });
 
         if let Some((radius, _)) = &effects.blur {
@@ -799,6 +884,31 @@ impl ViewNode for Effected {
             context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
                 glide(&mut effect.scale_y, finite_or(y, 1.0), animation)
             });
+        }
+
+        if let Some((x, y)) = &effects.skew {
+            context.bind_animated(id, x.clone(), |effect: &mut EffectElement, x, animation| {
+                glide(&mut effect.skew_x, finite_or(x, 0.0), animation)
+            });
+            context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
+                glide(&mut effect.skew_y, finite_or(y, 0.0), animation)
+            });
+        }
+
+        if let Some(transform) = &effects.transform {
+            context.bind_animated(
+                id,
+                transform.clone(),
+                |effect: &mut EffectElement, transform, animation| {
+                    let transform = if transform.is_finite() {
+                        transform
+                    } else {
+                        Transform2D::IDENTITY
+                    };
+
+                    glide(&mut effect.transform, transform, animation)
+                },
+            );
         }
 
         if let Some((x, y)) = &effects.offset {
@@ -1213,6 +1323,71 @@ pub trait EffectsExt: IntoView + Sized {
             self,
             Effects {
                 scale: Some((x.into_prop(), y.into_prop())),
+                anchor: options(AnchorOptions::default()).anchor,
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Skews (shears) what the view draws by `x_degrees` horizontally and `y_degrees` vertically
+    /// about its centre, without changing its layout or where it is hit.
+    fn skew_effect(self, x_degrees: impl IntoProp<f32>, y_degrees: impl IntoProp<f32>) -> View {
+        self.skew_effect_with(x_degrees, y_degrees, |options| options)
+    }
+
+    /// The same, about the point `options` say.
+    fn skew_effect_with(
+        self,
+        x_degrees: impl IntoProp<f32>,
+        y_degrees: impl IntoProp<f32>,
+        options: impl FnOnce(AnchorOptions) -> AnchorOptions,
+    ) -> View {
+        effected(
+            self,
+            Effects {
+                skew: Some((x_degrees.into_prop(), y_degrees.into_prop())),
+                anchor: options(AnchorOptions::default()).anchor,
+                ..Effects::default()
+            },
+        )
+    }
+
+    /// Skews what the view draws horizontally by `degrees` about its centre.
+    fn skew_x(self, degrees: impl IntoProp<f32>) -> View {
+        self.skew_effect(degrees, 0.0)
+    }
+
+    /// Skews what the view draws vertically by `degrees` about its centre.
+    fn skew_y(self, degrees: impl IntoProp<f32>) -> View {
+        self.skew_effect(0.0, degrees)
+    }
+
+    /// Mirrors what the view draws horizontally about its centre.
+    fn flip_horizontal(self) -> View {
+        self.scale_effect_xy(-1.0, 1.0)
+    }
+
+    /// Mirrors what the view draws vertically about its centre.
+    fn flip_vertical(self) -> View {
+        self.scale_effect_xy(1.0, -1.0)
+    }
+
+    /// Applies a 2D affine `transform` to what the view draws about its centre, without changing
+    /// its layout or where it is hit.
+    fn transform_effect(self, transform: impl IntoProp<Transform2D>) -> View {
+        self.transform_effect_with(transform, |options| options)
+    }
+
+    /// The same, about the point `options` say.
+    fn transform_effect_with(
+        self,
+        transform: impl IntoProp<Transform2D>,
+        options: impl FnOnce(AnchorOptions) -> AnchorOptions,
+    ) -> View {
+        effected(
+            self,
+            Effects {
+                transform: Some(transform.into_prop()),
                 anchor: options(AnchorOptions::default()).anchor,
                 ..Effects::default()
             },

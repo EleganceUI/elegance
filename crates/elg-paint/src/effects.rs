@@ -100,6 +100,37 @@ impl LayerTransform {
         }
     }
 
+    /// A skew (shear) by `x_degrees` along X and `y_degrees` along Y, about `pivot`.
+    pub fn skew(x_degrees: f32, y_degrees: f32, pivot: elg_geometry::Point) -> Self {
+        Self::from_transform(elg_geometry::Transform2D::skew(x_degrees, y_degrees), pivot)
+    }
+
+    /// A layer transform from the linear 2x2 part of `transform`, applied about `pivot`.
+    pub fn from_transform(
+        transform: elg_geometry::Transform2D,
+        pivot: elg_geometry::Point,
+    ) -> Self {
+        Self {
+            a: transform.a,
+            b: transform.b,
+            c: transform.c,
+            d: transform.d,
+            pivot,
+        }
+    }
+
+    /// Whether every entry and the pivot are finite.
+    pub fn is_finite(&self) -> bool {
+        [self.a, self.b, self.c, self.d, self.pivot.x, self.pivot.y]
+            .iter()
+            .all(|v| v.is_finite())
+    }
+
+    /// The determinant of the linear 2x2 matrix (`a * d - b * c`).
+    pub fn determinant(&self) -> f32 {
+        self.a * self.d - self.b * self.c
+    }
+
     /// Where `point` goes.
     pub fn apply(&self, point: elg_geometry::Point) -> elg_geometry::Point {
         let (x, y) = (point.x - self.pivot.x, point.y - self.pivot.y);
@@ -107,6 +138,35 @@ impl LayerTransform {
             self.pivot.x + self.a * x + self.c * y,
             self.pivot.y + self.b * x + self.d * y,
         )
+    }
+
+    /// The inverse transform about the same `pivot`, or `None` if singular or non-finite.
+    pub fn invert(&self) -> Option<Self> {
+        if !self.is_finite() {
+            return None;
+        }
+
+        let det = self.determinant();
+
+        if !det.is_finite() || det.abs() <= 1e-12 {
+            return None;
+        }
+
+        let inv = 1.0 / det;
+        let inverted = Self {
+            a: self.d * inv,
+            b: -self.b * inv,
+            c: -self.c * inv,
+            d: self.a * inv,
+            pivot: self.pivot,
+        };
+
+        inverted.is_finite().then_some(inverted)
+    }
+
+    /// Maps `point` back through the inverse of this transform, if invertible.
+    pub fn invert_point(&self, point: elg_geometry::Point) -> Option<elg_geometry::Point> {
+        self.invert().map(|inv| inv.apply(point))
     }
 }
 
@@ -127,6 +187,22 @@ mod tests {
         let t = LayerTransform::rotate_scale(0.0, 2.0, 3.0, Point::new(10.0, 10.0));
         assert_eq!(t.apply(Point::new(10.0, 10.0)), Point::new(10.0, 10.0));
         assert_eq!(t.apply(Point::new(11.0, 11.0)), Point::new(12.0, 13.0));
+    }
+
+    #[test]
+    fn skew_and_inversion_work_about_the_pivot() {
+        let pivot = Point::new(10.0, 20.0);
+        let skew = LayerTransform::skew(45.0, 0.0, pivot);
+
+        assert_eq!(skew.apply(pivot), pivot);
+        let shifted = skew.apply(Point::new(10.0, 30.0));
+        assert!((shifted.x - 20.0).abs() < 1e-4 && (shifted.y - 30.0).abs() < 1e-4);
+
+        let back = skew.invert_point(shifted).expect("invertible");
+        assert!((back.x - 10.0).abs() < 1e-4 && (back.y - 30.0).abs() < 1e-4);
+
+        let singular = LayerTransform::rotate_scale(0.0, 0.0, 1.0, pivot);
+        assert!(singular.invert().is_none());
     }
 
     #[test]

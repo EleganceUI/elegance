@@ -1,26 +1,40 @@
 //! Immediate-mode drawing: a view whose drawing is a function that is run each time the view is
 //! drawn.
 
-use crate::graphics::paint::DisplayList;
+use crate::graphics::paint::{DisplayList, draw_bounds, translate};
 use crate::graphics::shapes::{fill_command, stroke_command};
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::{AppCode, run_app_code};
-use elg_geometry::{CornerRadii, FillRule, Path, Point, ProposedSize, Rect, Size, StrokeStyle};
-use elg_paint::{Color, ShapeStyle};
+use elg_geometry::{
+    CornerRadii, FillRule, Path, Point, ProposedSize, Rect, Size, StrokeStyle, Transform2D,
+};
+use elg_paint::{BlendMode, Color, LayerTransform, ShapeStyle};
 use elg_reactive::{Tracker, tracker};
-use elg_render::display::{Clip, Command, RectCommand};
+use elg_render::display::{Clip, Command, Layer, RectCommand};
 use std::cell::Cell;
 use std::rc::Rc;
+
+enum Group {
+    Clip {
+        rect: Rect,
+        radii: CornerRadii,
+        children: Vec<Command>,
+    },
+    Transform {
+        transform: Transform2D,
+        children: Vec<Command>,
+    },
+}
 
 /// Where the drawing of a canvas goes: its commands, in points from the top left corner of the
 /// canvas. It is made for one run of the drawing function, and gone after it.
 pub struct GraphicsContext {
     bounds: Rect,
     scale: f32,
-    /// What is drawn, and inside it what is clipped, innermost last.
-    open: Vec<(Rect, CornerRadii, Vec<Command>)>,
+    /// Open clip and transform scopes, innermost last.
+    open: Vec<Group>,
     base: Vec<Command>,
     animating: bool,
 }
@@ -59,8 +73,19 @@ impl GraphicsContext {
 
     fn push(&mut self, command: Command) {
         match self.open.last_mut() {
-            Some((_, _, commands)) => commands.push(command),
+            Some(Group::Clip { children, .. } | Group::Transform { children, .. }) => {
+                children.push(command);
+            }
             None => self.base.push(command),
+        }
+    }
+
+    fn extend(&mut self, commands: Vec<Command>) {
+        match self.open.last_mut() {
+            Some(Group::Clip { children, .. } | Group::Transform { children, .. }) => {
+                children.extend(commands);
+            }
+            None => self.base.extend(commands),
         }
     }
 
@@ -165,26 +190,116 @@ impl GraphicsContext {
             rect.height,
         );
 
-        self.open.push((rect, radii, Vec::new()));
+        self.open.push(Group::Clip {
+            rect,
+            radii,
+            children: Vec::new(),
+        });
     }
 
-    /// Ends the clip that was pushed last. Does nothing when there is none.
+    /// Ends the clip that was pushed last. Does nothing when the innermost open scope is not a
+    /// clip.
     pub fn pop_clip(&mut self) {
-        let Some((rect, radii, children)) = self.open.pop() else {
+        if !matches!(self.open.last(), Some(Group::Clip { .. })) {
             return;
-        };
+        }
 
-        self.push(Command::Clip(Clip {
+        if let Some(Group::Clip {
             rect,
             radii,
             children,
-        }));
+        }) = self.open.pop()
+        {
+            self.push(Command::Clip(Clip {
+                rect,
+                radii,
+                children,
+            }));
+        }
     }
 
-    /// What was drawn, with the clips that were left open ended.
+    /// Transforms everything drawn until the matching [`pop_transform`](Self::pop_transform) by
+    /// `transform`, in the canvas's local coordinates (origin at the top-left corner). Scopes nest
+    /// with each other and with [`push_clip`](Self::push_clip).
+    pub fn push_transform(&mut self, transform: Transform2D) {
+        self.open.push(Group::Transform {
+            transform,
+            children: Vec::new(),
+        });
+    }
+
+    /// Ends the transform pushed last. Does nothing when the innermost open scope is not a
+    /// transform.
+    pub fn pop_transform(&mut self) {
+        if !matches!(self.open.last(), Some(Group::Transform { .. })) {
+            return;
+        }
+
+        let Some(Group::Transform {
+            transform,
+            mut children,
+        }) = self.open.pop()
+        else {
+            return;
+        };
+
+        if children.is_empty() || !transform.is_finite() || transform.determinant().abs() <= 1e-12 {
+            return;
+        }
+
+        if transform.is_identity() {
+            self.extend(children);
+
+            return;
+        }
+
+        if transform.tx != 0.0 || transform.ty != 0.0 {
+            translate(&mut children, transform.tx, transform.ty);
+        }
+
+        let pure_translation =
+            transform.a == 1.0 && transform.b == 0.0 && transform.c == 0.0 && transform.d == 1.0;
+
+        if pure_translation {
+            self.extend(children);
+
+            return;
+        }
+
+        let Some(bounds) = draw_bounds(&children) else {
+            return;
+        };
+        let pivot = Point::new(self.bounds.x + transform.tx, self.bounds.y + transform.ty);
+
+        self.push(Command::Layer(Box::new(Layer {
+            bounds,
+            opacity: 1.0,
+            shadow: None,
+            inner_shadow: None,
+            blur: 0.0,
+            blur_opaque: false,
+            color_matrix: None,
+            blend: BlendMode::Normal,
+            transform: Some(LayerTransform::from_transform(transform, pivot)),
+            mask: None,
+            children,
+        })));
+    }
+
+    /// Runs `draw` with `transform` pushed and automatically popped afterward.
+    pub fn with_transform(&mut self, transform: Transform2D, draw: impl FnOnce(&mut Self)) {
+        self.push_transform(transform);
+        draw(self);
+        self.pop_transform();
+    }
+
+    /// What was drawn, with any clips or transforms left open ended.
     fn finish(mut self) -> (Vec<Command>, bool) {
-        while !self.open.is_empty() {
-            self.pop_clip();
+        while let Some(top) = self.open.last() {
+            match top {
+                Group::Clip { .. } => self.pop_clip(),
+                Group::Transform { .. } => self.pop_transform(),
+            }
         }
 
         (self.base, self.animating)
