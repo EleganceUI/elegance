@@ -198,7 +198,7 @@ impl EventDispatcher {
         // what is under the pointer, and the view that takes it is latched.
         let path = match &self.wheel_latched {
             Some(latched) => self.chain_to(latched.id()),
-            None => self.path_at(location),
+            None => self.scroll_path_at(location),
         };
 
         self.offer_along(&path, |this, target| {
@@ -268,7 +268,7 @@ impl EventDispatcher {
         if matches!(phase, GesturePhase::Began | GesturePhase::None) {
             *self.latched(kind) = None;
 
-            for target in self.path_at(location).into_iter().rev() {
+            for target in self.scroll_path_at(location).into_iter().rev() {
                 let result = self.drawn(&target, deliver(&target));
 
                 redraw |= result.redraw;
@@ -299,7 +299,7 @@ impl EventDispatcher {
     pub(super) fn double_tap_now(&mut self, location: Point) -> bool {
         let mut redraw = false;
 
-        for target in self.path_at(location).into_iter().rev() {
+        for target in self.scroll_path_at(location).into_iter().rev() {
             let result = self.drawn(&target, target.two_finger_double_tap(location));
 
             redraw |= result.redraw;

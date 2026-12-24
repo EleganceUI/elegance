@@ -312,6 +312,11 @@ impl<'a> Layout<'a> {
         shift
     }
 
+    /// Whether the hit test that is going on looks for what a scroll or a pinch goes to.
+    pub(crate) fn hit_scrolls(&self) -> bool {
+        self.tree.hit_scrolls
+    }
+
     /// Whether `point` hits the element or something inside it; `path` gains what it hits.
     pub fn hit_test(&mut self, id: ElementId, point: Point, path: &mut Vec<ElementId>) -> bool {
         path.push(id);

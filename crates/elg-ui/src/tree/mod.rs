@@ -283,6 +283,8 @@ pub struct Tree {
     structure_revision: u64,
     /// Monotonic counter bumped whenever an element's placed frame changes.
     layout_revision: u64,
+    /// The hit test that is going on asks what a scroll or a pinch goes to, and not what is pressed.
+    pub(crate) hit_scrolls: bool,
 }
 
 impl Tree {
@@ -1206,6 +1208,19 @@ impl TreeRef {
 
             path
         })
+    }
+
+    /// The elements that a scroll or a pinch at a point goes to, outermost first. These are the ones
+    /// that a press there hits, except beside an open popover: a press there is the popover's, which it
+    /// closes, and what is behind it still scrolls.
+    pub fn hit_test_scroll(&self, root: ElementId, point: Point) -> Vec<ElementId> {
+        self.borrow_mut().hit_scrolls = true;
+
+        let path = self.hit_test(root, point);
+
+        self.borrow_mut().hit_scrolls = false;
+
+        path
     }
 
     /// The size the element takes for `proposal`.
