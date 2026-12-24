@@ -226,6 +226,12 @@ pub trait Window {
 
     fn hide(&self);
 
+    /// Whether [`hide`](Self::hide) takes the window off the screen, and [`show`](Self::show) puts it there again. The
+    /// window system may have no way to (Wayland).
+    fn can_hide(&self) -> bool {
+        true
+    }
+
     /// Whether the window has a clock: it says when the display is ready for the next frame of the window
     /// ([`crate::Event::FrameDue`]), once for each frame that was asked for with [`expect_frame_due`](Self::expect_frame_due).
     /// The clock is the window system's where it gives one (a Wayland compositor's frame callbacks), and otherwise the
