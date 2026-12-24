@@ -283,8 +283,6 @@ pub struct Tree {
     structure_revision: u64,
     /// Monotonic counter bumped whenever an element's placed frame changes.
     layout_revision: u64,
-    /// The hit test that is going on asks what a scroll or a pinch goes to, and not what is pressed.
-    pub(crate) hit_scrolls: bool,
 }
 
 impl Tree {
@@ -1214,11 +1212,13 @@ impl TreeRef {
     /// that a press there hits, except beside an open popover: a press there is the popover's, which it
     /// closes, and what is behind it still scrolls.
     pub fn hit_test_scroll(&self, root: ElementId, point: Point) -> Vec<ElementId> {
-        self.borrow_mut().hit_scrolls = true;
+        elg_core::elg_zone!("hit test");
 
-        let path = self.hit_test(root, point);
+        let _defer = DeferEffects::new();
+        let mut tree = self.borrow_mut();
+        let mut path = Vec::new();
 
-        self.borrow_mut().hit_scrolls = false;
+        Layout::for_scrolls(&mut tree).hit_test(root, point, &mut path);
 
         path
     }

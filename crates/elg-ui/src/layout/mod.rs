@@ -136,11 +136,25 @@ impl Default for LayoutState {
 /// its children goes through it, and nothing else reaches the tree meanwhile.
 pub struct Layout<'a> {
     tree: &'a mut Tree,
+    /// Whether the hit test that is going on looks for what a scroll or a pinch goes to, and not for what
+    /// is pressed.
+    hit_scrolls: bool,
 }
 
 impl<'a> Layout<'a> {
     pub(crate) fn new(tree: &'a mut Tree) -> Self {
-        Self { tree }
+        Self {
+            tree,
+            hit_scrolls: false,
+        }
+    }
+
+    /// A pass whose hit tests look for what a scroll or a pinch goes to.
+    pub(crate) fn for_scrolls(tree: &'a mut Tree) -> Self {
+        Self {
+            tree,
+            hit_scrolls: true,
+        }
     }
 
     /// Asks for `id` to be synced when the layout is over: it has children to make or end.
@@ -314,17 +328,18 @@ impl<'a> Layout<'a> {
 
     /// Whether the hit test that is going on looks for what a scroll or a pinch goes to.
     pub(crate) fn hit_scrolls(&self) -> bool {
-        self.tree.hit_scrolls
+        self.hit_scrolls
     }
 
     /// Whether `point` hits the element or something inside it; `path` gains what it hits.
     pub fn hit_test(&mut self, id: ElementId, point: Point, path: &mut Vec<ElementId>) -> bool {
         path.push(id);
 
+        let hit_scrolls = self.hit_scrolls;
         let hit = self
             .tree
             .with_taken(id, |tree, kind| {
-                kind.hit(&mut Layout::new(tree), id, point, path)
+                kind.hit(&mut Layout { tree, hit_scrolls }, id, point, path)
             })
             .unwrap_or(false);
 
