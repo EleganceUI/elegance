@@ -366,7 +366,7 @@ pub(crate) fn run(
 /// windows open and their first frames drawn. When it fails, everything it made is taken down.
 fn begin<'a>(
     app: AppRef<'a>,
-    platform: Box<dyn Platform>,
+    mut platform: Box<dyn Platform>,
     backend: Box<dyn Backend>,
 ) -> Result<(Session, Run<'a>), Error> {
     let desktop = app
@@ -392,6 +392,21 @@ fn begin<'a>(
 
     // Before the render thread starts, as the mailbox asks.
     mailbox.set_results_waker(platform.waker());
+
+    // The window system asks between turns, outside of the run: it is told by what the app and the run share, and woken
+    // to show what the app did when it was asked.
+    let (closing, wake) = (Rc::downgrade(&app.closing), platform.waker());
+
+    platform.ask_before_quitting(Rc::new(move || {
+        let Some(closing) = closing.upgrade() else {
+            return true;
+        };
+        let may_quit = closing.ask(None, true) == crate::CloseAnswer::Proceed;
+
+        wake();
+
+        may_quit
+    }));
 
     let inspector_enabled = app.inspector.get();
     let mut run = Run {

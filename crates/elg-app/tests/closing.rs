@@ -182,3 +182,49 @@ fn an_app_that_cannot_answer_is_not_kept_open() {
 
     assert!(h.run().is_ok());
 }
+
+#[test]
+fn a_system_that_ends_the_app_hears_what_the_app_answers() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let asked = answering(&h, CloseAnswer::Stay);
+    let control = h.control.clone();
+    let heard = asked.clone();
+    let answers: Rc<RefCell<Vec<bool>>> = Rc::default();
+    let log = answers.clone();
+
+    h.app.window(
+        desc("only"),
+        Counting::new(Rc::default(), move |number, request| {
+            request.window.request_frame();
+
+            if number == 1 {
+                let may_quit = control.may_quit.borrow().clone();
+
+                log.borrow_mut()
+                    .push(may_quit.expect("the run told the platform what to ask")());
+            } else if number == 10 {
+                let request = heard.borrow()[0].clone();
+
+                request.proceed();
+            }
+
+            false
+        }),
+    );
+
+    assert!(h.run().is_ok());
+    assert_eq!(*answers.borrow(), vec![false]);
+    assert_eq!(told(&asked), vec![(false, true)]);
+
+    // With no app there is nobody to ask.
+    let may_quit = h.control.may_quit.borrow().clone().unwrap();
+
+    drop(h);
+
+    assert!(may_quit());
+}

@@ -354,6 +354,11 @@ impl Platform for WinitPlatform {
         self.shared.menus_of.set(Some(window));
     }
 
+    #[cfg(target_os = "macos")]
+    fn ask_before_quitting(&mut self, may_quit: crate::QuitQuery) {
+        super::quitting::ask(may_quit);
+    }
+
     fn waker(&self) -> Waker {
         let proxy = self.proxy.clone();
 

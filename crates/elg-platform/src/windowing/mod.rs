@@ -22,6 +22,8 @@ mod menus;
 mod platform;
 mod popups;
 mod presentation;
+#[cfg(target_os = "macos")]
+mod quitting;
 #[doc(hidden)]
 pub mod synthetic;
 mod window;

@@ -316,6 +316,8 @@ pub struct Control {
     pub popup_windows: RefCell<Vec<(WindowId, elg_platform::PopupSpec)>>,
     /// Where popups were put, in order: `(x, y, width, height)` in the points of the parent.
     pub popup_frames: RefCell<Vec<(WindowId, PopupFrame)>>,
+    /// What the fake system asks before it ends the program.
+    pub may_quit: RefCell<Option<elg_platform::QuitQuery>>,
     /// The trees that screen readers were given, in order.
     pub access: RefCell<Vec<(WindowId, elg_platform::AccessSnapshot)>>,
 }
@@ -453,6 +455,10 @@ impl Platform for FakePlatform {
 
     fn supports_popups(&self) -> bool {
         self.control.popups_supported.get()
+    }
+
+    fn ask_before_quitting(&mut self, may_quit: elg_platform::QuitQuery) {
+        *self.control.may_quit.borrow_mut() = Some(may_quit);
     }
 
     fn shows_menus(&self) -> bool {
