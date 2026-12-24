@@ -585,6 +585,78 @@ fn a_scroll_over_a_popover_is_not_for_what_is_behind_it() {
 }
 
 #[test]
+fn a_scroll_over_a_popover_that_does_not_scroll_goes_nowhere() {
+    let shown = State::new(true);
+    let (mut window, offset) = over_a_list(|anchor| {
+        anchor.popover(shown.binding(), || square().frame(80.0, 40.0).into_view())
+    });
+
+    layout(&mut window);
+
+    let panel = panel(&window).bounds;
+
+    scroll_at(
+        &mut window,
+        panel.x + panel.width / 2.0,
+        panel.y + panel.height / 2.0,
+    );
+
+    assert_eq!(offset.get(), 0.0);
+    assert!(shown.get());
+}
+
+#[test]
+fn a_double_tap_of_two_fingers_goes_to_what_is_behind_a_popover() {
+    let shown = State::new(true);
+    let taps = State::new(0);
+    let mut window = layered(
+        ZStack::new()
+            .alignment(elg_geometry::Alignment::TOP_LEADING)
+            .child(
+                square()
+                    .frame(400.0, 300.0)
+                    .on_two_finger_double_tap(move |_| taps.set(taps.peek() + 1)),
+            )
+            .child(
+                square()
+                    .frame(50.0, 20.0)
+                    .popover(shown.binding(), || square().frame(80.0, 40.0).into_view()),
+            )
+            .into_view(),
+    );
+
+    layout(&mut window);
+    window
+        .events
+        .two_finger_double_tap(elg_geometry::Point::new(300.0, 250.0));
+
+    assert_eq!(taps.get(), 1);
+    assert!(shown.get());
+}
+
+#[test]
+fn what_is_behind_a_menu_does_not_scroll_with_a_popover_above_it() {
+    let shown = State::new(false);
+    let (mut window, offset) = over_a_list(|_| {
+        elg_ui::MenuButton::new("File", move || {
+            elg_ui::MenuItem::new("New", || {})
+                .into_view()
+                .popover(shown.binding(), || square().frame(80.0, 40.0).into_view())
+        })
+        .into_view()
+    });
+
+    layout(&mut window);
+    window.click(10.0, 10.0);
+    layout(&mut window);
+    shown.set(true);
+    layout(&mut window);
+    scroll_at(&mut window, 300.0, 250.0);
+
+    assert_eq!(offset.get(), 0.0);
+}
+
+#[test]
 fn what_is_behind_a_menu_does_not_scroll() {
     let (mut window, offset) = over_a_list(|_| {
         elg_ui::MenuButton::new("File", || elg_ui::MenuItem::new("New", || {}).into_view())

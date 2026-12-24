@@ -53,8 +53,8 @@ struct Stub {
     dismiss: FloatingDismiss,
     dismissed: Option<Rc<dyn Fn()>>,
     interactive: bool,
-    /// Whether what is behind it scrolls while it is open.
-    scrolls_behind: bool,
+    /// Whether what is behind it stays as it is while it is open.
+    holds_scrolls: bool,
     /// The top of what the container shows.
     hosted: ElementId,
 }
@@ -181,7 +181,7 @@ impl FloatingLayer {
                     dismiss: panel.dismiss,
                     dismissed: panel.dismissed.clone(),
                     interactive: panel.interactive,
-                    scrolls_behind: panel.menu_level.is_none() && !panel.full_window,
+                    holds_scrolls: panel.menu_level.is_some() || panel.full_window,
                     hosted: panel.element,
                 })
             });
@@ -494,26 +494,17 @@ impl FloatingLayer {
             .is_some_and(|panel| panel.menu_level.is_some())
     }
 
-    /// Whether what is behind the panel scrolls while it is open: behind a popover, and not behind a menu
-    /// or a sheet.
-    fn scrolls_behind(&self, token: u64) -> bool {
+    /// Whether something is open that nothing scrolls behind: a menu or a sheet, also with a popover above
+    /// it. Behind popovers alone it does.
+    fn holds_scrolls(&self) -> bool {
         let own = self
             .0
             .panels
             .borrow()
             .iter()
-            .find(|panel| panel.token == token)
-            .map(|panel| panel.menu_level.is_none() && !panel.full_window);
-        let hosted = || {
-            self.0
-                .stubs
-                .borrow()
-                .iter()
-                .find(|stub| stub.token == token)
-                .map(|stub| stub.scrolls_behind)
-        };
+            .any(|panel| panel.menu_level.is_some() || panel.full_window);
 
-        own.or_else(hosted).unwrap_or(false)
+        own || self.0.stubs.borrow().iter().any(|stub| stub.holds_scrolls)
     }
 
     /// Whether the press on content that is hit by `path` is on what a container shows, for a
@@ -824,7 +815,7 @@ impl ElementKind for FloatingLayerElement {
         // what a container shows for it or something newer. A scroll closes nothing.
         if !self.layer.0.container
             && let Some(modal) = self.layer.top(false)
-            && !(layout.hit_scrolls() && self.layer.scrolls_behind(modal))
+            && (!layout.hit_scrolls() || self.layer.holds_scrolls())
         {
             let depth = path.len();
 
