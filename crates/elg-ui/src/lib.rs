@@ -144,7 +144,7 @@ pub use floating::tooltip::{
 };
 pub use floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
-    FloatingPlacement, PopupMotion, place_floating,
+    FloatingPlacement, FloatingSide, PopupMotion, place_floating,
 };
 pub use graphics::async_image::{
     AsyncImageOptions, AsyncImagePhase, ImageCacheOptions, async_image, async_image_with,

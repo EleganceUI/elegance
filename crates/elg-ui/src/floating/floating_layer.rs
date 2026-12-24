@@ -10,7 +10,7 @@ use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
 use crate::floating::opened_at::OpenedAt;
-use crate::floating::{FloatingDismiss, FloatingPlacement, PopupMotion, place_floating};
+use crate::floating::{FloatingDismiss, FloatingPlacement, FloatingSide, PopupMotion};
 use crate::graphics::paint::{DisplayList, translate};
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef, WeakTreeRef};
@@ -41,6 +41,8 @@ struct Panel {
     menu_level: Option<i32>,
     /// Where in the anchor it is near, instead of all of it.
     opened_at: Option<OpenedAt>,
+    /// The side of the anchor that it is on since it opened.
+    side: Cell<FloatingSide>,
     /// In a container, the entry that the layer of the window has for it.
     stub: Option<u64>,
     motion: Option<PopupMotion>,
@@ -175,6 +177,24 @@ impl EnvironmentKey for MenuLevelKey {
 }
 
 impl FloatingLayer {
+    /// Places the panel of `element` by the side that it is on since it opened, which `place` can choose.
+    fn on_its_side(
+        &self,
+        element: ElementId,
+        place: impl FnOnce(&mut FloatingSide) -> Point,
+    ) -> Point {
+        let panels = self.0.panels.borrow();
+        let own = panels.iter().find(|panel| panel.element == element);
+        let mut side = own.map(|panel| panel.side.get()).unwrap_or_default();
+        let origin = place(&mut side);
+
+        if let Some(panel) = own {
+            panel.side.set(side);
+        }
+
+        origin
+    }
+
     fn new(tree: &TreeRef, container: bool) -> Self {
         Self(Rc::new(LayerInner {
             id: Cell::new(None),
@@ -248,6 +268,7 @@ impl FloatingLayer {
             scope: Some(panel.scope),
             menu_level: panel.menu_level,
             opened_at: panel.opened_at,
+            side: Cell::default(),
             stub,
             motion: panel.motion,
             full_window: panel.full_window,
@@ -819,7 +840,9 @@ impl FloatingLayerElement {
                 }
                 None => frame,
             };
-            let origin = place_floating(size, anchor, &placement, bounds);
+            let origin = self
+                .layer
+                .on_its_side(element, |side| side.place(size, anchor, &placement, bounds));
 
             layout.place(
                 element,

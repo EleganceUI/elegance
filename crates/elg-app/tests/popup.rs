@@ -11,7 +11,7 @@ use elg_app::{
 use elg_paint::Color;
 use elg_platform::Event;
 use elg_reactive::State;
-use elg_ui::ContextMenuExt;
+use elg_ui::{ContextMenuExt, PopoverExt};
 use elg_ui::{
     EffectsExt, EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt,
     ZStack,
@@ -733,7 +733,7 @@ fn menu_of_a_row_that_scrolls() -> (Vec<(f32, f32)>, Option<usize>) {
     let handle: AppHandle = h.app.handle();
     let log = h.control.clone();
     let send = h.control.sender();
-    let went = Rc::new(std::cell::Cell::new(None));
+    let went = Rc::new(Cell::new(None));
     let noted = went.clone();
     let window = elg_platform::WindowId(1);
     let row = Rectangle
@@ -832,6 +832,89 @@ fn the_window_of_a_menu_moves_with_the_row_it_was_opened_on_and_goes_once_that_i
 
     assert_eq!(moved, (opened.0, opened.1 - 30.0), "{places:?}");
     assert!(went.is_some_and(|turn| turn > 26), "{went:?}");
+}
+
+/// Where the window of a popover ends on a display of 600 points of height, while there is room for it
+/// below its view and after that moved to where there is only room above.
+fn ends_of_a_popover_that_moves_down() -> (f32, f32) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let at = State::new(100.0);
+    let before = Rc::new(Cell::new(None));
+    let seen = before.clone();
+    let ends = |control: &Control| {
+        let frames = control.popup_frames.borrow();
+        let (_, (_, y, _, height)) = frames.last().copied().expect("the popover was put");
+
+        // Around the panel there is room for its shadow.
+        y + height - 14.0
+    };
+    let view = Rectangle
+        .fill(Color::hex(0xDDDDDD))
+        .frame(50.0, 20.0)
+        .popover_with(
+            State::new(true),
+            || {
+                Rectangle
+                    .fill(Color::hex(0xFF3B30))
+                    .frame(80.0, 40.0)
+                    .into_view()
+            },
+            move |options| options.padded(false),
+        )
+        .offset(0.0, move || at.get())
+        .frame_flexible(elg_ui::FlexibleFrameOptions {
+            max_width: Some(f32::INFINITY),
+            max_height: Some(f32::INFINITY),
+            alignment: elg_geometry::Alignment::TOP,
+            ..elg_ui::FlexibleFrameOptions::default()
+        });
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Down").size(400, 600),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    10 => {
+                        seen.set(Some(ends(&log)));
+                        at.set(550.0);
+                    }
+                    20 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    (before.get().expect("it was open"), ends(&h.control))
+}
+
+#[test]
+fn the_window_of_a_popover_stops_at_the_edge_of_the_display() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    assert_eq!(ends_of_a_popover_that_moves_down(), (164.0, 600.0));
 }
 
 /// What a scroll beside a popup did to the list that is behind it, and how many popups there were.

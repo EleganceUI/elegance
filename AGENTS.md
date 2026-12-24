@@ -196,6 +196,8 @@ Most work happens in `elg-ui`. The things below are easy to break and are not ob
   the popup and lost the release of a press in it. A popup's windows are its panel and 14 points of room around it. Dismissal only sets the binding false.
   A menu at the pointer keeps its place in what it was opened on (`floating/opened_at.rs`), and a menu closes when what
   it is for is scrolled out of sight.
+  The side of its view that content is on is chosen as it opens and then kept (`FloatingSide`, in both paths): as the
+  view moves or the content grows it stops at the edge of the area.
   A popup is never given the keyboard: the app routes keys and text to the deepest popup. A popup that a press outside
   closes is modal: the pointer in the app's other windows is not delivered to what is under it (that it left a window
   is), and a press there closes it. Content for a popup is made in `EnvironmentValues::for_popup()`.

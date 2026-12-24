@@ -48,7 +48,7 @@ pub enum FloatingAlignment {
 /// Where floating content goes.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FloatingPlacement {
-    /// The side of the anchor it is on, and the opposite one when there is no room.
+    /// The side of the anchor it is on, and the opposite one when there is no room as it opens.
     pub edge: FloatingEdge,
     pub alignment: FloatingAlignment,
     /// The space between it and the anchor; negative for overlapping it.
@@ -256,104 +256,160 @@ impl FloatingOptions {
 /// says, or on the opposite one if it does not fit there and does there; lined up with the anchor
 /// along that edge, at the other end of it if it does not fit one way and does the other; moved by the
 /// offset; and then kept inside `area`.
+///
+/// Content that stays open while its anchor moves or its size changes is placed with a [`FloatingSide`] instead.
 pub fn place_floating(
     size: Size,
     anchor: Rect,
     placement: &FloatingPlacement,
     area: Rect,
 ) -> Point {
-    let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
-    let size = Size::new(finite(size.width).max(0.0), finite(size.height).max(0.0));
-    let anchor = Rect::new(
-        finite(anchor.x),
-        finite(anchor.y),
-        finite(anchor.width).max(0.0),
-        finite(anchor.height).max(0.0),
-    );
-    let area = Rect::new(
-        finite(area.x),
-        finite(area.y),
-        finite(area.width).max(0.0),
-        finite(area.height).max(0.0),
-    );
-    let clean_placement = FloatingPlacement {
-        edge: placement.edge,
-        alignment: placement.alignment,
-        spacing: finite(placement.spacing),
-        offset: Point::new(finite(placement.offset.x), finite(placement.offset.y)),
-        position: placement
-            .position
-            .and_then(|p| (p.x.is_finite() && p.y.is_finite()).then_some(p)),
-    };
-
-    let mut origin = match clean_placement.position {
-        Some(position) => Point::new(anchor.x + position.x, anchor.y + position.y),
-        None => along_edge(size, anchor, &clean_placement, area),
-    };
-
-    origin.x = finite(origin.x + clean_placement.offset.x);
-    origin.y = finite(origin.y + clean_placement.offset.y);
-
-    // Inside the area, and at its start where it does not fit.
-    let max_x = area.x.max(area.max_x() - size.width);
-    let max_y = area.y.max(area.max_y() - size.height);
-    origin.x = origin.x.clamp(area.x, max_x);
-    origin.y = origin.y.clamp(area.y, max_y);
-
-    origin
+    FloatingSide::default().place(size, anchor, placement, area)
 }
 
-fn along_edge(size: Size, anchor: Rect, placement: &FloatingPlacement, area: Rect) -> Point {
-    let spacing = placement.spacing;
-    let at = |edge: FloatingEdge| match edge {
-        FloatingEdge::Bottom => anchor.max_y() + spacing,
-        FloatingEdge::Top => anchor.y - spacing - size.height,
-        FloatingEdge::Trailing => anchor.max_x() + spacing,
-        FloatingEdge::Leading => anchor.x - spacing - size.width,
-    };
-    let fits = |edge: FloatingEdge, at: f32| match edge {
-        FloatingEdge::Bottom => at + size.height <= area.max_y(),
-        FloatingEdge::Top => at >= area.y,
-        FloatingEdge::Trailing => at + size.width <= area.max_x(),
-        FloatingEdge::Leading => at >= area.x,
-    };
+/// The side of its anchor that floating content is on while it is open. It is chosen as the content opens and kept as
+/// the anchor moves and as the content grows: where there is no room left it stops at the edge of the area.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FloatingSide {
+    /// The edge and the alignment that there was room for.
+    chosen: Option<(FloatingEdge, FloatingAlignment)>,
+}
 
-    let mut edge = placement.edge;
-    let mut normal = at(edge);
+impl FloatingSide {
+    /// Where content of `size` goes by `anchor`, inside `area`: the first time that it has a size as
+    /// [`place_floating`] says, which chooses the side, and from then on by that side. What else `placement` says can
+    /// change while the content is open.
+    pub fn place(
+        &mut self,
+        size: Size,
+        anchor: Rect,
+        placement: &FloatingPlacement,
+        area: Rect,
+    ) -> Point {
+        let finite = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let size = Size::new(finite(size.width).max(0.0), finite(size.height).max(0.0));
+        let [anchor, area] = [anchor, area].map(|rect| {
+            Rect::new(
+                finite(rect.x),
+                finite(rect.y),
+                finite(rect.width).max(0.0),
+                finite(rect.height).max(0.0),
+            )
+        });
+        let (edge, alignment) = self.chosen.unwrap_or((placement.edge, placement.alignment));
+        let mut placement = FloatingPlacement {
+            edge,
+            alignment,
+            spacing: finite(placement.spacing),
+            offset: Point::new(finite(placement.offset.x), finite(placement.offset.y)),
+            position: placement
+                .position
+                .filter(|p| p.x.is_finite() && p.y.is_finite()),
+        };
 
-    if !fits(edge, normal) && fits(edge.opposite(), at(edge.opposite())) {
-        edge = edge.opposite();
-        normal = at(edge);
+        if self.chosen.is_none() {
+            placement = with_room(size, anchor, placement, area);
+        }
+
+        // Content that has yet to come would fit anywhere.
+        if size.width > 0.0 && size.height > 0.0 {
+            self.chosen = Some((placement.edge, placement.alignment));
+        }
+
+        let origin = match placement.position {
+            Some(position) => Point::new(anchor.x + position.x, anchor.y + position.y),
+            None => beside(size, anchor, &placement),
+        };
+
+        // Inside the area, and at its start where it does not fit.
+        let max_x = area.x.max(area.max_x() - size.width);
+        let max_y = area.y.max(area.max_y() - size.height);
+
+        Point::new(
+            finite(origin.x + placement.offset.x).clamp(area.x, max_x),
+            finite(origin.y + placement.offset.y).clamp(area.y, max_y),
+        )
     }
+}
 
-    // Across: lined up with the anchor, at its other end if that fits and this does not.
-    let vertical = matches!(edge, FloatingEdge::Bottom | FloatingEdge::Top);
-    let (start, extent, length, area_start, area_end) = if vertical {
-        (anchor.x, anchor.width, size.width, area.x, area.max_x())
-    } else {
-        (anchor.y, anchor.height, size.height, area.y, area.max_y())
-    };
-    let across = match placement.alignment {
-        FloatingAlignment::Start => {
-            if start + length > area_end && start + extent - length >= area_start {
-                start + extent - length
-            } else {
-                start
-            }
+/// `placement` with the opposite edge, and the other end of the anchor along it, where content of `size` only fits
+/// there.
+fn with_room(
+    size: Size,
+    anchor: Rect,
+    placement: FloatingPlacement,
+    area: Rect,
+) -> FloatingPlacement {
+    let vertical = matches!(placement.edge, FloatingEdge::Bottom | FloatingEdge::Top);
+    let fits_on = |edge: FloatingEdge| {
+        let at = beside(size, anchor, &FloatingPlacement { edge, ..placement });
+
+        match edge {
+            FloatingEdge::Bottom => at.y + size.height <= area.max_y(),
+            FloatingEdge::Top => at.y >= area.y,
+            FloatingEdge::Trailing => at.x + size.width <= area.max_x(),
+            FloatingEdge::Leading => at.x >= area.x,
         }
+    };
+    let fits_at = |alignment: FloatingAlignment| {
+        let at = beside(
+            size,
+            anchor,
+            &FloatingPlacement {
+                alignment,
+                ..placement
+            },
+        );
+        let (start, end) = if vertical {
+            (at.x >= area.x, at.x + size.width <= area.max_x())
+        } else {
+            (at.y >= area.y, at.y + size.height <= area.max_y())
+        };
+
+        // From the start of the anchor on, it can only reach past the end of the area, and the other way round.
+        match alignment {
+            FloatingAlignment::Start => end,
+            FloatingAlignment::End => start,
+            FloatingAlignment::Center => true,
+        }
+    };
+    let other_end = match placement.alignment {
+        FloatingAlignment::Start => FloatingAlignment::End,
+        FloatingAlignment::Center => FloatingAlignment::Center,
+        FloatingAlignment::End => FloatingAlignment::Start,
+    };
+    let opposite = placement.edge.opposite();
+
+    FloatingPlacement {
+        edge: if !fits_on(placement.edge) && fits_on(opposite) {
+            opposite
+        } else {
+            placement.edge
+        },
+        alignment: if !fits_at(placement.alignment) && fits_at(other_end) {
+            other_end
+        } else {
+            placement.alignment
+        },
+        ..placement
+    }
+}
+
+/// Where content of `size` goes on the edge of `anchor` that `placement` says, whether or not there is room.
+fn beside(size: Size, anchor: Rect, placement: &FloatingPlacement) -> Point {
+    let spacing = placement.spacing;
+    let along = |start: f32, extent: f32, length: f32| match placement.alignment {
+        FloatingAlignment::Start => start,
         FloatingAlignment::Center => start + (extent - length) / 2.0,
-        FloatingAlignment::End => {
-            if start + extent - length < area_start && start + length <= area_end {
-                start
-            } else {
-                start + extent - length
-            }
-        }
+        FloatingAlignment::End => start + extent - length,
     };
+    let x = along(anchor.x, anchor.width, size.width);
+    let y = along(anchor.y, anchor.height, size.height);
 
-    if vertical {
-        Point::new(across, normal)
-    } else {
-        Point::new(normal, across)
+    match placement.edge {
+        FloatingEdge::Bottom => Point::new(x, anchor.max_y() + spacing),
+        FloatingEdge::Top => Point::new(x, anchor.y - spacing - size.height),
+        FloatingEdge::Trailing => Point::new(anchor.max_x() + spacing, y),
+        FloatingEdge::Leading => Point::new(anchor.x - spacing - size.width, y),
     }
 }

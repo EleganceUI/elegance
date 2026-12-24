@@ -2,7 +2,7 @@
 //! view in it.
 #![allow(dead_code)]
 
-use elg_geometry::{Point, ProposedSize};
+use elg_geometry::{Point, ProposedSize, Rect};
 use elg_paint::Color;
 use elg_platform::{Modifiers, PointerButton};
 use elg_ui::{
@@ -125,6 +125,24 @@ impl Window {
 
     pub fn mount(&self) -> &Mount {
         &self.mount
+    }
+
+    /// Where what opened last in the layer of the window is.
+    pub fn floats_at(&self) -> Rect {
+        fn layer(tree: &TreeRef, id: ElementId) -> Option<ElementId> {
+            if tree.name(id) == Some("FloatingLayer") {
+                return Some(id);
+            }
+
+            tree.children(id)
+                .into_iter()
+                .find_map(|child| layer(tree, child))
+        }
+
+        let layer = layer(&self.tree, self.root).expect("the window has a layer");
+        let panel = *self.tree.children(layer).last().expect("it is open");
+
+        self.tree.frame(panel).expect("it is placed")
     }
 }
 
