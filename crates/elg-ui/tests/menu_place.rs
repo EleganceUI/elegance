@@ -199,3 +199,45 @@ fn a_menu_closes_when_the_list_that_it_was_opened_on_is_gone_from_its_view() {
     frame(&mut window);
     assert_eq!(item(&window), None);
 }
+
+#[test]
+fn a_view_that_moves_what_is_in_it_by_itself_says_where_the_menu_goes() {
+    let place = State::new(Some(Point::default()));
+    let asked = State::new(None);
+    let mut window = window(
+        square()
+            .frame(400.0, 300.0)
+            .context_menu_with(copy, move |options| {
+                options.follow(move |at| {
+                    asked.set(Some(at));
+                    place.set(Some(at));
+
+                    move || place.peek()
+                })
+            }),
+    );
+
+    right_click(&mut window, 60.0, 120.0);
+    assert_eq!(asked.peek(), Some(Point::new(60.0, 120.0)));
+
+    let opened = item(&window).expect("the menu is open");
+
+    place.set(Some(Point::new(100.0, 80.0)));
+    frame(&mut window);
+
+    let moved = item(&window).expect("it is still open");
+
+    assert_eq!((moved.x, moved.y), (opened.x + 40.0, opened.y - 40.0));
+
+    // Past the edge of the view it is out of sight, whether or not it is gone.
+    place.set(Some(Point::new(100.0, -1.0)));
+    frame(&mut window);
+    assert_eq!(item(&window), None);
+
+    right_click(&mut window, 60.0, 120.0);
+    assert!(item(&window).is_some());
+
+    place.set(None);
+    frame(&mut window);
+    assert_eq!(item(&window), None, "what it was opened on is gone");
+}

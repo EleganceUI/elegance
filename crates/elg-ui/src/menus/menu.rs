@@ -16,7 +16,7 @@ use crate::events::{
 };
 use crate::floating::floating_layer::MenuLevelKey;
 use crate::floating::floating_view::{FloatingKind, floating_view};
-use crate::floating::opened_at::OpenedAt;
+use crate::floating::opened_at::{Follow, OpenedAt};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions, FloatingPlacement,
@@ -38,7 +38,7 @@ use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, Rect, Vert
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{AccessRole, Key, PointerButton};
 use elg_reactive::{State, untrack};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// What a [`MenuStyle`] draws a menu from.
@@ -670,7 +670,8 @@ impl IntoView for MenuButton {
 struct ContextMenuHandler {
     open: State<bool>,
     reopen: State<u32>,
-    at: Rc<Cell<Option<OpenedAt>>>,
+    at: Rc<RefCell<Option<OpenedAt>>>,
+    options: ContextMenuOptions,
     environment: EnvironmentValues,
     /// The tree and the element, which the handler needs for where the view is drawn.
     place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>>,
@@ -693,9 +694,13 @@ impl ContextMenuHandler {
 
     /// The place under the pointer, whose `location` is in the coordinates that the view was laid out in.
     fn at_pointer(&self, location: Point) -> Option<OpenedAt> {
-        let (tree, id, _) = self.view()?;
+        let (tree, id, frame) = self.view()?;
+        let Some(follow) = &self.options.follow else {
+            return OpenedAt::pointer(&tree, id, location);
+        };
+        let from = Point::new(location.x - frame.x, location.y - frame.y);
 
-        OpenedAt::pointer(&tree, id, location)
+        Some(OpenedAt::followed(id, from, untrack(|| follow(from))))
     }
 
     /// Below the bottom leading corner of the view.
@@ -706,7 +711,7 @@ impl ContextMenuHandler {
     }
 
     fn show_at(&self, at: OpenedAt) {
-        self.at.set(Some(at));
+        *self.at.borrow_mut() = Some(at);
 
         // Bump `reopen` when already open so deferred effects still close and reopen at `at`.
         if self.open.peek() {
@@ -756,6 +761,47 @@ impl EventHandler for ContextMenuHandler {
     }
 }
 
+/// How a context menu is shown.
+#[derive(Clone, Default)]
+pub struct ContextMenuOptions {
+    follow: Option<Rc<dyn Fn(Point) -> Follow>>,
+}
+
+#[crate::dot_helpers]
+impl ContextMenuOptions {
+    /// For a view that scrolls or zooms what is in it by itself, such as a canvas that the app draws: the menu goes
+    /// where that goes. `follow` is given where the pointer opened the menu, from the top left corner of the view, and
+    /// what it returns says where that is now, or `None` once it is gone, which closes the menu. It is asked in every
+    /// frame while the menu is open, and must do nothing else.
+    ///
+    /// ```
+    /// use elg_geometry::Point;
+    /// use elg_reactive::State;
+    /// use elg_ui::{ContextMenuExt, IntoView, MenuItem, Rectangle};
+    ///
+    /// # let _scope = elg_reactive::Scope::new();
+    /// let scrolled = State::new(0.0);
+    /// let map = Rectangle.context_menu_with(
+    ///     || MenuItem::new("Copy", || {}).into_view(),
+    ///     move |options| {
+    ///         options.follow(move |at| {
+    ///             let y = at.y + scrolled.peek();
+    ///
+    ///             move || Some(Point::new(at.x, y - scrolled.peek()))
+    ///         })
+    ///     },
+    /// );
+    /// ```
+    pub fn follow<F: Fn() -> Option<Point> + 'static>(
+        mut self,
+        follow: impl Fn(Point) -> F + 'static,
+    ) -> Self {
+        self.follow = Some(Rc::new(move |at| Rc::new(follow(at))));
+
+        self
+    }
+}
+
 /// A menu that opens from a view.
 #[crate::dot_helpers]
 pub trait ContextMenuExt: IntoView + Sized {
@@ -763,13 +809,23 @@ pub trait ContextMenuExt: IntoView + Sized {
     /// when the Menu key or Shift+F10 is pressed while it has focus. It moves with what it was opened on, and closes
     /// when that is scrolled out of sight.
     fn context_menu(self, menu: impl Fn() -> View + 'static) -> View {
+        self.context_menu_with(menu, |options| options)
+    }
+
+    /// The same, with the options that `options` sets on the defaults.
+    fn context_menu_with(
+        self,
+        menu: impl Fn() -> View + 'static,
+        options: impl FnOnce(ContextMenuOptions) -> ContextMenuOptions,
+    ) -> View {
         let content = self.into_view();
+        let options = options(ContextMenuOptions::default());
         let menu: Rc<dyn Fn() -> View> = Rc::new(menu);
 
         View::new(Lowered(Box::new(move |context| {
             let open = State::new(false);
             let reopen = State::new(0_u32);
-            let at: Rc<Cell<Option<OpenedAt>>> = Rc::default();
+            let at: Rc<RefCell<Option<OpenedAt>>> = Rc::default();
             let place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>> = Rc::default();
             let menu = menu.clone();
             let anchor = floating_view(
@@ -790,6 +846,7 @@ pub trait ContextMenuExt: IntoView + Sized {
             );
             let (handler_place, environment) = (place.clone(), context.environment().clone());
             let (handler_open, handler_reopen, handler_at) = (open, reopen, at.clone());
+            let options = options.clone();
             let tree = context.tree().downgrade();
 
             handled_then(
@@ -799,6 +856,7 @@ pub trait ContextMenuExt: IntoView + Sized {
                         open: handler_open,
                         reopen: handler_reopen,
                         at: handler_at.clone(),
+                        options: options.clone(),
                         environment: environment.clone(),
                         place: handler_place.clone(),
                     })

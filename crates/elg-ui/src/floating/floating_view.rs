@@ -27,7 +27,7 @@ pub(crate) struct FloatingKind {
     pub menu: bool,
     /// Where in the view the content is near instead of all of it, as a menu opened at the pointer is. Read as the
     /// content opens.
-    pub at: Option<Rc<Cell<Option<OpenedAt>>>>,
+    pub at: Option<Rc<RefCell<Option<OpenedAt>>>>,
     /// Bumped to reopen at a new `at` even while `is_presented` stays true across deferred effects.
     pub reopen: Option<State<u32>>,
     /// The motion that the style of the content has, for when the options give none.
@@ -77,7 +77,7 @@ struct Shared {
     /// Where what it is near was last said to be, to the host.
     told: Cell<Option<Rect>>,
     /// Where in the view it was opened, if that is not near all of it.
-    opened_at: Cell<Option<OpenedAt>>,
+    opened_at: RefCell<Option<OpenedAt>>,
     /// Whether what it is near was in sight since it opened.
     was_in_sight: Cell<bool>,
     /// Last seen `kind.reopen` value so a bump while open cleanly closes and reopens at the new place.
@@ -142,8 +142,7 @@ impl Shared {
             presence.generation += 1;
         }
 
-        self.opened_at
-            .set(self.kind.at.as_ref().and_then(|at| at.get()));
+        *self.opened_at.borrow_mut() = self.kind.at.as_ref().and_then(|at| at.borrow().clone());
         self.was_in_sight.set(false);
 
         if self.open_in_window_of_its_own() {
@@ -185,7 +184,7 @@ impl Shared {
             })
         });
 
-        let opened_at = self.opened_at.get();
+        let opened_at = self.opened_at();
         let token = layer.add(NewPanel {
             anchor: opened_at.as_ref().map_or(anchor, |at| at.on),
             placement: self.options.placement,
@@ -254,12 +253,17 @@ impl Shared {
         true
     }
 
+    /// Where in the view it was opened, if that is not near all of it. A copy, since the app can be asked for the place.
+    fn opened_at(&self) -> Option<OpenedAt> {
+        self.opened_at.borrow().clone()
+    }
+
     /// Where the view the content is near is in the window, as it is drawn: or the place in it that the content is
     /// near instead.
     fn anchor_rect(&self) -> Option<Rect> {
         let tree = self.context.tree();
 
-        if let Some(at) = self.opened_at.get() {
+        if let Some(at) = self.opened_at() {
             let frame = tree.drawn_frame(at.on)?;
             let place = at.place(Point::new(frame.x, frame.y), tree.content_offset(at.on));
 
@@ -274,7 +278,7 @@ impl Shared {
     fn is_in_sight(&self, anchor: Option<Rect>) -> bool {
         let tree = self.context.tree();
 
-        match self.opened_at.get() {
+        match self.opened_at() {
             Some(at) if !at.of_the_view => anchor.is_some_and(|place| {
                 let seen = tree.frame_in_sight(at.on);
 
@@ -296,13 +300,15 @@ impl Shared {
             return;
         }
 
-        if self.is_in_sight(anchor) {
+        let gone = self.opened_at().is_some_and(|at| at.is_gone());
+
+        if !gone && self.is_in_sight(anchor) {
             self.was_in_sight.set(true);
 
             return;
         }
 
-        if self.was_in_sight.get() {
+        if gone || self.was_in_sight.get() {
             // The frame that is being made shows it: it goes with the next one.
             let _defer = DeferEffects::new();
 
@@ -523,7 +529,7 @@ impl ViewNode for FloatingNode {
             layer: RefCell::new(None),
             popup: RefCell::new(None),
             told: Cell::new(None),
-            opened_at: Cell::new(None),
+            opened_at: RefCell::new(None),
             was_in_sight: Cell::new(false),
             last_reopen: Cell::new(self.kind.reopen.map(|state| state.peek())),
         });

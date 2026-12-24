@@ -185,9 +185,9 @@ pub use layout::modifiers::{
 pub use layout::size_observer::SizeObserverExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
 pub use menus::menu::{
-    AnyMenuStyle, ContextMenuExt, DefaultMenuStyle, Menu, MenuButton, MenuButtonOptions,
-    MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt, MenuStyleKey,
-    PlainMenuStyle, Submenu,
+    AnyMenuStyle, ContextMenuExt, ContextMenuOptions, DefaultMenuStyle, Menu, MenuButton,
+    MenuButtonOptions, MenuConfiguration, MenuItem, MenuItemConfiguration, MenuStyle, MenuStyleExt,
+    MenuStyleKey, PlainMenuStyle, Submenu,
 };
 pub use menus::menu_bar::{
     KeyboardShortcut, MenuBar, MenuBarItem, MenuItemShown, MenuRequest, MenuRole, MenuSource,

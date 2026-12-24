@@ -771,7 +771,7 @@ impl FloatingLayerElement {
                     panel.element,
                     panel.anchor,
                     panel.placement,
-                    panel.opened_at,
+                    panel.opened_at.clone(),
                     panel.full_window,
                 )
             })
