@@ -722,6 +722,131 @@ fn what_is_behind_a_sheet_does_not_scroll_with_a_popover_above_it() {
     assert!(sheet.get() && shown.get());
 }
 
+/// The colours that the window draws, each time that one is drawn, in order.
+fn drawn_colors(window: &Window) -> Vec<elg_paint::Color> {
+    use elg_render::display::Command;
+
+    fn within(commands: &[Command], into: &mut Vec<elg_paint::Color>) {
+        for command in commands {
+            match command {
+                Command::Rect(rect) => {
+                    if let elg_paint::ShapeStyle::Color(color) = rect.fill {
+                        into.push(color);
+                    }
+                }
+                Command::Clip(clip) => within(&clip.children, into),
+                Command::Layer(layer) => within(&layer.children, into),
+                _ => {}
+            }
+        }
+    }
+
+    let mut colors = Vec::new();
+
+    within(&window.tree.paint(window.root, 1.0).commands, &mut colors);
+
+    colors
+}
+
+#[test]
+fn an_inlay_is_drawn_under_the_sheet_that_opened_after_it_and_in_front_once_that_has_gone() {
+    use elg_animation::{Animation, Transition, set_frame_time};
+    use elg_paint::Color;
+    use elg_render::display::{Command, RectCommand};
+    use elg_ui::{FloatingLayer, Inlay, PopupMotion, SheetExt, SheetInFront};
+
+    const PANEL: Color = Color::new(1.0, 0.0, 0.0, 1.0);
+    const EARLIER: Color = Color::new(0.0, 0.0, 1.0, 1.0);
+    const SHEET: Color = Color::new(0.0, 1.0, 0.0, 1.0);
+
+    set_frame_time(200.0);
+
+    let (first, second) = (State::new(true), State::new(false));
+    let sheet = |color: Color| move || elg_ui::Rectangle.fill(color).frame(100.0, 60.0);
+    let mut window = layered(
+        square()
+            .frame(50.0, 20.0)
+            .sheet_with(first.binding(), sheet(EARLIER), |options| {
+                options.motion(PopupMotion::none())
+            })
+            .sheet_with(second.binding(), sheet(SHEET), |options| {
+                options.motion(PopupMotion::new(
+                    Transition::opacity(),
+                    Animation::linear(1.0),
+                ))
+            })
+            .into_view(),
+    );
+
+    layout(&mut window);
+
+    let layer = FloatingLayer::of_window(&window.tree, window.root).expect("it has a layer");
+    let since = layer.next();
+
+    assert_eq!(layer.sheet_since(since), None, "the first was there before");
+    second.set(true);
+    layout(&mut window);
+    set_frame_time(202.0);
+    layout(&mut window);
+
+    let sheet = layer
+        .sheet_since(since)
+        .expect("the second came after")
+        .sheet;
+    let command = Command::Rect(RectCommand {
+        rect: elg_geometry::Rect::new(1.0, 2.0, 30.0, 40.0),
+        radii: Default::default(),
+        fill: elg_paint::ShapeStyle::Color(PANEL),
+        border: Color::CLEAR,
+        border_width: 0.0,
+    });
+    let inlay = Inlay::new(
+        Some(sheet),
+        vec![command],
+        elg_geometry::Point::new(10.0, 20.0),
+    );
+    let Command::Rect(moved) = &inlay.commands[0] else {
+        panic!("it is a rectangle");
+    };
+
+    assert_eq!((moved.rect.x, moved.rect.y), (11.0, 22.0));
+    layer.set_inlays(vec![inlay]);
+    assert!(window.tree.take_changed(), "the window has to draw it");
+
+    let order = |window: &Window| -> Vec<Color> {
+        drawn_colors(window)
+            .into_iter()
+            .filter(|color| [PANEL, EARLIER, SHEET].contains(color))
+            .collect()
+    };
+
+    assert_eq!(order(&window), [EARLIER, PANEL, SHEET]);
+
+    // It is closed and fades, still in front.
+    second.set(false);
+    layout(&mut window);
+    set_frame_time(202.5);
+
+    let leaving = true;
+
+    assert_eq!(
+        layer.sheet_since(since),
+        Some(SheetInFront { sheet, leaving })
+    );
+    // What is leaving is drawn behind what is open, and the inlay stays under it.
+    assert_eq!(order(&window)[..2], [PANEL, SHEET]);
+
+    set_frame_time(204.0);
+    window.tree.paint(window.root, 1.0);
+    layout(&mut window);
+    assert_eq!(layer.sheet_since(since), None);
+    assert_eq!(order(&window), [EARLIER, PANEL]);
+
+    layer.set_inlays(Vec::new());
+    assert!(window.tree.take_changed());
+    assert_eq!(order(&window), [EARLIER]);
+}
+
 #[test]
 fn content_with_a_motion_comes_and_goes_by_it_and_takes_no_press_while_it_goes() {
     use elg_animation::{Animation, Transition, set_frame_time};

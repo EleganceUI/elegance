@@ -21,7 +21,7 @@ impl Run<'_> {
         for (parent, ops) in parents {
             for op in ops {
                 match op {
-                    PopupOp::Open { popup, request } => self.open_popup(parent, popup, request),
+                    PopupOp::Open { popup, request } => self.open_popup(parent, popup, *request),
                     PopupOp::Close(popup) => self.close_popup(parent, popup),
                     PopupOp::CloseMenus(level) => self.close_menus_from(level),
                     PopupOp::Move(popup, anchor) => {

@@ -218,6 +218,7 @@ impl Shared {
         }
 
         let motion = self.resolve_motion(&environment);
+        let layer = untrack(|| self.context.environment().get::<FloatingLayerKey>());
         let popup = host.open(PopupRequest {
             tooltip: self.kind.look_only,
             menu: self.kind.menu,
@@ -233,6 +234,7 @@ impl Shared {
             environment,
             dismiss: self.options.dismiss,
             motion,
+            since: layer.map_or(0, |layer| layer.next()),
             on_close: self.closed_by_user(),
         });
 

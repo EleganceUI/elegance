@@ -10,7 +10,10 @@ use std::rc::{Rc, Weak};
 
 /// What a view asked of the host of popups, until the run does it.
 pub(crate) enum PopupOp {
-    Open { popup: u64, request: PopupRequest },
+    Open {
+        popup: u64,
+        request: Box<PopupRequest>,
+    },
     Close(u64),
     Move(u64, Rect),
     CloseMenus(i32),
@@ -54,11 +57,10 @@ impl PopupHost for WindowPopups {
         let popup = state.popups.next.get() + 1;
 
         state.popups.next.set(popup);
-        state
-            .popups
-            .ops
-            .borrow_mut()
-            .push(PopupOp::Open { popup, request });
+        state.popups.ops.borrow_mut().push(PopupOp::Open {
+            popup,
+            request: Box::new(request),
+        });
 
         popup
     }
