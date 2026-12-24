@@ -163,6 +163,10 @@ pub use graphics::icons::{
     register_icon_set, set_default_icon_set,
 };
 pub use graphics::image::{Image, Label};
+pub use graphics::keyframes::{
+    CubicKeyframe, KeyframeAnimatorExt, KeyframeAnimatorOptions, KeyframeTrack, LinearKeyframe,
+    MoveKeyframe, SpringKeyframe, keyframe_tracks_from_views,
+};
 pub use graphics::paint::DisplayList;
 pub use graphics::raster::{
     ImageInfo, ImageLimits, ImageSource, decode_image, max_texture_side, probe_image,

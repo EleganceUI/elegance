@@ -3,6 +3,7 @@
 mod animated;
 mod animation;
 mod clock;
+mod keyframes;
 mod transition;
 
 use elg_reactive::{
@@ -13,6 +14,10 @@ use std::rc::Rc;
 pub use animated::{Animated, ImplicitAnimation, Interpolate};
 pub use animation::Animation;
 pub use clock::{LayoutAnimationScope, frame_time, layout_animation, set_frame_time};
+pub use keyframes::{
+    KeyframePlayback, KeyframeProperty, KeyframeSegment, KeyframeTimeline, KeyframeValues,
+    PropertyTrack, Spring, ValueTimeline,
+};
 pub use transition::{Pose, Transition};
 
 /// Runs `changes`, so that the effects its writes schedule run with `animation`. Calls nest: the

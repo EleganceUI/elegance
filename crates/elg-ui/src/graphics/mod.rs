@@ -7,6 +7,7 @@ pub(crate) mod effects;
 pub(crate) mod icon;
 pub(crate) mod icons;
 pub(crate) mod image;
+pub(crate) mod keyframes;
 pub(crate) mod paint;
 pub(crate) mod raster;
 pub(crate) mod shapes;

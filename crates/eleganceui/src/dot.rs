@@ -26,7 +26,7 @@
 #![allow(non_camel_case_types)]
 
 use eleganceui_macros::dots;
-use elg_animation::{Animation, Transition};
+use elg_animation::{Animation, KeyframeProperty, Spring, Transition};
 use elg_geometry::{
     Alignment, Axis, Edges, FillRule, HorizontalAlignment, LineCap, LineJoin, VerticalAlignment,
 };
@@ -313,10 +313,20 @@ dots! {
     ease_out { Animation => Animation::ease_out(0.25) }
     ease_in_out { Animation => Animation::ease_in_out(0.35) }
     spring { Animation => Animation::spring(0.5, 0.825) }
-    smooth { Animation => Animation::smooth(0.4) }
-    opacity { Transition => Transition::opacity() }
+    smooth { Animation => Animation::smooth(0.4), Spring => Spring::smooth() }
+    snappy { Spring => Spring::snappy() }
+    bouncy { Spring => Spring::bouncy() }
+    opacity { Transition => Transition::opacity(), KeyframeProperty => KeyframeProperty::Opacity }
     identity { Transition => Transition::identity() }
-    scale { Transition => Transition::scale(0.0, Alignment::CENTER) }
+    scale { Transition => Transition::scale(0.0, Alignment::CENTER), KeyframeProperty => KeyframeProperty::Scale }
+    offset_x { KeyframeProperty => KeyframeProperty::OffsetX }
+    offset_y { KeyframeProperty => KeyframeProperty::OffsetY }
+    scale_x { KeyframeProperty => KeyframeProperty::ScaleX }
+    scale_y { KeyframeProperty => KeyframeProperty::ScaleY }
+    rotation { KeyframeProperty => KeyframeProperty::Rotation }
+    skew_x { KeyframeProperty => KeyframeProperty::SkewX }
+    skew_y { KeyframeProperty => KeyframeProperty::SkewY }
+    blur { KeyframeProperty => KeyframeProperty::Blur }
     slide { Transition => Transition::slide(), PageTransition => PageTransition::Slide }
 
     // Blend modes.
