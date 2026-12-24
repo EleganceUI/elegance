@@ -15,11 +15,13 @@
 //!   `hitTest:` (so every mouse, hover, scroll, cursor, and accessibility event still goes straight
 //!   to winit's view).
 
+#[cfg(any(target_os = "macos", test))]
 use elg_geometry::Rect;
 
 pub use imp::DragAreas;
 
 /// Subtracts `cut` from `rect`, pushing up to four disjoint remaining rectangles into `out`.
+#[cfg(any(target_os = "macos", test))]
 fn subtract_rect(rect: Rect, cut: Rect, out: &mut Vec<Rect>) {
     let x0 = rect.x;
     let y0 = rect.y;
@@ -56,6 +58,7 @@ fn subtract_rect(rect: Rect, cut: Rect, out: &mut Vec<Rect>) {
 
 /// The complement of `drag` within `bounds`: disjoint rectangles covering every point of `bounds`
 /// that is not inside any rectangle of `drag`.
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn complement(bounds: Rect, drag: &[Rect]) -> Vec<Rect> {
     if bounds.width <= 0.0 || bounds.height <= 0.0 {
         return Vec::new();
