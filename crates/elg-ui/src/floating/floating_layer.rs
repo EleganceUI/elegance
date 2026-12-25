@@ -9,7 +9,8 @@ use crate::events::target::EventBinding;
 use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
-use crate::floating::{FloatingDismiss, FloatingPlacement, PopupMotion, place_floating};
+use crate::floating::opened_at::OpenedAt;
+use crate::floating::{FloatingDismiss, FloatingPlacement, FloatingSide, PopupMotion};
 use crate::graphics::paint::{DisplayList, translate};
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef, WeakTreeRef};
@@ -38,8 +39,10 @@ struct Panel {
     scope: Option<Scope>,
     /// For a menu, how many menus are open around it: a menu opened from another is one deeper.
     menu_level: Option<i32>,
-    /// Where it is near instead of the anchor, in the window as it is drawn.
-    anchor_rect: Option<Rect>,
+    /// Where in the anchor it is near, instead of all of it.
+    opened_at: Option<OpenedAt>,
+    /// The side of the anchor that it is on since it opened.
+    side: Cell<FloatingSide>,
     /// In a container, the entry that the layer of the window has for it.
     stub: Option<u64>,
     motion: Option<PopupMotion>,
@@ -70,7 +73,7 @@ pub(crate) struct NewPanel {
     pub element: ElementId,
     pub scope: Scope,
     pub menu_level: Option<i32>,
-    pub anchor_rect: Option<Rect>,
+    pub opened_at: Option<OpenedAt>,
     pub motion: Option<PopupMotion>,
     pub full_window: bool,
 }
@@ -174,6 +177,24 @@ impl EnvironmentKey for MenuLevelKey {
 }
 
 impl FloatingLayer {
+    /// Places the panel of `element` by the side that it is on since it opened, which `place` can choose.
+    fn on_its_side(
+        &self,
+        element: ElementId,
+        place: impl FnOnce(&mut FloatingSide) -> Point,
+    ) -> Point {
+        let panels = self.0.panels.borrow();
+        let own = panels.iter().find(|panel| panel.element == element);
+        let mut side = own.map(|panel| panel.side.get()).unwrap_or_default();
+        let origin = place(&mut side);
+
+        if let Some(panel) = own {
+            panel.side.set(side);
+        }
+
+        origin
+    }
+
     fn new(tree: &TreeRef, container: bool) -> Self {
         Self(Rc::new(LayerInner {
             id: Cell::new(None),
@@ -246,7 +267,8 @@ impl FloatingLayer {
             element,
             scope: Some(panel.scope),
             menu_level: panel.menu_level,
-            anchor_rect: panel.anchor_rect,
+            opened_at: panel.opened_at,
+            side: Cell::default(),
             stub,
             motion: panel.motion,
             full_window: panel.full_window,
@@ -753,7 +775,13 @@ impl FloatingLayerElement {
         // The anchors are where they are drawn, and what is shown here is drawn moved by what moves
         // this layer, so it is put that much back.
         let moved = layout.drawn_shift(id);
-        let panels: Vec<(ElementId, ElementId, FloatingPlacement, Option<Rect>, bool)> = self
+        let panels: Vec<(
+            ElementId,
+            ElementId,
+            FloatingPlacement,
+            Option<OpenedAt>,
+            bool,
+        )> = self
             .layer
             .0
             .panels
@@ -764,13 +792,13 @@ impl FloatingLayerElement {
                     panel.element,
                     panel.anchor,
                     panel.placement,
-                    panel.anchor_rect,
+                    panel.opened_at.clone(),
                     panel.full_window,
                 )
             })
             .collect();
 
-        for (element, anchor, placement, anchor_rect, full_window) in panels {
+        for (element, anchor, placement, opened_at, full_window) in panels {
             if !layout.contains(anchor) || (!in_layout && layout.needs_arrange(element)) {
                 continue;
             }
@@ -801,13 +829,20 @@ impl FloatingLayerElement {
             }
 
             let shift = layout.drawn_shift(anchor);
-            let anchor = match anchor_rect {
-                Some(rect) => rect.translated(-moved.x, -moved.y),
-                None => layout
-                    .frame_of(anchor)
-                    .translated(shift.x - moved.x, shift.y - moved.y),
+            let frame = layout
+                .frame_of(anchor)
+                .translated(shift.x - moved.x, shift.y - moved.y);
+            let anchor = match opened_at {
+                Some(at) => {
+                    let at = at.place(Point::new(frame.x, frame.y), layout.content_offset(anchor));
+
+                    Rect::new(at.x, at.y, 0.0, 0.0)
+                }
+                None => frame,
             };
-            let origin = place_floating(size, anchor, &placement, bounds);
+            let origin = self
+                .layer
+                .on_its_side(element, |side| side.place(size, anchor, &placement, bounds));
 
             layout.place(
                 element,

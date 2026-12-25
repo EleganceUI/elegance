@@ -11,7 +11,7 @@ use elg_app::{
 use elg_paint::Color;
 use elg_platform::Event;
 use elg_reactive::State;
-use elg_ui::ContextMenuExt;
+use elg_ui::{ContextMenuExt, FloatingOverflow, PopoverExt};
 use elg_ui::{
     EffectsExt, EventExt, FloatingExt, FloatingOptions, IntoView, Rectangle, ShapeExt, ViewExt,
     ZStack,
@@ -720,6 +720,208 @@ fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
         (x, y, width, height)
     );
     assert!(x + width <= 800.0 && y + height <= 600.0);
+}
+
+/// Opens the menu of a row in a list that scrolls, and scrolls the list by 30 points and then far. Gives where the menu
+/// was put, and the turn at which its window was gone, if it was.
+fn menu_of_a_row_that_scrolls() -> (Vec<(f32, f32)>, Option<usize>) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+    h.app.set_fonts(test_fonts());
+
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let went = Rc::new(Cell::new(None));
+    let noted = went.clone();
+    let window = elg_platform::WindowId(1);
+    let row = Rectangle
+        .fill(Color::hex(0xDDDDDD))
+        .frame(400.0, 200.0)
+        .context_menu(|| elg_ui::MenuItem::new("Copy", || {}).into_view());
+    let list = elg_ui::ScrollView::new(
+        elg_ui::VStack::new()
+            .spacing(0.0)
+            .child(row)
+            .child(Rectangle.fill(Color::hex(0xFF3B30)).frame(400.0, 2000.0)),
+    );
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Row").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(list.into_view()),
+            turns: 0,
+            act: Box::new(move |turn| {
+                let scroll = |dy| {
+                    log.send(Event::Input {
+                        window,
+                        event: InputEvent::Scroll {
+                            position: (390.0, 290.0),
+                            dx: 0.0,
+                            dy,
+                            precise: true,
+                            phase: elg_platform::GesturePhase::None,
+                            momentum: false,
+                            time: 0.0,
+                            modifiers: elg_app::Modifiers::default(),
+                        },
+                    });
+                };
+
+                match turn {
+                    6 => {
+                        for pressed in [true, false] {
+                            log.send(Event::Input {
+                                window,
+                                event: InputEvent::PointerButton {
+                                    pressed,
+                                    position: (60.0, 150.0),
+                                    button: elg_app::PointerButton::Right,
+                                    clicks: 1,
+                                    modifiers: elg_app::Modifiers::default(),
+                                },
+                            });
+                        }
+                    }
+                    16 => scroll(30.0),
+                    26 => scroll(170.0),
+                    40 => handle.quit(),
+                    _ => {}
+                }
+
+                if noted.get().is_none() && !log.destroyed.borrow().is_empty() {
+                    noted.set(Some(turn));
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    let mut places: Vec<(f32, f32)> = h
+        .control
+        .popup_frames
+        .borrow()
+        .iter()
+        .map(|(_, (x, y, _, _))| (*x, *y))
+        .collect();
+
+    places.dedup();
+
+    (places, went.get())
+}
+
+#[test]
+fn the_window_of_a_menu_moves_with_the_row_it_was_opened_on_and_goes_once_that_is_out_of_sight() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let (places, went) = menu_of_a_row_that_scrolls();
+    let (opened, moved) = (places[0], places[1]);
+
+    assert_eq!(moved, (opened.0, opened.1 - 30.0), "{places:?}");
+    assert!(went.is_some_and(|turn| turn > 26), "{went:?}");
+}
+
+/// Where the window of a popover with `overflow` ends on a display of 600 points of height, while there is room for it
+/// below its view and after that moved to where there is only room above.
+fn ends_of_a_popover_that_moves_down(overflow: FloatingOverflow) -> (f32, f32) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(true);
+
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let at = State::new(100.0);
+    let before = Rc::new(Cell::new(None));
+    let seen = before.clone();
+    let ends = |control: &Control| {
+        let frames = control.popup_frames.borrow();
+        let (_, (_, y, _, height)) = frames.last().copied().expect("the popover was put");
+
+        // Around the panel there is room for its shadow.
+        y + height - 14.0
+    };
+    let view = Rectangle
+        .fill(Color::hex(0xDDDDDD))
+        .frame(50.0, 20.0)
+        .popover_with(
+            State::new(true),
+            || {
+                Rectangle
+                    .fill(Color::hex(0xFF3B30))
+                    .frame(80.0, 40.0)
+                    .into_view()
+            },
+            move |options| options.padded(false).overflow(overflow),
+        )
+        .offset(0.0, move || at.get())
+        .frame_flexible(elg_ui::FlexibleFrameOptions {
+            max_width: Some(f32::INFINITY),
+            max_height: Some(f32::INFINITY),
+            alignment: elg_geometry::Alignment::TOP,
+            ..elg_ui::FlexibleFrameOptions::default()
+        });
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Down").size(400, 600),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                match turn {
+                    10 => {
+                        seen.set(Some(ends(&log)));
+                        at.set(550.0);
+                    }
+                    20 => handle.quit(),
+                    _ => {}
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    (before.get().expect("it was open"), ends(&h.control))
+}
+
+#[test]
+fn the_window_of_a_popover_stops_at_the_edge_of_the_display_and_only_flips_when_it_may() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    assert_eq!(
+        ends_of_a_popover_that_moves_down(FloatingOverflow::Clamp),
+        (164.0, 600.0)
+    );
+    assert_eq!(
+        ends_of_a_popover_that_moves_down(FloatingOverflow::Flip),
+        (164.0, 546.0)
+    );
 }
 
 /// What a scroll beside a popup did to the list that is behind it, and how many popups there were.

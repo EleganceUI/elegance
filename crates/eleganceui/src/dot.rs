@@ -34,8 +34,8 @@ use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, FloatingAlignment, FloatingBoundary, FloatingEdge, Font,
-    GesturePriority, IntoProp, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement,
+    ColorScheme, ContentMode, FloatingAlignment, FloatingBoundary, FloatingEdge, FloatingOverflow,
+    Font, GesturePriority, IntoProp, PageTransition, PointerStyle, Prop, ScrollAxes, TabPlacement,
     TextAlignment, ThemeBlur, ThemeColor, Weight, WindowControlsStyle,
 };
 
@@ -246,6 +246,8 @@ dots! {
     // Floating content (popovers, menus, tooltips).
     start { FloatingAlignment => FloatingAlignment::Start }
     end { FloatingAlignment => FloatingAlignment::End, Key => Key::End }
+    clamp { FloatingOverflow => FloatingOverflow::Clamp }
+    flip { FloatingOverflow => FloatingOverflow::Flip }
     window { FloatingBoundary => FloatingBoundary::Window, AccessRole => AccessRole::Window }
     container { FloatingBoundary => FloatingBoundary::Container }
 

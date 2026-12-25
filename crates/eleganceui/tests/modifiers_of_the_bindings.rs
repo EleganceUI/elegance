@@ -33,7 +33,7 @@ fn a_tooltip_is_text_and_a_popover_takes_a_component_as_its_content() {
             .frame(30, 30)
             .tooltip("Settings")
             .tooltip("again", delay: 0.2)
-            .popover(shown, || Hint, edge: .trailing)
+            .popover(shown, || Hint, edge: .trailing, overflow: .flip)
     };
 
     assert_eq!(size_of(view.into_view()), (30.0, 30.0));

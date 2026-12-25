@@ -9,7 +9,7 @@ use crate::floating::floating_view::{FloatingKind, floating_view};
 use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
-    FloatingPlacement, PopupMotion,
+    FloatingOverflow, FloatingPlacement, PopupMotion,
 };
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
@@ -185,10 +185,11 @@ impl ViewNode for TooltipNode {
             FloatingOptions {
                 placement: self.options.placement,
                 boundary: self.options.boundary,
-                // Nothing closes it but the pointer leaving.
+                // It closes as the pointer leaves, or its view goes out of sight.
                 dismiss: FloatingDismiss {
                     outside_click: false,
                     escape: false,
+                    out_of_sight: true,
                 },
                 motion: self.options.motion.clone(),
             },
@@ -233,6 +234,15 @@ impl TooltipOptions {
         let alignment = alignment.into();
 
         self.placement.alignment = alignment;
+
+        self
+    }
+
+    /// What it does when the room on that side runs out while it is open.
+    pub fn overflow(mut self, overflow: impl Into<FloatingOverflow>) -> Self {
+        let overflow = overflow.into();
+
+        self.placement.overflow = overflow;
 
         self
     }

@@ -94,6 +94,7 @@ impl Run<'_> {
             popup,
             anchor: request.anchor,
             placement: request.placement,
+            side: FloatingSide::default(),
             dismiss: request.dismiss,
             tooltip: request.tooltip,
             menu: request.menu,
@@ -386,10 +387,11 @@ impl Run<'_> {
         let Some(popup) = self.live[index].popup.as_ref() else {
             return;
         };
-        let (parent, anchor, placement, stale, frame) = (
+        let (parent, anchor, placement, mut side, stale, frame) = (
             popup.parent,
             popup.anchor,
             popup.placement,
+            popup.side,
             popup.stale,
             popup.frame,
         );
@@ -432,13 +434,17 @@ impl Run<'_> {
             (size.width - 2.0 * POPUP_MARGIN).max(0.0),
             (size.height - 2.0 * POPUP_MARGIN).max(0.0),
         );
-        let origin = place_floating(panel, anchor, &placement, area);
+        let origin = side.place(panel, anchor, &placement, area);
         let wanted = (
             origin.x - POPUP_MARGIN,
             origin.y - POPUP_MARGIN,
             size.width,
             size.height,
         );
+
+        if let Some(popup) = &mut self.live[index].popup {
+            popup.side = side;
+        }
 
         if !stale && wanted == frame {
             return;

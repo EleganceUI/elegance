@@ -5,7 +5,7 @@ use crate::window::WindowState;
 use elg_geometry::{Point, Rect};
 use elg_platform::WindowId;
 use elg_render::display::Command;
-use elg_ui::{FloatingDismiss, FloatingPlacement, Inlay, PopupHost, PopupRequest};
+use elg_ui::{FloatingDismiss, FloatingPlacement, FloatingSide, Inlay, PopupHost, PopupRequest};
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 
@@ -109,6 +109,8 @@ pub(crate) struct PopupLive {
     pub popup: u64,
     pub anchor: Rect,
     pub placement: FloatingPlacement,
+    /// The side of the anchor that it is on since it opened.
+    pub side: FloatingSide,
     pub dismiss: FloatingDismiss,
     /// A tooltip, which goes when the app loses the focus whatever its dismissal says.
     pub tooltip: bool,

@@ -734,6 +734,10 @@ impl ElementKind for EffectElement {
         self.clip_shape.is_some() || self.content_shape.is_some()
     }
 
+    fn clips_drawing(&self) -> bool {
+        self.clip_shape.is_some()
+    }
+
     fn covers_hit_frame(&self) -> bool {
         self.content_shape.is_some()
     }

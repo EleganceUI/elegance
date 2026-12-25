@@ -326,6 +326,11 @@ impl<'a> Layout<'a> {
         shift
     }
 
+    /// How far what is inside the element is drawn from where it was laid out, by the element alone.
+    pub(crate) fn content_offset(&self, id: ElementId) -> Point {
+        self.tree.content_offset(id)
+    }
+
     /// Whether the hit test that is going on looks for what a scroll or a pinch goes to.
     pub(crate) fn hit_scrolls(&self) -> bool {
         self.hit_scrolls

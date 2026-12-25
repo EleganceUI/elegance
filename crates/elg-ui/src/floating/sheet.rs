@@ -304,6 +304,8 @@ pub trait SheetExt: IntoView + Sized {
                 dismiss: FloatingDismiss {
                     outside_click: false,
                     escape: options.dismiss_on_escape,
+                    // It is for the window, wherever the view that shows it went.
+                    out_of_sight: false,
                 },
                 motion: options.motion,
             },
