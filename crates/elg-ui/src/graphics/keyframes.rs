@@ -548,6 +548,7 @@ impl ElementKind for KeyframeAnimatorElement {
         let mut inner = list.scratch();
 
         layout.paint(content, &mut inner);
+        inner.draw_rings();
         list.absorb(&inner);
 
         let (values, animating) = self.current_sample();

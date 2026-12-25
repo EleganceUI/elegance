@@ -1,4 +1,8 @@
 //! The ring around the view that has keyboard focus.
+//!
+//! The tokens say how it looks, and so an app says it once, on what is around all of its views:
+//! `.tokens(TokenSet::new().length("classic.focus_ring.gap", 0.0))` for a ring that touches the view,
+//! `classic.focus_ring.width` for how thick it is, and the tint for its colour.
 
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::Prop;
@@ -56,12 +60,15 @@ impl Ring {
             return;
         }
 
-        list.commands.push(Command::Rect(RectCommand {
-            rect: frame.inset(-(self.gap + self.width)),
+        let reach = self.gap + self.width;
+        let ring = Command::Rect(RectCommand {
+            rect: frame.outset(reach),
             radii: CornerRadii::all(self.radius),
             fill: ShapeStyle::Color(Color::new(0.0, 0.0, 0.0, 0.0)),
             border: self.color,
             border_width: self.width,
-        }));
+        });
+
+        list.hold_ring(vec![ring], frame, reach);
     }
 }

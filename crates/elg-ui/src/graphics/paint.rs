@@ -3,7 +3,7 @@
 
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{Color, ColorMatrix, ShapeStyle};
-use elg_render::display::{Command, PathCommand};
+use elg_render::display::{Clip, Command, PathCommand};
 
 /// The commands of one frame, in logical points, and what is known about them while they are made.
 #[derive(Debug, Clone, Default)]
@@ -15,6 +15,47 @@ pub struct DisplayList {
     pub animating: bool,
     /// When the window needs a frame next, as of a caret that blinks, though nothing else changes.
     pub wake_at: Option<f64>,
+    /// The focus rings that are still to be drawn: only the views around one know where it ends.
+    rings: Vec<HeldRing>,
+}
+
+/// The ring of a view that has focus, on its way out through the views around it. A view that cuts what is in it, as
+/// a card with round corners or a scroll view does, would cut the ring of a view at its edge too, though there is room
+/// for it. So a ring is not drawn with its view: it is drawn after the outermost one of them, and each cuts it only as
+/// far outside as the ring goes around its own view.
+#[derive(Debug, Clone)]
+struct HeldRing {
+    commands: Vec<Command>,
+    /// The frame that it is around.
+    around: Rect,
+    /// How far it goes outside of the frame.
+    reach: f32,
+    /// What the views on the way leave to be seen of it.
+    cut: Option<Rect>,
+}
+
+/// How much is in a list at some moment.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Mark {
+    commands: usize,
+    rings: usize,
+}
+
+impl HeldRing {
+    fn draw(self, commands: &mut Vec<Command>) {
+        let whole = self.around.outset(self.reach);
+
+        match self.cut {
+            Some(cut) if cut.intersection(whole) != whole => {
+                commands.push(Command::Clip(Clip {
+                    rect: cut,
+                    radii: CornerRadii::default(),
+                    children: self.commands,
+                }));
+            }
+            _ => commands.extend(self.commands),
+        }
+    }
 }
 
 impl DisplayList {
@@ -24,6 +65,7 @@ impl DisplayList {
             commands: Vec::new(),
             animating: false,
             wake_at: None,
+            rings: Vec::new(),
         }
     }
 
@@ -38,6 +80,94 @@ impl DisplayList {
 
         if let Some(time) = other.wake_at {
             self.wake_at(time);
+        }
+    }
+
+    /// Holds the ring that `commands` draw around the frame `around`, up to `reach` outside of it, until it is outside
+    /// of what would cut it.
+    pub(crate) fn hold_ring(&mut self, commands: Vec<Command>, around: Rect, reach: f32) {
+        self.rings.push(HeldRing {
+            commands,
+            around,
+            reach,
+            cut: None,
+        });
+    }
+
+    /// Draws the rings that are held here, in front of what is drawn so far: what comes next is in front of them, or
+    /// changes what is drawn here as a whole.
+    pub(crate) fn draw_rings(&mut self) {
+        for ring in std::mem::take(&mut self.rings) {
+            ring.draw(&mut self.commands);
+        }
+    }
+
+    /// What is drawn so far, for [`draw_rings_behind`](Self::draw_rings_behind).
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            commands: self.commands.len(),
+            rings: self.rings.len(),
+        }
+    }
+
+    /// Draws those of the rings that were held at `mark` whose view is covered, by what was drawn since: behind that.
+    pub(crate) fn draw_rings_behind(&mut self, mark: Mark) {
+        let from = mark.commands;
+
+        if mark.rings == 0 || from == self.commands.len() {
+            return;
+        }
+
+        let Some(front) = draw_bounds(&self.commands[from..]) else {
+            return;
+        };
+        let since = self.rings.split_off(mark.rings);
+        let (behind, mut held): (Vec<_>, Vec<_>) = std::mem::take(&mut self.rings)
+            .into_iter()
+            .partition(|ring| ring.around.intersects(front));
+
+        held.extend(since);
+
+        let mut commands = Vec::new();
+
+        for ring in behind {
+            ring.draw(&mut commands);
+        }
+
+        self.commands.splice(from..from, commands);
+        self.rings = held;
+    }
+
+    /// Takes over the rings that are held in `inside`, which is drawn moved by `moved` and cut to `clip`.
+    pub(crate) fn hold_rings_of(&mut self, inside: &mut DisplayList, clip: Rect, moved: Point) {
+        for mut ring in inside.rings.drain(..) {
+            translate(&mut ring.commands, moved.x, moved.y);
+
+            ring.around = ring.around.translated(moved.x, moved.y);
+
+            // The ring goes with its view: none is left where nothing of the view is.
+            if !ring.around.intersects(clip) {
+                continue;
+            }
+
+            let room = clip.outset(ring.reach);
+
+            ring.cut = Some(match ring.cut {
+                Some(cut) => cut.translated(moved.x, moved.y).intersection(room),
+                None => room,
+            });
+            self.rings.push(ring);
+        }
+    }
+
+    /// Takes over the rings that are held in `inside`, which is drawn as it is, moved by `moved`.
+    pub(crate) fn pass_rings_of(&mut self, inside: &mut DisplayList, moved: Point) {
+        for mut ring in inside.rings.drain(..) {
+            translate(&mut ring.commands, moved.x, moved.y);
+
+            ring.around = ring.around.translated(moved.x, moved.y);
+            ring.cut = ring.cut.map(|cut| cut.translated(moved.x, moved.y));
+            self.rings.push(ring);
         }
     }
 

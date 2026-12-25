@@ -658,6 +658,7 @@ impl ElementKind for SplitElement {
 
             layout.paint(*pane, &mut inside);
             list.absorb(&inside);
+            list.hold_rings_of(&mut inside, clip, Point::default());
             list.commands.push(Command::Clip(Clip {
                 rect: clip,
                 radii: CornerRadii::default(),

@@ -19,6 +19,8 @@ enum Placement {
     Behind,
     /// In front of the content: hits go to the decoration first.
     InFront,
+    /// In front of the content, and drawn as a focus ring is: what cuts the content leaves room for it.
+    Ring,
     /// Not drawn itself: it limits the content to where it is, and takes no hits of its own.
     Mask,
 }
@@ -46,7 +48,7 @@ impl ElementKind for DecorationElement {
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.detail = match self.placement {
             Placement::Behind => "Background",
-            Placement::InFront => "Overlay",
+            Placement::InFront | Placement::Ring => "Overlay",
             Placement::Mask => "Mask",
         }
         .to_owned();
@@ -122,11 +124,37 @@ impl ElementKind for DecorationElement {
         match self.placement {
             Placement::Behind => {
                 layout.paint(decoration, list);
+
+                let before = list.mark();
+
                 layout.paint(content, list);
+                list.draw_rings_behind(before);
             }
             Placement::InFront => {
                 layout.paint(content, list);
+
+                let before = list.mark();
+
                 layout.paint(decoration, list);
+                list.draw_rings_behind(before);
+            }
+            Placement::Ring => {
+                let mut ring = list.scratch();
+
+                layout.paint(content, list);
+                layout.paint(decoration, &mut ring);
+                list.absorb(&ring);
+
+                if let Some(drawn) = draw_bounds(&ring.commands) {
+                    let frame = layout.frame_of(id);
+                    let reach = (frame.x - drawn.x)
+                        .max(frame.y - drawn.y)
+                        .max(drawn.max_x() - frame.max_x())
+                        .max(drawn.max_y() - frame.max_y())
+                        .max(0.0);
+
+                    list.hold_ring(ring.commands, frame, reach);
+                }
             }
             Placement::Mask => {
                 // The content on its own, and the mask's alpha says what of it is kept.
@@ -135,6 +163,8 @@ impl ElementKind for DecorationElement {
 
                 layout.paint(content, &mut shown);
                 layout.paint(decoration, &mut mask);
+                shown.draw_rings();
+                mask.draw_rings();
 
                 list.absorb(&shown);
                 list.absorb(&mask);
@@ -162,7 +192,7 @@ impl ElementKind for DecorationElement {
 
     fn hit_order(&self, mut children: Vec<ElementId>) -> Vec<ElementId> {
         match self.placement {
-            Placement::InFront => {}
+            Placement::InFront | Placement::Ring => {}
             Placement::Behind => children.reverse(),
             // The mask takes no hits.
             Placement::Mask => children.truncate(1),
@@ -183,7 +213,7 @@ impl ElementKind for DecorationElement {
         };
 
         match self.placement {
-            Placement::InFront => {
+            Placement::InFront | Placement::Ring => {
                 layout.hit_test(decoration, point, path) || layout.hit_test(content, point, path)
             }
             Placement::Mask => {
@@ -240,6 +270,11 @@ fn decorated(
         placement,
         alignment,
     })
+}
+
+/// A view with a focus ring that its style draws, as that of a text field does, where others are given one.
+pub(crate) fn ringed(content: impl IntoView, ring: impl IntoView) -> View {
+    decorated(content, ring, Placement::Ring, Alignment::CENTER)
 }
 
 /// Where a view that is added to another is, in the space of it.

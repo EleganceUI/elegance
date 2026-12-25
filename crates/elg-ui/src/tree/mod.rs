@@ -1417,6 +1417,7 @@ impl TreeRef {
             let mut list = DisplayList::new(scale);
 
             layout.paint(root, &mut list);
+            list.draw_rings();
 
             list
         });

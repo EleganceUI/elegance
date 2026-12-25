@@ -926,12 +926,18 @@ impl ElementKind for FloatingLayerElement {
             .chain(shown)
             .collect();
 
+        // What floats is in front of the ring of a view that is behind it.
+        if !self.layer.0.container || !elements.is_empty() {
+            list.draw_rings();
+        }
+
         // What a container shows is cut to it.
         if self.layer.0.container && !elements.is_empty() {
             let mut inside = list.scratch();
 
             for (element, _) in elements {
                 layout.paint(element, &mut inside);
+                inside.draw_rings();
             }
 
             list.absorb(&inside);
@@ -951,6 +957,7 @@ impl ElementKind for FloatingLayerElement {
         for (element, token) in elements {
             self.layer.paint_inlays(Some(token), &there, list);
             layout.paint(element, list);
+            list.draw_rings();
         }
 
         self.layer.paint_inlays(None, &there, list);
