@@ -539,3 +539,53 @@ fn a_press_that_no_view_takes_comes_to_the_app_from_every_window_and_so_does_the
     assert_eq!(*presses.borrow(), [(10.0, 20.0), (64.0, 26.0)]);
     assert_eq!(scrolls.get(), 1);
 }
+
+#[test]
+fn the_app_hears_from_a_popup_whose_view_is_disabled() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let shown = State::new(false);
+    let in_it = heard.clone();
+    let view = Rectangle
+        .fill(Color::hex(0xFF3B30))
+        .frame(50.0, 20.0)
+        .floating(
+            shown.binding(),
+            move || {
+                Rectangle
+                    .fill(Color::hex(0x34C759))
+                    .frame(100.0, 24.0)
+                    .on_key(on(&in_it, Key::Function(5), "in it", false))
+            },
+            FloatingOptions::default(),
+        )
+        .disabled(true);
+
+    run(
+        |app| {
+            app.on_key_capture(on(&heard, Key::Function(5), "app first", false))
+                .on_key(on(&heard, Key::Function(5), "app", false));
+        },
+        view,
+        move |turn, control| match turn {
+            2 => shown.set(true),
+            12 => control.send(Event::Input {
+                window: POPUP,
+                event: InputEvent::Key {
+                    pressed: true,
+                    key: Key::Function(5),
+                    modifiers: elg_app::Modifiers::default(),
+                    repeat: false,
+                },
+            }),
+            _ => {}
+        },
+    );
+
+    // What is in the popup is disabled as its view is.
+    assert_eq!(*heard.borrow(), ["app first", "app"]);
+}
