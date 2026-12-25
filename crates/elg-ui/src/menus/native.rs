@@ -2,7 +2,7 @@
 //! choosing gave, the shortcuts as the app writes them, and which items the system does by itself because the app
 //! has nothing of its own for them.
 
-use super::menu_bar::{MenuItemShown, MenuRole, find_menu_item};
+use super::menu_bar::{MenuItemShown, MenuRole, find_menu_item, match_shortcut};
 use crate::keymap::Keymap;
 use elg_platform::{MenuEntry, MenuShortcut, SystemMenuRole};
 use std::collections::HashMap;
@@ -36,12 +36,19 @@ fn app_can(role: MenuRole) -> bool {
     )
 }
 
+/// What the app has keys for, which come to it before the menus of the system take them.
+pub(super) struct KeysOfTheApp<'a> {
+    pub keymap: Option<&'a Keymap>,
+    /// The menus of the app that are not the system's.
+    pub beside: &'a [MenuItemShown],
+}
+
 /// The entries of `shown`, with the marks of `checks`; `source` is what they were shown from.
 pub(super) fn entries(
     shown: &[MenuItemShown],
     checks: &HashMap<u32, bool>,
     source: &[super::menu_bar::MenuBarItem],
-    keymap: Option<&Keymap>,
+    app: &KeysOfTheApp<'_>,
 ) -> Vec<MenuEntry> {
     shown
         .iter()
@@ -54,7 +61,10 @@ pub(super) fn entries(
                 [only] => Some(*only),
                 _ => None,
             });
-            let is_bound = only.is_some_and(|key| keymap.is_some_and(|keymap| keymap.has(&key)));
+            // The keymap can have nothing for the key where one is, and then it comes to what the app can do of these.
+            let is_bound =
+                only.is_some_and(|key| app.keymap.is_some_and(|keymap| keymap.has(&key)));
+            let is_beside = only.is_some_and(|key| match_shortcut(app.beside, &key) != 0);
 
             MenuEntry {
                 id: item.id,
@@ -74,10 +84,11 @@ pub(super) fn entries(
                     .map(|keys| keys.text())
                     .unwrap_or_default(),
                 app_has_keys_first: item.command.is_some()
+                    || is_beside
                     || is_bound && (!by_system || app_can(item.role)),
                 role,
                 by_system,
-                submenu: entries(&item.submenu, checks, source, keymap),
+                submenu: entries(&item.submenu, checks, source, app),
             }
         })
         .collect()

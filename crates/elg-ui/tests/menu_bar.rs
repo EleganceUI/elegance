@@ -620,3 +620,57 @@ fn an_item_for_the_settings_with_a_command_is_there_on_every_system() {
         .is_empty()
     );
 }
+
+#[test]
+fn the_keys_of_the_screen_are_the_apps_first_where_its_menus_are_in_the_window() {
+    if elg_core::Os::current() != elg_core::Os::MacOs {
+        return;
+    }
+
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let ran = Rc::new(Cell::new(0));
+    let counted = ran.clone();
+    let key = |letter| KeyboardShortcut::primary(Key::Letter(letter));
+
+    bar.set_placement(MenuBarPlacement::InWindow);
+    bar.set(vec![
+        MenuBarItem::new("Tabs").submenu([MenuBarItem::new("Merge")
+            .shortcut(key('M'))
+            .action(move || counted.set(counted.get() + 1))]),
+    ]);
+    keymap.set_defaults(vec![
+        KeyBinding::new(key('W'), "close-tab").context("tabs".parse().unwrap()),
+    ]);
+    bar.set_keymap(&keymap);
+
+    fn first(menus: &[elg_platform::MenuEntry], letter: char) -> Vec<bool> {
+        menus
+            .iter()
+            .flat_map(|entry| {
+                let own = entry
+                    .shortcut
+                    .filter(|shortcut| {
+                        shortcut.key == Key::Letter(letter)
+                            && shortcut.modifiers == elg_platform::primary_modifier()
+                    })
+                    .map(|_| entry.app_has_keys_first);
+
+                own.into_iter().chain(first(&entry.submenu, letter))
+            })
+            .collect()
+    }
+
+    let menus = bar.native_menus();
+
+    assert_eq!(first(&menus, 'M'), [true]);
+    assert_eq!(first(&menus, 'W'), [true]);
+    assert_eq!(first(&menus, 'H'), [false]);
+
+    // The menus in the window have a key before those of the screen, which have it where nothing else does.
+    assert!(bar.choose_shortcut(&key('M')));
+    assert_eq!(ran.get(), 1);
+    assert_eq!(bar.take_requests(), []);
+    assert!(bar.choose_shortcut(&key('W')));
+    assert_eq!(bar.take_requests(), [MenuRequest::CloseWindow]);
+}

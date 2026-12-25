@@ -14,6 +14,7 @@ use crate::menus::menu_bar_style::{
     DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
     SharedMenuBarStyle,
 };
+use crate::menus::native::KeysOfTheApp;
 use crate::stacks::{HStack, VStack};
 use crate::tree::WindowContentKey;
 use crate::view::branch::If;
@@ -849,8 +850,17 @@ impl MenuBar {
 
             return screen.as_ref().map_or_else(Vec::new, |menus| {
                 let shown = resolve_menus(menus, true);
+                let of_the_app = state.shown.peek();
 
-                super::native::entries(&shown, &HashMap::new(), menus, keymap.as_ref())
+                super::native::entries(
+                    &shown,
+                    &HashMap::new(),
+                    menus,
+                    &KeysOfTheApp {
+                        keymap: keymap.as_ref(),
+                        beside: &of_the_app,
+                    },
+                )
             });
         }
 
@@ -859,7 +869,15 @@ impl MenuBar {
         let source = state.source.borrow();
         let keymap = state.keymap.peek();
 
-        super::native::entries(&shown, &checks, &source, keymap.as_ref())
+        super::native::entries(
+            &shown,
+            &checks,
+            &source,
+            &KeysOfTheApp {
+                keymap: keymap.as_ref(),
+                beside: &[],
+            },
+        )
     }
 
     /// The menus that the shown items came from.
@@ -948,15 +966,22 @@ impl MenuBar {
         }
     }
 
-    /// The item of the shown menus that `shortcut` is for, and the menus they are, if there is one.
+    /// Chooses the item of the shown menus that `shortcut` is for, or of those that the screen has beside them, which leaves
+    /// to the app the keys that the app can have something else for. Gives whether there is one.
     pub fn choose_shortcut(&self, shortcut: &KeyboardShortcut) -> bool {
-        let id = elg_reactive::untrack(|| match_shortcut(&self.state.shown.get(), shortcut));
+        let shown = self.state.source.borrow().clone();
+        let mut found = (match_shortcut(&self.state.shown.peek(), shortcut), shown);
 
-        if id == 0 {
-            return false;
+        if found.0 == 0
+            && let Some(screen) = self.state.screen.borrow().clone()
+        {
+            found = (
+                match_shortcut(&resolve_menus(&screen, true), shortcut),
+                screen,
+            );
         }
 
-        let source = self.state.source.borrow().clone();
+        let (id, source) = found;
 
         self.choose(&source, id);
 
