@@ -2,6 +2,7 @@
 //! the views that follow whether focus is inside them.
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::events::focus_place::FocusPlace;
 use crate::events::target::EventTarget;
 use crate::events::{EventHandler, FocusRole};
 use crate::text::selection::SelectionSlot;
@@ -43,11 +44,13 @@ struct FocusState {
     focused: Option<ElementId>,
     visible: bool,
     navigated: bool,
+    /// Where focus is, or was last: Tab goes on from there.
+    place: Option<FocusPlace>,
     watches: Vec<Watch>,
 }
 
-/// The keyboard focus of one window. Copies share it. It does not keep the tree alive, and focus
-/// is nowhere once the element that had it is gone.
+/// The keyboard focus of one window. Copies share it. It does not keep the tree alive. Focus is nowhere once the element
+/// that had it is gone, unless that was made again, and Tab goes on from where it was.
 #[derive(Clone)]
 pub struct FocusManager {
     state: Rc<RefCell<FocusState>>,
@@ -139,8 +142,15 @@ impl FocusManager {
             None => None,
         };
 
+        self.note_place();
+
+        let place = element.map(|id| FocusPlace::of(&tree, id));
         let previous = {
             let mut state = self.state.borrow_mut();
+
+            if place.is_some() {
+                state.place = place;
+            }
 
             state.navigated = navigated;
 
@@ -185,6 +195,67 @@ impl FocusManager {
         self.notify_watches();
 
         true
+    }
+
+    /// Looks again at where the element that has focus is, as what is around it changes.
+    pub(crate) fn note_place(&self) {
+        if let (Some(tree), Some(focused)) = (self.tree(), self.focused()) {
+            let place = FocusPlace::of(&tree, focused);
+
+            self.state.borrow_mut().place = Some(place);
+        }
+    }
+
+    /// `pressed` was pressed, which takes no focus. Tab goes on from there if it is in another part of the window than
+    /// where focus was, and else from where that was: a press beside a field is still a press near it.
+    pub(crate) fn pressed_beside(&self, pressed: ElementId) {
+        let Some(tree) = self.tree() else {
+            return;
+        };
+        let mut part = pressed;
+
+        while !holds_stop(&tree, part) {
+            let Some(around) = tree.parent(part) else {
+                return;
+            };
+
+            part = around;
+        }
+
+        let near = self
+            .state
+            .borrow()
+            .place
+            .as_ref()
+            .is_some_and(|place| place.is_in(part));
+
+        if !near {
+            let place = FocusPlace::of(&tree, pressed);
+
+            self.state.borrow_mut().place = Some(place);
+        }
+    }
+
+    /// The one of the stops `order` that Tab goes to, or Tab with Shift: that after the one that has focus, or after the
+    /// place where focus was last. It goes on at the other end.
+    pub(crate) fn next(&self, order: &[ElementId], forward: bool) -> Option<ElementId> {
+        let edge = if forward { order.first() } else { order.last() }.copied()?;
+        let current = self
+            .focused()
+            .and_then(|focused| order.iter().position(|id| *id == focused));
+
+        if let Some(index) = current {
+            let step = if forward { 1 } else { order.len() - 1 };
+
+            return Some(order[(index + step) % order.len()]);
+        }
+
+        let place = self.state.borrow().place.clone();
+        let next = place
+            .zip(self.tree())
+            .and_then(|(place, tree)| place.next(&tree, order, forward));
+
+        Some(next.unwrap_or(edge))
     }
 
     fn tell(&self, tree: &TreeRef, target: &EventTarget, focused: bool) {
@@ -289,7 +360,7 @@ impl FocusManager {
     }
 
     /// Lets go of what belongs to elements that are no longer in the tree: focus, and the watches
-    /// of scopes. Those that follow focus are told.
+    /// of scopes. Those that follow focus are told. Focus stays where it is if the element that had it was made again.
     pub fn release_gone(&self) {
         let Some(tree) = self.tree() else {
             return;
@@ -312,8 +383,21 @@ impl FocusManager {
             }
         };
 
-        if gone_focus {
-            self.notify_watches();
+        if !gone_focus {
+            return;
+        }
+
+        let (place, visible) = {
+            let state = self.state.borrow();
+
+            (state.place.clone(), state.visible)
+        };
+
+        match place.and_then(|place| place.made_again(&tree)) {
+            Some(again) => {
+                self.focus(Some(again), visible, false);
+            }
+            None => self.notify_watches(),
         }
     }
 

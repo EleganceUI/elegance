@@ -402,8 +402,13 @@ impl EventDispatcher {
             .rev()
             .find(|target| is_stop(&self.tree, target.id(), target))
             .map(EventTarget::id);
+        let changed = self.focus.focus(target, false, false);
 
-        self.focus.focus(target, false, false)
+        if let (None, Some(pressed)) = (target, path.last()) {
+            self.focus.pressed_beside(pressed.id());
+        }
+
+        changed
     }
 
     pub(super) fn release_disabled_now(&mut self) -> bool {

@@ -54,6 +54,9 @@ impl EventDispatcher {
     }
 
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
+        // What the key does can take away what has focus, or make it again.
+        self.focus.note_place();
+
         let route = self.route(true);
         let redraw = self.offer_along(&route, |_, target| target.key(event));
 
@@ -120,24 +123,11 @@ impl EventDispatcher {
         }
     }
 
-    /// Moves focus to the next stop in tree order, or the previous one, from the one that has it,
-    /// or to the first or last when none has. It wraps around at the ends.
+    /// Moves focus to the next stop in tree order, or the previous one, from the one that has it or had it last, or to
+    /// the first or last when none has. It wraps around at the ends.
     pub(super) fn move_focus(&mut self, forward: bool) -> bool {
-        let order = self.focus.order(self.root);
-
-        if order.is_empty() {
+        let Some(next) = self.focus.next(&self.focus.order(self.root), forward) else {
             return false;
-        }
-
-        let current = self
-            .focus
-            .focused()
-            .and_then(|focused| order.iter().position(|id| *id == focused));
-        let next = match current {
-            None if forward => order[0],
-            None => order[order.len() - 1],
-            Some(index) if forward => order[(index + 1) % order.len()],
-            Some(index) => order[(index + order.len() - 1) % order.len()],
         };
 
         // The dispatcher moved focus on its own.
