@@ -49,6 +49,26 @@ struct FocusState {
     watches: Vec<Watch>,
 }
 
+/// Where the focus of a window was at some moment, to give it back: see [`FocusManager::save`].
+#[derive(Debug, Clone)]
+pub struct SavedFocus {
+    focused: Option<ElementId>,
+    place: Option<FocusPlace>,
+    visible: bool,
+}
+
+impl SavedFocus {
+    /// Whether the ring showed, as for who uses the keyboard.
+    pub(crate) fn shows(&self) -> bool {
+        self.visible
+    }
+
+    /// Whether nothing had focus, or something in `scope`.
+    pub(crate) fn is_nowhere_or_in(&self, scope: ElementId) -> bool {
+        self.focused.is_none() || self.place.as_ref().is_some_and(|place| place.is_in(scope))
+    }
+}
+
 /// The keyboard focus of one window. Copies share it. It does not keep the tree alive. Focus is nowhere once the element
 /// that had it is gone, unless that was made again, and Tab goes on from where it was.
 #[derive(Clone)]
@@ -256,6 +276,64 @@ impl FocusManager {
             .and_then(|(place, tree)| place.next(&tree, order, forward));
 
         Some(next.unwrap_or(edge))
+    }
+
+    /// Where focus is now, to [give it back](Self::give_back) after something else had it, as a sheet.
+    pub fn save(&self) -> SavedFocus {
+        self.note_place();
+
+        let state = self.state.borrow();
+
+        SavedFocus {
+            focused: self.focused(),
+            place: state.place.clone(),
+            visible: state.visible,
+        }
+    }
+
+    /// Puts focus where it was as it was saved. Where the element that had it is gone, and was not made again, focus is
+    /// nowhere, and Tab goes on from there.
+    pub fn give_back(&self, saved: &SavedFocus) -> bool {
+        let Some(tree) = self.tree() else {
+            return false;
+        };
+        let element = saved.focused.and_then(|focused| {
+            if tree.contains(focused) {
+                let target = tree.event_target(focused)?;
+
+                return is_stop(&tree, focused, &target).then_some(focused);
+            }
+
+            saved.place.as_ref()?.made_again(&tree)
+        });
+        let changed = self.focus(element, element.is_some() && saved.visible, false);
+
+        if element.is_none() {
+            self.state.borrow_mut().place = saved.place.clone();
+        }
+
+        changed
+    }
+
+    /// Puts focus into `scope`, which opened in front of what had it: to what asked for it itself, or else to the first
+    /// field for text. Where there is none it goes to the first thing that takes it, if the ring `shows`, as for who uses
+    /// the keyboard; and it is nowhere for who does not, where a key would do something that nothing says it would.
+    pub(crate) fn move_into(&self, scope: ElementId, shows: bool) {
+        if self.contains_focus(scope) {
+            return;
+        }
+
+        let Some(tree) = self.tree() else {
+            return;
+        };
+        let order = self.order(scope);
+        let field = order.iter().copied().find(|id| {
+            tree.event_target(*id)
+                .is_some_and(|target| target.accepts_text_input())
+        });
+        let first = order.first().copied().filter(|_| shows);
+
+        self.focus(field.or(first), shows, false);
     }
 
     fn tell(&self, tree: &TreeRef, target: &EventTarget, focused: bool) {

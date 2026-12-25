@@ -1,18 +1,21 @@
-//! Keyboard focus stays with the person: Tab goes on from where focus was when what had it goes.
+//! Keyboard focus stays with the person: a sheet has it while it is open and gives it back, and Tab goes on from where
+//! focus was when what had it goes.
 
 mod common;
 
 use common::Window;
+use elg_animation::{Animation, Transition};
 use elg_geometry::Alignment;
 use elg_paint::Color;
 use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
-    Button, EventExt, ForEach, If, IntoView, Rectangle, ShapeExt, TextField, VStack, View, ViewExt,
-    ZStack, window_layer,
+    Button, EventExt, ForEach, If, IntoView, Menu, MenuButton, MenuItem, PopoverExt, PopupMotion,
+    Rectangle, ShapeExt, SheetExt, TextField, TextInputEvent, VStack, View, ViewExt, ZStack,
+    window_layer,
 };
 
-/// `view` at the corner of a window.
+/// `view` at the corner of a window that shows sheets and menus.
 fn layered(view: impl IntoView) -> Window {
     let mut window = Window::sized(
         window_layer(
@@ -54,6 +57,13 @@ fn back(window: &mut Window) {
     step(window);
 }
 
+fn typed(window: &mut Window, text: &str) {
+    window
+        .events
+        .text_input(&TextInputEvent::Commit(text.to_owned()));
+    step(window);
+}
+
 fn text(content: &str) -> State<String> {
     State::new(content.to_owned())
 }
@@ -69,6 +79,220 @@ fn focused(window: &mut Window, said: State<String>) -> String {
     key(window, Key::Space);
 
     said.peek()
+}
+
+#[test]
+fn a_sheet_has_the_keyboard_in_its_first_field_and_gives_it_back() {
+    for motion in [
+        PopupMotion::none(),
+        PopupMotion::new(Transition::opacity(), Animation::smooth(0.2)),
+    ] {
+        let (outside, inside) = (text(""), text(""));
+        let (said, open) = (text(""), State::new(false));
+        let view = VStack::new()
+            .child(button("before", said))
+            .child(TextField::new("Outside", outside))
+            .sheet_with(
+                open,
+                move || {
+                    VStack::new()
+                        .child(button("close", said))
+                        .child(TextField::new("Inside", inside))
+                },
+                move |options| options.motion(motion.clone()),
+            );
+        let mut window = layered(view);
+
+        key(&mut window, Key::Tab);
+        key(&mut window, Key::Tab);
+        typed(&mut window, "a");
+        open.set(true);
+        step(&mut window);
+        typed(&mut window, "b");
+
+        assert_eq!((outside.peek(), inside.peek()), ("a".into(), "b".into()));
+
+        // Closed, it has nothing any more, also while it is still seen as it goes.
+        open.set(false);
+        step(&mut window);
+        typed(&mut window, "c");
+
+        assert_eq!((outside.peek(), inside.peek()), ("ac".into(), "b".into()));
+    }
+}
+
+#[test]
+fn what_asks_for_focus_in_a_sheet_gets_it() {
+    let (first, second) = (text(""), text(""));
+    let open = State::new(false);
+    let wanted = State::new(true);
+    let view = Rectangle
+        .fill(Color::WHITE)
+        .frame(20.0, 20.0)
+        .sheet(open, move || {
+            VStack::new()
+                .child(TextField::new("First", first))
+                .child(TextField::new("Second", second).focused(wanted.binding()))
+        });
+    let mut window = layered(view);
+
+    open.set(true);
+    step(&mut window);
+    typed(&mut window, "a");
+
+    assert_eq!((first.peek(), second.peek()), (String::new(), "a".into()));
+}
+
+#[test]
+fn tab_stays_in_the_sheet_that_is_in_front() {
+    let said = text("");
+    let open = State::new(false);
+    let view = button("behind", said).sheet(open, move || {
+        VStack::new()
+            .child(button("one", said))
+            .child(button("two", said))
+    });
+    let mut window = layered(view);
+
+    window.click(10.0, 10.0);
+    open.set(true);
+    step(&mut window);
+
+    // Nobody uses the keyboard yet, and so no button has it that a key would press unseen.
+    assert_eq!(focused(&mut window, said), "");
+
+    for expected in ["one", "two", "one"] {
+        key(&mut window, Key::Tab);
+
+        assert_eq!(focused(&mut window, said), expected);
+    }
+
+    back(&mut window);
+
+    assert_eq!(focused(&mut window, said), "two");
+}
+
+#[test]
+fn a_sheet_that_is_opened_with_the_keyboard_shows_where_focus_is() {
+    let said = text("");
+    let open = State::new(false);
+    let view = Button::new("Open", move || open.set(true))
+        .into_view()
+        .sheet(open, move || button("inside", said));
+    let mut window = layered(view);
+
+    key(&mut window, Key::Tab);
+    key(&mut window, Key::Enter);
+
+    assert!(window.focus.ring_visible());
+    assert_eq!(focused(&mut window, said), "inside");
+
+    key(&mut window, Key::Escape);
+
+    assert!(!open.peek());
+    assert!(window.focus.ring_visible(), "back on the button");
+
+    key(&mut window, Key::Enter);
+
+    assert!(open.peek());
+}
+
+#[test]
+fn each_of_two_sheets_gives_focus_back_to_where_it_opened() {
+    let (outside, first, second) = (text(""), text(""), text(""));
+    let (one, two) = (State::new(false), State::new(false));
+    let view = TextField::new("Outside", outside).sheet(one, move || {
+        TextField::new("First", first).sheet(two, move || TextField::new("Second", second))
+    });
+    let mut window = layered(view);
+
+    key(&mut window, Key::Tab);
+
+    for (field, change) in [
+        (first, Some((one, true))),
+        (second, Some((two, true))),
+        (first, Some((two, false))),
+        (outside, Some((one, false))),
+    ] {
+        let (sheet, open) = change.expect("a change");
+        let before = field.peek();
+
+        sheet.set(open);
+        step(&mut window);
+        typed(&mut window, "x");
+
+        assert_eq!(field.peek(), before + "x");
+    }
+}
+
+#[test]
+fn a_sheet_that_a_menu_item_opened_gives_focus_back_to_the_button_of_the_menu() {
+    let name = text("");
+    let open = State::new(false);
+    let menu = move || {
+        Menu::new()
+            .child(MenuItem::new("Rename", move || open.set(true)))
+            .into_view()
+    };
+    let view = MenuButton::new("File", menu)
+        .into_view()
+        .sheet(open, move || TextField::new("Name", name));
+    let mut window = layered(view);
+
+    key(&mut window, Key::Tab);
+
+    let button = window.focus.focused().expect("focus on the button");
+
+    key(&mut window, Key::Enter);
+    key(&mut window, Key::Down);
+    key(&mut window, Key::Enter);
+
+    assert!(open.peek());
+
+    typed(&mut window, "new");
+
+    assert_eq!(name.peek(), "new");
+
+    key(&mut window, Key::Escape);
+
+    assert_eq!(window.focus.focused(), Some(button));
+}
+
+#[test]
+fn a_popover_that_closes_with_focus_in_it_gives_it_back_and_takes_it_from_nothing_else() {
+    let (outside, inside) = (text(""), text(""));
+    let open = State::new(false);
+    let wanted = State::new(true);
+    let view = VStack::new()
+        .child(TextField::new("Outside", outside))
+        .into_view()
+        .popover(open, move || {
+            TextField::new("Inside", inside)
+                .frame(100.0, 30.0)
+                .focused(wanted.binding())
+        });
+    let mut window = layered(view);
+
+    key(&mut window, Key::Tab);
+    open.set(true);
+    step(&mut window);
+    typed(&mut window, "a");
+    open.set(false);
+    step(&mut window);
+    typed(&mut window, "b");
+
+    assert_eq!((outside.peek(), inside.peek()), ("b".into(), "a".into()));
+
+    // Nothing has focus, and so the popover does not give any.
+    window.focus.focus(None, false, false);
+    wanted.set(false);
+    open.set(true);
+    step(&mut window);
+    open.set(false);
+    step(&mut window);
+    typed(&mut window, "c");
+
+    assert_eq!(outside.peek(), "b");
 }
 
 /// Buttons in a column, with those in `names`.
