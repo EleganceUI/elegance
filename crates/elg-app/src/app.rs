@@ -264,6 +264,35 @@ impl App {
         self
     }
 
+    /// Who shows the menu bar, which can be another on each system. It counts for the windows that the app runs with.
+    ///
+    /// ```no_run
+    /// # use elg_app::App;
+    /// # use elg_core::Os;
+    /// # use elg_ui::MenuBarPlacement;
+    /// # let app = App::new();
+    /// app.menu_bar_placement(match Os::current() {
+    ///     Os::MacOs => MenuBarPlacement::Native,
+    ///     _ => MenuBarPlacement::Hidden,
+    /// });
+    /// ```
+    ///
+    /// The bar of the screen on macOS is always there. Where the menus of the app are not in it, it has the standard ones
+    /// that [`standard_menus`](Self::standard_menus) turns on and off.
+    pub fn menu_bar_placement(&self, placement: elg_ui::MenuBarPlacement) -> &Self {
+        self.menu_bar.set_placement(placement);
+
+        self
+    }
+
+    /// How the menu bar looks where Elegance draws it, at the top of a window or in a
+    /// [`MenuBarView`](elg_ui::MenuBarView). The system draws its own as it does.
+    pub fn menu_bar_style(&self, style: impl elg_ui::MenuBarStyle) -> &Self {
+        self.menu_bar.set_style(style);
+
+        self
+    }
+
     /// Adds a window, which is opened when the app runs. A run uses up the windows it opens.
     pub fn window(&self, desc: WindowDesc, content: impl WindowContent + 'static) -> &Self {
         self.windows.borrow_mut().push(PendingWindow {

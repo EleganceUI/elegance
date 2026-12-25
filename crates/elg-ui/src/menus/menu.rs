@@ -586,7 +586,11 @@ pub struct MenuButton {
     label: View,
     menu: Rc<dyn Fn() -> View>,
     options: MenuButtonOptions,
+    look: Option<MenuButtonLook>,
 }
+
+/// What draws a menu button in place of the button style, from the button and whether the menu is open.
+type MenuButtonLook = Rc<dyn Fn(ButtonConfiguration, State<bool>) -> View>;
 
 #[crate::dot_helpers]
 impl MenuButton {
@@ -598,11 +602,21 @@ impl MenuButton {
             label: label.into_label(),
             menu: Rc::new(menu),
             options: MenuButtonOptions::default(),
+            look: None,
         }
     }
 
     pub fn options(mut self, options: MenuButtonOptions) -> Self {
         self.options = options;
+
+        self
+    }
+
+    pub(super) fn look(
+        mut self,
+        look: impl Fn(ButtonConfiguration, State<bool>) -> View + 'static,
+    ) -> Self {
+        self.look = Some(Rc::new(look));
 
         self
     }
@@ -615,6 +629,7 @@ impl IntoView for MenuButton {
         let motion = self.options.motion;
         let label = self.label;
         let menu = self.menu;
+        let look = self.look;
 
         View::new(Lowered(Box::new(move |context| {
             let open = State::new(false);
@@ -629,16 +644,24 @@ impl IntoView for MenuButton {
             )
             .otherwise(label.clone())
             .into_view();
+            let look = look.clone();
             let button = View::new(Lowered(Box::new(move |context| {
                 let style = untrack(|| context.environment().get::<ButtonStyleKey>());
-                let (label, opener) = (shown_label.clone(), opener);
+                let (label, opener, look) = (shown_label.clone(), opener, look.clone());
 
                 lower_control_with(
                     context,
                     "MenuButton",
                     Rc::new(move || opener.set(true)),
                     ControlOptions::default(),
-                    move |state| style.make_body(ButtonConfiguration::new(label, state)),
+                    move |state| {
+                        let button = ButtonConfiguration::new(label, state);
+
+                        match look {
+                            Some(look) => look(button, opener),
+                            None => style.make_body(button),
+                        }
+                    },
                 )
             })))
             .accessibility_role(AccessRole::PopupButton);
