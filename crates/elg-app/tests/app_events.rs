@@ -12,8 +12,9 @@ use elg_paint::Color;
 use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_ui::{
-    EventExt, FloatingExt, FloatingOptions, IntoView, KeyBinding, KeyKind, KeySequence, KeyTaken,
-    Keymap, Menu, MenuButton, MenuItem, PointerKind, Rectangle, ShapeExt, TextField, View, ViewExt,
+    EventExt, FloatingBoundary, FloatingContainerExt, FloatingExt, FloatingOptions, IntoView,
+    KeyBinding, KeyKind, KeySequence, KeyTaken, Keymap, Menu, MenuButton, MenuItem, PointerKind,
+    Rectangle, ShapeExt, TextField, View, ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -362,9 +363,15 @@ fn escape_closes_a_popover_before_the_views_around_its_opener_hear_of_it() {
 
     let _one = one_at_a_time();
 
-    for popups in [true, false] {
+    // In a window of its own, in the window, and in a part of that which shows what floats in it.
+    for (popups, container) in [(true, false), (false, false), (false, true)] {
         let heard = Heard::default();
         let shown = State::new(false);
+        let boundary = if container {
+            FloatingBoundary::Container
+        } else {
+            FloatingBoundary::default()
+        };
         let view = Rectangle
             .fill(Color::hex(0xFF3B30))
             .frame(50.0, 20.0)
@@ -376,9 +383,18 @@ fn escape_closes_a_popover_before_the_views_around_its_opener_hear_of_it() {
                         .frame(100.0, 24.0)
                         .focusable(true)
                 },
-                FloatingOptions::default(),
+                FloatingOptions {
+                    boundary,
+                    ..FloatingOptions::default()
+                },
             )
-            .on_key(on(&heard, Key::Escape, "around the opener", true));
+            .on_key(on(&heard, Key::Escape, "around the opener", true))
+            .frame(300.0, 200.0);
+        let view = if container {
+            view.floating_container()
+        } else {
+            view
+        };
 
         run_where(
             popups,
@@ -392,8 +408,10 @@ fn escape_closes_a_popover_before_the_views_around_its_opener_hear_of_it() {
             },
         );
 
-        assert!(!shown.get(), "popovers are windows: {popups}");
-        assert_eq!(*heard.borrow(), [""; 0], "popovers are windows: {popups}");
+        let how = format!("popovers are windows: {popups}, in a container: {container}");
+
+        assert!(!shown.get(), "{how}");
+        assert_eq!(*heard.borrow(), [""; 0], "{how}");
     }
 }
 
@@ -670,4 +688,179 @@ fn a_press_that_no_view_takes_comes_to_the_app_from_every_window_and_so_does_the
 
     assert_eq!(*presses.borrow(), [(10.0, 20.0), (64.0, 26.0)]);
     assert_eq!(scrolls.get(), 1);
+}
+
+#[test]
+fn the_app_hears_from_a_popup_whose_view_is_disabled() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let shown = State::new(false);
+    let in_it = heard.clone();
+    let view = Rectangle
+        .fill(Color::hex(0xFF3B30))
+        .frame(50.0, 20.0)
+        .floating(
+            shown.binding(),
+            move || {
+                Rectangle
+                    .fill(Color::hex(0x34C759))
+                    .frame(100.0, 24.0)
+                    .on_key(on(&in_it, Key::Function(5), "in it", false))
+            },
+            FloatingOptions::default(),
+        )
+        .disabled(true);
+
+    run(
+        |app| {
+            app.on_key_capture(on(&heard, Key::Function(5), "app first", false))
+                .on_key(on(&heard, Key::Function(5), "app", false));
+        },
+        view,
+        move |turn, control| match turn {
+            2 => shown.set(true),
+            12 => control.send(Event::Input {
+                window: POPUP,
+                event: InputEvent::Key {
+                    pressed: true,
+                    key: Key::Function(5),
+                    modifiers: elg_app::Modifiers::default(),
+                    repeat: false,
+                },
+            }),
+            _ => {}
+        },
+    );
+
+    // What is in the popup is disabled as its view is.
+    assert_eq!(*heard.borrow(), ["app first", "app"]);
+}
+
+#[test]
+fn what_the_app_hears_of_the_pointer_first_reaches_no_view_if_it_takes_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let note = |name| {
+        let heard = heard.clone();
+
+        move || heard.borrow_mut().push(name)
+    };
+    let (viewed, scrolled) = (note("view pressed"), note("view scrolled"));
+    let view = Rectangle
+        .fill(Color::hex(0xDDDDDD))
+        .on_pointer(move |event| {
+            let down = event.kind == PointerKind::Down;
+
+            if down {
+                viewed();
+            }
+
+            down
+        })
+        .on_scroll(move |_| {
+            scrolled();
+
+            true
+        });
+    let wheel = |x| Event::Input {
+        window: WINDOW,
+        event: InputEvent::Scroll {
+            position: (x, 20.0),
+            dx: 0.0,
+            dy: 5.0,
+            precise: true,
+            // Each is a gesture of its own.
+            phase: elg_app::GesturePhase::Began,
+            momentum: false,
+            time: 0.0,
+            modifiers: elg_app::Modifiers::default(),
+        },
+    };
+
+    run(
+        |app| {
+            let (pressed, scrolled) = (note("app pressed"), note("app scrolled"));
+
+            // It takes what is on the left.
+            app.on_pointer_capture(move |event| {
+                if event.kind == PointerKind::Down {
+                    pressed();
+                }
+
+                event.kind == PointerKind::Down && event.location.x < 200.0
+            })
+            .on_scroll_capture(move |event| {
+                scrolled();
+
+                event.location.x < 200.0
+            });
+        },
+        view,
+        move |turn, control| match turn {
+            4 => click(control, WINDOW, (10.0, 20.0)),
+            6 => click(control, WINDOW, (300.0, 20.0)),
+            8 => control.send(wheel(10.0)),
+            10 => control.send(wheel(300.0)),
+            _ => {}
+        },
+    );
+
+    assert_eq!(
+        *heard.borrow(),
+        [
+            "app pressed",
+            "app pressed",
+            "view pressed",
+            "app scrolled",
+            "app scrolled",
+            "view scrolled"
+        ]
+    );
+}
+
+#[test]
+fn an_app_hears_of_the_keys_of_all_its_windows() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let shown = Rectangle.fill(Color::hex(0xDDDDDD));
+
+    run(
+        |app| {
+            app.on_key(on(&heard, Key::Function(5), "app", true));
+            app.window(
+                WindowDesc::new("Other").size(200, 100),
+                ViewContent::new(Rectangle.fill(Color::hex(0xEEEEEE)).into_view()),
+            );
+        },
+        shown.into_view(),
+        |turn, control| {
+            if turn == 6 {
+                for window in [WINDOW, WindowId(2)] {
+                    control.send(Event::Input {
+                        window,
+                        event: InputEvent::Key {
+                            pressed: true,
+                            key: Key::Function(5),
+                            modifiers: elg_app::Modifiers::default(),
+                            repeat: false,
+                        },
+                    });
+                }
+            }
+        },
+    );
+
+    assert_eq!(*heard.borrow(), ["app", "app"]);
 }

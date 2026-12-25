@@ -7,11 +7,11 @@ use elg_geometry::Size;
 use elg_platform::{Cursor, InputEvent, TitleBar};
 use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
-    ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
-    EventDispatcher, FewerEffectsKey, FloatingLayer, FocusKey, FocusManager, Fonts, FontsKey,
-    IntoView, KeyEvent, KeyKind, KeyTaken, KeyboardShortcut, MenuBar, MenuRequest, Mount,
-    OpenedFromKey, PointerStyle, PopupHostKey, TextInputState, ThemeColor, TreeRef, View,
-    WindowHost, WindowKey, WindowRef, build_frame, window_layer,
+    ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, DisabledKey, ElementId,
+    EnvironmentExt, EnvironmentValues, EventDispatcher, FewerEffectsKey, FloatingLayer, FocusKey,
+    FocusManager, Fonts, FontsKey, IntoView, KeyEvent, KeyKind, KeyTaken, KeyboardShortcut,
+    MenuBar, MenuRequest, Mount, OpenedFromKey, PointerStyle, PopupHostKey, TextInputState,
+    ThemeColor, TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -244,6 +244,7 @@ impl ViewContent {
 
         self.mount = None;
         self.events = None;
+        self.layer = None;
         self.wake_at = None;
         self.access = None;
         self.tree = TreeRef::new();
@@ -353,7 +354,14 @@ impl ViewContent {
             Some((bar, _)) if self.menu_bar_drawn => bar.wrap(self.view.clone()),
             _ => self.view.clone(),
         };
-        let view = self.app_events.around(window_layer(content));
+        // A popup that a disabled view opened is disabled as that is, and the app around it is not.
+        let outside = environment.clone();
+        let content =
+            window_layer(content).environment::<DisabledKey>(move || outside.get::<DisabledKey>());
+
+        environment.set::<DisabledKey>(false);
+
+        let view = self.app_events.around(content);
         let opened_from = environment.get::<OpenedFromKey>();
         let mount = Mount::new(&self.tree, &view, environment);
         let root = mount.root();
