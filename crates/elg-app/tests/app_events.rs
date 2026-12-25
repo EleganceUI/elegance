@@ -354,6 +354,49 @@ fn a_key_that_a_popover_does_not_use_goes_on_around_the_view_that_opened_it_and_
     }
 }
 
+#[test]
+fn escape_closes_a_popover_before_the_views_around_its_opener_hear_of_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    for popups in [true, false] {
+        let heard = Heard::default();
+        let shown = State::new(false);
+        let view = Rectangle
+            .fill(Color::hex(0xFF3B30))
+            .frame(50.0, 20.0)
+            .floating(
+                shown.binding(),
+                || {
+                    Rectangle
+                        .fill(Color::hex(0x34C759))
+                        .frame(100.0, 24.0)
+                        .focusable(true)
+                },
+                FloatingOptions::default(),
+            )
+            .on_key(on(&heard, Key::Escape, "around the opener", true));
+
+        run_where(
+            popups,
+            |_| {},
+            view,
+            move |turn, control| match turn {
+                2 => shown.set(true),
+                12 => control.send(key(Key::Tab)),
+                16 => control.send(key(Key::Escape)),
+                _ => {}
+            },
+        );
+
+        assert!(!shown.get(), "popovers are windows: {popups}");
+        assert_eq!(*heard.borrow(), [""; 0], "popovers are windows: {popups}");
+    }
+}
+
 /// Opens a menu of one item and presses Down, which the menu uses, F5, which it does not, and Enter. The app has
 /// something for the first two, and takes F5 if `takes`. Gives what the app heard, how often the item was chosen, and
 /// how many windows of menus were made and destroyed.

@@ -70,7 +70,8 @@ fn window_top(tree: &TreeRef, element: ElementId) -> ElementId {
 }
 
 /// The handlers of `from` and of what is around it, up to `end`, which are in `place`, and those of `end` and of what is
-/// around that. From the top of a popover it goes on with the view that opened it.
+/// around that. From the top of a popover it goes on with the layer that shows it, which closes it with Escape, and then
+/// with the view that opened it.
 fn climb(
     tree: &TreeRef,
     from: ElementId,
@@ -78,7 +79,15 @@ fn climb(
     end: Option<ElementId>,
 ) -> (Vec<KeyTarget>, Vec<KeyTarget>) {
     let (mut inside, mut around) = (Vec::new(), Vec::new());
+    let mut layers = Vec::new();
     let mut next = Some(from);
+    let target_in = |id, place| {
+        Some(KeyTarget {
+            tree: tree.clone(),
+            target: tree.event_target(id)?,
+            place,
+        })
+    };
 
     while let Some(id) = next {
         let parent = tree.parent(id);
@@ -87,26 +96,32 @@ fn climb(
             place = KeyPlace::Around;
         }
 
-        if let Some(target) = tree.event_target(id) {
+        // It had its turn with the popover that was on the way.
+        if !layers.contains(&id) {
             let targets = if place == KeyPlace::Around {
                 &mut around
             } else {
                 &mut inside
             };
 
-            targets.push(KeyTarget {
-                tree: tree.clone(),
-                target,
-                place,
-            });
+            targets.extend(target_in(id, place));
         }
 
         let opener = parent
             .and_then(|parent| FloatingLayer::of_window(tree, parent))
             .and_then(|layer| layer.opener_of(id));
 
-        if opener.is_some() && place == KeyPlace::Window {
-            place = KeyPlace::Opener;
+        if opener.is_some()
+            && let Some(layer) = parent
+        {
+            if !layers.contains(&layer) {
+                inside.extend(target_in(layer, place));
+                layers.push(layer);
+            }
+
+            if place == KeyPlace::Window {
+                place = KeyPlace::Opener;
+            }
         }
 
         next = opener.or(parent);
