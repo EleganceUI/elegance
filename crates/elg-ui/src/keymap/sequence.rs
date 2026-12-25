@@ -19,7 +19,7 @@ impl std::error::Error for KeymapError {}
 
 /// One key with its modifiers, or several of them that are pressed one after the other.
 ///
-/// It is made of a [`KeyboardShortcut`] or of several, or read from text. There the keys have spaces between them, and a
+/// It is made of a [`KeyboardShortcut`] or of several, or read from text. It has at least one key. There the keys have spaces between them, and a
 /// key has its modifiers before it: `primary-shift-p`, `y y`, `ctrl-k ctrl-s`, `f5`.
 ///
 /// - The modifiers are `ctrl`, `alt`, `shift`, `cmd` (the Windows key where there is no Command) and `primary`, which is
@@ -52,6 +52,8 @@ impl From<KeyboardShortcut> for KeySequence {
 
 impl<const N: usize> From<[KeyboardShortcut; N]> for KeySequence {
     fn from(keys: [KeyboardShortcut; N]) -> Self {
+        const { assert!(N > 0, "a sequence of keys has at least one") };
+
         Self(keys.into())
     }
 }
@@ -105,16 +107,21 @@ fn read_key(text: &str) -> Result<KeyboardShortcut, KeymapError> {
     let lower = text.to_ascii_lowercase();
     // A key can be the minus that is between it and its modifiers.
     let (held, name) = match lower.strip_suffix("--") {
-        Some(held) => (held, "-"),
+        Some(held) => (Some(held), "-"),
         None => lower
             .rsplit_once('-')
-            .filter(|(held, _)| !held.is_empty())
-            .unwrap_or(("", &lower)),
+            .filter(|(_, name)| !name.is_empty())
+            .map_or((None, lower.as_str()), |(held, name)| (Some(held), name)),
     };
     let mut modifiers = Modifiers::default();
 
-    for word in held.split('-').filter(|word| !word.is_empty()) {
+    for word in held.iter().flat_map(|held| held.split('-')) {
         match word {
+            "" => {
+                return Err(KeymapError(format!(
+                    "A modifier is missing before a “-” in “{text}”"
+                )));
+            }
             "ctrl" | "control" => modifiers.control = true,
             "alt" | "option" => modifiers.alt = true,
             "shift" => modifiers.shift = true,
@@ -296,6 +303,10 @@ mod tests {
             "f0",
             "ctrl-shift",
             "é",
+            "--",
+            "-a",
+            "ctrl--a",
+            "ctrl---",
         ] {
             assert!(text.parse::<KeySequence>().is_err(), "{text}");
         }
