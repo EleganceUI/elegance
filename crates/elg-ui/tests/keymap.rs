@@ -3,11 +3,15 @@
 mod common;
 
 use common::Window;
+use elg_animation::{
+    Animation, LayoutAnimationScope, Transition, take_flush_animation, with_animation,
+};
 use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
-    EventExt, HStack, IntoView, KeyBinding, KeyEvent, KeyKind, KeySequence, KeyTaken, Keymap,
-    Rectangle, SheetExt, TextField, View, ViewExt, window_layer,
+    DecorationExt, EventExt, HStack, If, IntoView, KeyBinding, KeyEvent, KeyKind, KeySequence,
+    KeyTaken, Keymap, MenuBar, MenuBarItem, Rectangle, SheetExt, TextField, TransitionExt, View,
+    ViewExt, window_layer,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -507,4 +511,52 @@ fn a_key_that_ends_a_sequence_is_a_shortcut_by_itself_where_one_types() {
 
     assert_eq!(press(&mut window, "j"), Some(KeyTaken::ByApp));
     assert_eq!(heard(&log), ["does: go", "does: down"]);
+}
+
+#[test]
+fn what_is_beside_the_content_of_the_window_does_not_keep_its_shortcuts_from_it() {
+    let log = Heard::default();
+    let content = || {
+        HStack::new()
+            .child(square())
+            .child(square())
+            .into_view()
+            .key_context("Window")
+            .on_commands(notes(&log, "does", |_| true))
+    };
+    let bar = MenuBar::new();
+    let first = State::new(true);
+    let leaves = || {
+        If::new(first, square().transition(Transition::opacity()))
+            .otherwise(content().transition(Transition::opacity()))
+            .into_view()
+    };
+
+    bar.set(vec![
+        MenuBarItem::new("File").submenu([MenuBarItem::new("Open").action(|| {})]),
+    ]);
+
+    for (what, view) in [
+        ("under a menu bar", bar.wrap(content())),
+        ("before a background", content().background_view(square())),
+        ("behind an overlay", content().overlay(square())),
+        ("while what was there goes", leaves()),
+    ] {
+        let mut window = window(view, vec![binding("ctrl-n", "new", "Window")]);
+
+        with_animation(Animation::linear(1.0), || first.set(false));
+        window.frame();
+
+        let scope = LayoutAnimationScope::new(take_flush_animation());
+
+        window.relayout();
+        drop(scope);
+
+        assert_eq!(
+            press(&mut window, "ctrl-n"),
+            Some(KeyTaken::ByShortcut),
+            "{what}"
+        );
+        assert_eq!(heard(&log), ["does: new"], "{what}");
+    }
 }

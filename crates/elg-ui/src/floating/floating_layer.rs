@@ -892,6 +892,10 @@ impl ElementKind for FloatingLayerElement {
         self.binding.clone()
     }
 
+    fn is_about_the_first(&self) -> bool {
+        true
+    }
+
     fn drag_region_role(&self) -> crate::tree::DragRegionRole {
         if !self.layer.0.container && self.layer.top(false).is_some() {
             crate::tree::DragRegionRole::Block

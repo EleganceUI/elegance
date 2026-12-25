@@ -95,31 +95,24 @@ impl EventDispatcher {
         route
     }
 
-    /// The handlers of the views that are around all that the window shows, from the inside out: each is all that is in the
-    /// one around it. What they say of themselves is so wherever focus is, and with none as well. There are none while a
-    /// sheet is in front of them.
+    /// The handlers of the views that are around all that the window shows, from the inside out: each is all that the one
+    /// around it is about. What they say of themselves is so wherever focus is, and with none as well. There are none while
+    /// a sheet is in front of them.
     fn around_content(&self) -> Vec<KeyTarget> {
-        let layer = FloatingLayer::of_window(&self.tree, self.root);
-        let mut children = self.tree.children(self.root);
-
-        if let Some(layer) = layer {
-            if layer.has_sheet() {
-                return Vec::new();
-            }
-
-            // What floats comes after the content.
-            children.truncate(1);
+        if FloatingLayer::of_window(&self.tree, self.root).is_some_and(|layer| layer.has_sheet()) {
+            return Vec::new();
         }
 
         let mut route = Vec::new();
+        let mut next = self.tree.content_of(self.root);
 
-        while let [only] = children[..] {
-            route.extend(self.tree.event_target(only).map(|target| KeyTarget {
+        while let Some(id) = next {
+            route.extend(self.tree.event_target(id).map(|target| KeyTarget {
                 tree: self.tree.clone(),
                 target,
                 place: KeyPlace::Content,
             }));
-            children = self.tree.children(only);
+            next = self.tree.content_of(id);
         }
 
         route.reverse();

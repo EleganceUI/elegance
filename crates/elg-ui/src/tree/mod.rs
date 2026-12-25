@@ -11,6 +11,7 @@ pub(crate) mod frame;
 
 use crate::events::target::{EventBinding, EventTarget};
 use crate::graphics::paint::DisplayList;
+use crate::layout::layout_value::LayoutKey;
 use crate::layout::{Layout, LayoutState};
 use elg_core::throw_usage;
 use elg_geometry::{Point, ProposedSize, Size};
@@ -203,6 +204,12 @@ pub trait ElementKind: Any {
         None
     }
 
+    /// Whether the element is about its first child, and the others only go with that: they decorate it, or are shown above
+    /// it.
+    fn is_about_the_first(&self) -> bool {
+        false
+    }
+
     /// The children that are on their way out: still drawn, where they were, but not part of the
     /// layout and not hit. A layout around a flattened element leaves them out.
     fn exiting_children(&self) -> Vec<ElementId> {
@@ -282,6 +289,17 @@ pub enum Change {
     /// The same, and the place it moves to is not glided to: for content that cannot morph, as
     /// text whose characters changed.
     LayoutSnapping,
+}
+
+/// Said by the content of a window that has something of the window beside it, as a menu bar.
+pub(crate) struct WindowContentKey;
+
+impl LayoutKey for WindowContentKey {
+    type Value = ();
+
+    const NAME: &'static str = "elg.window_content";
+
+    fn default_value() {}
 }
 
 pub(crate) struct Content {
@@ -900,6 +918,41 @@ impl TreeRef {
             .get(id)
             .map(|content| content.children.clone())
             .unwrap_or_default()
+    }
+
+    /// The child that the element is about: its only one, the one that others go with, or the one that says that it is the
+    /// content of the window. None where it has several beside each other. A child on its way out does not count.
+    pub(crate) fn content_of(&self, id: ElementId) -> Option<ElementId> {
+        let children = {
+            let tree = self.borrow();
+            let content = tree.get(id)?;
+            let kind = content.kind.as_ref()?;
+
+            if kind.is_about_the_first() {
+                return content.children.first().copied();
+            }
+
+            let exiting = kind.exiting_children();
+
+            content
+                .children
+                .iter()
+                .copied()
+                .filter(|child| !exiting.contains(child))
+                .collect::<Vec<_>>()
+        };
+
+        match children[..] {
+            [only] => Some(only),
+            _ => children.into_iter().find(|child| {
+                self.borrow().get(*child).is_some_and(|child| {
+                    child
+                        .layout_values
+                        .iter()
+                        .any(|(name, _, _)| name == WindowContentKey::NAME)
+                })
+            }),
+        }
     }
 
     /// What kind the element is; `None` for one that is gone.

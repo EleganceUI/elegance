@@ -7,12 +7,14 @@ use crate::environment::prop::{IntoProp, Prop};
 use crate::events::callback;
 use crate::events::handlers::EventExt;
 use crate::graphics::decoration::DecorationExt;
+use crate::layout::layout_value::LayoutValueExt;
 use crate::layout::modifiers::ViewExt;
 use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
 use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::Font;
+use crate::tree::WindowContentKey;
 use crate::view::branch::If;
 use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};
@@ -830,11 +832,13 @@ impl MenuBar {
             .spacing(0.0)
             .child(If::new(Prop::from_fn(move || !shown.get().is_empty()), bar))
             .child(
-                content.frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
-                    max_width: Some(f32::INFINITY),
-                    max_height: Some(f32::INFINITY),
-                    ..Default::default()
-                }),
+                content
+                    .frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
+                        max_width: Some(f32::INFINITY),
+                        max_height: Some(f32::INFINITY),
+                        ..Default::default()
+                    })
+                    .layout_value::<WindowContentKey>(()),
             )
             .into_view()
     }
