@@ -461,5 +461,5 @@ fn a_view_that_takes_focus_has_the_ring_drawn_around_it_when_focus_came_by_tab_a
 
     assert_eq!(ring.rect, Rect::new(-5.0, -5.0, 30.0, 30.0));
     assert_eq!(ring.border_width, 2.0);
-    assert_eq!(ring.radii.top_left, 11.0);
+    assert_eq!(ring.radii.top_left, 0.0, "the square has no round corners");
 }

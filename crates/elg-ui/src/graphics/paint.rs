@@ -177,6 +177,25 @@ impl DisplayList {
     }
 }
 
+/// The corners of the shape that `commands` draw across `frame`: of its background, or of what it is cut to. None where
+/// they draw no such shape.
+pub(crate) fn corners_of(commands: &[Command], frame: Rect) -> Option<CornerRadii> {
+    let fits = |rect: &Rect| {
+        (rect.x - frame.x).abs() < 0.5
+            && (rect.y - frame.y).abs() < 0.5
+            && (rect.width - frame.width).abs() < 0.5
+            && (rect.height - frame.height).abs() < 0.5
+    };
+
+    commands.iter().find_map(|command| match command {
+        Command::Rect(c) if fits(&c.rect) => Some(c.radii),
+        Command::Clip(c) if fits(&c.rect) && c.radii != CornerRadii::default() => Some(c.radii),
+        Command::Clip(c) => corners_of(&c.children, frame),
+        Command::Layer(c) if c.transform.is_none() => corners_of(&c.children, frame),
+        _ => None,
+    })
+}
+
 /// Whether nothing of the style can be seen.
 pub(crate) fn is_clear(style: &ShapeStyle) -> bool {
     match style {

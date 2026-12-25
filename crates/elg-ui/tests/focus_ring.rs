@@ -1,4 +1,4 @@
-//! The ring around the view that has focus: where it is, and what may cut it.
+//! The ring around the view that has focus: its shape, and what may cut it.
 
 mod common;
 
@@ -14,6 +14,7 @@ use elg_ui::{
 };
 
 const WIDTH: f32 = 2.0;
+const GAP: f32 = 3.0;
 
 /// A rectangle as it is drawn, and what cuts it: as far as it is seen.
 #[derive(Debug, Clone)]
@@ -139,6 +140,27 @@ fn stop(width: f32, height: f32) -> View {
 }
 
 #[test]
+fn the_ring_goes_around_the_corners_of_what_the_view_draws() {
+    for (radius, outside) in [(0.0, 0.0), (4.0, 9.0), (20.0, 25.0)] {
+        let window = focused(shape(80.0, 40.0, radius).focusable(true).padding(50.0));
+        let ring = ring(&window).expect("a ring").rect;
+
+        assert_eq!(ring.rect, Rect::new(45.0, 45.0, 90.0, 50.0));
+        assert_eq!(ring.radii.top_left, outside, "around {radius}");
+        assert_eq!(ring.radii.bottom_right, outside, "around {radius}");
+    }
+
+    // A view that draws no shape has a ring with the corners that the tokens say.
+    let plain = Rectangle.fill(Color::WHITE).frame(20.0, 20.0).padding(10.0);
+    let window = focused(plain.focusable(true).padding(50.0));
+
+    assert_eq!(
+        ring(&window).expect("a ring").rect.radii.top_left,
+        8.0 + GAP + WIDTH
+    );
+}
+
+#[test]
 fn the_tokens_around_the_views_say_how_far_from_them_the_ring_is() {
     let set = TokenSet::new().length("classic.focus_ring.gap", 0.0);
     let view = shape(80.0, 40.0, 6.0).focusable(true).padding(50.0);
@@ -147,6 +169,7 @@ fn the_tokens_around_the_views_say_how_far_from_them_the_ring_is() {
 
     // Its inside is the edge of the view.
     assert_eq!(ring.rect, Rect::new(48.0, 48.0, 84.0, 44.0));
+    assert_eq!(ring.radii.top_left, 6.0 + WIDTH);
 }
 
 #[test]

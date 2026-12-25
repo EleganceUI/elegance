@@ -14,8 +14,8 @@ use elg_geometry::{CornerRadii, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Command, RectCommand};
 
-/// How the ring is drawn: a band of `width` points that begins `gap` points outside the frame,
-/// with rounded corners, in the tint.
+/// How the ring is drawn: a band of `width` points that begins `gap` points outside the frame, in the tint. Its corners
+/// go around those of the shape that the view draws, and around ones of `radius` where it draws none.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Ring {
     pub color: Color,
@@ -33,7 +33,7 @@ impl Ring {
             color: environment.get::<TintKey>(),
             gap,
             width: environment.token_length("classic.focus_ring.width"),
-            radius: environment.token_length("classic.focus_ring.radius_base") + gap,
+            radius: environment.token_length("classic.focus_ring.radius_base"),
         }
     }
 
@@ -48,12 +48,14 @@ impl Ring {
         environment.get::<FocusKey>()
     }
 
-    /// Adds the ring around `frame` to `list` if the element `id` has focus and the ring shows.
+    /// Adds the ring around `frame` to `list` if the element `id` has focus and the ring shows. `corners` are those of
+    /// what the element draws.
     pub(crate) fn paint(
         &self,
         focus: &FocusManager,
         id: ElementId,
         frame: Rect,
+        corners: Option<CornerRadii>,
         list: &mut DisplayList,
     ) {
         if !focus.ring_on(id) {
@@ -61,10 +63,18 @@ impl Ring {
         }
 
         let reach = self.gap + self.width;
+        let around = corners.unwrap_or(CornerRadii::all(self.radius));
+        // A corner that is not round stays one.
+        let outside = |radius: f32| if radius > 0.0 { radius + reach } else { 0.0 };
         let ring = Command::Rect(RectCommand {
             rect: frame.outset(reach),
-            radii: CornerRadii::all(self.radius),
-            fill: ShapeStyle::Color(Color::new(0.0, 0.0, 0.0, 0.0)),
+            radii: CornerRadii {
+                top_left: outside(around.top_left),
+                top_right: outside(around.top_right),
+                bottom_right: outside(around.bottom_right),
+                bottom_left: outside(around.bottom_left),
+            },
+            fill: ShapeStyle::Color(Color::CLEAR),
             border: self.color,
             border_width: self.width,
         });

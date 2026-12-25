@@ -7,7 +7,7 @@ use crate::events::focus::FocusManager;
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{EventHandler, HoverDelay, contains};
-use crate::graphics::paint::DisplayList;
+use crate::graphics::paint::{DisplayList, corners_of};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
@@ -159,12 +159,17 @@ impl ElementKind for EventElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        let from = list.commands.len();
+
         if let Some(content) = Self::content(layout, id) {
             layout.paint(content, list);
         }
 
         if let Some((focus, ring)) = &self.focus {
-            ring.paint(focus, id, layout.frame_of(id), list);
+            let frame = layout.frame_of(id);
+            let corners = corners_of(&list.commands[from..], frame);
+
+            ring.paint(focus, id, frame, corners, list);
         }
     }
 
