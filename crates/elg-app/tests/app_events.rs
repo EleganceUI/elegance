@@ -525,7 +525,7 @@ fn shortcuts_over(popups: bool, menu: bool) -> (Vec<&'static str>, (usize, usize
     let windows = run_where(
         popups,
         |app| {
-            app.keymap(&keymap).on_command(does("new", "app makes"));
+            app.keymap(&keymap).on_commands(does("new", "app makes"));
         },
         view,
         move |turn, control| {

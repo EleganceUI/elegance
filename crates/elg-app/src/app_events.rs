@@ -154,7 +154,7 @@ impl App {
     ///         .context("editor && normal".parse()?),
     /// ]);
     ///
-    /// app.keymap(&keymap).on_command(|command| {
+    /// app.keymap(&keymap).on_commands(|command| {
     ///     let save = command == "save";
     ///
     ///     if save {
@@ -167,15 +167,15 @@ impl App {
     /// # }
     /// ```
     pub fn keymap(&self, keymap: &Keymap) -> &Self {
-        *self.events.0.keymap.borrow_mut() = Some(keymap.clone());
+        *self.events_to_set().0.keymap.borrow_mut() = Some(keymap.clone());
 
         self
     }
 
-    /// Does the commands of the keymap that no view did ([`EventExt::on_command`]). Return whether it was done: the key
+    /// Does the commands of the keymap that no view did ([`EventExt::on_commands`]). Return whether it was done: the key
     /// that asked for one that was not goes on to others.
-    pub fn on_command(&self, action: impl FnMut(&str) -> bool + 'static) -> &Self {
-        self.events
+    pub fn on_commands(&self, action: impl FnMut(&str) -> bool + 'static) -> &Self {
+        self.events_to_set()
             .add(action, |view, action| view.on_commands(action));
 
         self
