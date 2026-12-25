@@ -4,11 +4,13 @@
 mod common;
 
 use common::{Window, square};
-use elg_geometry::Rect;
+use elg_geometry::{Point, Rect};
+use elg_platform::PointerButton;
 use elg_reactive::State;
 use elg_ui::{
-    EffectsExt, EnvironmentExt, FloatingBoundary, FloatingExt, FloatingOptions, IntoView,
-    PopupHost, PopupHostKey, PopupRequest, TooltipExt, ViewExt, window_layer,
+    ContextMenuExt, EffectsExt, EnvironmentExt, FloatingBoundary, FloatingExt, FloatingOptions,
+    IntoView, PointerKind, PopupHost, PopupHostKey, PopupRequest, TooltipExt, ViewExt,
+    window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -195,4 +197,48 @@ fn a_tooltip_for_the_screen_is_a_popup_that_is_a_tooltip_once_the_pointer_has_re
     layout(&mut window);
 
     assert_eq!(*host.tooltips.borrow(), [true]);
+}
+
+#[test]
+fn a_view_is_asked_once_a_frame_where_its_menu_goes_and_the_window_of_one_that_is_gone_stays() {
+    let host = Rc::new(Recording::default());
+    let place = Rc::new(Cell::new(Some(Point::new(60.0, 20.0))));
+    let asked = Rc::new(Cell::new(0));
+    let (says, counts) = (place.clone(), asked.clone());
+    let view = square()
+        .frame(200.0, 100.0)
+        .context_menu_with(
+            || square().into_view(),
+            move |options| {
+                options.follow(move |_| {
+                    let (says, counts) = (says.clone(), counts.clone());
+
+                    move || {
+                        counts.set(counts.get() + 1);
+                        says.get()
+                    }
+                })
+            },
+        )
+        .environment::<PopupHostKey>(Some(host.clone() as Rc<dyn PopupHost>));
+    let mut window = Window::sized(window_layer(view), 200.0, 100.0);
+
+    layout(&mut window);
+    window.button(PointerKind::Down, 60.0, 20.0, PointerButton::Right, 1);
+    window.button(PointerKind::Up, 60.0, 20.0, PointerButton::Right, 1);
+    layout(&mut window);
+    assert_eq!(host.opened.borrow().len(), 1);
+
+    asked.set(0);
+    place.set(Some(Point::new(60.0, 40.0)));
+    window.tree.paint(window.root, 1.0);
+    assert_eq!(asked.get(), 1);
+    assert_eq!(host.moved.borrow().len(), 1);
+
+    place.set(None);
+    window.tree.paint(window.root, 1.0);
+    assert_eq!(asked.get(), 2);
+    window.frame();
+    assert_eq!(host.moved.borrow().len(), 1);
+    assert_eq!(*host.closed.borrow(), [1]);
 }

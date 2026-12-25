@@ -259,13 +259,13 @@ impl Shared {
     }
 
     /// Where the view the content is near is in the window, as it is drawn: or the place in it that the content is
-    /// near instead.
+    /// near instead, if that is not gone.
     fn anchor_rect(&self) -> Option<Rect> {
         let tree = self.context.tree();
 
         if let Some(at) = self.opened_at() {
             let frame = tree.drawn_frame(at.on)?;
-            let place = at.place(Point::new(frame.x, frame.y), tree.content_offset(at.on));
+            let place = at.now(Point::new(frame.x, frame.y), tree.content_offset(at.on))?;
 
             return Some(Rect::new(place.x, place.y, 0.0, 0.0));
         }
@@ -274,7 +274,6 @@ impl Shared {
     }
 
     /// Whether any of the view that the content is near can be seen, or the place at `anchor` that it is near instead.
-    /// There is no such place once the scroll view that it is in is gone.
     fn is_in_sight(&self, anchor: Option<Rect>) -> bool {
         let tree = self.context.tree();
 
@@ -294,13 +293,14 @@ impl Shared {
     }
 
     /// Closes the content, as the user does, once what it is for is scrolled out of sight or is gone. What was opened
-    /// for something that cannot be seen, as a menu from the keyboard, stays until that was seen.
+    /// for something that cannot be seen, as a menu from the keyboard, stays until that was seen. A place in the view is
+    /// gone when it has no `anchor`: the view says so, or the scroll view that it was in is not there any more.
     fn close_out_of_sight(self: &Rc<Self>, anchor: Option<Rect>) {
         if !self.options.dismiss.out_of_sight || !self.presence.borrow().open {
             return;
         }
 
-        let gone = self.opened_at().is_some_and(|at| at.is_gone());
+        let gone = anchor.is_none() && self.opened_at().is_some_and(|at| !at.of_the_view);
 
         if !gone && self.is_in_sight(anchor) {
             self.was_in_sight.set(true);

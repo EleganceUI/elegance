@@ -68,29 +68,27 @@ impl OpenedAt {
     }
 
     /// Where it is in the window as it is drawn, where the top left corner of `on` is at `corner` and what is in it
-    /// is drawn moved by `scrolled`.
-    pub fn place(&self, corner: Point, scrolled: Point) -> Point {
-        if self.follow.is_some() {
-            // Where it was is as good as any place once it is gone, until the content is closed.
-            let at = self.followed_to().unwrap_or(self.last.get());
+    /// is drawn moved by `scrolled`. `None` when the view that moves what is in it says that what was there is gone.
+    pub fn now(&self, corner: Point, scrolled: Point) -> Option<Point> {
+        let at = match &self.follow {
+            Some(follow) => self.followed_to(follow)?,
+            None => Point::new(scrolled.x + self.from.x, scrolled.y + self.from.y),
+        };
 
-            return Point::new(corner.x + at.x, corner.y + at.y);
-        }
-
-        Point::new(
-            corner.x + scrolled.x + self.from.x,
-            corner.y + scrolled.y + self.from.y,
-        )
+        Some(Point::new(corner.x + at.x, corner.y + at.y))
     }
 
-    /// The view that moves what is in it says that what was there is not any more.
-    pub fn is_gone(&self) -> bool {
-        self.follow.is_some() && self.followed_to().is_none()
+    /// The same, and where it was last when it is gone, for the content until that is closed.
+    pub fn place(&self, corner: Point, scrolled: Point) -> Point {
+        self.now(corner, scrolled).unwrap_or_else(|| {
+            let last = self.last.get();
+
+            Point::new(corner.x + last.x, corner.y + last.y)
+        })
     }
 
     /// What `follow` says. It is app code: when it panics, that is reported, and the place is where it was.
-    fn followed_to(&self) -> Option<Point> {
-        let follow = self.follow.as_ref()?;
+    fn followed_to(&self, follow: &Follow) -> Option<Point> {
         let mut now = Some(self.last.get());
 
         run_app_code(AppCode::Layout, || now = untrack(|| follow()));
