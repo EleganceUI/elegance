@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Window, test_fonts};
-use elg_geometry::{Alignment, Point, Rect};
+use elg_geometry::{Alignment, FillRule, Path, Point, Rect};
 use elg_paint::Color;
 use elg_platform::Key;
 use elg_render::display::{Command, RectCommand};
@@ -340,6 +340,43 @@ fn nothing_is_left_of_the_ring_where_nothing_is_left_of_the_view() {
 
     assert!(ring(&focused(upper().padding(50.0))).is_some());
     assert!(ring(&focused(both.padding(50.0))).is_none());
+}
+
+#[test]
+fn the_ring_ends_where_the_shape_does_that_cuts_the_view() {
+    // Nothing is inside of a path that has nothing in it.
+    let nothing = Shape::custom(|_| Path::new(), FillRule::NonZero);
+
+    assert!(ring(&focused(stop(80.0, 40.0).clip_shape(nothing).padding(50.0))).is_none());
+
+    // The circle is as wide as the view is high, in the middle of it.
+    let round = focused(stop(80.0, 40.0).clip_shape(Shape::circle()).padding(50.0));
+
+    assert_eq!(
+        ring(&round).expect("a ring").seen,
+        Rect::new(65.0, 45.0, 50.0, 50.0)
+    );
+
+    let path = Shape::custom(
+        |_| {
+            let mut path = Path::new();
+
+            path.move_to(Point::new(10.0, 10.0))
+                .line_to(Point::new(30.0, 10.0))
+                .line_to(Point::new(30.0, 30.0))
+                .line_to(Point::new(10.0, 30.0))
+                .close();
+
+            path
+        },
+        FillRule::NonZero,
+    );
+    let drawn = focused(stop(80.0, 40.0).clip_shape(path).padding(50.0));
+
+    assert_eq!(
+        ring(&drawn).expect("a ring").seen,
+        Rect::new(55.0, 55.0, 30.0, 30.0)
+    );
 }
 
 #[test]

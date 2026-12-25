@@ -679,7 +679,6 @@ impl ElementKind for EffectElement {
                 layout.paint(content, &mut clipped);
 
                 inner.absorb(&clipped);
-                inner.hold_rings_of(&mut clipped, frame, Point::default());
 
                 match self.clip_mask.mask(shape, frame, list.scale) {
                     Some(mask) => {
@@ -690,6 +689,7 @@ impl ElementKind for EffectElement {
                             mask.bounds.height,
                         );
 
+                        inner.hold_rings_of(&mut clipped, bounds, Point::default());
                         inner.commands.push(Command::Layer(Box::new(Layer {
                             bounds,
                             opacity: 1.0,
@@ -708,11 +708,12 @@ impl ElementKind for EffectElement {
                             })],
                         })));
                     }
-                    // A path with nothing in it clips everything away, as hit testing says.
+                    // A path with nothing in it clips everything away, as hit testing says, and the rings with it.
                     None if matches!(shape, ShapeKind::Path(_)) => {}
                     None => {
                         let (rect, radii) = shape_outline(shape, frame);
 
+                        inner.hold_rings_of(&mut clipped, rect, Point::default());
                         inner.commands.push(Command::Clip(Clip {
                             rect,
                             radii,
