@@ -78,6 +78,12 @@ fn tokens(text: &str) -> Result<Vec<&str>, KeymapError> {
             return Err(KeymapError(format!("“{first}” means nothing in “{text}”")));
         }
 
+        if tokens.len() == MOST_TOKENS {
+            return Err(KeymapError(format!(
+                "There are more than {MOST_TOKENS} words and signs"
+            )));
+        }
+
         let (token, after) = rest.split_at(length);
 
         tokens.push(token);
@@ -87,9 +93,15 @@ fn tokens(text: &str) -> Result<Vec<&str>, KeymapError> {
     Ok(tokens)
 }
 
+/// The most words and signs that a context has, and how deep `!` and `(` can be in each other. It is read from what people
+/// write, and what is asked of a term at every key is asked of all that is in it, for each view that is around.
+const MOST_TOKENS: usize = 64;
+const DEEPEST: usize = 8;
+
 struct Reader<'a> {
     tokens: Vec<&'a str>,
     at: usize,
+    deep: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -137,13 +149,33 @@ impl<'a> Reader<'a> {
         self.joined("&&", Self::one, Term::Both)
     }
 
+    /// Reads with `read` what is in a `!` or a `(`.
+    fn deeper(
+        &mut self,
+        read: fn(&mut Self) -> Result<Term, KeymapError>,
+    ) -> Result<Term, KeymapError> {
+        if self.deep == DEEPEST {
+            return Err(KeymapError(format!(
+                "More than {DEEPEST} of “!” and “(” are in each other"
+            )));
+        }
+
+        self.deep += 1;
+
+        let term = read(self)?;
+
+        self.deep -= 1;
+
+        Ok(term)
+    }
+
     fn one(&mut self) -> Result<Term, KeymapError> {
         if self.takes("!") {
-            return Ok(Term::Not(Box::new(self.one()?)));
+            return Ok(Term::Not(Box::new(self.deeper(Self::one)?)));
         }
 
         if self.takes("(") {
-            let term = self.inside()?;
+            let term = self.deeper(Self::inside)?;
 
             return if self.takes(")") {
                 Ok(term)
@@ -167,6 +199,7 @@ impl FromStr for KeyContext {
         let mut reader = Reader {
             tokens: tokens(text)?,
             at: 0,
+            deep: 0,
         };
         let term = reader.inside()?;
 
@@ -221,6 +254,20 @@ mod tests {
         assert_eq!(depth("Editor > !Pane", &TERMINAL), None);
         assert_eq!(depth("Editor > !Pane", &FILE), Some(3));
         assert_eq!(depth("!(Pane || Sidebar) && file", &FILE), Some(3));
+    }
+
+    #[test]
+    fn a_context_can_be_only_so_long_and_so_deep() {
+        let long = |words| vec!["a"; words].join(" && ");
+        let deep = |times| format!("{}a{}", "!(".repeat(times), ")".repeat(times));
+
+        assert!(long(32).parse::<KeyContext>().is_ok());
+        assert!(long(33).parse::<KeyContext>().is_err());
+        assert!(long(100_000).parse::<KeyContext>().is_err());
+        assert!(deep(4).parse::<KeyContext>().is_ok());
+        assert!(deep(5).parse::<KeyContext>().is_err());
+        // Those beside each other are not in each other.
+        assert!(vec!["!a"; 20].join(" || ").parse::<KeyContext>().is_ok());
     }
 
     #[test]
