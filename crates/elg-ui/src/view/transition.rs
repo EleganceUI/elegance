@@ -131,6 +131,7 @@ impl ElementKind for TransitionElement {
         let mut inside = list.scratch();
 
         layout.paint(content, &mut inside);
+        inside.draw_rings();
         list.absorb(&inside);
 
         let mut commands = inside.commands;

@@ -109,7 +109,7 @@ pub use environment::{Environment, EnvironmentKey, EnvironmentScope, Environment
 pub use events::dispatcher::{EventDispatcher, KeyTaken};
 pub use events::drop::{DropExt, DropOptions};
 pub use events::event_element::{DisabledKey, HoverDelayKey};
-pub use events::focus::{FocusKey, FocusManager, TextInputState};
+pub use events::focus::{FocusKey, FocusManager, SavedFocus, TextInputState};
 pub use events::gestures::{
     DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,

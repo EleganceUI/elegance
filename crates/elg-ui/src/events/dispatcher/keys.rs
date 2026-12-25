@@ -238,24 +238,28 @@ impl EventDispatcher {
         }
     }
 
-    /// Moves focus to the next stop in tree order, or the previous one, from the one that has it,
-    /// or to the first or last when none has. It wraps around at the ends.
-    pub(super) fn move_focus(&mut self, forward: bool) -> bool {
-        let order = self.focus.order(self.root);
+    /// What Tab goes through, in tree order: all of the window, or the sheet that is in front of it with what opened from
+    /// that.
+    fn stops(&self) -> Vec<ElementId> {
+        let in_front = FloatingLayer::of_window(&self.tree, self.root)
+            .map(|layer| layer.in_front())
+            .unwrap_or_default();
 
-        if order.is_empty() {
-            return false;
+        if in_front.is_empty() {
+            return self.focus.order(self.root);
         }
 
-        let current = self
-            .focus
-            .focused()
-            .and_then(|focused| order.iter().position(|id| *id == focused));
-        let next = match current {
-            None if forward => order[0],
-            None => order[order.len() - 1],
-            Some(index) if forward => order[(index + 1) % order.len()],
-            Some(index) => order[(index + order.len() - 1) % order.len()],
+        in_front
+            .into_iter()
+            .flat_map(|panel| self.focus.order(panel))
+            .collect()
+    }
+
+    /// Moves focus to the next stop in tree order, or the previous one, from the one that has it or had it last, or to
+    /// the first or last when none has. It wraps around at the ends.
+    pub(super) fn move_focus(&mut self, forward: bool) -> bool {
+        let Some(next) = self.focus.next(&self.stops(), forward) else {
+            return false;
         };
 
         // The dispatcher moved focus on its own.
@@ -268,7 +272,7 @@ impl EventDispatcher {
     }
 
     pub(super) fn focus_edge(&mut self, first: bool) -> bool {
-        let order = self.focus.order(self.root);
+        let order = self.stops();
         let edge = if first { order.first() } else { order.last() };
 
         let Some(edge) = edge.copied() else {

@@ -355,7 +355,8 @@ fn the_focus_ring_shows_for_tab_and_not_for_a_press() {
     assert!(near(ring.rect.x, -5.0) && near(ring.rect.y, -5.0));
     assert!((ring.rect.width - 72.77).abs() < 0.02, "{:?}", ring.rect);
     assert!((ring.rect.height - 44.43).abs() < 0.02, "{:?}", ring.rect);
-    assert_eq!(ring.radii.top_left, 11.0);
+    // As far around the corners of 8 as around the edges.
+    assert_eq!(ring.radii.top_left, 13.0);
     assert!(colour_is(ring.border, 0.0392, 0.5176, 1.0, 1.0));
     assert_eq!(ring.border_width, 2.0);
     assert!(colour_is(plain_colour(&ring.fill), 0.0, 0.0, 0.0, 0.0));
@@ -864,7 +865,7 @@ fn what_a_button_reads_of_its_size_and_ring_comes_from_the_tokens_where_it_is() 
 
     assert_eq!(ring.border_width, 3.0);
     assert_eq!(ring.rect.x, -9.0);
-    assert_eq!(ring.radii.top_left, 14.0);
+    assert_eq!(ring.radii.top_left, 29.0);
 }
 
 #[test]

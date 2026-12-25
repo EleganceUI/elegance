@@ -5,6 +5,7 @@ pub(crate) mod dispatcher;
 pub(crate) mod drop;
 pub(crate) mod event_element;
 pub(crate) mod focus;
+pub(crate) mod focus_place;
 pub(crate) mod focus_ring;
 pub(crate) mod gestures;
 pub(crate) mod handlers;

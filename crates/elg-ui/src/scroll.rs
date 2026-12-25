@@ -902,13 +902,16 @@ impl ElementKind for ScrollElement {
         let offset = state.offset();
         let scale = if list.scale > 0.0 { list.scale } else { 1.0 };
         let whole = |value: f32| (value * scale).round() / scale;
+        let offset = Point::new(whole(offset.x), whole(offset.y));
+
+        list.hold_rings_of(&mut inner, viewport, Point::new(-offset.x, -offset.y));
 
         // The content is where it was laid out, and the renderer moves it by the offset, on whole
         // pixels of the window.
         list.commands.push(Command::Scroll(Scroll {
             id: id.number() + 1,
             viewport,
-            offset: Point::new(whole(offset.x), whole(offset.y)),
+            offset,
             children: inner.commands,
         }));
 

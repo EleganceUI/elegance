@@ -687,7 +687,7 @@ impl ElementKind for RangeSliderElement {
         }
 
         if let Some((focus, ring)) = &self.focus {
-            ring.paint(focus, id, layout.frame_of(id), list);
+            ring.paint(focus, id, layout.frame_of(id), None, list);
         }
     }
 
