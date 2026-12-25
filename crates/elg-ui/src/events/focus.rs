@@ -46,6 +46,8 @@ struct FocusState {
     navigated: bool,
     /// Where focus is, or was last: Tab goes on from there.
     place: Option<FocusPlace>,
+    /// The revision of the tree's structure as the place was looked at.
+    seen: u64,
     watches: Vec<Watch>,
 }
 
@@ -162,7 +164,9 @@ impl FocusManager {
             None => None,
         };
 
-        self.note_place();
+        if element.is_none() {
+            self.note_place();
+        }
 
         let place = element.map(|id| FocusPlace::of(&tree, id));
         let previous = {
@@ -170,6 +174,7 @@ impl FocusManager {
 
             if place.is_some() {
                 state.place = place;
+                state.seen = tree.revisions().0;
             }
 
             state.navigated = navigated;
@@ -221,8 +226,10 @@ impl FocusManager {
     pub(crate) fn note_place(&self) {
         if let (Some(tree), Some(focused)) = (self.tree(), self.focused()) {
             let place = FocusPlace::of(&tree, focused);
+            let mut state = self.state.borrow_mut();
 
-            self.state.borrow_mut().place = Some(place);
+            state.place = Some(place);
+            state.seen = tree.revisions().0;
         }
     }
 
@@ -471,6 +478,11 @@ impl FocusManager {
         };
 
         if !gone_focus {
+            // What is around what has focus can go together with it next time, and is told from what is there now.
+            if self.state.borrow().seen != tree.revisions().0 {
+                self.note_place();
+            }
+
             return;
         }
 

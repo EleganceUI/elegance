@@ -636,3 +636,23 @@ fn a_press_outside_a_popover_that_has_focus_gives_it_back() {
     assert!(!open.peek());
     assert_eq!(window.focus.focused(), None);
 }
+
+#[test]
+fn tab_knows_what_was_around_a_view_that_goes_after_others_did() {
+    let said = text("");
+    let names = State::new(vec!["one", "two", "three"]);
+    let mut window = layered(list(names, said));
+
+    for _ in 0..3 {
+        key(&mut window, Key::Tab);
+    }
+
+    // No key comes between the two changes.
+    names.set(vec!["two", "four", "five"]);
+    step(&mut window);
+    names.set(vec!["four", "five"]);
+    step(&mut window);
+    key(&mut window, Key::Tab);
+
+    assert_eq!(focused(&mut window, said), "four");
+}

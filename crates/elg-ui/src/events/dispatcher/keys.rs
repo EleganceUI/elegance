@@ -55,9 +55,6 @@ impl EventDispatcher {
     }
 
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
-        // What the key does can take away what has focus, or make it again.
-        self.focus.note_place();
-
         let route = self.route(true);
         let redraw = self.offer_along(&route, |_, target| target.key(event));
 
