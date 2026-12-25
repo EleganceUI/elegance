@@ -4,7 +4,7 @@
 //! and not the elements: what it holds can go from the tree at any time, and is let go of, with a
 //! cancel for what had begun, the next time the dispatcher is used.
 
-use crate::events::focus::{FocusManager, is_stop};
+use crate::events::focus::{FocusManager, can_have_focus, is_stop};
 use crate::events::target::EventTarget;
 use crate::events::{
     EventPhase, EventResult, FocusRole, GesturePriority, KeyEvent, KeyKind, MagnifyEvent,
@@ -451,10 +451,14 @@ impl EventDispatcher {
 
     /// The elements of the path that have handlers, outermost first, for a point.
     fn path_at(&self, location: Point) -> Vec<EventTarget> {
-        self.tree
-            .hit_test(self.root, location)
-            .into_iter()
-            .filter_map(|id| self.tree.event_target(id))
+        self.targets(&self.tree.hit_test(self.root, location))
+    }
+
+    /// Those of the elements that have handlers.
+    fn targets(&self, elements: &[ElementId]) -> Vec<EventTarget> {
+        elements
+            .iter()
+            .filter_map(|id| self.tree.event_target(*id))
             .collect()
     }
 

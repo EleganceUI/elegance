@@ -4,7 +4,7 @@
 
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::handler_ref;
-use crate::events::focus::{FocusKey, FocusManager};
+use crate::events::focus::{FocusKey, FocusManager, SavedFocus};
 use crate::events::target::EventBinding;
 use crate::events::{
     EventHandler, EventResult, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
@@ -48,6 +48,8 @@ struct Panel {
     motion: Option<PopupMotion>,
     /// Fills the whole window bounds (e.g. a modal sheet or alert with a scrim).
     full_window: bool,
+    /// Where focus was before it opened, which gets it back.
+    before: Option<SavedFocus>,
 }
 
 /// What the layer of a window has for content that a container shows: the press outside and Escape
@@ -76,6 +78,9 @@ pub(crate) struct NewPanel {
     pub opened_at: Option<OpenedAt>,
     pub motion: Option<PopupMotion>,
     pub full_window: bool,
+    /// Where focus was before the content was made ([`FloatingLayer::save_focus`]): what is in it can ask for focus as
+    /// it is made.
+    pub before: Option<SavedFocus>,
 }
 
 /// What was closed and is still drawn, until its motion is over.
@@ -132,8 +137,6 @@ struct LayerInner {
     next_token: Cell<u64>,
     /// The focus of the window, which a menu takes while it is open.
     focus: RefCell<Option<FocusManager>>,
-    /// What had focus when the first menu opened, and whether the ring showed.
-    saved_focus: Cell<Option<(ElementId, bool)>>,
     /// What is leaving, still drawn: its transition, and when it is over it goes.
     exiting: Rc<RefCell<Vec<Leaving>>>,
     /// What is drawn from outside the tree, in the order that it is drawn in.
@@ -202,7 +205,6 @@ impl FloatingLayer {
             panels: RefCell::new(Vec::new()),
             next_token: Cell::new(1),
             focus: RefCell::new(None),
-            saved_focus: Cell::new(None),
             exiting: Rc::default(),
             inlays: RefCell::default(),
             stubs: RefCell::new(Vec::new()),
@@ -216,10 +218,9 @@ impl FloatingLayer {
         // A menu opened at a level closes the menus at that level and deeper.
         if let Some(level) = panel.menu_level {
             self.close_menus_from(level);
-            self.take_focus_for_menus();
-        } else if panel.full_window {
-            self.take_focus_for_menus();
         }
+
+        self.take_focus(&panel);
 
         let token = self.0.next_token.get();
 
@@ -240,6 +241,12 @@ impl FloatingLayer {
         if let (Some(tree), Some(id)) = (self.0.tree.upgrade(), self.0.id.get()) {
             tree.attach(id, element);
             tree.invalidate_layout(id);
+        }
+
+        if panel.full_window
+            && let (Some(focus), Some(before)) = (&*self.0.focus.borrow(), &panel.before)
+        {
+            focus.move_into(element, before.shows());
         }
 
         // What a container shows is closed by the window's layer: it has an entry for it.
@@ -272,6 +279,7 @@ impl FloatingLayer {
             stub,
             motion: panel.motion,
             full_window: panel.full_window,
+            before: panel.before,
         });
 
         token
@@ -312,6 +320,35 @@ impl FloatingLayer {
             window.remove_stub(stub);
         }
 
+        let focus = self.0.focus.borrow().clone();
+        // The keys are for a menu or a sheet that opened since, though nothing in it has focus.
+        let is_covered =
+            self.0.panels.borrow().iter().any(|later| {
+                later.token > token && (later.menu_level.is_some() || later.full_window)
+            });
+        let had_focus = focus.as_ref().is_some_and(|focus| match focus.focused() {
+            Some(_) => focus.contains_focus(panel.element),
+            // One that took focus away from what had it gives it back, and so does one that a press took it from, as the
+            // press outside that closes it.
+            None => {
+                !is_covered
+                    && (panel.menu_level.is_some()
+                        || panel.full_window
+                        || focus.was_last_in(panel.element))
+            }
+        });
+
+        // What was opened from it, as the sheet of a menu item, gives focus back to where this would have.
+        for later in self.0.panels.borrow_mut().iter_mut() {
+            if later.token > token
+                && let Some(before) = &mut later.before
+                && before.is_nowhere_or_in(panel.element)
+                && let Some(own) = &panel.before
+            {
+                *before = own.clone();
+            }
+        }
+
         // What the content made ends before its elements go.
         drop(panel.scope.take());
 
@@ -337,8 +374,9 @@ impl FloatingLayer {
             }
         }
 
-        if panel.menu_level.is_some() || panel.full_window {
-            self.give_focus_back();
+        // Where it was, unless it went somewhere else since.
+        if had_focus && let (Some(focus), Some(before)) = (focus, &panel.before) {
+            focus.give_back(before);
         }
     }
 
@@ -381,54 +419,32 @@ impl FloatingLayer {
         *self.0.focus.borrow_mut() = focus;
     }
 
-    fn take_focus_for_menus(&self) {
-        let focus = self.0.focus.borrow().clone();
-        let Some(focus) = focus else {
-            return;
-        };
+    /// Where focus is, for [`NewPanel::before`].
+    pub(crate) fn save_focus(&self) -> Option<SavedFocus> {
+        self.0.focus.borrow().as_ref().map(FocusManager::save)
+    }
 
-        let menus_open = self
-            .0
-            .panels
-            .borrow()
-            .iter()
-            .any(|panel| panel.menu_level.is_some() || panel.full_window);
+    /// Takes focus from what is behind `panel`, if that is a menu or a sheet: the keys are not for that while it is
+    /// open. A menu that is opened from another leaves focus on the item that opened it.
+    fn take_focus(&self, panel: &NewPanel) {
+        let takes = panel.full_window || panel.menu_level == Some(0);
 
-        if menus_open || self.0.saved_focus.get().is_some() {
-            return;
-        }
-
-        if let Some(focused) = focus.focused() {
-            self.0
-                .saved_focus
-                .set(Some((focused, focus.ring_visible())));
+        if takes
+            && let Some(focus) = &*self.0.focus.borrow()
+            && !focus.contains_focus(panel.element)
+        {
             focus.focus(None, false, false);
         }
     }
 
-    fn give_focus_back(&self) {
-        let still_open = self
-            .0
-            .panels
-            .borrow()
-            .iter()
-            .any(|panel| panel.menu_level.is_some() || panel.full_window);
-        let focus = self.0.focus.borrow().clone();
+    /// The sheet or alert that is in front of everything in the window, and what opened since: focus stays in them.
+    pub(crate) fn in_front(&self) -> Vec<ElementId> {
+        let panels = self.0.panels.borrow();
+        let sheet = panels.iter().rposition(|panel| panel.full_window);
 
-        if still_open {
-            return;
-        }
-
-        let (Some(focus), Some((saved, visible)), Some(tree)) =
-            (focus, self.0.saved_focus.take(), self.0.tree.upgrade())
-        else {
-            return;
-        };
-
-        // Where it was, unless focus went somewhere on its own since.
-        if tree.contains(saved) && focus.focused().is_none() {
-            focus.focus(Some(saved), visible, false);
-        }
+        sheet
+            .map(|sheet| panels[sheet..].iter().map(|panel| panel.element).collect())
+            .unwrap_or_default()
     }
 
     /// The deepest menu that is open: its token, element, and depth.
@@ -863,6 +879,12 @@ impl ElementKind for FloatingLayerElement {
 
     fn event_binding(&self) -> Option<EventBinding> {
         self.binding.clone()
+    }
+
+    fn exiting_children(&self) -> Vec<ElementId> {
+        let leaving = self.layer.0.exiting.borrow();
+
+        leaving.iter().map(|old| old.element).collect()
     }
 
     fn drag_region_role(&self) -> crate::tree::DragRegionRole {
