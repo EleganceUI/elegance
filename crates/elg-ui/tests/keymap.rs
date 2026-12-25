@@ -71,6 +71,16 @@ fn notes(
     }
 }
 
+fn nothing(keys: &str, context: &str) -> KeyBinding {
+    let binding = KeyBinding::nothing(keys.parse::<KeySequence>().unwrap());
+
+    if context.is_empty() {
+        binding
+    } else {
+        binding.context(context.parse().unwrap())
+    }
+}
+
 fn square() -> View {
     Rectangle.frame(40.0, 40.0).focusable(true)
 }
@@ -330,8 +340,7 @@ fn keys_that_were_taken_away_are_for_nothing_there_and_in_what_is_around() {
         vec![
             binding("ctrl-n", "new", ""),
             binding("ctrl-m", "minimize", ""),
-            KeyBinding::nothing("ctrl-n".parse::<KeySequence>().unwrap())
-                .context("file".parse().unwrap()),
+            nothing("ctrl-n", "file"),
         ],
     );
 
@@ -426,4 +435,76 @@ fn a_sheet_in_front_of_the_window_keeps_its_shortcuts_from_it() {
 
     assert_eq!(press(&mut window, "ctrl-n"), None);
     assert_eq!(heard(&log), [""; 0]);
+}
+
+#[test]
+fn keys_that_were_taken_away_can_be_given_again_there_and_are_still_for_what_is_inside() {
+    let log = Heard::default();
+    let view = square()
+        .key_context("file")
+        .key_context("Window")
+        .on_commands(notes(&log, "does", |_| true));
+    let mut window = window(
+        view,
+        vec![
+            binding("ctrl-n", "new", "Window"),
+            nothing("ctrl-n", "Window"),
+            binding("ctrl-n", "mine", "Window"),
+            binding("ctrl-w", "close-window", "Window"),
+            nothing("ctrl-w", "Window"),
+            binding("ctrl-w", "close-file", "file"),
+            // What comes before the views is taken away with the rest.
+            binding("ctrl-m", "first", "Window").before_views(true),
+            nothing("ctrl-m", "file"),
+        ],
+    );
+
+    window.click(20.0, 20.0);
+
+    assert!(press(&mut window, "ctrl-n").is_some());
+    assert_eq!(heard(&log), ["does: mine"]);
+    assert!(press(&mut window, "ctrl-w").is_some());
+    assert_eq!(heard(&log), ["does: close-file"]);
+    assert_eq!(press(&mut window, "ctrl-m"), None);
+    assert_eq!(heard(&log), [""; 0]);
+}
+
+#[test]
+fn a_letter_that_is_a_shortcut_where_one_types_asks_for_its_command_once() {
+    let log = Heard::default();
+    let view = Rectangle
+        .frame(40.0, 40.0)
+        .on_text_input(|_| true)
+        .plain_shortcuts(true)
+        .on_commands(notes(&log, "asked", |_| false));
+    let mut window = window(view, vec![binding("x", "cut", "")]);
+
+    window.click(20.0, 20.0);
+
+    assert_eq!(press(&mut window, "x"), None);
+    assert_eq!(heard(&log), ["asked: cut"]);
+}
+
+#[test]
+fn a_key_that_ends_a_sequence_is_a_shortcut_by_itself_where_one_types() {
+    let log = Heard::default();
+    let text = State::new(String::new());
+    let view = TextField::new("Name", text)
+        .frame(100.0, 40.0)
+        .plain_shortcuts(true)
+        .on_commands(notes(&log, "does", |_| true));
+    let mut window = window(
+        view,
+        vec![
+            binding("g", "go", ""),
+            binding("g g", "top", ""),
+            binding("j", "down", ""),
+        ],
+    );
+
+    window.click(20.0, 20.0);
+    press(&mut window, "g");
+
+    assert_eq!(press(&mut window, "j"), Some(KeyTaken::ByApp));
+    assert_eq!(heard(&log), ["does: go", "does: down"]);
 }

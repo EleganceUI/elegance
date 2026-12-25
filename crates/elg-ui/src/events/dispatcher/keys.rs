@@ -120,9 +120,9 @@ impl EventDispatcher {
         let mut shortcuts = self.shortcuts(event, &route);
 
         if !self.consumed
-            && let Some(first) = &mut shortcuts
+            && let Some(begun) = &mut shortcuts
         {
-            let (seen, ran) = self.first_shortcuts(first, &route);
+            let (seen, ran) = self.go_on_with_sequence(begun, &route);
 
             redraw |= seen;
 
@@ -130,6 +130,12 @@ impl EventDispatcher {
                 route = self.key_route();
                 shortcuts = self.shortcuts(event, &route);
             }
+        }
+
+        if !self.consumed
+            && let Some(first) = &mut shortcuts
+        {
+            redraw |= self.first_shortcuts(first, &route);
         }
 
         redraw |= self.bubble_key(event, KeyPlace::Window, &mut shortcuts, &route);
