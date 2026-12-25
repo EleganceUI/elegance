@@ -417,10 +417,19 @@ impl ViewContent {
                         });
                     }
                 }
+                MenuRequest::Command(command) => {
+                    if let Some(events) = &mut self.events {
+                        redraw |= events.command(&command);
+                    }
+                }
                 MenuRequest::Minimize => window.minimize(),
                 MenuRequest::Zoom => window.toggle_maximized(),
                 MenuRequest::CloseWindow => window.close(),
             }
+        }
+
+        if let Some(text) = self.events.as_mut().and_then(EventDispatcher::take_copied) {
+            window.set_clipboard_text(&text);
         }
 
         redraw
@@ -609,8 +618,6 @@ impl WindowContent for ViewContent {
             window.set_clipboard_text(&text);
         }
 
-        redraw |= self.serve_bar_requests(window);
-
         redraw
     }
 
@@ -634,6 +641,13 @@ impl WindowContent for ViewContent {
         let mut redraw = events.release_disabled();
 
         flush_effects();
+
+        // The menu that it was chosen in is closed by now, and focus is back where it was.
+        redraw |= self.serve_bar_requests(window);
+
+        let Some(events) = &mut self.events else {
+            return redraw;
+        };
 
         if events
             .next_deadline()
@@ -745,7 +759,7 @@ impl WindowContent for ViewContent {
     }
 
     fn attach_menu_bar(&mut self, bar: &MenuBar, app: &AppHandle, drawn: bool) {
-        self.menu_bar = Some((bar.clone(), app.clone()));
+        self.menu_bar = Some((bar.for_window(), app.clone()));
         self.menu_bar_drawn = drawn;
     }
 

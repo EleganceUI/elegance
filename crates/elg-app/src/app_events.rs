@@ -126,7 +126,7 @@ impl App {
     }
 
     /// The shortcuts of the app. They work in every window, and while a popover or a menu is open they are for what is
-    /// around the view that opened it as well.
+    /// around the view that opened it as well. A menu shows the keys of a command with [`MenuBarItem::command`](elg_ui::MenuBarItem::command).
     ///
     /// ```no_run
     /// # use elg_app::App;
@@ -155,6 +155,7 @@ impl App {
     /// ```
     pub fn keymap(&self, keymap: &Keymap) -> &Self {
         *self.events.0.keymap.borrow_mut() = Some(keymap.clone());
+        self.menu_bar.set_keymap(keymap);
 
         self
     }

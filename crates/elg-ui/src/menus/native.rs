@@ -2,7 +2,8 @@
 //! choosing gave, the shortcuts as the app writes them, and which items the system does by itself because the app
 //! has nothing of its own for them.
 
-use super::menu_bar::{MenuItemShown, MenuRole, find_menu_item, shortcut_text};
+use super::menu_bar::{MenuItemShown, MenuRole, find_menu_item};
+use crate::keymap::Keymap;
 use elg_platform::{MenuEntry, MenuShortcut, SystemMenuRole};
 use std::collections::HashMap;
 
@@ -27,18 +28,33 @@ fn system_role(role: MenuRole) -> (SystemMenuRole, bool) {
     }
 }
 
+/// Whether the app can do itself what the role is for that the system can do.
+fn app_can(role: MenuRole) -> bool {
+    matches!(
+        role,
+        MenuRole::CloseWindow | MenuRole::Minimize | MenuRole::Zoom
+    )
+}
+
 /// The entries of `shown`, with the marks of `checks`; `source` is what they were shown from.
 pub(super) fn entries(
     shown: &[MenuItemShown],
     checks: &HashMap<u32, bool>,
     source: &[super::menu_bar::MenuBarItem],
+    keymap: Option<&Keymap>,
 ) -> Vec<MenuEntry> {
     shown
         .iter()
         .map(|item| {
             let (role, system_can) = system_role(item.role);
-            let has_action =
-                find_menu_item(source, item.id).is_some_and(|given| given.action.is_some());
+            let has_action = find_menu_item(source, item.id)
+                .is_some_and(|given| given.action.is_some() || given.command.is_some());
+            let by_system = system_can && !has_action;
+            let only = item.keys.as_ref().and_then(|keys| match keys.keys() {
+                [only] => Some(*only),
+                _ => None,
+            });
+            let is_bound = only.is_some_and(|key| keymap.is_some_and(|keymap| keymap.has(&key)));
 
             MenuEntry {
                 id: item.id,
@@ -48,18 +64,20 @@ pub(super) fn entries(
                 checked: item
                     .checked
                     .map(|initial| checks.get(&item.id).copied().unwrap_or(initial)),
-                shortcut: item.shortcut.map(|shortcut| MenuShortcut {
+                shortcut: only.map(|shortcut| MenuShortcut {
                     key: shortcut.key,
                     modifiers: shortcut.modifiers,
                 }),
                 shortcut_text: item
-                    .shortcut
+                    .keys
                     .as_ref()
-                    .map(shortcut_text)
+                    .map(|keys| keys.text())
                     .unwrap_or_default(),
+                app_has_keys_first: item.command.is_some()
+                    || is_bound && (!by_system || app_can(item.role)),
                 role,
-                by_system: system_can && !has_action,
-                submenu: entries(&item.submenu, checks, source),
+                by_system,
+                submenu: entries(&item.submenu, checks, source, keymap),
             }
         })
         .collect()

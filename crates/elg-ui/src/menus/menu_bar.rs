@@ -5,8 +5,9 @@ use crate::controls::button::{ButtonExt, PlainButtonStyle};
 use crate::controls::separator::Separator;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::callback;
-use crate::events::handlers::EventExt;
+use crate::events::handlers::{EventExt, keeps_focus_on_press};
 use crate::graphics::decoration::DecorationExt;
+use crate::keymap::{KeySequence, Keymap};
 use crate::layout::modifiers::ViewExt;
 use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
 use crate::stacks::{HStack, Spacer, VStack};
@@ -91,6 +92,8 @@ pub struct MenuBarItem {
     pub toggled: Option<Rc<dyn Fn(bool)>>,
     pub enabled: bool,
     pub shortcut: Option<KeyboardShortcut>,
+    /// The command of the keymap that choosing the item asks for.
+    pub command: Option<Rc<str>>,
     pub role: MenuRole,
     pub submenu: Vec<MenuBarItem>,
 }
@@ -104,6 +107,7 @@ impl Default for MenuBarItem {
             toggled: None,
             enabled: true,
             shortcut: None,
+            command: None,
             role: MenuRole::None,
             submenu: Vec::new(),
         }
@@ -161,6 +165,14 @@ impl MenuBarItem {
         self
     }
 
+    /// Asks for `command` as the keys do that the app's [`Keymap`] has for it: the views around the one with focus have it
+    /// first, and then the app. The item shows the first of those keys, and no shortcut of its own.
+    pub fn command(mut self, command: impl Into<Rc<str>>) -> Self {
+        self.command = Some(command.into());
+
+        self
+    }
+
     pub fn role(mut self, role: MenuRole) -> Self {
         self.role = role;
 
@@ -190,7 +202,11 @@ pub struct MenuItemShown {
     pub separator: bool,
     pub enabled: bool,
     pub checked: Option<bool>,
+    /// The shortcut that chooses the item. One that is for a command has none: its keys are the keymap's.
     pub shortcut: Option<KeyboardShortcut>,
+    /// The keys that are shown with the item.
+    pub keys: Option<KeySequence>,
+    pub command: Option<Rc<str>>,
     pub role: MenuRole,
     pub submenu: Vec<MenuItemShown>,
     /// The menus it was shown from, in which its id is that of its item.
@@ -205,6 +221,8 @@ impl PartialEq for MenuItemShown {
             && self.enabled == other.enabled
             && self.checked == other.checked
             && self.shortcut == other.shortcut
+            && self.keys == other.keys
+            && self.command == other.command
             && self.role == other.role
             && self.submenu == other.submenu
             && match (&self.source, &other.source) {
@@ -448,6 +466,11 @@ fn resolve_item(item: &MenuBarItem, id: &mut u32, macos: bool) -> MenuItemShown 
         }
     }
 
+    let shortcut = match item.command {
+        Some(_) => None,
+        None => item.shortcut.or_else(|| standard_shortcut(item.role)),
+    };
+
     MenuItemShown {
         id: own,
         title: if item.title.is_empty() {
@@ -458,7 +481,9 @@ fn resolve_item(item: &MenuBarItem, id: &mut u32, macos: bool) -> MenuItemShown 
         separator: item.title.is_empty() && item.role == MenuRole::None && item.submenu.is_empty(),
         enabled: item.enabled,
         checked: item.checked,
-        shortcut: item.shortcut.or_else(|| standard_shortcut(item.role)),
+        shortcut,
+        keys: shortcut.map(KeySequence::from),
+        command: item.command.clone(),
         role: item.role,
         submenu,
         source: None,
@@ -525,6 +550,8 @@ pub fn resolve_menus(menus: &MenuSource, macos: bool) -> Vec<MenuItemShown> {
                 enabled: true,
                 checked: None,
                 shortcut: None,
+                keys: None,
+                command: None,
                 role: MenuRole::None,
                 submenu: Vec::new(),
                 source: None,
@@ -541,6 +568,8 @@ pub fn resolve_menus(menus: &MenuSource, macos: bool) -> Vec<MenuItemShown> {
                 enabled: true,
                 checked: None,
                 shortcut: None,
+                keys: None,
+                command: None,
                 role: MenuRole::None,
                 submenu: Vec::new(),
                 source: None,
@@ -597,7 +626,7 @@ pub fn match_shortcut(menus: &[MenuItemShown], shortcut: &KeyboardShortcut) -> u
 }
 
 /// What a chosen item asks of the window or the app, beyond what it does by its own action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MenuRequest {
     Quit,
     Minimize,
@@ -605,6 +634,8 @@ pub enum MenuRequest {
     CloseWindow,
     /// The key to give the view with focus.
     Key(KeyboardShortcut),
+    /// The command to do.
+    Command(Rc<str>),
 }
 
 struct BarState {
@@ -615,7 +646,8 @@ struct BarState {
     source: RefCell<MenuSource>,
     shown: State<Vec<MenuItemShown>>,
     shown_checks: State<HashMap<u32, bool>>,
-    requests: RefCell<Vec<MenuRequest>>,
+    /// Where the keys of commands are from.
+    keymap: State<Option<Keymap>>,
     macos: bool,
     /// Whether the system's standard menus are shown with the app's (`standard`).
     standard: Cell<bool>,
@@ -627,6 +659,7 @@ impl Drop for BarState {
     fn drop(&mut self) {
         self.shown.dispose();
         self.shown_checks.dispose();
+        self.keymap.dispose();
     }
 }
 
@@ -634,6 +667,8 @@ impl Drop for BarState {
 #[derive(Clone)]
 pub struct MenuBar {
     state: Rc<BarState>,
+    /// What was chosen here asks for.
+    requests: Rc<RefCell<Vec<MenuRequest>>>,
 }
 
 impl Default for MenuBar {
@@ -647,6 +682,7 @@ impl MenuBar {
         let macos = Os::current() == Os::MacOs;
         let shown = elg_reactive::without_scope(|| State::new(Vec::new()));
         let shown_checks = elg_reactive::without_scope(|| State::new(HashMap::new()));
+        let keymap = elg_reactive::without_scope(|| State::new(None));
         let bar = Self {
             state: Rc::new(BarState {
                 menus: RefCell::new(Vec::new()),
@@ -654,11 +690,12 @@ impl MenuBar {
                 shown,
                 source: RefCell::new(Rc::default()),
                 shown_checks,
-                requests: RefCell::new(Vec::new()),
+                keymap,
                 macos,
                 standard: Cell::new(macos),
                 revision: Cell::new(0),
             }),
+            requests: Rc::default(),
         };
 
         bar.show();
@@ -683,6 +720,37 @@ impl MenuBar {
         }
     }
 
+    /// The keymap whose keys are shown with the items that are for a command.
+    pub fn set_keymap(&self, keymap: &Keymap) {
+        self.state.keymap.set(Some(keymap.clone()));
+        self.changed();
+    }
+
+    fn changed(&self) {
+        self.state.revision.set(self.state.revision.get() + 1);
+    }
+
+    /// The menus with the keys that the commands of their items have now. It is a tracked read.
+    fn with_keys(&self) -> Vec<MenuItemShown> {
+        fn fill(items: &mut [MenuItemShown], keymap: &Keymap) {
+            for item in items {
+                if let Some(command) = &item.command {
+                    item.keys = keymap.keys_of(command).into_iter().next();
+                }
+
+                fill(&mut item.submenu, keymap);
+            }
+        }
+
+        let mut items = self.state.shown.get();
+
+        if let Some(keymap) = self.state.keymap.get() {
+            fill(&mut items, &keymap);
+        }
+
+        items
+    }
+
     /// Shows the menus that were given, with the standard ones where they are on.
     fn show(&self) {
         let state = &self.state;
@@ -698,22 +766,25 @@ impl MenuBar {
         *state.source.borrow_mut() = source.clone();
         state.shown.set(resolve_menus(&source, state.macos));
         state.shown_checks.set(HashMap::new());
-        state.revision.set(state.revision.get() + 1);
+        self.changed();
     }
 
-    /// A number that changes when what is shown changes, the marks of the items included.
+    /// A number that changes when what is shown changes, the marks and the keys of the items included.
     pub fn revision(&self) -> u64 {
-        self.state.revision.get()
+        let keymap = self.state.keymap.peek();
+
+        self.state.revision.get() + keymap.map_or(0, |keymap| keymap.revision())
     }
 
     /// The menus as they are shown, with the marks that choosing gave, for a system that shows them itself.
     pub fn native_menus(&self) -> Vec<elg_platform::MenuEntry> {
         let state = &self.state;
-        let shown = elg_reactive::untrack(|| state.shown.get());
+        let shown = elg_reactive::untrack(|| self.with_keys());
         let checks = state.checks.borrow();
         let source = state.source.borrow();
+        let keymap = state.keymap.peek();
 
-        super::native::entries(&shown, &checks, &source)
+        super::native::entries(&shown, &checks, &source, keymap.as_ref())
     }
 
     /// The menus that the shown items came from.
@@ -721,9 +792,17 @@ impl MenuBar {
         self.state.source.borrow().clone()
     }
 
+    /// The same menus for a window that draws them, which is asked for what is chosen there.
+    pub fn for_window(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+            requests: Rc::default(),
+        }
+    }
+
     /// What is asked of the window or the app by what was chosen, since this was last called.
     pub fn take_requests(&self) -> Vec<MenuRequest> {
-        std::mem::take(&mut self.state.requests.borrow_mut())
+        std::mem::take(&mut self.requests.borrow_mut())
     }
 
     /// Chooses the item that has `id` in `source`, which is the menus it was shown from; an id is
@@ -748,7 +827,7 @@ impl MenuBar {
 
                 state.checks.borrow_mut().insert(id, now);
                 state.shown_checks.set(state.checks.borrow().clone());
-                state.revision.set(state.revision.get() + 1);
+                self.changed();
 
                 if let Some(toggled) = &item.toggled {
                     toggled(now);
@@ -766,6 +845,14 @@ impl MenuBar {
             return;
         }
 
+        if let Some(command) = item.command {
+            self.requests
+                .borrow_mut()
+                .push(MenuRequest::Command(command));
+
+            return;
+        }
+
         let request = match item.role {
             MenuRole::Quit => Some(MenuRequest::Quit),
             MenuRole::Minimize => Some(MenuRequest::Minimize),
@@ -775,7 +862,7 @@ impl MenuBar {
         };
 
         if let Some(request) = request {
-            state.requests.borrow_mut().push(request);
+            self.requests.borrow_mut().push(request);
         }
     }
 
@@ -797,10 +884,10 @@ impl MenuBar {
     /// The bar for the top of a window, and `content` under it.
     pub fn wrap(&self, content: View) -> View {
         let shown = self.state.shown;
-        let choose = self.clone();
+        let (menus, choose) = (self.clone(), self.clone());
         let checks = self.state.clone();
         let bar = menu_bar_view(
-            Prop::from_fn(move || shown.get()),
+            Prop::from_fn(move || menus.with_keys()),
             Rc::new(move |source: &MenuSource, id| choose.choose(source, id)),
             Rc::new(move |id| {
                 if let Some(mark) = checks.shown_checks.get().get(&id) {
@@ -862,8 +949,8 @@ fn menu_entries(
                 }
             });
 
-            if let Some(shortcut) = &item.shortcut {
-                entry = entry.shortcut(shortcut_text(shortcut));
+            if let Some(keys) = &item.keys {
+                entry = entry.shortcut(keys.text());
             }
 
             if item.checked.is_some() {
@@ -906,7 +993,7 @@ pub fn menu_bar_view(
             .enumerate()
             .collect::<Vec<_>>()
     });
-    HStack::new()
+    let bar = HStack::new()
         .spacing(0.0)
         .child(ForEach::new(
             indexed,
@@ -943,7 +1030,10 @@ pub fn menu_bar_view(
             max_width: Some(f32::INFINITY),
             ..Default::default()
         })
-        .background(ThemeColor::Surface)
+        .background(ThemeColor::Surface);
+
+    // What is chosen is for the view with focus: it keeps that.
+    keeps_focus_on_press(bar)
 }
 
 #[cfg(test)]

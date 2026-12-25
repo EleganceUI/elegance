@@ -55,6 +55,9 @@ pub struct MenuEntry {
     pub shortcut: Option<MenuShortcut>,
     /// The shortcut as the app writes it, for a system that shows it as text (Windows).
     pub shortcut_text: String,
+    /// The keys of the shortcut come to the app as keys, though the item shows them: what they are for depends on where the
+    /// focus is, and the app does what the item is for if nothing else takes them.
+    pub app_has_keys_first: bool,
     pub role: SystemMenuRole,
     /// The system does what the role says by itself where it has that (macOS), and the item is not told: the app
     /// has nothing of its own to do for it.

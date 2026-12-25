@@ -5,11 +5,31 @@ mod common;
 use common::Window;
 use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_ui::{
-    IntoView, KeyboardShortcut, MenuBar, MenuBarItem, MenuRequest, MenuRole, MenuSource,
-    find_menu_item, match_shortcut, resolve_menus, shortcut_text, window_layer,
+    EventExt, IntoView, KeyBinding, KeySequence, KeyboardShortcut, Keymap, MenuBar, MenuBarItem,
+    MenuRequest, MenuRole, MenuSource, ViewExt, find_menu_item, match_shortcut, resolve_menus,
+    shortcut_text, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// The items of the menus that are open.
+fn rows(window: &Window) -> Vec<elg_ui::ElementId> {
+    fn walk(window: &Window, id: elg_ui::ElementId, found: &mut Vec<elg_ui::ElementId>) {
+        if window.tree.name(id) == Some("MenuItem") {
+            found.push(id);
+        }
+
+        for child in window.tree.children(id) {
+            walk(window, child, found);
+        }
+    }
+
+    let mut found = Vec::new();
+
+    walk(window, window.root, &mut found);
+
+    found
+}
 
 fn source(items: Vec<MenuBarItem>) -> MenuSource {
     Rc::new(items)
@@ -230,6 +250,139 @@ fn choosing_an_item_runs_its_action_and_flips_its_mark_and_says_what_a_role_asks
 }
 
 #[test]
+fn an_item_for_a_command_shows_the_first_keys_that_the_keymap_has_for_it_now() {
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let bind = |keys: &str, command: &'static str| {
+        KeyBinding::new(keys.parse::<KeySequence>().unwrap(), command)
+    };
+    let entries = || {
+        bar.native_menus()[0]
+            .submenu
+            .iter()
+            .map(|entry| (entry.shortcut_text.clone(), entry.shortcut.is_some()))
+            .collect::<Vec<_>>()
+    };
+    let text = |keys: &str| keys.parse::<KeySequence>().unwrap().text();
+
+    bar.set_standard(false);
+    bar.set(vec![MenuBarItem::new("File").submenu([
+        // It has the keys of its command, and not those of its role.
+        MenuBarItem::of_role(MenuRole::Undo).command("undo"),
+        MenuBarItem::new("Save All").command("save-all"),
+        MenuBarItem::new("Export").command("export"),
+    ])]);
+    keymap.set_defaults(vec![
+        bind("f7", "undo"),
+        bind("f8", "undo"),
+        bind("ctrl-k s", "save-all"),
+    ]);
+    bar.set_keymap(&keymap);
+
+    // Several keys are shown as text, but no system has a shortcut of them.
+    assert_eq!(
+        entries(),
+        [
+            ("F7".to_owned(), true),
+            (text("ctrl-k s"), false),
+            (String::new(), false)
+        ]
+    );
+
+    let before = bar.revision();
+
+    keymap.set_own(vec![bind("ctrl-e", "export"), bind("f9", "undo")]);
+
+    assert_ne!(bar.revision(), before);
+    assert_eq!(entries()[0], ("F9".to_owned(), true));
+    assert_eq!(entries()[2], (text("ctrl-e"), true));
+
+    // The keymap does the command for its keys, and not the item as well.
+    assert!(!bar.choose_shortcut(&KeyboardShortcut {
+        key: Key::Function(9),
+        modifiers: Modifiers::default()
+    }));
+
+    let shown = bar.current_source();
+
+    bar.choose(&shown, 3);
+
+    assert_eq!(
+        bar.take_requests(),
+        [MenuRequest::Command("save-all".into())]
+    );
+}
+
+#[test]
+fn the_app_has_the_keys_first_that_its_keymap_has_something_for() {
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let key = |letter| KeyboardShortcut::primary(Key::Letter(letter));
+
+    bar.set_standard(false);
+    bar.set(vec![MenuBarItem::new("File").submenu([
+        MenuBarItem::new("New").command("new"),
+        MenuBarItem::new("Open").shortcut(key('O')).action(|| {}),
+        MenuBarItem::new("Print").shortcut(key('P')).action(|| {}),
+        MenuBarItem::of_role(MenuRole::CloseWindow),
+        MenuBarItem::of_role(MenuRole::Minimize).shortcut(key('M')),
+    ])]);
+    keymap.set_defaults(vec![
+        KeyBinding::new(key('N'), "new"),
+        KeyBinding::new([key('O'), key('F')], "open-folder"),
+        KeyBinding::new(key('W'), "close-tab").context("tabs".parse().unwrap()),
+    ]);
+    bar.set_keymap(&keymap);
+
+    let first: Vec<bool> = bar.native_menus()[0]
+        .submenu
+        .iter()
+        .map(|entry| entry.app_has_keys_first)
+        .collect();
+
+    assert_eq!(first, [true, true, false, true, false]);
+}
+
+#[test]
+fn a_command_that_is_chosen_in_the_bar_is_for_the_view_that_had_focus() {
+    let done: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let (field, around) = (done.clone(), done.clone());
+    let bar = MenuBar::new();
+    let content = elg_ui::TextField::new("Name", elg_reactive::State::new(String::new()))
+        .frame(200.0, 24.0)
+        .on_command("clear", move || field.borrow_mut().push("the field"))
+        .on_command("save", move || around.borrow_mut().push("around it"));
+
+    bar.set_standard(false);
+    bar.set(vec![
+        MenuBarItem::new("File").submenu([MenuBarItem::new("Clear").command("clear")]),
+    ]);
+
+    let mut window = Window::sized(window_layer(bar.wrap(content)), 300.0, 200.0);
+
+    window.frame();
+    window.relayout();
+    // The field is in the middle of what the bar leaves.
+    window.click(150.0, 115.0);
+    assert!(window.focus.accepts_text_input());
+
+    window.click(10.0, 10.0);
+    window.frame();
+    window.relayout();
+
+    let item = window.tree.frame(rows(&window)[0]).unwrap();
+
+    window.click(item.x + 5.0, item.y + 5.0);
+    window.frame();
+
+    let asked = bar.take_requests();
+
+    assert_eq!(asked, [MenuRequest::Command("clear".into())]);
+    window.events.command("clear");
+    assert_eq!(*done.borrow(), ["the field"]);
+}
+
+#[test]
 fn the_bar_has_a_button_for_each_menu_and_choosing_in_one_runs_the_item() {
     let ran = Rc::new(Cell::new(0));
     let counted = ran.clone();
@@ -260,24 +413,6 @@ fn the_bar_has_a_button_for_each_menu_and_choosing_in_one_runs_the_item() {
     window.click(10.0, 10.0);
     window.frame();
     window.relayout();
-
-    fn rows(window: &Window) -> Vec<elg_ui::ElementId> {
-        fn walk(window: &Window, id: elg_ui::ElementId, found: &mut Vec<elg_ui::ElementId>) {
-            if window.tree.name(id) == Some("MenuItem") {
-                found.push(id);
-            }
-
-            for child in window.tree.children(id) {
-                walk(window, child, found);
-            }
-        }
-
-        let mut found = Vec::new();
-
-        walk(window, window.root, &mut found);
-
-        found
-    }
 
     let open = rows(&window);
 

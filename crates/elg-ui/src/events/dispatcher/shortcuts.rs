@@ -311,6 +311,18 @@ impl EventDispatcher {
         self.sequence_until = None;
     }
 
+    /// Does a command of the keymap as a key that is bound to it would, for a menu that it was chosen in.
+    pub fn command(&mut self, command: &str) -> bool {
+        self.entry(false, |this| {
+            let route = this.key_route();
+            let done = this.do_command(command, &route);
+
+            this.consumed = done.is_some();
+
+            done.unwrap_or(false)
+        })
+    }
+
     /// Asks the views on the way of a key, and then the app, to do a command. Gives whether it is seen, once one did it.
     fn do_command(&mut self, command: &str, route: &[KeyTarget]) -> Option<bool> {
         route.iter().find_map(|handler| {

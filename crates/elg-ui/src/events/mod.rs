@@ -319,6 +319,9 @@ pub enum FocusRole {
     Scope,
     /// The view and everything inside it are out of keyboard focus.
     Blocks,
+    /// A press on the view or inside it leaves focus where it is, though Tab comes to what is in it: for what is about the
+    /// view with focus, such as a menu bar.
+    KeepsOnPress,
 }
 
 /// How a gesture competes with others for a press.

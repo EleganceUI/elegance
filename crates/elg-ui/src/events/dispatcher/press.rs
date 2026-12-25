@@ -388,12 +388,14 @@ impl EventDispatcher {
     }
 
     /// Pressing focuses the innermost view under the pointer that can take it, without the ring,
-    /// or, where there is none, takes focus away. Inside a view that is not focusable, focus stays.
+    /// or, where there is none, takes focus away. Inside a view that is not focusable or that keeps focus, it stays.
     pub(super) fn focus_press(&mut self, path: &[EventTarget]) -> bool {
-        if path
-            .iter()
-            .any(|target| target.focus_role() == FocusRole::Blocks)
-        {
+        if path.iter().any(|target| {
+            matches!(
+                target.focus_role(),
+                FocusRole::Blocks | FocusRole::KeepsOnPress
+            )
+        }) {
             return false;
         }
 

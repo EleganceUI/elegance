@@ -1,15 +1,16 @@
 //! The app's menus as the main menu of AppKit, which the menu bar of the screen shows. An item that the app is told
 //! of sends `chosen:` to an object of this module with its id as its tag; one that AppKit does by itself
 //! (`MenuEntry::by_system`) sends its own action up the responder chain, as the menus of Xcode's template do. The
-//! keys of an item's shortcut are its key equivalent: AppKit chooses the item for them before the window sees them.
+//! keys of an item's shortcut are its key equivalent: AppKit chooses the item for them before the window sees them,
+//! unless the app has them first (`MenuEntry::app_has_keys_first`): then the menus only show them.
 
 use crate::{Key, MenuEntry, MenuShortcut, SystemMenuRole, app_item_title};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu,
-    NSMenuItem, NSRunningApplication,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
+    NSMenu, NSMenuItem, NSRunningApplication,
 };
 use objc2_foundation::NSString;
 use std::cell::OnceCell;
@@ -33,6 +34,68 @@ define_class!(
 
     unsafe impl NSObjectProtocol for MenuTarget {}
 );
+
+/// The keys of an item as AppKit matches them: the character that the key has without modifiers, and those.
+type KeyEquivalent = (String, NSEventModifierFlags);
+
+define_class!(
+    /// The main menu, which is asked for the keys of all menus in it before the window that has the keyboard is given a
+    /// key. It says no to those that the app has first, so that they come to the window.
+    // SAFETY: NSMenu has no rules for a subclass, and this has no `Drop`.
+    #[unsafe(super(NSMenu))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ElgMenuBar"]
+    #[ivars = Vec<KeyEquivalent>]
+    struct MainMenu;
+
+    impl MainMenu {
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            // SAFETY: the method of NSMenu, with what it was called with.
+            !self.is_for_the_app(event) && unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for MainMenu {}
+);
+
+impl MainMenu {
+    fn new(mtm: MainThreadMarker, keys_of_the_app: Vec<KeyEquivalent>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(keys_of_the_app);
+
+        // SAFETY: `init` of NSMenu, on an object of a subclass that needs no more than its ivars.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn is_for_the_app(&self, event: &NSEvent) -> bool {
+        let held = event.modifierFlags()
+            & (NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Shift);
+        let Some(key) = event.charactersByApplyingModifiers(NSEventModifierFlags::empty()) else {
+            return false;
+        };
+        let key = key.to_string();
+
+        self.ivars()
+            .iter()
+            .any(|(of_the_app, with)| *of_the_app == key && *with == held)
+    }
+}
+
+/// The keys of the items that the app has first.
+fn keys_of_the_app(menus: &[MenuEntry], keys: &mut Vec<KeyEquivalent>) {
+    for entry in menus {
+        if entry.app_has_keys_first
+            && let Some(shortcut) = entry.shortcut
+        {
+            keys.push(key_equivalent(shortcut));
+        }
+
+        keys_of_the_app(&entry.submenu, keys);
+    }
+}
 
 impl MenuTarget {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
@@ -63,7 +126,11 @@ pub(super) fn set(menus: &[MenuEntry]) {
         target: &target,
         name: &name,
     };
-    let bar = NSMenu::new(mtm);
+    let mut keys = Vec::new();
+
+    keys_of_the_app(menus, &mut keys);
+
+    let bar = MainMenu::new(mtm, keys);
 
     bar.setAutoenablesItems(false);
 
@@ -207,7 +274,7 @@ fn system_action(role: SystemMenuRole) -> Option<Sel> {
 }
 
 /// The key equivalent of a shortcut: the character that AppKit matches, and the modifiers held with it.
-fn key_equivalent(shortcut: MenuShortcut) -> (String, NSEventModifierFlags) {
+fn key_equivalent(shortcut: MenuShortcut) -> KeyEquivalent {
     let function = |code: u32| char::from_u32(code).map(String::from).unwrap_or_default();
     let key = match shortcut.key {
         Key::Letter(c) => c.to_lowercase().collect(),

@@ -112,6 +112,8 @@ pub struct Keymap {
     begun: Rc<RefCell<Option<Begun>>>,
     /// The key that is held down since it was a shortcut.
     held: Rc<Cell<Option<KeyboardShortcut>>>,
+    /// Counts the changes to the bindings.
+    revision: Rc<Cell<u64>>,
 }
 
 /// The first keys of a sequence, which waits for the next one.
@@ -133,6 +135,13 @@ pub(crate) struct Meant {
     pub nothing: bool,
 }
 
+/// Two are the same if they are clones of one.
+impl PartialEq for Keymap {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.begun, &other.begun)
+    }
+}
+
 impl Default for Keymap {
     fn default() -> Self {
         Self::new()
@@ -146,12 +155,14 @@ impl Keymap {
             own: State::new(Rc::default()),
             begun: Rc::default(),
             held: Rc::default(),
+            revision: Rc::default(),
         })
     }
 
     /// Sets the bindings that the app comes with, in place of those it had.
     pub fn set_defaults(&self, bindings: Vec<KeyBinding>) -> &Self {
         self.defaults.set(Rc::new(bindings));
+        self.revision.set(self.revision.get() + 1);
 
         self
     }
@@ -159,6 +170,7 @@ impl Keymap {
     /// Sets the bindings that a person made, which win over those that the app comes with.
     pub fn set_own(&self, bindings: Vec<KeyBinding>) -> &Self {
         self.own.set(Rc::new(bindings));
+        self.revision.set(self.revision.get() + 1);
 
         self
     }
@@ -198,6 +210,21 @@ impl Keymap {
         }
 
         keys
+    }
+
+    /// A number that changes with the bindings.
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
+    /// Whether `key` is that of a binding somewhere, or begins it.
+    pub(crate) fn has(&self, key: &KeyboardShortcut) -> bool {
+        let (defaults, own) = (self.defaults.peek(), self.own.peek());
+
+        defaults
+            .iter()
+            .chain(own.iter())
+            .any(|binding| binding.command.is_some() && binding.keys.keys()[0] == *key)
     }
 
     /// What `keys` are where `depth` of the views of `path` are around: for the bindings that have their turn before the
