@@ -299,9 +299,7 @@ impl FocusManager {
         };
         let element = saved.focused.and_then(|focused| {
             if tree.contains(focused) {
-                let target = tree.event_target(focused)?;
-
-                return is_stop(&tree, focused, &target).then_some(focused);
+                return can_have_focus(&tree, focused).then_some(focused);
             }
 
             saved.place.as_ref()?.made_again(&tree)
@@ -505,6 +503,34 @@ pub(crate) fn is_stop(tree: &TreeRef, id: ElementId, target: &EventTarget) -> bo
             .any(|child| holds_stop(tree, child)),
         _ => target.focusable(),
     }
+}
+
+/// Whether the element can have focus where it is: it is a [stop](is_stop), and nothing that it is in is hidden, is on
+/// its way out, or keeps what is inside it out of focus.
+pub(crate) fn can_have_focus(tree: &TreeRef, id: ElementId) -> bool {
+    let Some(target) = tree.event_target(id) else {
+        return false;
+    };
+    let blocks = |id| {
+        tree.event_target(id)
+            .is_some_and(|target| target.focus_role() == FocusRole::Blocks)
+    };
+
+    if !is_stop(tree, id, &target) || blocks(id) {
+        return false;
+    }
+
+    let mut inner = id;
+
+    while let Some(around) = tree.parent(inner) {
+        if blocks(around) || !tree.active_children(around).contains(&inner) {
+            return false;
+        }
+
+        inner = around;
+    }
+
+    true
 }
 
 /// Whether the element, or something inside it, can take focus.

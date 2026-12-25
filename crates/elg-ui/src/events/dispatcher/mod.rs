@@ -4,7 +4,7 @@
 //! and not the elements: what it holds can go from the tree at any time, and is let go of, with a
 //! cancel for what had begun, the next time the dispatcher is used.
 
-use crate::events::focus::{FocusManager, is_stop};
+use crate::events::focus::{FocusManager, can_have_focus, is_stop};
 use crate::events::target::EventTarget;
 use crate::events::{
     EventPhase, EventResult, FocusRole, GesturePriority, KeyEvent, KeyKind, MagnifyEvent,

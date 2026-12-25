@@ -1,6 +1,6 @@
 //! Where keyboard focus is or was, in a way that outlives the element that had it.
 
-use crate::events::focus::is_stop;
+use crate::events::focus::can_have_focus;
 use crate::tree::{ElementId, TreeRef};
 
 /// The place of an element in the tree. It is still a place once the element is gone, among what was around it, and so
@@ -111,9 +111,7 @@ impl FocusPlace {
             element = children[around.index];
         }
 
-        let target = tree.event_target(element)?;
-
-        (tree.name(element) == self.kind && is_stop(tree, element, &target)).then_some(element)
+        (tree.name(element) == self.kind && can_have_focus(tree, element)).then_some(element)
     }
 
     /// The stop that comes after the place, or before it, of those in `order`, which is that of the tree.

@@ -482,10 +482,7 @@ impl EventDispatcher {
 
         // Focus leaves a view that cannot have it any more.
         if let Some(focused) = self.focus.focused()
-            && !self
-                .tree
-                .event_target(focused)
-                .is_some_and(|target| is_stop(&self.tree, focused, &target))
+            && !can_have_focus(&self.tree, focused)
         {
             redraw |= self.focus.focus(None, false, false);
         }

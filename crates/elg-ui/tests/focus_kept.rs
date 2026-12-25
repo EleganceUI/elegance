@@ -11,7 +11,7 @@ use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
     Button, EventExt, ForEach, If, IntoView, Menu, MenuButton, MenuItem, PopoverExt, PopupMotion,
-    Rectangle, ShapeExt, SheetExt, TextField, TextInputEvent, VStack, View, ViewExt, ZStack,
+    Rectangle, ShapeExt, SheetExt, TextField, TextInputEvent, VStack, View, ViewExt, ZStack, when,
     window_layer,
 };
 
@@ -454,4 +454,39 @@ fn tab_does_not_go_into_a_sheet_that_is_on_its_way_out() {
 
         assert_eq!(focused(&mut window, said), expected);
     }
+}
+
+#[test]
+fn focus_does_not_go_back_to_what_is_not_seen_any_more() {
+    let (outside, said) = (text(""), text(""));
+    let (open, seen) = (State::new(false), State::new(true));
+    let part = VStack::new().child(TextField::new("Outside", outside));
+    let view = VStack::new()
+        .child(when(seen, part))
+        .child(button("other", said))
+        .sheet(open, move || button("inside", said));
+    let mut window = layered(view);
+
+    key(&mut window, Key::Tab);
+    typed(&mut window, "a");
+    open.set(true);
+    step(&mut window);
+    seen.set(false);
+    step(&mut window);
+    open.set(false);
+    step(&mut window);
+
+    assert_eq!(window.focus.focused(), None);
+
+    // And it leaves what is hidden while it has it.
+    seen.set(true);
+    step(&mut window);
+
+    let first = window.focus.order(window.root)[0];
+
+    window.focus.focus(Some(first), false, false);
+    seen.set(false);
+    step(&mut window);
+
+    assert_eq!(window.focus.focused(), None);
 }
