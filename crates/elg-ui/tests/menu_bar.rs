@@ -593,3 +593,30 @@ fn an_app_places_the_bar_in_its_own_title_bar_and_draws_it_as_it_likes() {
     assert_eq!(ran.get(), 1);
     assert_eq!(titles(&window)[0], (87.0, 50.0, 20.0));
 }
+
+#[test]
+fn an_item_for_the_settings_with_a_command_is_there_on_every_system() {
+    let titles = |menus: Vec<MenuBarItem>| -> Vec<String> {
+        resolve_menus(&source(menus), false)[0]
+            .submenu
+            .iter()
+            .map(|item| item.title.clone())
+            .collect()
+    };
+
+    assert_eq!(
+        titles(vec![MenuBarItem::new("File").submenu([
+            MenuBarItem::of_role(MenuRole::Settings).command("settings"),
+            MenuBarItem::of_role(MenuRole::About).command("about"),
+        ])])
+        .len(),
+        2
+    );
+    // One that does nothing is not.
+    assert!(
+        titles(vec![
+            MenuBarItem::new("File").submenu([MenuBarItem::of_role(MenuRole::Settings)])
+        ])
+        .is_empty()
+    );
+}

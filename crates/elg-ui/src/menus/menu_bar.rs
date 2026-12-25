@@ -437,8 +437,11 @@ fn keeps(item: &MenuBarItem, macos: bool) -> bool {
         return false;
     }
 
-    // Nothing to do without an action.
-    !(!macos && item.action.is_none() && matches!(item.role, MenuRole::About | MenuRole::Settings))
+    // Nothing to do without an action or a command.
+    macos
+        || item.action.is_some()
+        || item.command.is_some()
+        || !matches!(item.role, MenuRole::About | MenuRole::Settings)
 }
 
 fn resolve_item(item: &MenuBarItem, id: &mut u32, macos: bool) -> MenuItemShown {
