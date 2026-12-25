@@ -236,7 +236,7 @@ impl Keymap {
         defaults
             .iter()
             .chain(own.iter())
-            .any(|binding| binding.command.is_some() && binding.keys.keys()[0] == *key)
+            .any(|binding| binding.command.is_some() && binding.keys.keys().first() == Some(key))
     }
 
     /// What `keys` are where `depth` of the views of `path` are around: for the bindings that have their turn before the

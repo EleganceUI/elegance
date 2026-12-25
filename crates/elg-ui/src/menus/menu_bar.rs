@@ -779,8 +779,13 @@ impl MenuBar {
 
     /// The keymap whose keys are shown with the items that are for a command.
     pub fn set_keymap(&self, keymap: &Keymap) {
+        let next = self.revision() + 1;
+
         self.state.keymap.set(Some(keymap.clone()));
-        self.changed();
+        // The keymap counts its own changes, and one that has fewer than the one before must not take it back.
+        self.state
+            .revision
+            .set(next.saturating_sub(keymap.revision()));
     }
 
     fn changed(&self) {
@@ -983,9 +988,11 @@ impl MenuBar {
 
         let (id, source) = found;
 
-        self.choose(&source, id);
+        if id != 0 {
+            self.choose(&source, id);
+        }
 
-        true
+        id != 0
     }
 
     /// The bar as a window draws it: `placed` where the app has it, or across the top.

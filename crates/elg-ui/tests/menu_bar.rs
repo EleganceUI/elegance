@@ -622,6 +622,31 @@ fn an_item_for_the_settings_with_a_command_is_there_on_every_system() {
 }
 
 #[test]
+fn another_keymap_counts_as_a_change_however_often_it_was_changed_itself() {
+    let bar = MenuBar::new();
+    let (often, once) = (Keymap::new(), Keymap::new());
+
+    for _ in 0..5 {
+        often.set_own(Vec::new());
+    }
+
+    once.set_own(Vec::new());
+
+    let mut last = bar.revision();
+
+    for keymap in [&often, &once, &often, &once] {
+        bar.set_keymap(keymap);
+
+        assert!(bar.revision() > last);
+        last = bar.revision();
+        keymap.set_own(Vec::new());
+
+        assert!(bar.revision() > last);
+        last = bar.revision();
+    }
+}
+
+#[test]
 fn the_keys_of_the_screen_are_the_apps_first_where_its_menus_are_in_the_window() {
     if elg_core::Os::current() != elg_core::Os::MacOs {
         return;
