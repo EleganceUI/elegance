@@ -699,3 +699,79 @@ fn the_keys_of_the_screen_are_the_apps_first_where_its_menus_are_in_the_window()
     assert!(bar.choose_shortcut(&key('W')));
     assert_eq!(bar.take_requests(), [MenuRequest::CloseWindow]);
 }
+
+#[test]
+fn what_is_chosen_in_one_window_is_asked_of_that_and_not_of_another() {
+    let bar = MenuBar::new();
+
+    bar.set_standard(false);
+    bar.set(vec![MenuBarItem::new("Window").submenu([
+        MenuBarItem::of_role(MenuRole::Minimize),
+        MenuBarItem::new("Save").command("save"),
+    ])]);
+
+    let (one, other) = (bar.for_window(), bar.for_window());
+
+    one.choose(&one.current_source(), 2);
+    other.choose(&other.current_source(), 3);
+
+    assert_eq!(one.take_requests(), [MenuRequest::Minimize]);
+    assert_eq!(other.take_requests(), [MenuRequest::Command("save".into())]);
+    assert_eq!(bar.take_requests(), []);
+}
+
+#[test]
+fn a_menu_in_the_window_opens_with_the_keys_that_a_command_was_given_since() {
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let bind = |keys: &str| KeyBinding::new(keys.parse::<KeySequence>().unwrap(), "save");
+
+    bar.set_standard(false);
+    bar.set(vec![
+        MenuBarItem::new("File").submenu([MenuBarItem::new("Save").command("save")]),
+    ]);
+    keymap.set_defaults(vec![bind("f5")]);
+    bar.set_keymap(&keymap);
+
+    let view = MenuBarView::new()
+        .into_view()
+        .environment::<MenuBarKey>(Some(bar));
+    let mut window = Window::sized(window_layer(view), 300.0, 200.0);
+    // What is said of the item, or drawn in it.
+    let shows = |window: &Window, keys: &str| {
+        elg_ui::build_accessibility_tree(
+            &window.tree,
+            window.root,
+            "Test",
+            elg_geometry::Size::new(300.0, 200.0),
+            window.focus.focused(),
+        )
+        .nodes
+        .iter()
+        .any(|node| format!("{:?}", node.info).contains(keys))
+    };
+
+    window.frame();
+    window.relayout();
+
+    let title = window.focus.order(window.root)[0];
+    let title = window.tree.frame(title).unwrap();
+    let click = |window: &mut Window| {
+        window.click(title.x + 5.0, title.y + 5.0);
+        window.frame();
+        window.relayout();
+    };
+
+    click(&mut window);
+    assert!(shows(&window, "F5"));
+
+    click(&mut window);
+    assert!(!shows(&window, "F5"));
+
+    keymap.set_own(vec![bind("f6")]);
+    window.frame();
+    window.relayout();
+    click(&mut window);
+
+    assert!(shows(&window, "F6"));
+}
