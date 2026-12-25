@@ -79,7 +79,8 @@ impl App {
     /// Keys that go down and up, in any window, and whether something has focus there or not. Return whether the key is
     /// taken: then it is no shortcut of the menu bar either.
     ///
-    /// While a menu is open it has the keys that it uses, and one that the app takes closes it. A window copies the text
+    /// From a popover a key goes on to what is around the view that opened it before it comes here. While a menu is open it
+    /// has the keys that it uses, and one that the app takes closes it. A window copies the text
     /// that is selected in it before the app hears of the key, and moves focus with Tab only if the app did not take that.
     ///
     /// ```no_run

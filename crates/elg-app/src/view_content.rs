@@ -9,9 +9,9 @@ use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
     EventDispatcher, FewerEffectsKey, FloatingLayer, FocusKey, FocusManager, Fonts, FontsKey,
-    IntoView, KeyEvent, KeyKind, KeyboardShortcut, MenuBar, MenuRequest, Mount, PointerStyle,
-    PopupHostKey, TextInputState, ThemeColor, TreeRef, View, WindowHost, WindowKey, WindowRef,
-    build_frame, window_layer,
+    IntoView, KeyEvent, KeyKind, KeyboardShortcut, MenuBar, MenuRequest, Mount, OpenedFromKey,
+    PointerStyle, PopupHostKey, TextInputState, ThemeColor, TreeRef, View, WindowHost, WindowKey,
+    WindowRef, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -354,6 +354,7 @@ impl ViewContent {
             _ => self.view.clone(),
         };
         let view = self.app_events.around(window_layer(content));
+        let opened_from = environment.get::<OpenedFromKey>();
         let mount = Mount::new(&self.tree, &view, environment);
         let root = mount.root();
         let mut layer = root;
@@ -367,6 +368,7 @@ impl ViewContent {
         let mut events = EventDispatcher::new(&self.tree, layer, focus);
 
         events.set_menu_navigation(self.menu_navigation);
+        events.set_opened_from(opened_from);
 
         self.events = Some(events);
         self.mount = Some(mount);

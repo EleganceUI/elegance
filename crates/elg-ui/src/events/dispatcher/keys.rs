@@ -1,5 +1,6 @@
 //! Keys, text, the wheel and the gestures of two fingers.
 
+use super::route::{KeyPlace, KeyTarget};
 use super::*;
 use crate::floating::floating_layer::FloatingLayer;
 
@@ -11,16 +12,6 @@ impl EventDispatcher {
         }
     }
 
-    /// The handlers of the focused element and of what is around it, outermost first; with
-    /// nothing focused, those of the root and of what is around that if `or_root`.
-    pub(super) fn route(&self, or_root: bool) -> Vec<EventTarget> {
-        match self.focus.focused() {
-            Some(focused) => self.chain_to(focused),
-            None if or_root => self.chain_to(self.root),
-            None => Vec::new(),
-        }
-    }
-
     /// Offers an event to the handlers of a route, the capture phase from the outermost in and
     /// then the bubble phase from the innermost out, until one takes it. `offer` gives it to
     /// one handler.
@@ -29,37 +20,52 @@ impl EventDispatcher {
         route: &[EventTarget],
         mut offer: impl FnMut(&mut Self, &EventTarget) -> EventResult,
     ) -> bool {
-        let captured = self.offer_in(EventPhase::Capture, route, &mut offer);
+        let mut redraw = false;
 
-        if self.consumed {
-            return captured;
+        for phase in [EventPhase::Capture, EventPhase::Bubble] {
+            let order: Vec<&EventTarget> = match phase {
+                EventPhase::Capture => route.iter().collect(),
+                EventPhase::Bubble => route.iter().rev().collect(),
+            };
+
+            for target in order.into_iter().filter(|target| target.phase() == phase) {
+                let result = offer(self, target);
+                let result = self.drawn(target, result);
+
+                redraw |= result.redraw;
+
+                if result.consumed {
+                    self.consumed = true;
+
+                    return redraw;
+                }
+            }
         }
 
-        captured | self.offer_in(EventPhase::Bubble, route, &mut offer)
+        redraw
     }
 
-    /// Offers an event to those handlers of a route that hear it in `phase`, until one takes it.
-    fn offer_in(
+    /// Offers a key to those handlers that hear it in `phase`, until one takes it.
+    fn offer_key<'a>(
         &mut self,
+        event: &KeyEvent,
         phase: EventPhase,
-        route: &[EventTarget],
-        offer: &mut impl FnMut(&mut Self, &EventTarget) -> EventResult,
+        handlers: impl Iterator<Item = &'a KeyTarget>,
     ) -> bool {
         let mut redraw = false;
-        let order: Vec<&EventTarget> = match phase {
-            EventPhase::Capture => route.iter().collect(),
-            EventPhase::Bubble => route.iter().rev().collect(),
-        };
 
-        for target in order.into_iter().filter(|target| target.phase() == phase) {
-            let result = offer(self, target);
-            let result = self.drawn(target, result);
+        for handler in handlers.filter(|handler| handler.target.phase() == phase) {
+            let result = handler.target.key(event);
+
+            if result.redraw {
+                handler.tree.invalidate_paint(handler.target.id());
+            }
 
             redraw |= result.redraw;
 
             if result.consumed {
                 self.consumed = true;
-                self.taken_by = Some(target.id());
+                self.taken_around = handler.place == KeyPlace::Around;
 
                 break;
             }
@@ -71,30 +77,24 @@ impl EventDispatcher {
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
         let menus = FloatingLayer::of_window(&self.tree, self.root)
             .filter(|layer| event.kind == KeyKind::Down && layer.has_menu());
-        let route = self.route(true);
-        let around = self.around();
-        let inside = route
-            .iter()
-            .position(|target| !around.contains(&target.id()))
-            .unwrap_or(route.len());
-        let mut offer = |_: &mut Self, target: &EventTarget| target.key(event);
-        let mut redraw = self.offer_in(EventPhase::Capture, &route, &mut offer);
+        let route = self.key_route();
+        let mut redraw = self.offer_key(event, EventPhase::Capture, route.iter().rev());
 
-        if !self.consumed {
-            redraw |= self.offer_in(EventPhase::Bubble, &route[inside..], &mut offer);
-        }
+        for place in [KeyPlace::Window, KeyPlace::Opener, KeyPlace::Around] {
+            if !self.consumed {
+                let there = route.iter().filter(|handler| handler.place == place);
 
-        // What the window does with a key itself comes before what is around the window.
-        if !self.consumed && menus.is_none() {
-            redraw |= self.own_key(event);
-        }
+                redraw |= self.offer_key(event, EventPhase::Bubble, there);
+            }
 
-        if !self.consumed {
-            redraw |= self.offer_in(EventPhase::Bubble, &route[..inside], &mut offer);
+            // What the window does with a key itself comes before what the key goes on to.
+            if !self.consumed && place == KeyPlace::Window && menus.is_none() {
+                redraw |= self.own_key(event);
+            }
         }
 
         if let Some(layer) = menus {
-            if self.taken_around() {
+            if self.taken_around {
                 // The app did something else, and what was chosen from is not what it is about now.
                 layer.close_menus_from(0);
             }
@@ -215,7 +215,10 @@ impl EventDispatcher {
     }
 
     pub(super) fn text_now(&mut self, event: &TextInputEvent) -> bool {
-        let route = self.route(false);
+        let route = match self.focus.focused() {
+            Some(focused) => self.chain_to(focused),
+            None => Vec::new(),
+        };
 
         self.offer_along(&route, |_, target| target.text_input(event))
     }

@@ -280,6 +280,80 @@ fn a_shortcut_of_the_app_works_while_a_popover_is_open_and_the_field_in_that_has
     assert_eq!(*heard.borrow(), ["app F5"]);
 }
 
+/// Shows a popover, or a menu in place of it, for a view in the middle of the window, and presses F5 with something in it
+/// focused. Every view hears of that, and so does the app, before the views and after them. Gives what they heard.
+fn from_what_floats(popups: bool, menu: bool, opener_takes: bool) -> Vec<&'static str> {
+    let heard = Heard::default();
+    let key_of = |name, takes| on(&heard, Key::Function(5), name, takes);
+    let shown = State::new(false);
+    let noted = heard.clone();
+    let content = move || {
+        Rectangle
+            .fill(Color::hex(0x34C759))
+            .frame(100.0, 24.0)
+            .focusable(true)
+            .on_key(on(&noted, Key::Function(5), "in it", false))
+    };
+    let opener = Rectangle.fill(Color::hex(0xFF3B30)).frame(50.0, 20.0);
+    let opener = if menu {
+        MenuButton::new("File", move || content().into_view()).into_view()
+    } else {
+        // What the popover is for is beside it, and not around it.
+        opener
+            .on_key(key_of("beside", false))
+            .floating(shown.binding(), content, FloatingOptions::default())
+            .into_view()
+    };
+    let view = opener.on_key(key_of("around the opener", opener_takes));
+
+    run_where(
+        popups,
+        |app| {
+            app.on_key(on(&heard, Key::Function(5), "app", false))
+                .on_key_capture(on(&heard, Key::Function(5), "app first", false));
+        },
+        view,
+        move |turn, control| match turn {
+            2 if !menu => shown.set(true),
+            4 if menu => click(control, WINDOW, MIDDLE),
+            // Focus goes into what floats.
+            12 => control.send(key(if menu { Key::Down } else { Key::Tab })),
+            16 => control.send(key(Key::Function(5))),
+            _ => {}
+        },
+    );
+
+    heard.take()
+}
+
+#[test]
+fn a_key_that_a_popover_does_not_use_goes_on_around_the_view_that_opened_it_and_then_to_the_app() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    for popups in [true, false] {
+        assert_eq!(
+            from_what_floats(popups, false, false),
+            ["app first", "in it", "around the opener", "app"],
+            "popovers are windows: {popups}"
+        );
+        assert_eq!(
+            from_what_floats(popups, false, true),
+            ["app first", "in it", "around the opener"],
+            "popovers are windows: {popups}"
+        );
+        // What is behind a menu is not what is typed for while it is open.
+        assert_eq!(
+            from_what_floats(popups, true, true),
+            ["app first", "in it", "app"],
+            "menus are windows: {popups}"
+        );
+    }
+}
+
 /// Opens a menu of one item and presses Down, which the menu uses, F5, which it does not, and Enter. The app has
 /// something for the first two, and takes F5 if `takes`. Gives what the app heard, how often the item was chosen, and
 /// how many windows of menus were made and destroyed.

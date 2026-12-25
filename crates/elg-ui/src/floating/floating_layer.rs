@@ -440,6 +440,19 @@ impl FloatingLayer {
         })
     }
 
+    /// The view that the panel whose top is `element` was opened for, where a key that nothing in the panel takes goes
+    /// on: none for a menu, which has all keys, and for a sheet, which is not about one view.
+    pub(crate) fn opener_of(&self, element: ElementId) -> Option<ElementId> {
+        self.0
+            .panels
+            .borrow()
+            .iter()
+            .find(|panel| {
+                panel.element == element && panel.menu_level.is_none() && !panel.full_window
+            })
+            .map(|panel| panel.anchor)
+    }
+
     /// Whether a menu is open in the layer.
     pub(crate) fn has_menu(&self) -> bool {
         self.top_menu().is_some()
