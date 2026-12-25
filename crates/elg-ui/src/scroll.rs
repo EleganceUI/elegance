@@ -778,6 +778,10 @@ impl ElementKind for ScrollElement {
         true
     }
 
+    fn clips_drawing(&self) -> bool {
+        true
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         let Some(content) = Self::content(layout, id) else {
             return Size::default();

@@ -149,6 +149,11 @@ pub trait ElementKind: Any {
         false
     }
 
+    /// Whether what is in this element is drawn only within its frame.
+    fn clips_drawing(&self) -> bool {
+        false
+    }
+
     /// Which of its `children` hit testing visits, what is behind the others first.
     fn hit_order(&self, children: Vec<ElementId>) -> Vec<ElementId> {
         children
@@ -1258,24 +1263,24 @@ impl TreeRef {
     /// to be seen; empty when there is none, as in a view that hides what is in it.
     pub(crate) fn frame_in_sight(&self, id: ElementId) -> elg_geometry::Rect {
         let mut seen = self.drawn_frame(id).unwrap_or_default();
-        let mut above = self.parent(id);
+        let mut next = Some(id);
 
-        while let Some(parent) = above {
-            above = self.parent(parent);
+        while let Some(current) = next {
+            next = self.parent(current);
 
-            if self.is_hidden(parent) {
+            if self.is_hidden(current) {
                 return elg_geometry::Rect::default();
             }
 
-            let clips = above.is_none()
+            let clips = next.is_none()
                 || self
                     .borrow()
-                    .get(parent)
+                    .get(current)
                     .and_then(|content| content.kind.as_ref())
-                    .is_some_and(|kind| kind.clips_hit_testing());
+                    .is_some_and(|kind| kind.clips_drawing());
 
             if clips {
-                seen = seen.intersection(self.drawn_frame(parent).unwrap_or_default());
+                seen = seen.intersection(self.drawn_frame(current).unwrap_or_default());
             }
         }
 

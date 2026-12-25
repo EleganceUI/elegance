@@ -7,9 +7,10 @@ use elg_geometry::{Point, Rect};
 use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    ContextMenuExt, ElementId, EventExt, FloatingBoundary, FloatingDismiss, FloatingExt, If,
-    IntoView, KeyEvent, KeyKind, MenuButton, MenuItem, PointerKind, PopoverExt, ScrollEvent,
-    ScrollView, SheetExt, VStack, View, ViewExt, ZStack, when, window_layer,
+    ContextMenuExt, EffectsExt, ElementId, EventExt, FloatingBoundary, FloatingDismiss,
+    FloatingExt, If, IntoView, KeyEvent, KeyKind, MenuButton, MenuItem, PointerKind, PopoverExt,
+    Rectangle, ScrollEvent, ScrollView, SheetExt, VStack, View, ViewExt, ZStack, when,
+    window_layer,
 };
 
 /// Lays the window out and paints it, which is when a menu hears that what it is for moved, and does what came of it.
@@ -192,6 +193,32 @@ fn what_floats_can_stay_when_its_view_goes_out_of_sight() {
         scroll(&mut window, 200.0);
         assert_eq!((item(&window).is_some(), shown.get()), (stays, stays));
     }
+}
+
+#[test]
+fn a_popover_stays_while_its_view_is_drawn_outside_of_what_is_pressed_around_it() {
+    let stays = |clips: bool| {
+        let (shown, down) = (State::new(true), State::new(0.0));
+        let view = square()
+            .popover(shown.binding(), copy)
+            .offset(0.0, move || down.get())
+            .frame(100.0, 40.0);
+        let view = if clips {
+            view.clip_shape(Rectangle)
+        } else {
+            view.content_shape(Rectangle)
+        };
+        let mut window = window(view.frame(400.0, 300.0));
+
+        assert!(item(&window).is_some());
+        down.set(60.0);
+        frame(&mut window);
+
+        item(&window).is_some()
+    };
+
+    assert!(stays(false));
+    assert!(!stays(true), "nothing is drawn out there");
 }
 
 #[test]
