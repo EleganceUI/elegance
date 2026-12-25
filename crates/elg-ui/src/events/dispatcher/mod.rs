@@ -4,7 +4,7 @@
 //! and not the elements: what it holds can go from the tree at any time, and is let go of, with a
 //! cancel for what had begun, the next time the dispatcher is used.
 
-use crate::events::focus::{FocusManager, is_stop};
+use crate::events::focus::{FocusManager, can_have_focus, is_stop};
 use crate::events::target::EventTarget;
 use crate::events::{
     EventPhase, EventResult, FocusRole, GesturePriority, KeyEvent, KeyKind, MagnifyEvent,
@@ -469,21 +469,21 @@ impl EventDispatcher {
 
     /// The elements of the path that have handlers, outermost first, for a point.
     fn path_at(&self, location: Point) -> Vec<EventTarget> {
-        self.under_what_is_around(self.tree.hit_test(self.root, location))
+        self.targets(&self.tree.hit_test(self.root, location))
     }
 
     /// The handlers that a scroll or a pinch at `location` goes to, outermost first.
     fn scroll_path_at(&self, location: Point) -> Vec<EventTarget> {
-        self.under_what_is_around(self.tree.hit_test_scroll(self.root, location))
+        self.targets(&self.tree.hit_test_scroll(self.root, location))
     }
 
     /// The handlers of what is around the root, which hear of everything in the window whether a view is hit or not,
-    /// and then those of the elements `hit`.
-    fn under_what_is_around(&self, hit: Vec<ElementId>) -> Vec<EventTarget> {
+    /// and then those of `elements`.
+    fn targets(&self, elements: &[ElementId]) -> Vec<EventTarget> {
         let around = self.tree.parent(self.root);
         let mut path = around.map(|id| self.chain_to(id)).unwrap_or_default();
 
-        path.extend(hit.into_iter().filter_map(|id| self.tree.event_target(id)));
+        path.extend(elements.iter().filter_map(|id| self.tree.event_target(*id)));
 
         path
     }

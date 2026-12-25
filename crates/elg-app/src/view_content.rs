@@ -53,8 +53,8 @@ pub struct ViewContent {
     transparent: bool,
     /// Whether the arrows, Home and End move among what takes focus, as in a menu.
     menu_navigation: bool,
-    /// What had focus when a sheet opened in front of this content, and whether the ring showed.
-    covered_focus: Option<(ElementId, bool)>,
+    /// Where focus was when a sheet opened in front of this content.
+    covered_focus: Option<elg_ui::SavedFocus>,
     /// How the view is made again: for content that was made from a function of the app, which is
     /// patched while the app runs.
     root: Option<Rc<dyn Fn() -> View>>,
@@ -558,16 +558,14 @@ impl WindowContent for ViewContent {
 
             let focus = events.focus();
 
-            self.covered_focus = focus
-                .focused()
-                .map(|focused| (focused, focus.ring_visible()));
+            self.covered_focus = Some(focus.save());
             focus.focus(None, false, false);
-        } else if let Some((focused, ring)) = self.covered_focus.take() {
+        } else if let Some(saved) = self.covered_focus.take() {
             let focus = events.focus();
 
             // Where it was, unless focus went somewhere on its own since.
-            if self.tree.contains(focused) && focus.focused().is_none() {
-                focus.focus(Some(focused), ring, false);
+            if focus.focused().is_none() {
+                focus.give_back(&saved);
             }
         }
     }
