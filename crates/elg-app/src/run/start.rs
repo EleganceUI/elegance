@@ -103,6 +103,7 @@ impl Run<'_> {
 
             for PendingWindow { desc, mut content } in pending {
                 // The app's menus are a bar in the window where the system shows none.
+                content.attach_events(&self.app.events);
                 content.attach_menu_bar(&self.app.menu_bar, &self.app.handle(), !native_menus);
 
                 let index = self.make_live(&desc.for_platform(), content, None)?;

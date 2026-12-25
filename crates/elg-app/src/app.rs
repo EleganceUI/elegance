@@ -26,6 +26,8 @@ pub struct App {
     pub(crate) closing: Rc<crate::closing::Closing>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
     pub(crate) menu_bar: elg_ui::MenuBar,
+    /// What the app does with the events of its windows.
+    pub(crate) events: crate::AppEvents,
     pub(crate) desktop: RefCell<Option<Arc<dyn elg_platform::desktop::DesktopBackend>>>,
     /// Whether the inspector may open in the windows of the app.
     pub(crate) inspector: std::cell::Cell<bool>,
@@ -152,6 +154,7 @@ impl App {
             closing: Rc::default(),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
+            events: crate::AppEvents::default(),
             desktop: RefCell::new(elg_platform::system_desktop_backend()),
             inspector: std::cell::Cell::new(true),
             perf_overlay: std::cell::Cell::new(true),

@@ -290,6 +290,8 @@ struct Run<'a> {
     mailbox: Arc<FrameMailbox<RenderCommand>>,
     thread: Option<RenderThread>,
     live: Vec<Live>,
+    /// The app itself took the key that came last, which types nothing then.
+    app_took_key: bool,
     /// The callbacks of windows that have closed, waiting to be called.
     closed_calls: Vec<Call>,
     quit: bool,
@@ -419,6 +421,7 @@ fn begin<'a>(
         mailbox,
         thread: None,
         live: Vec::new(),
+        app_took_key: false,
         closed_calls: Vec::new(),
         quit: false,
         exit_error: None,

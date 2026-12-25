@@ -456,6 +456,31 @@ impl FloatingLayer {
         })
     }
 
+    /// The element of the layer that closes what is shown here: that of the window, also for what a container shows.
+    pub(crate) fn closer(&self) -> Option<ElementId> {
+        let window = self.0.window.borrow();
+
+        window.as_ref().unwrap_or(self).0.id.get()
+    }
+
+    /// The view that the panel whose top is `element` was opened for, where a key that nothing in the panel takes goes
+    /// on: none for a menu, which has all keys, and for a sheet, which is not about one view.
+    pub(crate) fn opener_of(&self, element: ElementId) -> Option<ElementId> {
+        self.0
+            .panels
+            .borrow()
+            .iter()
+            .find(|panel| {
+                panel.element == element && panel.menu_level.is_none() && !panel.full_window
+            })
+            .map(|panel| panel.anchor)
+    }
+
+    /// Whether a menu is open in the layer.
+    pub(crate) fn has_menu(&self) -> bool {
+        self.top_menu().is_some()
+    }
+
     /// Moves focus among what the deepest menu has that takes it, as the arrow keys do. Returns
     /// whether the key was one of those.
     fn navigate_menu(&self, key: Key) -> bool {
@@ -738,13 +763,9 @@ impl EventHandler for LayerHandler {
             };
         }
 
+        // What is left is the menu's too: the dispatcher sees to that once the app has seen the key.
         if event.key != Key::Escape {
-            // No key is a shortcut of the app while a menu is open: it belongs to the menu.
-            return EventResult {
-                consumed: self.layer.top_menu().is_some(),
-                redraw: false,
-                cancellable: false,
-            };
+            return EventResult::NONE;
         }
 
         let Some(index) = self.layer.top(true) else {

@@ -48,6 +48,22 @@ impl Run<'_> {
         })
     }
 
+    /// The window that `window` was opened from, through all popups in between: itself where it is no popup.
+    fn window_around(&self, window: WindowId) -> WindowId {
+        let mut around = window;
+
+        while let Some(popup) = self
+            .live
+            .iter()
+            .find(|live| live.id == around)
+            .and_then(|live| live.popup.as_ref())
+        {
+            around = popup.parent;
+        }
+
+        around
+    }
+
     /// Makes the window of a popup, puts it by what it is near, draws it and shows it.
     pub(super) fn open_popup(&mut self, parent: WindowId, popup: u64, request: PopupRequest) {
         // A menu opens over the menus beside it and below it, which close.
@@ -70,6 +86,11 @@ impl Run<'_> {
         let mut content = ViewContent::new(view.padding(POPUP_MARGIN))
             .with_environment(environment)
             .transparent();
+
+        // The windows of the tools are not the app's.
+        if !self.inspector.is_tool(self.window_around(parent)) {
+            content.attach_events(&self.app.events);
+        }
 
         if request.menu {
             content = content.menu_navigation();

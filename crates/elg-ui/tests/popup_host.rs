@@ -5,12 +5,13 @@ mod common;
 
 use common::{Window, square};
 use elg_geometry::{Point, Rect};
-use elg_platform::PointerButton;
+use elg_platform::{Key, PointerButton};
 use elg_reactive::State;
 use elg_ui::{
-    ContextMenuExt, EffectsExt, EnvironmentExt, FloatingBoundary, FloatingExt, FloatingOptions,
-    IntoView, PointerKind, PopupHost, PopupHostKey, PopupRequest, TooltipExt, ViewExt,
-    window_layer,
+    ContextMenuExt, EffectsExt, EnvironmentExt, EnvironmentValues, EventDispatcher, EventExt,
+    FloatingBoundary, FloatingExt, FloatingOptions, FocusManager, If, IntoView, KeyEvent, KeyKind,
+    Mount, OpenedFromKey, PointerKind, PopupHost, PopupHostKey, PopupRequest, TooltipExt, TreeRef,
+    ViewExt, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -25,6 +26,8 @@ struct Recording {
     made: Cell<u32>,
     /// Whether each popup asked for was a tooltip.
     tooltips: RefCell<Vec<bool>>,
+    /// What the content of each was made in.
+    environments: RefCell<Vec<EnvironmentValues>>,
 }
 
 impl PopupHost for Recording {
@@ -38,6 +41,7 @@ impl PopupHost for Recording {
         // The content is made as the app makes it, which reads the environment it is made in.
         let _ = (request.content)(&request.environment);
         self.on_close.borrow_mut().push(request.on_close);
+        self.environments.borrow_mut().push(request.environment);
 
         popup
     }
@@ -241,4 +245,51 @@ fn a_view_is_asked_once_a_frame_where_its_menu_goes_and_the_window_of_one_that_i
     window.frame();
     assert_eq!(host.moved.borrow().len(), 1);
     assert_eq!(*host.closed.borrow(), [1]);
+}
+
+#[test]
+fn a_key_in_a_popup_whose_view_has_gone_still_comes_to_what_is_around_the_popup() {
+    let host = Rc::new(Recording::default());
+    let (shown, there) = (State::new(true), State::new(true));
+    let opener = square().frame(50.0, 20.0).floating(
+        shown.binding(),
+        || square().frame(80.0, 40.0),
+        FloatingOptions {
+            boundary: FloatingBoundary::Screen,
+            ..FloatingOptions::default()
+        },
+    );
+    let view = If::new(there, opener)
+        .into_view()
+        .environment::<PopupHostKey>(Some(host.clone() as Rc<dyn PopupHost>));
+    let mut window = Window::sized(window_layer(view), 400.0, 300.0);
+
+    layout(&mut window);
+
+    // The window of the popup, as the app makes it: what the app does is around the layer.
+    let opened_from = host.environments.borrow()[0].get::<OpenedFromKey>();
+    let heard = Rc::new(Cell::new(0));
+    let counted = heard.clone();
+    let tree = TreeRef::new();
+    let around = window_layer(square()).on_key(move |event| {
+        counted.set(counted.get() + u32::from(event.kind == KeyKind::Down));
+
+        false
+    });
+    let mount = Mount::new(&tree, &around, EnvironmentValues::default());
+    let layer = tree.children(mount.root())[0];
+    let mut popup = EventDispatcher::new(&tree, layer, FocusManager::new(&tree));
+
+    assert!(opened_from.is_some());
+
+    popup.set_opened_from(opened_from);
+    popup.key(KeyEvent::new(KeyKind::Down, Key::Function(5)));
+
+    assert_eq!(heard.get(), 1);
+
+    there.set(false);
+    layout(&mut window);
+    popup.key(KeyEvent::new(KeyKind::Down, Key::Function(5)));
+
+    assert_eq!(heard.get(), 2);
 }

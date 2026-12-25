@@ -7,6 +7,7 @@ use crate::floating::floating_layer::{
     ContainerLayerKey, FloatingLayer, FloatingLayerKey, MenuLevelKey, NewPanel,
 };
 use crate::floating::opened_at::OpenedAt;
+use crate::floating::opened_from::{OpenedFrom, OpenedFromKey};
 use crate::floating::popup_host::{PopupHost, PopupHostKey, PopupRequest};
 use crate::floating::{FloatingOptions, PopupMotion};
 use crate::graphics::paint::DisplayList;
@@ -226,6 +227,17 @@ impl Shared {
 
         if self.kind.menu {
             environment.set::<MenuLevelKey>(level);
+        }
+
+        if let Some(element) = self.element.get() {
+            let before = untrack(|| self.context.environment().get::<OpenedFromKey>());
+
+            environment.set::<OpenedFromKey>(Some(OpenedFrom::new(
+                self.context.tree(),
+                element,
+                before,
+                self.kind.menu,
+            )));
         }
 
         let motion = self.resolve_motion(&environment);

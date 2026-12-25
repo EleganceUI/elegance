@@ -10,6 +10,7 @@ use crate::events::{
     EventPhase, EventResult, FocusRole, GesturePriority, KeyEvent, KeyKind, MagnifyEvent,
     PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
+use crate::floating::opened_from::OpenedFrom;
 use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
@@ -24,6 +25,7 @@ mod drops;
 mod hover;
 mod keys;
 mod press;
+mod route;
 
 /// A handler the pointer is over, or that still has to hear that it left.
 struct Hover {
@@ -53,6 +55,10 @@ pub struct EventDispatcher {
     root: ElementId,
     focus: FocusManager,
     consumed: bool,
+    /// The last key was taken around the window, and not by a view.
+    taken_around: bool,
+    /// What the popup that the window is was opened from.
+    opened_from: Option<OpenedFrom>,
     /// Outermost first.
     hovers: Vec<Hover>,
     captured: Option<EventTarget>,
@@ -117,6 +123,8 @@ impl EventDispatcher {
             root,
             focus,
             consumed: false,
+            taken_around: false,
+            opened_from: None,
             hovers: Vec::new(),
             captured: None,
             captured_button: None,
@@ -260,9 +268,18 @@ impl EventDispatcher {
         self.menu_navigation = enabled;
     }
 
+    /// Says that the window is a popup that was opened from a view of another.
+    pub fn set_opened_from(&mut self, opened_from: Option<OpenedFrom>) {
+        self.opened_from = opened_from;
+    }
+
     /// A key went down or up. It goes to the view that has focus and then to the views around
-    /// it; with no focus, to the root of the window alone. What nothing takes, Tab moves focus
-    /// with.
+    /// it; with no focus, to the root of the window alone. Then the window copies selected text with it or moves in a
+    /// menu.
+    ///
+    /// From a popover it goes on to what is around the view that opened it, in its window, and from there on as if the
+    /// popover were in there. A menu and a sheet keep it. Then it goes to what is around the root. What nothing takes,
+    /// Tab moves focus with.
     pub fn key(&mut self, event: KeyEvent) -> bool {
         elg_core::elg_zone!("key");
 
@@ -432,6 +449,7 @@ impl EventDispatcher {
     /// caller after that.
     fn guarded(&mut self, press: bool, work: impl FnOnce(&mut Self) -> bool) -> bool {
         self.consumed = false;
+        self.taken_around = false;
 
         match catch_unwind(AssertUnwindSafe(|| work(self))) {
             Ok(redraw) => redraw,
@@ -454,21 +472,25 @@ impl EventDispatcher {
         self.targets(&self.tree.hit_test(self.root, location))
     }
 
-    /// Those of the elements that have handlers.
-    fn targets(&self, elements: &[ElementId]) -> Vec<EventTarget> {
-        elements
-            .iter()
-            .filter_map(|id| self.tree.event_target(*id))
-            .collect()
-    }
-
     /// The handlers that a scroll or a pinch at `location` goes to, outermost first.
     fn scroll_path_at(&self, location: Point) -> Vec<EventTarget> {
-        self.tree
-            .hit_test_scroll(self.root, location)
-            .into_iter()
-            .filter_map(|id| self.tree.event_target(id))
-            .collect()
+        self.targets(&self.tree.hit_test_scroll(self.root, location))
+    }
+
+    /// The handlers of what is around the root, which hear of everything in the window whether a view is hit or not,
+    /// and then those of `elements`.
+    fn targets(&self, elements: &[ElementId]) -> Vec<EventTarget> {
+        let around = self.tree.parent(self.root);
+        let mut path = around.map(|id| self.chain_to(id)).unwrap_or_default();
+
+        path.extend(elements.iter().filter_map(|id| self.tree.event_target(*id)));
+
+        path
+    }
+
+    /// Whether the last key was taken by a handler around the root, and not by a view.
+    pub fn taken_around(&self) -> bool {
+        self.taken_around
     }
 
     /// The handlers of the element and of what is above it, outermost first.

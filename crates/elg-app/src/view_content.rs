@@ -1,17 +1,17 @@
 //! A window that shows a view.
 
-use crate::AppHandle;
 use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
+use crate::{AppEvents, AppHandle};
 use elg_core::seconds_now;
 use elg_geometry::Size;
 use elg_platform::{Cursor, InputEvent, TitleBar};
 use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
-    ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
-    EventDispatcher, FewerEffectsKey, FocusKey, FocusManager, Fonts, FontsKey, IntoView, KeyEvent,
-    KeyKind, KeyboardShortcut, MenuBar, MenuRequest, Mount, PointerStyle, PopupHostKey,
-    TextInputState, ThemeColor, TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame,
-    window_layer,
+    ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, DisabledKey, ElementId,
+    EnvironmentExt, EnvironmentValues, EventDispatcher, FewerEffectsKey, FloatingLayer, FocusKey,
+    FocusManager, Fonts, FontsKey, IntoView, KeyEvent, KeyKind, KeyboardShortcut, MenuBar,
+    MenuRequest, Mount, OpenedFromKey, PointerStyle, PopupHostKey, TextInputState, ThemeColor,
+    TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -43,6 +43,10 @@ pub struct ViewContent {
     menu_bar: Option<(MenuBar, AppHandle)>,
     /// The menu bar is drawn at the top of the window: the system shows none.
     menu_bar_drawn: bool,
+    /// What the app does with the events of its windows, which is around the view.
+    app_events: AppEvents,
+    /// The element of the layer above the view, once it is mounted: what the app does with events is around that.
+    layer: Option<ElementId>,
     /// The tree a screen reader was last given: what the actions it asks for are done by.
     access: Option<elg_ui::AccessTree>,
     /// Whether nothing is drawn behind the view: the window is see-through where the view is not.
@@ -168,6 +172,8 @@ impl ViewContent {
             color_scheme,
             menu_bar: None,
             menu_bar_drawn: false,
+            app_events: AppEvents::default(),
+            layer: None,
             access: None,
             transparent: false,
             menu_navigation: false,
@@ -238,6 +244,7 @@ impl ViewContent {
 
         self.mount = None;
         self.events = None;
+        self.layer = None;
         self.wake_at = None;
         self.access = None;
         self.tree = TreeRef::new();
@@ -347,24 +354,40 @@ impl ViewContent {
             Some((bar, _)) if self.menu_bar_drawn => bar.wrap(self.view.clone()),
             _ => self.view.clone(),
         };
-        let view = window_layer(content);
+        // A popup that a disabled view opened is disabled as that is, and the app around it is not.
+        let outside = environment.clone();
+        let content =
+            window_layer(content).environment::<DisabledKey>(move || outside.get::<DisabledKey>());
+
+        environment.set::<DisabledKey>(false);
+
+        let view = self.app_events.around(content);
+        let opened_from = environment.get::<OpenedFromKey>();
         let mount = Mount::new(&self.tree, &view, environment);
-
         let root = mount.root();
+        let mut layer = root;
 
-        let mut events = EventDispatcher::new(&self.tree, root, focus);
+        while FloatingLayer::of_window(&self.tree, layer).is_none()
+            && let Some(inside) = self.tree.children(layer).first()
+        {
+            layer = *inside;
+        }
+
+        let mut events = EventDispatcher::new(&self.tree, layer, focus);
 
         events.set_menu_navigation(self.menu_navigation);
+        events.set_opened_from(opened_from);
 
         self.events = Some(events);
         self.mount = Some(mount);
+        self.layer = Some(layer);
 
         root
     }
 
     /// The layer that is above the view, once that is mounted.
-    fn layer(&self) -> Option<elg_ui::FloatingLayer> {
-        elg_ui::FloatingLayer::of_window(&self.tree, self.mount.as_ref()?.root())
+    fn layer(&self) -> Option<FloatingLayer> {
+        FloatingLayer::of_window(&self.tree, self.layer?)
     }
 
     /// What the items that were chosen in the bar ask of the app and of this window.
@@ -729,6 +752,16 @@ impl WindowContent for ViewContent {
     fn attach_menu_bar(&mut self, bar: &MenuBar, app: &AppHandle, drawn: bool) {
         self.menu_bar = Some((bar.clone(), app.clone()));
         self.menu_bar_drawn = drawn;
+    }
+
+    fn attach_events(&mut self, events: &AppEvents) {
+        self.app_events = events.clone();
+    }
+
+    fn app_took_key(&self) -> bool {
+        self.events
+            .as_ref()
+            .is_some_and(EventDispatcher::taken_around)
     }
 
     fn serve_menu_requests(&mut self, window: &WindowHandle, requests: Vec<MenuRequest>) -> bool {

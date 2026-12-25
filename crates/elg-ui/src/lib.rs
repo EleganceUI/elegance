@@ -129,6 +129,7 @@ pub use floating::floating_layer::{
     SheetInFront, window_layer,
 };
 pub use floating::floating_view::FloatingExt;
+pub use floating::opened_from::{OpenedFrom, OpenedFromKey};
 pub use floating::popover::{
     AnyPopoverStyle, DefaultPopoverStyle, PlainPopoverStyle, PopoverConfiguration, PopoverExt,
     PopoverOptions, PopoverStyle, PopoverStyleKey,
