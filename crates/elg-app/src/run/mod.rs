@@ -22,7 +22,8 @@ use elg_core::{
 };
 use elg_geometry::{Rect, Size};
 use elg_platform::{
-    AccessibilityAction, Event, InputEvent, NextTurn, Platform, PointerButton, PopupSpec, WindowId,
+    AccessibilityAction, Event, InputEvent, NextTurn, Platform, PointerButton, PointerSource,
+    PopupSpec, WindowId,
 };
 use elg_reactive::{
     DeferEffects, cancel_all_timers, clear_lifecycle_actions, end_update, flush_effects,
@@ -197,8 +198,9 @@ struct Live {
     access_given: Option<elg_platform::AccessSnapshot>,
     /// Set for a window made for content that floats, which is not an app window.
     popup: Option<PopupLive>,
-    /// A press closed a popup: it and its release are not for what is in the window.
-    swallowing_press: bool,
+    /// A press closed a popup or started a frame action: it and its release (and touch moves if
+    /// started by touch) are not for what is in the window.
+    swallowing_press: Option<PointerSource>,
     /// The system gave the window the keyboard focus, and has not taken it.
     focused: bool,
     /// What is behind the window shows through where nothing is drawn: the surface is made to blend

@@ -40,6 +40,12 @@ pub(super) struct State {
     /// Something is dragged over the canvas from outside the page.
     pub(super) dragging: Cell<bool>,
     pub(super) clicks: RefCell<Clicks>,
+    /// The DOM `pointer_id` of the primary active touch contact, if any.
+    pub(super) primary_touch: Cell<Option<i32>>,
+    /// Last known canvas position of the active primary touch contact, used on synthetic cancel.
+    pub(super) last_touch_pos: Cell<(f32, f32)>,
+    /// Most recently pressed non-touch pointer button, used if `pointercancel` reports `-1`.
+    pub(super) active_button: Cell<Option<crate::PointerButton>>,
     /// The window has the keyboard (`keyboard_is_ours`), as it was last told.
     pub(super) has_keyboard: Cell<bool>,
     /// The page has the keyboard of the system: from the browser's window having it, or a press or a key in the page,
@@ -196,6 +202,9 @@ impl State {
             field,
             dragging: Cell::new(false),
             clicks: RefCell::new(Clicks::default()),
+            primary_touch: Cell::new(None),
+            last_touch_pos: Cell::new((0.0, 0.0)),
+            active_button: Cell::new(None),
             has_keyboard: Cell::new(false),
             page_focused: Cell::new(
                 dom::document().is_ok_and(|document| document.has_focus().unwrap_or(false)),

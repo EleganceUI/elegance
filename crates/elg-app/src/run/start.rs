@@ -68,7 +68,7 @@ impl Run<'_> {
             access_stale: false,
             access_given: None,
             popup,
-            swallowing_press: false,
+            swallowing_press: None,
             focused: false,
             see_through: desc.transparent || popup_made,
             draws_clear: desc.transparent || popup_made,

@@ -97,6 +97,7 @@ fn click(control: &Control, window: WindowId, position: (f32, f32)) {
                 button: elg_app::PointerButton::Left,
                 clicks: 1,
                 modifiers: elg_app::Modifiers::default(),
+                source: elg_app::PointerSource::Mouse,
             },
         });
     }

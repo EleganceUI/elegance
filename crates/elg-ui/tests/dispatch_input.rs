@@ -88,6 +88,7 @@ fn each_thing_the_platform_reports_goes_to_the_dispatcher_as_the_event_it_is() {
         InputEvent::PointerMoved {
             position: (50.0, 50.0),
             modifiers: shift,
+            source: elg_platform::PointerSource::Mouse,
         },
         InputEvent::PointerButton {
             pressed: true,
@@ -95,6 +96,7 @@ fn each_thing_the_platform_reports_goes_to_the_dispatcher_as_the_event_it_is() {
             button: PointerButton::Right,
             clicks: 2,
             modifiers: shift,
+            source: elg_platform::PointerSource::Mouse,
         },
         InputEvent::PointerButton {
             pressed: false,
@@ -102,6 +104,7 @@ fn each_thing_the_platform_reports_goes_to_the_dispatcher_as_the_event_it_is() {
             button: PointerButton::Right,
             clicks: 2,
             modifiers: shift,
+            source: elg_platform::PointerSource::Mouse,
         },
         InputEvent::Scroll {
             position: (50.0, 50.0),

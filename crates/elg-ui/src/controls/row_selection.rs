@@ -23,7 +23,7 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{Alignment, Axis, EdgeInsets, Rect};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, Modifiers, PointerButton, primary_modifier};
+use elg_platform::{Key, Modifiers, PointerButton, PointerSource, primary_modifier};
 use elg_reactive::{Binding, Computed, State, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
@@ -790,6 +790,7 @@ impl ViewNode for RowNode {
                     key: handler_key.clone(),
                     hovered,
                     enabled: enabled.clone(),
+                    pending_touch: None,
                 })
             },
             move |_, id| {
@@ -842,11 +843,62 @@ struct RowHandler {
     key: ItemKey,
     hovered: State<bool>,
     enabled: Rc<dyn Fn() -> bool>,
+    pending_touch: Option<(u32, Modifiers)>,
 }
 
 impl EventHandler for RowHandler {
-    fn pointer(&mut self, event: &PointerEvent, _frame: Rect) -> EventResult {
-        if event.button != PointerButton::Left || event.kind != PointerKind::Down {
+    fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        if event.kind == PointerKind::Cancel {
+            self.pending_touch = None;
+
+            return EventResult::NONE;
+        }
+
+        if event.button != PointerButton::Left {
+            return EventResult::NONE;
+        }
+
+        if event.source == PointerSource::Touch {
+            match event.kind {
+                PointerKind::Down => {
+                    if !(self.enabled)() {
+                        return EventResult::NONE;
+                    }
+
+                    self.pending_touch = Some((event.click_count, event.modifiers));
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: false,
+                        cancellable: true,
+                    };
+                }
+                PointerKind::Up => {
+                    let Some((clicks, modifiers)) = self.pending_touch.take() else {
+                        return EventResult::NONE;
+                    };
+
+                    if !(self.enabled)() || !crate::events::contains(frame, event.location) {
+                        return EventResult::consumed();
+                    }
+
+                    self.selection.click(&self.key, &modifiers);
+
+                    if clicks == 2 && modifiers == Modifiers::default() {
+                        self.selection.activate(&self.key);
+                    }
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: true,
+                        cancellable: true,
+                    };
+                }
+                _ => return EventResult::NONE,
+            }
+        }
+
+        if event.kind != PointerKind::Down {
             return EventResult::NONE;
         }
 

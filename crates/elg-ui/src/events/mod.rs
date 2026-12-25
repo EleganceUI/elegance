@@ -12,7 +12,7 @@ pub(crate) mod handlers;
 pub(crate) mod target;
 
 use elg_geometry::{Point, Rect};
-use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
+use elg_platform::{GesturePhase, Key, Modifiers, PointerButton, PointerSource};
 
 /// How long the pointer must rest on a view before it counts as hovered, and how long after it left
 /// before it stops counting, in seconds. Moving across a view faster than `enter` does not hover it,
@@ -92,6 +92,8 @@ pub struct PointerEvent {
     pub modifiers: Modifiers,
     /// Always in the window's coordinates.
     pub window_location: Point,
+    /// What kind of pointing device produced this event.
+    pub source: PointerSource,
 }
 
 impl Default for PointerEvent {
@@ -111,6 +113,7 @@ impl PointerEvent {
             click_count: 1,
             modifiers: Modifiers::default(),
             window_location: location,
+            source: PointerSource::Mouse,
         }
     }
 }

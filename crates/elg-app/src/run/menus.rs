@@ -127,6 +127,7 @@ impl Run<'_> {
             // has the view hovered from it, as the window is resized by its edge, which sends no pointer event).
             InputEvent::PointerLeft
             | InputEvent::PointerButton { .. }
+            | InputEvent::PointerCancel { .. }
             | InputEvent::Scroll { .. }
             | InputEvent::Magnify { .. }
             | InputEvent::Rotate { .. }

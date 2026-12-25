@@ -500,6 +500,7 @@ fn moved_in(window: u32, position: (f32, f32)) -> Event {
         event: InputEvent::PointerMoved {
             position,
             modifiers: Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
         },
     }
 }
@@ -514,6 +515,7 @@ fn button(window: u32, position: (f32, f32), pressed: bool) -> Event {
             button: elg_app::PointerButton::Left,
             clicks: 1,
             modifiers: Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
         },
     }
 }

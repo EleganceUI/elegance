@@ -558,7 +558,7 @@ impl EventHandler for DragRecognizer {
                 }
             }
             PointerKind::Up => {
-                if event.button != PointerButton::Left {
+                if event.button != self.options().button {
                     return EventResult::NONE;
                 }
 

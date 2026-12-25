@@ -45,7 +45,7 @@ pub use elg_media::{
 pub use elg_animation::*;
 pub use elg_geometry::*;
 pub use elg_paint::*;
-pub use elg_platform::{GesturePhase, Key, Modifiers, PointerButton};
+pub use elg_platform::{GesturePhase, Key, Modifiers, PointerButton, PointerSource};
 pub use elg_reactive::*;
 pub use elg_ui::*;
 

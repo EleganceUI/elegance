@@ -106,6 +106,7 @@ impl Seen {
                 button: PointerButton::Left,
                 clicks: 1,
                 modifiers: Modifiers::default(),
+                source: elg_app::PointerSource::Mouse,
             });
         }
     }

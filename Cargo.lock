@@ -1155,9 +1155,9 @@ dependencies = [
 
 [[package]]
 name = "eleganceui-winit"
-version = "0.30.13"
+version = "0.30.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdc8839c63f39eafcaeda559c02c248db280beb0e5c696c3525f231bf152b7bf"
+checksum = "886b1c0228315ed367d5985e28a5cafd80ca3754bccdd2620c0e4743765ddcdc"
 dependencies = [
  "ahash",
  "android-activity",

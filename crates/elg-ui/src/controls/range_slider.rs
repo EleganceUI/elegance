@@ -11,7 +11,7 @@ use crate::events::event_element::{DisabledKey, InControlKey};
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
-    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
 };
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
@@ -24,7 +24,7 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, PointerButton};
+use elg_platform::{Key, PointerButton, PointerSource};
 use elg_reactive::{Binding, State, untrack};
 use std::cell::{Cell, RefCell};
 use std::ops::RangeInclusive;
@@ -380,11 +380,13 @@ impl Shared {
 struct RangeSliderHandler {
     shared: Rc<Shared>,
     dragging: Option<RangeThumb>,
+    touch_pending: Option<(Point, RangeThumb)>,
 }
 
 impl EventHandler for RangeSliderHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
+            self.touch_pending = None;
             if self.dragging.take().is_some() {
                 self.shared.pressed_thumb.set(None);
                 if let Some(cb) = &self.shared.on_editing_changed {
@@ -401,7 +403,11 @@ impl EventHandler for RangeSliderHandler {
         match event.kind {
             PointerKind::Down => {
                 if !self.shared.enabled() {
-                    return EventResult::consumed();
+                    return EventResult {
+                        consumed: true,
+                        cancellable: true,
+                        ..EventResult::NONE
+                    };
                 }
 
                 let b = self.shared.bounds.get();
@@ -424,6 +430,18 @@ impl EventHandler for RangeSliderHandler {
                     RangeThumb::High
                 };
 
+                // On touch, defer mutation until horizontal drag locks or release (tap), so a
+                // vertical touch scroll starting over the slider does not jump its value.
+                if event.source == PointerSource::Touch {
+                    self.touch_pending = Some((event.window_location, thumb));
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: false,
+                        cancellable: true,
+                    };
+                }
+
                 self.dragging = Some(thumb);
                 self.shared.active_thumb.set(thumb);
                 self.shared.pressed_thumb.set(Some(thumb));
@@ -441,6 +459,33 @@ impl EventHandler for RangeSliderHandler {
                 }
             }
             PointerKind::Move => {
+                if let Some((start, thumb)) = self.touch_pending {
+                    if !self.shared.enabled() {
+                        self.touch_pending = None;
+
+                        return EventResult::consumed();
+                    }
+
+                    let dx = event.window_location.x - start.x;
+                    let dy = event.window_location.y - start.y;
+
+                    if dx.abs() < 6.0 || dx.abs() < dy.abs() {
+                        return EventResult {
+                            consumed: true,
+                            redraw: false,
+                            cancellable: true,
+                        };
+                    }
+
+                    self.touch_pending = None;
+                    self.dragging = Some(thumb);
+                    self.shared.active_thumb.set(thumb);
+                    self.shared.pressed_thumb.set(Some(thumb));
+                    if let Some(cb) = &self.shared.on_editing_changed {
+                        cb(true);
+                    }
+                }
+
                 let Some(thumb) = self.dragging else {
                     return EventResult::NONE;
                 };
@@ -460,6 +505,29 @@ impl EventHandler for RangeSliderHandler {
                 }
             }
             PointerKind::Up => {
+                if let Some((_, thumb)) = self.touch_pending.take() {
+                    if self.shared.enabled() && contains(frame, event.location) {
+                        let b = self.shared.bounds.get();
+                        let frac = self.shared.fraction_for_x(event.location.x, frame);
+                        let target = b.min + frac * (b.max - b.min);
+
+                        self.shared.active_thumb.set(thumb);
+                        if let Some(cb) = &self.shared.on_editing_changed {
+                            cb(true);
+                        }
+                        self.shared.set_thumb(thumb, target);
+                        if let Some(cb) = &self.shared.on_editing_changed {
+                            cb(false);
+                        }
+                    }
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: true,
+                        cancellable: false,
+                    };
+                }
+
                 if self.dragging.take().is_some() {
                     self.shared.pressed_thumb.set(None);
                     if let Some(cb) = &self.shared.on_editing_changed {
@@ -760,6 +828,7 @@ impl ViewNode for RangeSliderNode {
         let handler: HandlerRef = Rc::new(RefCell::new(RangeSliderHandler {
             shared: shared.clone(),
             dragging: None,
+            touch_pending: None,
         }));
         let focus = untrack(|| Ring::focus_of(&environment));
         let id = context.tree().insert(RangeSliderElement {

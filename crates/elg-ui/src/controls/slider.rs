@@ -25,7 +25,7 @@ use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, PointerButton};
+use elg_platform::{Key, PointerButton, PointerSource};
 use elg_reactive::{Binding, State, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -390,6 +390,7 @@ impl ViewNode for SliderNode {
             hovered,
             focused,
             dragging: false,
+            touch_pending: None,
         }));
         let focus = untrack(|| Ring::focus_of(&environment));
         let id = context.tree().insert(SliderElement {
@@ -664,6 +665,7 @@ struct SliderHandler {
     hovered: State<bool>,
     focused: State<bool>,
     dragging: bool,
+    touch_pending: Option<Point>,
 }
 
 impl SliderHandler {
@@ -706,6 +708,7 @@ impl SliderHandler {
 impl EventHandler for SliderHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
+            self.touch_pending = None;
             self.end_drag();
 
             return EventResult::consumed();
@@ -718,7 +721,23 @@ impl EventHandler for SliderHandler {
         match event.kind {
             PointerKind::Down => {
                 if !self.enabled() {
-                    return EventResult::consumed();
+                    return EventResult {
+                        consumed: true,
+                        cancellable: true,
+                        ..EventResult::NONE
+                    };
+                }
+
+                // On touch, defer mutation until horizontal drag locks or release (tap), so a
+                // vertical touch scroll starting over the slider does not jump its value.
+                if event.source == PointerSource::Touch {
+                    self.touch_pending = Some(event.window_location);
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: false,
+                        cancellable: true,
+                    };
                 }
 
                 // A press while one is down, as when its release was lost, goes on the same drag.
@@ -736,7 +755,42 @@ impl EventHandler for SliderHandler {
                     cancellable: false,
                 }
             }
-            PointerKind::Move if self.dragging => {
+            PointerKind::Move => {
+                if let Some(start) = self.touch_pending {
+                    if !self.enabled() {
+                        self.touch_pending = None;
+
+                        return EventResult::consumed();
+                    }
+
+                    let dx = event.window_location.x - start.x;
+                    let dy = event.window_location.y - start.y;
+
+                    if dx.abs() < 6.0 || dx.abs() < dy.abs() {
+                        return EventResult {
+                            consumed: true,
+                            redraw: false,
+                            cancellable: true,
+                        };
+                    }
+
+                    self.touch_pending = None;
+                    self.dragging = true;
+                    self.editing(true);
+                    self.pressed.set(true);
+                    self.write_at(event.location.x, frame);
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: true,
+                        cancellable: false,
+                    };
+                }
+
+                if !self.dragging {
+                    return EventResult::NONE;
+                }
+
                 self.write_at(event.location.x, frame);
 
                 EventResult {
@@ -746,6 +800,20 @@ impl EventHandler for SliderHandler {
                 }
             }
             PointerKind::Up => {
+                if self.touch_pending.take().is_some() {
+                    if self.enabled() && contains(frame, event.location) {
+                        self.editing(true);
+                        self.write_at(event.location.x, frame);
+                        self.editing(false);
+                    }
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: true,
+                        cancellable: false,
+                    };
+                }
+
                 self.end_drag();
 
                 EventResult {

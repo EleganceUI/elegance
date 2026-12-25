@@ -101,7 +101,11 @@ impl EventHandler for ControlHandler {
                 self.space_down = false;
 
                 if !self.enabled() {
-                    return EventResult::consumed();
+                    return EventResult {
+                        consumed: true,
+                        cancellable: true,
+                        ..EventResult::NONE
+                    };
                 }
 
                 self.down = true;
@@ -119,7 +123,11 @@ impl EventHandler for ControlHandler {
                     self.pressed.set(contains(frame, event.location));
                 }
 
-                EventResult::consumed()
+                EventResult {
+                    consumed: true,
+                    cancellable: true,
+                    ..EventResult::NONE
+                }
             }
             PointerKind::Up => {
                 let fire = self.down && contains(frame, event.location) && self.enabled();

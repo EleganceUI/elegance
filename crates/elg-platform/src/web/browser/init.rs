@@ -238,7 +238,7 @@ pub fn default_mount() -> String {
     {
         element.set_id(ID);
 
-        let _ = element.set_attribute("style", "position:fixed;inset:0");
+        let _ = element.set_attribute("style", "position:fixed;inset:0;overscroll-behavior:none");
         let _ = body.append_child(&element);
     }
 

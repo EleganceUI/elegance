@@ -64,6 +64,7 @@ fn click() -> Event {
         button: PointerButton::Left,
         clicks: 1,
         modifiers: Modifiers::default(),
+        source: elg_app::PointerSource::Mouse,
     };
 
     Event::Input {

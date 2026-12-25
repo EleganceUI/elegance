@@ -68,7 +68,12 @@ impl Run<'_> {
         }
 
         if self.press_on_joined(window, &event) {
-            self.live[index].swallowing_press = true;
+            let source = match event {
+                InputEvent::PointerButton { source, .. } => source,
+                _ => PointerSource::Mouse,
+            };
+
+            self.live[index].swallowing_press = Some(source);
 
             return;
         }
@@ -79,8 +84,13 @@ impl Run<'_> {
 
         if self.dismiss_popups(window, &event) {
             // What closed the popup is not for the window it landed in, as with what floats in it.
-            if matches!(event, InputEvent::PointerButton { pressed: true, .. }) {
-                self.live[index].swallowing_press = true;
+            if let InputEvent::PointerButton {
+                pressed: true,
+                source,
+                ..
+            } = event
+            {
+                self.live[index].swallowing_press = Some(source);
             }
 
             return;
@@ -89,7 +99,12 @@ impl Run<'_> {
         // While an element is being picked, a press is the pick's, and not the window's.
         if let Some(press) = self.inspector.pointer(window, &event) {
             if press {
-                self.live[index].swallowing_press = true;
+                let source = match event {
+                    InputEvent::PointerButton { source, .. } => source,
+                    _ => PointerSource::Mouse,
+                };
+
+                self.live[index].swallowing_press = Some(source);
             }
 
             return;
@@ -99,10 +114,20 @@ impl Run<'_> {
             return;
         }
 
-        if matches!(event, InputEvent::PointerButton { pressed: false, .. })
-            && std::mem::take(&mut self.live[index].swallowing_press)
-        {
-            return;
+        if let Some(swallowed) = self.live[index].swallowing_press {
+            match event {
+                InputEvent::PointerMoved {
+                    source: PointerSource::Touch,
+                    ..
+                } if swallowed == PointerSource::Touch => return,
+                InputEvent::PointerButton { pressed: false, .. }
+                | InputEvent::PointerCancel { .. } => {
+                    self.live[index].swallowing_press = None;
+
+                    return;
+                }
+                _ => {}
+            }
         }
 
         // A wheel that is not fine and has Shift held scrolls across, as it does in a browser.
@@ -177,7 +202,7 @@ impl Run<'_> {
                 live.pointer = Some(*position);
 
                 if *pressed {
-                    live.swallowing_press = false;
+                    live.swallowing_press = None;
                 }
             }
             _ => {}
@@ -212,11 +237,16 @@ impl Run<'_> {
             position,
             button: PointerButton::Left,
             clicks,
+            source,
             ..
         } = event
         else {
             return false;
         };
+
+        if *source == PointerSource::Touch {
+            return false;
+        }
 
         if self.live[index].popup.is_some() {
             return false;
@@ -255,7 +285,7 @@ impl Run<'_> {
             }
         }
 
-        self.live[index].swallowing_press = true;
+        self.live[index].swallowing_press = Some(*source);
 
         true
     }

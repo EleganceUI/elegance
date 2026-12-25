@@ -31,7 +31,7 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_geometry::{EdgeInsets, Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
-use elg_platform::PointerButton;
+use elg_platform::{PointerButton, PointerSource};
 use elg_reactive::{Binding, State, untrack};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -291,6 +291,9 @@ impl ViewNode for TextField {
             on_key: self.on_key.clone(),
             focused,
             hovered,
+            touch_pending: None,
+            touch_scrolling: false,
+            touch_last_y: 0.0,
         }));
         let id = context.tree().insert(FieldElement {
             state: access_state,
@@ -670,6 +673,9 @@ struct FieldHandler {
     on_key: Option<KeyFilter>,
     focused: State<bool>,
     hovered: State<bool>,
+    touch_pending: Option<Point>,
+    touch_scrolling: bool,
+    touch_last_y: f32,
 }
 
 impl FieldHandler {
@@ -705,52 +711,150 @@ impl FieldHandler {
 }
 
 impl EventHandler for FieldHandler {
-    fn pointer(&mut self, event: &PointerEvent, _: Rect) -> EventResult {
-        if !self.enabled() && event.kind != PointerKind::Cancel {
+    fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
+        if event.kind == PointerKind::Cancel {
+            self.touch_pending = None;
+            self.touch_scrolling = false;
+            self.state.borrow_mut().editor.release();
+
             return EventResult::NONE;
         }
 
-        if event.button != PointerButton::Left && event.kind != PointerKind::Cancel {
+        if !self.enabled() {
+            return EventResult::NONE;
+        }
+
+        if event.button != PointerButton::Left {
             return EventResult::NONE;
         }
 
         let result = {
             let mut state = self.state.borrow_mut();
 
-            match event.kind {
-                PointerKind::Down => {
-                    let byte = state.byte_at(event.location);
+            if event.source == PointerSource::Touch {
+                match event.kind {
+                    PointerKind::Down => {
+                        self.touch_pending = Some(event.window_location);
+                        self.touch_scrolling = false;
+                        self.touch_last_y = event.window_location.y;
 
-                    state
-                        .editor
-                        .press(byte, event.modifiers.shift, event.click_count);
-
-                    EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
+                        return EventResult {
+                            consumed: true,
+                            redraw: false,
+                            cancellable: true,
+                        };
                     }
-                }
-                PointerKind::Move => {
-                    let byte = state.byte_at(event.location);
-                    let moved = state.editor.drag_to(byte);
+                    PointerKind::Move => {
+                        if let Some(start) = self.touch_pending {
+                            let dx = event.window_location.x - start.x;
+                            let dy = event.window_location.y - start.y;
 
-                    if !state.editor.is_dragging() {
+                            // Multiline fields scroll internally on vertical finger drags unless
+                            // already at an edge (in which case an enclosing ScrollView takes over).
+                            if dx.hypot(dy) >= 8.0 && dy.abs() >= dx.abs() && state.scroll_by(-dy) {
+                                self.touch_pending = None;
+                                self.touch_scrolling = true;
+                                self.touch_last_y = event.window_location.y;
+
+                                if let (Some(tree), Some(id)) = (state.tree(), state.editor_id) {
+                                    tree.invalidate_paint(id);
+                                }
+
+                                return EventResult {
+                                    consumed: true,
+                                    redraw: true,
+                                    cancellable: false,
+                                };
+                            }
+
+                            return EventResult {
+                                consumed: true,
+                                redraw: false,
+                                cancellable: true,
+                            };
+                        }
+
+                        if self.touch_scrolling {
+                            let dy = event.window_location.y - self.touch_last_y;
+
+                            self.touch_last_y = event.window_location.y;
+
+                            let moved = state.scroll_by(-dy);
+
+                            if moved && let (Some(tree), Some(id)) = (state.tree(), state.editor_id)
+                            {
+                                tree.invalidate_paint(id);
+                            }
+
+                            return EventResult {
+                                consumed: true,
+                                redraw: moved,
+                                cancellable: false,
+                            };
+                        }
+
                         return EventResult::NONE;
                     }
+                    PointerKind::Up => {
+                        let was_tap = self.touch_pending.take().is_some();
 
-                    EventResult {
-                        consumed: true,
-                        redraw: moved,
-                        cancellable: false,
+                        self.touch_scrolling = false;
+
+                        if was_tap && contains(frame, event.location) {
+                            let byte = state.byte_at(event.location);
+
+                            state
+                                .editor
+                                .press(byte, event.modifiers.shift, event.click_count);
+                            state.editor.release();
+
+                            EventResult {
+                                consumed: true,
+                                redraw: true,
+                                cancellable: false,
+                            }
+                        } else {
+                            return EventResult::consumed();
+                        }
                     }
+                    PointerKind::Cancel | PointerKind::Hover => return EventResult::NONE,
                 }
-                PointerKind::Up | PointerKind::Cancel => {
-                    state.editor.release();
+            } else {
+                match event.kind {
+                    PointerKind::Down => {
+                        let byte = state.byte_at(event.location);
 
-                    EventResult::consumed()
+                        state
+                            .editor
+                            .press(byte, event.modifiers.shift, event.click_count);
+
+                        EventResult {
+                            consumed: true,
+                            redraw: true,
+                            cancellable: false,
+                        }
+                    }
+                    PointerKind::Move => {
+                        let byte = state.byte_at(event.location);
+                        let moved = state.editor.drag_to(byte);
+
+                        if !state.editor.is_dragging() {
+                            return EventResult::NONE;
+                        }
+
+                        EventResult {
+                            consumed: true,
+                            redraw: moved,
+                            cancellable: false,
+                        }
+                    }
+                    PointerKind::Up => {
+                        state.editor.release();
+
+                        EventResult::consumed()
+                    }
+                    PointerKind::Cancel | PointerKind::Hover => return EventResult::NONE,
                 }
-                PointerKind::Hover => return EventResult::NONE,
             }
         };
 

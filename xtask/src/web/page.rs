@@ -49,7 +49,7 @@ pub fn page(meta: &Meta, gpu: &Build, webgl: Option<&Build>, early: &[String]) -
     <style>
       :root {{ color-scheme: light dark; --background: {light}; }}
       @media (prefers-color-scheme: dark) {{ :root {{ --background: {dark}; }} }}
-      html, body {{ margin: 0; height: 100%; background: var(--background); }}
+      html, body {{ margin: 0; height: 100%; background: var(--background); overscroll-behavior: none; }}
       #app {{ position: fixed; inset: 0; }}
       #elegance-bar {{
         position: fixed; top: 0; left: 0; right: 0; height: 2px; z-index: 2;

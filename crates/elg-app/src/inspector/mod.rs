@@ -762,6 +762,7 @@ mod tests {
         InputEvent::PointerMoved {
             position,
             modifiers: Modifiers::default(),
+            source: elg_platform::PointerSource::Mouse,
         }
     }
 
@@ -772,6 +773,7 @@ mod tests {
             button,
             clicks: 1,
             modifiers: Modifiers::default(),
+            source: elg_platform::PointerSource::Mouse,
         }
     }
 

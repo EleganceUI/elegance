@@ -306,6 +306,7 @@ fn a_press_in_the_window_outside_the_popup_closes_it_and_so_does_escape() {
                 button: elg_app::PointerButton::Left,
                 clicks: 1,
                 modifiers: elg_app::Modifiers::default(),
+                source: elg_app::PointerSource::Mouse,
             },
         });
     });
@@ -346,6 +347,7 @@ fn the_press_that_closes_a_popup_does_not_click_what_is_under_it_and_losing_focu
             button: elg_app::PointerButton::Left,
             clicks: 1,
             modifiers: elg_app::Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
         },
     };
     let mut h = Harness::new();
@@ -455,6 +457,7 @@ fn a_press_in_the_room_around_a_popups_panel_is_outside_it_and_one_in_the_panel_
                     button: elg_app::PointerButton::Left,
                     clicks: 1,
                     modifiers: elg_app::Modifiers::default(),
+                    source: elg_app::PointerSource::Mouse,
                 },
             });
         }
@@ -512,6 +515,7 @@ fn pointer(window: elg_platform::WindowId, pressed: bool, at: (f32, f32)) -> Eve
             button: elg_app::PointerButton::Left,
             clicks: 1,
             modifiers: elg_app::Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
         },
     }
 }
@@ -694,6 +698,7 @@ fn a_context_menu_near_the_edge_of_the_window_reaches_past_it() {
                                     button: elg_app::PointerButton::Right,
                                     clicks: 1,
                                     modifiers: elg_app::Modifiers::default(),
+                                    source: elg_app::PointerSource::Mouse,
                                 },
                             });
                         }
@@ -786,6 +791,7 @@ fn menu_of_a_row_that_scrolls() -> (Vec<(f32, f32)>, Option<usize>) {
                                     button: elg_app::PointerButton::Right,
                                     clicks: 1,
                                     modifiers: elg_app::Modifiers::default(),
+                                    source: elg_app::PointerSource::Mouse,
                                 },
                             });
                         }
@@ -1263,6 +1269,7 @@ fn hovers_under_a_popover(start: (f32, f32), resized_to: (u32, u32)) -> Hovers {
         event: InputEvent::PointerMoved {
             position,
             modifiers: elg_app::Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
         },
     };
     let content = Rectangle

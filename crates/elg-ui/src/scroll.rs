@@ -5,8 +5,8 @@ use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
-    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
-    ScrollEvent, contains,
+    EventHandler, EventResult, GestureOptions, GesturePriority, GestureRecognizer, HoverDelay,
+    KeyEvent, KeyKind, PointerEvent, PointerKind, ScrollEvent, contains,
 };
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
@@ -14,10 +14,12 @@ use crate::styles::theme::ThemeColor;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
 use crate::view::foreach::{IntoItemKey, ItemKey};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
-use elg_animation::{Animated, Animation};
+use elg_animation::{
+    Animated, Animation, ScrollMotion, VelocityTracker, frame_time, rubber_band, unrubber_band,
+};
 use elg_geometry::{Axis, CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{GesturePhase, Key, PointerButton};
+use elg_platform::{GesturePhase, Key, PointerButton, PointerSource};
 use elg_reactive::{DeferEffects, State, without_scope};
 use elg_render::display::{Command, RectCommand, Scroll};
 use std::cell::RefCell;
@@ -35,6 +37,10 @@ const MIN_THUMB: f32 = 24.0;
 const THUMB_GRAB_SLOP: f32 = 4.0;
 /// How opaque a scroll bar is when it shows fully.
 const INDICATOR_ALPHA: f32 = 0.55;
+/// How far a finger must drag before taking over as a scroll gesture (points).
+const TOUCH_SCROLL_SLOP: f32 = 8.0;
+/// Coasting speed above which touching down catches the scroll without clicking content (pt/s).
+const CATCH_SPEED: f32 = 60.0;
 
 /// Which ways a scroll view scrolls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +96,9 @@ pub(crate) trait ScrollInfo {
     /// Moves what shows by `delta` along `axis`, so that a view whose items above it changed size
     /// stays where it is. Returns whether it did.
     fn anchor_shift(&self, axis: Axis, delta: f32) -> bool;
+
+    /// Whether this scroll view (or an ancestor) can scroll along `axis`.
+    fn can_scroll_axis(&self, axis: Axis) -> bool;
 }
 
 /// The scroll view that the views below are in, for the lazy lists among them.
@@ -151,14 +160,41 @@ impl ScrollInfo for RefCell<ScrollState> {
 
             state.target.y += delta;
             state.offset_y.shift(delta);
+            state.raw_touch_offset.y += delta;
+            state.motion_y.shift(delta);
+
+            if let Some(overscroll) = &mut state.overscroll {
+                overscroll.y += delta;
+            }
         } else {
             state.target.x += delta;
             state.offset_x.shift(delta);
+            state.raw_touch_offset.x += delta;
+            state.motion_x.shift(delta);
+
+            if let Some(overscroll) = &mut state.overscroll {
+                overscroll.x += delta;
+            }
         }
 
         state.tell_offset();
 
         true
+    }
+
+    fn can_scroll_axis(&self, axis: Axis) -> bool {
+        let state = self.borrow();
+        let max = state.max_offset();
+        let own = match axis {
+            Axis::Horizontal => state.scrolls(Axis::Horizontal) && max.x > 0.5,
+            Axis::Vertical => state.scrolls(Axis::Vertical) && max.y > 0.5,
+        };
+
+        own || state
+            .parent_scroll
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|parent| parent.can_scroll_axis(axis))
     }
 }
 
@@ -346,6 +382,15 @@ struct ScrollState {
     dragging: Option<Axis>,
     drag_start: Point,
     drag_offset: Point,
+    /// Touch-drag scrolling state (finger tracking, momentum coasting, rubber-band overscroll).
+    touch_scrolling: bool,
+    touch_last: Point,
+    raw_touch_offset: Point,
+    overscroll: Option<Point>,
+    velocity: VelocityTracker,
+    motion_x: ScrollMotion,
+    motion_y: ScrollMotion,
+    parent_scroll: Option<Weak<dyn ScrollInfo>>,
     id: Option<ElementId>,
     tree: Option<WeakTreeRef>,
     position: Option<ScrollPosition>,
@@ -381,8 +426,12 @@ impl ScrollState {
         )
     }
 
-    /// Where the offset is now, within the range.
+    /// Where the offset is now (allowing transient overscroll during touch drag or bounce).
     fn offset(&self) -> Point {
+        if let Some(overscroll) = self.overscroll {
+            return overscroll;
+        }
+
         let max = self.max_offset();
 
         Point::new(
@@ -392,12 +441,67 @@ impl ScrollState {
     }
 
     fn asks_for_frames(&self) -> bool {
-        self.offset_x.animating() || self.offset_y.animating() || self.indicators.animating()
+        self.offset_x.animating()
+            || self.offset_y.animating()
+            || self.indicators.animating()
+            || self.motion_x.is_active()
+            || self.motion_y.is_active()
+    }
+
+    fn stop_motion(&mut self) {
+        self.motion_x.stop();
+        self.motion_y.stop();
+        self.overscroll = None;
+    }
+
+    /// Advances active momentum coasting / spring snap-back to `now`. Returns whether the visual
+    /// offset changed.
+    fn step_motion(&mut self, now: f64) -> bool {
+        if !self.motion_x.is_active() && !self.motion_y.is_active() {
+            return false;
+        }
+
+        let max = self.max_offset();
+        let before = self.offset();
+        let x = self
+            .motion_x
+            .sample(max.x, now)
+            .unwrap_or_else(|| before.x.clamp(0.0, max.x));
+        let y = self
+            .motion_y
+            .sample(max.y, now)
+            .unwrap_or_else(|| before.y.clamp(0.0, max.y));
+        let next = Point::new(
+            if self.scrolls(Axis::Horizontal) {
+                x
+            } else {
+                0.0
+            },
+            if self.scrolls(Axis::Vertical) { y } else { 0.0 },
+        );
+        let clamped = Point::new(next.x.clamp(0.0, max.x), next.y.clamp(0.0, max.y));
+
+        self.target = clamped;
+        self.offset_x.set(clamped.x, None);
+        self.offset_y.set(clamped.y, None);
+        self.pinned = clamped.y >= max.y - 0.5;
+        self.tell_offset();
+
+        if self.motion_x.is_active() || self.motion_y.is_active() {
+            self.overscroll = Some(next);
+        } else {
+            self.overscroll = None;
+            self.fade_indicators();
+        }
+
+        next != before
     }
 
     /// Scrolls to `target`, within the range, gliding there if there is an animation. Returns whether
     /// it moved.
     fn scroll_to(&mut self, target: Point, animation: Option<&Animation>) -> bool {
+        self.stop_motion();
+
         let max = self.max_offset();
         let clamp = |value: f32, max: f32| {
             if value.is_nan() {
@@ -415,6 +519,10 @@ impl ScrollState {
         self.target = target;
         self.offset_x.set(target.x, animation);
         self.offset_y.set(target.y, animation);
+
+        if self.touch_scrolling {
+            self.raw_touch_offset = target;
+        }
         // At the end: it follows the end as the content grows.
         self.pinned = target.y >= max.y - 0.5;
         self.tell_offset();
@@ -439,7 +547,12 @@ impl ScrollState {
 
     /// Fades the scroll bars out after a pause, unless the pointer is on the view or a bar is held.
     fn fade_indicators(&mut self) {
-        if self.hovered || self.dragging.is_some() {
+        if self.hovered
+            || self.dragging.is_some()
+            || self.touch_scrolling
+            || self.motion_x.is_active()
+            || self.motion_y.is_active()
+        {
             return;
         }
 
@@ -477,18 +590,28 @@ impl ScrollState {
         let full = (track * view / content)
             .max(MIN_THUMB.min(track))
             .min(track);
-        let travel = track - full;
         let max = if vertical {
             self.max_offset().y
         } else {
             self.max_offset().x
         };
-        let offset = if vertical {
-            self.offset_y.current()
+        let raw_offset = if vertical {
+            self.offset().y
         } else {
-            self.offset_x.current()
-        }
-        .clamp(0.0, max);
+            self.offset().x
+        };
+        let overshoot = if raw_offset < 0.0 {
+            -raw_offset
+        } else if raw_offset > max {
+            raw_offset - max
+        } else {
+            0.0
+        };
+        let shown_len = (full - overshoot * 0.5)
+            .max((MIN_THUMB * 0.5).min(full))
+            .min(track);
+        let travel = track - shown_len;
+        let offset = raw_offset.clamp(0.0, max);
         let position = if max > 0.0 {
             offset / max * travel
         } else {
@@ -499,13 +622,13 @@ impl ScrollState {
                 viewport.max_x() - BAR_INSET - BAR_THICKNESS,
                 viewport.y + BAR_INSET + position,
                 BAR_THICKNESS,
-                full,
+                shown_len,
             )
         } else {
             Rect::new(
                 viewport.x + BAR_INSET + position,
                 viewport.max_y() - BAR_INSET - BAR_THICKNESS,
-                full,
+                shown_len,
                 BAR_THICKNESS,
             )
         };
@@ -635,6 +758,18 @@ impl ViewNode for ScrollView {
             dragging: None,
             drag_start: Point::default(),
             drag_offset: Point::default(),
+            touch_scrolling: false,
+            touch_last: Point::default(),
+            raw_touch_offset: Point::default(),
+            overscroll: None,
+            velocity: VelocityTracker::new(),
+            motion_x: ScrollMotion::new(),
+            motion_y: ScrollMotion::new(),
+            parent_scroll: context
+                .environment()
+                .get::<ScrollInfoKey>()
+                .as_ref()
+                .map(Rc::downgrade),
             id: None,
             tree: Some(context.tree().downgrade()),
             position: self.position.clone(),
@@ -648,6 +783,7 @@ impl ViewNode for ScrollView {
 
         let handler: HandlerRef = Rc::new(RefCell::new(ScrollHandler {
             state: state.clone(),
+            touch: ScrollTouchRecognizer::new(state.clone()),
         }));
         let id = context.tree().insert(ScrollElement {
             state: state.clone(),
@@ -826,6 +962,8 @@ impl ElementKind for ScrollElement {
         {
             let mut state = self.state.borrow_mut();
 
+            state.step_motion(frame_time());
+
             let max = state.max_offset();
 
             // Staying in range when the content or the view changed size.
@@ -837,8 +975,23 @@ impl ElementKind for ScrollElement {
                 state.offset_y.set(target.y, None);
             }
 
-            // Following the end, which moved: go with it.
-            if state.sticks_to_end
+            if let Some(mut overscroll) = state.overscroll {
+                if max.x <= 0.5 {
+                    overscroll.x = 0.0;
+                    state.raw_touch_offset.x = 0.0;
+                }
+
+                if max.y <= 0.5 {
+                    overscroll.y = 0.0;
+                    state.raw_touch_offset.y = 0.0;
+                }
+
+                state.overscroll = Some(overscroll);
+            }
+
+            // Following the end, which moved: go with it (unless actively dragging by touch).
+            if !state.touch_scrolling
+                && state.sticks_to_end
                 && state.pinned
                 && state.scrolls(Axis::Vertical)
                 && state.target.y != max.y
@@ -892,6 +1045,26 @@ impl ElementKind for ScrollElement {
         let Some(content) = Self::content(layout, id) else {
             return;
         };
+
+        // Advance momentum/bounce before painting so visual offset and lazy lists stay in sync.
+        let (moved, lists) = {
+            let mut state = self.state.borrow_mut();
+            let moved = state.step_motion(frame_time());
+            let active = state.motion_x.is_active() || state.motion_y.is_active();
+            let lists = if moved || active {
+                state.lists.clone()
+            } else {
+                Vec::new()
+            };
+
+            (moved, lists)
+        };
+        let had_lists = !lists.is_empty();
+
+        for list_id in lists {
+            layout.invalidate_layout(list_id);
+        }
+
         let viewport = layout.frame_of(id);
         let mut inner = list.scratch();
 
@@ -915,7 +1088,7 @@ impl ElementKind for ScrollElement {
             children: inner.commands,
         }));
 
-        if state.asks_for_frames() {
+        if state.asks_for_frames() || (moved && had_lists) {
             list.animating = true;
         }
 
@@ -1058,6 +1231,202 @@ impl ScrollElement {
 
 struct ScrollHandler {
     state: Shared,
+    touch: ScrollTouchRecognizer,
+}
+
+/// Touch-only gesture recognizer that claims finger drags on a `ScrollView` after crossing
+/// [`TOUCH_SCROLL_SLOP`] along a scrollable axis (or immediately on touchdown to catch fast
+/// coasting momentum).
+struct ScrollTouchRecognizer {
+    state: Shared,
+    tracking: bool,
+    start: Point,
+    start_offset: Point,
+}
+
+impl ScrollTouchRecognizer {
+    fn new(state: Shared) -> Self {
+        Self {
+            state,
+            tracking: false,
+            start: Point::default(),
+            start_offset: Point::default(),
+        }
+    }
+
+    /// Whether an ancestor `ScrollView` can scroll along `axis`.
+    fn has_scrollable_parent(state: &ScrollState, axis: Axis) -> bool {
+        state
+            .parent_scroll
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .is_some_and(|parent| parent.can_scroll_axis(axis))
+    }
+
+    /// Checks whether this `ScrollView` should claim a finger drag with window delta `(dx, dy)`.
+    fn can_claim(state: &ScrollState, dx: f32, dy: f32) -> bool {
+        let max = state.max_offset();
+        let offset = state.offset();
+        // Dragging finger up (dy < 0) scrolls down (scroll_dy > 0).
+        let scroll_dx = -dx;
+        let scroll_dy = -dy;
+        let at_edge = |pos: f32, max: f32, delta: f32| {
+            (delta < 0.0 && pos <= 0.5) || (delta > 0.0 && pos >= max - 0.5)
+        };
+
+        match state.axes {
+            ScrollAxes::Vertical => {
+                if dy.abs() < dx.abs() || max.y <= 0.5 {
+                    return false;
+                }
+
+                // Hand off to an enclosing vertical scroll view when already at our edge.
+                if at_edge(offset.y, max.y, scroll_dy)
+                    && Self::has_scrollable_parent(state, Axis::Vertical)
+                {
+                    return false;
+                }
+
+                true
+            }
+            ScrollAxes::Horizontal => {
+                if dx.abs() < dy.abs() || max.x <= 0.5 {
+                    return false;
+                }
+
+                if at_edge(offset.x, max.x, scroll_dx)
+                    && Self::has_scrollable_parent(state, Axis::Horizontal)
+                {
+                    return false;
+                }
+
+                true
+            }
+            ScrollAxes::Both => {
+                let can_x = max.x > 0.5
+                    && dx.abs() > 0.0
+                    && !(at_edge(offset.x, max.x, scroll_dx)
+                        && Self::has_scrollable_parent(state, Axis::Horizontal));
+                let can_y = max.y > 0.5
+                    && dy.abs() > 0.0
+                    && !(at_edge(offset.y, max.y, scroll_dy)
+                        && Self::has_scrollable_parent(state, Axis::Vertical));
+
+                can_x || can_y
+            }
+        }
+    }
+
+    fn begin_scroll(state: &mut ScrollState, start_offset: Point, at: Point) {
+        state.touch_scrolling = true;
+        state.touch_last = at;
+        state.raw_touch_offset = start_offset;
+        state.velocity.clear();
+        state.show_indicators();
+    }
+}
+
+impl GestureRecognizer for ScrollTouchRecognizer {
+    fn options(&self) -> GestureOptions {
+        GestureOptions {
+            priority: GesturePriority::Normal,
+            simultaneous: false,
+        }
+    }
+
+    fn observe(&mut self, event: &PointerEvent, _frame: Rect) -> bool {
+        if event.source != PointerSource::Touch {
+            return false;
+        }
+
+        match event.kind {
+            PointerKind::Down if event.button == PointerButton::Left => {
+                let mut state = self.state.borrow_mut();
+
+                state.step_motion(frame_time());
+
+                let speed = state.motion_x.velocity().hypot(state.motion_y.velocity());
+                let max = state.max_offset();
+                let visual = state.offset();
+                let is_overscrolled = visual.x < -0.5
+                    || visual.x > max.x + 0.5
+                    || visual.y < -0.5
+                    || visual.y > max.y + 0.5;
+                let was_active = state.motion_x.is_active() || state.motion_y.is_active();
+                let was_fast = was_active && (speed > CATCH_SPEED || is_overscrolled);
+
+                // Touching down stops active coasting immediately.
+                state.motion_x.stop();
+                state.motion_y.stop();
+
+                let raw = Point::new(
+                    unrubber_band(visual.x, 0.0, max.x, state.viewport.width),
+                    unrubber_band(visual.y, 0.0, max.y, state.viewport.height),
+                );
+
+                self.start = event.window_location;
+                self.start_offset = raw;
+
+                if was_fast {
+                    // Claim immediately so catching a fast scroll does not click an item underneath.
+                    state.overscroll = Some(visual);
+                    Self::begin_scroll(&mut state, raw, event.window_location);
+                    drop(state);
+                    self.tracking = false;
+
+                    return true;
+                }
+
+                // If overscrolled at slow speed, keep visual offset until release or drag.
+                if !is_overscrolled {
+                    state.overscroll = None;
+                }
+
+                if was_active {
+                    state.fade_indicators();
+                }
+
+                drop(state);
+                self.tracking = true;
+
+                false
+            }
+            PointerKind::Move if self.tracking => {
+                let dx = event.window_location.x - self.start.x;
+                let dy = event.window_location.y - self.start.y;
+
+                if dx.hypot(dy) < TOUCH_SCROLL_SLOP {
+                    return false;
+                }
+
+                let mut state = self.state.borrow_mut();
+
+                if !Self::can_claim(&state, dx, dy) {
+                    // Perpendicular drag or nested edge: reject so another control/scroll view can win.
+                    drop(state);
+                    self.tracking = false;
+
+                    return false;
+                }
+
+                Self::begin_scroll(&mut state, self.start_offset, event.window_location);
+                drop(state);
+                self.tracking = false;
+
+                true
+            }
+            PointerKind::Up | PointerKind::Cancel => {
+                self.tracking = false;
+
+                false
+            }
+            _ => false,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.tracking = false;
+    }
 }
 
 impl ScrollHandler {
@@ -1191,73 +1560,186 @@ impl EventHandler for ScrollHandler {
         Some(HoverDelay::default())
     }
 
+    fn recognizer(&mut self) -> Option<&mut dyn GestureRecognizer> {
+        Some(&mut self.touch)
+    }
+
     fn pointer(&mut self, event: &PointerEvent, bounds: Rect) -> EventResult {
         let result = {
             let mut state = self.state.borrow_mut();
 
-            match event.kind {
-                PointerKind::Down if event.button == PointerButton::Left => {
-                    state.dragging = state.thumb_at(event.location, bounds);
+            if state.touch_scrolling {
+                match event.kind {
+                    PointerKind::Move => {
+                        let max = state.max_offset();
+                        let step_x = if state.scrolls(Axis::Horizontal) && max.x > 0.5 {
+                            -(event.window_location.x - state.touch_last.x)
+                        } else {
+                            0.0
+                        };
+                        let step_y = if state.scrolls(Axis::Vertical) && max.y > 0.5 {
+                            -(event.window_location.y - state.touch_last.y)
+                        } else {
+                            0.0
+                        };
 
-                    if state.dragging.is_none() {
+                        state.touch_last = event.window_location;
+                        state.velocity.push(frame_time(), step_x, step_y);
+                        state.raw_touch_offset.x += step_x;
+                        state.raw_touch_offset.y += step_y;
+
+                        let visual = Point::new(
+                            if state.scrolls(Axis::Horizontal) && max.x > 0.5 {
+                                rubber_band(
+                                    state.raw_touch_offset.x,
+                                    0.0,
+                                    max.x,
+                                    state.viewport.width,
+                                )
+                            } else {
+                                0.0
+                            },
+                            if state.scrolls(Axis::Vertical) && max.y > 0.5 {
+                                rubber_band(
+                                    state.raw_touch_offset.y,
+                                    0.0,
+                                    max.y,
+                                    state.viewport.height,
+                                )
+                            } else {
+                                0.0
+                            },
+                        );
+                        let clamped =
+                            Point::new(visual.x.clamp(0.0, max.x), visual.y.clamp(0.0, max.y));
+
+                        state.overscroll = Some(visual);
+                        state.target = clamped;
+                        state.offset_x.set(clamped.x, None);
+                        state.offset_y.set(clamped.y, None);
+                        state.pinned = clamped.y >= max.y - 0.5;
+                        state.tell_offset();
+
+                        EventResult {
+                            consumed: true,
+                            redraw: true,
+                            cancellable: false,
+                        }
+                    }
+                    PointerKind::Up if event.button != PointerButton::Left => {
                         return EventResult::NONE;
                     }
+                    PointerKind::Up | PointerKind::Cancel => {
+                        let cancelled = event.kind == PointerKind::Cancel;
+                        let now = frame_time();
+                        let (vx, vy) = if cancelled {
+                            (0.0, 0.0)
+                        } else {
+                            state.velocity.velocity(now)
+                        };
+                        let max = state.max_offset();
+                        let visual = state.offset();
 
-                    state.drag_start = event.location;
-                    state.drag_offset = state.target;
-                    state.show_indicators();
+                        state.touch_scrolling = false;
+                        state.velocity.clear();
 
-                    EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
+                        if state.scrolls(Axis::Horizontal) && max.x > 0.5 {
+                            state.motion_x.start(visual.x, vx, max.x, now);
+                        } else {
+                            state.motion_x.stop();
+                        }
+
+                        if state.scrolls(Axis::Vertical) && max.y > 0.5 {
+                            state.motion_y.start(visual.y, vy, max.y, now);
+                        } else {
+                            state.motion_y.stop();
+                        }
+
+                        if !state.motion_x.is_active() && !state.motion_y.is_active() {
+                            state.overscroll = None;
+                            state.fade_indicators();
+                        }
+
+                        EventResult {
+                            consumed: true,
+                            redraw: true,
+                            cancellable: false,
+                        }
                     }
+                    _ => return EventResult::NONE,
                 }
-                PointerKind::Move => {
-                    let Some(axis) = state.dragging else {
+            } else {
+                match event.kind {
+                    PointerKind::Down
+                        if event.button == PointerButton::Left
+                            && event.source != PointerSource::Touch =>
+                    {
+                        state.dragging = state.thumb_at(event.location, bounds);
+
+                        if state.dragging.is_none() {
+                            return EventResult::NONE;
+                        }
+
+                        state.stop_motion();
+                        state.drag_start = event.location;
+                        state.drag_offset = state.target;
+                        state.show_indicators();
+
+                        EventResult {
+                            consumed: true,
+                            redraw: true,
+                            cancellable: false,
+                        }
+                    }
+                    PointerKind::Move => {
+                        let Some(axis) = state.dragging else {
+                            return EventResult::NONE;
+                        };
+
+                        let Some(thumb) =
+                            state.thumb(axis, bounds).filter(|thumb| thumb.travel > 0.0)
+                        else {
+                            return EventResult::consumed();
+                        };
+
+                        // The thumb follows the pointer: its travel is the whole range.
+                        let max = state.max_offset();
+                        let mut target = state.drag_offset;
+
+                        if axis == Axis::Vertical {
+                            target.y +=
+                                (event.location.y - state.drag_start.y) * max.y / thumb.travel;
+                        } else {
+                            target.x +=
+                                (event.location.x - state.drag_start.x) * max.x / thumb.travel;
+                        }
+
+                        state.scroll_to(target, None);
+
+                        EventResult {
+                            consumed: true,
+                            redraw: true,
+                            cancellable: false,
+                        }
+                    }
+                    PointerKind::Up if event.button != PointerButton::Left => {
                         return EventResult::NONE;
-                    };
-
-                    let Some(thumb) = state.thumb(axis, bounds).filter(|thumb| thumb.travel > 0.0)
-                    else {
-                        return EventResult::consumed();
-                    };
-
-                    // The thumb follows the pointer: its travel is the whole range.
-                    let max = state.max_offset();
-                    let mut target = state.drag_offset;
-
-                    if axis == Axis::Vertical {
-                        target.y += (event.location.y - state.drag_start.y) * max.y / thumb.travel;
-                    } else {
-                        target.x += (event.location.x - state.drag_start.x) * max.x / thumb.travel;
                     }
+                    PointerKind::Up | PointerKind::Cancel => {
+                        if state.dragging.take().is_none() {
+                            return EventResult::NONE;
+                        }
 
-                    state.scroll_to(target, None);
+                        state.fade_indicators();
 
-                    EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
+                        EventResult {
+                            consumed: true,
+                            redraw: true,
+                            cancellable: false,
+                        }
                     }
+                    _ => return EventResult::NONE,
                 }
-                PointerKind::Up if event.button != PointerButton::Left => {
-                    return EventResult::NONE;
-                }
-                PointerKind::Up | PointerKind::Cancel => {
-                    if state.dragging.take().is_none() {
-                        return EventResult::NONE;
-                    }
-
-                    state.fade_indicators();
-
-                    EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
-                    }
-                }
-                _ => return EventResult::NONE,
             }
         };
 

@@ -21,7 +21,7 @@ use elg_animation::Transition;
 use elg_core::{AppCode, run_app_code, throw_usage};
 use elg_geometry::{Alignment, Axis, CornerRadii, Edges, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::PointerButton;
+use elg_platform::{PointerButton, PointerSource};
 use elg_reactive::{Binding, Tracker, tracker};
 use elg_render::display::{Clip, Command, RectCommand};
 use std::cell::{Cell, RefCell};
@@ -310,6 +310,7 @@ struct DividerHandler {
     index: usize,
     flags: Rc<DividerFlags>,
     start: f32,
+    touch_pending: Option<(Point, Point)>,
 }
 
 impl DividerHandler {
@@ -335,6 +336,18 @@ impl EventHandler for DividerHandler {
 
         match event.kind {
             PointerKind::Down => {
+                // On touch, defer locking the divider drag until finger motion moves along the
+                // split axis, so perpendicular touch scrolling over a divider can still scroll.
+                if event.source == PointerSource::Touch {
+                    self.touch_pending = Some((event.window_location, event.location));
+
+                    return EventResult {
+                        consumed: true,
+                        redraw: false,
+                        cancellable: true,
+                    };
+                }
+
                 self.flags.dragging.set(true);
                 self.start = self.along(event.location);
 
@@ -344,7 +357,36 @@ impl EventHandler for DividerHandler {
 
                 redraw
             }
-            PointerKind::Move if self.flags.dragging.get() => {
+            PointerKind::Move => {
+                if let Some((start_window, start_local)) = self.touch_pending {
+                    let dx = event.window_location.x - start_window.x;
+                    let dy = event.window_location.y - start_window.y;
+                    let (along_delta, cross_delta) = match self.shared.borrow().axis {
+                        Axis::Horizontal => (dx, dy),
+                        Axis::Vertical => (dy, dx),
+                    };
+
+                    if along_delta.abs() < 6.0 || along_delta.abs() < cross_delta.abs() {
+                        return EventResult {
+                            consumed: true,
+                            redraw: false,
+                            cancellable: true,
+                        };
+                    }
+
+                    self.touch_pending = None;
+                    self.flags.dragging.set(true);
+                    self.start = self.along(start_local);
+
+                    let mut state = self.shared.borrow_mut();
+
+                    state.drag_sizes = state.sizes.clone();
+                }
+
+                if !self.flags.dragging.get() {
+                    return EventResult::NONE;
+                }
+
                 let offset = self.along(event.location) - self.start;
                 let (tree, id) = {
                     let state = self.shared.borrow();
@@ -371,9 +413,14 @@ impl EventHandler for DividerHandler {
                 redraw
             }
             PointerKind::Up | PointerKind::Cancel => {
-                self.flags.dragging.set(false);
+                let was_dragging = self.flags.dragging.replace(false);
+                let was_pending = self.touch_pending.take().is_some();
 
-                redraw
+                if was_dragging || was_pending {
+                    redraw
+                } else {
+                    EventResult::NONE
+                }
             }
             _ => EventResult::NONE,
         }
@@ -829,6 +876,7 @@ fn fit_dividers(tree: &TreeRef, id: ElementId, shared: &Shared, environment: &En
                 index: have,
                 flags: flags.clone(),
                 start: 0.0,
+                touch_pending: None,
             }),
             enabled: true,
             filtered: false,

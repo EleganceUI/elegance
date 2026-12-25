@@ -74,13 +74,14 @@ fn merge(last: &mut Event, new: &Event) -> bool {
 }
 
 fn merge_input(last: &mut InputEvent, new: &InputEvent) -> bool {
-    if matches!(
-        (&*last, new),
-        (
-            InputEvent::PointerMoved { .. },
-            InputEvent::PointerMoved { .. }
-        )
-    ) {
+    if let (
+        InputEvent::PointerMoved { source, .. },
+        InputEvent::PointerMoved {
+            source: new_source, ..
+        },
+    ) = (&*last, new)
+        && source == new_source
+    {
         *last = new.clone();
 
         return true;
@@ -127,7 +128,7 @@ fn merge_input(last: &mut InputEvent, new: &InputEvent) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{GesturePhase, Modifiers, PointerButton, WindowId};
+    use crate::{GesturePhase, Modifiers, PointerButton, PointerSource, WindowId};
 
     const WINDOW: WindowId = WindowId(1);
 
@@ -137,6 +138,7 @@ mod tests {
             event: InputEvent::PointerMoved {
                 position: (x, 0.0),
                 modifiers: Modifiers::default(),
+                source: PointerSource::Mouse,
             },
         }
     }
@@ -184,6 +186,7 @@ mod tests {
                 button: PointerButton::Left,
                 clicks: 1,
                 modifiers: Modifiers::default(),
+                source: PointerSource::Mouse,
             },
         };
 
@@ -194,6 +197,38 @@ mod tests {
         queue.push(moved(7.0));
 
         assert_eq!(drain(&mut queue), vec![moved(5.0), press, moved(7.0)]);
+    }
+
+    #[test]
+    fn moves_from_different_sources_or_around_cancel_stay_separate() {
+        let mut queue = EventQueue::default();
+        let touch_move = |x| Event::Input {
+            window: WINDOW,
+            event: InputEvent::PointerMoved {
+                position: (x, 0.0),
+                modifiers: Modifiers::default(),
+                source: PointerSource::Touch,
+            },
+        };
+        let cancel = Event::Input {
+            window: WINDOW,
+            event: InputEvent::PointerCancel {
+                position: (4.0, 0.0),
+                button: PointerButton::Left,
+                source: PointerSource::Touch,
+            },
+        };
+
+        queue.push(moved(1.0));
+        queue.push(touch_move(2.0));
+        queue.push(touch_move(4.0));
+        queue.push(cancel.clone());
+        queue.push(touch_move(6.0));
+
+        assert_eq!(
+            drain(&mut queue),
+            vec![moved(1.0), touch_move(4.0), cancel, touch_move(6.0)]
+        );
     }
 
     #[test]

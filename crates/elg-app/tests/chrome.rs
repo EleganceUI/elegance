@@ -422,6 +422,7 @@ fn pointer(control: &Control, x: f32, y: f32) {
         event: InputEvent::PointerMoved {
             position: (x, y),
             modifiers: Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
         },
     });
 }
@@ -435,6 +436,7 @@ fn press(control: &Control, x: f32, y: f32, clicks: u32, pressed: bool) {
             button: PointerButton::Left,
             clicks,
             modifiers: Modifiers::default(),
+            source: elg_app::PointerSource::Mouse,
         },
     });
 }

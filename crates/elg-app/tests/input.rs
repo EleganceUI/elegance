@@ -30,6 +30,7 @@ fn moved(x: f32, y: f32) -> InputEvent {
     InputEvent::PointerMoved {
         position: (x, y),
         modifiers: Modifiers::default(),
+        source: elg_app::PointerSource::Mouse,
     }
 }
 
@@ -387,6 +388,7 @@ fn button_events_carry_what_they_were_given() {
             control: true,
             ..Modifiers::default()
         },
+        source: elg_app::PointerSource::Mouse,
     };
     let sent = press.clone();
 
