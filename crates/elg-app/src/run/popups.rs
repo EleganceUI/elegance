@@ -71,6 +71,8 @@ impl Run<'_> {
             .with_environment(environment)
             .transparent();
 
+        content.attach_events(&self.app.events);
+
         if request.menu {
             content = content.menu_navigation();
         }

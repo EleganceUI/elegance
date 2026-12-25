@@ -1,0 +1,406 @@
+//! What an app does with the events of all its windows: after the views in them, or before, and in the windows of
+//! menus and popovers as well.
+
+mod common;
+
+use common::*;
+use elg_app::{
+    App, AppEvents, AppHandle, Built, FrameRequest, InputEvent, Key, ViewContent, WindowContent,
+    WindowDesc, WindowHandle,
+};
+use elg_paint::Color;
+use elg_platform::{Event, WindowId};
+use elg_reactive::State;
+use elg_ui::{
+    EventExt, FloatingExt, FloatingOptions, IntoView, KeyKind, Menu, MenuButton, MenuItem,
+    PointerKind, Rectangle, ShapeExt, TextField, View, ViewExt,
+};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+const WINDOW: WindowId = WindowId(1);
+const POPUP: WindowId = WindowId(2);
+const MIDDLE: (f32, f32) = (200.0, 150.0);
+
+/// What was heard, in order.
+type Heard = Rc<RefCell<Vec<&'static str>>>;
+
+/// A view's content that lets the test act as the turns of the loop go by.
+struct Scripted {
+    inner: ViewContent,
+    turns: usize,
+    act: Box<dyn FnMut(usize)>,
+}
+
+impl WindowContent for Scripted {
+    fn build(&mut self, request: &FrameRequest) -> Built {
+        self.inner.build(request)
+    }
+
+    fn input(&mut self, window: &WindowHandle, event: &InputEvent) -> bool {
+        self.inner.input(window, event)
+    }
+
+    fn update(&mut self, window: &WindowHandle) -> bool {
+        self.turns += 1;
+        (self.act)(self.turns);
+
+        self.inner.update(window)
+    }
+
+    fn changed(&mut self) -> bool {
+        self.inner.changed()
+    }
+
+    fn attach_events(&mut self, events: &AppEvents) {
+        self.inner.attach_events(events);
+    }
+
+    fn app_took_key(&self) -> bool {
+        self.inner.app_took_key()
+    }
+}
+
+fn key(key: Key) -> Event {
+    Event::Input {
+        window: WINDOW,
+        event: InputEvent::Key {
+            pressed: true,
+            key,
+            modifiers: elg_app::Modifiers::default(),
+            repeat: false,
+        },
+    }
+}
+
+fn typed(text: &str) -> Event {
+    Event::Input {
+        window: WINDOW,
+        event: InputEvent::TextCommit(text.into()),
+    }
+}
+
+fn click(control: &Control, window: WindowId, position: (f32, f32)) {
+    for pressed in [true, false] {
+        control.send(Event::Input {
+            window,
+            event: InputEvent::PointerButton {
+                pressed,
+                position,
+                button: elg_app::PointerButton::Left,
+                clicks: 1,
+                modifiers: elg_app::Modifiers::default(),
+            },
+        });
+    }
+}
+
+/// Runs an app that `set` was given, with a window of 400 by 300 that shows `view`. `act` does what the user does, by
+/// the turn of the loop. The run ends at the 26th. Gives how many windows of popups had been made and destroyed by then.
+fn run(set: impl Fn(&App), view: View, act: impl Fn(usize, &Control) + 'static) -> (usize, usize) {
+    run_where(true, set, view, act)
+}
+
+/// The same where popups are windows of their own only if `popups`, and otherwise in the window.
+fn run_where(
+    popups: bool,
+    set: impl Fn(&App),
+    view: View,
+    act: impl Fn(usize, &Control) + 'static,
+) -> (usize, usize) {
+    let mut h = Harness::new();
+
+    h.control.popups_supported.set(popups);
+    h.app.set_fonts(test_fonts());
+    set(&h.app);
+
+    let handle: AppHandle = h.app.handle();
+    let log = h.control.clone();
+    let send = h.control.sender();
+    let windows = Rc::new(Cell::new((0, 0)));
+    let noted = windows.clone();
+
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        send(Event::Quit);
+    });
+
+    h.control.send(Event::Wake);
+    h.app.window(
+        WindowDesc::new("Events").size(400, 300),
+        Scripted {
+            inner: ViewContent::new(view),
+            turns: 0,
+            act: Box::new(move |turn| {
+                if turn == 26 {
+                    noted.set((
+                        log.popup_windows.borrow().len(),
+                        log.destroyed.borrow().len(),
+                    ));
+                    handle.quit();
+                } else {
+                    act(turn, &log);
+                }
+
+                log.send(Event::Wake);
+            }),
+        },
+    );
+
+    h.run().expect("the run ends well");
+
+    windows.get()
+}
+
+/// Notes `name` as `wanted` goes down, and takes it if `takes`.
+fn on(
+    heard: &Heard,
+    wanted: Key,
+    name: &'static str,
+    takes: bool,
+) -> impl FnMut(&elg_ui::KeyEvent) -> bool + 'static {
+    let heard = heard.clone();
+
+    move |event| {
+        let mine = event.kind == KeyKind::Down && event.key == wanted;
+
+        if mine {
+            heard.borrow_mut().push(name);
+        }
+
+        mine && takes
+    }
+}
+
+#[test]
+fn a_key_that_no_view_takes_comes_to_the_app_with_nothing_focused_and_one_that_is_taken_does_not() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let view = Rectangle
+        .fill(Color::hex(0xDDDDDD))
+        .focusable(true)
+        .on_key(on(&heard, Key::Letter('A'), "view A", true))
+        .on_key(on(&heard, Key::Letter('B'), "view B", false));
+
+    run(
+        |app| {
+            app.on_key(on(&heard, Key::Letter('A'), "app A", true))
+                .on_key(on(&heard, Key::Letter('B'), "app B", true));
+        },
+        view,
+        |turn, control| match turn {
+            6 => control.send(key(Key::Letter('B'))),
+            8 => click(control, WINDOW, MIDDLE),
+            10 => control.send(key(Key::Letter('A'))),
+            12 => control.send(key(Key::Letter('B'))),
+            _ => {}
+        },
+    );
+
+    assert_eq!(*heard.borrow(), ["app B", "view A", "view B", "app B"]);
+}
+
+#[test]
+fn what_the_app_hears_before_the_views_and_takes_reaches_none_of_them_and_types_nothing() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let text = State::new(String::new());
+
+    run(
+        |app| {
+            app.on_key_capture(on(&heard, Key::Letter('A'), "app", true));
+        },
+        TextField::new("Name", text).frame(200.0, 24.0),
+        |turn, control| match turn {
+            6 => click(control, WINDOW, MIDDLE),
+            10 => {
+                control.send(key(Key::Letter('A')));
+                control.send(typed("a"));
+                control.send(key(Key::Letter('B')));
+                control.send(typed("b"));
+                // Text that comes by itself, as from an input method, is no key's.
+                control.send(typed("c"));
+            }
+            _ => {}
+        },
+    );
+
+    assert_eq!(*heard.borrow(), ["app"]);
+    assert_eq!(text.get(), "bc");
+}
+
+#[test]
+fn a_shortcut_of_the_app_works_while_a_popover_is_open_and_the_field_in_that_has_its_keys() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let text = State::new(String::new());
+    let shown = State::new(false);
+    let view = Rectangle
+        .fill(Color::hex(0xFF3B30))
+        .frame(50.0, 20.0)
+        .floating(
+            shown.binding(),
+            move || TextField::new("Name", text).frame(100.0, 24.0),
+            FloatingOptions::default(),
+        );
+
+    let (made, _) = run(
+        |app| {
+            app.on_key(on(&heard, Key::Function(5), "app F5", true))
+                .on_key(on(&heard, Key::Backspace, "app Backspace", true));
+        },
+        view,
+        move |turn, control| match turn {
+            2 => shown.set(true),
+            8 => click(control, POPUP, (64.0, 26.0)),
+            14 => {
+                control.send(typed("hi"));
+                control.send(key(Key::Backspace));
+                control.send(key(Key::Function(5)));
+            }
+            _ => {}
+        },
+    );
+
+    assert_eq!(made, 1, "the popover is a window of its own");
+    assert_eq!(text.get(), "h", "the field has Backspace");
+    assert_eq!(*heard.borrow(), ["app F5"]);
+}
+
+/// Opens a menu of one item and presses Down, which the menu uses, F5, which it does not, and Enter. The app has
+/// something for the first two, and takes F5 if `takes`. Gives what the app heard, how often the item was chosen, and
+/// how many windows of menus were made and destroyed.
+fn with_a_menu(popups: bool, takes: bool) -> (Vec<&'static str>, u32, (usize, usize)) {
+    let heard = Heard::default();
+    let chosen = Rc::new(Cell::new(0));
+    let count = chosen.clone();
+    let view = MenuButton::new("File", move || {
+        let count = count.clone();
+
+        Menu::new()
+            .child(MenuItem::new("Open", move || count.set(count.get() + 1)))
+            .into_view()
+    })
+    .into_view();
+
+    let windows = run_where(
+        popups,
+        |app| {
+            app.on_key(on(&heard, Key::Down, "app Down", true))
+                .on_key(on(&heard, Key::Function(5), "app F5", takes));
+        },
+        view,
+        move |turn, control| match turn {
+            6 => click(control, WINDOW, MIDDLE),
+            12 => control.send(key(Key::Down)),
+            14 => {
+                control.send(key(Key::Function(5)));
+                control.send(key(Key::Enter));
+            }
+            _ => {}
+        },
+    );
+    let heard = heard.borrow().clone();
+
+    (heard, chosen.get(), windows)
+}
+
+#[test]
+fn a_menu_has_the_keys_it_uses_first_and_one_that_the_app_takes_closes_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    // One that the app only looks at leaves the menu as it is, for Enter to choose from.
+    assert_eq!(with_a_menu(true, false), (vec!["app F5"], 1, (1, 1)));
+    assert_eq!(with_a_menu(false, false), (vec!["app F5"], 1, (0, 0)));
+
+    // The menu went with the shortcut. Enter is for its button again, which opens the menu a second time.
+    assert_eq!(with_a_menu(true, true), (vec!["app F5"], 0, (2, 1)));
+    assert_eq!(with_a_menu(false, true), (vec!["app F5"], 0, (0, 0)));
+}
+
+#[test]
+fn a_press_that_no_view_takes_comes_to_the_app_from_every_window_and_so_does_the_wheel() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let presses = Rc::new(RefCell::new(Vec::new()));
+    let scrolls = Rc::new(Cell::new(0));
+    let shown = State::new(false);
+    let view = Rectangle
+        .fill(Color::hex(0xFF3B30))
+        .frame(50.0, 20.0)
+        .on_pointer(|event| event.kind == PointerKind::Down)
+        .floating(
+            shown.binding(),
+            || Rectangle.fill(Color::hex(0x34C759)).frame(100.0, 24.0),
+            FloatingOptions::default(),
+        );
+    let (noted, scrolled) = (presses.clone(), scrolls.clone());
+
+    run(
+        |app| {
+            let (noted, scrolled) = (noted.clone(), scrolled.clone());
+
+            app.on_pointer(move |event| {
+                if event.kind == PointerKind::Down {
+                    noted
+                        .borrow_mut()
+                        .push((event.location.x, event.location.y));
+                }
+
+                false
+            })
+            .on_scroll(move |_| {
+                scrolled.set(scrolled.get() + 1);
+
+                false
+            });
+        },
+        view,
+        move |turn, control| match turn {
+            // Where no view is, and then on one that takes it.
+            4 => {
+                click(control, WINDOW, (10.0, 20.0));
+                click(control, WINDOW, MIDDLE);
+                control.send(Event::Input {
+                    window: WINDOW,
+                    event: InputEvent::Scroll {
+                        position: (10.0, 20.0),
+                        dx: 0.0,
+                        dy: 5.0,
+                        precise: true,
+                        phase: elg_app::GesturePhase::Changed,
+                        momentum: false,
+                        time: 0.0,
+                        modifiers: elg_app::Modifiers::default(),
+                    },
+                });
+            }
+            8 => shown.set(true),
+            14 => click(control, POPUP, (64.0, 26.0)),
+            _ => {}
+        },
+    );
+
+    assert_eq!(*presses.borrow(), [(10.0, 20.0), (64.0, 26.0)]);
+    assert_eq!(scrolls.get(), 1);
+}

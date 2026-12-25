@@ -1,6 +1,7 @@
 //! Keys, text, the wheel and the gestures of two fingers.
 
 use super::*;
+use crate::floating::floating_layer::FloatingLayer;
 
 impl EventDispatcher {
     pub(super) fn latched(&mut self, kind: GestureKind) -> &mut Option<EventTarget> {
@@ -11,11 +12,11 @@ impl EventDispatcher {
     }
 
     /// The handlers of the focused element and of what is around it, outermost first; with
-    /// nothing focused, those of the root alone if `or_root`.
+    /// nothing focused, those of the root and of what is around that if `or_root`.
     pub(super) fn route(&self, or_root: bool) -> Vec<EventTarget> {
         match self.focus.focused() {
             Some(focused) => self.chain_to(focused),
-            None if or_root => self.tree.event_target(self.root).into_iter().collect(),
+            None if or_root => self.chain_to(self.root),
             None => Vec::new(),
         }
     }
@@ -28,25 +29,39 @@ impl EventDispatcher {
         route: &[EventTarget],
         mut offer: impl FnMut(&mut Self, &EventTarget) -> EventResult,
     ) -> bool {
+        let captured = self.offer_in(EventPhase::Capture, route, &mut offer);
+
+        if self.consumed {
+            return captured;
+        }
+
+        captured | self.offer_in(EventPhase::Bubble, route, &mut offer)
+    }
+
+    /// Offers an event to those handlers of a route that hear it in `phase`, until one takes it.
+    fn offer_in(
+        &mut self,
+        phase: EventPhase,
+        route: &[EventTarget],
+        offer: &mut impl FnMut(&mut Self, &EventTarget) -> EventResult,
+    ) -> bool {
         let mut redraw = false;
+        let order: Vec<&EventTarget> = match phase {
+            EventPhase::Capture => route.iter().collect(),
+            EventPhase::Bubble => route.iter().rev().collect(),
+        };
 
-        for phase in [EventPhase::Capture, EventPhase::Bubble] {
-            let order: Vec<&EventTarget> = match phase {
-                EventPhase::Capture => route.iter().collect(),
-                EventPhase::Bubble => route.iter().rev().collect(),
-            };
+        for target in order.into_iter().filter(|target| target.phase() == phase) {
+            let result = offer(self, target);
+            let result = self.drawn(target, result);
 
-            for target in order.into_iter().filter(|target| target.phase() == phase) {
-                let result = offer(self, target);
-                let result = self.drawn(target, result);
+            redraw |= result.redraw;
 
-                redraw |= result.redraw;
+            if result.consumed {
+                self.consumed = true;
+                self.taken_by = Some(target.id());
 
-                if result.consumed {
-                    self.consumed = true;
-
-                    return redraw;
-                }
+                break;
             }
         }
 
@@ -54,15 +69,42 @@ impl EventDispatcher {
     }
 
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
+        let menus = FloatingLayer::of_window(&self.tree, self.root)
+            .filter(|layer| event.kind == KeyKind::Down && layer.has_menu());
         let route = self.route(true);
-        let redraw = self.offer_along(&route, |_, target| target.key(event));
+        let around = self.around();
+        let inside = route
+            .iter()
+            .position(|target| !around.contains(&target.id()))
+            .unwrap_or(route.len());
+        let mut offer = |_: &mut Self, target: &EventTarget| target.key(event);
+        let mut redraw = self.offer_in(EventPhase::Capture, &route, &mut offer);
+
+        if !self.consumed {
+            redraw |= self.offer_in(EventPhase::Bubble, &route[inside..], &mut offer);
+        }
+
+        // What the window does with a key itself comes before what is around the window.
+        if !self.consumed && menus.is_none() {
+            redraw |= self.own_key(event);
+        }
+
+        if !self.consumed {
+            redraw |= self.offer_in(EventPhase::Bubble, &route[..inside], &mut offer);
+        }
+
+        if let Some(layer) = menus {
+            if self.taken_around() {
+                // The app did something else, and what was chosen from is not what it is about now.
+                layer.close_menus_from(0);
+            }
+
+            // What nothing took is still the menu's: it is not for what is behind it.
+            self.consumed = true;
+        }
 
         if self.consumed {
             return redraw;
-        }
-
-        if let Some(redraw_selection) = self.selection_key(event) {
-            return redraw | redraw_selection;
         }
 
         let held = &event.modifiers;
@@ -74,22 +116,30 @@ impl EventDispatcher {
             return redraw | self.move_focus(!held.shift);
         }
 
-        if self.menu_navigation && event.kind == KeyKind::Down {
-            return redraw
-                | match event.key {
-                    Key::Down => self.move_focus(true),
-                    Key::Up => self.move_focus(false),
-                    Key::Home => self.focus_edge(true),
-                    Key::End => self.focus_edge(false),
-                    _ => false,
-                };
-        }
-
         redraw
     }
 
+    /// Copies and selects the text that is selected in the window, and moves in a menu.
+    fn own_key(&mut self, event: &KeyEvent) -> bool {
+        if let Some(redraw) = self.selection_key(event) {
+            return redraw;
+        }
+
+        if !self.menu_navigation || event.kind != KeyKind::Down {
+            return false;
+        }
+
+        match event.key {
+            Key::Down => self.move_focus(true),
+            Key::Up => self.move_focus(false),
+            Key::Home => self.focus_edge(true),
+            Key::End => self.focus_edge(false),
+            _ => false,
+        }
+    }
+
     /// Copies the selected text for the primary modifier with C, and selects all of it with A,
-    /// when no handler took the key. None for any other key, or when the window has no selected
+    /// when no handler in the window took the key. None for any other key, or when the window has no selected
     /// text to do it to.
     pub(super) fn selection_key(&mut self, event: &KeyEvent) -> Option<bool> {
         if event.kind != KeyKind::Down || event.modifiers != primary_modifier() {

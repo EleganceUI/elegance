@@ -2,6 +2,7 @@
 
 mod accent;
 mod app;
+mod app_events;
 mod attention;
 mod backend;
 mod closing;
@@ -32,6 +33,7 @@ mod window;
 
 pub use accent::system_accent_color;
 pub use app::{App, AppHandle, FrameClock};
+pub use app_events::AppEvents;
 pub use attention::request_attention;
 pub use backend::{Backend, InlineBackend, OffscreenBackend, Shown, SurfaceBackend};
 pub use closing::{CloseAnswer, CloseRequest};

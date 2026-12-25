@@ -53,6 +53,8 @@ pub struct EventDispatcher {
     root: ElementId,
     focus: FocusManager,
     consumed: bool,
+    /// The element whose handler took the key.
+    taken_by: Option<ElementId>,
     /// Outermost first.
     hovers: Vec<Hover>,
     captured: Option<EventTarget>,
@@ -117,6 +119,7 @@ impl EventDispatcher {
             root,
             focus,
             consumed: false,
+            taken_by: None,
             hovers: Vec::new(),
             captured: None,
             captured_button: None,
@@ -261,8 +264,8 @@ impl EventDispatcher {
     }
 
     /// A key went down or up. It goes to the view that has focus and then to the views around
-    /// it; with no focus, to the root of the window alone. What nothing takes, Tab moves focus
-    /// with.
+    /// it; with no focus, to the root of the window alone. Then the window copies selected text with it or moves in a
+    /// menu, and then it goes to what is around the root. What nothing takes, Tab moves focus with.
     pub fn key(&mut self, event: KeyEvent) -> bool {
         elg_core::elg_zone!("key");
 
@@ -432,6 +435,7 @@ impl EventDispatcher {
     /// caller after that.
     fn guarded(&mut self, press: bool, work: impl FnOnce(&mut Self) -> bool) -> bool {
         self.consumed = false;
+        self.taken_by = None;
 
         match catch_unwind(AssertUnwindSafe(|| work(self))) {
             Ok(redraw) => redraw,
@@ -451,20 +455,33 @@ impl EventDispatcher {
 
     /// The elements of the path that have handlers, outermost first, for a point.
     fn path_at(&self, location: Point) -> Vec<EventTarget> {
-        self.tree
-            .hit_test(self.root, location)
-            .into_iter()
-            .filter_map(|id| self.tree.event_target(id))
-            .collect()
+        self.under_what_is_around(self.tree.hit_test(self.root, location))
     }
 
     /// The handlers that a scroll or a pinch at `location` goes to, outermost first.
     fn scroll_path_at(&self, location: Point) -> Vec<EventTarget> {
-        self.tree
-            .hit_test_scroll(self.root, location)
-            .into_iter()
-            .filter_map(|id| self.tree.event_target(id))
-            .collect()
+        self.under_what_is_around(self.tree.hit_test_scroll(self.root, location))
+    }
+
+    /// The handlers of what is around the root, which hear of everything in the window whether a view is hit or not,
+    /// and then those of the elements `hit`.
+    fn under_what_is_around(&self, hit: Vec<ElementId>) -> Vec<EventTarget> {
+        let around = self.tree.parent(self.root);
+        let mut path = around.map(|id| self.chain_to(id)).unwrap_or_default();
+
+        path.extend(hit.into_iter().filter_map(|id| self.tree.event_target(id)));
+
+        path
+    }
+
+    /// What is around the root, from the inside out.
+    fn around(&self) -> Vec<ElementId> {
+        std::iter::successors(self.tree.parent(self.root), |id| self.tree.parent(*id)).collect()
+    }
+
+    /// Whether the last key was taken by a handler around the root, and not by one in the window.
+    pub fn taken_around(&self) -> bool {
+        self.taken_by.is_some_and(|id| self.around().contains(&id))
     }
 
     /// The handlers of the element and of what is above it, outermost first.

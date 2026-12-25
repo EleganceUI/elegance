@@ -440,6 +440,11 @@ impl FloatingLayer {
         })
     }
 
+    /// Whether a menu is open in the layer.
+    pub(crate) fn has_menu(&self) -> bool {
+        self.top_menu().is_some()
+    }
+
     /// Moves focus among what the deepest menu has that takes it, as the arrow keys do. Returns
     /// whether the key was one of those.
     fn navigate_menu(&self, key: Key) -> bool {
@@ -722,13 +727,9 @@ impl EventHandler for LayerHandler {
             };
         }
 
+        // What is left is the menu's too: the dispatcher sees to that once the app has seen the key.
         if event.key != Key::Escape {
-            // No key is a shortcut of the app while a menu is open: it belongs to the menu.
-            return EventResult {
-                consumed: self.layer.top_menu().is_some(),
-                redraw: false,
-                cancellable: false,
-            };
+            return EventResult::NONE;
         }
 
         let Some(index) = self.layer.top(true) else {

@@ -6,12 +6,17 @@ impl Run<'_> {
     /// The menus at `from_level` and deeper close, deepest first, as the user closing them does. Those behind a sheet
     /// stay: what is done in front of it, or to the window, is not about them.
     pub(super) fn close_menus_from(&mut self, from_level: i32) {
+        self.close_menus_that(|w| w.popup.as_ref().is_some_and(|p| p.level >= from_level));
+    }
+
+    /// The same for the menus that `closes` says.
+    fn close_menus_that(&mut self, closes: impl Fn(&Live) -> bool) {
         let mut menus: Vec<(i32, WindowId, OnClose)> = self
             .live
             .iter()
-            .filter(|w| !w.closed)
+            .filter(|w| !w.closed && closes(w))
             .filter_map(|w| w.popup.as_ref().map(|popup| (w.id, popup)))
-            .filter(|(_, popup)| popup.menu && popup.level >= from_level && !popup.covered)
+            .filter(|(_, popup)| popup.menu && !popup.covered)
             .map(|(id, popup)| (popup.level, id, popup.on_close.clone()))
             .collect();
 
@@ -98,7 +103,20 @@ impl Run<'_> {
             InputEvent::Key { .. }
             | InputEvent::TextCommit(_)
             | InputEvent::TextComposition { .. } => {
+                let menus: Vec<WindowId> = self
+                    .live
+                    .iter()
+                    .filter(|w| !w.closed && w.popup.as_ref().is_some_and(|p| p.menu && !p.covered))
+                    .map(|w| w.id)
+                    .collect();
+
                 self.deliver_to(top, event);
+
+                // The app did something else, and what was chosen from is not what it is about now. What it opened by
+                // that is.
+                if self.app_took_key {
+                    self.close_menus_that(|w| menus.contains(&w.id));
+                }
 
                 true
             }
@@ -132,6 +150,7 @@ impl Run<'_> {
             });
         }
 
+        self.note_key(index, event);
         flush_effects();
 
         if needs_frame {

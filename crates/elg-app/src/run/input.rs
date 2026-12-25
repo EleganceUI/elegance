@@ -21,6 +21,11 @@ impl Run<'_> {
         self.live[index].event_since.get_or_insert_with(seconds_now);
         self.note_pointer(index, &event);
 
+        // The text that a key makes comes right after it. Where the app took the key, nothing is typed with it.
+        if std::mem::take(&mut self.app_took_key) && matches!(event, InputEvent::TextCommit(_)) {
+            return;
+        }
+
         let modal = self.top_menu().is_some();
 
         // F7 (or Ctrl+F12, which some desktops take for themselves) shows or hides the overlay of frame
@@ -139,11 +144,18 @@ impl Run<'_> {
             });
         }
 
+        self.note_key(index, &event);
         flush_effects();
 
         if needs_frame {
             self.live[index].dirty = true;
         }
+    }
+
+    /// Notes whether the app itself took the key that the content of a window was given.
+    pub(super) fn note_key(&mut self, index: usize, event: &InputEvent) {
+        self.app_took_key = matches!(event, InputEvent::Key { pressed: true, .. })
+            && self.live[index].content.app_took_key();
     }
 
     /// Notes where the pointer is, and forgets a press that was taken whose release never came: a

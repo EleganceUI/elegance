@@ -324,6 +324,15 @@ pub trait WindowContent {
     /// either takes it.
     fn attach_menu_bar(&mut self, _bar: &elg_ui::MenuBar, _app: &crate::AppHandle, _drawn: bool) {}
 
+    /// Gives the content what the app does with the events of its windows ([`App::on_key`](crate::App::on_key) and the
+    /// like), before the window opens. Content that is made of views puts it around them.
+    fn attach_events(&mut self, _events: &crate::AppEvents) {}
+
+    /// Whether the last key was taken by the app itself, and not by a view.
+    fn app_took_key(&self) -> bool {
+        false
+    }
+
     /// Does what the items chosen in the menus that the system shows ask of this window, which they were chosen in:
     /// the keys of editing, for the view with focus, and minimizing, zooming and closing it. Whether a frame is
     /// wanted.
