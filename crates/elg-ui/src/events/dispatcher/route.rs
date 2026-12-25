@@ -82,7 +82,9 @@ impl EventDispatcher {
             let (there, around_there) = climb(&tree, element, place, tree.parent(top));
 
             // The app is around every window, and hears of a key once.
-            around = around_there;
+            if !around_there.is_empty() {
+                around = around_there;
+            }
 
             route.extend(there);
             opened_from = opener.before();
@@ -93,31 +95,24 @@ impl EventDispatcher {
         route
     }
 
-    /// The handlers of the views that are around all that the window shows, from the inside out: each is all that is in the
-    /// one around it. What they say of themselves is so wherever focus is, and with none as well. There are none while a
-    /// sheet is in front of them.
+    /// The handlers of the views that are around all that the window shows, from the inside out: each is all that the one
+    /// around it is about. What they say of themselves is so wherever focus is, and with none as well. There are none while
+    /// a sheet is in front of them.
     fn around_content(&self) -> Vec<KeyTarget> {
-        let layer = FloatingLayer::of_window(&self.tree, self.root);
-        let mut children = self.tree.children(self.root);
-
-        if let Some(layer) = layer {
-            if layer.has_sheet() {
-                return Vec::new();
-            }
-
-            // What floats comes after the content.
-            children.truncate(1);
+        if FloatingLayer::of_window(&self.tree, self.root).is_some_and(|layer| layer.has_sheet()) {
+            return Vec::new();
         }
 
         let mut route = Vec::new();
+        let mut next = self.tree.content_of(self.root);
 
-        while let [only] = children[..] {
-            route.extend(self.tree.event_target(only).map(|target| KeyTarget {
+        while let Some(id) = next {
+            route.extend(self.tree.event_target(id).map(|target| KeyTarget {
                 tree: self.tree.clone(),
                 target,
                 place: KeyPlace::Content,
             }));
-            children = self.tree.children(only);
+            next = self.tree.content_of(id);
         }
 
         route.reverse();
@@ -139,8 +134,8 @@ fn window_top(tree: &TreeRef, element: ElementId) -> ElementId {
 }
 
 /// The handlers of `from` and of what is around it, up to `end`, which are in `place`, and those of `end` and of what is
-/// around that. From the top of a popover or a menu it goes on with the layer that shows it, which closes it with Escape,
-/// and then with the view that opened it.
+/// around that. From the top of a popover or a menu it goes on with the layer that closes it with Escape, which is that of
+/// the window also for one that a container shows, and then with the view that opened it.
 fn climb(
     tree: &TreeRef,
     from: ElementId,
@@ -176,11 +171,12 @@ fn climb(
             targets.extend(target_in(id, place));
         }
 
-        let opener = parent
-            .and_then(|parent| FloatingLayer::of_window(tree, parent))
-            .and_then(|layer| layer.opener_of(id));
+        let layer = parent.and_then(|parent| FloatingLayer::of_window(tree, parent));
+        let opener = layer.as_ref().and_then(|layer| layer.opener_of(id));
 
-        if let (Some((_, is_menu)), Some(layer)) = (opener, parent) {
+        if let Some((_, is_menu)) = opener
+            && let Some(layer) = layer.and_then(|layer| layer.closer())
+        {
             if !layers.contains(&layer) {
                 inside.extend(target_in(layer, place));
                 layers.push(layer);

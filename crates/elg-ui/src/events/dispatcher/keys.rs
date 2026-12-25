@@ -115,14 +115,18 @@ impl EventDispatcher {
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
         let menus = FloatingLayer::of_window(&self.tree, self.root)
             .filter(|layer| event.kind == KeyKind::Down && layer.has_menu());
+        if let Some(keymap) = &self.keymap {
+            keymap.note_key(event);
+        }
+
         let mut route = self.key_route();
         let mut redraw = self.capture_key(event, &route);
         let mut shortcuts = self.shortcuts(event, &route);
 
         if !self.consumed
-            && let Some(first) = &mut shortcuts
+            && let Some(begun) = &mut shortcuts
         {
-            let (seen, ran) = self.first_shortcuts(first, &route);
+            let (seen, ran) = self.go_on_with_sequence(begun, &route);
 
             redraw |= seen;
 
@@ -130,6 +134,12 @@ impl EventDispatcher {
                 route = self.key_route();
                 shortcuts = self.shortcuts(event, &route);
             }
+        }
+
+        if !self.consumed
+            && let Some(first) = &mut shortcuts
+        {
+            redraw |= self.first_shortcuts(first, &route);
         }
 
         redraw |= self.bubble_key(event, KeyPlace::Window, &mut shortcuts, &route);

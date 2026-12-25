@@ -3,11 +3,15 @@
 mod common;
 
 use common::Window;
+use elg_animation::{
+    Animation, LayoutAnimationScope, Transition, take_flush_animation, with_animation,
+};
 use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
-    EventExt, HStack, IntoView, KeyBinding, KeyEvent, KeyKind, KeySequence, KeyTaken, Keymap,
-    Rectangle, SheetExt, TextField, View, ViewExt, window_layer,
+    DecorationExt, EventExt, HStack, If, IntoView, KeyBinding, KeyEvent, KeyKind, KeySequence,
+    KeyTaken, Keymap, MenuBar, MenuBarItem, Rectangle, SheetExt, TextField, TransitionExt, View,
+    ViewExt, window_layer,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -68,6 +72,16 @@ fn notes(
         heard.borrow_mut().push(format!("{name}: {command}"));
 
         does(command)
+    }
+}
+
+fn nothing(keys: &str, context: &str) -> KeyBinding {
+    let binding = KeyBinding::nothing(keys.parse::<KeySequence>().unwrap());
+
+    if context.is_empty() {
+        binding
+    } else {
+        binding.context(context.parse().unwrap())
     }
 }
 
@@ -330,8 +344,7 @@ fn keys_that_were_taken_away_are_for_nothing_there_and_in_what_is_around() {
         vec![
             binding("ctrl-n", "new", ""),
             binding("ctrl-m", "minimize", ""),
-            KeyBinding::nothing("ctrl-n".parse::<KeySequence>().unwrap())
-                .context("file".parse().unwrap()),
+            nothing("ctrl-n", "file"),
         ],
     );
 
@@ -426,4 +439,168 @@ fn a_sheet_in_front_of_the_window_keeps_its_shortcuts_from_it() {
 
     assert_eq!(press(&mut window, "ctrl-n"), None);
     assert_eq!(heard(&log), [""; 0]);
+}
+
+#[test]
+fn keys_that_were_taken_away_can_be_given_again_there_and_are_still_for_what_is_inside() {
+    let log = Heard::default();
+    let view = square()
+        .key_context("file")
+        .key_context("Window")
+        .on_commands(notes(&log, "does", |_| true));
+    let mut window = window(
+        view,
+        vec![
+            binding("ctrl-n", "new", "Window"),
+            nothing("ctrl-n", "Window"),
+            binding("ctrl-n", "mine", "Window"),
+            binding("ctrl-w", "close-window", "Window"),
+            nothing("ctrl-w", "Window"),
+            binding("ctrl-w", "close-file", "file"),
+            // What comes before the views is taken away with the rest.
+            binding("ctrl-m", "first", "Window").before_views(true),
+            nothing("ctrl-m", "file"),
+        ],
+    );
+
+    window.click(20.0, 20.0);
+
+    assert!(press(&mut window, "ctrl-n").is_some());
+    assert_eq!(heard(&log), ["does: mine"]);
+    assert!(press(&mut window, "ctrl-w").is_some());
+    assert_eq!(heard(&log), ["does: close-file"]);
+    assert_eq!(press(&mut window, "ctrl-m"), None);
+    assert_eq!(heard(&log), [""; 0]);
+}
+
+#[test]
+fn a_letter_that_is_a_shortcut_where_one_types_asks_for_its_command_once() {
+    let log = Heard::default();
+    let view = Rectangle
+        .frame(40.0, 40.0)
+        .on_text_input(|_| true)
+        .plain_shortcuts(true)
+        .on_commands(notes(&log, "asked", |_| false));
+    let mut window = window(view, vec![binding("x", "cut", "")]);
+
+    window.click(20.0, 20.0);
+
+    assert_eq!(press(&mut window, "x"), None);
+    assert_eq!(heard(&log), ["asked: cut"]);
+}
+
+#[test]
+fn a_key_that_ends_a_sequence_is_a_shortcut_by_itself_where_one_types() {
+    let log = Heard::default();
+    let text = State::new(String::new());
+    let view = TextField::new("Name", text)
+        .frame(100.0, 40.0)
+        .plain_shortcuts(true)
+        .on_commands(notes(&log, "does", |_| true));
+    let mut window = window(
+        view,
+        vec![
+            binding("g", "go", ""),
+            binding("g g", "top", ""),
+            binding("j", "down", ""),
+        ],
+    );
+
+    window.click(20.0, 20.0);
+    press(&mut window, "g");
+
+    assert_eq!(press(&mut window, "j"), Some(KeyTaken::ByApp));
+    assert_eq!(heard(&log), ["does: go", "does: down"]);
+}
+
+#[test]
+fn a_key_that_was_let_go_is_no_shortcut_that_is_held_down() {
+    let log = Heard::default();
+    let does = State::new(true);
+    let view = square().on_commands(notes(&log, "does", move |_| does.get()));
+    let mut window = window(view, vec![binding("alt-down", "move", "").repeats(true)]);
+
+    window.click(20.0, 20.0);
+    assert!(press(&mut window, "alt-down").is_some());
+    window.events.key(KeyEvent {
+        kind: KeyKind::Up,
+        ..event("alt-down")
+    });
+
+    // Now it is not one, and holding it down makes it none.
+    does.set(false);
+    assert_eq!(press(&mut window, "alt-down"), None);
+    does.set(true);
+    heard(&log);
+    window.events.key(KeyEvent {
+        repeat: true,
+        ..event("alt-down")
+    });
+
+    assert!(!window.events.consumed());
+    assert_eq!(heard(&log), [""; 0]);
+}
+
+#[test]
+fn what_is_beside_the_content_of_the_window_does_not_keep_its_shortcuts_from_it() {
+    let log = Heard::default();
+    let content = || {
+        HStack::new()
+            .child(square())
+            .child(square())
+            .into_view()
+            .key_context("Window")
+            .on_commands(notes(&log, "does", |_| true))
+    };
+    let bar = MenuBar::new();
+    let first = State::new(true);
+    let leaves = || {
+        If::new(first, square().transition(Transition::opacity()))
+            .otherwise(content().transition(Transition::opacity()))
+            .into_view()
+    };
+
+    bar.set(vec![
+        MenuBarItem::new("File").submenu([MenuBarItem::new("Open").action(|| {})]),
+    ]);
+
+    for (what, view) in [
+        ("under a menu bar", bar.wrap(content())),
+        ("before a background", content().background_view(square())),
+        ("behind an overlay", content().overlay(square())),
+        ("while what was there goes", leaves()),
+    ] {
+        let mut window = window(view, vec![binding("ctrl-n", "new", "Window")]);
+
+        with_animation(Animation::linear(1.0), || first.set(false));
+        window.frame();
+
+        let scope = LayoutAnimationScope::new(take_flush_animation());
+
+        window.relayout();
+        drop(scope);
+
+        assert_eq!(
+            press(&mut window, "ctrl-n"),
+            Some(KeyTaken::ByShortcut),
+            "{what}"
+        );
+        assert_eq!(heard(&log), ["does: new"], "{what}");
+    }
+}
+
+#[test]
+fn a_keymap_that_nobody_has_any_more_leaves_nothing_behind() {
+    let before = elg_reactive::live_handles();
+    let keymap = Keymap::new();
+    let other = keymap.clone();
+
+    keymap.set_own(vec![binding("ctrl-n", "new", "")]);
+    drop(keymap);
+
+    assert_eq!(other.keys_of("new").len(), 1);
+
+    drop(other);
+
+    assert_eq!(elg_reactive::live_handles(), before);
 }

@@ -375,8 +375,6 @@ impl FloatingLayer {
         }
     }
 
-    /// Gives the window's focus to the layer: while a menu is open the keys are its, not those of
-    /// the view that had focus.
     /// Whether something is in front of all that the window shows.
     pub(crate) fn has_sheet(&self) -> bool {
         self.0.panels.borrow().iter().any(|panel| panel.full_window)
@@ -386,6 +384,8 @@ impl FloatingLayer {
         *self.0.focus.borrow_mut() = focus;
     }
 
+    /// Gives the window's focus to the layer: while a menu is open the keys are its, not those of
+    /// the view that had focus.
     fn take_focus_for_menus(&self) {
         let focus = self.0.focus.borrow().clone();
         let Some(focus) = focus else {
@@ -443,6 +443,13 @@ impl FloatingLayer {
                 .menu_level
                 .map(|level| (panel.token, panel.element, level))
         })
+    }
+
+    /// The element of the layer that closes what is shown here: that of the window, also for what a container shows.
+    pub(crate) fn closer(&self) -> Option<ElementId> {
+        let window = self.0.window.borrow();
+
+        window.as_ref().unwrap_or(self).0.id.get()
     }
 
     /// The view that the panel whose top is `element` was opened for, where a key that nothing in the panel takes goes
@@ -883,6 +890,10 @@ impl ElementKind for FloatingLayerElement {
 
     fn event_binding(&self) -> Option<EventBinding> {
         self.binding.clone()
+    }
+
+    fn is_about_the_first(&self) -> bool {
+        true
     }
 
     fn drag_region_role(&self) -> crate::tree::DragRegionRole {

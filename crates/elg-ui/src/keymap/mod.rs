@@ -18,6 +18,7 @@ pub use sequence::{KeySequence, KeymapError};
 
 pub(crate) use sequence::types_text;
 
+use crate::events::{KeyEvent, KeyKind};
 use crate::menus::menu_bar::KeyboardShortcut;
 use context::Path;
 use elg_reactive::State;
@@ -105,15 +106,24 @@ type Bindings = Rc<Vec<KeyBinding>>;
 /// Which keys do what in an app. A clone is the same one. `App::keymap` gives it to an app, and what is changed in it
 /// after that counts from then on.
 #[derive(Clone)]
-pub struct Keymap {
+pub struct Keymap(Rc<KeymapState>);
+
+struct KeymapState {
     defaults: State<Bindings>,
     own: State<Bindings>,
     /// A sequence that has begun, in whichever window.
-    begun: Rc<RefCell<Option<Begun>>>,
+    begun: RefCell<Option<Begun>>,
     /// The key that is held down since it was a shortcut.
-    held: Rc<Cell<Option<KeyboardShortcut>>>,
+    held: Cell<Option<KeyboardShortcut>>,
     /// Counts the changes to the bindings.
-    revision: Rc<Cell<u64>>,
+    revision: Cell<u64>,
+}
+
+impl Drop for KeymapState {
+    fn drop(&mut self) {
+        self.defaults.dispose();
+        self.own.dispose();
+    }
 }
 
 /// The first keys of a sequence, which waits for the next one.
@@ -138,7 +148,7 @@ pub(crate) struct Meant {
 /// Two are the same if they are clones of one.
 impl PartialEq for Keymap {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.begun, &other.begun)
+        Rc::ptr_eq(&self.0, &other.0)
     }
 }
 
@@ -150,27 +160,29 @@ impl Default for Keymap {
 
 impl Keymap {
     pub fn new() -> Self {
-        elg_reactive::without_scope(|| Self {
-            defaults: State::new(Rc::default()),
-            own: State::new(Rc::default()),
-            begun: Rc::default(),
-            held: Rc::default(),
-            revision: Rc::default(),
+        elg_reactive::without_scope(|| {
+            Self(Rc::new(KeymapState {
+                defaults: State::new(Rc::default()),
+                own: State::new(Rc::default()),
+                begun: RefCell::default(),
+                held: Cell::default(),
+                revision: Cell::default(),
+            }))
         })
     }
 
     /// Sets the bindings that the app comes with, in place of those it had.
     pub fn set_defaults(&self, bindings: Vec<KeyBinding>) -> &Self {
-        self.defaults.set(Rc::new(bindings));
-        self.revision.set(self.revision.get() + 1);
+        self.0.defaults.set(Rc::new(bindings));
+        self.0.revision.set(self.0.revision.get() + 1);
 
         self
     }
 
     /// Sets the bindings that a person made, which win over those that the app comes with.
     pub fn set_own(&self, bindings: Vec<KeyBinding>) -> &Self {
-        self.own.set(Rc::new(bindings));
-        self.revision.set(self.revision.get() + 1);
+        self.0.own.set(Rc::new(bindings));
+        self.0.revision.set(self.0.revision.get() + 1);
 
         self
     }
@@ -178,7 +190,7 @@ impl Keymap {
     /// The keys that a command has, to show them: those that a person gave it come first, and then those that the app comes
     /// with and that were not given to something else. It is a tracked read.
     pub fn keys_of(&self, command: &str) -> Vec<KeySequence> {
-        let (defaults, own) = (self.defaults.get(), self.own.get());
+        let (defaults, own) = (self.0.defaults.get(), self.0.own.get());
         let is_of = |binding: &&KeyBinding| binding.command() == Some(command);
         let given_away = |binding: &KeyBinding, later: &[KeyBinding]| {
             later.iter().any(|other| {
@@ -214,12 +226,12 @@ impl Keymap {
 
     /// A number that changes with the bindings.
     pub(crate) fn revision(&self) -> u64 {
-        self.revision.get()
+        self.0.revision.get()
     }
 
     /// Whether `key` is that of a binding somewhere, or begins it.
     pub(crate) fn has(&self, key: &KeyboardShortcut) -> bool {
-        let (defaults, own) = (self.defaults.peek(), self.own.peek());
+        let (defaults, own) = (self.0.defaults.peek(), self.0.own.peek());
 
         defaults
             .iter()
@@ -236,7 +248,7 @@ impl Keymap {
         depth: usize,
         before_views: Option<bool>,
     ) -> Meant {
-        let (defaults, own) = (self.defaults.peek(), self.own.peek());
+        let (defaults, own) = (self.0.defaults.peek(), self.0.own.peek());
         let mut meant = Meant::default();
         let there = own
             .iter()
@@ -270,26 +282,36 @@ impl Keymap {
     }
 
     pub(crate) fn begin(&self, begun: Begun) {
-        *self.begun.borrow_mut() = Some(begun);
+        *self.0.begun.borrow_mut() = Some(begun);
     }
 
     /// The sequence that has begun, which is over by that.
     pub(crate) fn take_begun(&self) -> Option<Begun> {
-        self.begun.take()
+        self.0.begun.take()
     }
 
-    /// Notes which key went down as a shortcut, if one did.
-    pub(crate) fn hold(&self, key: Option<KeyboardShortcut>) {
-        self.held.set(key);
+    /// Notes which key went down as a shortcut.
+    pub(crate) fn hold(&self, key: KeyboardShortcut) {
+        self.0.held.set(Some(key));
+    }
+
+    /// A key goes down or up: the one that was held down as a shortcut is not any more, unless this is that again.
+    pub(crate) fn note_key(&self, event: &KeyEvent) {
+        let is_up = event.kind == KeyKind::Up
+            && self.0.held.get().is_some_and(|held| held.key == event.key);
+
+        if is_up || event.kind == KeyKind::Down && !event.repeat {
+            self.0.held.set(None);
+        }
     }
 
     pub(crate) fn holds(&self, key: &KeyboardShortcut) -> bool {
-        self.held.get() == Some(*key)
+        self.0.held.get() == Some(*key)
     }
 
     /// When the sequence that has begun is given up.
     pub(crate) fn waits_until(&self) -> Option<f64> {
-        self.begun.borrow().as_ref().map(|begun| begun.until)
+        self.0.begun.borrow().as_ref().map(|begun| begun.until)
     }
 }
 

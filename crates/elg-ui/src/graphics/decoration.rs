@@ -43,6 +43,10 @@ impl ElementKind for DecorationElement {
         "Decoration"
     }
 
+    fn is_about_the_first(&self) -> bool {
+        true
+    }
+
     fn inspect(&self, out: &mut crate::accessibility::inspect::Inspection) {
         out.detail = match self.placement {
             Placement::Behind => "Background",

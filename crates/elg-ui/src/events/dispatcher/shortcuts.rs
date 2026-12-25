@@ -31,8 +31,11 @@ pub(super) struct Shortcuts {
     at: Vec<usize>,
     /// The key would be typed, but is a shortcut in the mode that the view is in: before that types it.
     before_text: bool,
-    /// No shortcut is meant by the key, or by what is left of its way.
+    /// No shortcut is meant by the key.
     over: bool,
+    /// The keys were taken away where this turn has come by, so what is around has nothing for them. Every turn along the
+    /// way finds that out by itself: what comes before the views is not only for what is inside of what comes after them.
+    taken_away: bool,
 }
 
 impl Shortcuts {
@@ -99,6 +102,7 @@ impl EventDispatcher {
         Some(Shortcuts {
             // While a key is held down its shortcut goes on only if it was one from the start.
             over: is_text && !before_text || event.repeat && !keymap.holds(&pressed),
+            taken_away: false,
             before_text,
             keymap,
             pressed,
@@ -118,14 +122,14 @@ impl EventDispatcher {
         before_views: Option<bool>,
         route: &[KeyTarget],
     ) -> bool {
-        if shortcuts.over {
+        if shortcuts.over || shortcuts.taken_away {
             return false;
         }
 
         let keymap = shortcuts.keymap.clone();
         let meant = keymap.meant(keys, &shortcuts.path, depth, before_views);
 
-        shortcuts.over = meant.nothing;
+        shortcuts.taken_away = meant.nothing;
 
         if meant.begins {
             let until = seconds_now() + SEQUENCE_PAUSE;
@@ -180,72 +184,96 @@ impl EventDispatcher {
         } else {
             KeyTaken::ByApp
         };
-        shortcuts.keymap.hold(Some(shortcuts.pressed));
+        shortcuts.keymap.hold(shortcuts.pressed);
     }
 
-    /// What the keymap does with a key before the views have it: it goes on with a sequence that has begun, and does what
-    /// is bound to come first. Also says whether a command ran that was not for this key, after which its way can be
-    /// another.
-    pub(super) fn first_shortcuts(
+    /// Does what `keys` ask for anywhere along the way of the key, from the inside out.
+    fn shortcut_along(
+        &mut self,
+        shortcuts: &mut Shortcuts,
+        keys: &[KeyboardShortcut],
+        before_views: Option<bool>,
+        route: &[KeyTarget],
+    ) -> bool {
+        let mut redraw = false;
+
+        shortcuts.taken_away = false;
+
+        for depth in shortcuts.depths() {
+            if !self.consumed {
+                redraw |= self.shortcut_at(shortcuts, keys, depth, before_views, route);
+            }
+        }
+
+        // The next turn along the way is one of its own.
+        shortcuts.taken_away = false;
+
+        redraw
+    }
+
+    /// Goes on with a sequence that has begun, or ends it. Also says whether a command ran by that which was not for this
+    /// key, after which its way can be another.
+    pub(super) fn go_on_with_sequence(
         &mut self,
         shortcuts: &mut Shortcuts,
         route: &[KeyTarget],
     ) -> (bool, bool) {
-        let mut redraw = false;
-        let mut ran = false;
+        let Some(begun) = shortcuts.keymap.take_begun() else {
+            return (false, false);
+        };
 
-        if let Some(begun) = shortcuts.keymap.take_begun() {
-            self.sequence_until = None;
+        self.sequence_until = None;
 
-            if shortcuts.repeat {
-                // The key that began it is still held down.
-                self.sequence_until = Some(begun.until);
-                shortcuts.keymap.begin(begun);
-                self.taken_by_shortcut(shortcuts, KeyPlace::Window);
+        if shortcuts.repeat {
+            // The key that began it is still held down.
+            self.sequence_until = Some(begun.until);
+            shortcuts.keymap.begin(begun);
+            self.taken_by_shortcut(shortcuts, KeyPlace::Window);
 
-                return (false, false);
-            }
-
-            if shortcuts.pressed.key == Key::Escape {
-                self.taken_by_shortcut(shortcuts, KeyPlace::Window);
-
-                return (false, false);
-            }
-
-            let mut keys = begun.keys.clone();
-            let was_over = std::mem::take(&mut shortcuts.over);
-
-            keys.push(shortcuts.pressed);
-
-            for depth in shortcuts.depths() {
-                redraw |= self.shortcut_at(shortcuts, &keys, depth, None, route);
-
-                if self.consumed {
-                    return (redraw, false);
-                }
-            }
-
-            // It does not go on with this key: what was pressed so far may be a shortcut already.
-            shortcuts.over = was_over;
-
-            if let Some(done) = self.end_sequence(&begun.keys, shortcuts, route) {
-                redraw |= done;
-                ran = true;
-            }
+            return (false, false);
         }
 
-        if !ran {
-            let keys = [shortcuts.pressed];
-            let which = (!shortcuts.before_text).then_some(true);
+        if shortcuts.pressed.key == Key::Escape {
+            self.taken_by_shortcut(shortcuts, KeyPlace::Window);
 
-            for depth in shortcuts.depths() {
-                if !self.consumed {
-                    redraw |= self.shortcut_at(shortcuts, &keys, depth, which, route);
-                }
-            }
+            return (false, false);
         }
 
-        (redraw, ran)
+        // Text is not typed while a sequence waits for its next key.
+        let mut keys = begun.keys.clone();
+        let was_over = std::mem::take(&mut shortcuts.over);
+
+        keys.push(shortcuts.pressed);
+
+        let redraw = self.shortcut_along(shortcuts, &keys, None, route);
+
+        shortcuts.over = was_over;
+
+        if self.consumed {
+            return (redraw, false);
+        }
+
+        // It does not go on with this key: what was pressed so far may be a shortcut already.
+        let done = self.end_sequence(&begun.keys, shortcuts, route);
+
+        (redraw | done.unwrap_or(false), done.is_some())
+    }
+
+    /// Does what the key is bound to that comes before the views have it. Where the key would be typed that is all it is
+    /// bound to.
+    pub(super) fn first_shortcuts(
+        &mut self,
+        shortcuts: &mut Shortcuts,
+        route: &[KeyTarget],
+    ) -> bool {
+        let keys = [shortcuts.pressed];
+        let which = (!shortcuts.before_text).then_some(true);
+        let redraw = self.shortcut_along(shortcuts, &keys, which, route);
+
+        // Every binding had its turn, and what is left of the key is text.
+        shortcuts.over |= shortcuts.before_text;
+
+        redraw
     }
 
     /// Does what the keys of a sequence are for that did not go on. None where that is nothing.

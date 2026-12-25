@@ -84,8 +84,20 @@ fn scroll_in_window(
 /// it is for first and then on to the views around that one, and to the app if none of them took it. The handlers with
 /// `capture` in their name hear of it before all views.
 ///
-/// They are set before the app runs. One that is added later is outside of those added before.
+/// They are set before the app runs, and adding one while it does panics with a usage error. One that is added later is
+/// outside of those added before.
 impl App {
+    /// The events, to add a handler to.
+    fn events_to_set(&self) -> &AppEvents {
+        if self.running.get() {
+            elg_core::throw_usage(
+                "App::on_*(): what the app does with events can't change while the app runs",
+            );
+        }
+
+        &self.events
+    }
+
     /// Keys that go down and up, in any window, and whether something has focus there or not. Return whether the key is
     /// taken: then it is no shortcut of the menu bar either.
     ///
@@ -111,7 +123,8 @@ impl App {
     /// });
     /// ```
     pub fn on_key(&self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> &Self {
-        self.events.add(action, |view, action| view.on_key(action));
+        self.events_to_set()
+            .add(action, |view, action| view.on_key(action));
 
         self
     }
@@ -119,7 +132,7 @@ impl App {
     /// The same, heard before the views: a key that is taken here reaches none of them, nor what is typed with it if
     /// that is text. Only what is not for the content of a window does not come here, as the Escape that closes a menu.
     pub fn on_key_capture(&self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> &Self {
-        self.events
+        self.events_to_set()
             .add(action, |view, action| view.on_key_capture(action));
 
         self
@@ -141,7 +154,7 @@ impl App {
     ///         .context("editor && normal".parse()?),
     /// ]);
     ///
-    /// app.keymap(&keymap).on_command(|command| {
+    /// app.keymap(&keymap).on_commands(|command| {
     ///     let save = command == "save";
     ///
     ///     if save {
@@ -154,16 +167,16 @@ impl App {
     /// # }
     /// ```
     pub fn keymap(&self, keymap: &Keymap) -> &Self {
-        *self.events.0.keymap.borrow_mut() = Some(keymap.clone());
+        *self.events_to_set().0.keymap.borrow_mut() = Some(keymap.clone());
         self.menu_bar.set_keymap(keymap);
 
         self
     }
 
-    /// Does the commands of the keymap that no view did ([`EventExt::on_command`]). Return whether it was done: the key
+    /// Does the commands of the keymap that no view did ([`EventExt::on_commands`]). Return whether it was done: the key
     /// that asked for one that was not goes on to others.
-    pub fn on_command(&self, action: impl FnMut(&str) -> bool + 'static) -> &Self {
-        self.events
+    pub fn on_commands(&self, action: impl FnMut(&str) -> bool + 'static) -> &Self {
+        self.events_to_set()
             .add(action, |view, action| view.on_commands(action));
 
         self
@@ -172,36 +185,40 @@ impl App {
     /// The pointer in any window, with locations from the top left corner of the window. Return whether the event is
     /// taken: a press that is taken has the rest of it, up to its release.
     pub fn on_pointer(&self, action: impl FnMut(&PointerEvent) -> bool + 'static) -> &Self {
-        self.events.add(pointer_in_window(action), |view, action| {
-            view.on_pointer(action)
-        });
+        self.events_to_set()
+            .add(pointer_in_window(action), |view, action| {
+                view.on_pointer(action)
+            });
 
         self
     }
 
     /// The same, heard before the views.
     pub fn on_pointer_capture(&self, action: impl FnMut(&PointerEvent) -> bool + 'static) -> &Self {
-        self.events.add(pointer_in_window(action), |view, action| {
-            view.on_pointer_capture(action)
-        });
+        self.events_to_set()
+            .add(pointer_in_window(action), |view, action| {
+                view.on_pointer_capture(action)
+            });
 
         self
     }
 
     /// The wheel and touch pad scrolling in any window, with locations from the top left corner of the window.
     pub fn on_scroll(&self, action: impl FnMut(&ScrollEvent) -> bool + 'static) -> &Self {
-        self.events.add(scroll_in_window(action), |view, action| {
-            view.on_scroll(action)
-        });
+        self.events_to_set()
+            .add(scroll_in_window(action), |view, action| {
+                view.on_scroll(action)
+            });
 
         self
     }
 
     /// The same, heard before the views.
     pub fn on_scroll_capture(&self, action: impl FnMut(&ScrollEvent) -> bool + 'static) -> &Self {
-        self.events.add(scroll_in_window(action), |view, action| {
-            view.on_scroll_capture(action)
-        });
+        self.events_to_set()
+            .add(scroll_in_window(action), |view, action| {
+                view.on_scroll_capture(action)
+            });
 
         self
     }

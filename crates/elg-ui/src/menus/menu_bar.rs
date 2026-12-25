@@ -7,6 +7,7 @@ use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::handlers::{EventExt, keeps_focus_on_press};
 use crate::keymap::{KeySequence, Keymap};
+use crate::layout::layout_value::LayoutValueExt;
 use crate::layout::modifiers::ViewExt;
 use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
 use crate::menus::menu_bar_style::{
@@ -14,6 +15,7 @@ use crate::menus::menu_bar_style::{
     SharedMenuBarStyle,
 };
 use crate::stacks::{HStack, VStack};
+use crate::tree::WindowContentKey;
 use crate::view::branch::If;
 use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};
@@ -1002,11 +1004,13 @@ impl MenuBar {
             .spacing(0.0)
             .child(self.view(false))
             .child(
-                content.frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
-                    max_width: Some(f32::INFINITY),
-                    max_height: Some(f32::INFINITY),
-                    ..Default::default()
-                }),
+                content
+                    .frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
+                        max_width: Some(f32::INFINITY),
+                        max_height: Some(f32::INFINITY),
+                        ..Default::default()
+                    })
+                    .layout_value::<WindowContentKey>(()),
             )
             .into_view()
     }
