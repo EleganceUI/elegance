@@ -42,7 +42,9 @@ impl EventDispatcher {
             let (there, around_there) = climb(&tree, element, KeyPlace::Opener, tree.parent(top));
 
             // The app is around every window, and hears of a key once.
-            around = around_there;
+            if !around_there.is_empty() {
+                around = around_there;
+            }
 
             if !menu {
                 route.extend(there);

@@ -33,9 +33,12 @@ impl OpenedFrom {
         }))
     }
 
-    /// The view with its tree, if that is still there.
+    /// The view with its tree, if both are still there: a popup is there for a moment after its view has gone.
     pub(crate) fn place(&self) -> Option<(TreeRef, ElementId)> {
-        Some((self.0.tree.upgrade()?, self.0.element))
+        let tree = self.0.tree.upgrade()?;
+
+        tree.contains(self.0.element)
+            .then_some((tree, self.0.element))
     }
 
     pub(crate) fn before(&self) -> Option<OpenedFrom> {
