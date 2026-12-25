@@ -184,7 +184,7 @@ impl EventDispatcher {
         } else {
             KeyTaken::ByApp
         };
-        shortcuts.keymap.hold(Some(shortcuts.pressed));
+        shortcuts.keymap.hold(shortcuts.pressed);
     }
 
     /// Does what `keys` ask for anywhere along the way of the key, from the inside out.

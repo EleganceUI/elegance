@@ -115,6 +115,10 @@ impl EventDispatcher {
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
         let menus = FloatingLayer::of_window(&self.tree, self.root)
             .filter(|layer| event.kind == KeyKind::Down && layer.has_menu());
+        if let Some(keymap) = &self.keymap {
+            keymap.note_key(event);
+        }
+
         let mut route = self.key_route();
         let mut redraw = self.capture_key(event, &route);
         let mut shortcuts = self.shortcuts(event, &route);

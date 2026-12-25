@@ -18,6 +18,7 @@ pub use sequence::{KeySequence, KeymapError};
 
 pub(crate) use sequence::types_text;
 
+use crate::events::{KeyEvent, KeyKind};
 use crate::menus::menu_bar::KeyboardShortcut;
 use context::Path;
 use elg_reactive::State;
@@ -262,9 +263,19 @@ impl Keymap {
         self.0.begun.take()
     }
 
-    /// Notes which key went down as a shortcut, if one did.
-    pub(crate) fn hold(&self, key: Option<KeyboardShortcut>) {
-        self.0.held.set(key);
+    /// Notes which key went down as a shortcut.
+    pub(crate) fn hold(&self, key: KeyboardShortcut) {
+        self.0.held.set(Some(key));
+    }
+
+    /// A key goes down or up: the one that was held down as a shortcut is not any more, unless this is that again.
+    pub(crate) fn note_key(&self, event: &KeyEvent) {
+        let is_up = event.kind == KeyKind::Up
+            && self.0.held.get().is_some_and(|held| held.key == event.key);
+
+        if is_up || event.kind == KeyKind::Down && !event.repeat {
+            self.0.held.set(None);
+        }
     }
 
     pub(crate) fn holds(&self, key: &KeyboardShortcut) -> bool {

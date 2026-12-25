@@ -514,6 +514,34 @@ fn a_key_that_ends_a_sequence_is_a_shortcut_by_itself_where_one_types() {
 }
 
 #[test]
+fn a_key_that_was_let_go_is_no_shortcut_that_is_held_down() {
+    let log = Heard::default();
+    let does = State::new(true);
+    let view = square().on_commands(notes(&log, "does", move |_| does.get()));
+    let mut window = window(view, vec![binding("alt-down", "move", "").repeats(true)]);
+
+    window.click(20.0, 20.0);
+    assert!(press(&mut window, "alt-down").is_some());
+    window.events.key(KeyEvent {
+        kind: KeyKind::Up,
+        ..event("alt-down")
+    });
+
+    // Now it is not one, and holding it down makes it none.
+    does.set(false);
+    assert_eq!(press(&mut window, "alt-down"), None);
+    does.set(true);
+    heard(&log);
+    window.events.key(KeyEvent {
+        repeat: true,
+        ..event("alt-down")
+    });
+
+    assert!(!window.events.consumed());
+    assert_eq!(heard(&log), [""; 0]);
+}
+
+#[test]
 fn what_is_beside_the_content_of_the_window_does_not_keep_its_shortcuts_from_it() {
     let log = Heard::default();
     let content = || {
