@@ -418,6 +418,21 @@ pub trait EventHandler {
         EventResult::NONE
     }
 
+    /// Does a command, which is what a shortcut of the keymap asks for.
+    fn command(&mut self, _command: &str) -> EventResult {
+        EventResult::NONE
+    }
+
+    /// The words that contexts of the keymap know the view by.
+    fn key_context(&self) -> Option<String> {
+        None
+    }
+
+    /// Whether shortcuts with no modifiers work in the view though text is typed there, if the view says.
+    fn plain_shortcuts(&self) -> Option<bool> {
+        None
+    }
+
     /// Whether the view takes keyboard focus, by Tab and by clicks.
     fn focusable(&self) -> bool {
         false

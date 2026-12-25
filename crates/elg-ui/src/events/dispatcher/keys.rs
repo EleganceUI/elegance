@@ -1,6 +1,7 @@
 //! Keys, text, the wheel and the gestures of two fingers.
 
 use super::route::{KeyPlace, KeyTarget};
+use super::shortcuts::Shortcuts;
 use super::*;
 use crate::floating::floating_layer::FloatingLayer;
 
@@ -45,29 +46,66 @@ impl EventDispatcher {
         redraw
     }
 
-    /// Offers a key to those handlers that hear it in `phase`, until one takes it.
-    fn offer_key<'a>(
+    /// Offers a key to one handler on its way.
+    fn offer_key(&mut self, event: &KeyEvent, handler: &KeyTarget) -> bool {
+        let result = handler.target.key(event);
+
+        if result.redraw {
+            handler.tree.invalidate_paint(handler.target.id());
+        }
+
+        if result.consumed {
+            self.consumed = true;
+
+            if handler.place == KeyPlace::Around {
+                self.key_taken = KeyTaken::ByApp;
+            }
+        }
+
+        result.redraw
+    }
+
+    /// Offers a key to those that hear it before the views, from the outside in.
+    fn capture_key(&mut self, event: &KeyEvent, route: &[KeyTarget]) -> bool {
+        let mut redraw = false;
+
+        for handler in route.iter().rev() {
+            let hears = handler.target.phase() == EventPhase::Capture && handler.place.has_keys();
+
+            if hears && !self.consumed {
+                redraw |= self.offer_key(event, handler);
+            }
+        }
+
+        redraw
+    }
+
+    /// Offers a key to those that are in `place`, from the inside out, each with the shortcuts that are for it.
+    fn bubble_key(
         &mut self,
         event: &KeyEvent,
-        phase: EventPhase,
-        handlers: impl Iterator<Item = &'a KeyTarget>,
+        place: KeyPlace,
+        shortcuts: &mut Option<Shortcuts>,
+        route: &[KeyTarget],
     ) -> bool {
         let mut redraw = false;
 
-        for handler in handlers.filter(|handler| handler.target.phase() == phase) {
-            let result = handler.target.key(event);
-
-            if result.redraw {
-                handler.tree.invalidate_paint(handler.target.id());
+        for (index, handler) in route.iter().enumerate() {
+            if handler.place != place {
+                continue;
             }
 
-            redraw |= result.redraw;
+            let hears = handler.target.phase() == EventPhase::Bubble && place.has_keys();
 
-            if result.consumed {
-                self.consumed = true;
-                self.taken_around = handler.place == KeyPlace::Around;
+            if hears && !self.consumed {
+                redraw |= self.offer_key(event, handler);
+            }
 
-                break;
+            if !self.consumed
+                && let Some(shortcuts) = shortcuts
+                && let Some(depth) = shortcuts.depth_at(index)
+            {
+                redraw |= self.own_shortcut_at(shortcuts, depth, route);
             }
         }
 
@@ -77,24 +115,54 @@ impl EventDispatcher {
     pub(super) fn key_now(&mut self, event: &KeyEvent) -> bool {
         let menus = FloatingLayer::of_window(&self.tree, self.root)
             .filter(|layer| event.kind == KeyKind::Down && layer.has_menu());
-        let route = self.key_route();
-        let mut redraw = self.offer_key(event, EventPhase::Capture, route.iter().rev());
+        if let Some(keymap) = &self.keymap {
+            keymap.note_key(event);
+        }
 
-        for place in [KeyPlace::Window, KeyPlace::Opener, KeyPlace::Around] {
-            if !self.consumed {
-                let there = route.iter().filter(|handler| handler.place == place);
+        let mut route = self.key_route();
+        let mut redraw = self.capture_key(event, &route);
+        let mut shortcuts = self.shortcuts(event, &route);
 
-                redraw |= self.offer_key(event, EventPhase::Bubble, there);
-            }
+        if !self.consumed
+            && let Some(begun) = &mut shortcuts
+        {
+            let (seen, ran) = self.go_on_with_sequence(begun, &route);
 
-            // What the window does with a key itself comes before what the key goes on to.
-            if !self.consumed && place == KeyPlace::Window && menus.is_none() {
-                redraw |= self.own_key(event);
+            redraw |= seen;
+
+            if ran {
+                route = self.key_route();
+                shortcuts = self.shortcuts(event, &route);
             }
         }
 
+        if !self.consumed
+            && let Some(first) = &mut shortcuts
+        {
+            redraw |= self.first_shortcuts(first, &route);
+        }
+
+        redraw |= self.bubble_key(event, KeyPlace::Window, &mut shortcuts, &route);
+
+        // What the window does with a key itself comes before what the key goes on to.
+        if !self.consumed && menus.is_none() {
+            redraw |= self.own_key(event);
+        }
+
+        for place in [KeyPlace::Content, KeyPlace::Opener, KeyPlace::Behind] {
+            redraw |= self.bubble_key(event, place, &mut shortcuts, &route);
+        }
+
+        if !self.consumed
+            && let Some(shortcuts) = &mut shortcuts
+        {
+            redraw |= self.own_shortcut_at(shortcuts, 0, &route);
+        }
+
+        redraw |= self.bubble_key(event, KeyPlace::Around, &mut shortcuts, &route);
+
         if let Some(layer) = menus {
-            if self.taken_around {
+            if self.key_taken == KeyTaken::ByApp {
                 // The app did something else, and what was chosen from is not what it is about now.
                 layer.close_menus_from(0);
             }

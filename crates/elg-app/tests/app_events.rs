@@ -13,8 +13,8 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_ui::{
     EventExt, FloatingBoundary, FloatingContainerExt, FloatingExt, FloatingOptions, IntoView,
-    KeyKind, Menu, MenuButton, MenuItem, PointerKind, Rectangle, ShapeExt, TextField, View,
-    ViewExt,
+    KeyBinding, KeyKind, KeySequence, KeyTaken, Keymap, Menu, MenuButton, MenuItem, PointerKind,
+    Rectangle, ShapeExt, TextField, View, ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -58,8 +58,8 @@ impl WindowContent for Scripted {
         self.inner.attach_events(events);
     }
 
-    fn app_took_key(&self) -> bool {
-        self.inner.app_took_key()
+    fn key_taken(&self) -> KeyTaken {
+        self.inner.key_taken()
     }
 }
 
@@ -468,6 +468,156 @@ fn a_menu_has_the_keys_it_uses_first_and_one_that_the_app_takes_closes_it() {
     // The menu went with the shortcut. Enter is for its button again, which opens the menu a second time.
     assert_eq!(with_a_menu(true, true), (vec!["app F5"], 0, (2, 1)));
     assert_eq!(with_a_menu(false, true), (vec!["app F5"], 0, (0, 0)));
+}
+
+/// Opens a menu, or a popover, from a view that does `close`, and presses the keys of commands for that view and for
+/// everywhere. Gives the commands that were done and how many windows of what floats were made and destroyed.
+fn shortcuts_over(popups: bool, menu: bool) -> (Vec<&'static str>, (usize, usize)) {
+    let heard = Heard::default();
+    let shown = State::new(false);
+    let does = |command: &'static str, name: &'static str| {
+        let heard = heard.clone();
+
+        move |asked: &str| {
+            let is = asked == command;
+
+            if is {
+                heard.borrow_mut().push(name);
+            }
+
+            is
+        }
+    };
+    let opener = if menu {
+        MenuButton::new("File", || {
+            Menu::new().child(MenuItem::new("Open", || {})).into_view()
+        })
+        .into_view()
+    } else {
+        Rectangle
+            .fill(Color::hex(0xFF3B30))
+            .frame(50.0, 20.0)
+            .floating(
+                shown.binding(),
+                || {
+                    TextField::new("Name", State::new(String::new()))
+                        .frame(100.0, 24.0)
+                        .key_context("popover")
+                },
+                FloatingOptions::default(),
+            )
+            .into_view()
+    };
+    let view = opener
+        .key_context("editor")
+        .on_commands(does("close", "view closes"));
+    let keymap = Keymap::new();
+    let bind = |keys: &str, command: &'static str| {
+        KeyBinding::new(keys.parse::<KeySequence>().unwrap(), command)
+    };
+
+    keymap.set_defaults(vec![
+        bind("ctrl-w", "close").context("editor".parse().unwrap()),
+        bind("ctrl-n", "new"),
+        bind("ctrl-n", "nothing does this").context("popover".parse().unwrap()),
+    ]);
+
+    let windows = run_where(
+        popups,
+        |app| {
+            app.keymap(&keymap).on_commands(does("new", "app makes"));
+        },
+        view,
+        move |turn, control| {
+            let with_control = |letter| {
+                let modifiers = elg_app::Modifiers {
+                    control: true,
+                    ..Default::default()
+                };
+
+                Event::Input {
+                    window: WINDOW,
+                    event: InputEvent::Key {
+                        pressed: true,
+                        key: Key::Letter(letter),
+                        modifiers,
+                        repeat: false,
+                    },
+                }
+            };
+
+            match turn {
+                2 if !menu => shown.set(true),
+                // Into the field of the popover.
+                6 if !menu => control.send(key(Key::Tab)),
+                4 if menu => click(control, WINDOW, MIDDLE),
+                10 => control.send(with_control('N')),
+                // A menu went with that.
+                14 if menu => click(control, WINDOW, MIDDLE),
+                20 => control.send(with_control('W')),
+                _ => {}
+            }
+        },
+    );
+
+    (heard.take(), windows)
+}
+
+#[test]
+fn shortcuts_work_while_a_popover_or_a_menu_is_open_and_are_for_the_view_that_opened_it_too() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let both = vec!["app makes", "view closes"];
+
+    assert_eq!(shortcuts_over(true, false), (both.clone(), (1, 0)));
+    assert_eq!(shortcuts_over(false, false), (both.clone(), (0, 0)));
+    // Each of them closes the menu that is open.
+    assert_eq!(shortcuts_over(true, true), (both.clone(), (2, 2)));
+    assert_eq!(shortcuts_over(false, true), (both, (0, 0)));
+}
+
+#[test]
+fn a_letter_that_is_a_shortcut_where_text_is_typed_is_not_typed() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let text = State::new(String::new());
+    let noted = heard.clone();
+    let view = TextField::new("Name", text)
+        .frame(200.0, 24.0)
+        .plain_shortcuts(true)
+        .on_command("delete", move || noted.borrow_mut().push("deletes"));
+    let keymap = Keymap::new();
+
+    keymap.set_defaults(vec![KeyBinding::new(
+        "x x".parse::<KeySequence>().unwrap(),
+        "delete",
+    )]);
+    run(
+        |app| {
+            app.keymap(&keymap);
+        },
+        view,
+        |turn, control| match turn {
+            6 => click(control, WINDOW, MIDDLE),
+            10 => {
+                for letter in ['X', 'X', 'Y'] {
+                    control.send(key(Key::Letter(letter)));
+                    control.send(typed(&letter.to_string()));
+                }
+            }
+            _ => {}
+        },
+    );
+
+    assert_eq!(*heard.borrow(), ["deletes"]);
+    assert_eq!(text.get(), "Y");
 }
 
 #[test]

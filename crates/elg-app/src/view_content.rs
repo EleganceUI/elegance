@@ -9,9 +9,9 @@ use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, DisabledKey, ElementId,
     EnvironmentExt, EnvironmentValues, EventDispatcher, FewerEffectsKey, FloatingLayer, FocusKey,
-    FocusManager, Fonts, FontsKey, IntoView, KeyEvent, KeyKind, KeyboardShortcut, MenuBar,
-    MenuRequest, Mount, OpenedFromKey, PointerStyle, PopupHostKey, TextInputState, ThemeColor,
-    TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame, window_layer,
+    FocusManager, Fonts, FontsKey, IntoView, KeyEvent, KeyKind, KeyTaken, KeyboardShortcut,
+    MenuBar, MenuRequest, Mount, OpenedFromKey, PointerStyle, PopupHostKey, TextInputState,
+    ThemeColor, TreeRef, View, WindowHost, WindowKey, WindowRef, build_frame, window_layer,
 };
 use std::rc::Rc;
 
@@ -377,6 +377,7 @@ impl ViewContent {
 
         events.set_menu_navigation(self.menu_navigation);
         events.set_opened_from(opened_from);
+        events.set_keymap(self.app_events.keymap());
 
         self.events = Some(events);
         self.mount = Some(mount);
@@ -758,10 +759,10 @@ impl WindowContent for ViewContent {
         self.app_events = events.clone();
     }
 
-    fn app_took_key(&self) -> bool {
+    fn key_taken(&self) -> KeyTaken {
         self.events
             .as_ref()
-            .is_some_and(EventDispatcher::taken_around)
+            .map_or(KeyTaken::ByView, EventDispatcher::key_taken)
     }
 
     fn serve_menu_requests(&mut self, window: &WindowHandle, requests: Vec<MenuRequest>) -> bool {

@@ -328,9 +328,9 @@ pub trait WindowContent {
     /// like), before the window opens. Content that is made of views puts it around them.
     fn attach_events(&mut self, _events: &crate::AppEvents) {}
 
-    /// Whether the last key was taken by the app itself, and not by a view.
-    fn app_took_key(&self) -> bool {
-        false
+    /// Who took the last key: a view, a shortcut or the app itself.
+    fn key_taken(&self) -> elg_ui::KeyTaken {
+        elg_ui::KeyTaken::ByView
     }
 
     /// Does what the items chosen in the menus that the system shows ask of this window, which they were chosen in:

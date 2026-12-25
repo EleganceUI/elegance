@@ -413,8 +413,11 @@ impl FloatingLayer {
         }
     }
 
-    /// Gives the window's focus to the layer: while a menu is open the keys are its, not those of
-    /// the view that had focus.
+    /// Whether something is in front of all that the window shows.
+    pub(crate) fn has_sheet(&self) -> bool {
+        self.0.panels.borrow().iter().any(|panel| panel.full_window)
+    }
+
     pub(crate) fn follow_focus(&self, focus: Option<FocusManager>) {
         *self.0.focus.borrow_mut() = focus;
     }
@@ -464,16 +467,19 @@ impl FloatingLayer {
     }
 
     /// The view that the panel whose top is `element` was opened for, where a key that nothing in the panel takes goes
-    /// on: none for a menu, which has all keys, and for a sheet, which is not about one view.
-    pub(crate) fn opener_of(&self, element: ElementId) -> Option<ElementId> {
+    /// on, and whether the panel is a menu. None for a sheet, which is not about one view.
+    pub(crate) fn opener_of(&self, element: ElementId) -> Option<(ElementId, bool)> {
         self.0
             .panels
             .borrow()
             .iter()
-            .find(|panel| {
-                panel.element == element && panel.menu_level.is_none() && !panel.full_window
-            })
-            .map(|panel| panel.anchor)
+            .find(|panel| panel.element == element && !panel.full_window)
+            .map(|panel| (panel.anchor, panel.menu_level.is_some()))
+    }
+
+    /// The top of the deepest menu that is open in the layer.
+    pub(crate) fn top_menu_panel(&self) -> Option<ElementId> {
+        self.top_menu().map(|(_, element, _)| element)
     }
 
     /// Whether a menu is open in the layer.
@@ -614,9 +620,7 @@ impl FloatingLayer {
     /// Whether a sheet is open, which nothing scrolls behind, also with something above it. Beside menus and
     /// popovers what is under the pointer scrolls.
     fn holds_scrolls(&self) -> bool {
-        let own = self.0.panels.borrow().iter().any(|panel| panel.full_window);
-
-        own || self.0.stubs.borrow().iter().any(|stub| stub.holds_scrolls)
+        self.has_sheet() || self.0.stubs.borrow().iter().any(|stub| stub.holds_scrolls)
     }
 
     /// Whether the press on content that is hit by `path` is on what a container shows, for a
@@ -900,6 +904,10 @@ impl ElementKind for FloatingLayerElement {
 
     fn event_binding(&self) -> Option<EventBinding> {
         self.binding.clone()
+    }
+
+    fn is_about_the_first(&self) -> bool {
+        true
     }
 
     fn exiting_children(&self) -> Vec<ElementId> {
