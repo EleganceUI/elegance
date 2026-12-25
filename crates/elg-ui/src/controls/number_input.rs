@@ -28,7 +28,7 @@ use elg_geometry::{
     EdgeInsets, FillRule, LineCap, LineJoin, Path, Point, ProposedSize, Rect, Size, StrokeStyle,
 };
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, PointerButton};
+use elg_platform::{Key, PointerButton, PointerSource};
 use elg_reactive::{Binding, State, effect, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -753,6 +753,7 @@ impl ViewNode for ScrubArea {
             pressed: false,
             scrubbing: false,
             start_x: 0.0,
+            start_y: 0.0,
             start_value: 0.0,
         }));
 
@@ -821,6 +822,7 @@ struct ScrubHandler {
     pressed: bool,
     scrubbing: bool,
     start_x: f32,
+    start_y: f32,
     start_value: f64,
 }
 
@@ -845,8 +847,13 @@ impl EventHandler for ScrubHandler {
                 self.pressed = true;
                 self.scrubbing = false;
                 self.start_x = event.location.x;
+                self.start_y = event.window_location.y;
 
-                EventResult::consumed()
+                EventResult {
+                    consumed: true,
+                    redraw: false,
+                    cancellable: event.source == PointerSource::Touch,
+                }
             }
             PointerKind::Move => {
                 if !self.pressed {
@@ -854,9 +861,17 @@ impl EventHandler for ScrubHandler {
                 }
 
                 let dx = event.location.x - self.start_x;
+                let dy = event.window_location.y - self.start_y;
 
-                if !self.scrubbing && dx.abs() < SCRUB_SLOP {
-                    return EventResult::consumed();
+                if !self.scrubbing
+                    && (dx.abs() < SCRUB_SLOP
+                        || (event.source == PointerSource::Touch && dx.abs() < dy.abs()))
+                {
+                    return EventResult {
+                        consumed: true,
+                        redraw: false,
+                        cancellable: event.source == PointerSource::Touch,
+                    };
                 }
 
                 if !std::mem::replace(&mut self.scrubbing, true) {

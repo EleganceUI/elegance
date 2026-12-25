@@ -16,7 +16,8 @@ use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
 use elg_platform::{
-    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, primary_modifier,
+    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource,
+    primary_modifier,
 };
 use elg_reactive::DeferEffects;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -75,6 +76,9 @@ pub struct EventDispatcher {
     captured_cancellable: bool,
     /// A handler threw during this press: the rest of it goes to no handler.
     press_dead: bool,
+    /// A touch press is waiting for release before moving focus or clearing text selection,
+    /// so a touch scroll does not focus fields or pop up a soft keyboard. Stores touchdown location.
+    pending_touch_down: Option<Point>,
     /// The pointer button currently tracked by `watchers` and `companions`.
     gesture_button: Option<PointerButton>,
     /// Gesture recognizers watching the press that is down: high priority first, and each group
@@ -139,6 +143,7 @@ impl EventDispatcher {
             captured_button: None,
             captured_cancellable: false,
             press_dead: false,
+            pending_touch_down: None,
             gesture_button: None,
             watchers: Vec::new(),
             companions: Vec::new(),
@@ -238,9 +243,21 @@ impl EventDispatcher {
 
     /// The pointer moved while the keys of `modifiers` were held.
     pub fn pointer_moved_with(&mut self, location: Point, modifiers: Modifiers) -> bool {
+        self.pointer_moved_with_source(location, modifiers, PointerSource::Mouse)
+    }
+
+    /// The pointer of `source` moved while the keys of `modifiers` were held.
+    pub fn pointer_moved_with_source(
+        &mut self,
+        location: Point,
+        modifiers: Modifiers,
+        source: PointerSource,
+    ) -> bool {
         elg_core::elg_zone!("pointer moved");
 
-        self.entry(self.in_press(), |this| this.moved(location, modifiers))
+        self.entry(self.in_press(), |this| {
+            this.moved(location, modifiers, source)
+        })
     }
 
     /// A button of the pointer went down or up. Clicks are counted by the platform.
@@ -252,12 +269,33 @@ impl EventDispatcher {
         click_count: u32,
         modifiers: Modifiers,
     ) -> bool {
+        self.pointer_button_with_source(
+            kind,
+            location,
+            button,
+            click_count,
+            modifiers,
+            PointerSource::Mouse,
+        )
+    }
+
+    /// A button of the pointer of `source` went down or up. Clicks are counted by the platform.
+    pub fn pointer_button_with_source(
+        &mut self,
+        kind: PointerKind,
+        location: Point,
+        button: PointerButton,
+        click_count: u32,
+        modifiers: Modifiers,
+        source: PointerSource,
+    ) -> bool {
         self.entry(true, |this| {
             let mut event = PointerEvent::new(kind, location);
 
             event.button = button;
             event.click_count = click_count;
             event.modifiers = modifiers;
+            event.source = source;
 
             if kind == PointerKind::Down {
                 this.forget_sequence();
@@ -265,6 +303,16 @@ impl EventDispatcher {
 
             this.button(event)
         })
+    }
+
+    /// The active pointer press was cancelled by the system without a release.
+    pub fn pointer_cancel(
+        &mut self,
+        location: Point,
+        button: PointerButton,
+        source: PointerSource,
+    ) -> bool {
+        self.entry(true, |this| this.cancel(location, button, source))
     }
 
     /// The pointer left the window. A press that is going on keeps the pointer.
@@ -337,13 +385,19 @@ impl EventDispatcher {
             InputEvent::PointerMoved {
                 position,
                 modifiers,
-            } => self.pointer_moved_with(Point::new(position.0, position.1), *modifiers),
+                source,
+            } => self.pointer_moved_with_source(
+                Point::new(position.0, position.1),
+                *modifiers,
+                *source,
+            ),
             InputEvent::PointerButton {
                 pressed,
                 position,
                 button,
                 clicks,
                 modifiers,
+                source,
             } => {
                 let kind = if *pressed {
                     PointerKind::Down
@@ -351,14 +405,20 @@ impl EventDispatcher {
                     PointerKind::Up
                 };
 
-                self.pointer_button(
+                self.pointer_button_with_source(
                     kind,
                     Point::new(position.0, position.1),
                     *button,
                     *clicks,
                     *modifiers,
+                    *source,
                 )
             }
+            InputEvent::PointerCancel {
+                position,
+                button,
+                source,
+            } => self.pointer_cancel(Point::new(position.0, position.1), *button, *source),
             InputEvent::PointerLeft => self.pointer_left(),
             InputEvent::Drop(event) => self.entry(false, |this| this.drop_event(event)),
             InputEvent::Scroll {

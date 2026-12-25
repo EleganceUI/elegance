@@ -515,6 +515,7 @@ fn the_mouse_pointer_takes_the_shape_of_the_view_under_it_and_is_set_only_when_t
             event: InputEvent::PointerMoved {
                 position: (x, y),
                 modifiers: Modifiers::default(),
+                source: elg_app::PointerSource::Mouse,
             },
         });
     };

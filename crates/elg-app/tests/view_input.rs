@@ -86,6 +86,7 @@ fn moved(x: f32, y: f32) -> InputEvent {
     InputEvent::PointerMoved {
         position: (x, y),
         modifiers: Modifiers::default(),
+        source: elg_app::PointerSource::Mouse,
     }
 }
 
@@ -96,6 +97,7 @@ fn button(pressed: bool, x: f32, y: f32) -> InputEvent {
         button: PointerButton::Left,
         clicks: 1,
         modifiers: Modifiers::default(),
+        source: elg_app::PointerSource::Mouse,
     }
 }
 

@@ -4,6 +4,7 @@ mod animated;
 mod animation;
 mod clock;
 mod keyframes;
+mod scroll_physics;
 mod transition;
 
 use elg_reactive::{
@@ -17,6 +18,9 @@ pub use clock::{LayoutAnimationScope, frame_time, layout_animation, set_frame_ti
 pub use keyframes::{
     KeyframePlayback, KeyframeProperty, KeyframeSegment, KeyframeTimeline, KeyframeValues,
     PropertyTrack, Spring, ValueTimeline,
+};
+pub use scroll_physics::{
+    DEFAULT_DECAY_RATE, ScrollMotion, VelocityTracker, rubber_band, unrubber_band,
 };
 pub use transition::{Pose, Transition};
 

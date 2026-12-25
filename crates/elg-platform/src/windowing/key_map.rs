@@ -7,9 +7,13 @@
 //! is timed when it is translated.
 
 use crate::translate::{Clicks, POINTS_PER_NOTCH};
-use crate::{DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, WindowId};
+use crate::{
+    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource, WindowId,
+};
 use std::collections::HashMap;
-use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
+use winit::event::{
+    ElementState, Ime, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
+};
 use winit::keyboard::{Key as WinitKey, KeyLocation, ModifiersState, NamedKey};
 
 /// What is kept of one window between its events.
@@ -22,6 +26,10 @@ struct PerWindow {
     hovering: bool,
     /// Whether files were dropped on it that the end of the drop has not been told of.
     dropped: bool,
+    /// The active touch contact currently driving pointer events, if any.
+    primary_touch: Option<u64>,
+    /// All active touch contacts on this window and their last logical positions.
+    touches: HashMap<u64, (f32, f32)>,
 }
 
 /// Turns events, remembering what the next ones need: the modifiers, where the pointer is, and the
@@ -164,16 +172,43 @@ impl Translator {
                 Vec::new()
             }
             WindowEvent::CursorMoved { position, .. } => {
+                let state = self.windows.entry(window).or_default();
+
+                // While any touch is active, ignore synthetic cursor moves emitted alongside it (e.g. X11).
+                if state.primary_touch.is_some() || !state.touches.is_empty() {
+                    return Vec::new();
+                }
+
                 let position = (
                     finite((position.x / scale) as f32),
                     finite((position.y / scale) as f32),
                 );
 
-                self.windows.entry(window).or_default().position = position;
+                state.position = position;
 
                 vec![InputEvent::PointerMoved {
                     position,
                     modifiers: self.modifiers,
+                    source: PointerSource::Mouse,
+                }]
+            }
+            WindowEvent::Touch(touch) => self.touch(window, scale, touch, now),
+            WindowEvent::Focused(false) => {
+                let state = self.windows.entry(window).or_default();
+                let Some(id) = state.primary_touch.take() else {
+                    state.touches.clear();
+
+                    return Vec::new();
+                };
+                let position = state.touches.remove(&id).unwrap_or(state.position);
+
+                state.touches.clear();
+                self.clicks.cancel(window, PointerButton::Left);
+
+                vec![InputEvent::PointerCancel {
+                    position,
+                    button: PointerButton::Left,
+                    source: PointerSource::Touch,
                 }]
             }
             WindowEvent::CursorLeft { .. } => vec![InputEvent::PointerLeft],
@@ -275,7 +310,8 @@ impl Translator {
         let position = self.windows.entry(window).or_default().position;
 
         let clicks = if pressed {
-            self.clicks.press(window, button, position, now)
+            self.clicks
+                .press(window, button, PointerSource::Mouse, position, now)
         } else {
             self.clicks.release(window, button)
         };
@@ -286,7 +322,108 @@ impl Translator {
             button,
             clicks,
             modifiers: self.modifiers,
+            source: PointerSource::Mouse,
         }]
+    }
+
+    fn touch(&mut self, window: WindowId, scale: f64, touch: &Touch, now: f64) -> Vec<InputEvent> {
+        let position = (
+            finite((touch.location.x / scale) as f32),
+            finite((touch.location.y / scale) as f32),
+        );
+        let state = self.windows.entry(window).or_default();
+
+        match touch.phase {
+            TouchPhase::Started => {
+                state.touches.insert(touch.id, position);
+
+                if state.primary_touch.is_some() {
+                    return Vec::new();
+                }
+
+                state.primary_touch = Some(touch.id);
+                state.position = position;
+
+                let clicks = self.clicks.press(
+                    window,
+                    PointerButton::Left,
+                    PointerSource::Touch,
+                    position,
+                    now,
+                );
+
+                vec![InputEvent::PointerButton {
+                    pressed: true,
+                    position,
+                    button: PointerButton::Left,
+                    clicks,
+                    modifiers: self.modifiers,
+                    source: PointerSource::Touch,
+                }]
+            }
+            TouchPhase::Moved => {
+                if let Some(slot) = state.touches.get_mut(&touch.id) {
+                    *slot = position;
+                }
+
+                if state.primary_touch != Some(touch.id) {
+                    return Vec::new();
+                }
+
+                state.position = position;
+
+                vec![InputEvent::PointerMoved {
+                    position,
+                    modifiers: self.modifiers,
+                    source: PointerSource::Touch,
+                }]
+            }
+            TouchPhase::Ended => {
+                state.touches.remove(&touch.id);
+
+                if state.primary_touch != Some(touch.id) {
+                    return Vec::new();
+                }
+
+                state.primary_touch = None;
+                state.position = position;
+
+                let clicks = self.clicks.release(window, PointerButton::Left);
+
+                vec![InputEvent::PointerButton {
+                    pressed: false,
+                    position,
+                    button: PointerButton::Left,
+                    clicks,
+                    modifiers: self.modifiers,
+                    source: PointerSource::Touch,
+                }]
+            }
+            TouchPhase::Cancelled => {
+                let last = state.touches.remove(&touch.id);
+
+                if state.primary_touch != Some(touch.id) {
+                    return Vec::new();
+                }
+
+                state.primary_touch = None;
+
+                // Capture-loss cancellations may carry (0, 0); prefer the last known touch position.
+                let position = if position == (0.0, 0.0) {
+                    last.unwrap_or(state.position)
+                } else {
+                    position
+                };
+
+                self.clicks.cancel(window, PointerButton::Left);
+
+                vec![InputEvent::PointerCancel {
+                    position,
+                    button: PointerButton::Left,
+                    source: PointerSource::Touch,
+                }]
+            }
+        }
     }
 
     fn scroll(
@@ -431,7 +568,8 @@ mod tests {
             one(&mut t, 2.0, &moved(30.0, 11.0), 0.0),
             InputEvent::PointerMoved {
                 position: (15.0, 5.5),
-                modifiers: Modifiers::default()
+                modifiers: Modifiers::default(),
+                source: PointerSource::Mouse,
             }
         );
 
@@ -486,6 +624,7 @@ mod tests {
                     alt: false,
                     super_key: true
                 },
+                source: PointerSource::Mouse,
             }
         );
 
@@ -898,5 +1037,144 @@ mod tests {
 
         // What was dragged is not given up when it was dropped.
         assert!(all(&mut t, &WindowEvent::HoveredFileCancelled).is_empty());
+    }
+
+    fn touch_event(id: u64, phase: TouchPhase, x: f64, y: f64) -> WindowEvent {
+        WindowEvent::Touch(Touch {
+            device_id: DeviceId::dummy(),
+            phase,
+            location: PhysicalPosition::new(x, y),
+            force: None,
+            id,
+        })
+    }
+
+    #[test]
+    fn touch_events_translate_to_touch_pointer_events_and_isolate_secondary_fingers() {
+        let mut t = Translator::default();
+
+        // Primary finger down at scale 2.0 -> (20, 40) logical points.
+        assert_eq!(
+            one(
+                &mut t,
+                2.0,
+                &touch_event(1, TouchPhase::Started, 40.0, 80.0),
+                0.0
+            ),
+            InputEvent::PointerButton {
+                pressed: true,
+                position: (20.0, 40.0),
+                button: PointerButton::Left,
+                clicks: 1,
+                modifiers: Modifiers::default(),
+                source: PointerSource::Touch,
+            }
+        );
+
+        // Synthetic cursor moves while primary touch is active are ignored (X11).
+        assert!(
+            t.translate(WINDOW, 2.0, &moved(40.0, 80.0), 0.01)
+                .is_empty()
+        );
+
+        // Secondary finger is ignored so it cannot corrupt primary pointer state.
+        assert!(
+            t.translate(
+                WINDOW,
+                2.0,
+                &touch_event(2, TouchPhase::Started, 200.0, 200.0),
+                0.02
+            )
+            .is_empty()
+        );
+        assert!(
+            t.translate(
+                WINDOW,
+                2.0,
+                &touch_event(2, TouchPhase::Moved, 220.0, 220.0),
+                0.03
+            )
+            .is_empty()
+        );
+
+        // Primary finger moves and lifts cleanly.
+        assert_eq!(
+            one(
+                &mut t,
+                2.0,
+                &touch_event(1, TouchPhase::Moved, 40.0, 120.0),
+                0.04
+            ),
+            InputEvent::PointerMoved {
+                position: (20.0, 60.0),
+                modifiers: Modifiers::default(),
+                source: PointerSource::Touch,
+            }
+        );
+        assert_eq!(
+            one(
+                &mut t,
+                2.0,
+                &touch_event(1, TouchPhase::Ended, 40.0, 120.0),
+                0.05
+            ),
+            InputEvent::PointerButton {
+                pressed: false,
+                position: (20.0, 60.0),
+                button: PointerButton::Left,
+                clicks: 1,
+                modifiers: Modifiers::default(),
+                source: PointerSource::Touch,
+            }
+        );
+    }
+
+    #[test]
+    fn touch_cancel_and_focus_loss_emit_pointer_cancel_at_last_position() {
+        let mut t = Translator::default();
+
+        t.translate(
+            WINDOW,
+            1.0,
+            &touch_event(7, TouchPhase::Started, 15.0, 25.0),
+            0.0,
+        );
+        t.translate(
+            WINDOW,
+            1.0,
+            &touch_event(7, TouchPhase::Moved, 15.0, 45.0),
+            0.02,
+        );
+
+        // Cancelled at (0, 0) (e.g. WM_POINTERCAPTURECHANGED) falls back to last known position.
+        assert_eq!(
+            one(
+                &mut t,
+                1.0,
+                &touch_event(7, TouchPhase::Cancelled, 0.0, 0.0),
+                0.03
+            ),
+            InputEvent::PointerCancel {
+                position: (15.0, 45.0),
+                button: PointerButton::Left,
+                source: PointerSource::Touch,
+            }
+        );
+
+        // Focus loss while a touch is down also emits PointerCancel.
+        t.translate(
+            WINDOW,
+            1.0,
+            &touch_event(8, TouchPhase::Started, 30.0, 50.0),
+            1.0,
+        );
+        assert_eq!(
+            one(&mut t, 1.0, &WindowEvent::Focused(false), 1.05),
+            InputEvent::PointerCancel {
+                position: (30.0, 50.0),
+                button: PointerButton::Left,
+                source: PointerSource::Touch,
+            }
+        );
     }
 }

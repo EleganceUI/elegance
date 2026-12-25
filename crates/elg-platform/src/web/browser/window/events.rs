@@ -10,7 +10,10 @@ use crate::web::translate::{
     altgr_text, button_from_dom, field_keeps_key, keeps_key_from_browser, key_from_dom,
     modifiers_from, text_of_input, text_of_key, wheel_points,
 };
-use crate::{DropEvent, Event, GesturePhase, InputEvent, Key, Modifiers, primary_modifier};
+use crate::{
+    DropEvent, Event, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource,
+    primary_modifier,
+};
 use elg_core::{Error, seconds_now};
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -59,17 +62,85 @@ impl State {
         )
     }
 
+    fn pointer_source(event: &PointerEvent) -> PointerSource {
+        match event.pointer_type().as_str() {
+            "touch" => PointerSource::Touch,
+            "pen" => PointerSource::Pen,
+            _ => PointerSource::Mouse,
+        }
+    }
+
+    fn cancel_active_touch(&self) {
+        if self.primary_touch.replace(None).is_none() {
+            return;
+        }
+
+        self.clicks
+            .borrow_mut()
+            .cancel(self.id, PointerButton::Left);
+        self.push(InputEvent::PointerCancel {
+            position: self.last_touch_pos.get(),
+            button: PointerButton::Left,
+            source: PointerSource::Touch,
+        });
+    }
+
     fn pointer_moved(&self, event: &PointerEvent) {
+        let source = Self::pointer_source(event);
+
+        // Secondary fingers do not move the primary pointer.
+        if source == PointerSource::Touch && self.primary_touch.get() != Some(event.pointer_id()) {
+            return;
+        }
+
+        let position = self.position(event);
+
+        if source == PointerSource::Touch {
+            self.last_touch_pos.set(position);
+        }
+
         self.push(InputEvent::PointerMoved {
-            position: self.position(event),
+            position,
             modifiers: modifiers_of_mouse(event),
+            source,
         });
     }
 
     fn pointer_button(&self, event: &PointerEvent, pressed: bool) {
         let position = self.position(event);
-        let button = button_from_dom(event.button());
-        let touch = event.pointer_type() != "mouse";
+        let source = Self::pointer_source(event);
+        let button = if source == PointerSource::Touch {
+            PointerButton::Left
+        } else {
+            button_from_dom(event.button())
+        };
+
+        if source == PointerSource::Touch {
+            let id = event.pointer_id();
+
+            if pressed {
+                if self.primary_touch.get().is_some() {
+                    if event.is_primary() {
+                        // Previous primary touch lost its up/cancel; reset cleanly before starting a new one.
+                        self.cancel_active_touch();
+                    } else {
+                        return;
+                    }
+                }
+
+                self.primary_touch.set(Some(id));
+                self.last_touch_pos.set(position);
+            } else if self.primary_touch.get() != Some(id) {
+                return;
+            } else {
+                self.primary_touch.set(None);
+                self.last_touch_pos.set(position);
+            }
+        } else if pressed {
+            self.active_button.set(Some(button));
+        } else if self.active_button.get() == Some(button) {
+            self.active_button.set(None);
+        }
 
         if pressed {
             // The keyboard goes where the user pressed, and the pointer is the canvas's until the
@@ -78,18 +149,10 @@ impl State {
             let _ = self.canvas.set_pointer_capture(event.pointer_id());
         }
 
-        // A finger is not seen before it presses: the app is told where it is.
-        if pressed && touch {
-            self.push(InputEvent::PointerMoved {
-                position,
-                modifiers: modifiers_of_mouse(event),
-            });
-        }
-
         let clicks = if pressed {
             self.clicks
                 .borrow_mut()
-                .press(self.id, button, position, seconds_now())
+                .press(self.id, button, source, position, seconds_now())
         } else {
             self.clicks.borrow_mut().release(self.id, button)
         };
@@ -100,13 +163,37 @@ impl State {
             button,
             clicks,
             modifiers: modifiers_of_mouse(event),
+            source,
         });
+    }
 
-        // A finger that is lifted is not over anything, unless another is still on the canvas: only
-        // the first finger is the pointer.
-        if !pressed && touch && event.is_primary() {
-            self.push(InputEvent::PointerLeft);
-        }
+    fn pointer_cancel(&self, event: &PointerEvent) {
+        let source = Self::pointer_source(event);
+        let button = if source == PointerSource::Touch {
+            if self.primary_touch.get() != Some(event.pointer_id()) {
+                return;
+            }
+
+            self.primary_touch.set(None);
+            PointerButton::Left
+        } else if event.button() >= 0 {
+            let button = button_from_dom(event.button());
+
+            if self.active_button.get() == Some(button) {
+                self.active_button.set(None);
+            }
+
+            button
+        } else {
+            self.active_button.take().unwrap_or(PointerButton::Left)
+        };
+
+        self.clicks.borrow_mut().cancel(self.id, button);
+        self.push(InputEvent::PointerCancel {
+            position: self.position(event),
+            button,
+            source,
+        });
     }
 
     fn wheel(&self, event: &WheelEvent) {
@@ -231,9 +318,9 @@ impl State {
         on!(canvas, "pointerup", true, |s, e: PointerEvent| s
             .pointer_button(&e, false));
         on!(canvas, "pointercancel", true, |s, e: PointerEvent| s
-            .pointer_button(&e, false));
+            .pointer_cancel(&e));
         on!(canvas, "pointerleave", true, |s, e: PointerEvent| {
-            if e.pointer_type() == "mouse" && e.buttons() == 0 {
+            if Self::pointer_source(&e) != PointerSource::Touch && e.buttons() == 0 {
                 s.push(InputEvent::PointerLeft);
             }
         });
@@ -262,6 +349,7 @@ impl State {
         });
         on!(browser, "blur", true, |s, _e: FocusEvent| {
             s.page_focused.set(false);
+            s.cancel_active_touch();
             s.refresh_keyboard();
         });
 
@@ -345,6 +433,9 @@ impl State {
             let visible = !dom::tab_hidden();
 
             s.tab_visible.set(visible);
+            if !visible {
+                s.cancel_active_touch();
+            }
             s.shared.push(Event::VisibilityChanged {
                 window: s.id,
                 visible,

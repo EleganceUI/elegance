@@ -38,8 +38,8 @@ pub use attention::request_attention;
 pub use backend::{Backend, InlineBackend, OffscreenBackend, Shown, SurfaceBackend};
 pub use closing::{CloseAnswer, CloseRequest};
 pub use elg_platform::{
-    GesturePhase, InputEvent, Key, Modifiers, PointerButton, TitleBar, WindowMaterial,
-    primary_modifier,
+    GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource, TitleBar,
+    WindowMaterial, primary_modifier,
 };
 pub use error::AppError;
 pub use run::{Step, SteppedRun};

@@ -21,7 +21,7 @@ pub use edges::{RESIZE_MARGIN, ResizeEdge, resize_edge_at};
 pub use event::{Event, NextTurn};
 pub use host::{Host, HostStep, SystemLoop};
 pub use input::{
-    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, apple_keys,
+    DropEvent, GesturePhase, InputEvent, Key, Modifiers, PointerButton, PointerSource, apple_keys,
     primary_modifier, word_modifier,
 };
 pub use menus::{MenuEntry, MenuShortcut, SystemMenuRole, app_item_title};

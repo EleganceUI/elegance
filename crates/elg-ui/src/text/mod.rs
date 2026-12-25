@@ -28,7 +28,7 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animated;
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::PointerButton;
+use elg_platform::{PointerButton, PointerSource};
 use elg_reactive::untrack;
 use elg_render::display::{Command, GlyphRun, RectCommand};
 use elg_text::{FieldKind, LayoutOptions, TextLayout, paragraph_around, word_around};
@@ -503,7 +503,21 @@ impl TextData {
 impl EventHandler for TextSelector {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         match event.kind {
-            PointerKind::Down if event.button == PointerButton::Left => self.press(event, frame),
+            PointerKind::Down if event.button == PointerButton::Left => {
+                // Single-finger drag over selectable text should scroll enclosing scroll views;
+                // double/triple tap selects word/paragraph.
+                if event.source == PointerSource::Touch && event.click_count < 2 {
+                    return EventResult::NONE;
+                }
+
+                let mut result = self.press(event, frame);
+
+                if event.source == PointerSource::Touch {
+                    result.cancellable = true;
+                }
+
+                result
+            }
             PointerKind::Move => self.follow(event, frame),
             PointerKind::Up | PointerKind::Cancel => {
                 let mut data = self.data.borrow_mut();

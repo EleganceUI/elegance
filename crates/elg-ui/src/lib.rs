@@ -102,6 +102,7 @@ pub use controls::toggle::{
     ToggleStyleKey,
 };
 pub use elg_media::{FeedSender, VideoFeed};
+pub use elg_platform::PointerSource;
 pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
 pub use environment::prop::{IntoProp, Number, Prop};

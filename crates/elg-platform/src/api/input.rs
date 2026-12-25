@@ -57,6 +57,15 @@ pub enum PointerButton {
     Other,
 }
 
+/// What kind of pointing device produced a pointer event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum PointerSource {
+    #[default]
+    Mouse,
+    Touch,
+    Pen,
+}
+
 /// Where a gesture that comes in steps is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GesturePhase {
@@ -133,6 +142,7 @@ pub enum InputEvent {
     PointerMoved {
         position: (f32, f32),
         modifiers: Modifiers,
+        source: PointerSource,
     },
     PointerButton {
         pressed: bool,
@@ -142,6 +152,14 @@ pub enum InputEvent {
         /// its press said.
         clicks: u32,
         modifiers: Modifiers,
+        source: PointerSource,
+    },
+    /// An active press was cancelled by the system (for example a touch interrupted by a system
+    /// gesture or focus loss) without a release.
+    PointerCancel {
+        position: (f32, f32),
+        button: PointerButton,
+        source: PointerSource,
     },
     /// The pointer left the window.
     PointerLeft,
