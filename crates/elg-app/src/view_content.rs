@@ -244,6 +244,7 @@ impl ViewContent {
 
         self.mount = None;
         self.events = None;
+        self.layer = None;
         self.wake_at = None;
         self.access = None;
         self.tree = TreeRef::new();
