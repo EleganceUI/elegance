@@ -375,8 +375,6 @@ impl FloatingLayer {
         }
     }
 
-    /// Gives the window's focus to the layer: while a menu is open the keys are its, not those of
-    /// the view that had focus.
     /// Whether something is in front of all that the window shows.
     pub(crate) fn has_sheet(&self) -> bool {
         self.0.panels.borrow().iter().any(|panel| panel.full_window)
@@ -386,6 +384,8 @@ impl FloatingLayer {
         *self.0.focus.borrow_mut() = focus;
     }
 
+    /// Gives the window's focus to the layer: while a menu is open the keys are its, not those of
+    /// the view that had focus.
     fn take_focus_for_menus(&self) {
         let focus = self.0.focus.borrow().clone();
         let Some(focus) = focus else {
