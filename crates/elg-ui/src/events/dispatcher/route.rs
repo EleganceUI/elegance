@@ -72,8 +72,8 @@ fn window_top(tree: &TreeRef, element: ElementId) -> ElementId {
 }
 
 /// The handlers of `from` and of what is around it, up to `end`, which are in `place`, and those of `end` and of what is
-/// around that. From the top of a popover it goes on with the layer that shows it, which closes it with Escape, and then
-/// with the view that opened it.
+/// around that. From the top of a popover it goes on with the layer that closes it with Escape, which is that of the
+/// window also for one that a container shows, and then with the view that opened it.
 fn climb(
     tree: &TreeRef,
     from: ElementId,
@@ -109,12 +109,11 @@ fn climb(
             targets.extend(target_in(id, place));
         }
 
-        let opener = parent
-            .and_then(|parent| FloatingLayer::of_window(tree, parent))
-            .and_then(|layer| layer.opener_of(id));
+        let layer = parent.and_then(|parent| FloatingLayer::of_window(tree, parent));
+        let opener = layer.as_ref().and_then(|layer| layer.opener_of(id));
 
         if opener.is_some()
-            && let Some(layer) = parent
+            && let Some(layer) = layer.and_then(|layer| layer.closer())
         {
             if !layers.contains(&layer) {
                 inside.extend(target_in(layer, place));

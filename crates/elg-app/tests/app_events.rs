@@ -12,8 +12,9 @@ use elg_paint::Color;
 use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_ui::{
-    EventExt, FloatingExt, FloatingOptions, IntoView, KeyKind, Menu, MenuButton, MenuItem,
-    PointerKind, Rectangle, ShapeExt, TextField, View, ViewExt,
+    EventExt, FloatingBoundary, FloatingContainerExt, FloatingExt, FloatingOptions, IntoView,
+    KeyKind, Menu, MenuButton, MenuItem, PointerKind, Rectangle, ShapeExt, TextField, View,
+    ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -362,9 +363,15 @@ fn escape_closes_a_popover_before_the_views_around_its_opener_hear_of_it() {
 
     let _one = one_at_a_time();
 
-    for popups in [true, false] {
+    // In a window of its own, in the window, and in a part of that which shows what floats in it.
+    for (popups, container) in [(true, false), (false, false), (false, true)] {
         let heard = Heard::default();
         let shown = State::new(false);
+        let boundary = if container {
+            FloatingBoundary::Container
+        } else {
+            FloatingBoundary::default()
+        };
         let view = Rectangle
             .fill(Color::hex(0xFF3B30))
             .frame(50.0, 20.0)
@@ -376,9 +383,18 @@ fn escape_closes_a_popover_before_the_views_around_its_opener_hear_of_it() {
                         .frame(100.0, 24.0)
                         .focusable(true)
                 },
-                FloatingOptions::default(),
+                FloatingOptions {
+                    boundary,
+                    ..FloatingOptions::default()
+                },
             )
-            .on_key(on(&heard, Key::Escape, "around the opener", true));
+            .on_key(on(&heard, Key::Escape, "around the opener", true))
+            .frame(300.0, 200.0);
+        let view = if container {
+            view.floating_container()
+        } else {
+            view
+        };
 
         run_where(
             popups,
@@ -392,8 +408,10 @@ fn escape_closes_a_popover_before_the_views_around_its_opener_hear_of_it() {
             },
         );
 
-        assert!(!shown.get(), "popovers are windows: {popups}");
-        assert_eq!(*heard.borrow(), [""; 0], "popovers are windows: {popups}");
+        let how = format!("popovers are windows: {popups}, in a container: {container}");
+
+        assert!(!shown.get(), "{how}");
+        assert_eq!(*heard.borrow(), [""; 0], "{how}");
     }
 }
 

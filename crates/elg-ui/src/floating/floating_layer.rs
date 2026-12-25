@@ -440,6 +440,13 @@ impl FloatingLayer {
         })
     }
 
+    /// The element of the layer that closes what is shown here: that of the window, also for what a container shows.
+    pub(crate) fn closer(&self) -> Option<ElementId> {
+        let window = self.0.window.borrow();
+
+        window.as_ref().unwrap_or(self).0.id.get()
+    }
+
     /// The view that the panel whose top is `element` was opened for, where a key that nothing in the panel takes goes
     /// on: none for a menu, which has all keys, and for a sheet, which is not about one view.
     pub(crate) fn opener_of(&self, element: ElementId) -> Option<ElementId> {
