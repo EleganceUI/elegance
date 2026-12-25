@@ -129,6 +129,19 @@ impl EventHandler for KeyHandler {
     }
 }
 
+struct KeepsFocusHandler;
+
+impl EventHandler for KeepsFocusHandler {
+    fn focus_role(&self) -> FocusRole {
+        FocusRole::KeepsOnPress
+    }
+}
+
+/// Lets a press on the view or inside it leave focus where it is, though Tab comes to what is in it.
+pub(crate) fn keeps_focus_on_press(view: View) -> View {
+    handled(view, |_| handler_ref(KeepsFocusHandler))
+}
+
 struct CommandHandler {
     action: Rc<dyn Fn(&str) -> bool>,
 }

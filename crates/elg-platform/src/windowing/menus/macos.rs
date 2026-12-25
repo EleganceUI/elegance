@@ -1,15 +1,16 @@
 //! The app's menus as the main menu of AppKit, which the menu bar of the screen shows. An item that the app is told
 //! of sends `chosen:` to an object of this module with its id as its tag; one that AppKit does by itself
 //! (`MenuEntry::by_system`) sends its own action up the responder chain, as the menus of Xcode's template do. The
-//! keys of an item's shortcut are its key equivalent: AppKit chooses the item for them before the window sees them.
+//! keys of an item's shortcut are its key equivalent: AppKit chooses the item for them before the window sees them,
+//! unless the app has them first (`MenuEntry::app_has_keys_first`): then the menus only show them.
 
 use crate::{Key, MenuEntry, MenuShortcut, SystemMenuRole, app_item_title};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEventModifierFlags, NSMenu,
-    NSMenuItem, NSRunningApplication,
+    NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSEventModifierFlags,
+    NSMenu, NSMenuItem, NSRunningApplication,
 };
 use objc2_foundation::NSString;
 use std::cell::OnceCell;
@@ -33,6 +34,89 @@ define_class!(
 
     unsafe impl NSObjectProtocol for MenuTarget {}
 );
+
+/// The keys of an item as AppKit matches them: the character that the key has without modifiers, and those.
+type KeyEquivalent = (String, NSEventModifierFlags);
+
+define_class!(
+    /// The main menu, which is asked for the keys of all menus in it before the window that has the keyboard is given a
+    /// key. It says no to those that the app has first, so that they come to the window.
+    // SAFETY: NSMenu has no rules for a subclass, and this has no `Drop`.
+    #[unsafe(super(NSMenu))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "ElgMenuBar"]
+    #[ivars = Vec<KeyEquivalent>]
+    struct MainMenu;
+
+    impl MainMenu {
+        #[unsafe(method(performKeyEquivalent:))]
+        fn perform_key_equivalent(&self, event: &NSEvent) -> bool {
+            // SAFETY: the method of NSMenu, with what it was called with.
+            !self.is_for_the_app(event) && unsafe { msg_send![super(self), performKeyEquivalent: event] }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for MainMenu {}
+);
+
+impl MainMenu {
+    fn new(mtm: MainThreadMarker, keys_of_the_app: Vec<KeyEquivalent>) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(keys_of_the_app);
+
+        // SAFETY: `init` of NSMenu, on an object of a subclass that needs no more than its ivars.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    fn is_for_the_app(&self, event: &NSEvent) -> bool {
+        let held = event.modifierFlags()
+            & (NSEventModifierFlags::Command
+                | NSEventModifierFlags::Control
+                | NSEventModifierFlags::Option
+                | NSEventModifierFlags::Shift);
+        let text = |text: Option<Retained<NSString>>| text.map(|text| text.to_string());
+        let key = key_of(
+            text(event.charactersByApplyingModifiers(NSEventModifierFlags::empty())),
+            text(event.charactersIgnoringModifiers()),
+        );
+
+        key.is_some_and(|key| {
+            self.ivars()
+                .iter()
+                .any(|(of_the_app, with)| *of_the_app == key && *with == held)
+        })
+    }
+}
+
+/// The key of an event as a key equivalent says it: what it types without modifiers, `plain`, unless it has one of
+/// AppKit's own characters, which it says with `named`. Those are for the keys that type nothing, as the arrows and F5, of
+/// which `plain` is a control character.
+fn key_of(plain: Option<String>, named: Option<String>) -> Option<String> {
+    let is_named = |key: &String| {
+        key.chars()
+            .next()
+            .is_some_and(|first| ('\u{F700}'..='\u{F7FF}').contains(&first))
+    };
+
+    named.filter(is_named).or(plain)
+}
+
+/// The keys of the items that the app has first.
+fn keys_of_the_app(menus: &[MenuEntry], keys: &mut Vec<KeyEquivalent>) {
+    for entry in menus {
+        if entry.app_has_keys_first
+            && let Some(shortcut) = entry.shortcut
+        {
+            let (key, held) = key_equivalent(shortcut);
+
+            // A key that AppKit has no character for is in no menu, and would be that of any other such event.
+            if !key.is_empty() {
+                keys.push((key, held));
+            }
+        }
+
+        keys_of_the_app(&entry.submenu, keys);
+    }
+}
 
 impl MenuTarget {
     fn new(mtm: MainThreadMarker) -> Retained<Self> {
@@ -63,7 +147,11 @@ pub(super) fn set(menus: &[MenuEntry]) {
         target: &target,
         name: &name,
     };
-    let bar = NSMenu::new(mtm);
+    let mut keys = Vec::new();
+
+    keys_of_the_app(menus, &mut keys);
+
+    let bar = MainMenu::new(mtm, keys);
 
     bar.setAutoenablesItems(false);
 
@@ -207,7 +295,7 @@ fn system_action(role: SystemMenuRole) -> Option<Sel> {
 }
 
 /// The key equivalent of a shortcut: the character that AppKit matches, and the modifiers held with it.
-fn key_equivalent(shortcut: MenuShortcut) -> (String, NSEventModifierFlags) {
+fn key_equivalent(shortcut: MenuShortcut) -> KeyEquivalent {
     let function = |code: u32| char::from_u32(code).map(String::from).unwrap_or_default();
     let key = match shortcut.key {
         Key::Letter(c) => c.to_lowercase().collect(),
@@ -249,6 +337,50 @@ fn key_equivalent(shortcut: MenuShortcut) -> (String, NSEventModifierFlags) {
 mod tests {
     use super::*;
     use crate::Modifiers;
+
+    #[test]
+    fn a_key_that_types_nothing_is_the_character_that_its_shortcut_has() {
+        let of = |key| {
+            let shortcut = MenuShortcut {
+                key,
+                modifiers: Modifiers::default(),
+            };
+
+            Some(key_equivalent(shortcut).0)
+        };
+        let text = |text: &str| Some(text.to_owned());
+
+        // What AppKit says of each key with Command, without its modifiers and ignoring them.
+        for (key, plain, named) in [
+            (Key::Function(5), "\u{10}", "\u{F708}"),
+            (Key::Up, "\u{1e}", "\u{F700}"),
+            (Key::Delete, "\u{7f}", "\u{F728}"),
+            (Key::Home, "\u{1}", "\u{F729}"),
+            (Key::PageDown, "\u{c}", "\u{F72D}"),
+            (Key::Backspace, "\u{8}", "\u{7f}"),
+            (Key::Tab, "\t", "\u{19}"),
+            (Key::Letter('N'), "n", "N"),
+        ] {
+            assert_eq!(key_of(text(plain), text(named)), of(key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_no_menu_can_have_is_not_one_that_the_app_has_first() {
+        let entry = |key| MenuEntry {
+            app_has_keys_first: true,
+            shortcut: Some(MenuShortcut {
+                key,
+                modifiers: Modifiers::default(),
+            }),
+            ..MenuEntry::default()
+        };
+        let mut keys = Vec::new();
+
+        keys_of_the_app(&[entry(Key::Menu), entry(Key::Function(5))], &mut keys);
+
+        assert_eq!(keys.len(), 1);
+    }
 
     #[test]
     fn a_shortcut_of_punctuation_is_the_character_without_shift_and_shift_in_the_mask() {

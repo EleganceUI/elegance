@@ -193,9 +193,12 @@ pub use menus::menu::{
     MenuStyleKey, PlainMenuStyle, Submenu,
 };
 pub use menus::menu_bar::{
-    KeyboardShortcut, MenuBar, MenuBarItem, MenuItemShown, MenuRequest, MenuRole, MenuSource,
-    edit_key, find_menu_item, match_shortcut, menu_bar_view, resolve_menus, shortcut_text,
-    standard_shortcut,
+    KeyboardShortcut, MenuBar, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarView,
+    MenuItemShown, MenuRequest, MenuRole, MenuSource, edit_key, find_menu_item, match_shortcut,
+    menu_bar_view, resolve_menus, shortcut_text, standard_shortcut,
+};
+pub use menus::menu_bar_style::{
+    DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
 };
 pub use menus::menu_picker::MenuPickerStyle;
 pub use navigation::navigation_style::{

@@ -37,7 +37,7 @@ impl Run<'_> {
 
         self.native_menus = Given {
             revision: Some(revision),
-            source: Some(bar.current_source()),
+            source: Some(bar.native_source()),
         };
     }
 

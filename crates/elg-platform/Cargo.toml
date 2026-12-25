@@ -194,6 +194,12 @@ name = "title_bar_smoke"
 harness = false
 required-features = ["system"]
 
+# Whose the keys are that the menus show, on macOS: one program, on the main thread.
+[[test]]
+name = "menu_keys"
+harness = false
+required-features = ["system"]
+
 [[test]]
 name = "resize_smoke"
 harness = false

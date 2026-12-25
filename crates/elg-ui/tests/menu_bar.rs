@@ -5,11 +5,33 @@ mod common;
 use common::Window;
 use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_ui::{
-    IntoView, KeyboardShortcut, MenuBar, MenuBarItem, MenuRequest, MenuRole, MenuSource,
-    find_menu_item, match_shortcut, resolve_menus, shortcut_text, window_layer,
+    EnvironmentExt, EventExt, HStack, If, IntoView, KeyBinding, KeySequence, KeyboardShortcut,
+    Keymap, MenuBar, MenuBarConfiguration, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarStyle,
+    MenuBarTitleConfiguration, MenuBarView, MenuRequest, MenuRole, MenuSource, Prop, Rectangle,
+    VStack, View, ViewExt, find_menu_item, match_shortcut, resolve_menus, shortcut_text,
+    window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+/// The items of the menus that are open.
+fn rows(window: &Window) -> Vec<elg_ui::ElementId> {
+    fn walk(window: &Window, id: elg_ui::ElementId, found: &mut Vec<elg_ui::ElementId>) {
+        if window.tree.name(id) == Some("MenuItem") {
+            found.push(id);
+        }
+
+        for child in window.tree.children(id) {
+            walk(window, child, found);
+        }
+    }
+
+    let mut found = Vec::new();
+
+    walk(window, window.root, &mut found);
+
+    found
+}
 
 fn source(items: Vec<MenuBarItem>) -> MenuSource {
     Rc::new(items)
@@ -230,6 +252,139 @@ fn choosing_an_item_runs_its_action_and_flips_its_mark_and_says_what_a_role_asks
 }
 
 #[test]
+fn an_item_for_a_command_shows_the_first_keys_that_the_keymap_has_for_it_now() {
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let bind = |keys: &str, command: &'static str| {
+        KeyBinding::new(keys.parse::<KeySequence>().unwrap(), command)
+    };
+    let entries = || {
+        bar.native_menus()[0]
+            .submenu
+            .iter()
+            .map(|entry| (entry.shortcut_text.clone(), entry.shortcut.is_some()))
+            .collect::<Vec<_>>()
+    };
+    let text = |keys: &str| keys.parse::<KeySequence>().unwrap().text();
+
+    bar.set_standard(false);
+    bar.set(vec![MenuBarItem::new("File").submenu([
+        // It has the keys of its command, and not those of its role.
+        MenuBarItem::of_role(MenuRole::Undo).command("undo"),
+        MenuBarItem::new("Save All").command("save-all"),
+        MenuBarItem::new("Export").command("export"),
+    ])]);
+    keymap.set_defaults(vec![
+        bind("f7", "undo"),
+        bind("f8", "undo"),
+        bind("ctrl-k s", "save-all"),
+    ]);
+    bar.set_keymap(&keymap);
+
+    // Several keys are shown as text, but no system has a shortcut of them.
+    assert_eq!(
+        entries(),
+        [
+            ("F7".to_owned(), true),
+            (text("ctrl-k s"), false),
+            (String::new(), false)
+        ]
+    );
+
+    let before = bar.revision();
+
+    keymap.set_own(vec![bind("ctrl-e", "export"), bind("f9", "undo")]);
+
+    assert_ne!(bar.revision(), before);
+    assert_eq!(entries()[0], ("F9".to_owned(), true));
+    assert_eq!(entries()[2], (text("ctrl-e"), true));
+
+    // The keymap does the command for its keys, and not the item as well.
+    assert!(!bar.choose_shortcut(&KeyboardShortcut {
+        key: Key::Function(9),
+        modifiers: Modifiers::default()
+    }));
+
+    let shown = bar.current_source();
+
+    bar.choose(&shown, 3);
+
+    assert_eq!(
+        bar.take_requests(),
+        [MenuRequest::Command("save-all".into())]
+    );
+}
+
+#[test]
+fn the_app_has_the_keys_first_that_its_keymap_has_something_for() {
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let key = |letter| KeyboardShortcut::primary(Key::Letter(letter));
+
+    bar.set_standard(false);
+    bar.set(vec![MenuBarItem::new("File").submenu([
+        MenuBarItem::new("New").command("new"),
+        MenuBarItem::new("Open").shortcut(key('O')).action(|| {}),
+        MenuBarItem::new("Print").shortcut(key('P')).action(|| {}),
+        MenuBarItem::of_role(MenuRole::CloseWindow),
+        MenuBarItem::of_role(MenuRole::Minimize).shortcut(key('M')),
+    ])]);
+    keymap.set_defaults(vec![
+        KeyBinding::new(key('N'), "new"),
+        KeyBinding::new([key('O'), key('F')], "open-folder"),
+        KeyBinding::new(key('W'), "close-tab").context("tabs".parse().unwrap()),
+    ]);
+    bar.set_keymap(&keymap);
+
+    let first: Vec<bool> = bar.native_menus()[0]
+        .submenu
+        .iter()
+        .map(|entry| entry.app_has_keys_first)
+        .collect();
+
+    assert_eq!(first, [true, true, false, true, false]);
+}
+
+#[test]
+fn a_command_that_is_chosen_in_the_bar_is_for_the_view_that_had_focus() {
+    let done: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let (field, around) = (done.clone(), done.clone());
+    let bar = MenuBar::new();
+    let content = elg_ui::TextField::new("Name", elg_reactive::State::new(String::new()))
+        .frame(200.0, 24.0)
+        .on_command("clear", move || field.borrow_mut().push("the field"))
+        .on_command("save", move || around.borrow_mut().push("around it"));
+
+    bar.set_standard(false);
+    bar.set(vec![
+        MenuBarItem::new("File").submenu([MenuBarItem::new("Clear").command("clear")]),
+    ]);
+
+    let mut window = Window::sized(window_layer(bar.wrap(content)), 300.0, 200.0);
+
+    window.frame();
+    window.relayout();
+    // The field is in the middle of what the bar leaves.
+    window.click(150.0, 115.0);
+    assert!(window.focus.accepts_text_input());
+
+    window.click(10.0, 10.0);
+    window.frame();
+    window.relayout();
+
+    let item = window.tree.frame(rows(&window)[0]).unwrap();
+
+    window.click(item.x + 5.0, item.y + 5.0);
+    window.frame();
+
+    let asked = bar.take_requests();
+
+    assert_eq!(asked, [MenuRequest::Command("clear".into())]);
+    window.events.command("clear");
+    assert_eq!(*done.borrow(), ["the field"]);
+}
+
+#[test]
 fn the_bar_has_a_button_for_each_menu_and_choosing_in_one_runs_the_item() {
     let ran = Rc::new(Cell::new(0));
     let counted = ran.clone();
@@ -260,24 +415,6 @@ fn the_bar_has_a_button_for_each_menu_and_choosing_in_one_runs_the_item() {
     window.click(10.0, 10.0);
     window.frame();
     window.relayout();
-
-    fn rows(window: &Window) -> Vec<elg_ui::ElementId> {
-        fn walk(window: &Window, id: elg_ui::ElementId, found: &mut Vec<elg_ui::ElementId>) {
-            if window.tree.name(id) == Some("MenuItem") {
-                found.push(id);
-            }
-
-            for child in window.tree.children(id) {
-                walk(window, child, found);
-            }
-        }
-
-        let mut found = Vec::new();
-
-        walk(window, window.root, &mut found);
-
-        found
-    }
 
     let open = rows(&window);
 
@@ -329,4 +466,312 @@ fn an_item_that_the_system_can_do_is_left_to_it_only_where_the_app_has_no_action
 
     assert!(window.submenu[0].by_system);
     assert!(!window.submenu[1].by_system);
+}
+
+#[test]
+fn an_app_says_who_shows_its_menus_and_then_nobody_else_does() {
+    let titles = |bar: &MenuBar| -> Vec<String> {
+        bar.native_menus()
+            .into_iter()
+            .map(|menu| menu.title)
+            .collect()
+    };
+
+    for (placement, for_the_system, beside_the_system, alone) in [
+        (MenuBarPlacement::Automatic, true, false, true),
+        (MenuBarPlacement::Native, true, false, false),
+        (MenuBarPlacement::InWindow, false, true, true),
+        (MenuBarPlacement::Hidden, false, false, false),
+    ] {
+        let bar = MenuBar::new();
+
+        bar.set_standard(false);
+        bar.set(vec![
+            MenuBarItem::new("Tools").submenu([MenuBarItem::new("Run")]),
+        ]);
+        bar.set_placement(placement);
+
+        assert_eq!(titles(&bar) == ["Tools"], for_the_system, "{placement:?}");
+        assert_eq!(titles(&bar).is_empty(), !for_the_system, "{placement:?}");
+        assert_eq!(bar.is_in_window(true), beside_the_system, "{placement:?}");
+        assert_eq!(bar.is_in_window(false), alone, "{placement:?}");
+
+        // The bar of the screen on macOS is there all the same, with what every app has.
+        bar.set_standard(true);
+
+        let has_screen = elg_core::Os::current() == elg_core::Os::MacOs;
+
+        assert_eq!(
+            titles(&bar).contains(&"Edit".to_owned()),
+            has_screen,
+            "{placement:?}"
+        );
+        assert_eq!(
+            titles(&bar).contains(&"Tools".to_owned()),
+            for_the_system,
+            "{placement:?}"
+        );
+    }
+}
+
+/// Has room around the bar, and each title as wide as it is told, with a line under it while its menu is open.
+struct Wide(f32);
+
+impl MenuBarStyle for Wide {
+    fn make_body(&self, bar: MenuBarConfiguration) -> View {
+        assert!(bar.is_placed());
+
+        bar.titles().padding(7.0)
+    }
+
+    fn make_title(&self, title: MenuBarTitleConfiguration) -> View {
+        let state = title.clone();
+
+        // Under the title, a line that is there while its menu is open.
+        VStack::new()
+            .spacing(0.0)
+            .child(title.label().frame(self.0, 20.0))
+            .child(If::new(
+                Prop::from_fn(move || state.is_open()),
+                Rectangle.frame(self.0, 2.0),
+            ))
+            .into_view()
+    }
+}
+
+#[test]
+fn an_app_places_the_bar_in_its_own_title_bar_and_draws_it_as_it_likes() {
+    let ran = Rc::new(Cell::new(0));
+    let counted = ran.clone();
+    let bar = MenuBar::new();
+
+    bar.set_standard(false);
+    bar.set_placement(MenuBarPlacement::Hidden);
+    bar.set_style(Wide(50.0));
+    bar.set(vec![
+        MenuBarItem::new("File")
+            .submenu([MenuBarItem::new("Open").action(move || counted.set(counted.get() + 1))]),
+        MenuBarItem::new("Edit").submenu([MenuBarItem::new("Copy")]),
+    ]);
+
+    let title_bar = HStack::new()
+        .spacing(0.0)
+        .child(Rectangle.frame(80.0, 34.0))
+        .child(MenuBarView::new())
+        .into_view()
+        .environment::<MenuBarKey>(Some(bar));
+    let mut window = Window::sized(window_layer(title_bar), 400.0, 200.0);
+    let titles = |window: &Window| -> Vec<(f32, f32, f32)> {
+        window
+            .focus
+            .order(window.root)
+            .into_iter()
+            .map(|id| window.tree.frame(id).unwrap())
+            .map(|frame| (frame.x, frame.width, frame.height))
+            .collect()
+    };
+
+    window.frame();
+    window.relayout();
+    // Beside what the app has there, inside the room that the style gives.
+    assert_eq!(titles(&window), [(87.0, 50.0, 20.0), (137.0, 50.0, 20.0)]);
+
+    window.click(100.0, 17.0);
+    window.frame();
+    window.relayout();
+
+    let open = rows(&window);
+    let item = window.tree.frame(open[0]).unwrap();
+
+    assert_eq!(open.len(), 1);
+    assert_eq!(titles(&window)[0], (87.0, 50.0, 22.0));
+
+    window.click(item.x + 5.0, item.y + 5.0);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(ran.get(), 1);
+    assert_eq!(titles(&window)[0], (87.0, 50.0, 20.0));
+}
+
+#[test]
+fn an_item_for_the_settings_with_a_command_is_there_on_every_system() {
+    let titles = |menus: Vec<MenuBarItem>| -> Vec<String> {
+        resolve_menus(&source(menus), false)[0]
+            .submenu
+            .iter()
+            .map(|item| item.title.clone())
+            .collect()
+    };
+
+    assert_eq!(
+        titles(vec![MenuBarItem::new("File").submenu([
+            MenuBarItem::of_role(MenuRole::Settings).command("settings"),
+            MenuBarItem::of_role(MenuRole::About).command("about"),
+        ])])
+        .len(),
+        2
+    );
+    // One that does nothing is not.
+    assert!(
+        titles(vec![
+            MenuBarItem::new("File").submenu([MenuBarItem::of_role(MenuRole::Settings)])
+        ])
+        .is_empty()
+    );
+}
+
+#[test]
+fn another_keymap_counts_as_a_change_however_often_it_was_changed_itself() {
+    let bar = MenuBar::new();
+    let (often, once) = (Keymap::new(), Keymap::new());
+
+    for _ in 0..5 {
+        often.set_own(Vec::new());
+    }
+
+    once.set_own(Vec::new());
+
+    let mut last = bar.revision();
+
+    for keymap in [&often, &once, &often, &once] {
+        bar.set_keymap(keymap);
+
+        assert!(bar.revision() > last);
+        last = bar.revision();
+        keymap.set_own(Vec::new());
+
+        assert!(bar.revision() > last);
+        last = bar.revision();
+    }
+}
+
+#[test]
+fn the_keys_of_the_screen_are_the_apps_first_where_its_menus_are_in_the_window() {
+    if elg_core::Os::current() != elg_core::Os::MacOs {
+        return;
+    }
+
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let ran = Rc::new(Cell::new(0));
+    let counted = ran.clone();
+    let key = |letter| KeyboardShortcut::primary(Key::Letter(letter));
+
+    bar.set_placement(MenuBarPlacement::InWindow);
+    bar.set(vec![
+        MenuBarItem::new("Tabs").submenu([MenuBarItem::new("Merge")
+            .shortcut(key('M'))
+            .action(move || counted.set(counted.get() + 1))]),
+    ]);
+    keymap.set_defaults(vec![
+        KeyBinding::new(key('W'), "close-tab").context("tabs".parse().unwrap()),
+    ]);
+    bar.set_keymap(&keymap);
+
+    fn first(menus: &[elg_platform::MenuEntry], letter: char) -> Vec<bool> {
+        menus
+            .iter()
+            .flat_map(|entry| {
+                let own = entry
+                    .shortcut
+                    .filter(|shortcut| {
+                        shortcut.key == Key::Letter(letter)
+                            && shortcut.modifiers == elg_platform::primary_modifier()
+                    })
+                    .map(|_| entry.app_has_keys_first);
+
+                own.into_iter().chain(first(&entry.submenu, letter))
+            })
+            .collect()
+    }
+
+    let menus = bar.native_menus();
+
+    assert_eq!(first(&menus, 'M'), [true]);
+    assert_eq!(first(&menus, 'W'), [true]);
+    assert_eq!(first(&menus, 'H'), [false]);
+
+    // The menus in the window have a key before those of the screen, which have it where nothing else does.
+    assert!(bar.choose_shortcut(&key('M')));
+    assert_eq!(ran.get(), 1);
+    assert_eq!(bar.take_requests(), []);
+    assert!(bar.choose_shortcut(&key('W')));
+    assert_eq!(bar.take_requests(), [MenuRequest::CloseWindow]);
+}
+
+#[test]
+fn what_is_chosen_in_one_window_is_asked_of_that_and_not_of_another() {
+    let bar = MenuBar::new();
+
+    bar.set_standard(false);
+    bar.set(vec![MenuBarItem::new("Window").submenu([
+        MenuBarItem::of_role(MenuRole::Minimize),
+        MenuBarItem::new("Save").command("save"),
+    ])]);
+
+    let (one, other) = (bar.for_window(), bar.for_window());
+
+    one.choose(&one.current_source(), 2);
+    other.choose(&other.current_source(), 3);
+
+    assert_eq!(one.take_requests(), [MenuRequest::Minimize]);
+    assert_eq!(other.take_requests(), [MenuRequest::Command("save".into())]);
+    assert_eq!(bar.take_requests(), []);
+}
+
+#[test]
+fn a_menu_in_the_window_opens_with_the_keys_that_a_command_was_given_since() {
+    let bar = MenuBar::new();
+    let keymap = Keymap::new();
+    let bind = |keys: &str| KeyBinding::new(keys.parse::<KeySequence>().unwrap(), "save");
+
+    bar.set_standard(false);
+    bar.set(vec![
+        MenuBarItem::new("File").submenu([MenuBarItem::new("Save").command("save")]),
+    ]);
+    keymap.set_defaults(vec![bind("f5")]);
+    bar.set_keymap(&keymap);
+
+    let view = MenuBarView::new()
+        .into_view()
+        .environment::<MenuBarKey>(Some(bar));
+    let mut window = Window::sized(window_layer(view), 300.0, 200.0);
+    // What is said of the item, or drawn in it.
+    let shows = |window: &Window, keys: &str| {
+        elg_ui::build_accessibility_tree(
+            &window.tree,
+            window.root,
+            "Test",
+            elg_geometry::Size::new(300.0, 200.0),
+            window.focus.focused(),
+        )
+        .nodes
+        .iter()
+        .any(|node| format!("{:?}", node.info).contains(keys))
+    };
+
+    window.frame();
+    window.relayout();
+
+    let title = window.focus.order(window.root)[0];
+    let title = window.tree.frame(title).unwrap();
+    let click = |window: &mut Window| {
+        window.click(title.x + 5.0, title.y + 5.0);
+        window.frame();
+        window.relayout();
+    };
+
+    click(&mut window);
+    assert!(shows(&window, "F5"));
+
+    click(&mut window);
+    assert!(!shows(&window, "F5"));
+
+    keymap.set_own(vec![bind("f6")]);
+    window.frame();
+    window.relayout();
+    click(&mut window);
+
+    assert!(shows(&window, "F6"));
 }

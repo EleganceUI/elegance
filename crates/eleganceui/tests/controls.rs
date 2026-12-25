@@ -291,6 +291,31 @@ fn window_controls_are_made_by_name_and_are_nothing_outside_a_window_with_no_tit
 }
 
 #[test]
+fn the_menu_bar_of_the_app_is_placed_by_name() {
+    let bar = || {
+        elg! {
+            HStack(spacing: 0) {
+                MenuBarView()
+            }
+        }
+        .into_view()
+    };
+    let menus = MenuBar::new();
+
+    menus.set_standard(false);
+    menus.set(vec![
+        MenuBarItem::new("File").submenu([MenuBarItem::new("Open").action(|| {})]),
+    ]);
+
+    // Outside of an app there is none, and with one it has its place.
+    assert_eq!(size_of(bar()), (0.0, 0.0));
+    assert_ne!(
+        size_of(bar().environment::<MenuBarKey>(Some(menus))),
+        (0.0, 0.0)
+    );
+}
+
+#[test]
 fn styled_text_is_made_of_runs_and_strings_and_is_as_wide_as_the_text_it_says() {
     let styled = elg! {
         StyledText([

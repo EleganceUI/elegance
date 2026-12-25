@@ -13,8 +13,9 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_ui::{
     EventExt, FloatingBoundary, FloatingContainerExt, FloatingExt, FloatingOptions, IntoView,
-    KeyBinding, KeyKind, KeySequence, KeyTaken, Keymap, Menu, MenuButton, MenuItem, PointerKind,
-    Rectangle, ShapeExt, TextField, View, ViewExt,
+    KeyBinding, KeyKind, KeySequence, KeyTaken, Keymap, Menu, MenuBarItem, MenuBarPlacement,
+    MenuBarView, MenuButton, MenuItem, MenuRole, PointerKind, Rectangle, ShapeExt, TextField,
+    VStack, View, ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -56,6 +57,10 @@ impl WindowContent for Scripted {
 
     fn attach_events(&mut self, events: &AppEvents) {
         self.inner.attach_events(events);
+    }
+
+    fn attach_menu_bar(&mut self, bar: &elg_ui::MenuBar, app: &AppHandle, drawn: bool) {
+        self.inner.attach_menu_bar(bar, app, drawn);
     }
 
     fn key_taken(&self) -> KeyTaken {
@@ -114,6 +119,8 @@ fn run_where(
 
     h.control.popups_supported.set(popups);
     h.app.set_fonts(test_fonts());
+    // Only the menus that a test gives, on macOS too.
+    h.app.standard_menus(false);
     set(&h.app);
 
     let handle: AppHandle = h.app.handle();
@@ -577,6 +584,131 @@ fn shortcuts_work_while_a_popover_or_a_menu_is_open_and_are_for_the_view_that_op
     // Each of them closes the menu that is open.
     assert_eq!(shortcuts_over(true, true), (both.clone(), (2, 2)));
     assert_eq!(shortcuts_over(false, true), (both, (0, 0)));
+}
+
+#[test]
+fn what_is_chosen_in_a_bar_that_the_window_draws_is_for_the_view_that_had_focus() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    for popups in [true, false] {
+        let heard = Heard::default();
+        let (noted, keyed) = (heard.clone(), heard.clone());
+        let view = Rectangle
+            .fill(Color::hex(0xFF3B30))
+            .frame(100.0, 24.0)
+            .focusable(true)
+            .on_command("clear", move || noted.borrow_mut().push("clears"))
+            .on_key(on(&keyed, Key::Letter('C'), "copies", true));
+
+        run_where(
+            popups,
+            |app| {
+                app.menu_bar(vec![
+                    MenuBarItem::new("File").submenu([MenuBarItem::new("Clear").command("clear")]),
+                    MenuBarItem::new("Edit").submenu([MenuBarItem::of_role(MenuRole::Copy)]),
+                ]);
+            },
+            view,
+            |turn, control| {
+                match turn {
+                    // In the middle of what the bar leaves.
+                    4 => click(control, WINDOW, (200.0, 165.0)),
+                    // The first menu, and its first item with Down and Enter.
+                    6 => click(control, WINDOW, (15.0, 10.0)),
+                    // The second one.
+                    16 => click(control, WINDOW, (55.0, 10.0)),
+                    _ => {}
+                }
+
+                if matches!(turn, 11 | 21) {
+                    control.send(key(Key::Down));
+                    control.send(key(Key::Enter));
+                }
+            },
+        );
+
+        assert_eq!(
+            *heard.borrow(),
+            ["clears", "copies"],
+            "menus are windows: {popups}"
+        );
+    }
+}
+
+#[test]
+fn an_app_has_its_menus_where_it_wants_them_though_the_system_would_show_them() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    for (placement, own_place) in [
+        (MenuBarPlacement::InWindow, false),
+        (MenuBarPlacement::Hidden, true),
+    ] {
+        let mut h = Harness::new();
+        let ran = Rc::new(Cell::new(0));
+        let (counted, handle) = (ran.clone(), h.app.handle());
+        let control = h.control.clone();
+        let content: View = if own_place {
+            // At the bottom, in the middle.
+            VStack::new()
+                .spacing(0.0)
+                .child(Rectangle.frame(400.0, 270.0))
+                .child(MenuBarView::new())
+                .into_view()
+        } else {
+            Rectangle.fill(Color::hex(0xFF3B30)).into_view()
+        };
+
+        h.control.shows_menus.set(true);
+        h.app.set_fonts(test_fonts());
+        h.app.standard_menus(false).menu_bar_placement(placement);
+        h.app.menu_bar(vec![MenuBarItem::new("File").submenu([
+            MenuBarItem::new("Say").action(move || {
+                counted.set(counted.get() + 1);
+                handle.quit();
+            }),
+        ])]);
+        h.control.send(Event::Wake);
+        h.app.window(
+            WindowDesc::new("Menus").size(400, 300),
+            Scripted {
+                inner: ViewContent::new(content),
+                turns: 0,
+                act: Box::new(move |turn| {
+                    match turn {
+                        6 if own_place => click(&control, WINDOW, (200.0, 285.0)),
+                        6 => click(&control, WINDOW, (15.0, 10.0)),
+                        14 => {
+                            control.send(key(Key::Down));
+                            control.send(key(Key::Enter));
+                        }
+                        40 => control.send(Event::Quit),
+                        _ => {}
+                    }
+
+                    control.send(Event::Wake);
+                }),
+            },
+        );
+        h.run().expect("the run ends well");
+
+        assert_eq!(ran.get(), 1, "{placement:?}");
+        assert!(
+            h.control
+                .menus
+                .borrow()
+                .iter()
+                .all(|(_, menus)| menus.is_empty()),
+            "{placement:?}: the system has the menus too"
+        );
+    }
 }
 
 #[test]
