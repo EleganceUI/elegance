@@ -175,7 +175,7 @@ impl EventDispatcher {
 
     fn taken_by_shortcut(&mut self, shortcuts: &Shortcuts, place: KeyPlace) {
         self.consumed = true;
-        self.key_taken = if place == KeyPlace::Window {
+        self.key_taken = if place.is_in_window() {
             KeyTaken::ByShortcut
         } else {
             KeyTaken::ByApp
