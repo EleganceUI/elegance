@@ -1,24 +1,23 @@
 //! The menu bar of an app: the menus it gives, as items with titles, shortcuts and actions; what
 //! the platform shows of them; and the bar that is drawn in a window where the system has none.
 
-use crate::controls::button::{ButtonExt, PlainButtonStyle};
 use crate::controls::separator::Separator;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::handlers::{EventExt, keeps_focus_on_press};
-use crate::graphics::decoration::DecorationExt;
 use crate::keymap::{KeySequence, Keymap};
 use crate::layout::modifiers::ViewExt;
 use crate::menus::menu::{Menu, MenuButton, MenuButtonOptions, MenuItem, Submenu};
-use crate::stacks::{HStack, Spacer, VStack};
-use crate::styles::theme::ThemeColor;
-use crate::text::Text;
-use crate::text::font::Font;
+use crate::menus::menu_bar_style::{
+    DefaultMenuBarStyle, MenuBarConfiguration, MenuBarStyle, MenuBarTitleConfiguration,
+    SharedMenuBarStyle,
+};
+use crate::stacks::{HStack, VStack};
 use crate::view::branch::If;
 use crate::view::foreach::ForEach;
 use crate::view::{IntoView, View};
 use elg_core::Os;
-use elg_geometry::EdgeInsets;
 use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_reactive::State;
 use std::cell::{Cell, RefCell};
@@ -638,6 +637,22 @@ pub enum MenuRequest {
     Command(Rc<str>),
 }
 
+/// Who shows the menu bar of an app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MenuBarPlacement {
+    /// The system where it has menus of its own (macOS and Windows), and Elegance at the top of each window where it has
+    /// none.
+    #[default]
+    Automatic,
+    /// The system, and nobody where it has none.
+    Native,
+    /// Elegance, at the top of each window.
+    InWindow,
+    /// Nobody, unless the app has a [`MenuBarView`] somewhere in a window, which Elegance draws. The shortcuts of the items
+    /// work either way.
+    Hidden,
+}
+
 struct BarState {
     /// What the app gave.
     menus: RefCell<Vec<MenuBarItem>>,
@@ -649,6 +664,10 @@ struct BarState {
     /// Where the keys of commands are from.
     keymap: State<Option<Keymap>>,
     macos: bool,
+    placement: Cell<MenuBarPlacement>,
+    /// What the menu bar of the screen has on macOS where the app's menus are not in it.
+    screen: RefCell<Option<MenuSource>>,
+    style: RefCell<SharedMenuBarStyle>,
     /// Whether the system's standard menus are shown with the app's (`standard`).
     standard: Cell<bool>,
     /// Counts the changes to what is shown, the marks included.
@@ -692,6 +711,9 @@ impl MenuBar {
                 shown_checks,
                 keymap,
                 macos,
+                placement: Cell::default(),
+                screen: RefCell::default(),
+                style: RefCell::new(Rc::new(DefaultMenuBarStyle)),
                 standard: Cell::new(macos),
                 revision: Cell::new(0),
             }),
@@ -718,6 +740,35 @@ impl MenuBar {
         if self.state.standard.replace(standard) != standard {
             self.show();
         }
+    }
+
+    /// Who shows the bar. A window that draws it does so from the start.
+    pub fn set_placement(&self, placement: MenuBarPlacement) {
+        if self.state.placement.replace(placement) != placement {
+            self.show();
+        }
+    }
+
+    /// Whether the menus of the app are for the system.
+    fn is_native(&self) -> bool {
+        matches!(
+            self.state.placement.get(),
+            MenuBarPlacement::Automatic | MenuBarPlacement::Native
+        )
+    }
+
+    /// Whether each window has the bar at its top, on a system that shows menus itself or not.
+    pub fn is_in_window(&self, system_shows: bool) -> bool {
+        match self.state.placement.get() {
+            MenuBarPlacement::Automatic => !system_shows,
+            MenuBarPlacement::InWindow => true,
+            MenuBarPlacement::Native | MenuBarPlacement::Hidden => false,
+        }
+    }
+
+    /// How the bar looks where it is drawn in a window. A bar that is there already keeps its look.
+    pub fn set_style(&self, style: impl MenuBarStyle) {
+        *self.state.style.borrow_mut() = Rc::new(style);
     }
 
     /// The keymap whose keys are shown with the items that are for a command.
@@ -755,16 +806,22 @@ impl MenuBar {
     fn show(&self) {
         let state = &self.state;
         let given = state.menus.borrow().clone();
-        let menus = if state.standard.get() && state.macos {
+        // Drawn in a window, the menus are those of any other system.
+        let as_macos = state.macos && self.is_native();
+        let has_standard = state.standard.get() && state.macos;
+        let menus = if has_standard && as_macos {
             super::standard::with_standard(&given)
         } else {
             given
         };
         let source: MenuSource = Rc::new(menus);
 
+        *state.screen.borrow_mut() =
+            (has_standard && !as_macos).then(|| Rc::new(super::standard::with_standard(&[])));
+
         state.checks.borrow_mut().clear();
         *state.source.borrow_mut() = source.clone();
-        state.shown.set(resolve_menus(&source, state.macos));
+        state.shown.set(resolve_menus(&source, as_macos));
         state.shown_checks.set(HashMap::new());
         self.changed();
     }
@@ -776,9 +833,22 @@ impl MenuBar {
         self.state.revision.get() + keymap.map_or(0, |keymap| keymap.revision())
     }
 
-    /// The menus as they are shown, with the marks that choosing gave, for a system that shows them itself.
+    /// The menus as they are shown, with the marks that choosing gave, for a system that shows them itself. Where the bar is
+    /// not for the system there are none, but on macOS, which always has a bar, there are the standard ones.
     pub fn native_menus(&self) -> Vec<elg_platform::MenuEntry> {
         let state = &self.state;
+
+        if !self.is_native() {
+            let keymap = state.keymap.peek();
+            let screen = state.screen.borrow();
+
+            return screen.as_ref().map_or_else(Vec::new, |menus| {
+                let shown = resolve_menus(menus, true);
+
+                super::native::entries(&shown, &HashMap::new(), menus, keymap.as_ref())
+            });
+        }
+
         let shown = elg_reactive::untrack(|| self.with_keys());
         let checks = state.checks.borrow();
         let source = state.source.borrow();
@@ -798,6 +868,13 @@ impl MenuBar {
             state: self.state.clone(),
             requests: Rc::default(),
         }
+    }
+
+    /// The menus that [`native_menus`](Self::native_menus) came from.
+    pub fn native_source(&self) -> MenuSource {
+        let screen = self.state.screen.borrow().clone();
+
+        screen.unwrap_or_else(|| self.current_source())
     }
 
     /// What is asked of the window or the app by what was chosen, since this was last called.
@@ -881,12 +958,13 @@ impl MenuBar {
         true
     }
 
-    /// The bar for the top of a window, and `content` under it.
-    pub fn wrap(&self, content: View) -> View {
+    /// The bar as a window draws it: `placed` where the app has it, or across the top.
+    fn view(&self, placed: bool) -> View {
         let shown = self.state.shown;
         let (menus, choose) = (self.clone(), self.clone());
         let checks = self.state.clone();
-        let bar = menu_bar_view(
+        let style = self.state.style.borrow().clone();
+        let bar = bar_view(
             Prop::from_fn(move || menus.with_keys()),
             Rc::new(move |source: &MenuSource, id| choose.choose(source, id)),
             Rc::new(move |id| {
@@ -911,11 +989,18 @@ impl MenuBar {
 
                 initial(&checks.shown.get(), id).unwrap_or(false)
             }),
+            style,
+            placed,
         );
 
+        If::new(Prop::from_fn(move || !shown.get().is_empty()), bar).into_view()
+    }
+
+    /// The bar for the top of a window, and `content` under it.
+    pub fn wrap(&self, content: View) -> View {
         VStack::new()
             .spacing(0.0)
-            .child(If::new(Prop::from_fn(move || !shown.get().is_empty()), bar))
+            .child(self.view(false))
             .child(
                 content.frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
                     max_width: Some(f32::INFINITY),
@@ -980,11 +1065,56 @@ fn menu_entries(
     Menu::new().children(views).into_view()
 }
 
-/// The bar: a button for each menu, which opens it.
+/// The menu bar that the views below are in the window of.
+pub struct MenuBarKey;
+
+impl EnvironmentKey for MenuBarKey {
+    type Value = Option<MenuBar>;
+
+    const NAME: &'static str = "MenuBar";
+
+    fn default_value(_: &EnvironmentValues) -> Self::Value {
+        None
+    }
+}
+
+/// The menu bar of the app at a place of its own in a window, as in a title bar that the app draws. The app says with
+/// [`MenuBarPlacement::Hidden`] that nobody else shows it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MenuBarView;
+
+#[crate::dot_helpers]
+impl MenuBarView {
+    pub fn new() -> Self {
+        Self
+    }
+}
+
+impl IntoView for MenuBarView {
+    fn into_view(self) -> View {
+        View::component(|| {
+            Environment::<MenuBarKey>::new()
+                .get()
+                .map_or_else(View::empty, |bar| bar.view(true))
+        })
+    }
+}
+
+/// The bar across the top of a window: a button for each menu, which opens it.
 pub fn menu_bar_view(
     menus: Prop<Vec<MenuItemShown>>,
     command: MenuCommand,
     checked: Rc<dyn Fn(u32) -> bool>,
+) -> View {
+    bar_view(menus, command, checked, Rc::new(DefaultMenuBarStyle), false)
+}
+
+fn bar_view(
+    menus: Prop<Vec<MenuItemShown>>,
+    command: MenuCommand,
+    checked: Rc<dyn Fn(u32) -> bool>,
+    style: SharedMenuBarStyle,
+    placed: bool,
 ) -> View {
     let indexed = Prop::from_environment(move |environment| {
         menus
@@ -993,7 +1123,8 @@ pub fn menu_bar_view(
             .enumerate()
             .collect::<Vec<_>>()
     });
-    let bar = HStack::new()
+    let look = style.clone();
+    let titles = HStack::new()
         .spacing(0.0)
         .child(ForEach::new(
             indexed,
@@ -1001,39 +1132,26 @@ pub fn menu_bar_view(
             move |entry: &(usize, MenuItemShown)| {
                 let menu = entry.1.clone();
                 let (command, checked) = (command.clone(), checked.clone());
-                let submenu = menu.submenu.clone();
+                let (submenu, look) = (menu.submenu.clone(), look.clone());
 
-                MenuButton::new(
-                    Text::new(menu.title.clone())
-                        .font(Font::callout())
-                        .into_view()
-                        .padding_insets(EdgeInsets {
-                            top: 4.0,
-                            leading: 10.0,
-                            bottom: 4.0,
-                            trailing: 10.0,
-                        }),
-                    move || menu_entries(&submenu, command.clone(), checked.clone()),
-                )
+                MenuButton::new(menu.title.clone(), move || {
+                    menu_entries(&submenu, command.clone(), checked.clone())
+                })
                 .options(MenuButtonOptions {
                     shows_indicator: false.into_prop(),
                     ..MenuButtonOptions::default()
                 })
+                .look(move |button, open| {
+                    look.make_title(MenuBarTitleConfiguration { button, open })
+                })
                 .into_view()
-                .button_style(PlainButtonStyle)
                 .disabled(!menu.enabled)
             },
         ))
-        .child(Spacer::new())
-        .into_view()
-        .frame_flexible(crate::layout::modifiers::FlexibleFrameOptions {
-            max_width: Some(f32::INFINITY),
-            ..Default::default()
-        })
-        .background(ThemeColor::Surface);
+        .into_view();
 
     // What is chosen is for the view with focus: it keeps that.
-    keeps_focus_on_press(bar)
+    keeps_focus_on_press(style.make_body(MenuBarConfiguration { titles, placed }))
 }
 
 #[cfg(test)]

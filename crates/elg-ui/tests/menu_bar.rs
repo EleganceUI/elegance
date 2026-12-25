@@ -5,9 +5,11 @@ mod common;
 use common::Window;
 use elg_platform::{Key, Modifiers, primary_modifier};
 use elg_ui::{
-    EventExt, IntoView, KeyBinding, KeySequence, KeyboardShortcut, Keymap, MenuBar, MenuBarItem,
-    MenuRequest, MenuRole, MenuSource, ViewExt, find_menu_item, match_shortcut, resolve_menus,
-    shortcut_text, window_layer,
+    EnvironmentExt, EventExt, HStack, If, IntoView, KeyBinding, KeySequence, KeyboardShortcut,
+    Keymap, MenuBar, MenuBarConfiguration, MenuBarItem, MenuBarKey, MenuBarPlacement, MenuBarStyle,
+    MenuBarTitleConfiguration, MenuBarView, MenuRequest, MenuRole, MenuSource, Prop, Rectangle,
+    VStack, View, ViewExt, find_menu_item, match_shortcut, resolve_menus, shortcut_text,
+    window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -464,4 +466,130 @@ fn an_item_that_the_system_can_do_is_left_to_it_only_where_the_app_has_no_action
 
     assert!(window.submenu[0].by_system);
     assert!(!window.submenu[1].by_system);
+}
+
+#[test]
+fn an_app_says_who_shows_its_menus_and_then_nobody_else_does() {
+    let titles = |bar: &MenuBar| -> Vec<String> {
+        bar.native_menus()
+            .into_iter()
+            .map(|menu| menu.title)
+            .collect()
+    };
+
+    for (placement, for_the_system, beside_the_system, alone) in [
+        (MenuBarPlacement::Automatic, true, false, true),
+        (MenuBarPlacement::Native, true, false, false),
+        (MenuBarPlacement::InWindow, false, true, true),
+        (MenuBarPlacement::Hidden, false, false, false),
+    ] {
+        let bar = MenuBar::new();
+
+        bar.set_standard(false);
+        bar.set(vec![
+            MenuBarItem::new("Tools").submenu([MenuBarItem::new("Run")]),
+        ]);
+        bar.set_placement(placement);
+
+        assert_eq!(titles(&bar) == ["Tools"], for_the_system, "{placement:?}");
+        assert_eq!(titles(&bar).is_empty(), !for_the_system, "{placement:?}");
+        assert_eq!(bar.is_in_window(true), beside_the_system, "{placement:?}");
+        assert_eq!(bar.is_in_window(false), alone, "{placement:?}");
+
+        // The bar of the screen on macOS is there all the same, with what every app has.
+        bar.set_standard(true);
+
+        let has_screen = elg_core::Os::current() == elg_core::Os::MacOs;
+
+        assert_eq!(
+            titles(&bar).contains(&"Edit".to_owned()),
+            has_screen,
+            "{placement:?}"
+        );
+        assert_eq!(
+            titles(&bar).contains(&"Tools".to_owned()),
+            for_the_system,
+            "{placement:?}"
+        );
+    }
+}
+
+/// Has room around the bar, and each title as wide as it is told, with a line under it while its menu is open.
+struct Wide(f32);
+
+impl MenuBarStyle for Wide {
+    fn make_body(&self, bar: MenuBarConfiguration) -> View {
+        assert!(bar.is_placed());
+
+        bar.titles().padding(7.0)
+    }
+
+    fn make_title(&self, title: MenuBarTitleConfiguration) -> View {
+        let state = title.clone();
+
+        // Under the title, a line that is there while its menu is open.
+        VStack::new()
+            .spacing(0.0)
+            .child(title.label().frame(self.0, 20.0))
+            .child(If::new(
+                Prop::from_fn(move || state.is_open()),
+                Rectangle.frame(self.0, 2.0),
+            ))
+            .into_view()
+    }
+}
+
+#[test]
+fn an_app_places_the_bar_in_its_own_title_bar_and_draws_it_as_it_likes() {
+    let ran = Rc::new(Cell::new(0));
+    let counted = ran.clone();
+    let bar = MenuBar::new();
+
+    bar.set_standard(false);
+    bar.set_placement(MenuBarPlacement::Hidden);
+    bar.set_style(Wide(50.0));
+    bar.set(vec![
+        MenuBarItem::new("File")
+            .submenu([MenuBarItem::new("Open").action(move || counted.set(counted.get() + 1))]),
+        MenuBarItem::new("Edit").submenu([MenuBarItem::new("Copy")]),
+    ]);
+
+    let title_bar = HStack::new()
+        .spacing(0.0)
+        .child(Rectangle.frame(80.0, 34.0))
+        .child(MenuBarView::new())
+        .into_view()
+        .environment::<MenuBarKey>(Some(bar));
+    let mut window = Window::sized(window_layer(title_bar), 400.0, 200.0);
+    let titles = |window: &Window| -> Vec<(f32, f32, f32)> {
+        window
+            .focus
+            .order(window.root)
+            .into_iter()
+            .map(|id| window.tree.frame(id).unwrap())
+            .map(|frame| (frame.x, frame.width, frame.height))
+            .collect()
+    };
+
+    window.frame();
+    window.relayout();
+    // Beside what the app has there, inside the room that the style gives.
+    assert_eq!(titles(&window), [(87.0, 50.0, 20.0), (137.0, 50.0, 20.0)]);
+
+    window.click(100.0, 17.0);
+    window.frame();
+    window.relayout();
+
+    let open = rows(&window);
+    let item = window.tree.frame(open[0]).unwrap();
+
+    assert_eq!(open.len(), 1);
+    assert_eq!(titles(&window)[0], (87.0, 50.0, 22.0));
+
+    window.click(item.x + 5.0, item.y + 5.0);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(ran.get(), 1);
+    assert_eq!(titles(&window)[0], (87.0, 50.0, 20.0));
 }

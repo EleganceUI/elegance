@@ -13,8 +13,8 @@ use elg_platform::{Event, WindowId};
 use elg_reactive::State;
 use elg_ui::{
     EventExt, FloatingExt, FloatingOptions, IntoView, KeyBinding, KeyKind, KeySequence, KeyTaken,
-    Keymap, Menu, MenuBarItem, MenuButton, MenuItem, MenuRole, PointerKind, Rectangle, ShapeExt,
-    TextField, View, ViewExt,
+    Keymap, Menu, MenuBarItem, MenuBarPlacement, MenuBarView, MenuButton, MenuItem, MenuRole,
+    PointerKind, Rectangle, ShapeExt, TextField, VStack, View, ViewExt,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -617,6 +617,78 @@ fn what_is_chosen_in_a_bar_that_the_window_draws_is_for_the_view_that_had_focus(
             *heard.borrow(),
             ["clears", "copies"],
             "menus are windows: {popups}"
+        );
+    }
+}
+
+#[test]
+fn an_app_has_its_menus_where_it_wants_them_though_the_system_would_show_them() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+
+    for (placement, own_place) in [
+        (MenuBarPlacement::InWindow, false),
+        (MenuBarPlacement::Hidden, true),
+    ] {
+        let mut h = Harness::new();
+        let ran = Rc::new(Cell::new(0));
+        let (counted, handle) = (ran.clone(), h.app.handle());
+        let control = h.control.clone();
+        let content: View = if own_place {
+            // At the bottom, in the middle.
+            VStack::new()
+                .spacing(0.0)
+                .child(Rectangle.frame(400.0, 270.0))
+                .child(MenuBarView::new())
+                .into_view()
+        } else {
+            Rectangle.fill(Color::hex(0xFF3B30)).into_view()
+        };
+
+        h.control.shows_menus.set(true);
+        h.app.set_fonts(test_fonts());
+        h.app.standard_menus(false).menu_bar_placement(placement);
+        h.app.menu_bar(vec![MenuBarItem::new("File").submenu([
+            MenuBarItem::new("Say").action(move || {
+                counted.set(counted.get() + 1);
+                handle.quit();
+            }),
+        ])]);
+        h.control.send(Event::Wake);
+        h.app.window(
+            WindowDesc::new("Menus").size(400, 300),
+            Scripted {
+                inner: ViewContent::new(content),
+                turns: 0,
+                act: Box::new(move |turn| {
+                    match turn {
+                        6 if own_place => click(&control, WINDOW, (200.0, 285.0)),
+                        6 => click(&control, WINDOW, (15.0, 10.0)),
+                        14 => {
+                            control.send(key(Key::Down));
+                            control.send(key(Key::Enter));
+                        }
+                        40 => control.send(Event::Quit),
+                        _ => {}
+                    }
+
+                    control.send(Event::Wake);
+                }),
+            },
+        );
+        h.run().expect("the run ends well");
+
+        assert_eq!(ran.get(), 1, "{placement:?}");
+        assert!(
+            h.control
+                .menus
+                .borrow()
+                .iter()
+                .all(|(_, menus)| menus.is_empty()),
+            "{placement:?}: the system has the menus too"
         );
     }
 }

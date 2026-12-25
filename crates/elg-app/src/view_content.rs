@@ -9,8 +9,8 @@ use elg_reactive::{State, flush_effects, without_scope};
 use elg_ui::{
     ClipboardBackend, ClipboardHandle, ClipboardKey, ColorSchemeKey, ElementId, EnvironmentValues,
     EventDispatcher, FewerEffectsKey, FloatingLayer, FocusKey, FocusManager, Fonts, FontsKey,
-    IntoView, KeyEvent, KeyKind, KeyTaken, KeyboardShortcut, MenuBar, MenuRequest, Mount,
-    OpenedFromKey, PointerStyle, PopupHostKey, TextInputState, ThemeColor, TreeRef, View,
+    IntoView, KeyEvent, KeyKind, KeyTaken, KeyboardShortcut, MenuBar, MenuBarKey, MenuRequest,
+    Mount, OpenedFromKey, PointerStyle, PopupHostKey, TextInputState, ThemeColor, TreeRef, View,
     WindowHost, WindowKey, WindowRef, build_frame, window_layer,
 };
 use std::rc::Rc;
@@ -336,6 +336,7 @@ impl ViewContent {
         environment.set::<ClipboardKey>(self.clipboard.clone());
         environment.set::<FewerEffectsKey>(self.fewer_effects);
         environment.set::<PopupHostKey>(window.popup_host());
+        environment.set::<MenuBarKey>(self.menu_bar.as_ref().map(|(bar, _)| bar.clone()));
         environment.set::<WindowKey>(WindowRef::new(Rc::new(window.clone())));
 
         // The app's fonts, unless the content was made with others.
