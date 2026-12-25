@@ -589,3 +589,128 @@ fn the_app_hears_from_a_popup_whose_view_is_disabled() {
     // What is in the popup is disabled as its view is.
     assert_eq!(*heard.borrow(), ["app first", "app"]);
 }
+
+#[test]
+fn what_the_app_hears_of_the_pointer_first_reaches_no_view_if_it_takes_it() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let note = |name| {
+        let heard = heard.clone();
+
+        move || heard.borrow_mut().push(name)
+    };
+    let (viewed, scrolled) = (note("view pressed"), note("view scrolled"));
+    let view = Rectangle
+        .fill(Color::hex(0xDDDDDD))
+        .on_pointer(move |event| {
+            let down = event.kind == PointerKind::Down;
+
+            if down {
+                viewed();
+            }
+
+            down
+        })
+        .on_scroll(move |_| {
+            scrolled();
+
+            true
+        });
+    let wheel = |x| Event::Input {
+        window: WINDOW,
+        event: InputEvent::Scroll {
+            position: (x, 20.0),
+            dx: 0.0,
+            dy: 5.0,
+            precise: true,
+            // Each is a gesture of its own.
+            phase: elg_app::GesturePhase::Began,
+            momentum: false,
+            time: 0.0,
+            modifiers: elg_app::Modifiers::default(),
+        },
+    };
+
+    run(
+        |app| {
+            let (pressed, scrolled) = (note("app pressed"), note("app scrolled"));
+
+            // It takes what is on the left.
+            app.on_pointer_capture(move |event| {
+                if event.kind == PointerKind::Down {
+                    pressed();
+                }
+
+                event.kind == PointerKind::Down && event.location.x < 200.0
+            })
+            .on_scroll_capture(move |event| {
+                scrolled();
+
+                event.location.x < 200.0
+            });
+        },
+        view,
+        move |turn, control| match turn {
+            4 => click(control, WINDOW, (10.0, 20.0)),
+            6 => click(control, WINDOW, (300.0, 20.0)),
+            8 => control.send(wheel(10.0)),
+            10 => control.send(wheel(300.0)),
+            _ => {}
+        },
+    );
+
+    assert_eq!(
+        *heard.borrow(),
+        [
+            "app pressed",
+            "app pressed",
+            "view pressed",
+            "app scrolled",
+            "app scrolled",
+            "view scrolled"
+        ]
+    );
+}
+
+#[test]
+fn an_app_hears_of_the_keys_of_all_its_windows() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let heard = Heard::default();
+    let shown = Rectangle.fill(Color::hex(0xDDDDDD));
+
+    run(
+        |app| {
+            app.on_key(on(&heard, Key::Function(5), "app", true));
+            app.window(
+                WindowDesc::new("Other").size(200, 100),
+                ViewContent::new(Rectangle.fill(Color::hex(0xEEEEEE)).into_view()),
+            );
+        },
+        shown.into_view(),
+        |turn, control| {
+            if turn == 6 {
+                for window in [WINDOW, WindowId(2)] {
+                    control.send(Event::Input {
+                        window,
+                        event: InputEvent::Key {
+                            pressed: true,
+                            key: Key::Function(5),
+                            modifiers: elg_app::Modifiers::default(),
+                            repeat: false,
+                        },
+                    });
+                }
+            }
+        },
+    );
+
+    assert_eq!(*heard.borrow(), ["app", "app"]);
+}
