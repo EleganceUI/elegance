@@ -560,3 +560,19 @@ fn what_is_beside_the_content_of_the_window_does_not_keep_its_shortcuts_from_it(
         assert_eq!(heard(&log), ["does: new"], "{what}");
     }
 }
+
+#[test]
+fn a_keymap_that_nobody_has_any_more_leaves_nothing_behind() {
+    let before = elg_reactive::live_handles();
+    let keymap = Keymap::new();
+    let other = keymap.clone();
+
+    keymap.set_own(vec![binding("ctrl-n", "new", "")]);
+    drop(keymap);
+
+    assert_eq!(other.keys_of("new").len(), 1);
+
+    drop(other);
+
+    assert_eq!(elg_reactive::live_handles(), before);
+}
