@@ -165,7 +165,9 @@ impl ElementKind for EventElement {
             layout.paint(content, list);
         }
 
-        if let Some((focus, ring)) = &self.focus {
+        if let Some((focus, ring)) = &self.focus
+            && focus.ring_on(id)
+        {
             let frame = layout.frame_of(id);
             let corners = corners_of(&list.commands[from..], frame);
 
