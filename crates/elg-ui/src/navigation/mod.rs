@@ -404,6 +404,7 @@ impl StackElement {
         let mut content = list.scratch();
 
         layout.paint(page, &mut content);
+        content.draw_rings();
 
         content
     }

@@ -269,6 +269,17 @@ impl EffectElement {
             .map(|kind| kind.matrix(shown.filter_amount, shown.filter_color))
     }
 
+    /// Whether a focus ring around something inside looks the same with the effects: they only move it, and a shadow
+    /// is that of the view and not of the ring.
+    fn leaves_rings(&self, shown: &Shown) -> bool {
+        self.combined_transform(shown).is_none()
+            && shown.opacity >= 1.0
+            && shown.blur <= 0.0
+            && self.filter.is_none()
+            && self.blend == BlendMode::Normal
+            && !self.compositing_group
+    }
+
     /// Adds what the content drew, with what the effects do to it: moved and scaled, filtered,
     /// faded, shadowed, blurred and blended. A single filled shape takes the ones that change its
     /// colours or give it shadows by itself; the rest is drawn in a layer of its own.
@@ -678,6 +689,7 @@ impl ElementKind for EffectElement {
                             mask.bounds.height,
                         );
 
+                        inner.hold_rings_of(&mut clipped, bounds, Point::default());
                         inner.commands.push(Command::Layer(Box::new(Layer {
                             bounds,
                             opacity: 1.0,
@@ -696,11 +708,12 @@ impl ElementKind for EffectElement {
                             })],
                         })));
                     }
-                    // A path with nothing in it clips everything away, as hit testing says.
+                    // A path with nothing in it clips everything away, as hit testing says, and the rings with it.
                     None if matches!(shape, ShapeKind::Path(_)) => {}
                     None => {
                         let (rect, radii) = shape_outline(shape, frame);
 
+                        inner.hold_rings_of(&mut clipped, rect, Point::default());
                         inner.commands.push(Command::Clip(Clip {
                             rect,
                             radii,
@@ -714,6 +727,13 @@ impl ElementKind for EffectElement {
         list.absorb(&inner);
 
         let shown = self.shown();
+
+        // What changes how the view as a whole looks changes the ring in it too.
+        if self.leaves_rings(&shown) {
+            list.pass_rings_of(&mut inner, shown.offset);
+        } else {
+            inner.draw_rings();
+        }
 
         translate(&mut inner.commands, shown.offset.x, shown.offset.y);
 

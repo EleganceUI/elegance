@@ -62,7 +62,8 @@ impl EventDispatcher {
             self.press_dead = false;
         }
 
-        let path = self.path_at(event.location);
+        let hits = self.tree.hit_test(self.root, event.location);
+        let path = self.targets(&hits);
         let mut redraw = self.update_hover(&path, true);
 
         // A press that a handler threw in: the rest of it goes to no handler.
@@ -99,7 +100,7 @@ impl EventDispatcher {
         }
 
         redraw |= self.clear_selection_outside(&path, &event);
-        redraw |= self.focus_press(&path);
+        redraw |= self.focus_press(&path, hits.last().copied());
         redraw |= self.bubble(&path, &event);
 
         if event.kind == PointerKind::Down
@@ -389,7 +390,8 @@ impl EventDispatcher {
 
     /// Pressing focuses the innermost view under the pointer that can take it, without the ring,
     /// or, where there is none, takes focus away. Inside a view that is not focusable or that keeps focus, it stays.
-    pub(super) fn focus_press(&mut self, path: &[EventTarget]) -> bool {
+    /// `pressed` is the innermost view there, which need not hear of events.
+    pub(super) fn focus_press(&mut self, path: &[EventTarget], pressed: Option<ElementId>) -> bool {
         if path.iter().any(|target| {
             matches!(
                 target.focus_role(),
@@ -404,8 +406,13 @@ impl EventDispatcher {
             .rev()
             .find(|target| is_stop(&self.tree, target.id(), target))
             .map(EventTarget::id);
+        let changed = self.focus.focus(target, false, false);
 
-        self.focus.focus(target, false, false)
+        if let (None, Some(pressed)) = (target, pressed) {
+            self.focus.pressed_beside(pressed);
+        }
+
+        changed
     }
 
     pub(super) fn release_disabled_now(&mut self) -> bool {
@@ -479,10 +486,7 @@ impl EventDispatcher {
 
         // Focus leaves a view that cannot have it any more.
         if let Some(focused) = self.focus.focused()
-            && !self
-                .tree
-                .event_target(focused)
-                .is_some_and(|target| is_stop(&self.tree, focused, &target))
+            && !can_have_focus(&self.tree, focused)
         {
             redraw |= self.focus.focus(None, false, false);
         }

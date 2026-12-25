@@ -165,6 +165,7 @@ impl Shared {
             return;
         };
 
+        let before = layer.save_focus();
         let scope = Scope::new();
         let mut environment = self.context.environment().clone();
         let menu_level = self.kind.menu.then(|| {
@@ -198,6 +199,7 @@ impl Shared {
             opened_at,
             motion: self.resolve_motion(&environment),
             full_window: self.kind.full_window,
+            before,
         });
 
         self.token.set(Some(token));
