@@ -73,15 +73,31 @@ impl MainMenu {
                 | NSEventModifierFlags::Control
                 | NSEventModifierFlags::Option
                 | NSEventModifierFlags::Shift);
-        let Some(key) = event.charactersByApplyingModifiers(NSEventModifierFlags::empty()) else {
-            return false;
-        };
-        let key = key.to_string();
+        let text = |text: Option<Retained<NSString>>| text.map(|text| text.to_string());
+        let key = key_of(
+            text(event.charactersByApplyingModifiers(NSEventModifierFlags::empty())),
+            text(event.charactersIgnoringModifiers()),
+        );
 
-        self.ivars()
-            .iter()
-            .any(|(of_the_app, with)| *of_the_app == key && *with == held)
+        key.is_some_and(|key| {
+            self.ivars()
+                .iter()
+                .any(|(of_the_app, with)| *of_the_app == key && *with == held)
+        })
     }
+}
+
+/// The key of an event as a key equivalent says it: what it types without modifiers, `plain`, unless it has one of
+/// AppKit's own characters, which it says with `named`. Those are for the keys that type nothing, as the arrows and F5, of
+/// which `plain` is a control character.
+fn key_of(plain: Option<String>, named: Option<String>) -> Option<String> {
+    let is_named = |key: &String| {
+        key.chars()
+            .next()
+            .is_some_and(|first| ('\u{F700}'..='\u{F7FF}').contains(&first))
+    };
+
+    named.filter(is_named).or(plain)
 }
 
 /// The keys of the items that the app has first.
@@ -90,7 +106,12 @@ fn keys_of_the_app(menus: &[MenuEntry], keys: &mut Vec<KeyEquivalent>) {
         if entry.app_has_keys_first
             && let Some(shortcut) = entry.shortcut
         {
-            keys.push(key_equivalent(shortcut));
+            let (key, held) = key_equivalent(shortcut);
+
+            // A key that AppKit has no character for is in no menu, and would be that of any other such event.
+            if !key.is_empty() {
+                keys.push((key, held));
+            }
         }
 
         keys_of_the_app(&entry.submenu, keys);
@@ -316,6 +337,50 @@ fn key_equivalent(shortcut: MenuShortcut) -> KeyEquivalent {
 mod tests {
     use super::*;
     use crate::Modifiers;
+
+    #[test]
+    fn a_key_that_types_nothing_is_the_character_that_its_shortcut_has() {
+        let of = |key| {
+            let shortcut = MenuShortcut {
+                key,
+                modifiers: Modifiers::default(),
+            };
+
+            Some(key_equivalent(shortcut).0)
+        };
+        let text = |text: &str| Some(text.to_owned());
+
+        // What AppKit says of each key with Command, without its modifiers and ignoring them.
+        for (key, plain, named) in [
+            (Key::Function(5), "\u{10}", "\u{F708}"),
+            (Key::Up, "\u{1e}", "\u{F700}"),
+            (Key::Delete, "\u{7f}", "\u{F728}"),
+            (Key::Home, "\u{1}", "\u{F729}"),
+            (Key::PageDown, "\u{c}", "\u{F72D}"),
+            (Key::Backspace, "\u{8}", "\u{7f}"),
+            (Key::Tab, "\t", "\u{19}"),
+            (Key::Letter('N'), "n", "N"),
+        ] {
+            assert_eq!(key_of(text(plain), text(named)), of(key), "{key:?}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_no_menu_can_have_is_not_one_that_the_app_has_first() {
+        let entry = |key| MenuEntry {
+            app_has_keys_first: true,
+            shortcut: Some(MenuShortcut {
+                key,
+                modifiers: Modifiers::default(),
+            }),
+            ..MenuEntry::default()
+        };
+        let mut keys = Vec::new();
+
+        keys_of_the_app(&[entry(Key::Menu), entry(Key::Function(5))], &mut keys);
+
+        assert_eq!(keys.len(), 1);
+    }
 
     #[test]
     fn a_shortcut_of_punctuation_is_the_character_without_shift_and_shift_in_the_mask() {
