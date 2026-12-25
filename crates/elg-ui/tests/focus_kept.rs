@@ -567,6 +567,37 @@ fn focus_does_not_go_back_to_what_is_not_seen_any_more() {
 }
 
 #[test]
+fn tab_goes_on_from_what_was_pressed_though_it_hears_of_no_events() {
+    let said = text("");
+    let part = move |names: [&'static str; 2]| {
+        VStack::new()
+            .spacing(0.0)
+            .child(Rectangle.fill(Color::WHITE).frame(100.0, 20.0))
+            .child(button(names[0], said))
+            .child(button(names[1], said))
+    };
+    let mut window = layered(
+        VStack::new()
+            .alignment(elg_geometry::HorizontalAlignment::Leading)
+            .spacing(0.0)
+            .child(part(["one", "two"]))
+            .child(part(["three", "four"])),
+    );
+    let last = window.focus.order(window.root).last().copied();
+    let height = last
+        .and_then(|last| window.tree.frame(last))
+        .expect("placed")
+        .max_y();
+
+    key(&mut window, Key::Tab);
+    window.click(50.0, height / 2.0 + 10.0);
+    step(&mut window);
+    key(&mut window, Key::Tab);
+
+    assert_eq!(focused(&mut window, said), "three");
+}
+
+#[test]
 fn a_press_outside_a_popover_that_has_focus_gives_it_back() {
     let (outside, inside) = (text(""), text(""));
     let open = State::new(false);

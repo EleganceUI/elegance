@@ -451,10 +451,14 @@ impl EventDispatcher {
 
     /// The elements of the path that have handlers, outermost first, for a point.
     fn path_at(&self, location: Point) -> Vec<EventTarget> {
-        self.tree
-            .hit_test(self.root, location)
-            .into_iter()
-            .filter_map(|id| self.tree.event_target(id))
+        self.targets(&self.tree.hit_test(self.root, location))
+    }
+
+    /// Those of the elements that have handlers.
+    fn targets(&self, elements: &[ElementId]) -> Vec<EventTarget> {
+        elements
+            .iter()
+            .filter_map(|id| self.tree.event_target(*id))
             .collect()
     }
 
