@@ -870,6 +870,12 @@ impl ElementKind for FloatingLayerElement {
         self.binding.clone()
     }
 
+    fn exiting_children(&self) -> Vec<ElementId> {
+        let leaving = self.layer.0.exiting.borrow();
+
+        leaving.iter().map(|old| old.element).collect()
+    }
+
     fn drag_region_role(&self) -> crate::tree::DragRegionRole {
         if !self.layer.0.container && self.layer.top(false).is_some() {
             crate::tree::DragRegionRole::Block

@@ -429,3 +429,29 @@ fn a_press_beside_a_field_does_not_forget_it() {
 
     assert_eq!(focused(&mut window, said), "three");
 }
+
+#[test]
+fn tab_does_not_go_into_a_sheet_that_is_on_its_way_out() {
+    let said = text("");
+    let open = State::new(true);
+    let motion = PopupMotion::new(Transition::opacity(), Animation::smooth(10.0));
+    let view = VStack::new()
+        .child(button("one", said))
+        .child(button("two", said))
+        .sheet_with(
+            open,
+            move || button("inside", said),
+            move |options| options.motion(motion.clone()),
+        );
+    let mut window = layered(view);
+
+    step(&mut window);
+    open.set(false);
+    step(&mut window);
+
+    for expected in ["one", "two", "one"] {
+        key(&mut window, Key::Tab);
+
+        assert_eq!(focused(&mut window, said), expected);
+    }
+}
