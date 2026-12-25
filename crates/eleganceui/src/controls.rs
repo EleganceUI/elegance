@@ -15,11 +15,11 @@ use elg_ui::{
     CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, CubicKeyframe, DisclosureGroup,
     Grid, GridItem, GridRow, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel,
     IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link, Menu,
-    MenuButton, MenuItem, MoveKeyframe, NavigationSplitView, NavigationStack, Number, NumberInput,
-    Picker, Progress, RangeSlider, ScrollView, Separator, Slider, SpringKeyframe, StackSeparators,
-    Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, Toggle, VGrid,
-    VSplitView, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
-    keyframe_tracks_from_views,
+    MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView, NavigationStack, Number,
+    NumberInput, Picker, Progress, RangeSlider, ScrollView, Separator, Slider, SpringKeyframe,
+    StackSeparators, Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField,
+    Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View, WindowControls,
+    canvas, keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
 
@@ -30,6 +30,15 @@ impl ElgNew<()> for WindowControls {
 
     fn elg_new((): ()) -> WindowControls {
         WindowControls::new()
+    }
+}
+
+/// `MenuBarView()` of the DSL: the menu bar of the app, at the place that it is given.
+impl ElgNew<()> for MenuBarView {
+    type Out = MenuBarView;
+
+    fn elg_new((): ()) -> MenuBarView {
+        MenuBarView::new()
     }
 }
 
