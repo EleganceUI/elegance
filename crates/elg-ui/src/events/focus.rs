@@ -226,6 +226,17 @@ impl FocusManager {
         }
     }
 
+    /// Whether nothing has focus, and it was in `scope` last.
+    pub(crate) fn was_last_in(&self, scope: ElementId) -> bool {
+        self.focused().is_none()
+            && self
+                .state
+                .borrow()
+                .place
+                .as_ref()
+                .is_some_and(|place| place.is_in(scope))
+    }
+
     /// `pressed` was pressed, which takes no focus. Tab goes on from there if it is in another part of the window than
     /// where focus was, and else from where that was: a press beside a field is still a press near it.
     pub(crate) fn pressed_beside(&self, pressed: ElementId) {

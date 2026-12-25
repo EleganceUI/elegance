@@ -10,9 +10,9 @@ use elg_paint::Color;
 use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
-    Button, EventExt, ForEach, If, IntoView, Menu, MenuButton, MenuItem, PopoverExt, PopupMotion,
-    Rectangle, ShapeExt, SheetExt, TextField, TextInputEvent, VStack, View, ViewExt, ZStack, when,
-    window_layer,
+    AccessibilityAction, AccessibilityActionKind, Button, ElementId, EventExt, ForEach, If,
+    IntoView, Menu, MenuButton, MenuItem, PopoverExt, PopupMotion, Rectangle, ShapeExt, SheetExt,
+    TextField, TextInputEvent, VStack, View, ViewExt, ZStack, when, window_layer,
 };
 
 /// `view` at the corner of a window that shows sheets and menus.
@@ -456,6 +456,81 @@ fn tab_does_not_go_into_a_sheet_that_is_on_its_way_out() {
     }
 }
 
+/// Presses the button of a menu in the way of a screen reader, which needs no pointer, and so closes nothing.
+fn open_menu(window: &mut Window, button: ElementId) {
+    let action = AccessibilityAction::new(AccessibilityActionKind::Click);
+
+    assert!(window.tree.accessibility_action(button, &action));
+    step(window);
+}
+
+#[test]
+fn a_menu_that_another_one_takes_the_place_of_does_not_give_focus_back() {
+    let menu = |name: &'static str| {
+        MenuButton::new(name, move || {
+            Menu::new().child(MenuItem::new(name, || {})).into_view()
+        })
+    };
+    let mut window = layered(
+        VStack::new()
+            .child(TextField::new("Name", text("")))
+            .child(menu("One"))
+            .child(menu("Two")),
+    );
+    let order = window.focus.order(window.root);
+
+    key(&mut window, Key::Tab);
+    open_menu(&mut window, order[1]);
+    open_menu(&mut window, order[2]);
+
+    // The keys are for the menu that is open now, and what is behind it gets them after that.
+    assert_eq!(window.focus.focused(), None);
+
+    key(&mut window, Key::Escape);
+
+    assert_eq!(window.focus.focused(), Some(order[0]));
+}
+
+#[test]
+fn a_menu_whose_item_opens_a_sheet_without_a_field_does_not_give_focus_back_behind_it() {
+    let said = text("");
+    let open = State::new(false);
+    // The sheet is there before the menu goes.
+    let field = TextField::new("Name", text("")).sheet(open, move || button("sure", said));
+    let mut window = layered(VStack::new().child(field).child(MenuButton::new(
+        "File",
+        move || {
+            Menu::new()
+                .child(MenuItem::new("Delete", move || open.set(true)))
+                .into_view()
+        },
+    )));
+    let order = window.focus.order(window.root);
+
+    window.focus.focus(Some(order[0]), false, false);
+    open_menu(&mut window, order[1]);
+
+    let item = window
+        .tree
+        .inspect_rows(window.root)
+        .into_iter()
+        .rfind(|row| row.info.name == "MenuItem")
+        .and_then(|row| row.frame)
+        .expect("the item");
+
+    window.click(item.x + 10.0, item.y + 5.0);
+    step(&mut window);
+
+    assert!(open.peek());
+    // Nobody uses the keyboard in the sheet yet.
+    assert_eq!(window.focus.focused(), None);
+
+    open.set(false);
+    step(&mut window);
+
+    assert_eq!(window.focus.focused(), Some(order[0]));
+}
+
 #[test]
 fn focus_does_not_go_back_to_what_is_not_seen_any_more() {
     let (outside, said) = (text(""), text(""));
@@ -488,5 +563,45 @@ fn focus_does_not_go_back_to_what_is_not_seen_any_more() {
     seen.set(false);
     step(&mut window);
 
+    assert_eq!(window.focus.focused(), None);
+}
+
+#[test]
+fn a_press_outside_a_popover_that_has_focus_gives_it_back() {
+    let (outside, inside) = (text(""), text(""));
+    let open = State::new(false);
+    let wanted = State::new(true);
+    let view = VStack::new()
+        .child(TextField::new("Outside", outside))
+        .into_view()
+        .popover(open, move || {
+            TextField::new("Inside", inside)
+                .frame(100.0, 30.0)
+                .focused(wanted.binding())
+        });
+    let mut window = layered(view);
+
+    key(&mut window, Key::Tab);
+    open.set(true);
+    step(&mut window);
+    typed(&mut window, "a");
+    window.click(390.0, 290.0);
+    step(&mut window);
+
+    assert!(!open.peek());
+
+    typed(&mut window, "b");
+
+    assert_eq!((outside.peek(), inside.peek()), ("b".into(), "a".into()));
+
+    // One that had none gives none.
+    window.focus.focus(None, false, false);
+    wanted.set(false);
+    open.set(true);
+    step(&mut window);
+    window.click(390.0, 290.0);
+    step(&mut window);
+
+    assert!(!open.peek());
     assert_eq!(window.focus.focused(), None);
 }

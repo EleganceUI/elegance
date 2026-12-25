@@ -321,10 +321,21 @@ impl FloatingLayer {
         }
 
         let focus = self.0.focus.borrow().clone();
+        // The keys are for a menu or a sheet that opened since, though nothing in it has focus.
+        let is_covered =
+            self.0.panels.borrow().iter().any(|later| {
+                later.token > token && (later.menu_level.is_some() || later.full_window)
+            });
         let had_focus = focus.as_ref().is_some_and(|focus| match focus.focused() {
             Some(_) => focus.contains_focus(panel.element),
-            // It took focus away from what had it, and so it gives it back.
-            None => panel.menu_level.is_some() || panel.full_window,
+            // One that took focus away from what had it gives it back, and so does one that a press took it from, as the
+            // press outside that closes it.
+            None => {
+                !is_covered
+                    && (panel.menu_level.is_some()
+                        || panel.full_window
+                        || focus.was_last_in(panel.element))
+            }
         });
 
         // What was opened from it, as the sheet of a menu item, gives focus back to where this would have.
