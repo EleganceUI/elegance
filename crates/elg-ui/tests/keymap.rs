@@ -7,7 +7,7 @@ use elg_platform::{Key, Modifiers};
 use elg_reactive::State;
 use elg_ui::{
     EventExt, HStack, IntoView, KeyBinding, KeyEvent, KeyKind, KeySequence, KeyTaken, Keymap,
-    Rectangle, TextField, View, ViewExt, window_layer,
+    Rectangle, SheetExt, TextField, View, ViewExt, window_layer,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -351,9 +351,8 @@ fn a_disabled_view_does_no_command() {
         .on_commands(notes(&log, "outer", |_| true));
     let mut window = window(view, vec![binding("ctrl-n", "new", "")]);
 
-    // With nothing focused, a shortcut is for what is around the content of the window alone.
-    assert_eq!(press(&mut window, "ctrl-n"), None);
-    assert_eq!(heard(&log), [""; 0]);
+    assert_eq!(press(&mut window, "ctrl-n"), Some(KeyTaken::ByApp));
+    assert_eq!(heard(&log), ["outer: new"]);
     assert_eq!(
         event("ctrl-n").modifiers,
         Modifiers {
@@ -361,4 +360,70 @@ fn a_disabled_view_does_no_command() {
             ..Modifiers::default()
         }
     );
+}
+
+#[test]
+fn with_nothing_focused_the_shortcuts_are_those_of_what_is_around_the_whole_window() {
+    let log = Heard::default();
+    let keys = log.clone();
+    let side = |name: &'static str| {
+        square()
+            .key_context(name)
+            .on_commands(notes(&log, name, |_| true))
+    };
+    let view = HStack::new()
+        .child(side("left"))
+        .child(side("right"))
+        .into_view()
+        .frame(200.0, 100.0)
+        .key_context("Window")
+        .on_key(move |_| {
+            keys.borrow_mut().push("key".to_owned());
+
+            false
+        })
+        .key_context("App")
+        .on_commands(notes(&log, "all", |_| true));
+    let mut window = window(
+        view,
+        vec![
+            binding("ctrl-n", "outside", "App"),
+            binding("ctrl-n", "inside", "App > Window"),
+            binding("ctrl-n", "one", "left"),
+            binding("ctrl-m", "one", "left"),
+        ],
+    );
+
+    // It is that of the innermost one that it is for. The views have no keys without focus.
+    assert_eq!(press(&mut window, "ctrl-n"), Some(KeyTaken::ByShortcut));
+    assert_eq!(heard(&log), ["all: inside"]);
+    // What is only in a part of the window needs focus there.
+    assert_eq!(press(&mut window, "ctrl-m"), None);
+    assert_eq!(heard(&log), [""; 0]);
+
+    window.click(70.0, 50.0);
+
+    assert_eq!(press(&mut window, "ctrl-n"), Some(KeyTaken::ByShortcut));
+    assert_eq!(heard(&log), ["left: one"]);
+}
+
+#[test]
+fn a_sheet_in_front_of_the_window_keeps_its_shortcuts_from_it() {
+    let log = Heard::default();
+    let open = State::new(false);
+    let view = square()
+        .key_context("Window")
+        .on_commands(notes(&log, "window", |_| true))
+        .sheet(open.binding(), || Rectangle.frame(20.0, 20.0).into_view());
+    let mut window = window(view, vec![binding("ctrl-n", "new", "Window")]);
+
+    assert_eq!(press(&mut window, "ctrl-n"), Some(KeyTaken::ByShortcut));
+    assert_eq!(heard(&log), ["window: new"]);
+
+    open.set(true);
+    window.frame();
+    window.relayout();
+
+    assert_eq!(press(&mut window, "ctrl-n"), None);
+    assert_eq!(heard(&log), [""; 0]);
 }

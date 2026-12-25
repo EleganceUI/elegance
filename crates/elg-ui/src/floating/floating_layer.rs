@@ -377,6 +377,11 @@ impl FloatingLayer {
 
     /// Gives the window's focus to the layer: while a menu is open the keys are its, not those of
     /// the view that had focus.
+    /// Whether something is in front of all that the window shows.
+    pub(crate) fn has_sheet(&self) -> bool {
+        self.0.panels.borrow().iter().any(|panel| panel.full_window)
+    }
+
     pub(crate) fn follow_focus(&self, focus: Option<FocusManager>) {
         *self.0.focus.borrow_mut() = focus;
     }
@@ -594,9 +599,7 @@ impl FloatingLayer {
     /// Whether a sheet is open, which nothing scrolls behind, also with something above it. Beside menus and
     /// popovers what is under the pointer scrolls.
     fn holds_scrolls(&self) -> bool {
-        let own = self.0.panels.borrow().iter().any(|panel| panel.full_window);
-
-        own || self.0.stubs.borrow().iter().any(|stub| stub.holds_scrolls)
+        self.has_sheet() || self.0.stubs.borrow().iter().any(|stub| stub.holds_scrolls)
     }
 
     /// Whether the press on content that is hit by `path` is on what a container shows, for a

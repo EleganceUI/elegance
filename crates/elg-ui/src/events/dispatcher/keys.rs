@@ -70,8 +70,7 @@ impl EventDispatcher {
         let mut redraw = false;
 
         for handler in route.iter().rev() {
-            let hears =
-                handler.target.phase() == EventPhase::Capture && handler.place != KeyPlace::Behind;
+            let hears = handler.target.phase() == EventPhase::Capture && handler.place.has_keys();
 
             if hears && !self.consumed {
                 redraw |= self.offer_key(event, handler);
@@ -96,7 +95,7 @@ impl EventDispatcher {
                 continue;
             }
 
-            let hears = handler.target.phase() == EventPhase::Bubble && place != KeyPlace::Behind;
+            let hears = handler.target.phase() == EventPhase::Bubble && place.has_keys();
 
             if hears && !self.consumed {
                 redraw |= self.offer_key(event, handler);
@@ -140,7 +139,7 @@ impl EventDispatcher {
             redraw |= self.own_key(event);
         }
 
-        for place in [KeyPlace::Opener, KeyPlace::Behind] {
+        for place in [KeyPlace::Content, KeyPlace::Opener, KeyPlace::Behind] {
             redraw |= self.bubble_key(event, place, &mut shortcuts, &route);
         }
 

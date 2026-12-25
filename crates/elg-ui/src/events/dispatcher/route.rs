@@ -8,6 +8,9 @@ use crate::floating::floating_layer::FloatingLayer;
 pub(super) enum KeyPlace {
     /// In the window that the key is for.
     Window,
+    /// Around all that the window shows, while nothing in it has focus. It has no keys, but shortcuts are for it and it does
+    /// commands.
+    Content,
     /// Around the view that opened the popover that the key is for.
     Opener,
     /// Around the view that opened the menu that the key is for. It has no keys while that is open, but shortcuts are for it
@@ -15,6 +18,18 @@ pub(super) enum KeyPlace {
     Behind,
     /// Around the window: what the app does with keys.
     Around,
+}
+
+impl KeyPlace {
+    /// Whether the key itself is for the handlers there, and not only its shortcuts.
+    pub fn has_keys(self) -> bool {
+        !matches!(self, Self::Content | Self::Behind)
+    }
+
+    /// Whether it is in the window that the key is for.
+    pub fn is_in_window(self) -> bool {
+        matches!(self, Self::Window | Self::Content)
+    }
 }
 
 /// A handler that a key comes by. It can be in the tree of another window than the one that the key is for.
@@ -28,13 +43,26 @@ impl EventDispatcher {
     /// The handlers that a key comes by, from the inside out: those of the view with focus and of what is around it, or
     /// with nothing focused of the root, and then on from the view that opened the popup.
     pub(super) fn key_route(&self) -> Vec<KeyTarget> {
-        let from = self.focus.focused().unwrap_or(self.root);
+        let focused = self.focus.focused();
+        let from = focused.unwrap_or(self.root);
         // An open menu has the keys though nothing in it has focus.
-        let from = FloatingLayer::of_window(&self.tree, from)
-            .and_then(|layer| layer.top_menu_panel())
-            .unwrap_or(from);
+        let menu_panel =
+            FloatingLayer::of_window(&self.tree, from).and_then(|layer| layer.top_menu_panel());
         let around = self.tree.parent(self.root);
-        let (mut route, mut around) = climb(&self.tree, from, KeyPlace::Window, around);
+        let mut route = if focused.is_none() && menu_panel.is_none() {
+            self.around_content()
+        } else {
+            Vec::new()
+        };
+        let (there, mut around) = climb(
+            &self.tree,
+            menu_panel.unwrap_or(from),
+            KeyPlace::Window,
+            around,
+        );
+
+        route.extend(there);
+
         let mut opened_from = self.opened_from.clone();
         let mut menu = false;
 
@@ -61,6 +89,38 @@ impl EventDispatcher {
         }
 
         route.extend(around);
+
+        route
+    }
+
+    /// The handlers of the views that are around all that the window shows, from the inside out: each is all that is in the
+    /// one around it. What they say of themselves is so wherever focus is, and with none as well. There are none while a
+    /// sheet is in front of them.
+    fn around_content(&self) -> Vec<KeyTarget> {
+        let layer = FloatingLayer::of_window(&self.tree, self.root);
+        let mut children = self.tree.children(self.root);
+
+        if let Some(layer) = layer {
+            if layer.has_sheet() {
+                return Vec::new();
+            }
+
+            // What floats comes after the content.
+            children.truncate(1);
+        }
+
+        let mut route = Vec::new();
+
+        while let [only] = children[..] {
+            route.extend(self.tree.event_target(only).map(|target| KeyTarget {
+                tree: self.tree.clone(),
+                target,
+                place: KeyPlace::Content,
+            }));
+            children = self.tree.children(only);
+        }
+
+        route.reverse();
 
         route
     }
