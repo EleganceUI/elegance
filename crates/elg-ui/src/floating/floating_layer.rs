@@ -899,6 +899,8 @@ impl ElementKind for FloatingLayerElement {
         // A frame is painted after its layout.
         self.follow_anchors(layout, id, bounds, true);
 
+        let begin = list.mark();
+
         if let Some(content) = Self::content(layout, id) {
             layout.paint(content, list);
         }
@@ -926,12 +928,18 @@ impl ElementKind for FloatingLayerElement {
             .chain(shown)
             .collect();
 
+        // What floats is in front of the ring of a view that is behind it.
+        if !self.layer.0.container || !elements.is_empty() {
+            list.draw_rings_since(begin);
+        }
+
         // What a container shows is cut to it.
         if self.layer.0.container && !elements.is_empty() {
             let mut inside = list.scratch();
 
             for (element, _) in elements {
                 layout.paint(element, &mut inside);
+                inside.draw_rings();
             }
 
             list.absorb(&inside);
@@ -951,6 +959,7 @@ impl ElementKind for FloatingLayerElement {
         for (element, token) in elements {
             self.layer.paint_inlays(Some(token), &there, list);
             layout.paint(element, list);
+            list.draw_rings_since(begin);
         }
 
         self.layer.paint_inlays(None, &there, list);

@@ -14,7 +14,7 @@ use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, PointerEvent, PointerKind, PointerStyle,
     ScrollEvent, TextInputEvent, contains,
 };
-use crate::graphics::decoration::DecorationExt;
+use crate::graphics::decoration::{DecorationExt, ringed};
 use crate::graphics::effects::EffectsExt;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::Shape;
@@ -932,15 +932,16 @@ impl TextFieldStyle for RoundedBorderTextFieldStyle {
                 move || if state.is_focused() { 1.0 } else { 0.0 },
             ));
 
-        field
+        let body = field
             .field()
             .padding_insets(padding)
             .background_in(fill, Shape::rounded_rectangle(radius))
             .overlay(
                 Shape::rounded_rectangle(radius)
                     .stroke_border(outline, tokens("classic.border.text_field")),
-            )
-            .overlay(ring)
+            );
+
+        ringed(body, ring)
     }
 }
 
