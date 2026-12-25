@@ -123,20 +123,24 @@ impl ElementKind for DecorationElement {
 
         match self.placement {
             Placement::Behind => {
+                let begin = list.mark();
+
                 layout.paint(decoration, list);
 
                 let before = list.mark();
 
                 layout.paint(content, list);
-                list.draw_rings_behind(before);
+                list.draw_rings_behind(begin, before);
             }
             Placement::InFront => {
+                let begin = list.mark();
+
                 layout.paint(content, list);
 
                 let before = list.mark();
 
                 layout.paint(decoration, list);
-                list.draw_rings_behind(before);
+                list.draw_rings_behind(begin, before);
             }
             Placement::Ring => {
                 let mut ring = list.scratch();

@@ -8,9 +8,9 @@ use elg_paint::Color;
 use elg_platform::Key;
 use elg_render::display::{Command, RectCommand};
 use elg_ui::{
-    Button, DecorationExt, EffectsExt, EnvironmentExt, EventExt, FontsKey, IntoView, Rectangle,
-    ScrollEvent, ScrollView, Shape, ShapeExt, TextField, Theme, ThemeKey, TokenSet, TokensExt,
-    VStack, View, ViewExt, ZStack, window_layer,
+    Button, DecorationExt, EffectsExt, EnvironmentExt, EventExt, FloatingContainerExt, FontsKey,
+    IntoView, Rectangle, ScrollEvent, ScrollView, Shape, ShapeExt, TextField, Theme, ThemeKey,
+    TokenSet, TokensExt, VStack, View, ViewExt, ZStack, window_layer,
 };
 
 const WIDTH: f32 = 2.0;
@@ -260,6 +260,96 @@ fn what_lies_over_the_view_lies_over_its_ring() {
     );
 
     assert!(ring(&window).expect("a ring").index > index_of_cover(&window));
+}
+
+/// The place of the first rectangle of this colour among all that is drawn.
+fn index_of(window: &Window, color: Color) -> usize {
+    let all = drawn(window);
+    let found = all.iter().find(
+        |drawn| matches!(&drawn.rect.fill, elg_paint::ShapeStyle::Color(fill) if *fill == color),
+    );
+
+    found.expect("a rectangle of the color").index
+}
+
+#[test]
+fn a_view_that_is_in_front_as_a_whole_is_in_front_of_the_ring() {
+    let (cover, inside) = (Color::rgb(0.0, 1.0, 0.0), Color::rgb(0.0, 0.5, 0.0));
+    let filled = |color: Color, side: f32| Rectangle.fill(color).frame(side, side);
+    // Each has something of its own that covers the view, on or below which it draws more.
+    let covers = [
+        ZStack::new()
+            .child(filled(cover, 60.0))
+            .child(filled(inside, 40.0))
+            .into_view(),
+        VStack::new()
+            .child(filled(cover, 40.0))
+            .child(filled(inside, 40.0))
+            .into_view(),
+        filled(inside, 40.0).background(cover),
+        filled(cover, 40.0).overlay(filled(inside, 20.0)),
+        filled(cover, 60.0)
+            .overlay(filled(inside, 20.0))
+            .floating_container(),
+    ];
+
+    for (index, front) in covers.into_iter().enumerate() {
+        let window = focused(
+            ZStack::new()
+                .child(stop(80.0, 40.0))
+                .child(front)
+                .padding(50.0),
+        );
+        let ring = ring(&window).expect("a ring").index;
+
+        assert!(ring < index_of(&window, cover), "{index}");
+        assert!(ring < index_of(&window, inside), "{index}");
+    }
+}
+
+#[test]
+fn what_is_drawn_first_in_a_view_does_not_hold_its_ring_back() {
+    let below = Color::rgb(0.0, 1.0, 0.0);
+    let window = focused(
+        stop(80.0, 40.0)
+            .background(below)
+            .overlay(Rectangle.fill(Color::CLEAR))
+            .padding(50.0),
+    );
+
+    assert!(ring(&window).expect("a ring").index > index_of(&window, below));
+}
+
+#[test]
+fn nothing_is_left_of_the_ring_where_nothing_is_left_of_the_view() {
+    // One leaves the upper half to be seen, and the one around it only what is below that.
+    let half = |view: View, moved: f32| {
+        view.offset(0.0, moved)
+            .frame(80.0, 20.0)
+            .clip_shape(Rectangle)
+    };
+    let upper = || half(stop(80.0, 40.0), 10.0);
+    let both = half(
+        VStack::new()
+            .spacing(0.0)
+            .child(upper())
+            .child(Rectangle.fill(Color::WHITE).frame(80.0, 20.0))
+            .into_view(),
+        -10.0,
+    );
+
+    assert!(ring(&focused(upper().padding(50.0))).is_some());
+    assert!(ring(&focused(both.padding(50.0))).is_none());
+}
+
+#[test]
+fn a_ring_inside_of_its_view_is_not_cut() {
+    let set = TokenSet::new().length("classic.focus_ring.gap", -6.0);
+    let view = stop(80.0, 40.0).clip_shape(Rectangle).padding(50.0);
+    let ring = ring(&focused(view.tokens(set))).expect("a ring");
+
+    assert_eq!(ring.rect.rect, Rect::new(54.0, 54.0, 72.0, 32.0));
+    assert_eq!(ring.seen, ring.rect.rect);
 }
 
 #[test]

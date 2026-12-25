@@ -243,11 +243,13 @@ impl ElementKind for ContainerElement {
             return;
         }
 
+        let begin = list.mark();
+
         for child in layout.paint_order(id) {
             let before = list.mark();
 
             layout.paint(child, list);
-            list.draw_rings_behind(before);
+            list.draw_rings_behind(begin, before);
         }
     }
 
