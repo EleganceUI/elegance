@@ -242,6 +242,51 @@ fn a_gradient_with_more_stops_than_a_row_of_the_table_holds_is_read_from_the_nex
 }
 
 #[test]
+fn a_subtle_gradient_is_dithered_across_rows_to_break_8bit_banding() {
+    let Some(context) = context() else { return };
+
+    // A narrow 4-step dark gradient across 200 pixels: without dithering, every vertical column
+    // is a solid uniform stripe; with IGN dithering, fractional columns mix adjacent 8-bit levels.
+    let start = Color::new(16.0 / 255.0, 16.0 / 255.0, 18.0 / 255.0, 1.0);
+    let end = Color::new(20.0 / 255.0, 20.0 / 255.0, 22.0 / 255.0, 1.0);
+    let gradient = ShapeStyle::Linear(LinearGradient {
+        stops: Stops::evenly(&[start, end]),
+        start: UnitPoint::LEADING,
+        end: UnitPoint::TRAILING,
+    });
+    let s = scene(
+        200,
+        32,
+        vec![rect(
+            Rect::new(0.0, 0.0, 200.0, 32.0),
+            CornerRadii::default(),
+            gradient,
+        )],
+    );
+    let frame = draw(&context, &s);
+
+    // Column x = 25 is right around 16.5/255: rows should mix 16 and 17 rather than banding flat.
+    let mut saw_low = false;
+    let mut saw_high = false;
+
+    for y in 0..32 {
+        let r = frame.at(25, y)[0];
+
+        assert!(
+            (16..=17).contains(&r),
+            "dithered pixel at (25, {y}) out of range: {r}"
+        );
+        saw_low |= r == 16;
+        saw_high |= r == 17;
+    }
+
+    assert!(
+        saw_low && saw_high,
+        "expected column 25 to dither between 16 and 17"
+    );
+}
+
+#[test]
 fn a_clip_limits_what_is_drawn_and_a_circle_clip_rounds_it() {
     let Some(context) = context() else { return };
     let clip = Command::Clip(Clip {
