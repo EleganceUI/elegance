@@ -33,7 +33,7 @@ use elg_render::{
     Call, FrameMailbox, RenderCommand, RenderThread, RenderWake, WindowFrame, WindowId as RenderId,
     call_presented,
 };
-use elg_ui::{FloatingSide, PopupRequest, ViewExt};
+use elg_ui::{FloatingSide, KeyTaken, PopupRequest, ViewExt};
 use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -290,8 +290,8 @@ struct Run<'a> {
     mailbox: Arc<FrameMailbox<RenderCommand>>,
     thread: Option<RenderThread>,
     live: Vec<Live>,
-    /// The app itself took the key that came last, which types nothing then.
-    app_took_key: bool,
+    /// Who took the key that came last, which types nothing if it was no view.
+    key_taken: KeyTaken,
     /// The callbacks of windows that have closed, waiting to be called.
     closed_calls: Vec<Call>,
     quit: bool,
@@ -421,7 +421,7 @@ fn begin<'a>(
         mailbox,
         thread: None,
         live: Vec::new(),
-        app_took_key: false,
+        key_taken: KeyTaken::default(),
         closed_calls: Vec::new(),
         quit: false,
         exit_error: None,

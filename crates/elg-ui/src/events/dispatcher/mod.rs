@@ -11,6 +11,7 @@ use crate::events::{
     PointerEvent, PointerKind, PointerStyle, RotateEvent, ScrollEvent, TextInputEvent,
 };
 use crate::floating::opened_from::OpenedFrom;
+use crate::keymap::Keymap;
 use crate::tree::{ElementId, TreeRef};
 use elg_core::{AppCode, report_app_exception, run_app_code, seconds_now};
 use elg_geometry::{Point, Rect};
@@ -26,6 +27,9 @@ mod hover;
 mod keys;
 mod press;
 mod route;
+mod shortcuts;
+
+pub use shortcuts::KeyTaken;
 
 /// A handler the pointer is over, or that still has to hear that it left.
 struct Hover {
@@ -55,8 +59,11 @@ pub struct EventDispatcher {
     root: ElementId,
     focus: FocusManager,
     consumed: bool,
-    /// The last key was taken around the window, and not by a view.
-    taken_around: bool,
+    /// Who took the last key.
+    key_taken: KeyTaken,
+    keymap: Option<Keymap>,
+    /// When a sequence of keys that began in this window has waited long enough.
+    sequence_until: Option<f64>,
     /// What the popup that the window is was opened from.
     opened_from: Option<OpenedFrom>,
     /// Outermost first.
@@ -123,7 +130,9 @@ impl EventDispatcher {
             root,
             focus,
             consumed: false,
-            taken_around: false,
+            key_taken: KeyTaken::default(),
+            keymap: None,
+            sequence_until: None,
             opened_from: None,
             hovers: Vec::new(),
             captured: None,
@@ -218,6 +227,7 @@ impl EventDispatcher {
             .iter()
             .filter_map(|hover| hover.due)
             .chain(gestures)
+            .chain(self.sequence_until)
             .min_by(f64::total_cmp)
     }
 
@@ -248,6 +258,10 @@ impl EventDispatcher {
             event.button = button;
             event.click_count = click_count;
             event.modifiers = modifiers;
+
+            if kind == PointerKind::Down {
+                this.forget_sequence();
+            }
 
             this.button(event)
         })
@@ -280,6 +294,9 @@ impl EventDispatcher {
     /// From a popover it goes on to what is around the view that opened it, in its window, and from there on as if the
     /// popover were in there. A menu and a sheet keep it. Then it goes to what is around the root. What nothing takes,
     /// Tab moves focus with.
+    ///
+    /// The shortcuts of the keymap come along: each has its turn after the view that its context fits, those that are for
+    /// everywhere come before what is around the root, and what is behind a menu has its shortcuts too.
     pub fn key(&mut self, event: KeyEvent) -> bool {
         elg_core::elg_zone!("key");
 
@@ -449,7 +466,7 @@ impl EventDispatcher {
     /// caller after that.
     fn guarded(&mut self, press: bool, work: impl FnOnce(&mut Self) -> bool) -> bool {
         self.consumed = false;
-        self.taken_around = false;
+        self.key_taken = KeyTaken::default();
 
         match catch_unwind(AssertUnwindSafe(|| work(self))) {
             Ok(redraw) => redraw,
@@ -486,11 +503,6 @@ impl EventDispatcher {
         path.extend(hit.into_iter().filter_map(|id| self.tree.event_target(id)));
 
         path
-    }
-
-    /// Whether the last key was taken by a handler around the root, and not by a view.
-    pub fn taken_around(&self) -> bool {
-        self.taken_around
     }
 
     /// The handlers of the element and of what is above it, outermost first.

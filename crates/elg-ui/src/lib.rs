@@ -106,7 +106,7 @@ pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
 pub use environment::prop::{IntoProp, Number, Prop};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
-pub use events::dispatcher::EventDispatcher;
+pub use events::dispatcher::{EventDispatcher, KeyTaken};
 pub use events::drop::{DropExt, DropOptions};
 pub use events::event_element::{DisabledKey, HoverDelayKey};
 pub use events::focus::{FocusKey, FocusManager, TextInputState};
@@ -178,7 +178,7 @@ pub use graphics::shapes::{
     Capsule, Circle, IntoShape, PathShapeOptions, Rectangle, Shape, ShapeExt,
 };
 pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
-pub use keymap::{KeySequence, KeymapError};
+pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
 pub use layout::modifiers::{

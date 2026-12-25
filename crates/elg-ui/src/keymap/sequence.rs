@@ -190,6 +190,17 @@ impl fmt::Display for KeySequence {
     }
 }
 
+/// Whether the key types text, so that it is no shortcut where one types.
+pub(crate) fn types_text(shortcut: &KeyboardShortcut) -> bool {
+    let held = shortcut.modifiers;
+    let types = matches!(
+        shortcut.key,
+        Key::Letter(_) | Key::Digit(_) | Key::Symbol(_) | Key::Space
+    );
+
+    types && !held.control && !held.alt && !held.super_key
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

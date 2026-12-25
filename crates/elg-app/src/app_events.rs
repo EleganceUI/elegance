@@ -1,28 +1,34 @@
 //! The events of all windows of an app, as handlers of the app hear them.
 
 use crate::App;
-use elg_ui::{EventExt, KeyEvent, PointerEvent, ScrollEvent, View};
+use elg_ui::{EventExt, KeyEvent, Keymap, PointerEvent, ScrollEvent, View};
 use std::cell::RefCell;
 use std::rc::Rc;
 
 /// What an app does with the events of its windows. It is around what each of them shows, and so it hears of an event
 /// before the views or after them, as a view hears of one that is for a view inside it.
 #[derive(Clone, Default)]
-pub struct AppEvents(Rc<RefCell<Vec<Around>>>);
+pub struct AppEvents(Rc<Inner>);
+
+#[derive(Default)]
+struct Inner {
+    around: RefCell<Vec<Around>>,
+    keymap: RefCell<Option<Keymap>>,
+}
 
 /// Puts one handler around a view.
 type Around = Rc<dyn Fn(View) -> View>;
 
 impl AppEvents {
     /// Hears of events with `action` as `modifier` of a view does. It is one action for all windows.
-    fn add<E: 'static>(
+    fn add<E: ?Sized + 'static>(
         &self,
         action: impl FnMut(&E) -> bool + 'static,
         modifier: impl Fn(View, Box<dyn FnMut(&E) -> bool>) -> View + 'static,
     ) {
         let action = Rc::new(RefCell::new(action));
 
-        self.0.borrow_mut().push(Rc::new(move |view| {
+        self.0.around.borrow_mut().push(Rc::new(move |view| {
             let action = action.clone();
 
             modifier(
@@ -39,9 +45,13 @@ impl AppEvents {
 
     /// `view` with the handlers of the app around it.
     pub(crate) fn around(&self, view: View) -> View {
-        let around = self.0.borrow().clone();
+        let around = self.0.around.borrow().clone();
 
         around.iter().fold(view, |view, add| add(view))
+    }
+
+    pub(crate) fn keymap(&self) -> Option<Keymap> {
+        self.0.keymap.borrow().clone()
     }
 }
 
@@ -111,6 +121,49 @@ impl App {
     pub fn on_key_capture(&self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> &Self {
         self.events
             .add(action, |view, action| view.on_key_capture(action));
+
+        self
+    }
+
+    /// The shortcuts of the app. They work in every window, and while a popover or a menu is open they are for what is
+    /// around the view that opened it as well.
+    ///
+    /// ```no_run
+    /// # use elg_app::App;
+    /// # use elg_ui::{KeyBinding, KeymapError, KeySequence, Keymap};
+    /// # fn main() -> Result<(), KeymapError> {
+    /// let app = App::new();
+    /// let keymap = Keymap::new();
+    ///
+    /// keymap.set_defaults(vec![
+    ///     KeyBinding::new("primary-s".parse::<KeySequence>()?, "save"),
+    ///     KeyBinding::new("y y".parse::<KeySequence>()?, "copy-line")
+    ///         .context("editor && normal".parse()?),
+    /// ]);
+    ///
+    /// app.keymap(&keymap).on_command(|command| {
+    ///     let save = command == "save";
+    ///
+    ///     if save {
+    ///         // Save what was not saved by a view.
+    ///     }
+    ///
+    ///     save
+    /// });
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn keymap(&self, keymap: &Keymap) -> &Self {
+        *self.events.0.keymap.borrow_mut() = Some(keymap.clone());
+
+        self
+    }
+
+    /// Does the commands of the keymap that no view did ([`EventExt::on_command`]). Return whether it was done: the key
+    /// that asked for one that was not goes on to others.
+    pub fn on_command(&self, action: impl FnMut(&str) -> bool + 'static) -> &Self {
+        self.events
+            .add(action, |view, action| view.on_commands(action));
 
         self
     }

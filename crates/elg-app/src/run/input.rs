@@ -21,8 +21,10 @@ impl Run<'_> {
         self.live[index].event_since.get_or_insert_with(seconds_now);
         self.note_pointer(index, &event);
 
-        // The text that a key makes comes right after it. Where the app took the key, nothing is typed with it.
-        if std::mem::take(&mut self.app_took_key) && matches!(event, InputEvent::TextCommit(_)) {
+        // The text that a key makes comes right after it. Where the key was a shortcut, nothing is typed with it.
+        if std::mem::take(&mut self.key_taken) != KeyTaken::ByView
+            && matches!(event, InputEvent::TextCommit(_))
+        {
             return;
         }
 
@@ -152,10 +154,13 @@ impl Run<'_> {
         }
     }
 
-    /// Notes whether the app itself took the key that the content of a window was given.
+    /// Notes who took the key that the content of a window was given.
     pub(super) fn note_key(&mut self, index: usize, event: &InputEvent) {
-        self.app_took_key = matches!(event, InputEvent::Key { pressed: true, .. })
-            && self.live[index].content.app_took_key();
+        self.key_taken = if matches!(event, InputEvent::Key { pressed: true, .. }) {
+            self.live[index].content.key_taken()
+        } else {
+            KeyTaken::ByView
+        };
     }
 
     /// Notes where the pointer is, and forgets a press that was taken whose release never came: a

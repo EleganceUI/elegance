@@ -10,6 +10,9 @@ pub(super) enum KeyPlace {
     Window,
     /// Around the view that opened the popover that the key is for.
     Opener,
+    /// Around the view that opened the menu that the key is for. It has no keys while that is open, but shortcuts are for it
+    /// and it does commands.
+    Behind,
     /// Around the window: what the app does with keys.
     Around,
 }
@@ -26,6 +29,10 @@ impl EventDispatcher {
     /// with nothing focused of the root, and then on from the view that opened the popup.
     pub(super) fn key_route(&self) -> Vec<KeyTarget> {
         let from = self.focus.focused().unwrap_or(self.root);
+        // An open menu has the keys though nothing in it has focus.
+        let from = FloatingLayer::of_window(&self.tree, from)
+            .and_then(|layer| layer.top_menu_panel())
+            .unwrap_or(from);
         let around = self.tree.parent(self.root);
         let (mut route, mut around) = climb(&self.tree, from, KeyPlace::Window, around);
         let mut opened_from = self.opened_from.clone();
@@ -39,15 +46,17 @@ impl EventDispatcher {
             menu |= opener.is_menu();
 
             let top = window_top(&tree, element);
-            let (there, around_there) = climb(&tree, element, KeyPlace::Opener, tree.parent(top));
+            let place = if menu {
+                KeyPlace::Behind
+            } else {
+                KeyPlace::Opener
+            };
+            let (there, around_there) = climb(&tree, element, place, tree.parent(top));
 
             // The app is around every window, and hears of a key once.
             around = around_there;
 
-            if !menu {
-                route.extend(there);
-            }
-
+            route.extend(there);
             opened_from = opener.before();
         }
 
@@ -70,8 +79,8 @@ fn window_top(tree: &TreeRef, element: ElementId) -> ElementId {
 }
 
 /// The handlers of `from` and of what is around it, up to `end`, which are in `place`, and those of `end` and of what is
-/// around that. From the top of a popover it goes on with the layer that shows it, which closes it with Escape, and then
-/// with the view that opened it.
+/// around that. From the top of a popover or a menu it goes on with the layer that shows it, which closes it with Escape,
+/// and then with the view that opened it.
 fn climb(
     tree: &TreeRef,
     from: ElementId,
@@ -111,20 +120,20 @@ fn climb(
             .and_then(|parent| FloatingLayer::of_window(tree, parent))
             .and_then(|layer| layer.opener_of(id));
 
-        if opener.is_some()
-            && let Some(layer) = parent
-        {
+        if let (Some((_, is_menu)), Some(layer)) = (opener, parent) {
             if !layers.contains(&layer) {
                 inside.extend(target_in(layer, place));
                 layers.push(layer);
             }
 
-            if place == KeyPlace::Window {
+            if is_menu {
+                place = KeyPlace::Behind;
+            } else if place == KeyPlace::Window {
                 place = KeyPlace::Opener;
             }
         }
 
-        next = opener.or(parent);
+        next = opener.map(|(element, _)| element).or(parent);
     }
 
     (inside, around)

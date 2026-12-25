@@ -114,7 +114,7 @@ impl Run<'_> {
 
                 // The app did something else, and what was chosen from is not what it is about now. What it opened by
                 // that is.
-                if self.app_took_key {
+                if self.key_taken == KeyTaken::ByApp {
                     self.close_menus_that(|w| menus.contains(&w.id));
                 }
 

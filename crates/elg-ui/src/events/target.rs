@@ -131,6 +131,19 @@ impl EventTarget {
         self.while_enabled(|handler| handler.key(event))
     }
 
+    /// Does a command of the keymap.
+    pub fn command(&self, command: &str) -> EventResult {
+        self.while_enabled(|handler| handler.command(command))
+    }
+
+    pub(crate) fn key_context(&self) -> Option<String> {
+        self.with(|handler| handler.key_context())
+    }
+
+    pub(crate) fn plain_shortcuts(&self) -> Option<bool> {
+        self.with(|handler| handler.plain_shortcuts())
+    }
+
     pub fn text_input(&self, event: &TextInputEvent) -> EventResult {
         self.while_enabled(|handler| handler.text_input(event))
     }

@@ -129,6 +129,39 @@ impl EventHandler for KeyHandler {
     }
 }
 
+struct CommandHandler {
+    action: Rc<dyn Fn(&str) -> bool>,
+}
+
+impl EventHandler for CommandHandler {
+    fn command(&mut self, command: &str) -> EventResult {
+        EventResult::consumed_if((self.action)(command))
+    }
+}
+
+/// Says what contexts of the keymap know a view by.
+struct KeyContextHandler {
+    words: Prop<String>,
+    environment: EnvironmentValues,
+}
+
+impl EventHandler for KeyContextHandler {
+    fn key_context(&self) -> Option<String> {
+        Some(untrack(|| self.words.get(&self.environment)))
+    }
+}
+
+struct PlainShortcutsHandler {
+    on: Prop<bool>,
+    environment: EnvironmentValues,
+}
+
+impl EventHandler for PlainShortcutsHandler {
+    fn plain_shortcuts(&self) -> Option<bool> {
+        Some(untrack(|| self.on.get(&self.environment)))
+    }
+}
+
 struct PointerHandler {
     action: Rc<dyn Fn(&PointerEvent) -> bool>,
     phase: EventPhase,
@@ -341,6 +374,61 @@ pub trait EventExt: IntoView + Sized {
 
     fn on_key_capture(self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> View {
         key_in(self, EventPhase::Capture, action)
+    }
+
+    /// Runs `action` for `command`, which a key that a [`Keymap`](crate::Keymap) has for it asks for, while the view or
+    /// something inside it has focus. The innermost view that does a command is the one that does it.
+    fn on_command(self, command: impl Into<String>, mut action: impl FnMut() + 'static) -> View {
+        let own = command.into();
+
+        self.on_commands(move |command| {
+            let is_own = command == own;
+
+            if is_own {
+                action();
+            }
+
+            is_own
+        })
+    }
+
+    /// The same for any command. Return whether it was done: if not, it goes on to what is around the view, and the key
+    /// that asked for it to others.
+    fn on_commands(self, action: impl FnMut(&str) -> bool + 'static) -> View {
+        let action = callback::filter(action);
+
+        handled(self, move |_| {
+            handler_ref(CommandHandler {
+                action: action.clone(),
+            })
+        })
+    }
+
+    /// What the [`KeyContext`](crate::KeyContext) of a binding knows the view by, with spaces between the words:
+    /// `Pane right`.
+    fn key_context(self, words: impl IntoProp<String>) -> View {
+        let words = words.into_prop();
+
+        handled(self, move |context| {
+            handler_ref(KeyContextHandler {
+                words: words.clone(),
+                environment: context.environment().clone(),
+            })
+        })
+    }
+
+    /// With true, shortcuts with no modifiers work while one is in a view for text, as those of the normal mode of vim do.
+    /// Elsewhere they always do, and where one types a letter is that letter. The innermost view that says so counts, and
+    /// it has to be around the one with focus in the same window.
+    fn plain_shortcuts(self, on: impl IntoProp<bool>) -> View {
+        let on = on.into_prop();
+
+        handled(self, move |context| {
+            handler_ref(PlainShortcutsHandler {
+                on: on.clone(),
+                environment: context.environment().clone(),
+            })
+        })
     }
 
     /// Runs `action` each time `key` goes down, which it takes.

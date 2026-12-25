@@ -66,7 +66,7 @@ impl EventDispatcher {
 
     pub(super) fn tick_now(&mut self) -> bool {
         let now = seconds_now();
-        let mut redraw = self.expire_watchers();
+        let mut redraw = self.expire_watchers() | self.sequence_is_due();
 
         // The pointer leaves from the innermost view out, and enters from the outermost in.
         for index in (0..self.hovers.len()).rev() {
