@@ -51,6 +51,17 @@ impl LayoutChild {
     pub fn place(&self, layout: &mut Layout<'_>, position: Point, proposal: ProposedSize) {
         layout.place(self.0, position, proposal);
     }
+
+    /// Distance from this child's top edge to its first (`last == false`) or last (`last == true`)
+    /// text baseline for `proposal`, or `None` when it has no text baseline.
+    pub fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        layout.text_baseline(self.0, proposal, last)
+    }
 }
 
 /// Takes part in layout, wrapping one view (padding, frame, ...).
@@ -107,6 +118,18 @@ pub trait LayoutModifier: 'static {
     /// What a grid reads of the view that it adds to what its content has.
     fn grid_cell(&self) -> Option<crate::stacks::grid_view::GridCell> {
         None
+    }
+
+    /// Distance from this modified view's top edge to its first (`last == false`) or last
+    /// (`last == true`) text baseline for `proposal`, or `None` when it has none.
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+        last: bool,
+    ) -> Option<f32> {
+        content.text_baseline(layout, proposal, last)
     }
 }
 
@@ -173,6 +196,27 @@ impl ElementKind for LayoutModifierElement {
 
     fn layout_invalidated(&mut self) {
         self.failed = false;
+    }
+
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        let content = Self::content(layout, id)?;
+        if self.failed {
+            return None;
+        }
+
+        let mut baseline = None;
+
+        self.failed = !run_app_code(AppCode::Layout, || {
+            baseline = self.modifier.text_baseline(layout, proposal, content, last);
+        });
+
+        if self.failed { None } else { baseline }
     }
 
     fn pane_size(
@@ -474,49 +518,22 @@ impl ElementKind for PaddingElement {
         )
     }
 
-    fn grid_cell(
+    fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+
+    fn text_baseline(
         &mut self,
         layout: &mut Layout<'_>,
         id: ElementId,
-    ) -> crate::stacks::grid_view::GridCell {
-        layout
-            .children(id)
-            .first()
-            .copied()
-            .map_or_else(Default::default, |content| layout.grid_cell(content))
-    }
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        let content = layout.children(id).first().copied()?;
 
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<Binding<Option<f32>>> {
         layout
-            .children(id)
-            .first()
-            .copied()
-            .and_then(|content| layout.pane_size(content))
-    }
-
-    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        layout
-            .children(id)
-            .first()
-            .map_or(0.0, |&content| layout.layout_priority(content))
-    }
-
-    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
-        layout
-            .children(id)
-            .first()
-            .is_some_and(|&content| layout.is_spacer(content))
-    }
-
-    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        layout
-            .children(id)
-            .first()
-            .map_or(0.0, |&content| layout.z_index(content))
+            .text_baseline(content, inset(proposal, self.insets), last)
+            .map(|y| y + self.insets.top)
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
@@ -800,6 +817,30 @@ impl LayoutModifier for FrameModifier {
             offer,
         );
     }
+
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+        last: bool,
+    ) -> Option<f32> {
+        let offer = self.content_proposal(proposal);
+        let child_size = content.size_that_fits(layout, offer);
+        let own_size = Size::new(
+            self.width().unwrap_or(child_size.width),
+            self.height().unwrap_or(child_size.height),
+        );
+        let pos = aligned_position(
+            Rect::new(0.0, 0.0, own_size.width, own_size.height),
+            child_size,
+            self.options.alignment,
+        );
+
+        content
+            .text_baseline(layout, offer, last)
+            .map(|y| pos.y + y)
+    }
 }
 
 /// A frame whose size is a range: the offer clamped to the bounds, and a bound that is not set
@@ -966,6 +1007,27 @@ impl LayoutModifier for FlexibleFrameModifier {
             offer,
         );
     }
+
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+        last: bool,
+    ) -> Option<f32> {
+        let offer = self.content_proposal(proposal);
+        let child_size = content.size_that_fits(layout, offer);
+        let own_size = self.size_that_fits(layout, proposal, content);
+        let pos = aligned_position(
+            Rect::new(0.0, 0.0, own_size.width, own_size.height),
+            child_size,
+            self.options.alignment,
+        );
+
+        content
+            .text_baseline(layout, offer, last)
+            .map(|y| pos.y + y)
+    }
 }
 
 /// Offers nothing on the axes it fixes, so the content takes its ideal size there.
@@ -1014,6 +1076,16 @@ impl LayoutModifier for FixedSizeModifier {
             Point::new(bounds.x, bounds.y),
             self.content_proposal(proposal),
         );
+    }
+
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+        last: bool,
+    ) -> Option<f32> {
+        content.text_baseline(layout, self.content_proposal(proposal), last)
     }
 }
 
@@ -1213,6 +1285,18 @@ impl LayoutModifier for AspectRatioModifier {
         let offer = self.content_proposal(layout, proposal, content);
 
         content.place(layout, Point::new(bounds.x, bounds.y), offer);
+    }
+
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+        last: bool,
+    ) -> Option<f32> {
+        let offer = self.content_proposal(layout, proposal, content);
+
+        content.text_baseline(layout, offer, last)
     }
 }
 

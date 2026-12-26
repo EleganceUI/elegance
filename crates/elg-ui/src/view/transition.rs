@@ -58,49 +58,8 @@ impl ElementKind for TransitionElement {
         }
     }
 
-    fn grid_cell(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> crate::stacks::grid_view::GridCell {
-        layout
-            .children(id)
-            .first()
-            .copied()
-            .map_or_else(Default::default, |content| layout.grid_cell(content))
-    }
-
-    fn pane_size(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> Option<elg_reactive::Binding<Option<f32>>> {
-        layout
-            .children(id)
-            .first()
-            .copied()
-            .and_then(|content| layout.pane_size(content))
-    }
-
-    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        layout
-            .children(id)
-            .first()
-            .map_or(0.0, |content| layout.layout_priority(*content))
-    }
-
-    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        layout
-            .children(id)
-            .first()
-            .map_or(0.0, |content| layout.z_index(*content))
-    }
-
-    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
-        layout
-            .children(id)
-            .first()
-            .is_some_and(|content| layout.is_spacer(*content))
+    fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {

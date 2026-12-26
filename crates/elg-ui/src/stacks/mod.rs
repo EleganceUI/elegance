@@ -312,7 +312,76 @@ fn vertical_fraction(alignment: VerticalAlignment) -> f32 {
     match alignment {
         VerticalAlignment::Top => 0.0,
         VerticalAlignment::Center => 0.5,
-        VerticalAlignment::Bottom => 1.0,
+        VerticalAlignment::Bottom
+        | VerticalAlignment::FirstTextBaseline
+        | VerticalAlignment::LastTextBaseline => 1.0,
+    }
+}
+
+fn baseline_mode(alignment: VerticalAlignment) -> Option<bool> {
+    match alignment {
+        VerticalAlignment::FirstTextBaseline => Some(false),
+        VerticalAlignment::LastTextBaseline => Some(true),
+        _ => None,
+    }
+}
+
+/// Measurements for an `HStack` aligned on a shared text baseline.
+struct BaselineLayout {
+    total_width: f32,
+    total_height: f32,
+    shared_baseline: f32,
+    has_text_baseline: bool,
+    child_baselines: Vec<f32>,
+    distributed: Vec<(Size, ProposedSize)>,
+    gaps: Vec<f32>,
+}
+
+fn measure_hstack_baseline(
+    layout: &mut Layout<'_>,
+    spacing: Option<f32>,
+    proposal: ProposedSize,
+    children: &[LayoutChild],
+    last: bool,
+) -> BaselineLayout {
+    let gap = gaps(layout, children, spacing);
+    let total_gap: f32 = gap.iter().sum();
+    let distributed = distribute(layout, Axis::Horizontal, proposal, children, total_gap);
+
+    let mut total_width = total_gap;
+    let mut min_top = f32::INFINITY;
+    let mut max_bottom = f32::NEG_INFINITY;
+    let mut has_text_baseline = false;
+    let mut child_baselines = Vec::with_capacity(children.len());
+
+    for (child, &(size, offer)) in children.iter().zip(&distributed) {
+        total_width += size.width;
+        let baseline = match child.text_baseline(layout, offer, last) {
+            Some(b) => {
+                has_text_baseline = true;
+                b
+            }
+            None => size.height,
+        };
+        child_baselines.push(baseline);
+        min_top = min_top.min(-baseline);
+        max_bottom = max_bottom.max(size.height - baseline);
+    }
+
+    let (total_height, shared_baseline) = if min_top.is_finite() && max_bottom.is_finite() {
+        ((max_bottom - min_top).max(0.0), -min_top)
+    } else {
+        (0.0, 0.0)
+    };
+
+    BaselineLayout {
+        total_width,
+        total_height,
+        shared_baseline,
+        has_text_baseline,
+        child_baselines,
+        distributed,
+        gaps: gap,
     }
 }
 
@@ -376,6 +445,45 @@ impl ContainerLayout for VStackLayout {
     fn spacer_axis(&self) -> Option<Axis> {
         Some(Axis::Vertical)
     }
+
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        last: bool,
+    ) -> Option<f32> {
+        if children.is_empty() {
+            return None;
+        }
+
+        let gap = gaps(layout, children, self.spacing);
+        let total_gap: f32 = gap.iter().sum();
+        let distributed = distribute(layout, Axis::Vertical, proposal, children, total_gap);
+
+        let mut ys = Vec::with_capacity(children.len());
+        let mut cursor = 0.0_f32;
+        for (i, &(size, _)) in distributed.iter().enumerate() {
+            ys.push(cursor);
+            cursor += size.height + gap.get(i).copied().unwrap_or(0.0);
+        }
+
+        if last {
+            for i in (0..children.len()).rev() {
+                if let Some(b) = children[i].text_baseline(layout, distributed[i].1, true) {
+                    return Some(ys[i] + b);
+                }
+            }
+        } else {
+            for i in 0..children.len() {
+                if let Some(b) = children[i].text_baseline(layout, distributed[i].1, false) {
+                    return Some(ys[i] + b);
+                }
+            }
+        }
+
+        None
+    }
 }
 
 /// The layout of a horizontal stack: children left to right.
@@ -414,6 +522,16 @@ impl ContainerLayout for HStackLayout {
         proposal: ProposedSize,
         children: &[LayoutChild],
     ) -> Size {
+        if let Some(last) = baseline_mode(self.alignment) {
+            if children.is_empty() {
+                return Size::default();
+            }
+
+            let metrics = measure_hstack_baseline(layout, self.spacing, proposal, children, last);
+
+            return Size::new(metrics.total_width, metrics.total_height);
+        }
+
         stack_size(layout, Axis::Horizontal, self.spacing, proposal, children)
     }
 
@@ -424,6 +542,29 @@ impl ContainerLayout for HStackLayout {
         proposal: ProposedSize,
         children: &[LayoutChild],
     ) {
+        if let Some(last) = baseline_mode(self.alignment) {
+            if children.is_empty() {
+                return;
+            }
+
+            let metrics = measure_hstack_baseline(layout, self.spacing, proposal, children, last);
+            let group_offset = (bounds.height - metrics.total_height) * 0.5;
+            let mut cursor = bounds.x;
+
+            for (i, ((child, (size, offer)), baseline)) in children
+                .iter()
+                .zip(metrics.distributed)
+                .zip(metrics.child_baselines)
+                .enumerate()
+            {
+                let y = bounds.y + group_offset + (metrics.shared_baseline - baseline);
+                child.place(layout, Point::new(cursor, y), offer);
+                cursor += size.width + metrics.gaps.get(i).copied().unwrap_or(0.0);
+            }
+
+            return;
+        }
+
         stack_place(
             layout,
             Axis::Horizontal,
@@ -437,6 +578,57 @@ impl ContainerLayout for HStackLayout {
 
     fn spacer_axis(&self) -> Option<Axis> {
         Some(Axis::Horizontal)
+    }
+
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        last: bool,
+    ) -> Option<f32> {
+        if children.is_empty() {
+            return None;
+        }
+
+        if let Some(align_last) = baseline_mode(self.alignment) {
+            let metrics =
+                measure_hstack_baseline(layout, self.spacing, proposal, children, align_last);
+            if !metrics.has_text_baseline {
+                return None;
+            }
+            if align_last == last {
+                return Some(metrics.shared_baseline);
+            }
+            for ((child, &(_, offer)), &child_align_b) in children
+                .iter()
+                .zip(&metrics.distributed)
+                .zip(&metrics.child_baselines)
+            {
+                if let Some(b) = child.text_baseline(layout, offer, last) {
+                    return Some(metrics.shared_baseline - child_align_b + b);
+                }
+            }
+            return None;
+        }
+
+        let gap = gaps(layout, children, self.spacing);
+        let total_gap: f32 = gap.iter().sum();
+        let distributed = distribute(layout, Axis::Horizontal, proposal, children, total_gap);
+        let cross_extent = distributed
+            .iter()
+            .map(|(size, _)| size.height)
+            .fold(0.0_f32, f32::max);
+        let fraction = vertical_fraction(self.alignment);
+
+        for (child, &(size, offer)) in children.iter().zip(&distributed) {
+            if let Some(b) = child.text_baseline(layout, offer, last) {
+                let y = (cross_extent - size.height) * fraction;
+                return Some(y + b);
+            }
+        }
+
+        None
     }
 }
 
@@ -549,6 +741,49 @@ impl ContainerLayout for ZStackLayout {
                 child_proposal,
             );
         }
+    }
+
+    fn text_baseline(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        last: bool,
+    ) -> Option<f32> {
+        let sizing = z_stack_sizing(layout, proposal, children);
+        let total = self.size_that_fits(layout, proposal, children);
+        let bounds = Rect::new(0.0, 0.0, total.width, total.height);
+        let offered = ProposedSize {
+            width: Some(sizing.size.width),
+            height: Some(sizing.size.height),
+        };
+
+        let check = |layout: &mut Layout<'_>, child: &LayoutChild| -> Option<f32> {
+            let lower = sizing.mixed && child.layout_priority(layout) != sizing.top_priority;
+            let child_proposal = if lower { offered } else { proposal };
+            let child_size = child.size_that_fits(layout, child_proposal);
+            let pos = aligned_position(bounds, child_size, self.alignment);
+
+            child
+                .text_baseline(layout, child_proposal, last)
+                .map(|b| pos.y + b)
+        };
+
+        if last {
+            for child in children.iter().rev() {
+                if let Some(b) = check(layout, child) {
+                    return Some(b);
+                }
+            }
+        } else {
+            for child in children {
+                if let Some(b) = check(layout, child) {
+                    return Some(b);
+                }
+            }
+        }
+
+        None
     }
 }
 

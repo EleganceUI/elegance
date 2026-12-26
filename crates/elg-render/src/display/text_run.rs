@@ -601,10 +601,7 @@ mod tests {
             color: Some(of_run),
             ..crate::display::RunLook::default()
         }];
-        let look = TextLook {
-            color: text_colour,
-            runs: &looks,
-        };
+        let look = TextLook::with_runs(text_colour, &looks);
         let drawn = glyph_runs(GlyphRun::from_layout_with(
             &library,
             &layout,

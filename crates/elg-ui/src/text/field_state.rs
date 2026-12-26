@@ -329,6 +329,7 @@ impl FieldState {
                     font: fonts.resolve(&style.font(&self.font)).unwrap_or(base),
                     keep_together: style.keeps_together(),
                     placeholder: None,
+                    features: style.features.clone(),
                 }
             })
             .collect()
@@ -393,6 +394,7 @@ impl FieldState {
         let mut options = LayoutOptions::new(font, self.size());
 
         options.max_width = width;
+        options.features = self.font.font_features().to_vec();
 
         let runs = if styled { self.runs(font) } else { Vec::new() };
         let layout = fonts.library().layout_runs(&shown, &runs, &options)?;
@@ -736,10 +738,7 @@ impl FieldState {
             && !looks.is_empty()
             && !self.editor.text().is_empty()
         {
-            let look = TextLook {
-                color: colors.text,
-                runs: &looks,
-            };
+            let look = TextLook::with_runs(colors.text, &looks);
 
             children.extend(run_backgrounds(
                 &shaped.layout,
@@ -888,7 +887,7 @@ impl FieldState {
             return;
         };
 
-        let look = TextLook { color, runs: looks };
+        let look = TextLook::with_runs(color, looks);
 
         children.extend(run_lines(
             &shaped.layout,

@@ -35,6 +35,18 @@ pub trait ContainerLayout: 'static {
         children: &[LayoutChild],
     );
 
+    /// Distance from this container's top edge to its first (`last == false`) or last
+    /// (`last == true`) text baseline when laid out with `proposal`, or `None` when none applies.
+    fn text_baseline(
+        &self,
+        _layout: &mut Layout<'_>,
+        _proposal: ProposedSize,
+        _children: &[LayoutChild],
+        _last: bool,
+    ) -> Option<f32> {
+        None
+    }
+
     /// The axis along which spacers among the children expand. Stacks have one.
     fn spacer_axis(&self) -> Option<Axis> {
         None
@@ -91,6 +103,14 @@ trait Host {
         children: &[LayoutChild],
     );
 
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        last: bool,
+    ) -> Option<f32>;
+
     /// The layout of the view, or of something inside it, was invalidated.
     fn invalidated(&mut self);
 
@@ -138,6 +158,16 @@ impl Host for PlainHost {
         children: &[LayoutChild],
     ) {
         self.0.place_children(layout, bounds, proposal, children);
+    }
+
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        last: bool,
+    ) -> Option<f32> {
+        self.0.text_baseline(layout, proposal, children, last)
     }
 
     fn invalidated(&mut self) {}
@@ -230,6 +260,27 @@ impl ElementKind for ContainerElement {
             self.host
                 .place_children(layout, bounds, proposal, &children);
         });
+    }
+
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        if self.failed {
+            return None;
+        }
+
+        let children = children_of(layout, id);
+        let mut baseline = None;
+
+        self.failed = !run_app_code(AppCode::Layout, || {
+            baseline = self.host.text_baseline(layout, proposal, &children, last);
+        });
+
+        if self.failed { None } else { baseline }
     }
 
     fn layout_invalidated(&mut self) {
@@ -469,6 +520,19 @@ pub trait CachedLayout: 'static {
         cache: &mut Self::Cache,
     );
 
+    /// Distance from this container's top edge to its first (`last == false`) or last
+    /// (`last == true`) text baseline when laid out with `proposal`, or `None` when none applies.
+    fn text_baseline(
+        &self,
+        _layout: &mut Layout<'_>,
+        _proposal: ProposedSize,
+        _children: &[LayoutChild],
+        _cache: &mut Self::Cache,
+        _last: bool,
+    ) -> Option<f32> {
+        None
+    }
+
     /// The axis along which spacers among the children expand.
     fn spacer_axis(&self) -> Option<Axis> {
         None
@@ -558,6 +622,19 @@ impl<L: CachedLayout> Host for CachedHost<L> {
         let cache = self.ready(layout, children);
 
         layout_of.place_children(layout, bounds, proposal, children, cache);
+    }
+
+    fn text_baseline(
+        &mut self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        children: &[LayoutChild],
+        last: bool,
+    ) -> Option<f32> {
+        let layout_of = self.layout.clone();
+        let cache = self.ready(layout, children);
+
+        layout_of.text_baseline(layout, proposal, children, cache, last)
     }
 
     fn invalidated(&mut self) {

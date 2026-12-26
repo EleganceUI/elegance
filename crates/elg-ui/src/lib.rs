@@ -237,7 +237,13 @@ pub use text::text_field::{
     AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextField,
     TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
 };
-pub use text::{Text, TextAlignment};
+pub use text::typography::{
+    FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,
+    StrikethroughKey, TextAlignmentKey, TextExt, TrackingKey, TruncationModeKey, UnderlineKey,
+};
+pub use text::{
+    Text, TextAlignment, TextFontFeature as FontFeature, TextTruncationMode as TruncationMode,
+};
 pub use tree::frame::{Frame, build_frame};
 pub use tree::{Change, DispatchGuard, ElementId, ElementKind, Tree, TreeRef, WeakTreeRef};
 pub use view::branch::If;

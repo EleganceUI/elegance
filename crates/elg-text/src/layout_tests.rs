@@ -500,3 +500,273 @@ fn many_more_texts_than_a_few_thousand_are_kept_shaped_and_not_shaped_again_in_e
     // All of them, as they all fit in what the memo holds (a third of its glyphs): the next pass shapes none.
     assert_eq!(kept, texts.len(), "only {kept} of {} are kept", texts.len());
 }
+
+#[test]
+fn line_spacing_adds_vertical_gap_only_between_lines_and_keeps_hit_testing_and_selection_in_sync() {
+    let (library, regular, _) = library();
+    let base = library.layout("Hello", &options(regular)).unwrap();
+
+    let mut spaced = options(regular);
+    spaced.line_spacing = 10.0;
+
+    // Single line has no trailing spacing below it.
+    let one_line = library.layout("Hello", &spaced).unwrap();
+    assert!((one_line.height() - base.height()).abs() < 1e-3);
+    assert_eq!(one_line.line_spacing(), 10.0);
+    assert!((one_line.line_step() - (base.line_height() + 10.0)).abs() < 1e-3);
+
+    // Two lines add exactly one gap of 10pt between them.
+    let text = "Hello\nworld";
+    let two_lines = library.layout(text, &spaced).unwrap();
+    let expected_height = 2.0 * base.line_height() + 10.0;
+    assert!((two_lines.height() - expected_height).abs() < 1e-3);
+    assert!(
+        (two_lines.baseline(1, 0.0, 0.0)
+            - two_lines.baseline(0, 0.0, 0.0)
+            - (base.line_height() + 10.0))
+            .abs()
+            < 1e-3
+    );
+
+    // Clicking inside the 10pt gap misses glyphs (`glyph_at` is None), while `offset_at` splits
+    // cleanly across the midpoint of the gap.
+    let gap_top = base.line_height() + 1.0;
+    let gap_bottom = base.line_height() + 9.0;
+    assert!(
+        two_lines
+            .glyph_at(Point::new(5.0, gap_top), 200.0, TextAlignment::Leading)
+            .is_none()
+    );
+    assert!(two_lines.offset_at(Point::new(5.0, gap_top), 200.0, TextAlignment::Leading) <= 5);
+    assert!(two_lines.offset_at(Point::new(5.0, gap_bottom), 200.0, TextAlignment::Leading) >= 6);
+
+    // Selection rects align to each line's top and box height.
+    let rects = two_lines.selection_rects(0, text.len(), text, 200.0, TextAlignment::Leading, SIZE);
+    assert_eq!(rects.len(), 2);
+    assert!((rects[0].y - 0.0).abs() < 1e-3);
+    assert!((rects[1].y - (base.line_height() + 10.0)).abs() < 1e-3);
+    assert!((rects[1].height - base.line_height()).abs() < 1e-3);
+
+    // `max_height` accounts for `line_spacing` when deciding how many lines fit.
+    spaced.max_height = Some(expected_height - 1.0);
+    let cut = library.layout(text, &spaced).unwrap();
+    assert_eq!(cut.lines().len(), 1);
+    assert!(!cut.lines()[0].ellipsis.is_empty());
+
+    spaced.max_height = Some(expected_height);
+    let fits = library.layout(text, &spaced).unwrap();
+    assert_eq!(fits.lines().len(), 2);
+}
+
+#[test]
+fn explicit_line_height_and_multiplier_center_baseline_with_symmetric_half_leading() {
+    let (library, regular, _) = library();
+    let natural = library.layout("Hello\nworld", &options(regular)).unwrap();
+
+    let mut exact = options(regular);
+    exact.line_height = Some(natural.line_height() + 12.0);
+    let exact_layout = library.layout("Hello\nworld", &exact).unwrap();
+
+    assert!((exact_layout.line_height() - (natural.line_height() + 12.0)).abs() < 1e-3);
+    assert!((exact_layout.first_baseline() - (natural.first_baseline() + 6.0)).abs() < 1e-3);
+    assert!(
+        (exact_layout.last_baseline()
+            - (exact_layout.first_baseline() + exact_layout.line_height()))
+        .abs()
+            < 1e-3
+    );
+
+    let mut mult = options(regular);
+    mult.line_height_multiple = Some(1.5);
+    let mult_layout = library.layout("Hello", &mult).unwrap();
+    assert!((mult_layout.line_height() - natural.line_height() * 1.5).abs() < 1e-3);
+    assert!(
+        (mult_layout.first_baseline() - (natural.first_baseline() + natural.line_height() * 0.25))
+            .abs()
+            < 1e-3
+    );
+
+    // Explicit `line_height` takes precedence over `line_height_multiple`.
+    mult.line_height = Some(30.0);
+    let both = library.layout("Hello", &mult).unwrap();
+    assert!((both.line_height() - 30.0).abs() < 1e-3);
+}
+
+#[test]
+fn tracking_widens_between_clusters_without_phantom_trailing_width_and_updates_caret_stops() {
+    let (library, regular, _) = library();
+    let text = "ABCD";
+    let plain = library.layout(text, &options(regular)).unwrap();
+
+    let mut wide = options(regular);
+    wide.tracking = 4.0;
+    let tracked = library.layout(text, &wide).unwrap();
+
+    // 4 clusters => 3 inter-cluster gaps of 4pt each = +12pt, with zero trailing tracking after D.
+    assert!(
+        (tracked.width() - (plain.width() + 12.0)).abs() < 1e-2,
+        "plain={}, tracked={}",
+        plain.width(),
+        tracked.width()
+    );
+    let last_stop = tracked.caret_stops().last().unwrap();
+    assert!(
+        (last_stop.x - tracked.width()).abs() < 1e-2,
+        "last caret stop should sit flush with line width"
+    );
+
+    // Wrapped line with hanging trailing space must not include tracking after its last visible glyph.
+    let mut wrapped = options(regular);
+    wrapped.tracking = 5.0;
+    wrapped.max_width = Some(tracked.width() + 10.0);
+    let multi = library.layout("ABCD EFGH", &wrapped).unwrap();
+    assert_eq!(multi.lines().len(), 2);
+    let abcd_only = library.layout("ABCD", &wrapped).unwrap();
+    assert!(
+        (multi.lines()[0].width - abcd_only.width()).abs() < 1e-2,
+        "hanging space must not add trailing tracking: {} vs {}",
+        multi.lines()[0].width,
+        abcd_only.width()
+    );
+
+    // Negative tracking tightens without inverting glyph x positions or caret stops.
+    let mut tight = options(regular);
+    tight.tracking = -100.0;
+    let clamped = library.layout("ABCD", &tight).unwrap();
+    for pair in clamped.caret_stops().windows(2) {
+        assert!(
+            pair[1].x >= pair[0].x,
+            "stops must stay monotonic: {pair:?}"
+        );
+    }
+
+    // Shaping memo stores separate entries per tracking value.
+    assert!(library.shaping.len() >= 2);
+}
+
+#[test]
+fn opentype_features_validate_tags_and_affect_shaping_and_cache() {
+    assert_eq!(
+        FontFeature::from_tag("tnum", 1),
+        Some(FontFeature::TABULAR_FIGURES)
+    );
+    assert_eq!(FontFeature::from_tag("bad", 1), None);
+    assert_eq!(FontFeature::from_tag("toolong", 1), None);
+    assert_eq!(FontFeature::stylistic_set(0), None);
+    assert_eq!(FontFeature::stylistic_set(21), None);
+    assert_eq!(
+        FontFeature::stylistic_set(1),
+        Some(FontFeature::on(*b"ss01"))
+    );
+    assert_eq!(
+        FontFeature::stylistic_set(20),
+        Some(FontFeature::on(*b"ss20"))
+    );
+
+    let (library, regular, _) = library();
+    let mut with_liga = options(regular);
+    with_liga.features = vec![FontFeature::LIGATURES];
+    let mut no_liga = options(regular);
+    no_liga.features = vec![FontFeature::NO_LIGATURES];
+
+    let a = library.layout("fi", &with_liga).unwrap();
+    let b = library.layout("fi", &no_liga).unwrap();
+
+    // `NotoSans-Regular-golden.ttf` has an `fi` ligature; disabling `liga` splits it into 2 glyphs.
+    assert_eq!(a.lines()[0].glyphs.len(), 1);
+    assert_eq!(b.lines()[0].glyphs.len(), 2);
+    assert_eq!(
+        library.shaping.len(),
+        2,
+        "distinct feature sets cache separately"
+    );
+}
+
+#[test]
+fn head_and_middle_truncation_place_ellipsis_and_keep_caret_stops_valid() {
+    let (library, regular, _) = library();
+    let text = "/Users/alex/projects/elegance/crates/layout.rs";
+
+    // Single-line head truncation keeps the tail of the string with ellipsis at x = 0.
+    let mut head_opts = options(regular);
+    head_opts.max_width = Some(110.0);
+    head_opts.line_limit = Some(1);
+    head_opts.truncation_mode = TruncationMode::Head;
+
+    let head = library.layout(text, &head_opts).unwrap();
+    assert_eq!(head.lines().len(), 1);
+    let head_line = &head.lines()[0];
+    assert!(head_line.width <= 110.0 + 0.02, "{}", head_line.width);
+    assert!(!head_line.ellipsis.is_empty());
+    assert_eq!(head_line.ellipsis[0].x, 0.0);
+    assert!(head_line.glyphs[0].x > 0.0);
+    assert_eq!(head_line.end_byte, text.len());
+    // Must end with the real suffix `.rs`.
+    assert!(head_line.glyphs.last().unwrap().cluster >= text.len() - 2);
+    // Caret stops start at the first visible glyph (after the ellipsis).
+    assert!((head.caret_stops()[0].x - head_line.glyphs[0].x).abs() < 1e-2);
+
+    // Single-line middle truncation keeps both start and end with ellipsis in the middle.
+    let mut mid_opts = options(regular);
+    mid_opts.max_width = Some(120.0);
+    mid_opts.line_limit = Some(1);
+    mid_opts.truncation_mode = TruncationMode::Middle;
+
+    let mid = library.layout(text, &mid_opts).unwrap();
+    assert_eq!(mid.lines().len(), 1);
+    let mid_line = &mid.lines()[0];
+    assert!(mid_line.width <= 120.0 + 0.02, "{}", mid_line.width);
+    assert!(!mid_line.ellipsis.is_empty());
+    assert!(mid_line.ellipsis[0].x > 0.0);
+    assert_eq!(mid_line.glyphs[0].cluster, 0);
+    assert!(mid_line.glyphs.last().unwrap().cluster >= text.len() - 2);
+
+    // Caret stops must stay monotonic in both byte and x, with no phantom stops for elided bytes.
+    let stops = mid.caret_stops();
+    for pair in stops.windows(2) {
+        assert!(pair[1].byte > pair[0].byte, "{pair:?}");
+        assert!(pair[1].x >= pair[0].x - 1e-3, "{pair:?}");
+    }
+    assert!(
+        stops.len() <= mid_line.glyphs.len() + 2,
+        "elided middle bytes must not produce ligature sub-stops: {} stops for {} glyphs",
+        stops.len(),
+        mid_line.glyphs.len()
+    );
+
+    // Multi-line head and middle truncation keep exact line counts.
+    let multi_text =
+        "line one alpha\nline two beta\nline three gamma\nline four delta\nline five epsilon";
+    let mut multi_head = options(regular);
+    multi_head.max_width = Some(90.0);
+    multi_head.line_limit = Some(2);
+    multi_head.truncation_mode = TruncationMode::Head;
+    let mh = library.layout(multi_text, &multi_head).unwrap();
+    assert_eq!(mh.lines().len(), 2);
+    assert!(!mh.lines()[0].ellipsis.is_empty());
+    assert!(mh.lines()[1].ellipsis.is_empty());
+
+    let mut multi_mid = options(regular);
+    multi_mid.max_width = Some(90.0);
+    multi_mid.line_limit = Some(3);
+    multi_mid.truncation_mode = TruncationMode::Middle;
+    let mm = library.layout(multi_text, &multi_mid).unwrap();
+    assert_eq!(mm.lines().len(), 3);
+    assert!(mm.lines()[0].ellipsis.is_empty());
+    assert!(!mm.lines()[1].ellipsis.is_empty());
+    assert!(mm.lines()[2].ellipsis.is_empty());
+}
+
+#[test]
+fn non_finite_and_negative_typography_options_do_not_panic() {
+    let (library, regular, _) = library();
+    let mut opts = options(regular);
+    opts.line_spacing = f32::NAN;
+    opts.line_height = Some(-10.0);
+    opts.line_height_multiple = Some(f32::INFINITY);
+    opts.tracking = f32::NEG_INFINITY;
+
+    let layout = library.layout("Hello\nworld", &opts).unwrap();
+    assert!(layout.width().is_finite() && layout.height().is_finite());
+    assert_eq!(layout.lines().len(), 2);
+}

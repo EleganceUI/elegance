@@ -27,8 +27,10 @@ pub use fallback::LazyHook;
 pub use field::{FIELD_EM_PIXELS, FIELD_PADDING, FIELD_RANGE, FieldKind, GlyphField};
 pub use font::{FontDescription, FontId, FontLibrary, Metrics, Weight};
 pub use glyph_cache::{CacheKey, GlyphCache, stable_hash};
-pub use layout::{CaretStop, LaidGlyph, LayoutOptions, Line, TextAlignment, TextLayout};
-pub use shape::{ShapedGlyph, ShapedRun};
+pub use layout::{
+    CaretStop, LaidGlyph, LayoutOptions, Line, TextAlignment, TextLayout, TruncationMode,
+};
+pub use shape::{FontFeature, ShapedGlyph, ShapedRun};
 pub use styled::StyledRun;
 pub use worker::{GlyphWorker, Waker};
 pub use wrap::{BreakGlyph, FIT_TOLERANCE, LineRange, breaks_anywhere, trimmed_width, wrap};

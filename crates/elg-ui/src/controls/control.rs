@@ -268,6 +268,10 @@ impl ElementKind for ControlElement {
         Some(Box::new(move || action()))
     }
 
+    fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        Self::body(layout, id)
+    }
+
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
         Self::body(layout, id).map_or(Size::default(), |body| {
             layout.size_that_fits(body, proposal)

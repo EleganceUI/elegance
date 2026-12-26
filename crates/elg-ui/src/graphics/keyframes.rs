@@ -519,24 +519,8 @@ impl ElementKind for KeyframeAnimatorElement {
         }
     }
 
-    fn grid_cell(
-        &mut self,
-        layout: &mut Layout<'_>,
-        id: ElementId,
-    ) -> crate::stacks::grid_view::GridCell {
-        Self::content(layout, id).map_or_else(Default::default, |content| layout.grid_cell(content))
-    }
-
-    fn layout_priority(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        Self::content(layout, id).map_or(0.0, |content| layout.layout_priority(content))
-    }
-
-    fn is_spacer(&mut self, layout: &mut Layout<'_>, id: ElementId) -> bool {
-        Self::content(layout, id).is_some_and(|content| layout.is_spacer(content))
-    }
-
-    fn z_index(&mut self, layout: &mut Layout<'_>, id: ElementId) -> f32 {
-        Self::content(layout, id).map_or(0.0, |content| layout.z_index(content))
+    fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        Self::content(layout, id)
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {

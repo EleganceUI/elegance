@@ -158,7 +158,9 @@ impl IntoAlignment for VerticalAlignment {
         match self {
             VerticalAlignment::Top => Alignment1::Start,
             VerticalAlignment::Center => Alignment1::Middle,
-            VerticalAlignment::Bottom => Alignment1::End,
+            VerticalAlignment::Bottom
+            | VerticalAlignment::FirstTextBaseline
+            | VerticalAlignment::LastTextBaseline => Alignment1::End,
         }
     }
 }

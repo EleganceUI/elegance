@@ -2,14 +2,17 @@
 //! own, laid out and wrapped as one text.
 
 use crate::environment::EnvironmentValues;
-use crate::environment::prop::Prop;
+use crate::environment::prop::{IntoProp, Prop};
 use crate::events::target::EventBinding;
 use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, contains};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::theme::ForegroundKey;
-use crate::text::font::{Font, FontKey, Fonts, FontsKey};
+use crate::text::font::{Font, Fonts, FontsKey, Weight};
 use crate::text::run_style::TextRun;
+use crate::text::typography::{
+    FontOverrides, LayoutCache, LayoutCacheKey, LineHeight, TextStyle, TextStyleOverrides,
+};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
@@ -17,7 +20,9 @@ use elg_paint::Color;
 use elg_platform::PointerButton;
 use elg_reactive::untrack;
 use elg_render::display::{GlyphRun, RunLook, TextLook, run_backgrounds, run_lines};
-use elg_text::{FieldKind, LayoutOptions, StyledRun, TextAlignment, TextLayout};
+use elg_text::{
+    FieldKind, FontFeature, LayoutOptions, StyledRun, TextAlignment, TextLayout, TruncationMode,
+};
 use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
@@ -28,13 +33,143 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct StyledText {
     runs: Vec<TextRun>,
+    font: FontOverrides,
+    foreground: Option<Prop<Color>>,
+    style: TextStyleOverrides,
 }
 
+#[crate::dot_helpers]
 impl StyledText {
     pub fn new<R: Into<TextRun>>(runs: impl IntoIterator<Item = R>) -> Self {
         Self {
             runs: runs.into_iter().map(Into::into).collect(),
+            font: FontOverrides::default(),
+            foreground: None,
+            style: TextStyleOverrides::default(),
         }
+    }
+
+    /// The base font of this styled text, whatever the environment says.
+    pub fn font(mut self, font: impl IntoProp<Font>) -> Self {
+        self.font.font = Some(font.into_prop());
+
+        self
+    }
+
+    /// The base weight of this styled text, keeping its family and size.
+    pub fn font_weight(mut self, weight: impl IntoProp<Weight>) -> Self {
+        self.font.weight = Some(weight.into_prop());
+
+        self
+    }
+
+    pub fn bold(self) -> Self {
+        self.font_weight(Weight::Bold)
+    }
+
+    /// Sets whether the base font is slanted (italic).
+    pub fn italic(mut self, italic: impl IntoProp<bool>) -> Self {
+        self.font.italic = Some(italic.into_prop());
+
+        self
+    }
+
+    /// Uses tabular (equal-width) figures (`tnum = 1`) on the base font.
+    pub fn monospaced_digits(self) -> Self {
+        self.font_feature(FontFeature::TABULAR_FIGURES)
+    }
+
+    /// Enables or configures an OpenType feature on the base font.
+    pub fn font_feature(mut self, feature: impl IntoProp<FontFeature>) -> Self {
+        let feature = feature.into_prop();
+        let prop = Prop::from_environment(move |environment| vec![feature.get(environment)]);
+
+        self.font.features.push(prop);
+
+        self
+    }
+
+    /// Configures multiple OpenType features on the base font.
+    pub fn font_features(mut self, features: impl IntoProp<Vec<FontFeature>>) -> Self {
+        self.font.features.push(features.into_prop());
+
+        self
+    }
+
+    /// The base foreground colour of this styled text.
+    pub fn foreground_style(mut self, color: impl IntoProp<Color>) -> Self {
+        self.foreground = Some(color.into_prop());
+
+        self
+    }
+
+    /// Underlines the whole styled text while `underline` is true.
+    pub fn underline(mut self, underline: impl IntoProp<bool>) -> Self {
+        self.style.underline = Some(underline.into_prop());
+
+        self
+    }
+
+    /// Strikes through the whole styled text while `strikethrough` is true.
+    pub fn strikethrough(mut self, strikethrough: impl IntoProp<bool>) -> Self {
+        self.style.strikethrough = Some(strikethrough.into_prop());
+
+        self
+    }
+
+    /// At most this many lines, cut with an ellipsis when there is more. 0 is no limit.
+    pub fn line_limit(mut self, lines: impl IntoProp<usize>) -> Self {
+        self.style.line_limit = Some(lines.into_prop());
+
+        self
+    }
+
+    /// Horizontal alignment of lines within this styled text.
+    pub fn multiline_text_alignment(mut self, alignment: impl IntoProp<TextAlignment>) -> Self {
+        self.style.alignment = Some(alignment.into_prop());
+
+        self
+    }
+
+    /// Extra vertical space between consecutive lines, in points.
+    pub fn line_spacing(mut self, spacing: impl IntoProp<f32>) -> Self {
+        self.style.line_spacing = Some(spacing.into_prop());
+
+        self
+    }
+
+    /// Explicit line box height in points, vertically centered with symmetric half-leading.
+    pub fn line_height(mut self, height: impl IntoProp<f32>) -> Self {
+        let height = height.into_prop();
+        self.style.line_height = Some(Prop::from_environment(move |environment| {
+            LineHeight::Exact(height.get(environment))
+        }));
+
+        self
+    }
+
+    /// Multiplier applied to the font's natural line height, with symmetric half-leading.
+    pub fn line_height_multiple(mut self, multiple: impl IntoProp<f32>) -> Self {
+        let multiple = multiple.into_prop();
+        self.style.line_height = Some(Prop::from_environment(move |environment| {
+            LineHeight::Multiple(multiple.get(environment))
+        }));
+
+        self
+    }
+
+    /// Extra horizontal space between character clusters, in points.
+    pub fn tracking(mut self, tracking: impl IntoProp<f32>) -> Self {
+        self.style.tracking = Some(tracking.into_prop());
+
+        self
+    }
+
+    /// Where an ellipsis is placed when this styled text exceeds its line limit or max height.
+    pub fn truncation_mode(mut self, mode: impl IntoProp<TruncationMode>) -> Self {
+        self.style.truncation_mode = Some(mode.into_prop());
+
+        self
     }
 }
 
@@ -54,9 +189,10 @@ struct StyledData {
     ranges: Vec<Range<usize>>,
     font: Font,
     color: Color,
+    style: TextStyle,
     fonts: Option<Fonts>,
-    /// The layout in the width and font library epoch it was last made for.
-    laid: Option<(Option<u32>, u64, Rc<TextLayout>)>,
+    /// Multi-slot layout cache shared across measure, arrange, and paint width probes.
+    layouts: LayoutCache,
     /// The run a tap began on.
     pressed: Option<usize>,
 }
@@ -79,46 +215,50 @@ impl StyledData {
             ranges,
             font: Font::default(),
             color: Color::BLACK,
+            style: TextStyle::default(),
             fonts,
-            laid: None,
+            layouts: LayoutCache::default(),
             pressed: None,
         }
     }
 
     /// The text laid out in `width`. None when no font is registered for it.
-    fn layout(&mut self, width: Option<f32>) -> Option<Rc<TextLayout>> {
+    fn layout(&self, width: Option<f32>) -> Option<Rc<TextLayout>> {
         let fonts = self.fonts.as_ref()?;
-        let epoch = fonts.library().epoch();
-        let key = width.filter(|width| width.is_finite()).map(f32::to_bits);
-
-        if let Some((laid_for, laid_epoch, layout)) = &self.laid
-            && *laid_for == key
-            && *laid_epoch == epoch
-        {
-            return Some(layout.clone());
-        }
-
         let base = fonts.resolve(&self.font)?;
-        let runs: Vec<StyledRun> = self
-            .runs
-            .iter()
-            .zip(&self.ranges)
-            .map(|(run, range)| StyledRun {
-                range: range.clone(),
-                font: fonts.resolve(&run.style.font(&self.font)).unwrap_or(base),
-                keep_together: run.style.keeps_together(),
-                placeholder: run.attachment.is_some().then_some(run.attachment_size),
-            })
-            .collect();
-        let mut options = LayoutOptions::new(base, self.font.size());
+        let width = width.filter(|width| width.is_finite());
+        let size = self.font.size();
+        let epoch = fonts.library().epoch();
+        let key = LayoutCacheKey {
+            content: &self.text,
+            font: base,
+            size: size.to_bits(),
+            style: self.style.layout_key(),
+            features: self.font.font_features(),
+            width: width.map(f32::to_bits),
+            epoch,
+        };
 
-        options.max_width = key.map(f32::from_bits);
+        self.layouts.get_or_insert(key, || {
+            let runs: Vec<StyledRun> = self
+                .runs
+                .iter()
+                .zip(&self.ranges)
+                .map(|(run, range)| StyledRun {
+                    range: range.clone(),
+                    font: fonts.resolve(&run.style.font(&self.font)).unwrap_or(base),
+                    keep_together: run.style.keeps_together(),
+                    placeholder: run.attachment.is_some().then_some(run.attachment_size),
+                    features: run.style.features.clone(),
+                })
+                .collect();
+            let mut options = LayoutOptions::new(base, size);
 
-        let layout = Rc::new(fonts.library().layout_runs(&self.text, &runs, &options)?);
+            options.max_width = width;
+            self.style.apply(&self.font, &mut options);
 
-        self.laid = Some((key, epoch, layout.clone()));
-
-        Some(layout)
+            fonts.library().layout_runs(&self.text, &runs, &options)
+        })
     }
 }
 
@@ -140,10 +280,10 @@ struct Tapper {
 impl Tapper {
     /// The run with a tap that is at `location` (in the window), when the text is in `frame`.
     fn run_at(&self, location: Point, frame: Rect) -> Option<usize> {
-        let mut data = self.data.borrow_mut();
+        let data = self.data.borrow();
         let layout = data.layout(Some(frame.width))?;
         let local = Point::new(location.x - frame.x, location.y - frame.y);
-        let glyph = layout.glyph_at(local, frame.width, TextAlignment::Leading)?;
+        let glyph = layout.glyph_at(local, frame.width, data.style.alignment)?;
         let index = (glyph.run as usize).checked_sub(1)?;
 
         data.runs.get(index)?.on_tap.is_some().then_some(index)
@@ -220,14 +360,30 @@ impl ElementKind for StyledElement {
 
     fn measure(&mut self, _: &mut Layout<'_>, _: ElementId, proposal: ProposedSize) -> Size {
         self.data
-            .borrow_mut()
+            .borrow()
             .layout(proposal.width)
             .map_or_else(Size::default, |layout| layout.size())
     }
 
+    fn text_baseline(
+        &mut self,
+        _: &mut Layout<'_>,
+        _: ElementId,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        let layout = self.data.borrow().layout(proposal.width)?;
+
+        Some(if last {
+            layout.last_baseline()
+        } else {
+            layout.first_baseline()
+        })
+    }
+
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame: Rect = layout.frame_of(id);
-        let mut data = self.data.borrow_mut();
+        let data = self.data.borrow();
         let Some(text) = data.layout(Some(frame.width)) else {
             return;
         };
@@ -238,9 +394,11 @@ impl ElementKind for StyledElement {
         let look = TextLook {
             color: data.color,
             runs: &looks,
+            underline: data.style.underline,
+            strikethrough: data.style.strikethrough,
         };
         let origin = Point::new(frame.x, frame.y);
-        let alignment = TextAlignment::Leading;
+        let alignment = data.style.alignment;
 
         // Backgrounds under the lines, and both under the glyphs.
         list.commands.extend(run_backgrounds(
@@ -287,8 +445,12 @@ impl ElementKind for StyledElement {
     ) {
         self.shown.clear();
 
-        let Some(text) = self.data.borrow_mut().layout(Some(bounds.width)) else {
-            return;
+        let (text, alignment) = {
+            let data = self.data.borrow();
+            let Some(text) = data.layout(Some(bounds.width)) else {
+                return;
+            };
+            (text, data.style.alignment)
         };
 
         for (run, child) in &self.attachments {
@@ -305,8 +467,8 @@ impl ElementKind for StyledElement {
             // In the middle of the line, as wide as its room, which is a square.
             let side = glyph.advance;
             let at = Point::new(
-                bounds.x + text.line_offset(line, bounds.width, TextAlignment::Leading) + glyph.x,
-                bounds.y + line as f32 * text.line_height() + (text.line_height() - side) / 2.0,
+                bounds.x + text.line_offset(line, bounds.width, alignment) + glyph.x,
+                bounds.y + text.line_top(line) + (text.line_height() - side) / 2.0,
             );
             let offer = ProposedSize {
                 width: Some(side),
@@ -387,25 +549,50 @@ impl ViewNode for StyledText {
                 element.attachments = attachments;
             });
 
-        let font =
-            Prop::from_environment(|environment: &EnvironmentValues| environment.get::<FontKey>());
+        context.bind(
+            id,
+            self.font.resolve_prop(),
+            |element: &mut StyledElement, font| {
+                let mut data = element.data.borrow_mut();
 
-        context.bind(id, font, |element: &mut StyledElement, font| {
-            let mut data = element.data.borrow_mut();
+                if data.font == font {
+                    return Change::None;
+                }
 
-            if data.font == font {
-                return Change::None;
-            }
+                data.font = font;
+                data.layouts.clear();
 
-            data.font = font;
-            data.laid = None;
+                Change::Layout
+            },
+        );
 
-            Change::Layout
-        });
+        context.bind(
+            id,
+            self.style.resolve_prop(),
+            |element: &mut StyledElement, style| {
+                let mut data = element.data.borrow_mut();
 
-        let color = Prop::from_environment(|environment: &EnvironmentValues| {
-            environment.get::<ForegroundKey>()
-        });
+                if data.style == style {
+                    return Change::None;
+                }
+
+                let relayout = data.style.layout_differs(&style);
+                data.style = style;
+
+                if relayout {
+                    Change::Layout
+                } else {
+                    Change::Paint
+                }
+            },
+        );
+
+        let own_color = self.foreground.clone();
+        let color =
+            Prop::from_environment(move |environment: &EnvironmentValues| match &own_color {
+                Some(color) => color.get(environment),
+                None => environment.get::<ForegroundKey>(),
+            });
 
         context.bind(id, color, |element: &mut StyledElement, color| {
             let mut data = element.data.borrow_mut();

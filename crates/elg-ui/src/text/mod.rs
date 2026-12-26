@@ -9,6 +9,7 @@ pub(crate) mod selection;
 pub(crate) mod sources;
 pub(crate) mod styled_text;
 pub(crate) mod text_field;
+pub(crate) mod typography;
 #[allow(dead_code)]
 pub(crate) mod wipe;
 
@@ -21,8 +22,11 @@ use crate::events::{EventHandler, EventResult, PointerEvent, PointerKind, Pointe
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::styles::theme::ForegroundKey;
-use crate::text::font::{Font, FontKey, Fonts, FontsKey, Weight};
+use crate::text::font::{Font, Fonts, FontsKey, Weight};
 use crate::text::selection::{Selectable, SelectionSlot, selection_color};
+use crate::text::typography::{
+    FontOverrides, LayoutCache, LayoutCacheKey, LineHeight, TextStyle, TextStyleOverrides,
+};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animated;
@@ -30,23 +34,26 @@ use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{PointerButton, PointerSource};
 use elg_reactive::untrack;
-use elg_render::display::{Command, GlyphRun, RectCommand};
-use elg_text::{FieldKind, LayoutOptions, TextLayout, paragraph_around, word_around};
+use elg_render::display::{Command, GlyphRun, RectCommand, TextLook, run_lines};
+use elg_text::{
+    FieldKind, FontFeature, LayoutOptions, TextLayout, TruncationMode, paragraph_around,
+    word_around,
+};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub use elg_text::TextAlignment;
+pub use elg_text::{
+    FontFeature as TextFontFeature, TextAlignment, TruncationMode as TextTruncationMode,
+};
 
 /// A run of text in the font and the foreground colour of its environment, unless it is given
 /// others.
 #[derive(Clone, PartialEq)]
 pub struct Text {
     content: Prop<String>,
-    font: Option<Prop<Font>>,
-    weight: Option<Prop<Weight>>,
+    font: FontOverrides,
     foreground: Option<Prop<Color>>,
-    line_limit: usize,
-    alignment: TextAlignment,
+    style: TextStyleOverrides,
     selectable: Option<Prop<bool>>,
 }
 
@@ -55,31 +62,61 @@ impl Text {
     pub fn new(content: impl IntoProp<String>) -> Self {
         Self {
             content: content.into_prop(),
-            font: None,
-            weight: None,
+            font: FontOverrides::default(),
             foreground: None,
-            line_limit: 0,
-            alignment: TextAlignment::Leading,
+            style: TextStyleOverrides::default(),
             selectable: None,
         }
     }
 
     /// The font of this text, whatever the environment says.
     pub fn font(mut self, font: impl IntoProp<Font>) -> Self {
-        self.font = Some(font.into_prop());
+        self.font.font = Some(font.into_prop());
 
         self
     }
 
     /// The weight of the font of this text, which keeps its size and family.
     pub fn font_weight(mut self, weight: impl IntoProp<Weight>) -> Self {
-        self.weight = Some(weight.into_prop());
+        self.font.weight = Some(weight.into_prop());
 
         self
     }
 
     pub fn bold(self) -> Self {
         self.font_weight(Weight::Bold)
+    }
+
+    /// Sets whether this text uses an italic face, keeping its family, size, and weight.
+    pub fn italic(mut self, italic: impl IntoProp<bool>) -> Self {
+        self.font.italic = Some(italic.into_prop());
+
+        self
+    }
+
+    /// Uses tabular (equal-width) figures (`tnum = 1`) for this text.
+    pub fn monospaced_digits(self) -> Self {
+        self.font_feature(FontFeature::TABULAR_FIGURES)
+    }
+
+    /// Enables or configures an OpenType feature for this text.
+    pub fn font_feature(mut self, feature: impl IntoProp<FontFeature>) -> Self {
+        let feature = feature.into_prop();
+        let prop = match feature.static_value() {
+            Some(&value) => Prop::Value(vec![value]),
+            None => Prop::from_environment(move |environment| vec![feature.get(environment)]),
+        };
+
+        self.font.features.push(prop);
+
+        self
+    }
+
+    /// Configures multiple OpenType features for this text.
+    pub fn font_features(mut self, features: impl IntoProp<Vec<FontFeature>>) -> Self {
+        self.font.features.push(features.into_prop());
+
+        self
     }
 
     /// The colour of this text, whatever the environment says.
@@ -89,18 +126,78 @@ impl Text {
         self
     }
 
-    /// At most this many lines, the last ending in an ellipsis when there is more. 0 is no limit.
-    pub fn line_limit(mut self, lines: usize) -> Self {
-        self.line_limit = lines;
+    /// Draws an underline beneath this text while `underline` is true.
+    pub fn underline(mut self, underline: impl IntoProp<bool>) -> Self {
+        self.style.underline = Some(underline.into_prop());
+
+        self
+    }
+
+    /// Draws a strikethrough line across this text while `strikethrough` is true.
+    pub fn strikethrough(mut self, strikethrough: impl IntoProp<bool>) -> Self {
+        self.style.strikethrough = Some(strikethrough.into_prop());
+
+        self
+    }
+
+    /// At most this many lines, cut with an ellipsis when there is more. 0 is no limit.
+    pub fn line_limit(mut self, lines: impl IntoProp<usize>) -> Self {
+        self.style.line_limit = Some(lines.into_prop());
 
         self
     }
 
     /// Where the lines are in the room of the text, when it has several.
-    pub fn multiline_text_alignment(mut self, alignment: impl Into<TextAlignment>) -> Self {
-        let alignment = alignment.into();
+    pub fn multiline_text_alignment(mut self, alignment: impl IntoProp<TextAlignment>) -> Self {
+        self.style.alignment = Some(alignment.into_prop());
 
-        self.alignment = alignment;
+        self
+    }
+
+    /// Extra vertical space between consecutive lines, in points.
+    pub fn line_spacing(mut self, spacing: impl IntoProp<f32>) -> Self {
+        self.style.line_spacing = Some(spacing.into_prop());
+
+        self
+    }
+
+    /// Explicit line box height in points, vertically centered with symmetric half-leading.
+    pub fn line_height(mut self, height: impl IntoProp<f32>) -> Self {
+        let height = height.into_prop();
+        self.style.line_height = Some(match height.static_value() {
+            Some(&value) => Prop::Value(LineHeight::Exact(value)),
+            None => Prop::from_environment(move |environment| {
+                LineHeight::Exact(height.get(environment))
+            }),
+        });
+
+        self
+    }
+
+    /// Multiplier applied to the font's natural line height, with symmetric half-leading.
+    pub fn line_height_multiple(mut self, multiple: impl IntoProp<f32>) -> Self {
+        let multiple = multiple.into_prop();
+        self.style.line_height = Some(match multiple.static_value() {
+            Some(&value) => Prop::Value(LineHeight::Multiple(value)),
+            None => Prop::from_environment(move |environment| {
+                LineHeight::Multiple(multiple.get(environment))
+            }),
+        });
+
+        self
+    }
+
+    /// Extra horizontal space between character clusters, in points. Positive widens, negative
+    /// tightens.
+    pub fn tracking(mut self, tracking: impl IntoProp<f32>) -> Self {
+        self.style.tracking = Some(tracking.into_prop());
+
+        self
+    }
+
+    /// Where an ellipsis is placed when this text exceeds its line limit or maximum height.
+    pub fn truncation_mode(mut self, mode: impl IntoProp<TruncationMode>) -> Self {
+        self.style.truncation_mode = Some(mode.into_prop());
 
         self
     }
@@ -135,8 +232,7 @@ struct TextData {
     /// Glides when it is set in an animation.
     color: Animated<Color>,
     fonts: Option<Fonts>,
-    line_limit: usize,
-    alignment: TextAlignment,
+    style: TextStyle,
     /// Whether presses select in it now.
     selectable: bool,
     /// Where the pointer shape is left to the view around the text.
@@ -152,24 +248,8 @@ struct TextData {
     slot: Option<SelectionSlot>,
     /// The layouts made lately, newest first: measuring, placing and painting ask for the same text at the
     /// same width again and again.
-    layouts: RefCell<Vec<KeptLayout>>,
+    layouts: LayoutCache,
 }
-
-/// A layout, with what it was made from.
-struct KeptLayout {
-    content: String,
-    font: elg_text::FontId,
-    size: u32,
-    line_limit: usize,
-    width: Option<u32>,
-    /// How many faces had their data when it was made: a face that came since may change it.
-    epoch: u64,
-    layout: Rc<TextLayout>,
-}
-
-/// How many layouts a text keeps: the widths a parent asks it for in one frame (its smallest, its
-/// ideal, what it is given) and the one it is drawn at.
-const KEPT_LAYOUTS: usize = 6;
 
 impl TextData {
     /// The text laid out in `width`. None when no font is registered for it.
@@ -179,45 +259,24 @@ impl TextData {
         let width = width.filter(|width| width.is_finite());
         let size = self.font.size();
         let epoch = fonts.library().epoch();
-        let key = (size.to_bits(), width.map(f32::to_bits));
+        let key = LayoutCacheKey {
+            content: &self.content,
+            font,
+            size: size.to_bits(),
+            style: self.style.layout_key(),
+            features: self.font.font_features(),
+            width: width.map(f32::to_bits),
+            epoch,
+        };
 
-        {
-            let kept = self.layouts.borrow();
+        self.layouts.get_or_insert(key, || {
+            let mut options = LayoutOptions::new(font, size);
 
-            if let Some(found) = kept.iter().find(|kept| {
-                (kept.size, kept.width) == key
-                    && kept.font == font
-                    && kept.line_limit == self.line_limit
-                    && kept.epoch == epoch
-                    && kept.content == self.content
-            }) {
-                return Some(found.layout.clone());
-            }
-        }
+            options.max_width = width;
+            self.style.apply(&self.font, &mut options);
 
-        let mut options = LayoutOptions::new(font, size);
-
-        options.max_width = width;
-        options.line_limit = (self.line_limit > 0).then_some(self.line_limit);
-
-        let layout = Rc::new(fonts.library().layout(&self.content, &options)?);
-        let mut kept = self.layouts.borrow_mut();
-
-        kept.insert(
-            0,
-            KeptLayout {
-                content: self.content.clone(),
-                font,
-                size: key.0,
-                line_limit: self.line_limit,
-                width: key.1,
-                epoch,
-                layout: layout.clone(),
-            },
-        );
-        kept.truncate(KEPT_LAYOUTS);
-
-        Some(layout)
+            fonts.library().layout(&self.content, &options)
+        })
     }
 
     /// The selected bytes, from the start to the end; none when nothing is selected.
@@ -233,7 +292,7 @@ impl TextData {
         let layout = self.laid_out(Some(frame.width))?;
         let local = Point::new(location.x - frame.x, location.y - frame.y);
 
-        Some(layout.offset_at(local, frame.width, self.alignment))
+        Some(layout.offset_at(local, frame.width, self.style.alignment))
     }
 
     /// The selection is given up, and the window is told it has no selected text if it was this.
@@ -305,15 +364,27 @@ impl ElementKind for TextElement {
                 if data.font.is_italic() { " italic" } else { "" }
             ),
         );
-        out.property("alignment", format!("{:?}", data.alignment));
+        out.property("alignment", format!("{:?}", data.style.alignment));
         out.property(
             "line limit",
-            if data.line_limit == 0 {
+            if data.style.line_limit == 0 {
                 "none".to_owned()
             } else {
-                data.line_limit.to_string()
+                data.style.line_limit.to_string()
             },
         );
+        if data.style.tracking != 0.0 {
+            out.property("tracking", format!("{:.2}", data.style.tracking));
+        }
+        if data.style.line_spacing != 0.0 {
+            out.property("line spacing", format!("{:.1}", data.style.line_spacing));
+        }
+        if let Some(lh) = data.style.line_height {
+            out.property("line height", format!("{lh:?}"));
+        }
+        if data.style.truncation_mode != TruncationMode::Tail {
+            out.property("truncation", format!("{:?}", data.style.truncation_mode));
+        }
         out.swatch("color", color);
         if data.color.animating() {
             out.badges.animating = true;
@@ -341,6 +412,22 @@ impl ElementKind for TextElement {
             .map_or_else(Size::default, |layout| layout.size())
     }
 
+    fn text_baseline(
+        &mut self,
+        _: &mut Layout<'_>,
+        _: ElementId,
+        proposal: ProposedSize,
+        last: bool,
+    ) -> Option<f32> {
+        let layout = self.data.borrow().laid_out(proposal.width)?;
+
+        Some(if last {
+            layout.last_baseline()
+        } else {
+            layout.first_baseline()
+        })
+    }
+
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
         let frame: Rect = layout.frame_of(id);
         let mut data = self.data.borrow_mut();
@@ -359,7 +446,7 @@ impl ElementKind for TextElement {
                 end,
                 &data.content,
                 frame.width,
-                data.alignment,
+                data.style.alignment,
                 data.font.size(),
             );
 
@@ -374,15 +461,31 @@ impl ElementKind for TextElement {
             }
         }
 
+        let color = data.color.current();
+        let origin = Point::new(frame.x, frame.y);
+
+        if data.style.underline || data.style.strikethrough {
+            let look = TextLook::decorated(color, data.style.underline, data.style.strikethrough);
+
+            list.commands.extend(run_lines(
+                &text,
+                &look,
+                origin,
+                frame.width,
+                data.style.alignment,
+                list.scale,
+            ));
+        }
+
         let drawn = GlyphRun::from_layout(
             fonts.library(),
             &text,
             FieldKind::Multi,
             data.font.size(),
-            data.color.current(),
-            Point::new(frame.x, frame.y),
+            color,
+            origin,
             frame.width,
-            data.alignment,
+            data.style.alignment,
             list.scale,
         );
 
@@ -576,8 +679,7 @@ impl ViewNode for Text {
             font: Font::default(),
             color: Animated::new(Color::BLACK),
             fonts,
-            line_limit: self.line_limit,
-            alignment: self.alignment,
+            style: TextStyle::default(),
             selectable: false,
             style_given: false,
             selection: None,
@@ -586,7 +688,7 @@ impl ViewNode for Text {
             width: 0.0,
             id: None,
             slot,
-            layouts: RefCell::new(Vec::new()),
+            layouts: LayoutCache::default(),
         }));
         let handler: crate::events::target::HandlerRef =
             Rc::new(RefCell::new(TextSelector { data: data.clone() }));
@@ -624,8 +726,30 @@ impl ViewNode for Text {
         context.bind_as(
             id,
             "font",
-            self.font_prop(),
+            self.font.resolve_prop(),
             |text: &mut TextElement, font| relayout(&mut text.data.borrow_mut().font, font),
+        );
+
+        context.bind_as(
+            id,
+            "typography",
+            self.style.resolve_prop(),
+            |text: &mut TextElement, style| {
+                let mut data = text.data.borrow_mut();
+
+                if data.style == style {
+                    return Change::None;
+                }
+
+                let relayout = data.style.layout_differs(&style);
+                data.style = style;
+
+                if relayout {
+                    Change::Layout
+                } else {
+                    Change::Paint
+                }
+            },
         );
 
         context.bind_animated_as(
@@ -644,8 +768,8 @@ impl ViewNode for Text {
         id
     }
 
-    /// Gives the text its new content, font, colour and selectability. What is not bound (the limit of lines, the
-    /// alignment, whether it can be selected at all) has to be the same, or the text is made again.
+    /// Gives the text its new content, font, typography, colour, and selectability. Only changing
+    /// whether selection is enabled at all rebuilds the element.
     fn update(
         &self,
         old: &dyn ViewNode,
@@ -657,18 +781,23 @@ impl ViewNode for Text {
             return false;
         };
 
-        if self.line_limit != old.line_limit
-            || self.alignment != old.alignment
-            || self.selectable.is_some() != old.selectable.is_some()
-        {
+        if self.selectable.is_some() != old.selectable.is_some() {
             return false;
         }
 
         let mut updated =
             context.rebind::<TextElement, String>(id, "content", self.content.clone());
 
-        if self.font != old.font || self.weight != old.weight {
-            updated &= context.rebind::<TextElement, Font>(id, "font", self.font_prop());
+        if self.font != old.font {
+            updated &= context.rebind::<TextElement, Font>(id, "font", self.font.resolve_prop());
+        }
+
+        if self.style != old.style {
+            updated &= context.rebind::<TextElement, TextStyle>(
+                id,
+                "typography",
+                self.style.resolve_prop(),
+            );
         }
 
         if self.foreground != old.foreground {
@@ -700,25 +829,6 @@ fn selectable_prop(own: &Prop<bool>) -> Prop<bool> {
 
 #[crate::dot_helpers]
 impl Text {
-    /// Ties what makes the text selectable, and how a selection looks, to the environment.
-    /// The font: the text's own, or the environment's, of the text's own weight.
-    fn font_prop(&self) -> Prop<Font> {
-        let (own_font, weight) = (self.font.clone(), self.weight.clone());
-
-        Prop::from_environment(move |environment: &EnvironmentValues| {
-            let mut font = match &own_font {
-                Some(font) => font.get(environment),
-                None => environment.get::<FontKey>(),
-            };
-
-            if let Some(weight) = &weight {
-                font = font.weight(weight.get(environment));
-            }
-
-            font
-        })
-    }
-
     /// The colour: the text's own, or the environment's foreground.
     fn color_prop(&self) -> Prop<Color> {
         let own_color = self.foreground.clone();
