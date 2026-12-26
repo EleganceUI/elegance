@@ -1,27 +1,99 @@
 //! The app: windows, an error handler, and a run.
 
-use crate::{AppError, Backend, WindowContent, WindowDesc};
+use crate::window::WindowState;
+use crate::{AppError, Backend, ViewContent, WindowContent, WindowDesc, WindowHandle};
 use elg_core::{Error, ErrorAction, ErrorKind};
 use elg_platform::Platform;
-use elg_ui::Fonts;
+use elg_ui::{EnvironmentKey, EnvironmentValues, Fonts, IntoView};
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::process::ExitCode;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::ThreadId;
 
 pub(crate) type ErrorHandler = Box<dyn FnMut(&AppError) -> ErrorAction>;
+
+static NEXT_APP_ID: AtomicU64 = AtomicU64::new(1);
 
 pub(crate) struct PendingWindow {
     pub desc: WindowDesc,
     pub content: Box<dyn WindowContent>,
 }
 
+pub(crate) struct QueuedWindow {
+    pub desc: WindowDesc,
+    pub content: Box<dyn WindowContent>,
+    pub state: Rc<WindowState>,
+}
+
+thread_local! {
+    static PENDING_WINDOWS: RefCell<HashMap<u64, Vec<QueuedWindow>>> = RefCell::new(HashMap::new());
+}
+
+pub(crate) fn has_queued_windows(app_id: u64) -> bool {
+    PENDING_WINDOWS.with(|queues| {
+        queues
+            .borrow()
+            .get(&app_id)
+            .is_some_and(|queue| !queue.is_empty())
+    })
+}
+
+pub(crate) fn take_queued_windows(app_id: u64) -> Vec<QueuedWindow> {
+    PENDING_WINDOWS.with(|queues| queues.borrow_mut().remove(&app_id).unwrap_or_default())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn default_multi_window() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn default_multi_window() -> bool {
+    true
+}
+
+pub(crate) struct AppShared {
+    pub(crate) id: u64,
+    pub(crate) quit: AtomicBool,
+    pub(crate) multi_window: AtomicBool,
+    pub(crate) ui_thread: Mutex<Option<ThreadId>>,
+}
+
+impl AppShared {
+    fn new() -> Self {
+        Self {
+            id: NEXT_APP_ID.fetch_add(1, Ordering::Relaxed),
+            quit: AtomicBool::new(false),
+            multi_window: AtomicBool::new(default_multi_window()),
+            ui_thread: Mutex::new(Some(std::thread::current().id())),
+        }
+    }
+
+    pub(crate) fn set_ui_thread(&self, thread: ThreadId) {
+        if let Ok(mut guard) = self.ui_thread.lock() {
+            *guard = Some(thread);
+        }
+    }
+
+    fn on_ui_thread(&self) -> bool {
+        let current = std::thread::current().id();
+
+        self.ui_thread
+            .lock()
+            .ok()
+            .and_then(|guard| *guard)
+            .is_none_or(|thread| thread == current)
+    }
+}
+
 /// An app. It belongs to the UI thread, which must be the process's main thread when it is run.
 pub struct App {
     pub(crate) windows: RefCell<Vec<PendingWindow>>,
     pub(crate) error_handler: Rc<RefCell<Option<ErrorHandler>>>,
-    pub(crate) quit: Arc<AtomicBool>,
+    pub(crate) shared: Arc<AppShared>,
     /// What is asked before a window closes or the app quits.
     pub(crate) closing: Rc<crate::closing::Closing>,
     pub(crate) fonts: RefCell<Option<Fonts>>,
@@ -103,10 +175,25 @@ impl Default for App {
     }
 }
 
-/// Quits an app from anywhere. A handle to an app that is not running does nothing.
+/// Handle to a running [`App`]. Cheap to clone and `Send + Sync`: [`quit`](Self::quit) can be
+/// called from any thread, while opening windows runs on the UI thread.
 #[derive(Clone)]
 pub struct AppHandle {
-    quit: Arc<AtomicBool>,
+    shared: Arc<AppShared>,
+}
+
+/// Environment key carrying the running app's [`AppHandle`] for views that need to open
+/// secondary windows, check multi-window capability, or quit the app.
+pub struct AppKey;
+
+impl EnvironmentKey for AppKey {
+    type Value = Option<AppHandle>;
+
+    const NAME: &'static str = "elg.app";
+
+    fn default_value(_: &EnvironmentValues) -> Option<AppHandle> {
+        None
+    }
 }
 
 /// Says that an app is running for as long as it lives, and puts back what it was.
@@ -129,9 +216,77 @@ impl AppHandle {
     /// [`on_close_request`](App::on_close_request) says otherwise. Callable from any thread: it is carried
     /// to the UI thread as a task of the run, so it ends the run it is made in and no later one.
     pub fn quit(&self) {
-        let flag = self.quit.clone();
+        let shared = self.shared.clone();
 
-        elg_core::ui_tasks::post_ui_task(move || flag.store(true, Ordering::SeqCst));
+        elg_core::ui_tasks::post_ui_task(move || shared.quit.store(true, Ordering::SeqCst));
+    }
+
+    /// Whether the active platform supports hosting more than one top-level window at a time
+    /// (`true` on desktop backends, `false` on single-canvas platforms such as Web).
+    pub fn supports_multiple_windows(&self) -> bool {
+        self.shared.multi_window.load(Ordering::SeqCst)
+    }
+
+    /// Queues a new top-level window to open on the next turn of the run loop and returns its
+    /// [`WindowHandle`] immediately.
+    ///
+    /// Must be called on the UI thread. Returns an [`ErrorKind::Usage`] error if called off the
+    /// UI thread or on a platform that does not support multiple windows (such as Web).
+    pub fn open_window(
+        &self,
+        desc: WindowDesc,
+        content: impl WindowContent + 'static,
+    ) -> Result<WindowHandle, Error> {
+        if !self.shared.on_ui_thread() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "AppHandle::open_window() must be called on the UI thread",
+            ));
+        }
+
+        if !self.supports_multiple_windows() {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "this platform does not support opening multiple windows",
+            ));
+        }
+
+        let state = Rc::new(WindowState::new(desc.title_bar, true, None));
+        let handle = WindowHandle::of(state.clone());
+        let app_id = self.shared.id;
+
+        PENDING_WINDOWS.with(|queues| {
+            queues
+                .borrow_mut()
+                .entry(app_id)
+                .or_default()
+                .push(QueuedWindow {
+                    desc,
+                    content: Box::new(content),
+                    state,
+                });
+        });
+
+        // Wake an idle event loop so the queued window opens on the next turn.
+        elg_core::ui_tasks::post_ui_task(|| {});
+
+        Ok(handle)
+    }
+
+    /// Convenience wrapper around [`open_window`](Self::open_window) that hosts a declarative view
+    /// inside a [`ViewContent`].
+    pub fn open_view(&self, desc: WindowDesc, view: impl IntoView) -> Result<WindowHandle, Error> {
+        self.open_window(desc, ViewContent::new(view.into_view()))
+    }
+
+    /// Convenience wrapper around [`open_window`](Self::open_window) for a hot-patchable root view
+    /// closure, matching `eleganceui::App::window_fn`.
+    pub fn open_view_fn<V: IntoView>(
+        &self,
+        desc: WindowDesc,
+        root: impl Fn() -> V + Copy + 'static,
+    ) -> Result<WindowHandle, Error> {
+        self.open_window(desc, ViewContent::from_fn(root))
     }
 }
 
@@ -150,7 +305,7 @@ impl App {
         Self {
             windows: RefCell::new(Vec::new()),
             error_handler: Rc::new(RefCell::new(None)),
-            quit: Arc::new(AtomicBool::new(false)),
+            shared: Arc::new(AppShared::new()),
             closing: Rc::default(),
             fonts: RefCell::new(None),
             menu_bar: elg_ui::MenuBar::new(),
@@ -359,10 +514,10 @@ impl App {
         self
     }
 
-    /// A handle that quits the app from any thread.
+    /// A handle to the app for quitting from any thread or opening windows on the UI thread.
     pub fn handle(&self) -> AppHandle {
         AppHandle {
-            quit: self.quit.clone(),
+            shared: self.shared.clone(),
         }
     }
 

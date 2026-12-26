@@ -1,7 +1,7 @@
 //! A window that shows a view.
 
 use crate::window::{Built, FrameRequest, WindowContent, WindowHandle};
-use crate::{AppEvents, AppHandle};
+use crate::{AppEvents, AppHandle, AppKey};
 use elg_core::seconds_now;
 use elg_geometry::Size;
 use elg_platform::{Cursor, InputEvent, TitleBar};
@@ -88,6 +88,10 @@ impl WindowHost for WindowHandle {
 
     fn toggle_maximized(&self) {
         WindowHandle::toggle_maximized(self);
+    }
+
+    fn focus(&self) {
+        WindowHandle::focus(self);
     }
 
     fn is_maximized(&self) -> bool {
@@ -340,6 +344,10 @@ impl ViewContent {
         environment.set::<PopupHostKey>(window.popup_host());
         environment.set::<MenuBarKey>(self.menu_bar.as_ref().map(|(bar, _)| bar.clone()));
         environment.set::<WindowKey>(WindowRef::new(Rc::new(window.clone())));
+
+        if let Some((_, app)) = &self.menu_bar {
+            environment.set::<AppKey>(Some(app.clone()));
+        }
 
         // The app's fonts, unless the content was made with others.
         if let Some(fonts) = fonts.filter(|_| environment.get::<FontsKey>().is_none()) {

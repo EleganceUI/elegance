@@ -80,6 +80,12 @@ pub trait Platform {
     /// [`Event::AccessibilityRequested`].
     fn update_accessibility(&mut self, _window: WindowId, _tree: &AccessSnapshot) {}
 
+    /// Whether the platform can host more than one top-level window at a time. Desktop backends
+    /// return `true`; single-canvas backends such as the web return `false`.
+    fn supports_multiple_windows(&self) -> bool {
+        false
+    }
+
     /// Whether windows can be made as popups of others: windows without a border that are placed
     /// relative to their parent, by the app (X11) or by the window system from where the app says
     /// (Wayland), and are not given the keyboard. Where they cannot, content that would be in one is

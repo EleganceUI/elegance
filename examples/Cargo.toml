@@ -135,6 +135,11 @@ path = "animation.rs"
 name = "core-elements"
 path = "core-elements.rs"
 
+# Dynamic multi-window management: runtime window creation, singleton open-or-focus, shared state, and menus.
+[[example]]
+name = "multi-window"
+path = "multi-window.rs"
+
 [lints]
 workspace = true
 

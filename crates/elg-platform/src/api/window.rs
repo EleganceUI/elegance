@@ -345,6 +345,11 @@ pub trait Window {
         elg_geometry::Rect::default()
     }
 
+    /// Brings the window to the front and asks the window system to give it keyboard focus,
+    /// unminimizing it first where supported. On Wayland (and other systems that restrict focus
+    /// stealing) this may be ignored by the compositor.
+    fn focus(&self) {}
+
     /// Asks the window system to bring the person's attention to the app, which is in the
     /// background: the icon bounces, or the button of the taskbar flashes, once or, if `critical`,
     /// until the app is active. A window system that has no such thing leaves it as it is.

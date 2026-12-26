@@ -123,6 +123,10 @@ impl Platform for WebPlatform {
         Arc::new(request_turn)
     }
 
+    fn supports_multiple_windows(&self) -> bool {
+        false
+    }
+
     fn can_wait(&self) -> bool {
         false
     }

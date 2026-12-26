@@ -59,7 +59,7 @@ impl Run<'_> {
     pub(super) fn close_what_was_asked(&mut self) {
         // An app whose last window has closed in this turn is over, and one that agrees to quit is not asked about its
         // windows as well.
-        if self.app.quit.swap(false, Ordering::SeqCst) && !self.quit {
+        if self.app.shared.quit.swap(false, Ordering::SeqCst) && !self.quit {
             self.quit = self.app.closing.ask(None, true) == CloseAnswer::Proceed;
         }
 
@@ -113,6 +113,101 @@ impl Run<'_> {
             .count()
     }
 
+    /// Opens any top-level app windows queued via [`AppHandle::open_window`] since the last turn.
+    pub(super) fn process_queued_windows(&mut self) {
+        let queued = crate::app::take_queued_windows(self.app.shared.id);
+
+        if queued.is_empty() {
+            return;
+        }
+
+        for item in queued {
+            self.open_app_window(item);
+        }
+    }
+
+    fn open_app_window(&mut self, mut queued: crate::app::QueuedWindow) {
+        if self.quit || queued.state.close_agreed.replace(false) {
+            self.cancel_queued_window(&queued.state);
+
+            return;
+        }
+
+        if queued.state.close_requested.replace(false) {
+            let handle = WindowHandle::of(queued.state.clone());
+
+            if self.app.closing.ask(Some(handle), false) == CloseAnswer::Proceed {
+                self.cancel_queued_window(&queued.state);
+
+                return;
+            }
+        }
+
+        let native_menus = self
+            .platform
+            .as_deref()
+            .is_some_and(|platform| platform.shows_menus());
+        let bar = &self.app.menu_bar;
+
+        queued.content.attach_events(&self.app.events);
+        queued
+            .content
+            .attach_menu_bar(bar, &self.app.handle(), bar.is_in_window(native_menus));
+
+        let platform_desc = queued.desc.for_platform();
+        let state = queued.state;
+        let index = match self.make_live_with_state(
+            &platform_desc,
+            queued.content,
+            None,
+            Some(state.clone()),
+        ) {
+            Ok(index) => index,
+            Err(error) => {
+                elg_core::log_warning(&format!("could not open window: {error}"));
+                self.cancel_queued_window(&state);
+
+                return;
+            }
+        };
+
+        let id = self.live[index].id;
+
+        self.live[index].native_menus = native_menus;
+        self.live[index].background = queued.desc.background;
+        self.live[index].draws_clear = queued.desc.transparent;
+        self.live[index].opacity = queued.desc.opacity;
+
+        // Attach native menus before the first frame so client height reflects the menu bar (Windows).
+        self.sync_menus_for(id);
+
+        if let Err(error) = self.finish_open_live_window(index, None) {
+            elg_core::log_warning(&format!("could not open window: {error}"));
+            self.cancel_queued_window(&state);
+        }
+    }
+
+    pub(super) fn cancel_queued_window(&mut self, state: &WindowState) {
+        state.mark_closed();
+        state.presentation.borrow_mut().end();
+        flush_effects();
+        self.fire_close_callbacks(state);
+    }
+
+    pub(super) fn fire_close_callbacks(&mut self, state: &WindowState) {
+        let callbacks = state.take_close_callbacks();
+
+        if callbacks.is_empty() {
+            return;
+        }
+
+        for callback in callbacks {
+            run_app_code(AppCode::EventHandler, callback);
+        }
+
+        flush_effects();
+    }
+
     /// Opens a live window during the run, attaches it to the render backend, draws its first
     /// frame unseen, waits up to the first-frame timeout, collects results, and shows it.
     pub(super) fn open_live_window(
@@ -123,6 +218,15 @@ impl Run<'_> {
         see_through: Option<bool>,
     ) -> Result<WindowId, Error> {
         let index = self.make_live(desc, content, popup)?;
+
+        self.finish_open_live_window(index, see_through)
+    }
+
+    fn finish_open_live_window(
+        &mut self,
+        index: usize,
+        see_through: Option<bool>,
+    ) -> Result<WindowId, Error> {
         let id = self.live[index].id;
         let see_through = see_through.unwrap_or(self.live[index].see_through);
 
@@ -192,12 +296,11 @@ impl Run<'_> {
             self.stop_text_input_in(target);
         }
 
+        let state = self.live[index].state.clone();
+
         self.live[index].closed = true;
-        self.live[index].state.open.set(false);
-        self.live[index].state.fullscreen.gone();
-        self.live[index].state.facts.gone();
-        self.live[index]
-            .state
+        state.mark_closed();
+        state
             .presentation
             .borrow_mut()
             .close(&mut self.closed_calls);
@@ -206,6 +309,7 @@ impl Run<'_> {
         // Let effects in the window's view scope observe that the window is gone before its
         // content (and reactive scope) is dropped.
         flush_effects();
+        self.fire_close_callbacks(&state);
 
         if defer_destroy {
             return;
@@ -217,6 +321,7 @@ impl Run<'_> {
             self.live[current].content = Box::new(Gone);
         }
 
+        let _ = run_lifecycle_actions();
         flush_effects();
 
         if !self.take_down(id) {

@@ -10,28 +10,34 @@ impl Run<'_> {
         content: Box<dyn WindowContent>,
         popup: Option<PopupLive>,
     ) -> Result<usize, Error> {
+        self.make_live_with_state(desc, content, popup, None)
+    }
+
+    /// Like [`make_live`](Self::make_live), reusing a pre-allocated [`WindowState`] when a handle
+    /// was already returned to the app before the platform window was created.
+    pub(super) fn make_live_with_state(
+        &mut self,
+        desc: &elg_platform::WindowDesc,
+        content: Box<dyn WindowContent>,
+        popup: Option<PopupLive>,
+        existing_state: Option<Rc<WindowState>>,
+    ) -> Result<usize, Error> {
         let id = self.platform().create_window(desc)?;
         let popup_made = popup.is_some();
-        let state = Rc::new(WindowState {
-            presentation: RefCell::default(),
-            frame_requested: Default::default(),
-            close_requested: Default::default(),
-            close_agreed: Default::default(),
-            open: Default::default(),
-            fullscreen: WindowFullscreen::new(),
-            facts: WindowFacts::new(desc.title_bar),
-            chrome: RefCell::default(),
-            title: RefCell::default(),
-            popups: Default::default(),
-            text_input: TextInputRequests::default(),
-            clipboard: self.platform().clipboard(),
-        });
+        let clipboard = self.platform().clipboard();
+        let state = match existing_state {
+            Some(state) => {
+                *state.clipboard.borrow_mut() = clipboard;
+                state.open.set(true);
+                state
+            }
+            None => Rc::new(WindowState::new(desc.title_bar, true, clipboard)),
+        };
 
         // What floats in a popup is a popup of it, as with a submenu.
         state
             .popups
             .set_supported(self.platform().supports_popups());
-        state.open.set(true);
 
         let first_size = self.platform().window(id).map(|window| window.pixel_size());
 
