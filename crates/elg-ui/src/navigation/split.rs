@@ -124,6 +124,7 @@ struct SplitState {
     /// What the split view is, for the layout that a drag changes.
     id: Option<ElementId>,
     tree: Option<WeakTreeRef>,
+    environment: EnvironmentValues,
 }
 
 type Shared = Rc<RefCell<SplitState>>;
@@ -764,9 +765,11 @@ struct SplitNode {
     options: SplitViewOptions,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the panes, keeping where the divider is. Until then it is
-// made again where its view changes.
 impl ViewNode for SplitNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let look = DividerLook {
             thickness: self.options.thickness.max(0.0),
@@ -795,6 +798,7 @@ impl ViewNode for SplitNode {
             across: 0.0,
             id: None,
             tree: Some(context.tree().downgrade()),
+            environment: context.environment().clone(),
         }));
         let id = context.tree().insert(SplitElement {
             shared: shared.clone(),
@@ -804,8 +808,9 @@ impl ViewNode for SplitNode {
         element.set(Some(id));
 
         // The look of the dividers follows the environment.
-        context.bind(
+        context.bind_as(
             id,
+            "divider",
             self.options.divider.clone(),
             |element: &mut SplitElement, color| {
                 element.shared.borrow_mut().look.color = color;
@@ -813,8 +818,9 @@ impl ViewNode for SplitNode {
                 Change::Paint
             },
         );
-        context.bind(
+        context.bind_as(
             id,
+            "active_divider",
             self.options.active_divider.clone().unwrap_or_else(|| {
                 Prop::from_environment(|environment| environment.get::<TintKey>())
             }),
@@ -825,26 +831,133 @@ impl ViewNode for SplitNode {
             },
         );
 
+        crate::view::update::watch_owned_children(context, id);
+
         for pane in &self.panes {
-            let pane = pane.lower(context);
+            let pane = pane.lower_owned(context);
 
             context.tree().attach(id, pane);
         }
 
         // Dividers are made, or ended, after a layout that finds there are too few or too many.
-        let (tree, environment) = (context.tree().downgrade(), context.environment().clone());
+        let tree = context.tree().downgrade();
         let weak = Rc::downgrade(&shared);
 
         context.tree().register_sync(
             id,
             Rc::new(move || {
                 if let (Some(shared), Some(tree)) = (weak.upgrade(), tree.upgrade()) {
+                    let environment = shared.borrow().environment.clone();
+
                     fit_dividers(&tree, id, &shared, &environment);
                 }
             }),
         );
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<SplitNode>()) else {
+            return false;
+        };
+
+        if self.axis != old.axis || self.panes.len() != old.panes.len() {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .with_kind_mut(id, |element: &mut SplitElement| element.shared.clone())
+        else {
+            return false;
+        };
+
+        let (dividers, thickness_changed, active_changed) = {
+            let mut s = shared.borrow_mut();
+            let thickness = self.options.thickness.max(0.0);
+            let active_thickness = self.options.active_thickness;
+            let thickness_changed = s.look.thickness.to_bits() != thickness.to_bits();
+            let active_changed = s.look.active_thickness.to_bits() != active_thickness.to_bits();
+
+            s.look.thickness = thickness;
+            s.look.active_thickness = active_thickness;
+            s.environment = context.environment().clone();
+
+            (s.dividers.clone(), thickness_changed, active_changed)
+        };
+
+        let pane_elements: Vec<ElementId> = context
+            .tree()
+            .children(id)
+            .into_iter()
+            .filter(|child| !dividers.contains(child))
+            .collect();
+
+        if pane_elements.len() != self.panes.len() {
+            return false;
+        }
+
+        for divider in &dividers {
+            let env = context.environment().clone();
+
+            context
+                .tree()
+                .with_kind_mut(*divider, |element: &mut DividerElement| {
+                    element.binding.environment = env;
+                });
+        }
+
+        if thickness_changed {
+            context.tree().invalidate_layout(id);
+        } else if active_changed {
+            context.tree().invalidate_paint(id);
+        }
+
+        let mut ok =
+            context.rebind::<SplitElement, Color>(id, "divider", self.options.divider.clone());
+        ok &= context.rebind::<SplitElement, Color>(
+            id,
+            "active_divider",
+            self.options.active_divider.clone().unwrap_or_else(|| {
+                Prop::from_environment(|environment| environment.get::<TintKey>())
+            }),
+        );
+
+        if !ok {
+            return false;
+        }
+
+        for ((new_pane, old_pane), pane_el) in self.panes.iter().zip(&old.panes).zip(pane_elements)
+        {
+            let slot = context
+                .tree()
+                .children(id)
+                .iter()
+                .position(|child| *child == pane_el);
+
+            new_pane.update_child(old_pane, id, pane_el, context);
+
+            // Preserve user-dragged preferred size if the pane replaced its root element.
+            if let Some(next_el) =
+                slot.and_then(|idx| context.tree().children(id).get(idx).copied())
+                && next_el != pane_el
+            {
+                let mut s = shared.borrow_mut();
+
+                if let Some(size) = s.preferred.remove(&pane_el) {
+                    s.preferred.insert(next_el, size);
+                }
+            }
+        }
+
+        true
     }
 }
 

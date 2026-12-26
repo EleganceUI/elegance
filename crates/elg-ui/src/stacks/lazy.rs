@@ -281,7 +281,7 @@ impl Lazy {
     /// Takes the items of the list without holding `shared` borrowed across user code or tree edits.
     /// Rows whose key is gone end, rows whose item changed update in place or rebuild keeping
     /// `KeptStates`, and duplicate-key occurrences beyond the first are rebuilt.
-    fn set_items(shared: &Shared, items: Vec<ForEachItem>) {
+    fn set_items(shared: &Shared, items: Vec<ForEachItem>, force_update: bool) {
         let mut first_with_key: BTreeMap<ItemKey, usize> = BTreeMap::new();
         let mut occurrences = vec![0; items.len()];
         let mut seen: BTreeMap<ItemKey, usize> = BTreeMap::new();
@@ -327,7 +327,10 @@ impl Lazy {
 
             match (item, &context) {
                 (Some(item), Some(context)) if occurrence == 0 => {
-                    match row.body.follow(&row.value, item, context) {
+                    match row
+                        .body
+                        .follow_with(&row.value, item, context, force_update)
+                    {
                         Some(built) => {
                             let new_body = row.body.again(built, context);
                             let old_element = row.body.element;
@@ -523,20 +526,19 @@ impl Lazy {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): take the new list and its settings; the rows that stay follow
-// their items already (`RowBody::follow`). Until then it is made again where its view changes.
-impl ViewNode for LazyStack {
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let mounted = self.list.mount_items();
-        // The first list to take the selection of rows has them; what is inside its rows does not.
-        let items = match context.rows() {
-            Some(rows) => rows.claim(&mounted, Some(self.axis)),
-            None => mounted,
-        };
-        let context = &context.with_rows(None);
-        let spacing = self.spacing.unwrap_or(crate::layout::DEFAULT_STACK_SPACING);
-        // Read where the stack is made, where the tokens are.
-        let separators = self.separators.as_ref().map(|separators| {
+struct LazyItemsShared {
+    raw_items: RefCell<crate::view::foreach::Items>,
+    states: RefCell<Option<Rc<dyn std::any::Any>>>,
+    signal_type: Option<std::any::TypeId>,
+    rows: Option<Rc<crate::controls::row_selection::RowSelection>>,
+    environment: RefCell<crate::environment::EnvironmentValues>,
+    force_update: std::cell::Cell<bool>,
+    swapped: elg_reactive::State<u64>,
+}
+
+impl LazyStack {
+    fn separator_metrics(&self) -> Option<(f32, f32)> {
+        self.separators.as_ref().map(|separators| {
             (
                 separators
                     .thickness
@@ -545,7 +547,32 @@ impl ViewNode for LazyStack {
                     .inset
                     .unwrap_or_else(|| length_here("classic.inset.stack_separator")),
             )
-        });
+        })
+    }
+
+    fn separator_color_prop(&self) -> Prop<Color> {
+        match &self.separators {
+            Some(separators) => separators
+                .color
+                .clone()
+                .unwrap_or_else(|| ThemeColor::Outline.into_prop()),
+            None => Prop::Value(Color::CLEAR),
+        }
+    }
+}
+
+impl ViewNode for LazyStack {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let (mounted, states) = self.list.mount_items_with(None);
+        let claimed_rows = context.rows().cloned();
+        let row_context = context.with_rows(None);
+        let spacing = self.spacing.unwrap_or(crate::layout::DEFAULT_STACK_SPACING);
+        // Read where the stack is made, where the tokens are.
+        let separators = self.separator_metrics();
         let lazy: Shared = Rc::new(RefCell::new(Lazy {
             axis: self.axis,
             alignment: fraction_of(self.alignment),
@@ -563,12 +590,14 @@ impl ViewNode for LazyStack {
             window: BTreeSet::new(),
             shown: Vec::new(),
             anchor: None,
-            info: untrack(|| context.environment().get::<ScrollInfoKey>()),
+            info: untrack(|| row_context.environment().get::<ScrollInfoKey>()),
             holder: None,
-            tree: Some(context.tree().downgrade()),
-            context: Some(context.with_spacer_axis(None)),
+            tree: Some(row_context.tree().downgrade()),
+            context: Some(row_context.with_spacer_axis(None)),
         }));
-        let id = context.tree().insert(LazyElement { lazy: lazy.clone() });
+        let id = row_context
+            .tree()
+            .insert(LazyElement { lazy: lazy.clone() });
 
         lazy.borrow_mut().holder = Some(id);
 
@@ -579,7 +608,7 @@ impl ViewNode for LazyStack {
         // Making and ending rows is done outside the layouts that ask for it.
         let weak = Rc::downgrade(&lazy);
 
-        context.tree().register_sync(
+        row_context.tree().register_sync(
             id,
             Rc::new(move || {
                 if let Some(lazy) = weak.upgrade() {
@@ -588,27 +617,57 @@ impl ViewNode for LazyStack {
             }),
         );
 
-        if let Some(separators) = &self.separators {
-            let color = separators
-                .color
-                .clone()
-                .unwrap_or_else(|| ThemeColor::Outline.into_prop());
-
-            context.bind(id, color, |element: &mut LazyElement, color| {
+        row_context.bind_as(
+            id,
+            "separator_color",
+            self.separator_color_prop(),
+            |element: &mut LazyElement, color| {
                 element.lazy.borrow_mut().separator_color = color;
 
                 Change::Paint
-            });
-        }
+            },
+        );
+
+        let shared = Rc::new(LazyItemsShared {
+            raw_items: RefCell::new(mounted),
+            states: RefCell::new(states),
+            signal_type: self.list.signal_type(),
+            rows: claimed_rows.clone(),
+            environment: RefCell::new(row_context.environment().clone()),
+            force_update: std::cell::Cell::new(false),
+            swapped: elg_reactive::State::new(0),
+        });
+
+        row_context
+            .tree()
+            .keep_binding(id, "lazy_items", shared.clone());
+
+        let dynamic_items: crate::view::foreach::Items = {
+            let shared = shared.clone();
+
+            Rc::new(move |environment| {
+                let producer = shared.raw_items.borrow().clone();
+
+                producer(environment)
+            })
+        };
+        // The first list to take the selection of rows has them; what is inside its rows does not.
+        let items = match &claimed_rows {
+            Some(rows) => rows.claim(&dynamic_items, Some(self.axis)),
+            None => dynamic_items,
+        };
 
         // Reading the items subscribes this effect; making the views of the rows does not.
-        let (items, environment) = (items, context.environment().clone());
         let target = lazy.clone();
 
         effect(move || {
-            let list = items(&environment);
+            shared.swapped.get();
 
-            untrack(|| Lazy::set_items(&target, list));
+            let env = shared.environment.borrow().clone();
+            let list = items(&env);
+            let force = shared.force_update.replace(false);
+
+            untrack(|| Lazy::set_items(&target, list, force));
         });
 
         on_scope_end(move || {
@@ -633,6 +692,117 @@ impl ViewNode for LazyStack {
         });
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<LazyStack>()) else {
+            return false;
+        };
+
+        if self.axis != old.axis {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "lazy_items")
+            .and_then(|shared| shared.downcast::<LazyItemsShared>().ok())
+        else {
+            return false;
+        };
+
+        if shared.signal_type != self.list.signal_type() {
+            return false;
+        }
+
+        let same_rows = match (&shared.rows, context.rows()) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+
+        if !same_rows {
+            return false;
+        }
+
+        let Some(lazy) = context
+            .tree()
+            .with_kind_mut(id, |element: &mut LazyElement| element.lazy.clone())
+        else {
+            return false;
+        };
+
+        let row_context = context.with_rows(None);
+        let spacing = self.spacing.unwrap_or(crate::layout::DEFAULT_STACK_SPACING);
+        let alignment = fraction_of(self.alignment);
+        let separators = self.separator_metrics();
+        let new_info = untrack(|| row_context.environment().get::<ScrollInfoKey>());
+
+        let (layout_changed, paint_changed, old_info, switch_info) = {
+            let mut l = lazy.borrow_mut();
+            let layout_changed = l.spacing.to_bits() != spacing.to_bits()
+                || l.alignment.to_bits() != alignment.to_bits()
+                || l.separators.map(|(t, _)| t.to_bits()) != separators.map(|(t, _)| t.to_bits());
+            let paint_changed = l.separators != separators;
+
+            l.spacing = spacing;
+            l.alignment = alignment;
+            l.separators = separators;
+            l.context = Some(row_context.with_spacer_axis(None));
+
+            let same_info = match (&l.info, &new_info) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            };
+            let old_info = if !same_info {
+                std::mem::replace(&mut l.info, new_info.clone())
+            } else {
+                None
+            };
+
+            (layout_changed, paint_changed, old_info, !same_info)
+        };
+
+        if switch_info {
+            if let Some(old_info) = old_info {
+                old_info.unwatch(id);
+            }
+            if let Some(new_info) = new_info {
+                new_info.watch(id);
+            }
+        }
+
+        if layout_changed {
+            row_context.tree().invalidate_layout(id);
+        } else if paint_changed {
+            row_context.tree().invalidate_paint(id);
+        }
+
+        if !row_context.rebind::<LazyElement, Color>(
+            id,
+            "separator_color",
+            self.separator_color_prop(),
+        ) {
+            return false;
+        }
+
+        let reused = shared.states.borrow().clone();
+        let (next_items, next_states) = self.list.mount_items_with(reused.as_ref());
+
+        *shared.raw_items.borrow_mut() = next_items;
+        *shared.states.borrow_mut() = next_states;
+        *shared.environment.borrow_mut() = row_context.environment().clone();
+        shared.force_update.set(true);
+        shared.swapped.set(shared.swapped.peek() + 1);
+
+        true
     }
 }
 

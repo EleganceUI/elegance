@@ -10,11 +10,12 @@ use elg_reactive::State;
 use elg_render::display::Command;
 use elg_ui::{
     AccessRole, AccessibilityExt, Component, ContainerLayout, DecorationExt, EffectsExt,
-    EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HStack, If,
+    EnvironmentExt, EnvironmentKey, EnvironmentValues, EventExt, ForEach, HSplitView, HStack, If,
     ImplicitAnimationExt, IntoView, Layout, LayoutAnimationExt, LayoutChild, LayoutKey,
-    LayoutValueExt, LifecycleExt, RunStyle, SizeObserverExt, StyledText, Text, TextRun, TokenSet,
-    TokensExt, VStack, View, ViewExt, ViewModifier, ViewModifierExt, build_accessibility_tree,
-    canvas, when,
+    LayoutValueExt, LazyVStack, LifecycleExt, Menu, MenuButton, MenuItem, NavigationStack,
+    PopoverExt, RunStyle, ScrollPosition, ScrollView, SizeObserverExt, StyledText, Text, TextRun,
+    TokenSet, TokensExt, TooltipExt, VStack, View, ViewExt, ViewModifier, ViewModifierExt,
+    build_accessibility_tree, canvas, when, window_layer,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -529,4 +530,295 @@ fn environment_tokens_and_animation_modifiers_update_in_place() {
 
     assert_eq!(first_row(&window), text_id);
     assert_eq!(labels(&window), ["15"]);
+}
+
+#[test]
+fn scroll_view_and_lazy_stack_preserve_scroll_offset_and_rows_across_updates() {
+    let version = State::new(0_u32);
+    let position = ScrollPosition::new();
+    let items = State::new((0_u32..40).collect::<Vec<_>>());
+    let pos_in = position.clone();
+
+    let mut window = updatable(version, move |v| {
+        ScrollView::new(LazyVStack::new(ForEach::signals(
+            items,
+            |item| *item,
+            move |item| {
+                Text::new(move || format!("row-{}-v{v}", item.get())).frame_flexible(
+                    elg_ui::FlexibleFrameOptions {
+                        min_height: Some(30.0),
+                        ..elg_ui::FlexibleFrameOptions::default()
+                    },
+                )
+            },
+        )))
+        .position(pos_in.clone())
+        .frame(200.0, 120.0)
+    });
+
+    let frame_id = first_row(&window);
+    let scroll_id = window.tree.children(frame_id)[0];
+    let lazy_id = window.tree.children(scroll_id)[0];
+
+    position.scroll_to_offset(Point::new(0.0, 300.0), false);
+    refresh(&mut window);
+    let scrolled_y = position.offset().y;
+    assert!(
+        scrolled_y > 200.0,
+        "expected scroll offset > 200, got {scrolled_y}"
+    );
+
+    let rows_before = window.tree.children(lazy_id);
+    assert!(!rows_before.is_empty());
+
+    version.set(1);
+    refresh(&mut window);
+
+    assert_eq!(window.tree.children(frame_id)[0], scroll_id);
+    assert_eq!(window.tree.children(scroll_id)[0], lazy_id);
+    assert_eq!(
+        window.tree.children(lazy_id),
+        rows_before,
+        "realized lazy rows kept in place"
+    );
+    assert!(
+        (position.offset().y - scrolled_y).abs() < 0.5,
+        "scroll offset preserved across parent update"
+    );
+    assert!(
+        labels(&window).iter().any(|l| l.ends_with("-v1")),
+        "lazy rows updated with new parent closure"
+    );
+}
+
+#[test]
+fn split_view_preserves_dragged_divider_position_and_active_drag_across_updates() {
+    let version = State::new(0_u32);
+
+    let mut window = updatable(version, |v| {
+        HSplitView::new()
+            .pane(
+                Text::new(if v == 0 { "left-0" } else { "left-1" }).frame_flexible(
+                    elg_ui::FlexibleFrameOptions {
+                        min_width: Some(40.0),
+                        ideal_width: Some(100.0),
+                        max_width: Some(160.0),
+                        ..elg_ui::FlexibleFrameOptions::default()
+                    },
+                ),
+            )
+            .pane(
+                Text::new(if v == 0 { "right-0" } else { "right-1" }).frame_flexible(
+                    elg_ui::FlexibleFrameOptions {
+                        min_width: Some(40.0),
+                        max_width: Some(f32::INFINITY),
+                        ..elg_ui::FlexibleFrameOptions::default()
+                    },
+                ),
+            )
+            .frame(200.0, 100.0)
+    });
+
+    refresh(&mut window);
+
+    let frame_id = first_row(&window);
+    let split_id = window.tree.children(frame_id)[0];
+    let left_id = window.tree.children(split_id)[0];
+    let left_before = window.tree.frame(left_id).unwrap().width;
+    assert!((left_before - 100.0).abs() < 2.0, "got {left_before}");
+
+    // Start dragging the divider at x = 100, move to x = 130, update parent mid-drag, then move to x = 140.
+    window.move_to(100.0, 50.0);
+    window.down(100.0, 50.0);
+    window.move_to(130.0, 50.0);
+    refresh(&mut window);
+
+    let mid_width = window.tree.frame(left_id).unwrap().width;
+    assert!(
+        mid_width > 120.0,
+        "expected mid-drag width > 120, got {mid_width}"
+    );
+
+    version.set(1);
+    refresh(&mut window);
+
+    assert_eq!(window.tree.children(frame_id)[0], split_id);
+    assert_eq!(window.tree.children(split_id)[0], left_id);
+    assert_eq!(labels(&window), ["left-1", "right-1"]);
+
+    // Continue active drag after parent update.
+    window.move_to(140.0, 50.0);
+    window.up(140.0, 50.0);
+    refresh(&mut window);
+
+    let final_width = window.tree.frame(left_id).unwrap().width;
+    assert!(
+        final_width > mid_width,
+        "active divider drag continued after update: mid={mid_width}, final={final_width}"
+    );
+}
+
+#[test]
+fn navigation_stack_preserves_pushed_route_state_across_updates() {
+    let version = State::new(0_u32);
+    let path = State::new(vec![1_u32]);
+
+    let mut window = updatable(version, move |v| {
+        NavigationStack::new(path, Text::new(format!("root-{v}")), move |route| {
+            KeptChild {
+                label: if v == 0 {
+                    if *route == 1 { "detail-0" } else { "other" }
+                } else {
+                    "detail-1"
+                },
+            }
+        })
+        .frame(200.0, 150.0)
+    });
+
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["detail-0:0"]);
+
+    // Click the pushed route's component to increment its internal KeptStates counter.
+    window.click(10.0, 10.0);
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["detail-0:1"]);
+
+    // Re-render parent: pushed route stays mounted, keeps counter == 1, and shows updated label.
+    version.set(1);
+    refresh(&mut window);
+
+    assert_eq!(labels(&window), ["detail-1:1"]);
+}
+
+#[test]
+fn popover_stays_open_and_updates_live_content_across_parent_updates() {
+    let version = State::new(0_u32);
+    let open = State::new(true);
+
+    let mut window = Window::sized(
+        window_layer(VStack::new().spacing(0.0).child(ForEach::new(
+            elg_ui::Prop::from_fn(move || vec![(1_u32, version.get())]),
+            |item| item.0,
+            move |item| {
+                let v = item.1;
+
+                Text::new(format!("anchor-{v}"))
+                    .frame(60.0, 24.0)
+                    .popover(open, move || Text::new(format!("pop-{v}")).into_view())
+            },
+        ))),
+        200.0,
+        200.0,
+    );
+
+    refresh(&mut window);
+    assert!(open.get());
+    assert_eq!(labels(&window), ["anchor-0", "pop-0"]);
+
+    version.set(1);
+    refresh(&mut window);
+
+    assert!(open.get(), "popover must stay open across parent updates");
+    assert_eq!(labels(&window), ["anchor-1", "pop-1"]);
+}
+
+#[test]
+fn tooltip_stays_open_and_updates_content_across_parent_updates() {
+    let _clock = common::Clock::start();
+    let version = State::new(0_u32);
+
+    let mut window = Window::sized(
+        window_layer(VStack::new().spacing(0.0).child(ForEach::new(
+            elg_ui::Prop::from_fn(move || vec![(1_u32, version.get())]),
+            |item| item.0,
+            move |item| {
+                let v = item.1;
+
+                Text::new(format!("target-{v}"))
+                    .frame(60.0, 24.0)
+                    .tooltip(if v == 0 { "tip-0" } else { "tip-1" })
+            },
+        ))),
+        200.0,
+        200.0,
+    );
+
+    window.move_to(10.0, 10.0);
+    _clock.advance(1.0);
+    window.events.tick();
+    refresh(&mut window);
+    assert_eq!(labels(&window), ["target-0", "tip-0"]);
+
+    version.set(1);
+    refresh(&mut window);
+
+    assert_eq!(labels(&window), ["target-1", "tip-1"]);
+}
+
+#[test]
+fn menu_button_stays_open_and_updates_items_preserving_focus() {
+    let version = State::new(0_u32);
+
+    let mut window = Window::sized(
+        window_layer(VStack::new().spacing(0.0).child(ForEach::new(
+            elg_ui::Prop::from_fn(move || vec![(1_u32, version.get())]),
+            |item| item.0,
+            move |item| {
+                let v = item.1;
+
+                MenuButton::new(format!("menu-{v}"), move || {
+                    Menu::new()
+                        .child(MenuItem::new(format!("first-{v}"), || {}))
+                        .child(MenuItem::new(format!("second-{v}"), || {}))
+                        .into_view()
+                })
+            },
+        ))),
+        200.0,
+        200.0,
+    );
+
+    let all_labels = |window: &Window| -> Vec<String> {
+        build_accessibility_tree(
+            &window.tree,
+            window.root,
+            "Test",
+            Size::new(200.0, 200.0),
+            None,
+        )
+        .nodes
+        .into_iter()
+        .map(|node| node.info.label)
+        .collect()
+    };
+
+    refresh(&mut window);
+    window.click(20.0, 12.0);
+    refresh(&mut window);
+
+    assert!(all_labels(&window).iter().any(|l| l == "first-0"));
+    assert!(all_labels(&window).iter().any(|l| l == "second-0"));
+
+    // Highlight first item via keyboard navigation.
+    window.events.key(elg_ui::KeyEvent {
+        kind: elg_ui::KeyKind::Down,
+        key: elg_platform::Key::Down,
+        modifiers: elg_platform::Modifiers::default(),
+        repeat: false,
+    });
+    refresh(&mut window);
+    let highlighted_before = window.focus.focused();
+    assert!(highlighted_before.is_some());
+
+    version.set(1);
+    refresh(&mut window);
+
+    assert!(all_labels(&window).iter().any(|l| l == "first-1"));
+    assert!(all_labels(&window).iter().any(|l| l == "second-1"));
+    assert_eq!(
+        window.focus.focused(),
+        highlighted_before,
+        "highlighted menu item kept its focus across parent update"
+    );
 }

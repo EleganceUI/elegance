@@ -139,6 +139,28 @@ impl EventHandler for TooltipHandler {
 
         EventResult::NONE
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.delay = other.delay;
+
+        true
+    }
+}
+
+struct TooltipShared {
+    shown: State<bool>,
+    inner: std::cell::RefCell<View>,
 }
 
 struct TooltipNode {
@@ -147,11 +169,8 @@ struct TooltipNode {
     options: TooltipOptions,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the tooltip's content, and update what it is the tooltip of.
-// Until then it is made again where its view changes.
-impl ViewNode for TooltipNode {
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let shown = State::new(false);
+impl TooltipNode {
+    fn build(&self, shown: State<bool>) -> View {
         let content = self.content.clone();
         let panel = move |_: &EnvironmentValues| {
             let style = untrack(|| Environment::<TooltipStyleKey>::new().get());
@@ -186,7 +205,67 @@ impl ViewNode for TooltipNode {
         handled(anchor, move |_| {
             crate::events::event_element::handler_ref(TooltipHandler { shown, delay })
         })
-        .lower(context)
+    }
+}
+
+impl ViewNode for TooltipNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let shown = State::new(false);
+        let inner = self.build(shown);
+        let id = inner.lower(context);
+
+        context.tree().keep_binding(
+            id,
+            "tooltip",
+            Rc::new(TooltipShared {
+                shown,
+                inner: std::cell::RefCell::new(inner),
+            }),
+        );
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<TooltipNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "tooltip")
+            .and_then(|shared| shared.downcast::<TooltipShared>().ok())
+        else {
+            return false;
+        };
+
+        let next = self.build(shared.shown);
+        let prev = shared.inner.borrow().clone();
+
+        if matches!(
+            next.update_outcome(&prev, id, 0, context),
+            crate::view::update::UpdateOutcome::Updated
+        ) {
+            shared.inner.replace(next);
+
+            true
+        } else {
+            false
+        }
     }
 }
 

@@ -9,7 +9,7 @@ use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::events::callback;
-use crate::events::event_element::{DisabledKey, handled, handled_then, handler_ref};
+use crate::events::event_element::{DisabledKey, handled, handler_ref};
 use crate::events::focus::FocusKey;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
@@ -197,25 +197,86 @@ impl MenuStyle for PlainMenuStyle {
     }
 }
 
+struct MenuPanelSlot {
+    body: RefCell<View>,
+}
+
 /// A panel of items, the way the style of the environment draws it.
 struct MenuPanel {
     items: View,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the items, keeping the one that is highlighted. Until then
-// it is made again where its view changes.
-impl ViewNode for MenuPanel {
-    fn lower(&self, context: &LowerContext) -> ElementId {
+impl MenuPanel {
+    fn build(&self, context: &LowerContext) -> View {
         let style = untrack(|| context.environment().get::<MenuStyleKey>());
-        let body = {
-            let _environment = EnvironmentScope::enter(context.environment());
+        let _environment = EnvironmentScope::enter(context.environment());
 
-            style.0.make_body(MenuConfiguration {
-                items: self.items.clone(),
-            })
+        style.0.make_body(MenuConfiguration {
+            items: self.items.clone(),
+        })
+    }
+}
+
+impl ViewNode for MenuPanel {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let body = self.build(context);
+        let id = body.lower(context);
+
+        context.tree().add_component(
+            id,
+            Rc::new(MenuPanelSlot {
+                body: RefCell::new(body),
+            }),
+        );
+
+        id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<MenuPanel>())
+            .is_none()
+        {
+            return UpdateOutcome::Failed;
+        }
+
+        let Some(slot) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<MenuPanelSlot>().ok())
+        else {
+            return UpdateOutcome::Failed;
         };
 
-        body.lower(context)
+        let next = self.build(context);
+        let prev = slot.body.borrow().clone();
+        let outcome = next.update_outcome(&prev, id, depth + 1, context);
+
+        match outcome {
+            UpdateOutcome::Updated => {
+                slot.body.replace(next);
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                slot.body.replace(next);
+                context.tree().add_component(made, slot);
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 
@@ -257,20 +318,18 @@ impl IntoView for Menu {
     }
 }
 
-/// A view made by a function that lowers it.
-struct Lowered(Box<dyn Fn(&LowerContext) -> ElementId>);
-
-// TODO(update): update in place (`ViewNode::update`): update the content of the menu. Until then it is made again where
-// its view changes.
-impl ViewNode for Lowered {
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        (self.0)(context)
-    }
+struct MenuRowShared {
+    title: crate::view::update::ViewSlot,
+    leading: Option<crate::view::update::ViewSlot>,
+    trailing: Option<crate::view::update::ViewSlot>,
+    destructive: RefCell<Prop<bool>>,
+    environment: RefCell<EnvironmentValues>,
+    swapped: State<u64>,
 }
 
 /// A row of a menu: a control that highlights as the pointer is over it or it has focus, takes
 /// focus as the pointer comes, and closes the menus deeper than its own while it is hovered.
-fn menu_row(
+struct MenuRowNode {
     title: View,
     leading: View,
     trailing: View,
@@ -278,14 +337,15 @@ fn menu_row(
     action: Rc<dyn Fn()>,
     extra_key: Option<Key>,
     closes_deeper: bool,
-) -> View {
-    View::new(Lowered(Box::new(move |context| {
-        let environment = context.environment().clone();
+    close_menus_first: bool,
+}
+
+impl MenuRowNode {
+    fn control_parts(&self, environment: EnvironmentValues) -> (Rc<dyn Fn()>, ControlOptions) {
         let level = untrack(|| environment.get::<MenuLevelKey>());
         let focus = untrack(|| environment.get::<FocusKey>());
-        let style = untrack(|| environment.get::<MenuStyleKey>());
-
-        let row_environment = environment.clone();
+        let closes_deeper = self.closes_deeper;
+        let hover_env = environment.clone();
         let on_hover = Rc::new(move |inside: bool, id: ElementId| {
             if !inside {
                 return;
@@ -297,38 +357,158 @@ fn menu_row(
             }
 
             if closes_deeper && level >= 0 {
-                crate::floating::popup_host::close_menus_from(&row_environment, level + 1);
+                crate::floating::popup_host::close_menus_from(&hover_env, level + 1);
             }
         });
-        let (title, leading, trailing) = (title.clone(), leading.clone(), trailing.clone());
-        let destructive = destructive.clone();
 
-        lower_control_with(
-            context,
-            "MenuItem",
-            action.clone(),
+        let action = if self.close_menus_first {
+            let inner = self.action.clone();
+            let close_env = environment;
+
+            Rc::new(move || {
+                crate::floating::popup_host::close_menus_from(&close_env, 0);
+                inner();
+            }) as Rc<dyn Fn()>
+        } else {
+            self.action.clone()
+        };
+
+        (
+            action,
             ControlOptions {
                 no_ring: true,
-                extra_key,
+                extra_key: self.extra_key,
                 on_hover: Some(on_hover),
             },
-            move |state| {
-                let (hovered, focused) = (state.hovered, state.focused);
-                let row_environment = environment.clone();
-                let configuration = MenuItemConfiguration {
-                    title,
-                    leading,
-                    trailing,
-                    highlighted: Rc::new(move || hovered.get() || focused.get()),
-                    enabled: state.enabled.clone(),
-                    destructive: Rc::new(move || destructive.get(&row_environment)),
-                };
-                let _environment = EnvironmentScope::enter(&environment);
-
-                style.0.make_item(configuration)
-            },
         )
-    })))
+    }
+}
+
+impl ViewNode for MenuRowNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let environment = context.environment().clone();
+        let style = untrack(|| environment.get::<MenuStyleKey>());
+        let (action, options) = self.control_parts(environment.clone());
+        let shared = Rc::new(MenuRowShared {
+            title: crate::view::update::ViewSlot::new(self.title.clone()),
+            leading: (!self.leading.is_empty())
+                .then(|| crate::view::update::ViewSlot::new(self.leading.clone())),
+            trailing: (!self.trailing.is_empty())
+                .then(|| crate::view::update::ViewSlot::new(self.trailing.clone())),
+            destructive: RefCell::new(self.destructive.clone()),
+            environment: RefCell::new(environment.clone()),
+            swapped: State::new(0),
+        });
+        let for_body = shared.clone();
+
+        let id = lower_control_with(context, "MenuItem", action, options, move |state| {
+            let (hovered, focused) = (state.hovered, state.focused);
+            let destructive_shared = for_body.clone();
+            let configuration = MenuItemConfiguration {
+                title: for_body.title.view(),
+                leading: for_body
+                    .leading
+                    .as_ref()
+                    .map_or_else(View::empty, crate::view::update::ViewSlot::view),
+                trailing: for_body
+                    .trailing
+                    .as_ref()
+                    .map_or_else(View::empty, crate::view::update::ViewSlot::view),
+                highlighted: Rc::new(move || hovered.get() || focused.get()),
+                enabled: state.enabled.clone(),
+                destructive: Rc::new(move || {
+                    destructive_shared.swapped.get();
+
+                    let env = destructive_shared.environment.borrow();
+
+                    destructive_shared.destructive.borrow().get(&env)
+                }),
+            };
+            let _environment = EnvironmentScope::enter(&environment);
+
+            style.0.make_item(configuration)
+        });
+
+        context.tree().keep_binding(id, "menu_row", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<MenuRowNode>())
+        else {
+            return false;
+        };
+
+        if self.leading.is_empty() != old.leading.is_empty()
+            || self.trailing.is_empty() != old.trailing.is_empty()
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "menu_row")
+            .and_then(|shared| shared.downcast::<MenuRowShared>().ok())
+        else {
+            return false;
+        };
+
+        let environment = context.environment().clone();
+        let (action, options) = self.control_parts(environment.clone());
+
+        if !crate::controls::control::update_control(context, id, "MenuItem", action, options) {
+            return false;
+        }
+
+        shared.title.update(&self.title);
+        if let Some(leading) = &shared.leading {
+            leading.update(&self.leading);
+        }
+        if let Some(trailing) = &shared.trailing {
+            trailing.update(&self.trailing);
+        }
+        *shared.destructive.borrow_mut() = self.destructive.clone();
+        *shared.environment.borrow_mut() = environment;
+        shared.swapped.set(shared.swapped.peek() + 1);
+
+        true
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn menu_row(
+    title: View,
+    leading: View,
+    trailing: View,
+    destructive: Prop<bool>,
+    action: Rc<dyn Fn()>,
+    extra_key: Option<Key>,
+    closes_deeper: bool,
+    close_menus_first: bool,
+) -> View {
+    View::new(MenuRowNode {
+        title,
+        leading,
+        trailing,
+        destructive,
+        action,
+        extra_key,
+        closes_deeper,
+        close_menus_first,
+    })
 }
 
 /// An item of a menu: a title that runs an action when it is chosen, by a click, or by Enter or
@@ -431,26 +611,16 @@ impl IntoView for MenuItem {
         let destructive = self.destructive;
 
         // The menus close, then the action runs.
-        View::new(Lowered(Box::new(move |context| {
-            let environment = context.environment().clone();
-            let action = action.clone();
-            let chosen: Rc<dyn Fn()> = Rc::new(move || {
-                crate::floating::popup_host::close_menus_from(&environment, 0);
-
-                action();
-            });
-
-            menu_row(
-                title.clone(),
-                leading.clone(),
-                trailing.clone(),
-                destructive.clone(),
-                chosen,
-                None,
-                true,
-            )
-            .lower(context)
-        })))
+        menu_row(
+            title,
+            leading,
+            trailing,
+            destructive,
+            action,
+            None,
+            true,
+            true,
+        )
     }
 }
 
@@ -474,6 +644,16 @@ impl EventHandler for DelayedHover {
 
         EventResult::NONE
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        other
+            .as_any_handler()
+            .is_some_and(|other| other.is::<Self>())
+    }
 }
 
 /// A row of a menu that opens a menu beside it: by a click, Enter, Space or Right, or after the
@@ -492,50 +672,123 @@ impl Submenu {
     }
 }
 
+struct SubmenuShared {
+    open: State<bool>,
+    inner: RefCell<View>,
+}
+
+struct SubmenuNode {
+    title: Prop<String>,
+    menu: Rc<dyn Fn() -> View>,
+}
+
+impl SubmenuNode {
+    fn build(&self, open: State<bool>) -> View {
+        let row = menu_row(
+            Text::new(self.title.clone()).into_view(),
+            View::empty(),
+            icon(Icon::ChevronRight, 12.0, Weight::Regular),
+            false.into_prop(),
+            Rc::new(move || open.set(true)),
+            Some(Key::Right),
+            false,
+            false,
+        );
+        let menu = self.menu.clone();
+        let anchor = floating_view(
+            row,
+            open.binding(),
+            Rc::new(move |_| menu()),
+            FloatingOptions {
+                // Beside the row, overlapping it a little.
+                placement: FloatingPlacement {
+                    edge: FloatingEdge::Trailing,
+                    spacing: -2.0,
+                    offset: Point::new(0.0, -4.0),
+                    ..FloatingPlacement::default()
+                },
+                boundary: FloatingBoundary::Screen,
+                dismiss: FloatingDismiss::default(),
+                motion: None,
+            },
+            FloatingKind {
+                menu: true,
+                style_motion: Some(menu_motion),
+                ..FloatingKind::default()
+            },
+        );
+
+        handled(anchor, move |_| handler_ref(DelayedHover { open }))
+    }
+}
+
+impl ViewNode for SubmenuNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let open = State::new(false);
+        let inner = self.build(open);
+        let id = inner.lower(context);
+
+        context.tree().keep_binding(
+            id,
+            "submenu",
+            Rc::new(SubmenuShared {
+                open,
+                inner: RefCell::new(inner),
+            }),
+        );
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<SubmenuNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "submenu")
+            .and_then(|shared| shared.downcast::<SubmenuShared>().ok())
+        else {
+            return false;
+        };
+
+        let next = self.build(shared.open);
+        let prev = shared.inner.borrow().clone();
+
+        if matches!(
+            next.update_outcome(&prev, id, 0, context),
+            crate::view::update::UpdateOutcome::Updated
+        ) {
+            shared.inner.replace(next);
+
+            true
+        } else {
+            false
+        }
+    }
+}
+
 impl IntoView for Submenu {
     fn into_view(self) -> View {
-        let title = self.title;
-        let menu = self.menu;
-
-        View::new(Lowered(Box::new(move |context| {
-            let open = State::new(false);
-            let opener = open;
-            let row = menu_row(
-                Text::new(title.clone()).into_view(),
-                View::empty(),
-                icon(Icon::ChevronRight, 12.0, Weight::Regular),
-                false.into_prop(),
-                Rc::new(move || opener.set(true)),
-                Some(Key::Right),
-                false,
-            );
-            let menu = menu.clone();
-            let anchor = floating_view(
-                row,
-                open.binding(),
-                Rc::new(move |_| menu()),
-                FloatingOptions {
-                    // Beside the row, overlapping it a little.
-                    placement: FloatingPlacement {
-                        edge: FloatingEdge::Trailing,
-                        spacing: -2.0,
-                        offset: Point::new(0.0, -4.0),
-                        ..FloatingPlacement::default()
-                    },
-                    boundary: FloatingBoundary::Screen,
-                    dismiss: FloatingDismiss::default(),
-                    motion: None,
-                },
-                FloatingKind {
-                    menu: true,
-                    style_motion: Some(menu_motion),
-                    ..FloatingKind::default()
-                },
-            );
-            let resting = open;
-
-            handled(anchor, move |_| handler_ref(DelayedHover { open: resting })).lower(context)
-        })))
+        View::new(SubmenuNode {
+            title: self.title,
+            menu: self.menu,
+        })
     }
 }
 
@@ -609,69 +862,214 @@ impl MenuButton {
     }
 }
 
+struct MenuButtonControl {
+    label: View,
+    open: State<bool>,
+    look: Option<MenuButtonLook>,
+}
+
+impl ViewNode for MenuButtonControl {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let style = untrack(|| context.environment().get::<ButtonStyleKey>());
+        let slot = crate::view::update::ViewSlot::new(self.label.clone());
+        let open = self.open;
+        let look = self.look.clone();
+        let slot_view = slot.view();
+        let id = lower_control_with(
+            context,
+            "MenuButton",
+            Rc::new(move || open.set(true)),
+            ControlOptions::default(),
+            move |state| {
+                let button = ButtonConfiguration::new(slot_view, state);
+
+                match look {
+                    Some(look) => look(button, open),
+                    None => style.make_body(button),
+                }
+            },
+        );
+
+        context
+            .tree()
+            .keep_binding(id, "menu_button_label", Rc::new(slot));
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<MenuButtonControl>())
+        else {
+            return false;
+        };
+
+        let same_look = match (&self.look, &old.look) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+
+        if !same_look {
+            return false;
+        }
+
+        let Some(slot) = context
+            .tree()
+            .binding(id, "menu_button_label")
+            .and_then(|slot| slot.downcast::<crate::view::update::ViewSlot>().ok())
+        else {
+            return false;
+        };
+
+        let open = self.open;
+
+        if !crate::controls::control::update_control(
+            context,
+            id,
+            "MenuButton",
+            Rc::new(move || open.set(true)),
+            ControlOptions::default(),
+        ) {
+            return false;
+        }
+
+        slot.update(&self.label);
+
+        true
+    }
+}
+
+struct MenuButtonShared {
+    open: State<bool>,
+    inner: RefCell<View>,
+}
+
+struct MenuButtonNode {
+    label: View,
+    menu: Rc<dyn Fn() -> View>,
+    options: MenuButtonOptions,
+    look: Option<MenuButtonLook>,
+}
+
+impl MenuButtonNode {
+    fn build(&self, open: State<bool>) -> View {
+        let shown_label = If::new(
+            self.options.shows_indicator.clone(),
+            HStack::new()
+                .spacing(6.0)
+                .child(self.label.clone())
+                .child(icon(Icon::ChevronDown, 12.0, Weight::Bold)),
+        )
+        .otherwise(self.label.clone())
+        .into_view();
+        let button = View::new(MenuButtonControl {
+            label: shown_label,
+            open,
+            look: self.look.clone(),
+        })
+        .accessibility_role(AccessRole::PopupButton);
+        let menu = self.menu.clone();
+
+        floating_view(
+            button,
+            open.binding(),
+            Rc::new(move |_| menu()),
+            FloatingOptions {
+                placement: self.options.placement,
+                boundary: FloatingBoundary::Screen,
+                dismiss: FloatingDismiss::default(),
+                motion: self.options.motion.clone(),
+            },
+            FloatingKind {
+                menu: true,
+                style_motion: Some(menu_motion),
+                ..FloatingKind::default()
+            },
+        )
+    }
+}
+
+impl ViewNode for MenuButtonNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let open = State::new(false);
+        let inner = self.build(open);
+        let id = inner.lower(context);
+
+        context.tree().keep_binding(
+            id,
+            "menu_button",
+            Rc::new(MenuButtonShared {
+                open,
+                inner: RefCell::new(inner),
+            }),
+        );
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<MenuButtonNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "menu_button")
+            .and_then(|shared| shared.downcast::<MenuButtonShared>().ok())
+        else {
+            return false;
+        };
+
+        let next = self.build(shared.open);
+        let prev = shared.inner.borrow().clone();
+
+        if matches!(
+            next.update_outcome(&prev, id, 0, context),
+            crate::view::update::UpdateOutcome::Updated
+        ) {
+            shared.inner.replace(next);
+
+            true
+        } else {
+            false
+        }
+    }
+}
+
 impl IntoView for MenuButton {
     fn into_view(self) -> View {
-        let shows_indicator = self.options.shows_indicator;
-        let placement = self.options.placement;
-        let motion = self.options.motion;
-        let label = self.label;
-        let menu = self.menu;
-        let look = self.look;
-
-        View::new(Lowered(Box::new(move |context| {
-            let open = State::new(false);
-            let opener = open;
-            let shown_label = If::new(
-                shows_indicator.clone(),
-                HStack::new().spacing(6.0).child(label.clone()).child(icon(
-                    Icon::ChevronDown,
-                    12.0,
-                    Weight::Bold,
-                )),
-            )
-            .otherwise(label.clone())
-            .into_view();
-            let look = look.clone();
-            let button = View::new(Lowered(Box::new(move |context| {
-                let style = untrack(|| context.environment().get::<ButtonStyleKey>());
-                let (label, opener, look) = (shown_label.clone(), opener, look.clone());
-
-                lower_control_with(
-                    context,
-                    "MenuButton",
-                    Rc::new(move || opener.set(true)),
-                    ControlOptions::default(),
-                    move |state| {
-                        let button = ButtonConfiguration::new(label, state);
-
-                        match look {
-                            Some(look) => look(button, opener),
-                            None => style.make_body(button),
-                        }
-                    },
-                )
-            })))
-            .accessibility_role(AccessRole::PopupButton);
-            let menu = menu.clone();
-
-            floating_view(
-                button,
-                open.binding(),
-                Rc::new(move |_| menu()),
-                FloatingOptions {
-                    placement,
-                    boundary: FloatingBoundary::Screen,
-                    dismiss: FloatingDismiss::default(),
-                    motion: motion.clone(),
-                },
-                FloatingKind {
-                    menu: true,
-                    style_motion: Some(menu_motion),
-                    ..FloatingKind::default()
-                },
-            )
-            .lower(context)
-        })))
+        View::new(MenuButtonNode {
+            label: self.label,
+            menu: self.menu,
+            options: self.options,
+            look: self.look,
+        })
     }
 }
 
@@ -769,6 +1167,24 @@ impl EventHandler for ContextMenuHandler {
 
         EventResult::NONE
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.options = other.options.clone();
+        self.environment = other.environment.clone();
+
+        true
+    }
 }
 
 /// How a context menu is shown.
@@ -812,6 +1228,122 @@ impl ContextMenuOptions {
     }
 }
 
+struct ContextMenuShared {
+    open: State<bool>,
+    reopen: State<u32>,
+    at: Rc<RefCell<Option<OpenedAt>>>,
+    place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>>,
+    inner: RefCell<View>,
+}
+
+struct ContextMenuNode {
+    content: View,
+    menu: Rc<dyn Fn() -> View>,
+    options: ContextMenuOptions,
+}
+
+impl ContextMenuNode {
+    fn build(&self, shared: &ContextMenuShared) -> View {
+        let menu = self.menu.clone();
+        let anchor = floating_view(
+            self.content.clone(),
+            shared.open.binding(),
+            Rc::new(move |_| menu()),
+            FloatingOptions {
+                boundary: FloatingBoundary::Screen,
+                ..FloatingOptions::default()
+            },
+            FloatingKind {
+                menu: true,
+                at: Some(shared.at.clone()),
+                reopen: Some(shared.reopen),
+                style_motion: Some(menu_motion),
+                ..FloatingKind::default()
+            },
+        );
+        let (open, reopen, at, place) = (
+            shared.open,
+            shared.reopen,
+            shared.at.clone(),
+            shared.place.clone(),
+        );
+        let options = self.options.clone();
+
+        handled(anchor, move |context| {
+            handler_ref(ContextMenuHandler {
+                open,
+                reopen,
+                at: at.clone(),
+                options: options.clone(),
+                environment: context.environment().clone(),
+                place: place.clone(),
+            })
+        })
+    }
+}
+
+impl ViewNode for ContextMenuNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let shared = Rc::new(ContextMenuShared {
+            open: State::new(false),
+            reopen: State::new(0_u32),
+            at: Rc::default(),
+            place: Rc::default(),
+            inner: RefCell::new(View::empty()),
+        });
+        let inner = self.build(&shared);
+        let id = inner.lower(context);
+
+        *shared.place.borrow_mut() = Some((context.tree().downgrade(), id));
+        *shared.inner.borrow_mut() = inner;
+        context.tree().keep_binding(id, "context_menu", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ContextMenuNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "context_menu")
+            .and_then(|shared| shared.downcast::<ContextMenuShared>().ok())
+        else {
+            return false;
+        };
+
+        let next = self.build(&shared);
+        let prev = shared.inner.borrow().clone();
+
+        if matches!(
+            next.update_outcome(&prev, id, 0, context),
+            crate::view::update::UpdateOutcome::Updated
+        ) {
+            *shared.inner.borrow_mut() = next;
+
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// A menu that opens from a view.
 #[crate::dot_helpers]
 pub trait ContextMenuExt: IntoView + Sized {
@@ -828,55 +1360,11 @@ pub trait ContextMenuExt: IntoView + Sized {
         menu: impl Fn() -> View + 'static,
         options: impl FnOnce(ContextMenuOptions) -> ContextMenuOptions,
     ) -> View {
-        let content = self.into_view();
-        let options = options(ContextMenuOptions::default());
-        let menu: Rc<dyn Fn() -> View> = Rc::new(menu);
-
-        View::new(Lowered(Box::new(move |context| {
-            let open = State::new(false);
-            let reopen = State::new(0_u32);
-            let at: Rc<RefCell<Option<OpenedAt>>> = Rc::default();
-            let place: Rc<RefCell<Option<(WeakTreeRef, ElementId)>>> = Rc::default();
-            let menu = menu.clone();
-            let anchor = floating_view(
-                content.clone(),
-                open.binding(),
-                Rc::new(move |_| menu()),
-                FloatingOptions {
-                    boundary: FloatingBoundary::Screen,
-                    ..FloatingOptions::default()
-                },
-                FloatingKind {
-                    menu: true,
-                    at: Some(at.clone()),
-                    reopen: Some(reopen),
-                    style_motion: Some(menu_motion),
-                    ..FloatingKind::default()
-                },
-            );
-            let (handler_place, environment) = (place.clone(), context.environment().clone());
-            let (handler_open, handler_reopen, handler_at) = (open, reopen, at.clone());
-            let options = options.clone();
-            let tree = context.tree().downgrade();
-
-            handled_then(
-                anchor,
-                move |_| {
-                    handler_ref(ContextMenuHandler {
-                        open: handler_open,
-                        reopen: handler_reopen,
-                        at: handler_at.clone(),
-                        options: options.clone(),
-                        environment: environment.clone(),
-                        place: handler_place.clone(),
-                    })
-                },
-                move |_, id| {
-                    *place.borrow_mut() = Some((tree.clone(), id));
-                },
-            )
-            .lower(context)
-        })))
+        View::new(ContextMenuNode {
+            content: self.into_view(),
+            menu: Rc::new(menu),
+            options: options(ContextMenuOptions::default()),
+        })
     }
 }
 
