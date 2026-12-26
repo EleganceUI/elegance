@@ -9,6 +9,7 @@ use crate::environment::prop::{IntoProp, Prop};
 use crate::events::callback;
 use crate::events::event_element::DisabledKey;
 use crate::events::focus::{FocusKey, FocusManager};
+use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
     EventHandler, EventResult, HoverDelay, KeyEvent, PointerEvent, PointerKind, PointerStyle,
@@ -278,7 +279,7 @@ impl ViewNode for TextField {
             on_key: self.on_key.clone(),
             focused,
             hovered,
-            touch_pending: None,
+            touch: AxisDragTracker::default(),
             touch_scrolling: false,
             touch_last_y: 0.0,
         }));
@@ -660,7 +661,7 @@ struct FieldHandler {
     on_key: Option<KeyFilter>,
     focused: State<bool>,
     hovered: State<bool>,
-    touch_pending: Option<Point>,
+    touch: AxisDragTracker,
     touch_scrolling: bool,
     touch_last_y: f32,
 }
@@ -700,7 +701,7 @@ impl FieldHandler {
 impl EventHandler for FieldHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
         if event.kind == PointerKind::Cancel {
-            self.touch_pending = None;
+            self.touch.cancel();
             self.touch_scrolling = false;
             self.state.borrow_mut().editor.release();
 
@@ -721,7 +722,7 @@ impl EventHandler for FieldHandler {
             if event.source == PointerSource::Touch {
                 match event.kind {
                     PointerKind::Down => {
-                        self.touch_pending = Some(event.window_location);
+                        self.touch.begin(event.window_location, ());
                         self.touch_scrolling = false;
                         self.touch_last_y = event.window_location.y;
 
@@ -732,14 +733,14 @@ impl EventHandler for FieldHandler {
                         };
                     }
                     PointerKind::Move => {
-                        if let Some(start) = self.touch_pending {
-                            let dx = event.window_location.x - start.x;
-                            let dy = event.window_location.y - start.y;
-
-                            // Multiline fields scroll internally on vertical finger drags unless
-                            // already at an edge (in which case an enclosing ScrollView takes over).
-                            if dx.hypot(dy) >= 8.0 && dy.abs() >= dx.abs() && state.scroll_by(-dy) {
-                                self.touch_pending = None;
+                        // Multiline fields scroll internally on vertical finger drags unless
+                        // already at an edge (in which case an enclosing ScrollView takes over).
+                        match self.touch.check_move_if(
+                            event.window_location,
+                            DragAxis::Vertical,
+                            |_, dy| state.scroll_by(-dy),
+                        ) {
+                            AxisDragUpdate::Locked(_, ()) => {
                                 self.touch_scrolling = true;
                                 self.touch_last_y = event.window_location.y;
 
@@ -753,12 +754,14 @@ impl EventHandler for FieldHandler {
                                     cancellable: false,
                                 };
                             }
-
-                            return EventResult {
-                                consumed: true,
-                                redraw: false,
-                                cancellable: true,
-                            };
+                            AxisDragUpdate::Pending => {
+                                return EventResult {
+                                    consumed: true,
+                                    redraw: false,
+                                    cancellable: true,
+                                };
+                            }
+                            AxisDragUpdate::Idle => {}
                         }
 
                         if self.touch_scrolling {
@@ -783,7 +786,7 @@ impl EventHandler for FieldHandler {
                         return EventResult::NONE;
                     }
                     PointerKind::Up => {
-                        let was_tap = self.touch_pending.take().is_some();
+                        let was_tap = self.touch.take_pending().is_some();
 
                         self.touch_scrolling = false;
 

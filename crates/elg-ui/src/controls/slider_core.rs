@@ -4,6 +4,7 @@
 use crate::controls::control::{length_here, shadow_here};
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Prop};
+use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
 use crate::events::{EventResult, PointerEvent, PointerKind, contains};
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
@@ -12,14 +13,10 @@ use crate::layout::modifiers::{FrameOptions, ViewExt};
 use crate::stacks::ZStack;
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::view::{IntoView, View};
-use elg_geometry::{Point, Rect};
+use elg_geometry::Rect;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::{Key, PointerButton, PointerSource};
 use std::rc::Rc;
-
-/// Minimum horizontal travel (in points) before a touch gesture over a slider locks into dragging
-/// rather than letting an enclosing scroll view take a vertical drag.
-const TOUCH_DRAG_SLOP: f32 = 6.0;
 
 /// Validated slider range: a finite minimum, a finite maximum strictly above it, and a non-negative
 /// step (`0.0` for continuous).
@@ -158,14 +155,14 @@ pub(crate) trait SliderDragHooks<T: Copy> {
 /// Shared pointer-drag and touch-scroll-deferral state machine for single- and dual-thumb sliders.
 pub(crate) struct SliderDrag<T: Copy> {
     dragging: Option<T>,
-    touch_pending: Option<(Point, T)>,
+    touch: AxisDragTracker<T>,
 }
 
 impl<T: Copy> Default for SliderDrag<T> {
     fn default() -> Self {
         Self {
             dragging: None,
-            touch_pending: None,
+            touch: AxisDragTracker::default(),
         }
     }
 }
@@ -190,7 +187,7 @@ impl<T: Copy> SliderDrag<T> {
         hooks: &impl SliderDragHooks<T>,
     ) -> EventResult {
         if event.kind == PointerKind::Cancel {
-            self.touch_pending = None;
+            self.touch.cancel();
             self.end_drag(hooks);
 
             return EventResult::consumed();
@@ -215,7 +212,7 @@ impl<T: Copy> SliderDrag<T> {
                 // On touch, defer mutation until horizontal drag locks or release (tap), so a
                 // vertical touch scroll starting over the slider does not jump its value.
                 if event.source == PointerSource::Touch {
-                    self.touch_pending = Some((event.window_location, target));
+                    self.touch.begin(event.window_location, target);
 
                     return EventResult {
                         consumed: true,
@@ -241,36 +238,41 @@ impl<T: Copy> SliderDrag<T> {
                 }
             }
             PointerKind::Move => {
-                if let Some((start, target)) = self.touch_pending {
-                    if !hooks.enabled() {
-                        self.touch_pending = None;
+                match self
+                    .touch
+                    .check_move(event.window_location, DragAxis::Horizontal)
+                {
+                    AxisDragUpdate::Pending => {
+                        if !hooks.enabled() {
+                            self.touch.cancel();
 
-                        return EventResult::consumed();
-                    }
+                            return EventResult::consumed();
+                        }
 
-                    let dx = event.window_location.x - start.x;
-                    let dy = event.window_location.y - start.y;
-
-                    if dx.abs() < TOUCH_DRAG_SLOP || dx.abs() < dy.abs() {
                         return EventResult {
                             consumed: true,
                             redraw: false,
                             cancellable: true,
                         };
                     }
+                    AxisDragUpdate::Locked(_, target) => {
+                        if !hooks.enabled() {
+                            return EventResult::consumed();
+                        }
 
-                    self.touch_pending = None;
-                    self.dragging = Some(target);
-                    hooks.on_editing(true);
-                    hooks.on_activate(target);
-                    hooks.on_pressed(Some(target));
-                    hooks.write_at(target, event.location.x, frame);
+                        self.dragging = Some(target);
+                        hooks.on_editing(true);
+                        hooks.on_activate(target);
+                        hooks.on_pressed(Some(target));
+                        hooks.write_at(target, event.location.x, frame);
 
-                    return EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
-                    };
+                        return EventResult {
+                            consumed: true,
+                            redraw: true,
+                            cancellable: false,
+                        };
+                    }
+                    AxisDragUpdate::Idle => {}
                 }
 
                 let Some(target) = self.dragging else {
@@ -290,7 +292,7 @@ impl<T: Copy> SliderDrag<T> {
                 }
             }
             PointerKind::Up => {
-                if let Some((_, target)) = self.touch_pending.take() {
+                if let Some((_, target)) = self.touch.take_pending() {
                     if hooks.enabled() && contains(frame, event.location) {
                         hooks.on_activate(target);
                         hooks.on_editing(true);

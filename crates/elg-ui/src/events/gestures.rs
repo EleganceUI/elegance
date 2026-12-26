@@ -13,6 +13,91 @@ use elg_platform::{GesturePhase, Modifiers, PointerButton};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+/// Minimum distance in points along a widget's drag axis before a touch drag locks and claims the
+/// gesture from enclosing scroll views.
+pub(crate) const TOUCH_DRAG_SLOP: f32 = 6.0;
+
+/// Primary motion axis for touch-vs-scroll disambiguation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DragAxis {
+    Horizontal,
+    Vertical,
+}
+
+/// Outcome of feeding a touch move to [`AxisDragTracker::check_move`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AxisDragUpdate<T> {
+    /// No touch press is pending disambiguation.
+    Idle,
+    /// Motion has not yet locked along the drag axis; keep returning cancellable.
+    Pending,
+    /// Motion crossed [`TOUCH_DRAG_SLOP`] along the drag axis; carries `(start_window, payload)`.
+    Locked(Point, T),
+}
+
+/// Defers locking a touch drag until finger movement crosses [`TOUCH_DRAG_SLOP`] primarily along
+/// the widget's drag axis, letting perpendicular touch scrolling win over inner controls.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct AxisDragTracker<T: Copy = ()> {
+    pending: Option<(Point, T)>,
+}
+
+impl<T: Copy> Default for AxisDragTracker<T> {
+    fn default() -> Self {
+        Self { pending: None }
+    }
+}
+
+impl<T: Copy> AxisDragTracker<T> {
+    pub(crate) fn begin(&mut self, start_window: Point, payload: T) {
+        self.pending = Some((start_window, payload));
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        self.pending = None;
+    }
+
+    pub(crate) fn take_pending(&mut self) -> Option<(Point, T)> {
+        self.pending.take()
+    }
+
+    pub(crate) fn check_move(
+        &mut self,
+        window_location: Point,
+        axis: DragAxis,
+    ) -> AxisDragUpdate<T> {
+        self.check_move_if(window_location, axis, |_, _| true)
+    }
+
+    /// Like [`check_move`](Self::check_move), but also requires `accept(dx, dy)` to return `true`
+    /// before locking (used when an inner scroll view yields at its edge to an enclosing scroll).
+    pub(crate) fn check_move_if(
+        &mut self,
+        window_location: Point,
+        axis: DragAxis,
+        accept: impl FnOnce(f32, f32) -> bool,
+    ) -> AxisDragUpdate<T> {
+        let Some((start, payload)) = self.pending else {
+            return AxisDragUpdate::Idle;
+        };
+
+        let dx = window_location.x - start.x;
+        let dy = window_location.y - start.y;
+        let (along, cross) = match axis {
+            DragAxis::Horizontal => (dx, dy),
+            DragAxis::Vertical => (dy, dx),
+        };
+
+        if along.abs() >= TOUCH_DRAG_SLOP && along.abs() >= cross.abs() && accept(dx, dy) {
+            self.pending = None;
+
+            AxisDragUpdate::Locked(start, payload)
+        } else {
+            AxisDragUpdate::Pending
+        }
+    }
+}
+
 /// A drag that is going on. Locations are in the view's own coordinates, and the translation is
 /// measured in the window, so a view that moves with the drag does not feed back into it.
 #[derive(Debug, Clone, Copy, PartialEq)]

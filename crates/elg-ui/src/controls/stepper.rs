@@ -1,15 +1,17 @@
 //! The stepper: discrete increment and decrement buttons bound to a numeric value, with optional
 //! label, range clamping, wrap-around, and keyboard support.
 
-use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
-use crate::controls::control::IntoBinding;
+use crate::controls::control::{IntoBinding, enabled_cursor, enabled_foreground};
+use crate::controls::numeric::{
+    NumericBounds, NumericValue, StepperAccessHooks, StepperAccessSnapshot, stepper_accessibility,
+};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{Number, Prop};
+use crate::events::KeyKind;
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
-use crate::events::{KeyKind, PointerStyle};
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
 use crate::graphics::shapes::{Rectangle, Shape, ShapeExt};
@@ -23,7 +25,7 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::VerticalAlignment;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
-use elg_reactive::{Binding, untrack};
+use elg_reactive::untrack;
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -97,98 +99,11 @@ pub trait StepperExt: IntoView + Sized {
 
 impl<V: IntoView> StepperExt for V {}
 
-#[derive(Clone, Copy)]
-struct StepperBounds {
-    min: Option<f64>,
-    max: Option<f64>,
-    step: f64,
-    wrap: bool,
-}
-
-impl StepperBounds {
-    fn sanitized(self) -> Self {
-        let min = self.min.filter(|v| v.is_finite());
-        let max = self.max.filter(|v| v.is_finite());
-        let (min, max) = match (min, max) {
-            (Some(lo), Some(hi)) if lo > hi => (Some(hi), Some(lo)),
-            other => other,
-        };
-        let step = if self.step.is_finite() && self.step > 0.0 {
-            self.step
-        } else {
-            1.0
-        };
-        let wrap = self.wrap && min.is_some() && max.is_some();
-
-        Self {
-            min,
-            max,
-            step,
-            wrap,
-        }
-    }
-
-    fn clamp(self, value: f64) -> f64 {
-        let mut v = if value.is_finite() { value } else { 0.0 };
-        if let Some(min) = self.min {
-            v = v.max(min);
-        }
-        if let Some(max) = self.max {
-            v = v.min(max);
-        }
-        v
-    }
-
-    fn can_increment(self, current: f64) -> bool {
-        if self.wrap {
-            return true;
-        }
-        match self.max {
-            Some(max) => !current.is_finite() || current < max - 1e-9,
-            None => true,
-        }
-    }
-
-    fn can_decrement(self, current: f64) -> bool {
-        if self.wrap {
-            return true;
-        }
-        match self.min {
-            Some(min) => !current.is_finite() || current > min + 1e-9,
-            None => true,
-        }
-    }
-
-    fn step_up(self, current: f64) -> f64 {
-        let current = if current.is_finite() { current } else { 0.0 };
-        let next = current + self.step;
-        if self.wrap
-            && let (Some(min), Some(max)) = (self.min, self.max)
-            && current >= max - 1e-9
-        {
-            return min;
-        }
-        self.clamp(next)
-    }
-
-    fn step_down(self, current: f64) -> f64 {
-        let current = if current.is_finite() { current } else { 0.0 };
-        let next = current - self.step;
-        if self.wrap
-            && let (Some(min), Some(max)) = (self.min, self.max)
-            && current <= min + 1e-9
-        {
-            return max;
-        }
-        self.clamp(next)
-    }
-}
-
 /// A discrete increment/decrement control bound to a numeric value.
 pub struct Stepper {
     label: Option<View>,
-    value: Binding<f64>,
-    bounds: StepperBounds,
+    value: NumericValue,
+    bounds: NumericBounds,
 }
 
 #[crate::dot_helpers]
@@ -197,38 +112,27 @@ impl Stepper {
     pub fn new(value: impl IntoBinding<f64>) -> Self {
         Self {
             label: None,
-            value: value.into_binding(),
-            bounds: StepperBounds {
-                min: None,
-                max: None,
-                step: 1.0,
-                wrap: false,
-            },
+            value: NumericValue::F64(value.into_binding()),
+            bounds: NumericBounds::default(),
         }
     }
 
     /// A stepper editing an `f32` binding.
     pub fn float(value: impl IntoBinding<f32>) -> Self {
-        let binding = value.into_binding();
-        let mapped = Binding::new(
-            move || f64::from(binding.get()),
-            move |next| binding.set(next as f32),
-        );
-
-        Self::new(mapped)
+        Self {
+            label: None,
+            value: NumericValue::F32(value.into_binding()),
+            bounds: NumericBounds::default(),
+        }
     }
 
     /// A stepper editing an `i32` binding.
     pub fn integer(value: impl IntoBinding<i32>) -> Self {
-        let binding = value.into_binding();
-        let mapped = Binding::new(
-            move || f64::from(binding.get()),
-            move |next| {
-                binding.set(next.round().clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32)
-            },
-        );
-
-        Self::new(mapped)
+        Self {
+            label: None,
+            value: NumericValue::I32(value.into_binding()),
+            bounds: NumericBounds::default(),
+        }
     }
 
     /// Sets the label shown beside the stepper buttons.
@@ -277,16 +181,73 @@ impl Stepper {
 
 impl IntoView for Stepper {
     fn into_view(self) -> View {
-        let value = self.value;
-        let bounds = self.bounds.sanitized();
-
-        let body = View::new(StepperNode {
+        View::new(StepperNode {
             label: self.label,
-            value,
-            bounds,
-        });
+            value: self.value,
+            bounds: self.bounds.sanitized(),
+        })
+    }
+}
 
-        let body = body.on_key(move |event| {
+struct StepperNode {
+    label: Option<View>,
+    value: NumericValue,
+    bounds: NumericBounds,
+}
+
+// TODO(update): update in place (`ViewNode::update`) by swapping the binding, label, and bounds.
+impl ViewNode for StepperNode {
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let style = untrack(|| context.environment().get::<StepperStyleKey>());
+        let environment = context.environment().clone();
+        let value = self.value.into_f64_binding();
+        let bounds = self.bounds;
+
+        let enabled: Rc<dyn Fn() -> bool> = {
+            let env = environment.clone();
+            Rc::new(move || !env.get::<DisabledKey>())
+        };
+        let can_increment: Rc<dyn Fn() -> bool> = {
+            let enabled = enabled.clone();
+            Rc::new(move || enabled() && bounds.can_increment(value.get()))
+        };
+        let can_decrement: Rc<dyn Fn() -> bool> = {
+            let enabled = enabled.clone();
+            Rc::new(move || enabled() && bounds.can_decrement(value.get()))
+        };
+        let increment: Rc<dyn Fn()> = {
+            let env = environment.clone();
+            Rc::new(move || {
+                if !untrack(|| env.get::<DisabledKey>()) {
+                    let current = untrack(|| value.get());
+                    if bounds.can_increment(current) {
+                        value.set(bounds.step_up(current));
+                    }
+                }
+            })
+        };
+        let decrement: Rc<dyn Fn()> = {
+            let env = environment.clone();
+            Rc::new(move || {
+                if !untrack(|| env.get::<DisabledKey>()) {
+                    let current = untrack(|| value.get());
+                    if bounds.can_decrement(current) {
+                        value.set(bounds.step_down(current));
+                    }
+                }
+            })
+        };
+
+        let config = StepperConfiguration {
+            label: self.label.clone(),
+            increment: increment.clone(),
+            decrement: decrement.clone(),
+            can_increment,
+            can_decrement,
+            enabled,
+        };
+
+        let body = style.0.make_body(config).on_key(move |event| {
             if event.kind != KeyKind::Down {
                 return false;
             }
@@ -325,73 +286,26 @@ impl IntoView for Stepper {
             }
         });
 
-        with_accessibility(
-            body,
-            AccessibilitySpec {
-                role: Some(AccessRole::Stepper),
-                value: Some(Prop::from_fn(move || format!("{}", value.get()))),
-                ..AccessibilitySpec::default()
-            },
-        )
-    }
-}
-
-struct StepperNode {
-    label: Option<View>,
-    value: Binding<f64>,
-    bounds: StepperBounds,
-}
-
-// TODO(update): update in place (`ViewNode::update`) by swapping the binding, label, and bounds.
-impl ViewNode for StepperNode {
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        let style = untrack(|| context.environment().get::<StepperStyleKey>());
-        let environment = context.environment().clone();
-        let value = self.value;
-        let bounds = self.bounds;
-
-        let enabled: Rc<dyn Fn() -> bool> = {
-            let env = environment.clone();
-            Rc::new(move || !env.get::<DisabledKey>())
-        };
-        let can_increment: Rc<dyn Fn() -> bool> = {
-            let enabled = enabled.clone();
-            Rc::new(move || enabled() && bounds.can_increment(value.get()))
-        };
-        let can_decrement: Rc<dyn Fn() -> bool> = {
-            let enabled = enabled.clone();
-            Rc::new(move || enabled() && bounds.can_decrement(value.get()))
-        };
-        let increment: Rc<dyn Fn()> = {
-            let env = environment.clone();
-            Rc::new(move || {
-                if !untrack(|| env.get::<DisabledKey>()) {
-                    let current = untrack(|| value.get());
-                    if bounds.can_increment(current) {
-                        value.set(bounds.step_up(current));
-                    }
+        let element = body.lower(context);
+        let access_env = environment.clone();
+        let spec = stepper_accessibility(StepperAccessHooks {
+            snapshot: Rc::new(move || StepperAccessSnapshot {
+                value: value.get(),
+                minimum: bounds.min,
+                maximum: bounds.max,
+                step: bounds.step,
+                disabled: access_env.get::<DisabledKey>(),
+            }),
+            on_increment: increment,
+            on_decrement: decrement,
+            on_set_numeric: Rc::new(move |number| {
+                if number.is_finite() {
+                    value.set(bounds.clamp(number));
                 }
-            })
-        };
-        let decrement: Rc<dyn Fn()> = Rc::new(move || {
-            if !untrack(|| environment.get::<DisabledKey>()) {
-                let current = untrack(|| value.get());
-                if bounds.can_decrement(current) {
-                    value.set(bounds.step_down(current));
-                }
-            }
+            }),
         });
 
-        let config = StepperConfiguration {
-            label: self.label.clone(),
-            increment,
-            decrement,
-            can_increment,
-            can_decrement,
-            enabled,
-        };
-
-        style.0.make_body(config).lower(context)
+        crate::accessibility::wrap_element(context, element, spec)
     }
 }
 
@@ -415,23 +329,8 @@ impl ButtonStyle for StepButtonStyle {
             ShapeStyle::Color(color)
         });
 
-        let active_fg = self.active.clone();
-        let foreground = Prop::from_environment(move |environment: &EnvironmentValues| {
-            environment.color(if active_fg() {
-                ThemeColor::Primary
-            } else {
-                ThemeColor::Tertiary
-            })
-        });
-
-        let active_cursor = self.active.clone();
-        let cursor = Prop::from_fn(move || {
-            if active_cursor() {
-                PointerStyle::Pointer
-            } else {
-                PointerStyle::Automatic
-            }
-        });
+        let foreground = enabled_foreground(self.active.clone());
+        let cursor = enabled_cursor(self.active.clone());
 
         button
             .label()
@@ -484,13 +383,7 @@ impl StepperStyle for DefaultStepperStyle {
         match stepper.label() {
             Some(label) => {
                 let enabled = stepper.clone();
-                let color = Prop::from_environment(move |environment: &EnvironmentValues| {
-                    environment.color(if enabled.is_enabled() {
-                        ThemeColor::Primary
-                    } else {
-                        ThemeColor::Tertiary
-                    })
-                });
+                let color = enabled_foreground(Rc::new(move || enabled.is_enabled()));
 
                 HStack::new()
                     .alignment(VerticalAlignment::Center)

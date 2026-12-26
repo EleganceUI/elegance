@@ -8,6 +8,7 @@ use crate::controls::row_selection::{Selection, SelectionExt};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
+use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
 use crate::events::handlers::EventExt;
 use crate::events::{PointerKind, PointerStyle};
 use crate::graphics::decoration::DecorationExt;
@@ -666,6 +667,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                 let dragging = State::new(false);
                 let start_x = State::new(0.0f32);
                 let start_w = State::new(100.0f32);
+                let mut touch = AxisDragTracker::default();
                 let override_w = spec.override_width;
                 let min_w = spec.min_width;
                 let default_w = match col.width {
@@ -679,25 +681,52 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                     .padding_insets(EdgeInsets::symmetric(3.0, 0.0))
                     .pointer_style(PointerStyle::ResizeHorizontal)
                     .on_pointer(move |event| {
+                        if event.kind == PointerKind::Cancel {
+                            touch.cancel();
+                            dragging.set(false);
+                            return true;
+                        }
                         if event.button != PointerButton::Left && event.kind != PointerKind::Move {
                             return false;
                         }
                         match event.kind {
                             PointerKind::Down => {
+                                if event.source == elg_platform::PointerSource::Touch {
+                                    touch.begin(event.window_location, ());
+                                    return true;
+                                }
                                 dragging.set(true);
                                 start_x.set(event.window_location.x);
                                 start_w.set(untrack(|| override_w.get()).unwrap_or(default_w));
                                 true
                             }
-                            PointerKind::Move if untrack(|| dragging.get()) => {
+                            PointerKind::Move => {
+                                match touch.check_move(event.window_location, DragAxis::Horizontal)
+                                {
+                                    AxisDragUpdate::Pending => return true,
+                                    AxisDragUpdate::Locked(start, ()) => {
+                                        dragging.set(true);
+                                        start_x.set(start.x);
+                                        start_w
+                                            .set(untrack(|| override_w.get()).unwrap_or(default_w));
+                                    }
+                                    AxisDragUpdate::Idle => {}
+                                }
+                                if !untrack(|| dragging.get()) {
+                                    return false;
+                                }
                                 let delta = event.window_location.x - untrack(|| start_x.get());
                                 let next = (untrack(|| start_w.get()) + delta).max(min_w);
                                 override_w.set(Some(next));
                                 true
                             }
-                            PointerKind::Up | PointerKind::Cancel if untrack(|| dragging.get()) => {
-                                dragging.set(false);
-                                true
+                            PointerKind::Up => {
+                                let was_pending = touch.take_pending().is_some();
+                                let was_dragging = untrack(|| dragging.get());
+                                if was_dragging {
+                                    dragging.set(false);
+                                }
+                                was_dragging || was_pending
                             }
                             _ => false,
                         }

@@ -8,6 +8,7 @@ pub(crate) mod control;
 pub(crate) mod disclosure;
 pub(crate) mod link;
 pub(crate) mod number_input;
+pub(crate) mod numeric;
 pub(crate) mod picker;
 pub(crate) mod progress;
 pub(crate) mod range_slider;
