@@ -801,6 +801,17 @@ impl ViewNode for ScrollView {
 
         state.borrow_mut().id = Some(id);
 
+        let weak_tree = context.tree().downgrade();
+
+        context.tree().register_sync(
+            id,
+            Rc::new(move || {
+                if let Some(tree) = weak_tree.upgrade() {
+                    tree.invalidate_layout(id);
+                }
+            }),
+        );
+
         context.bind_as(
             id,
             "shows_indicators",
@@ -1067,31 +1078,72 @@ impl ElementKind for ScrollElement {
         )
     }
 
-    fn arrange(&mut self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect, _: ProposedSize) {
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
         let Some(content) = Self::content(layout, id) else {
             return;
         };
-        let inner = self.content_proposal(ProposedSize {
-            width: Some(bounds.width),
-            height: Some(bounds.height),
-        });
-        let size = layout.size_that_fits(content, inner);
-
-        let (resized, before_target) = {
+        let (resized, before_target, resize_lists) = {
             let mut state = self.state.borrow_mut();
             let resized =
                 state.viewport.width != bounds.width || state.viewport.height != bounds.height;
             let before_target = state.target;
 
             state.viewport = bounds;
-            state.content_size = size;
 
-            (resized, before_target)
+            let lists = if resized {
+                state.lists.clone()
+            } else {
+                Vec::new()
+            };
+
+            (resized, before_target, lists)
         };
+
+        // Invalidate lazy lists (and any wrapper around them) before measuring `content` on a
+        // viewport resize so wrappers that depend on the viewport size re-measure cleanly.
+        let had_resize_lists = !resize_lists.is_empty();
+
+        for list in resize_lists {
+            layout.invalidate_layout(list);
+        }
+
+        let inner = self.content_proposal(ProposedSize {
+            width: Some(bounds.width),
+            height: Some(bounds.height),
+        });
+        let size = layout.size_that_fits(content, inner);
+
+        if had_resize_lists {
+            let (scrolls_x, scrolls_y) = {
+                let state = self.state.borrow();
+
+                (
+                    state.scrolls(Axis::Horizontal),
+                    state.scrolls(Axis::Vertical),
+                )
+            };
+            let cross_mismatch = (!scrolls_x
+                && proposal.width.is_none_or(|w| !w.is_finite())
+                && (size.width - bounds.width).abs() > 0.5)
+                || (!scrolls_y
+                    && proposal.height.is_none_or(|h| !h.is_finite())
+                    && (size.height - bounds.height).abs() > 0.5);
+
+            if cross_mismatch {
+                layout.request_sync(id);
+            }
+        }
 
         {
             let mut state = self.state.borrow_mut();
 
+            state.content_size = size;
             state.step_motion(frame_time());
 
             let max = state.max_offset();
@@ -1137,12 +1189,12 @@ impl ElementKind for ScrollElement {
         self.state.borrow().tell_offset();
 
         // The lists inside decide which rows to make by what shows: invalidate them before placing
-        // `content` whenever the viewport size OR programmatic scroll target changed, because
-        // `Layout::place` would otherwise skip unchanged `content` bounds/proposal.
+        // `content` whenever the programmatic scroll target changed, because `Layout::place` would
+        // otherwise skip unchanged `content` bounds/proposal.
         let lists = {
             let state = self.state.borrow();
 
-            if resized || state.target != before_target {
+            if !resized && state.target != before_target {
                 state.lists.clone()
             } else {
                 Vec::new()

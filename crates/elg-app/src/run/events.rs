@@ -42,6 +42,7 @@ impl Run<'_> {
 
                 self.mark_dirty(window);
                 self.replace_popups_of(window);
+                self.refresh_monitor(window);
             }
             Event::DarkModeChanged { window, .. } => {
                 self.mark_dirty(window);
@@ -49,7 +50,10 @@ impl Run<'_> {
             }
             Event::FocusChanged { window, focused } => self.focus_changed(window, focused),
             // What is placed relative to a window is put again where it is.
-            Event::Moved(window) => self.replace_popups_of(window),
+            Event::Moved(window) => {
+                self.replace_popups_of(window);
+                self.refresh_monitor(window);
+            }
             Event::VisibilityChanged { window, visible } => {
                 self.mailbox.post_command(RenderCommand::SetVisible {
                     window: render_id(window),
@@ -104,6 +108,56 @@ impl Run<'_> {
                 action,
             } => self.perform_accessibility(window, target, &action),
             Event::MenuChosen { window, id } => self.menu_chosen(window, id),
+            Event::OpenUrls(urls) => self.deliver_open_urls(&urls),
+            Event::OpenFiles(paths) => self.deliver_open_files(&paths),
+        }
+    }
+
+    fn deliver_open_urls(&self, urls: &[String]) {
+        if urls.is_empty() {
+            return;
+        }
+
+        let handlers = self.app.open_urls_handlers.borrow().clone();
+
+        for handler in handlers {
+            run_app_code(AppCode::EventHandler, || {
+                if let Ok(mut callback) = handler.try_borrow_mut() {
+                    callback(urls);
+                }
+            });
+        }
+    }
+
+    fn deliver_open_files(&self, paths: &[std::path::PathBuf]) {
+        if paths.is_empty() {
+            return;
+        }
+
+        let handlers = self.app.open_files_handlers.borrow().clone();
+
+        for handler in handlers {
+            run_app_code(AppCode::EventHandler, || {
+                if let Ok(mut callback) = handler.try_borrow_mut() {
+                    callback(paths);
+                }
+            });
+        }
+    }
+
+    fn refresh_monitor(&self, window: WindowId) {
+        let Some(platform) = self.platform.as_deref() else {
+            return;
+        };
+
+        self.app.shared.set_monitors(platform.monitors());
+
+        if let Some(live) = self.live.iter().find(|w| w.id == window && !w.closed) {
+            let monitor = platform
+                .window(window)
+                .and_then(|window| window.current_monitor());
+
+            live.state.facts.set_current_monitor(monitor);
         }
     }
 

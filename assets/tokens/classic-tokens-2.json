@@ -212,6 +212,7 @@
   {"name": "classic.size.text_field.min_width", "kind": "length", "value": 40},
   {"name": "classic.stroke.text_field.composition_underline", "kind": "length", "value": 1},
   {"name": "classic.offset.text_field.composition_underline", "kind": "length", "value": 2},
+  {"name": "classic.focus_ring.color", "kind": "colour", "light": "#0A84FF", "dark": "#0A84FF"},
   {"name": "classic.focus_ring.gap", "kind": "length", "value": 3},
   {"name": "classic.focus_ring.width", "kind": "length", "value": 2},
   {"name": "classic.focus_ring.radius_base", "kind": "length", "value": 8},

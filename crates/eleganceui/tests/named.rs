@@ -72,6 +72,27 @@ fn tooltips_popovers_and_floating_content_take_their_options_by_name() {
 }
 
 #[test]
+fn focus_modifiers_take_their_options_by_name() {
+    let open = State::new(false);
+    let visible = State::new(false);
+    let handle = FocusHandle::new();
+    let view = elg! {
+        VStack {
+            Rectangle()
+                .fill(.accent)
+                .frame(width: 40, height: 20)
+                .focusable(true)
+                .focus_visible(visible)
+                .focus_ring(color: Color::rgb(1.0, 0.0, 0.0), width: 3.0, offset: 2.0, corner_radius: 6.0)
+        }
+        .focus_scope(trap: open, auto_focus: true, restore_focus: true, handle: handle.clone())
+        .focus_trap(open, auto_focus: false, restore_focus: true, handle: handle)
+    };
+
+    let _ = view.into_view();
+}
+
+#[test]
 fn a_frame_takes_ranges_by_name_and_fills_what_it_is_offered() {
     let view = elg! {
         Rectangle().fill(.accent).frame(max_width: .infinity, height: 20)
@@ -156,4 +177,43 @@ fn shorthand_names_are_the_values_they_stand_for() {
     assert_eq!(letter, Key::Letter('A'));
     assert_eq!(enter, Key::Enter);
     assert_eq!(multiply, BlendMode::Multiply);
+}
+
+#[test]
+fn responsive_layout_and_geometry_primitives_work_in_elg_dsl() {
+    let dynamic_w = State::new(120.0_f32);
+    let observed = State::new(Rect::default());
+
+    let view = elg! {
+        VStack {
+            Rectangle()
+                .fill(.accent)
+                .frame(width: move || dynamic_w.get(), height: 24)
+                .corner_radii(top_left: 12, top_right: 12)
+                .on_geometry_change(.window, move |rect| observed.set(rect))
+            Rectangle()
+                .fill(.secondary)
+                .relative_frame(width: 0.5, height: 0.25, alignment: .leading)
+                .corner_radius(8)
+            Rectangle()
+                .fill(.tertiary)
+                .container_relative_frame(.horizontal, count: 2, spacing: 8)
+            ViewThatFits(axes: .horizontal) {
+                Rectangle().frame(300, 20)
+                Rectangle().frame(80, 20)
+            }
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(.accent)
+                    .frame(width: move || geo.size().width * 0.5, height: 10)
+            }
+            .frame(height: 20)
+        }
+        .coordinate_space("root")
+    };
+
+    let frame = laid_out(view.into_view());
+
+    assert!(frame.width > 0.0);
+    assert_eq!(observed.get().size(), Size::new(120.0, 24.0));
 }

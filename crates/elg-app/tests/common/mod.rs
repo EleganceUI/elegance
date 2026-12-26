@@ -8,7 +8,10 @@ use elg_app::{
 use elg_core::Error;
 use elg_geometry::{CornerRadii, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Clipboard, Event, Handles, Platform, Waker, Window, WindowDesc, WindowId};
+use elg_platform::{
+    Clipboard, ClipboardImage, Event, Handles, MonitorInfo, Platform, Waker, Window, WindowDesc,
+    WindowId,
+};
 use elg_render::display::{Command, RectCommand, Scene};
 use elg_render::gpu::GpuOptions;
 use std::cell::{Cell, RefCell};
@@ -97,6 +100,8 @@ pub struct WindowLog {
     /// Whether every image of the window (including steady-state frames and background redraws) is handed over to
     /// the thread of the window, as on Wayland.
     pub hands_all_over: Cell<bool>,
+    /// The monitor this fake window currently reports being on.
+    pub current_monitor: RefCell<Option<MonitorInfo>>,
 }
 
 pub struct FakeWindow {
@@ -161,6 +166,10 @@ impl Window for FakeWindow {
         self.log.refresh_asked.set(self.log.refresh_asked.get() + 1);
 
         Some(self.log.refresh_millihertz.get().unwrap_or(1_000_000_000))
+    }
+
+    fn current_monitor(&self) -> Option<MonitorInfo> {
+        self.log.current_monitor.borrow().clone()
     }
 
     fn set_title(&self, title: &str) {
@@ -315,8 +324,18 @@ pub struct Control {
     pub clipboard: RefCell<Vec<String>>,
     /// What is on the clipboard now.
     pub clipboard_now: RefCell<Option<String>>,
+    /// HTML currently on the fake clipboard.
+    pub clipboard_html: RefCell<Option<String>>,
+    /// RGBA image currently on the fake clipboard.
+    pub clipboard_image: RefCell<Option<ClipboardImage>>,
+    /// File paths currently on the fake clipboard.
+    pub clipboard_files: RefCell<Option<Vec<std::path::PathBuf>>>,
     /// Makes putting something on the clipboard, and reading it, fail.
     pub clipboard_fails: Cell<bool>,
+    /// Connected monitors reported by `FakePlatform::monitors`.
+    pub monitors: RefCell<Vec<MonitorInfo>>,
+    /// Initial monitor assigned to newly created fake windows.
+    pub initial_monitor: RefCell<Option<MonitorInfo>>,
     /// Whether the platform can make popups of windows.
     pub popups_supported: Cell<bool>,
     /// Whether the fake platform behaves as a single-window backend (like Web).
@@ -417,6 +436,85 @@ impl Clipboard for FakeClipboard {
 
         self.control.clipboard.borrow_mut().push(text.to_owned());
         *self.control.clipboard_now.borrow_mut() = Some(text.to_owned());
+        *self.control.clipboard_html.borrow_mut() = None;
+        *self.control.clipboard_image.borrow_mut() = None;
+        *self.control.clipboard_files.borrow_mut() = None;
+
+        Ok(())
+    }
+
+    fn html(&self) -> Result<Option<String>, Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        Ok(self.control.clipboard_html.borrow().clone())
+    }
+
+    fn set_html(&self, html: &str, alt_text: Option<&str>) -> Result<(), Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        *self.control.clipboard_html.borrow_mut() = Some(html.to_owned());
+        *self.control.clipboard_now.borrow_mut() = alt_text.map(str::to_owned);
+        *self.control.clipboard_image.borrow_mut() = None;
+        *self.control.clipboard_files.borrow_mut() = None;
+
+        Ok(())
+    }
+
+    fn image(&self) -> Result<Option<ClipboardImage>, Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        Ok(self.control.clipboard_image.borrow().clone())
+    }
+
+    fn set_image(&self, image: &ClipboardImage) -> Result<(), Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        *self.control.clipboard_image.borrow_mut() = Some(image.clone());
+        *self.control.clipboard_now.borrow_mut() = None;
+        *self.control.clipboard_html.borrow_mut() = None;
+        *self.control.clipboard_files.borrow_mut() = None;
+
+        Ok(())
+    }
+
+    fn files(&self) -> Result<Option<Vec<std::path::PathBuf>>, Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        Ok(self.control.clipboard_files.borrow().clone())
+    }
+
+    fn set_files(&self, paths: &[std::path::PathBuf]) -> Result<(), Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        *self.control.clipboard_files.borrow_mut() = Some(paths.to_vec());
+        *self.control.clipboard_now.borrow_mut() = None;
+        *self.control.clipboard_html.borrow_mut() = None;
+        *self.control.clipboard_image.borrow_mut() = None;
+
+        Ok(())
+    }
+
+    fn clear(&self) -> Result<(), Error> {
+        if self.control.clipboard_fails.get() {
+            return Err(Error::platform("the fake clipboard is closed"));
+        }
+
+        *self.control.clipboard_now.borrow_mut() = None;
+        *self.control.clipboard_html.borrow_mut() = None;
+        *self.control.clipboard_image.borrow_mut() = None;
+        *self.control.clipboard_files.borrow_mut() = None;
 
         Ok(())
     }
@@ -545,6 +643,7 @@ impl Platform for FakePlatform {
         log.hands_all_over
             .set(self.control.initial_hands_all_over.get());
         log.cannot_hide.set(self.control.initial_cannot_hide.get());
+        *log.current_monitor.borrow_mut() = self.control.initial_monitor.borrow().clone();
         let pixel_size = (desc.size.0 as u32, desc.size.1 as u32);
 
         let position = Rc::new(Cell::new(desc.position));
@@ -655,6 +754,10 @@ impl Platform for FakePlatform {
         Some(Rc::new(FakeClipboard {
             control: self.control.clone(),
         }))
+    }
+
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        self.control.monitors.borrow().clone()
     }
 }
 
