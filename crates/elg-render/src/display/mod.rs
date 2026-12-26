@@ -12,6 +12,7 @@ mod video;
 pub use command::{
     BoxShadowCommand, Clip, Command, ContentMode, FrameSource, GlyphRun, Image, ImageCommand,
     InnerShadowCommand, Layer, PathCommand, PlacedGlyph, RectCommand, Scene, Scroll, VideoCommand,
+    any_command, visit_commands,
 };
 pub(crate) use damage::damage_from_flat;
 pub use damage::{Damage, PixelRect, damage, damage_in, damage_with};
@@ -27,6 +28,6 @@ pub use scrolls::{
 };
 pub use text_decoration::{RunLook, TextLook, run_backgrounds, run_lines};
 pub use video::{
-    FrameData, FrameSlot, PixelFormat, VideoFrame, VideoFrames, YuvMatrix, next_source_id,
-    sources_of,
+    FrameData, FrameSlot, PixelFormat, VideoFrame, VideoFrames, YuvCoefficients, YuvMatrix,
+    next_source_id, sources_of,
 };

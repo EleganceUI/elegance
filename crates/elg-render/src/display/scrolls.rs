@@ -115,29 +115,13 @@ pub fn duplicate_scroll_ids(scene: &Scene) -> HashSet<u64> {
 fn scrolls_of(scene: &Scene) -> Vec<&Scroll> {
     let mut found = Vec::new();
 
-    find(&scene.commands, &mut found);
+    crate::display::visit_commands(&scene.commands, &mut |command| {
+        if let Command::Scroll(scroll) = command {
+            found.push(scroll);
+        }
+    });
 
     found
-}
-
-fn find<'a>(commands: &'a [Command], found: &mut Vec<&'a Scroll>) {
-    for command in commands {
-        match command {
-            Command::Scroll(scroll) => {
-                found.push(scroll);
-                find(&scroll.children, found);
-            }
-            Command::Clip(clip) => find(&clip.children, found),
-            Command::Layer(layer) => {
-                find(&layer.children, found);
-
-                if let Some(mask) = &layer.mask {
-                    find(mask, found);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 #[cfg(test)]

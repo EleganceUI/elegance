@@ -1,10 +1,7 @@
 //! Animation curves: how far along an animation is after a given time.
 
-use std::f64::consts::PI;
+use crate::spring::{PlaybackPosition, PlaybackSchedule, Spring, finite_duration};
 use std::rc::Rc;
-
-/// How close to the target a spring must be to count as settled.
-const SPRING_TOLERANCE: f64 = 0.0005;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Curve {
@@ -67,14 +64,6 @@ fn cubic_bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     sample(y1, y2, t)
 }
 
-fn finite_duration(duration: f64) -> f64 {
-    if duration.is_finite() {
-        duration.max(0.0)
-    } else {
-        0.0
-    }
-}
-
 impl Animation {
     fn new(curve: Curve, duration: f64) -> Self {
         Self {
@@ -112,20 +101,11 @@ impl Animation {
     /// 1 settles without overshoot, less overshoots. Both are clamped to sensible finite ranges,
     /// and a non-finite response or damping becomes 0.5 or 0.825.
     pub fn spring(response: f64, damping: f64) -> Self {
-        // A response or damping that is not finite counts as the usual one, not as an extreme.
-        let response = if response.is_finite() {
-            response.clamp(0.01, 1e6)
-        } else {
-            0.5
-        };
-        let damping = if damping.is_finite() {
-            damping.clamp(0.01, 1e4)
-        } else {
-            0.825
-        };
+        let spring = Spring::new(response, damping);
+
         Self {
-            damping,
-            ..Self::new(Curve::Spring, response)
+            damping: spring.damping,
+            ..Self::new(Curve::Spring, spring.response)
         }
     }
 
@@ -207,81 +187,54 @@ impl Animation {
             }
             return self.apply_curve(t / self.duration);
         }
-        let omega = 2.0 * PI / self.duration;
-        let zeta = self.damping;
-        if zeta < 1.0 - 1e-6 {
-            let damped = omega * (1.0 - zeta * zeta).sqrt();
-            1.0 - (-zeta * omega * t).exp()
-                * ((damped * t).cos() + zeta * omega / damped * (damped * t).sin())
-        } else if zeta <= 1.0 + 1e-6 {
-            1.0 - (-omega * t).exp() * (1.0 + omega * t)
-        } else {
-            // Use the cancellation-free identity zeta - sqrt(zeta^2 - 1) = 1 / (zeta + sqrt(zeta^2 - 1)).
-            let sum = zeta + (zeta * zeta - 1.0).sqrt();
-            let (r1, r2) = (-omega / sum, -omega * sum);
-            1.0 - (r2 * (r1 * t).exp() - r1 * (r2 * t).exp()) / (r2 - r1)
-        }
+        Spring::new(self.duration, self.damping).progress(t)
     }
 
     fn play_length(&self) -> f64 {
         if self.curve != Curve::Spring {
             return self.duration;
         }
-        let omega = 2.0 * PI / self.duration;
-        let zeta = self.damping;
-        let decay = if zeta <= 1.0 {
-            zeta * omega
-        } else {
-            omega / (zeta + (zeta * zeta - 1.0).sqrt())
-        };
-        (1.0 / SPRING_TOLERANCE).ln() / decay + if zeta >= 1.0 - 1e-6 { 1.0 / omega } else { 0.0 }
+        Spring::new(self.duration, self.damping).settle_duration()
+    }
+
+    fn schedule(&self) -> PlaybackSchedule {
+        PlaybackSchedule {
+            delay: self.delay,
+            plays: self.plays,
+            autoreverses: self.autoreverses,
+        }
     }
 
     /// How far along the animation is `seconds` after it started: 0 at the start, 1 once it is
     /// done. Springs can overshoot 1, and a repeating animation runs backwards on every second
     /// play when it autoreverses. Panics if a custom curve does.
     pub fn progress(&self, seconds: f64) -> f64 {
-        if seconds.is_nan() {
+        if seconds.is_nan() || seconds - self.delay <= 0.0 {
             return 0.0;
         }
-        let t = seconds - self.delay;
-        if t <= 0.0 || t.is_nan() {
-            return 0.0;
-        }
-        if !t.is_finite() {
-            return if self.plays < 0 { 0.0 } else { 1.0 };
-        }
-        if self.plays == 1 {
-            return self.play_progress(t);
-        }
-        let length = self.play_length();
-        if length <= 0.0
-            || length.is_nan()
-            || (self.plays > 0 && t >= length * f64::from(self.plays))
-        {
-            return if self.autoreverses && self.plays > 0 && self.plays % 2 == 0 {
-                0.0
-            } else {
-                1.0
-            };
-        }
-        let play = (t / length).floor();
-        let progress = self.play_progress(t - play * length);
-        if self.autoreverses && play % 2.0 == 1.0 {
-            1.0 - progress
-        } else {
-            progress
+
+        match self.schedule().position(seconds, self.play_length()) {
+            PlaybackPosition::BeforeStart => 0.0,
+            PlaybackPosition::SinglePlay { t, .. } => self.play_progress(t),
+            PlaybackPosition::Cycle { local, reversed } => {
+                let progress = self.play_progress(local);
+
+                if reversed { 1.0 - progress } else { progress }
+            }
+            PlaybackPosition::Finished { at_start } => {
+                if at_start {
+                    0.0
+                } else {
+                    1.0
+                }
+            }
         }
     }
 
     /// Whether the animation is over `seconds` after it started. Never true for one that repeats
     /// forever.
     pub fn finished(&self, seconds: f64) -> bool {
-        if self.plays < 0 {
-            return false;
-        }
-        let seconds = if seconds.is_nan() { 0.0 } else { seconds };
-        seconds - self.delay >= self.play_length() * f64::from(self.plays)
+        self.schedule().finished(seconds, self.play_length())
     }
 }
 

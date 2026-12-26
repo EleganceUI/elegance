@@ -10,14 +10,11 @@ struct Params {
     pixel_format: u32,
     width: u32,
     height: u32,
-    // 0: BT.601, 1: BT.709.
-    coefficients: u32,
-    // 1 when luma and chroma use the whole range of a byte.
-    full_range: u32,
-    // Fills the block to 32 bytes, as the host's copy is.
-    padding_a: u32,
-    padding_b: u32,
-    padding_c: u32,
+    padding: u32,
+    // Canonical `[r_v, g_u, g_v, b_u]` coefficients from `YuvMatrix::coefficients`.
+    yuv_coeffs: vec4<f32>,
+    // `[y_offset, y_scale, c_scale, 0.0]` from `YuvMatrix::range_params`.
+    range_params: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -38,28 +35,14 @@ fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
 
 // `luma`, `blue` and `red` are the bytes of the frame as fractions of 255.
 fn to_rgb(luma: f32, blue: f32, red: f32) -> vec3<f32> {
-    var y = luma;
-    var u = (blue * 255.0 - 128.0) / 255.0;
-    var v = (red * 255.0 - 128.0) / 255.0;
-
-    if (params.full_range == 0u) {
-        y = (luma * 255.0 - 16.0) / 219.0;
-        u = (blue * 255.0 - 128.0) / 224.0;
-        v = (red * 255.0 - 128.0) / 224.0;
-    }
-
-    if (params.coefficients == 1u) {
-        return vec3<f32>(
-            y + 1.5748 * v,
-            y - 0.1873 * u - 0.4681 * v,
-            y + 1.8556 * u,
-        );
-    }
+    let y = (luma * 255.0 - params.range_params.x) * params.range_params.y;
+    let u = (blue * 255.0 - 128.0) * params.range_params.z;
+    let v = (red * 255.0 - 128.0) * params.range_params.z;
 
     return vec3<f32>(
-        y + 1.402 * v,
-        y - 0.344136 * u - 0.714136 * v,
-        y + 1.772 * u,
+        y + params.yuv_coeffs.x * v,
+        y - params.yuv_coeffs.y * u - params.yuv_coeffs.z * v,
+        y + params.yuv_coeffs.w * u,
     );
 }
 

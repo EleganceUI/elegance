@@ -4,13 +4,14 @@
 //! A [`Remote`] is made on the UI thread and keeps the state there; what it gives other threads is
 //! a [`RemoteSetter`], which posts a task to the UI thread that sets the state.
 
-use elg_core::ui_tasks::post_ui_task;
+use elg_core::ui_tasks::{deliver_foreign_exception, post_ui_task};
 use elg_reactive::{State, without_scope};
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
@@ -178,5 +179,146 @@ impl<T: Clone + PartialEq + Send + 'static> RemoteSetter<T> {
                 state.set(value);
             }
         });
+    }
+}
+
+/// Outcome of attempting to invoke a real-time audio callback stored in [`CallbackSlot`].
+pub(crate) enum CallbackOutcome<R> {
+    /// The callback ran without panicking and returned a value.
+    Ran(R),
+    /// No callback is installed.
+    Empty,
+    /// The callback lock was contended; skipped to avoid blocking the real-time thread.
+    Busy,
+    /// The callback panicked on this or an earlier call and is latched disabled.
+    Failed,
+}
+
+/// Thread-safe holder for an optional audio-thread callback that latches permanent failure and
+/// forwards panics to the UI thread via [`deliver_foreign_exception`].
+pub(crate) struct CallbackSlot<F> {
+    callback: Mutex<Option<F>>,
+    failed: AtomicBool,
+}
+
+impl<F> CallbackSlot<F> {
+    pub(crate) fn new(callback: Option<F>) -> Self {
+        Self {
+            callback: Mutex::new(callback),
+            failed: AtomicBool::new(false),
+        }
+    }
+
+    pub(crate) fn is_set(&self) -> bool {
+        self.callback
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_failed(&self) -> bool {
+        self.failed.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn try_invoke<R>(&self, invoke: impl FnOnce(&mut F) -> R) -> CallbackOutcome<R> {
+        if self.failed.load(Ordering::Acquire) {
+            return CallbackOutcome::Failed;
+        }
+
+        let Ok(mut guard) = self.callback.try_lock() else {
+            return CallbackOutcome::Busy;
+        };
+        let Some(callback) = guard.as_mut() else {
+            return CallbackOutcome::Empty;
+        };
+
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| invoke(callback))) {
+            Ok(value) => CallbackOutcome::Ran(value),
+            Err(payload) => {
+                self.failed.store(true, Ordering::Release);
+                deliver_foreign_exception(payload);
+
+                CallbackOutcome::Failed
+            }
+        }
+    }
+}
+
+/// Latest value waiting to be flushed to the UI thread and whether a task is already queued.
+struct CoalescedState<T> {
+    value: T,
+    posted: bool,
+}
+
+/// Coalesced cross-thread bridge to a [`Remote`] UI state: rapid updates post at most one UI task
+/// that reads the latest value when it runs, and resets `posted` if dropped unrun.
+pub(crate) struct CoalescedRemote<T: Clone + PartialEq + Send + 'static> {
+    latest: Arc<Mutex<CoalescedState<T>>>,
+    reader: Arc<dyn Fn() -> T + Send + Sync>,
+    setter: RemoteSetter<T>,
+}
+
+impl<T: Clone + PartialEq + Send + 'static> Clone for CoalescedRemote<T> {
+    fn clone(&self) -> Self {
+        Self {
+            latest: self.latest.clone(),
+            reader: self.reader.clone(),
+            setter: self.setter.clone(),
+        }
+    }
+}
+
+impl<T: Clone + PartialEq + Send + 'static> std::fmt::Debug for CoalescedRemote<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CoalescedRemote")
+            .field("setter", &self.setter)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: Clone + PartialEq + Send + 'static> CoalescedRemote<T> {
+    pub(crate) fn new(initial: T, setter: RemoteSetter<T>) -> Self {
+        let latest = Arc::new(Mutex::new(CoalescedState {
+            value: initial,
+            posted: false,
+        }));
+        let reading = latest.clone();
+        let reader: Arc<dyn Fn() -> T + Send + Sync> = Arc::new(move || {
+            let mut state = reading.lock().unwrap_or_else(|e| e.into_inner());
+
+            state.posted = false;
+
+            state.value.clone()
+        });
+
+        Self {
+            latest,
+            reader,
+            setter,
+        }
+    }
+
+    /// Updates the stored value and schedules a UI task if the value changed and none is queued.
+    pub(crate) fn set(&self, value: T) {
+        let mut state = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+
+        if state.value == value {
+            return;
+        }
+
+        state.value = value;
+
+        if !state.posted {
+            state.posted = true;
+
+            // A task dropped unrun (e.g. at the end of a run) leaves room for another.
+            let waiting = self.latest.clone();
+
+            self.setter
+                .set_latest(Arc::downgrade(&self.reader), move || {
+                    waiting.lock().unwrap_or_else(|e| e.into_inner()).posted = false;
+                });
+        }
     }
 }

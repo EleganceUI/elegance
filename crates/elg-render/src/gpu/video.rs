@@ -20,9 +20,9 @@ struct Params {
     pixel_format: u32,
     width: u32,
     height: u32,
-    coefficients: u32,
-    full_range: u32,
-    padding: [u32; 3],
+    padding: u32,
+    yuv_coeffs: [f32; 4],
+    range_params: [f32; 4],
 }
 
 /// What one source's frames are kept in: the planes they are uploaded to and the image they are
@@ -403,6 +403,7 @@ impl VideoTextures {
             return;
         };
 
+        let (y_offset, y_scale, c_scale) = YuvMatrix::range_params(frame.full_range);
         let params = Params {
             pixel_format: match frame.format {
                 PixelFormat::Bgra => 0,
@@ -412,12 +413,9 @@ impl VideoTextures {
             },
             width: frame.width,
             height: frame.height,
-            coefficients: match frame.matrix {
-                YuvMatrix::Bt601 => 0,
-                YuvMatrix::Bt709 => 1,
-            },
-            full_range: u32::from(frame.full_range),
-            padding: [0; 3],
+            padding: 0,
+            yuv_coeffs: frame.matrix.coefficients().to_array(),
+            range_params: [y_offset, y_scale, c_scale, 0.0],
         };
 
         let buffer = super::buffer_with_contents(

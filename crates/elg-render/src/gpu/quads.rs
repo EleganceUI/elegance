@@ -1189,16 +1189,10 @@ struct TileGrid {
 /// Whether anything in `commands` reads what is drawn behind it, which a tile of its own cannot
 /// show: a backdrop fill, or a layer blended with a mode.
 fn reads_behind(commands: &[Command]) -> bool {
-    commands.iter().any(|command| match command {
+    crate::display::any_command(commands, &mut |command| match command {
         Command::Rect(c) => matches!(c.fill, ShapeStyle::Backdrop(_)),
         Command::Path(c) => matches!(c.fill, ShapeStyle::Backdrop(_)),
-        Command::Clip(c) => reads_behind(&c.children),
-        Command::Scroll(c) => reads_behind(&c.children),
-        Command::Layer(c) => {
-            c.blend != BlendMode::Normal
-                || reads_behind(&c.children)
-                || c.mask.as_deref().is_some_and(reads_behind)
-        }
+        Command::Layer(c) => c.blend != BlendMode::Normal,
         _ => false,
     })
 }

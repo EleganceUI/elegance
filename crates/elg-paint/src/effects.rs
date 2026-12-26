@@ -119,49 +119,60 @@ impl LayerTransform {
         }
     }
 
+    /// The linear 2x2 part as a [`Transform2D`](elg_geometry::Transform2D).
+    fn linear(&self) -> elg_geometry::Transform2D {
+        elg_geometry::Transform2D::from_matrix(self.a, self.b, self.c, self.d, 0.0, 0.0)
+    }
+
+    /// The equivalent affine [`Transform2D`](elg_geometry::Transform2D) about `pivot`.
+    pub fn to_transform(&self) -> elg_geometry::Transform2D {
+        elg_geometry::Transform2D::translation(-self.pivot.x, -self.pivot.y)
+            .then(self.linear())
+            .translated(self.pivot.x, self.pivot.y)
+    }
+
     /// Whether every entry and the pivot are finite.
     pub fn is_finite(&self) -> bool {
-        [self.a, self.b, self.c, self.d, self.pivot.x, self.pivot.y]
-            .iter()
-            .all(|v| v.is_finite())
+        self.linear().is_finite() && self.pivot.x.is_finite() && self.pivot.y.is_finite()
     }
 
     /// The determinant of the linear 2x2 matrix (`a * d - b * c`).
     pub fn determinant(&self) -> f32 {
-        self.a * self.d - self.b * self.c
+        self.linear().determinant()
     }
 
     /// Where `point` goes.
     pub fn apply(&self, point: elg_geometry::Point) -> elg_geometry::Point {
-        let (x, y) = (point.x - self.pivot.x, point.y - self.pivot.y);
-        elg_geometry::Point::new(
-            self.pivot.x + self.a * x + self.c * y,
-            self.pivot.y + self.b * x + self.d * y,
-        )
+        let shifted = self.linear().apply_point(elg_geometry::Point::new(
+            point.x - self.pivot.x,
+            point.y - self.pivot.y,
+        ));
+
+        elg_geometry::Point::new(self.pivot.x + shifted.x, self.pivot.y + shifted.y)
+    }
+
+    /// The axis-aligned bounding box of `rect`'s four transformed corners.
+    pub fn apply_rect(&self, rect: elg_geometry::Rect) -> elg_geometry::Rect {
+        if rect.is_empty() {
+            let p = self.apply(elg_geometry::Point::new(rect.x, rect.y));
+
+            return elg_geometry::Rect::new(p.x, p.y, 0.0, 0.0);
+        }
+
+        self.linear()
+            .apply_rect(rect.translated(-self.pivot.x, -self.pivot.y))
+            .translated(self.pivot.x, self.pivot.y)
     }
 
     /// The inverse transform about the same `pivot`, or `None` if singular or non-finite.
     pub fn invert(&self) -> Option<Self> {
-        if !self.is_finite() {
+        if !self.pivot.x.is_finite() || !self.pivot.y.is_finite() {
             return None;
         }
 
-        let det = self.determinant();
-
-        if !det.is_finite() || det.abs() <= 1e-12 {
-            return None;
-        }
-
-        let inv = 1.0 / det;
-        let inverted = Self {
-            a: self.d * inv,
-            b: -self.b * inv,
-            c: -self.c * inv,
-            d: self.a * inv,
-            pivot: self.pivot,
-        };
-
-        inverted.is_finite().then_some(inverted)
+        self.linear()
+            .invert()
+            .map(|inv| Self::from_transform(inv, self.pivot))
     }
 
     /// Maps `point` back through the inverse of this transform, if invertible.

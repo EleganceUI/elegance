@@ -122,6 +122,39 @@ pub(crate) fn input_device(id: &str) -> Option<cpal::Device> {
         .find(|device| device.name().is_ok_and(|name| id_of(&name) == id))
 }
 
+/// Picks the first F32 config from `supported`, using `default_rate` if supported or falling back
+/// to its maximum sample rate.
+fn pick_f32_config(
+    supported: impl Iterator<Item = cpal::SupportedStreamConfigRange>,
+    default_rate: cpal::SampleRate,
+) -> Option<cpal::SupportedStreamConfig> {
+    let config = supported
+        .into_iter()
+        .find(|c| c.sample_format() == cpal::SampleFormat::F32)?;
+
+    Some(
+        config
+            .try_with_sample_rate(default_rate)
+            .unwrap_or_else(|| config.with_max_sample_rate()),
+    )
+}
+
+/// Selects an F32 output stream config on `device` at its default (or maximum) sample rate.
+pub(crate) fn pick_f32_output_config(device: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
+    let supported = device.supported_output_configs().ok()?;
+    let wanted = device.default_output_config().ok()?;
+
+    pick_f32_config(supported, wanted.sample_rate())
+}
+
+/// Selects an F32 input stream config on `device` at its default (or maximum) sample rate.
+pub(crate) fn pick_f32_input_config(device: &cpal::Device) -> Option<cpal::SupportedStreamConfig> {
+    let supported = device.supported_input_configs().ok()?;
+    let wanted = device.default_input_config().ok()?;
+
+    pick_f32_config(supported, wanted.sample_rate())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

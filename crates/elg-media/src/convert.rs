@@ -1,6 +1,6 @@
 //! Pictures of frames in memory: YUV to colour, JPEG to colour, and PNG files.
 
-use elg_render::display::{PixelFormat, VideoFrame, YuvMatrix};
+use elg_render::display::{PixelFormat, VideoFrame};
 use image::{ExtendedColorType, ImageEncoder, ImageFormat};
 
 /// The frame as blue, green, red and alpha bytes, alpha being 255, or none when the frame cannot be
@@ -28,14 +28,14 @@ pub fn frame_to_bgra(frame: &VideoFrame) -> Option<Vec<u8>> {
         return Some(out);
     }
 
-    let conversion = Conversion::of(frame);
-
     for row in 0..height {
         for col in 0..width {
             let (y, cb, cr) = sample(frame, row, col);
+            let [r, g, b] = frame.matrix.to_rgb(y, cb, cr, frame.full_range);
+            let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
             let at = (row * width + col) * 4;
 
-            out[at..at + 3].copy_from_slice(&conversion.bgr(y, cb, cr));
+            out[at..at + 3].copy_from_slice(&[byte(b), byte(g), byte(r)]);
         }
     }
 
@@ -73,55 +73,6 @@ fn sample(frame: &VideoFrame, row: usize, col: usize) -> (u8, u8, u8) {
 
             (luma, pixels[pair + 1], pixels[pair + 3])
         }
-    }
-}
-
-/// The numbers that turn Y'CbCr into R'G'B'.
-struct Conversion {
-    kr: f32,
-    kb: f32,
-    y_scale: f32,
-    c_scale: f32,
-    y_offset: f32,
-}
-
-impl Conversion {
-    fn of(frame: &VideoFrame) -> Self {
-        let (kr, kb) = match frame.matrix {
-            YuvMatrix::Bt709 => (0.2126, 0.0722),
-            YuvMatrix::Bt601 => (0.299, 0.114),
-        };
-
-        if frame.full_range {
-            Self {
-                kr,
-                kb,
-                y_scale: 1.0 / 255.0,
-                c_scale: 1.0 / 255.0,
-                y_offset: 0.0,
-            }
-        } else {
-            Self {
-                kr,
-                kb,
-                y_scale: 1.0 / 219.0,
-                c_scale: 1.0 / 224.0,
-                y_offset: 16.0,
-            }
-        }
-    }
-
-    fn bgr(&self, y: u8, cb: u8, cr: u8) -> [u8; 3] {
-        let luma = (f32::from(y) - self.y_offset) * self.y_scale;
-        let pb = (f32::from(cb) - 128.0) * self.c_scale;
-        let pr = (f32::from(cr) - 128.0) * self.c_scale;
-        let r = luma + 2.0 * (1.0 - self.kr) * pr;
-        let b = luma + 2.0 * (1.0 - self.kb) * pb;
-        let kg = 1.0 - self.kr - self.kb;
-        let g = (luma - self.kr * r - self.kb * b) / kg;
-        let byte = |value: f32| (value.clamp(0.0, 1.0) * 255.0).round() as u8;
-
-        [byte(b), byte(g), byte(r)]
     }
 }
 
@@ -179,6 +130,7 @@ pub fn encode_png(bgra: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use elg_render::display::YuvMatrix;
 
     fn frame(format: PixelFormat, w: u32, h: u32, pixels: Vec<u8>, full: bool) -> VideoFrame {
         VideoFrame {

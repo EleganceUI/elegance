@@ -553,35 +553,19 @@ fn glyphs_in(commands: &[Command]) -> Vec<GlyphKey> {
     let mut keys = Vec::new();
     let mut seen = HashSet::new();
 
-    collect_glyphs(commands, &mut keys, &mut seen);
+    crate::display::visit_commands(commands, &mut |command| {
+        if let Command::Glyphs(run) = command {
+            for glyph in &run.glyphs {
+                let key = key(run.font, glyph.glyph, run.kind);
+
+                if seen.insert(key) {
+                    keys.push(key);
+                }
+            }
+        }
+    });
 
     keys
-}
-
-fn collect_glyphs(commands: &[Command], keys: &mut Vec<GlyphKey>, seen: &mut HashSet<GlyphKey>) {
-    for command in commands {
-        match command {
-            Command::Glyphs(run) => {
-                for glyph in &run.glyphs {
-                    let key = key(run.font, glyph.glyph, run.kind);
-
-                    if seen.insert(key) {
-                        keys.push(key);
-                    }
-                }
-            }
-            Command::Clip(clip) => collect_glyphs(&clip.children, keys, seen),
-            Command::Scroll(scroll) => collect_glyphs(&scroll.children, keys, seen),
-            Command::Layer(layer) => {
-                collect_glyphs(&layer.children, keys, seen);
-
-                if let Some(mask) = &layer.mask {
-                    collect_glyphs(mask, keys, seen);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 /// The atlas key of a glyph of a run.

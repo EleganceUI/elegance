@@ -431,13 +431,8 @@ fn waits_for(run: &GlyphRun, arrived: &HashSet<GlyphKey>) -> bool {
 
 /// Whether any of `commands`, however deep, is a scroll view.
 fn has_scroll(commands: &[Command]) -> bool {
-    commands.iter().any(|command| match command {
-        Command::Scroll(_) => true,
-        Command::Clip(clip) => has_scroll(&clip.children),
-        Command::Layer(layer) => {
-            has_scroll(&layer.children) || layer.mask.as_deref().is_some_and(has_scroll)
-        }
-        _ => false,
+    crate::display::any_command(commands, &mut |command| {
+        matches!(command, Command::Scroll(_))
     })
 }
 

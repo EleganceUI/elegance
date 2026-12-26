@@ -66,14 +66,7 @@ fn start_engine() -> Option<Engine> {
 
 fn open_output(mixer: SharedMixer) -> Option<(cpal::Stream, u32, u16)> {
     let device = crate::devices::default_host().default_output_device()?;
-    let supported = device
-        .supported_output_configs()
-        .ok()?
-        .find(|config| config.sample_format() == cpal::SampleFormat::F32)?;
-    let wanted = device.default_output_config().ok()?;
-    let config = supported
-        .try_with_sample_rate(wanted.sample_rate())
-        .unwrap_or_else(|| supported.with_max_sample_rate());
+    let config = crate::devices::pick_f32_output_config(&device)?;
     let device_channels = usize::from(config.channels()).max(1);
     let rate = config.sample_rate().0;
     let engine_channels = device_channels.clamp(1, 2);
