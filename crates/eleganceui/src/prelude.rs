@@ -1,6 +1,6 @@
 //! What an app imports: `use eleganceui::prelude::*;`.
 
-pub use crate::app::{App, AppHandle, CloseAnswer, CloseRequest, WindowDesc, WindowHandle};
+pub use crate::app::{App, AppHandle, AppKey, CloseAnswer, CloseRequest, WindowDesc, WindowHandle};
 pub use crate::asset;
 // The elements as functions, for where one is an argument: they shadow the types of the same names
 // that the glob below brings in, in the namespace of values only.

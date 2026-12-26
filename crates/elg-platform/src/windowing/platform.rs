@@ -380,6 +380,10 @@ impl Platform for WinitPlatform {
         Some(clipboard)
     }
 
+    fn supports_multiple_windows(&self) -> bool {
+        true
+    }
+
     fn supports_popups(&self) -> bool {
         // Where a window can be a popup of another (`popup_window`): on Wayland where the compositor can move a
         // popup; on X11 where a compositing manager makes the see-through window of a popup what it is (without one

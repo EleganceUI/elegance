@@ -6,10 +6,8 @@
 
 use crate::app::PendingWindow;
 use crate::custom_frame::{CustomFrame, FrameNow, PressAction};
-use crate::facts::WindowFacts;
-use crate::fullscreen::WindowFullscreen;
 use crate::popup::{Drawn, POPUP_MARGIN, PopupLive, PopupOp, ShownIn};
-use crate::text_input::{TextInputRequest, TextInputRequests};
+use crate::text_input::TextInputRequest;
 use crate::window::{ChromeRequest, WindowState};
 use crate::{
     App, AppError, Backend, Built, FrameRequest, ViewContent, WindowContent, WindowHandle,
@@ -35,7 +33,6 @@ use elg_render::{
     call_presented,
 };
 use elg_ui::{FloatingSide, KeyTaken, PopupRequest, ViewExt};
-use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -386,7 +383,11 @@ fn begin<'a>(
         .unwrap_or_else(|| Arc::new(elg_platform::desktop::NoDesktop));
     let session = Session::begin(platform.as_ref(), desktop)?;
 
-    app.quit.store(false, Ordering::SeqCst);
+    app.shared.quit.store(false, Ordering::SeqCst);
+    app.shared.set_ui_thread(std::thread::current().id());
+    app.shared
+        .multi_window
+        .store(platform.supports_multiple_windows(), Ordering::SeqCst);
     app.closing.begin_run();
 
     let pending = std::mem::take(&mut *app.windows.borrow_mut());
@@ -549,11 +550,19 @@ impl Run<'_> {
             flush_effects();
         }
 
+        // Open queued windows before closing, so an action that opens a replacement window and
+        // closes the current one does not treat the old window as the last window and quit.
+        self.process_queued_windows();
+
         self.close_what_was_asked();
 
         // After everything that can change state in the turn, so that what that disabled lets
         // go, and what follows focus reaches the platform, in this turn.
         self.update_contents();
+
+        if crate::app::has_queued_windows(self.app.shared.id) {
+            self.process_queued_windows();
+        }
 
         self.give_fullscreen_requests();
         self.give_text_input_requests();
@@ -820,7 +829,8 @@ impl Run<'_> {
             || crate::attention::has_pending()
             || presented_due
             || self.quit
-            || self.app.quit.load(Ordering::SeqCst)
+            || self.app.shared.quit.load(Ordering::SeqCst)
+            || crate::app::has_queued_windows(self.app.shared.id)
             || self.app.closing.agreed_to_quit()
             || has_lifecycle_actions()
             || has_scheduled_effects()
@@ -929,17 +939,26 @@ impl Run<'_> {
         // A run can end in a turn that still builds frames, which ask for things as every frame does.
         self.give_fullscreen_requests();
 
-        // Windows still open when the run ends are gone with it: their callbacks are dropped
-        // uncalled, and handles that outlive the run read them as not fullscreen.
-        for window in &self.live {
-            window.state.open.set(false);
-            window.state.fullscreen.gone();
-            window.state.facts.gone();
-            window.state.presentation.borrow_mut().end();
+        // Any still-queued windows that never opened are cancelled cleanly.
+        for queued in crate::app::take_queued_windows(self.app.shared.id) {
+            self.cancel_queued_window(&queued.state);
+        }
+
+        // Windows still open when the run ends are gone with it: their presentation callbacks are
+        // dropped uncalled, and handles that outlive the run read them as closed and not fullscreen.
+        let states: Vec<Rc<WindowState>> = self.live.iter().map(|w| w.state.clone()).collect();
+
+        for state in &states {
+            state.mark_closed();
+            state.presentation.borrow_mut().end();
         }
 
         // What the ending of the windows changed is seen by the effects that read it.
         flush_effects();
+
+        for state in &states {
+            self.fire_close_callbacks(state);
+        }
 
         // What the windows showed ends with them, while the platform and the render thread are
         // still there and the run's errors can still be handled: the scopes of their views end, and
@@ -976,6 +995,11 @@ impl Run<'_> {
         // Done once: a run that ends in order is dropped after, and a run that panics is dropped.
         if self.platform.is_none() {
             return;
+        }
+
+        for queued in crate::app::take_queued_windows(self.app.shared.id) {
+            queued.state.mark_closed();
+            let _ = queued.state.take_close_callbacks();
         }
 
         let ids: Vec<WindowId> = self.live.iter().map(|w| w.id).collect();

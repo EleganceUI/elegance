@@ -135,6 +135,7 @@ impl Run<'_> {
                 match request {
                     ChromeRequest::Minimize => window.request_minimize(),
                     ChromeRequest::ToggleMaximize => window.request_toggle_maximize(),
+                    ChromeRequest::Focus => window.focus(),
                 }
             }
         }

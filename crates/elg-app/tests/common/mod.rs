@@ -235,6 +235,10 @@ impl Window for FakeWindow {
             .push("toggle maximize");
     }
 
+    fn focus(&self) {
+        self.log.chrome_requests.borrow_mut().push("focus");
+    }
+
     fn request_attention(&self, critical: bool) {
         self.log.chrome_requests.borrow_mut().push(if critical {
             "attention (critical)"
@@ -315,6 +319,8 @@ pub struct Control {
     pub clipboard_fails: Cell<bool>,
     /// Whether the platform can make popups of windows.
     pub popups_supported: Cell<bool>,
+    /// Whether the fake platform behaves as a single-window backend (like Web).
+    pub single_window: Cell<bool>,
     /// Whether the fake system shows the app's menus itself, and what it was given for each window, in order.
     pub shows_menus: Cell<bool>,
     pub menus: RefCell<Vec<(WindowId, Vec<elg_platform::MenuEntry>)>>,
@@ -459,6 +465,10 @@ impl Platform for FakePlatform {
 
     fn can_wait(&self) -> bool {
         !self.control.hosted.get()
+    }
+
+    fn supports_multiple_windows(&self) -> bool {
+        !self.control.single_window.get()
     }
 
     fn supports_popups(&self) -> bool {

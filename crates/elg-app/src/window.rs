@@ -7,6 +7,7 @@ use crate::text_input::{TextInputRequest, TextInputRequests};
 use elg_geometry::{Rect, Size};
 use elg_platform::WindowDesc as PlatformWindowDesc;
 use elg_platform::{InputEvent, TitleBar, WindowMaterial};
+use elg_reactive::{State, without_scope};
 use elg_render::display::Scene;
 use elg_render::{Callback, WindowPresentation};
 use elg_ui::Fonts;
@@ -21,6 +22,9 @@ pub struct WindowDesc {
     pub height: i32,
     pub resizable: bool,
     pub min_size: Option<Size>,
+    /// Initial outer-frame position of the window in platform coordinates, when supported by the
+    /// windowing system (ignored on Wayland and Web). None lets the system place the window.
+    pub position: Option<(i32, i32)>,
     /// Whether to ask once, as the window is made, for it to be fullscreen.
     pub fullscreen: bool,
     pub title_bar: TitleBar,
@@ -52,6 +56,7 @@ impl Default for WindowDesc {
             height: 720,
             resizable: true,
             min_size: None,
+            position: None,
             fullscreen: false,
             title_bar: TitleBar::System,
             transparent: false,
@@ -138,6 +143,14 @@ impl WindowDesc {
         self
     }
 
+    /// Sets the initial outer-frame position of the window in platform coordinates (ignored on
+    /// Wayland and Web).
+    pub fn position(mut self, x: i32, y: i32) -> Self {
+        self.position = Some((x, y));
+
+        self
+    }
+
     /// Asks, once, as the window is made, for it to be fullscreen. Nothing else is done for it:
     /// [`WindowHandle::is_fullscreen`] is false until the platform says the window is.
     pub fn fullscreen(mut self, fullscreen: bool) -> Self {
@@ -160,7 +173,7 @@ impl WindowDesc {
                 (size.width.is_finite() && size.height.is_finite())
                     .then(|| (size.width.max(0.0), size.height.max(0.0)))
             }),
-            position: None,
+            position: self.position,
             resizable: self.resizable,
             fullscreen: self.fullscreen,
             popup: None,
@@ -353,6 +366,8 @@ pub trait WindowContent {
     }
 }
 
+type CloseCallback = Box<dyn FnOnce()>;
+
 /// The state of one window that the app and the loop share. It belongs to the UI thread.
 pub(crate) struct WindowState {
     pub presentation: RefCell<WindowPresentation>,
@@ -362,8 +377,11 @@ pub(crate) struct WindowState {
     pub close_requested: Cell<bool>,
     /// Set to have it closed without asking the app, which agreed.
     pub close_agreed: Cell<bool>,
-    /// Whether the window is open.
-    pub open: Cell<bool>,
+    /// Whether the window is open (or queued to open). Tracked so views and effects react when it
+    /// closes.
+    pub open: State<bool>,
+    /// Callbacks run once on the UI thread when the window closes.
+    pub on_close: RefCell<Vec<CloseCallback>>,
     pub fullscreen: WindowFullscreen,
     /// What views read of the window: whether it is maximized and active, and its title bar.
     pub facts: WindowFacts,
@@ -375,14 +393,55 @@ pub(crate) struct WindowState {
     pub popups: PopupRequests,
     pub text_input: TextInputRequests,
     /// The system clipboard, where there is one.
-    pub clipboard: Option<Rc<dyn elg_platform::Clipboard>>,
+    pub clipboard: RefCell<Option<Rc<dyn elg_platform::Clipboard>>>,
 }
 
-/// What the title bar of a window does, which an app can ask of the window.
+impl Drop for WindowState {
+    fn drop(&mut self) {
+        self.open.dispose();
+    }
+}
+
+impl WindowState {
+    pub(crate) fn new(
+        title_bar: TitleBar,
+        open: bool,
+        clipboard: Option<Rc<dyn elg_platform::Clipboard>>,
+    ) -> Self {
+        Self {
+            presentation: RefCell::default(),
+            frame_requested: Cell::new(false),
+            close_requested: Cell::new(false),
+            close_agreed: Cell::new(false),
+            open: without_scope(|| State::new(open)),
+            on_close: RefCell::default(),
+            fullscreen: WindowFullscreen::new(),
+            facts: WindowFacts::new(title_bar),
+            chrome: RefCell::default(),
+            title: RefCell::default(),
+            popups: PopupRequests::default(),
+            text_input: TextInputRequests::default(),
+            clipboard: RefCell::new(clipboard),
+        }
+    }
+
+    pub(crate) fn mark_closed(&self) {
+        self.open.set(false);
+        self.fullscreen.gone();
+        self.facts.gone();
+    }
+
+    pub(crate) fn take_close_callbacks(&self) -> Vec<CloseCallback> {
+        std::mem::take(&mut *self.on_close.borrow_mut())
+    }
+}
+
+/// What the title bar or window manager of a window does, which an app can ask of the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChromeRequest {
     Minimize,
     ToggleMaximize,
+    Focus,
 }
 
 /// A window an app can act on. It is cheap to copy, belongs to the UI thread, and does nothing once
@@ -469,6 +528,29 @@ impl WindowHandle {
     pub(crate) fn close_unasked(&self) {
         if let Some(state) = &self.state {
             state.close_agreed.set(true);
+        }
+    }
+
+    /// Whether the window is currently open (including while queued to open on the next turn).
+    /// False for a handle to no window or a window that has closed. Effects and computed values
+    /// that read it run again when the window closes.
+    pub fn is_open(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| state.open.get())
+    }
+
+    /// Brings the window to the front and requests keyboard focus, unminimizing it first where
+    /// supported. On Wayland (and other systems that restrict focus stealing) this may be ignored.
+    pub fn focus(&self) {
+        self.ask_open(|state| state.chrome.borrow_mut().push(ChromeRequest::Focus));
+    }
+
+    /// Registers a callback invoked once on the UI thread when this window closes. Does nothing
+    /// for a handle to no window or a window that has already closed.
+    pub fn on_close(&self, callback: impl FnOnce() + 'static) {
+        if let Some(state) = &self.state
+            && state.open.peek()
+        {
+            state.on_close.borrow_mut().push(Box::new(callback));
         }
     }
 
@@ -603,14 +685,14 @@ impl WindowHandle {
     }
 
     fn clipboard(&self) -> Option<Rc<dyn elg_platform::Clipboard>> {
-        let state = self.state.as_ref().filter(|state| state.open.get())?;
+        let state = self.state.as_ref().filter(|state| state.open.peek())?;
 
-        state.clipboard.clone()
+        state.clipboard.borrow().clone()
     }
 
     fn ask_text_input(&self, request: TextInputRequest) {
         if let Some(state) = &self.state
-            && state.open.get()
+            && state.open.peek()
         {
             state.text_input.push(request);
         }
@@ -618,7 +700,7 @@ impl WindowHandle {
 
     fn ask_open(&self, ask: impl FnOnce(&WindowState)) {
         if let Some(state) = &self.state
-            && state.open.get()
+            && state.open.peek()
         {
             ask(state);
         }

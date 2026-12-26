@@ -16,6 +16,9 @@ pub trait WindowHost {
     /// Maximizes the window, or restores it if it is maximized.
     fn toggle_maximized(&self);
 
+    /// Brings the window to the front and requests keyboard focus.
+    fn focus(&self) {}
+
     fn is_maximized(&self) -> bool;
 
     /// Whether the window has the keyboard focus.
@@ -56,6 +59,12 @@ impl WindowRef {
     pub fn toggle_maximized(&self) {
         if let Some(host) = &self.0 {
             host.toggle_maximized();
+        }
+    }
+
+    pub fn focus(&self) {
+        if let Some(host) = &self.0 {
+            host.focus();
         }
     }
 

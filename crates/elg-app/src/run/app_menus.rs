@@ -41,6 +41,31 @@ impl Run<'_> {
         };
     }
 
+    /// Gives `window` the app's native menus when it opens mid-run, even if the menu bar revision
+    /// has not changed since startup.
+    pub(super) fn sync_menus_for(&mut self, window: WindowId) {
+        let bar = &self.app.menu_bar;
+        let revision = bar.revision();
+
+        if self.native_menus.revision != Some(revision) {
+            self.sync_menus();
+
+            return;
+        }
+
+        let Some(platform) = self.platform.as_deref_mut() else {
+            return;
+        };
+
+        if !platform.shows_menus() {
+            return;
+        }
+
+        let entries = bar.native_menus();
+
+        platform.set_menus(window, &entries);
+    }
+
     /// The item with `id` of the menus that the system shows was chosen in `window`.
     pub(super) fn menu_chosen(&mut self, window: WindowId, id: u32) {
         let Some(source) = self.native_menus.source.clone() else {

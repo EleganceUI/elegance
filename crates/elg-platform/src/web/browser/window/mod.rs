@@ -482,6 +482,10 @@ impl Window for WebWindow {
             .place((rect.left(), rect.top()), area, cursor);
     }
 
+    fn focus(&self) {
+        self.state.take_keyboard();
+    }
+
     fn request_close(&self) {
         self.state.shared.push(Event::CloseRequested(self.state.id));
     }

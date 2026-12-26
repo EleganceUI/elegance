@@ -426,6 +426,18 @@ impl Window for WinitWindow {
         )
     }
 
+    fn focus(&self) {
+        if self.popup_parent.is_some() || self.popup.is_some() {
+            return;
+        }
+
+        if self.window.is_minimized().unwrap_or(false) {
+            self.window.set_minimized(false);
+        }
+
+        self.window.focus_window();
+    }
+
     fn request_close(&self) {
         // winit has no call for this: the program is told, as it is when the user asks.
         self.closes.borrow_mut().push(self.id);
