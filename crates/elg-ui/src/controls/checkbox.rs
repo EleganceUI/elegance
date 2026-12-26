@@ -2,7 +2,8 @@
 
 use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
-    ControlMotion, ControlState, IntoBinding, label_color, length_here, lower_control,
+    ControlMotion, ControlOptions, ControlState, IntoBinding, label_color, length_here,
+    lower_control, update_control,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
@@ -16,50 +17,80 @@ use crate::stacks::HStack;
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::font::FontExt;
 use crate::tree::ElementId;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animation;
 use elg_geometry::{FillRule, LineCap, LineJoin, Path, Point, Rect, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::{Binding, untrack};
+use elg_reactive::{Binding, State, untrack};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+struct CheckboxShared {
+    is_checked: Cell<Binding<bool>>,
+    is_mixed: RefCell<Prop<bool>>,
+    environment: RefCell<EnvironmentValues>,
+    version: State<u64>,
+    label_slot: Option<ViewSlot>,
+    animation: Option<Animation>,
+    button_id: Cell<Option<ElementId>>,
+}
+
+impl CheckboxShared {
+    fn checked_now(&self) -> bool {
+        self.version.get();
+        self.is_checked.get().get()
+    }
+
+    fn mixed_now(&self) -> bool {
+        self.version.get();
+
+        let (mixed, environment) = (
+            self.is_mixed.borrow().clone(),
+            self.environment.borrow().clone(),
+        );
+
+        mixed.get(&environment)
+    }
+
+    fn flip(&self) {
+        let is_checked = self.is_checked.get();
+        let (mixed, environment) = (
+            self.is_mixed.borrow().clone(),
+            self.environment.borrow().clone(),
+        );
+
+        flip(is_checked, &mixed, &environment, self.animation.as_ref());
+    }
+}
 
 /// What a [`CheckboxStyle`] draws a check box from: its label, whether it is checked or mixed, and
 /// its state. The reads are tracked, so use them in reactive arguments; the body of a style is
 /// made once.
 #[derive(Clone)]
 pub struct CheckboxConfiguration {
-    label: Option<View>,
-    is_checked: Binding<bool>,
-    is_mixed: Prop<bool>,
-    environment: EnvironmentValues,
+    shared: Rc<CheckboxShared>,
     state: ControlState,
-    /// The animation of the style, that a flip is made in.
-    animation: Option<Animation>,
 }
 
 impl CheckboxConfiguration {
     /// What the check box shows beside the box; none for a check box without a label.
     pub fn label(&self) -> Option<View> {
-        self.label.clone()
+        self.shared.label_slot.as_ref().map(ViewSlot::view)
     }
 
     pub fn is_checked(&self) -> bool {
-        self.is_checked.get()
+        self.shared.checked_now()
     }
 
     /// Some of what it stands for is checked.
     pub fn is_mixed(&self) -> bool {
-        self.is_mixed.get(&self.environment)
+        self.shared.mixed_now()
     }
 
     /// Flips it, with the animation of the style: a box that is mixed becomes checked.
     pub fn toggle(&self) {
-        flip(
-            self.is_checked,
-            &self.is_mixed,
-            &self.environment,
-            self.animation.as_ref(),
-        );
+        self.shared.flip();
     }
 
     /// Pressed, with the pointer still over it.
@@ -186,33 +217,44 @@ struct CheckboxNode {
     mixed: Prop<bool>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding and the label, and keep the mark where it is in
-// its animation. Until then it is made again where its view changes.
 impl ViewNode for CheckboxNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let style = untrack(|| environment.get::<CheckboxStyleKey>());
-        let (label, is_checked, mixed) = (self.label.clone(), self.is_checked, self.mixed.clone());
-        let animation = style.0.animation();
-        let (mixed_now, at_press, flipping) =
-            (mixed.clone(), environment.clone(), animation.clone());
+        let shared = Rc::new(CheckboxShared {
+            is_checked: Cell::new(self.is_checked),
+            is_mixed: RefCell::new(self.mixed.clone()),
+            environment: RefCell::new(environment),
+            version: State::new(0),
+            label_slot: self
+                .label
+                .as_ref()
+                .map(|label| ViewSlot::new(label.clone())),
+            animation: style.0.animation(),
+            button_id: Cell::new(None),
+        });
 
-        let action = Rc::new(move || flip(is_checked, &mixed_now, &at_press, flipping.as_ref()));
+        let action: Rc<dyn Fn()> = {
+            let shared = shared.clone();
 
-        let (checked_now, mixed_for_access, at_access) =
-            (is_checked, mixed.clone(), environment.clone());
+            Rc::new(move || shared.flip())
+        };
+        let body_shared = shared.clone();
         let button = lower_control(context, "Checkbox", action, move |state| {
             style.0.make_body(CheckboxConfiguration {
-                label,
-                is_checked,
-                is_mixed: mixed,
-                environment,
+                shared: body_shared,
                 state,
-                animation: animation.clone(),
             })
         });
 
-        crate::accessibility::wrap_element(
+        shared.button_id.set(Some(button));
+
+        let access_shared = shared.clone();
+        let id = crate::accessibility::wrap_element(
             context,
             button,
             crate::accessibility::AccessibilitySpec {
@@ -220,9 +262,9 @@ impl ViewNode for CheckboxNode {
                 toggled: Some(Rc::new(move || {
                     use crate::accessibility::ToggleState;
 
-                    Some(if mixed_for_access.get(&at_access) {
+                    Some(if access_shared.mixed_now() {
                         ToggleState::Mixed
-                    } else if checked_now.get() {
+                    } else if access_shared.checked_now() {
                         ToggleState::On
                     } else {
                         ToggleState::Off
@@ -230,7 +272,70 @@ impl ViewNode for CheckboxNode {
                 })),
                 ..Default::default()
             },
-        )
+        );
+
+        context.tree().keep_binding(id, "checkbox_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<CheckboxNode>())
+        else {
+            return false;
+        };
+
+        if self.label.is_some() != old.label.is_some() {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "checkbox_shared")
+            .and_then(|entry| entry.downcast::<CheckboxShared>().ok())
+        else {
+            return false;
+        };
+
+        let Some(button_id) = shared.button_id.get() else {
+            return false;
+        };
+
+        shared.is_checked.set(self.is_checked);
+        *shared.is_mixed.borrow_mut() = self.mixed.clone();
+        *shared.environment.borrow_mut() = context.environment().clone();
+
+        let action: Rc<dyn Fn()> = {
+            let shared = shared.clone();
+
+            Rc::new(move || shared.flip())
+        };
+
+        if !update_control(
+            context,
+            button_id,
+            "Checkbox",
+            action,
+            ControlOptions::default(),
+        ) {
+            return false;
+        }
+
+        if let (Some(slot), Some(label)) = (&shared.label_slot, &self.label) {
+            slot.update(label);
+        }
+
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 

@@ -7,9 +7,12 @@ use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
 use crate::styles::theme::ThemeColor;
 use crate::tree::ElementId;
+use crate::view::update::{update_only_child, watch_owned_children};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Axis, EdgeInsets};
 use elg_paint::{Color, ShapeStyle};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// A thin line between groups: a horizontal one is as wide as it is offered, as in a vertical stack
 /// or a menu, and a vertical one is as tall as it is offered, as in a horizontal stack. Its colour is
@@ -72,10 +75,8 @@ impl IntoView for Separator {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): nothing is bound: give the element the new colour and thickness.
-// Until then it is made again where its view changes.
-impl ViewNode for Separator {
-    fn lower(&self, context: &LowerContext) -> ElementId {
+impl Separator {
+    fn body(&self) -> View {
         let thickness = self
             .thickness
             .unwrap_or_else(|| {
@@ -95,7 +96,7 @@ impl ViewNode for Separator {
             ))
             .into_view();
 
-        let body = match self.axis {
+        match self.axis {
             Axis::Horizontal => line
                 .frame_flexible(FlexibleFrameOptions {
                     max_width: Some(f32::INFINITY),
@@ -120,15 +121,61 @@ impl ViewNode for Separator {
                     bottom: inset,
                     ..EdgeInsets::default()
                 }),
-        };
+        }
+    }
+}
 
-        crate::accessibility::wrap_element(
+impl ViewNode for Separator {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let body = self.body();
+        let child = body.lower_owned(context);
+        let id = crate::accessibility::wrap_element(
             context,
-            body.lower(context),
+            child,
             crate::accessibility::AccessibilitySpec {
                 role: Some(crate::accessibility::AccessRole::Separator),
                 ..Default::default()
             },
-        )
+        );
+
+        watch_owned_children(context, id);
+        context
+            .tree()
+            .keep_binding(id, "separator_body", Rc::new(RefCell::new(body)));
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Separator>()) else {
+            return false;
+        };
+
+        if self.axis != old.axis {
+            return false;
+        }
+
+        let Some(stored) = context
+            .tree()
+            .binding(id, "separator_body")
+            .and_then(|entry| entry.downcast::<RefCell<View>>().ok())
+        else {
+            return false;
+        };
+
+        let next = self.body();
+        let prev = stored.replace(next.clone());
+
+        update_only_child(&next, &prev, id, context)
     }
 }

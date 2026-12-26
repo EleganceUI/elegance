@@ -19,6 +19,7 @@ use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
 use crate::text::font::FontExt;
 use crate::tree::{ElementId, WeakTreeRef};
 use crate::view::foreach::{ForEachItem, IntoItemKey, ItemKey, Items};
+use crate::view::update::{UpdateOutcome, ViewSlot, update_only_child, watch_owned_children};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_geometry::{Alignment, Axis, EdgeInsets, Rect};
@@ -112,7 +113,7 @@ selections!(State, Binding);
 const REVEAL_TRIES: u8 = 8;
 
 /// What is done with the key of a row that is activated.
-type Activate = Box<dyn Fn(&ItemKey)>;
+type Activate = Rc<dyn Fn(&ItemKey)>;
 
 /// The same, as the app gives it: with the key as it keys the selection.
 type ActivateKey<K> = Rc<dyn Fn(&K)>;
@@ -121,7 +122,7 @@ type ActivateKey<K> = Rc<dyn Fn(&K)>;
 struct Model {
     multiple: bool,
     get: Rc<dyn Fn() -> Vec<ItemKey>>,
-    set: Box<dyn Fn(Vec<ItemKey>)>,
+    set: Rc<dyn Fn(Vec<ItemKey>)>,
     activate: Option<Activate>,
 }
 
@@ -139,11 +140,11 @@ impl Model {
                     .map(IntoItemKey::into_item_key)
                     .collect()
             }),
-            set: Box::new(move |keys| {
+            set: Rc::new(move |keys| {
                 selection.set_keys(keys.iter().filter_map(S::Key::from_item_key).collect());
             }),
             activate: activate.map(|activate| {
-                Box::new(move |key: &ItemKey| {
+                Rc::new(move |key: &ItemKey| {
                     if let Some(key) = S::Key::from_item_key(key) {
                         activate(&key);
                     }
@@ -164,10 +165,11 @@ fn has_primary(modifiers: &Modifiers) -> bool {
 
 /// The selection of the rows of one stack, shared by the stack and each of its rows.
 pub(crate) struct RowSelection {
-    model: Model,
+    model: Rc<RefCell<Model>>,
+    version: State<u64>,
+    environment: RefCell<EnvironmentValues>,
     /// Shared O(1) lookup set recomputed once per selection change instead of per mounted row.
     selected_set: Computed<Rc<std::collections::HashSet<ItemKey>>>,
-    enabled: Rc<dyn Fn() -> bool>,
     /// The keys of the list, in order, as of its last change: all of them, built or not.
     keys: RefCell<Vec<ItemKey>>,
     /// The row that keys act on.
@@ -186,14 +188,19 @@ pub(crate) struct RowSelection {
     list: Cell<Option<ElementId>>,
     /// The row to bring into sight once it is made, and how many more tries it has.
     pending: RefCell<Option<(ItemKey, u8)>>,
-    focus: Option<FocusManager>,
+    focus: RefCell<Option<FocusManager>>,
 }
 
 impl RowSelection {
     fn new(model: Model, environment: &EnvironmentValues) -> Self {
-        let disabled = environment.clone();
-        let read_keys = model.get.clone();
+        let model = Rc::new(RefCell::new(model));
+        let version = State::new(0_u64);
+        let read_model = model.clone();
         let selected_set = Computed::new(move || {
+            version.get();
+
+            let read_keys = read_model.borrow().get.clone();
+
             Rc::new(
                 read_keys()
                     .into_iter()
@@ -203,8 +210,9 @@ impl RowSelection {
 
         Self {
             model,
+            version,
+            environment: RefCell::new(environment.clone()),
             selected_set,
-            enabled: Rc::new(move || !disabled.get::<DisabledKey>()),
             keys: RefCell::default(),
             cursor: State::new(None),
             anchor: RefCell::default(),
@@ -216,8 +224,19 @@ impl RowSelection {
             tree: RefCell::default(),
             list: Cell::new(None),
             pending: RefCell::default(),
-            focus: untrack(|| environment.get::<FocusKey>()),
+            focus: RefCell::new(untrack(|| environment.get::<FocusKey>())),
         }
+    }
+
+    fn update_model(&self, next: Model, environment: &EnvironmentValues) {
+        *self.model.borrow_mut() = next;
+        *self.environment.borrow_mut() = environment.clone();
+        *self.focus.borrow_mut() = untrack(|| environment.get::<FocusKey>());
+        self.version.set(self.version.peek() + 1);
+    }
+
+    fn multiple(&self) -> bool {
+        self.model.borrow().multiple
     }
 
     /// Takes the selection for the list of `items`, if no list took it: the rows are then made
@@ -266,7 +285,11 @@ impl RowSelection {
     }
 
     fn usable(&self) -> bool {
-        (self.enabled)()
+        self.version.get();
+
+        let environment = self.environment.borrow().clone();
+
+        !environment.get::<DisabledKey>()
     }
 
     fn contains(&self, key: &ItemKey) -> bool {
@@ -274,7 +297,9 @@ impl RowSelection {
     }
 
     fn select(&self, keys: Vec<ItemKey>) {
-        (self.model.set)(keys);
+        let set = self.model.borrow().set.clone();
+
+        set(keys);
     }
 
     /// The keys from `from` to `to`, in the order of the list; just `to` if either is not there.
@@ -293,16 +318,21 @@ impl RowSelection {
 
     /// What a press on the row of `key` does.
     fn click(&self, key: &ItemKey, modifiers: &Modifiers) {
-        let current = (self.model.get)();
+        let (get, multiple) = {
+            let model = self.model.borrow();
 
-        if self.model.multiple && modifiers.shift {
+            (model.get.clone(), model.multiple)
+        };
+        let current = get();
+
+        if multiple && modifiers.shift {
             let from = self.anchor.borrow().clone().unwrap_or_else(|| key.clone());
 
             self.select(self.range(&from, key));
         } else if has_primary(modifiers) {
             if current.contains(key) {
                 self.select(current.into_iter().filter(|other| other != key).collect());
-            } else if self.model.multiple {
+            } else if multiple {
                 self.select(current.into_iter().chain([key.clone()]).collect());
             } else {
                 self.select(vec![key.clone()]);
@@ -337,7 +367,7 @@ impl RowSelection {
 
     /// Moves the cursor to `key`, selecting it, or the range to it when `extend`.
     fn move_to(&self, key: &ItemKey, extend: bool) {
-        if extend && self.model.multiple {
+        if extend && self.multiple() {
             let from = self
                 .anchor
                 .borrow()
@@ -466,13 +496,15 @@ impl RowSelection {
 
     /// Every row is selected, where any number can be.
     fn select_all(&self) {
-        if self.model.multiple {
+        if self.multiple() {
             self.select(self.keys.borrow().clone());
         }
     }
 
     fn activate(&self, key: &ItemKey) {
-        if let Some(activate) = &self.model.activate {
+        let activate = self.model.borrow().activate.clone();
+
+        if let Some(activate) = activate {
             activate(key);
         }
     }
@@ -715,6 +747,30 @@ impl RowStyle for HighlightRowStyle {
     }
 }
 
+/// Shared state for a mounted selectable row so [`RowNode::update`] can swap its tag, selection,
+/// and content in place while preserving hover and selection state.
+struct RowShared {
+    selection: RefCell<Rc<RowSelection>>,
+    key: RefCell<ItemKey>,
+    environment: RefCell<EnvironmentValues>,
+    version: State<u64>,
+    content_slot: ViewSlot,
+    row_element: Cell<Option<ElementId>>,
+}
+
+impl RowShared {
+    fn enabled(&self) -> bool {
+        self.version.get();
+
+        let (selection, environment) = (
+            self.selection.borrow().clone(),
+            self.environment.borrow().clone(),
+        );
+
+        selection.usable() && !environment.get::<DisabledKey>()
+    }
+}
+
 /// A row that is made from the item of a list that is selectable.
 struct RowNode {
     selection: Rc<RowSelection>,
@@ -722,29 +778,51 @@ struct RowNode {
     content: View,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the row's tag and update its content, keeping its selection.
-// Until then it is made again where its view changes.
 impl ViewNode for RowNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let selection = self.selection.clone();
-        let key = self.key.clone();
         let hovered = State::new(false);
+        let shared = Rc::new(RowShared {
+            selection: RefCell::new(self.selection.clone()),
+            key: RefCell::new(self.key.clone()),
+            environment: RefCell::new(context.environment().clone()),
+            version: State::new(0),
+            content_slot: ViewSlot::new(self.content.clone()),
+            row_element: Cell::new(None),
+        });
 
         // Computed, so that a row looks at its own state only when it changes.
         let selected = Rc::new(Computed::new({
-            let (selection, key) = (selection.clone(), key.clone());
+            let shared = shared.clone();
 
-            move || selection.contains(&key)
+            move || {
+                shared.version.get();
+
+                let selection = shared.selection.borrow().clone();
+                let key = shared.key.borrow().clone();
+
+                selection.contains(&key)
+            }
         }));
         let focused = Rc::new(Computed::new({
-            let (selection, key) = (selection.clone(), key.clone());
+            let shared = shared.clone();
 
-            move || selection.focused.get() && selection.cursor.get().as_ref() == Some(&key)
+            move || {
+                shared.version.get();
+
+                let selection = shared.selection.borrow().clone();
+                let key = shared.key.borrow().clone();
+
+                selection.focused.get() && selection.cursor.get().as_ref() == Some(&key)
+            }
         }));
         let enabled: Rc<dyn Fn() -> bool> = {
-            let (selection, environment) = (selection.clone(), context.environment().clone());
+            let shared = shared.clone();
 
-            Rc::new(move || selection.usable() && !environment.get::<DisabledKey>())
+            Rc::new(move || shared.enabled())
         };
         let style = untrack(|| context.environment().get::<RowStyleKey>());
 
@@ -759,45 +837,51 @@ impl ViewNode for RowNode {
             let _scope = crate::environment::EnvironmentScope::enter(&inside);
 
             style.0.make_body(RowConfiguration {
-                content: self.content.clone(),
-                axis: selection.axis.get(),
+                content: shared.content_slot.view(),
+                axis: self.selection.axis.get(),
                 selected: selected.clone(),
                 hovered,
                 focused,
                 enabled: enabled.clone(),
             })
         };
-        let (made, registered) = (selection.clone(), selection.clone());
-        let (handler_key, row_key) = (key.clone(), key.clone());
+        let handler_shared = shared.clone();
+        let register_shared = shared.clone();
         let row = handled_then(
             body,
             move |_| {
                 handler_ref(RowHandler {
-                    selection: made.clone(),
-                    key: handler_key.clone(),
+                    shared: handler_shared.clone(),
                     hovered,
                     enabled: enabled.clone(),
                     pending_touch: None,
                 })
             },
             move |_, id| {
-                registered.rows.borrow_mut().insert(row_key.clone(), id);
+                register_shared.row_element.set(Some(id));
+
+                let selection = register_shared.selection.borrow().clone();
+                let row_key = register_shared.key.borrow().clone();
+
+                selection.rows.borrow_mut().insert(row_key.clone(), id);
 
                 // A row that was to be brought into sight is in the tree: its place is known after
                 // the next layout.
                 if let (Some((pending, _)), Some(list), Some(tree)) = (
-                    registered.pending.borrow().as_ref(),
-                    registered.list.get(),
-                    registered.tree(),
+                    selection.pending.borrow().as_ref(),
+                    selection.list.get(),
+                    selection.tree(),
                 ) && *pending == row_key
                 {
                     tree.request_sync(list);
                 }
 
                 // A row that is made again for a key is in the map before the old one ends.
-                let (selection, key) = (registered.clone(), row_key.clone());
+                let cleanup = register_shared.clone();
 
                 on_scope_end(move || {
+                    let selection = cleanup.selection.borrow().clone();
+                    let key = cleanup.key.borrow().clone();
                     let mut rows = selection.rows.borrow_mut();
 
                     if rows.get(&key) == Some(&id) {
@@ -807,27 +891,91 @@ impl ViewNode for RowNode {
             },
         );
 
-        let (clicked, shown) = (selection.clone(), selection.clone());
-        let click_key = key.clone();
+        let access_selected = shared.clone();
+        let access_click = shared.clone();
         let spec = AccessibilitySpec {
             role: Some(AccessRole::ListBoxOption),
             combine: true,
-            selected: Some(Rc::new(move || untrack(|| shown.contains(&key)))),
+            selected: Some(Rc::new(move || {
+                let selection = access_selected.selection.borrow().clone();
+                let key = access_selected.key.borrow().clone();
+
+                untrack(|| selection.contains(&key))
+            })),
             action: Some(Rc::new(move || {
-                clicked.click(&click_key, &Modifiers::default())
+                let selection = access_click.selection.borrow().clone();
+                let key = access_click.key.borrow().clone();
+
+                selection.click(&key, &Modifiers::default());
             })),
             ..AccessibilitySpec::default()
         };
 
-        with_accessibility(row, spec)
-            .lower(&context.with_environment(inside).with_spacer_axis(None))
+        let id = with_accessibility(row, spec)
+            .lower(&context.with_environment(inside).with_spacer_axis(None));
+
+        context.tree().keep_binding(id, "row_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<RowNode>()) else {
+            return false;
+        };
+
+        if self.selection.axis.get() != old.selection.axis.get() {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "row_shared")
+            .and_then(|entry| entry.downcast::<RowShared>().ok())
+        else {
+            return false;
+        };
+
+        let prev_selection = shared.selection.borrow().clone();
+        let prev_key = shared.key.borrow().clone();
+
+        if !Rc::ptr_eq(&prev_selection, &self.selection) || prev_key != self.key {
+            if let Some(row_id) = shared.row_element.get() {
+                {
+                    let mut rows = prev_selection.rows.borrow_mut();
+
+                    if rows.get(&prev_key) == Some(&row_id) {
+                        rows.remove(&prev_key);
+                    }
+                }
+
+                self.selection
+                    .rows
+                    .borrow_mut()
+                    .insert(self.key.clone(), row_id);
+            }
+
+            *shared.selection.borrow_mut() = self.selection.clone();
+            *shared.key.borrow_mut() = self.key.clone();
+        }
+
+        *shared.environment.borrow_mut() = context.environment().clone();
+        shared.content_slot.update(&self.content);
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 
 /// What a row does with the pointer: a press selects it.
 struct RowHandler {
-    selection: Rc<RowSelection>,
-    key: ItemKey,
+    shared: Rc<RowShared>,
     hovered: State<bool>,
     enabled: Rc<dyn Fn() -> bool>,
     pending_touch: Option<(u32, Modifiers)>,
@@ -869,10 +1017,13 @@ impl EventHandler for RowHandler {
                         return EventResult::consumed();
                     }
 
-                    self.selection.click(&self.key, &modifiers);
+                    let selection = self.shared.selection.borrow().clone();
+                    let key = self.shared.key.borrow().clone();
+
+                    selection.click(&key, &modifiers);
 
                     if clicks == 2 && modifiers == Modifiers::default() {
-                        self.selection.activate(&self.key);
+                        selection.activate(&key);
                     }
 
                     return EventResult {
@@ -893,10 +1044,13 @@ impl EventHandler for RowHandler {
             return EventResult::NONE;
         }
 
-        self.selection.click(&self.key, &event.modifiers);
+        let selection = self.shared.selection.borrow().clone();
+        let key = self.shared.key.borrow().clone();
+
+        selection.click(&key, &event.modifiers);
 
         if event.click_count == 2 && event.modifiers == Modifiers::default() {
-            self.selection.activate(&self.key);
+            selection.activate(&key);
         }
 
         EventResult {
@@ -953,7 +1107,7 @@ impl EventHandler for ListHandler {
             && !modifiers.alt
             && event.key == Key::Letter('A');
 
-        if select_all && selection.model.multiple {
+        if select_all && selection.multiple() {
             selection.select_all();
 
             return EventResult {
@@ -991,6 +1145,7 @@ impl EventHandler for ListHandler {
         let selection = &self.selection;
         let visible = selection
             .focus
+            .borrow()
             .as_ref()
             .is_some_and(FocusManager::ring_visible);
 
@@ -1008,6 +1163,7 @@ struct ListBoxElement {
     selection: Rc<RowSelection>,
     multiple: bool,
     binding: crate::events::target::EventBinding,
+    child_view: View,
 }
 
 impl crate::tree::ElementKind for ListBoxElement {
@@ -1098,15 +1254,17 @@ struct SelectionNode {
     make: Rc<dyn Fn(&EnvironmentValues) -> Model>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding of the selection, and update the content. Until
-// then it is made again where its view changes.
 impl ViewNode for SelectionNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let selection = Rc::new(RowSelection::new(
             (self.make)(context.environment()),
             context.environment(),
         ));
-        let multiple = selection.model.multiple;
+        let multiple = selection.multiple();
 
         *selection.tree.borrow_mut() = Some(context.tree().downgrade());
 
@@ -1126,10 +1284,13 @@ impl ViewNode for SelectionNode {
             selection: selection.clone(),
             multiple,
             binding,
+            child_view: scoped.clone(),
         });
 
-        context.bind(
+        watch_owned_children(context, id);
+        context.bind_as(
             id,
+            "enabled",
             Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
             |element: &mut ListBoxElement, enabled| {
                 element.binding.enabled = enabled;
@@ -1137,7 +1298,7 @@ impl ViewNode for SelectionNode {
                 crate::tree::Change::None
             },
         );
-        let child = scoped.lower(context);
+        let child = scoped.lower_owned(context);
 
         context.tree().attach(id, child);
 
@@ -1154,6 +1315,62 @@ impl ViewNode for SelectionNode {
 
         id
     }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<SelectionNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let environment = context.environment().clone();
+        let next_model = (self.make)(&environment);
+        let next_multiple = next_model.multiple;
+        let mut parts: Option<(Rc<RowSelection>, View)> = None;
+
+        context.tree().update_kind::<ListBoxElement>(id, |element| {
+            element.multiple = next_multiple;
+            element.binding.environment = environment.clone();
+            parts = Some((element.selection.clone(), element.child_view.clone()));
+
+            crate::tree::Change::None
+        });
+
+        let Some((selection, prev_child)) = parts else {
+            return false;
+        };
+
+        selection.update_model(next_model, &environment);
+
+        if !context.rebind::<ListBoxElement, bool>(
+            id,
+            "enabled",
+            Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+        ) {
+            return false;
+        }
+
+        let next_scoped = View::new(RowsScope {
+            content: self.content.clone(),
+            selection,
+        });
+
+        context.tree().update_kind::<ListBoxElement>(id, |element| {
+            element.child_view = next_scoped.clone();
+
+            crate::tree::Change::None
+        });
+
+        update_only_child(&next_scoped, &prev_child, id, context)
+    }
 }
 
 /// Makes what is inside as the selection waits for the stack that takes it.
@@ -1162,12 +1379,37 @@ struct RowsScope {
     selection: Rc<RowSelection>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the selection it gives the rows, and update the content.
-// Until then it is made again where its view changes.
 impl ViewNode for RowsScope {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         self.content
             .lower(&context.with_rows(Some(self.selection.clone())))
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> UpdateOutcome {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<RowsScope>()) else {
+            return UpdateOutcome::Failed;
+        };
+
+        if !Rc::ptr_eq(&self.selection, &old.selection) {
+            return UpdateOutcome::Failed;
+        }
+
+        self.content.update_outcome(
+            &old.content,
+            id,
+            depth + 1,
+            &context.with_rows(Some(self.selection.clone())),
+        )
     }
 }
 

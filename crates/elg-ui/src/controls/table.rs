@@ -25,6 +25,7 @@ use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
 use crate::tree::ElementId;
 use crate::view::foreach::{ForEach, IntoItemKey, ItemKey};
+use crate::view::update::{UpdateOutcome, ViewSlot};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_geometry::{
@@ -34,6 +35,7 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::PointerButton;
 use elg_reactive::{Binding, State, effect, untrack};
 use std::any::Any;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -307,8 +309,8 @@ impl<T: Clone + PartialEq + 'static> Table<T> {
 /// Column sizing specification shared between header and rows.
 #[derive(Clone)]
 struct ColumnLayoutSpec {
-    width: TableWidth,
-    min_width: f32,
+    width: Cell<TableWidth>,
+    min_width: Cell<f32>,
     alignment: HorizontalAlignment,
     override_width: State<Option<f32>>,
 }
@@ -324,13 +326,15 @@ fn resolve_column_widths(specs: &[ColumnLayoutSpec], available_width: f32) -> Ve
     let mut flex_total = 0.0_f32;
 
     for spec in specs {
+        let min_width = spec.min_width.get();
+
         if let Some(w) = spec.override_width.get() {
-            fixed_total += w.max(spec.min_width);
+            fixed_total += w.max(min_width);
         } else {
-            match spec.width {
+            match spec.width.get() {
                 TableWidth::Fixed(w) => {
-                    let w = if w.is_finite() { w } else { spec.min_width };
-                    fixed_total += w.max(spec.min_width);
+                    let w = if w.is_finite() { w } else { min_width };
+                    fixed_total += w.max(min_width);
                 }
                 TableWidth::Flex(weight) => {
                     let w = if weight.is_finite() && weight > 0.0 {
@@ -351,13 +355,14 @@ fn resolve_column_widths(specs: &[ColumnLayoutSpec], available_width: f32) -> Ve
     let mut widths = Vec::with_capacity(specs.len());
 
     for spec in specs {
+        let min_width = spec.min_width.get();
         let w = if let Some(override_w) = spec.override_width.get() {
-            override_w.max(spec.min_width)
+            override_w.max(min_width)
         } else {
-            match spec.width {
+            match spec.width.get() {
                 TableWidth::Fixed(w) => {
-                    let w = if w.is_finite() { w } else { spec.min_width };
-                    w.max(spec.min_width)
+                    let w = if w.is_finite() { w } else { min_width };
+                    w.max(min_width)
                 }
                 TableWidth::Flex(weight) => {
                     let weight = if weight.is_finite() && weight > 0.0 {
@@ -368,15 +373,15 @@ fn resolve_column_widths(specs: &[ColumnLayoutSpec], available_width: f32) -> Ve
                     let share = if flex_total > 0.0 {
                         remaining * (weight / flex_total)
                     } else {
-                        spec.min_width
+                        min_width
                     };
-                    share.max(spec.min_width)
+                    share.max(min_width)
                 }
                 TableWidth::Min(min) => {
                     let min = if min.is_finite() {
-                        min.max(spec.min_width)
+                        min.max(min_width)
                     } else {
-                        spec.min_width
+                        min_width
                     };
                     let share = if flex_total > 0.0 {
                         remaining / flex_total
@@ -465,29 +470,28 @@ impl ContainerLayout for TableRowLayout {
     }
 }
 
-/// Wraps a `TableRowLayout` container so dragging any column resize grip invalidates the row's
-/// layout reactively.
+/// Wraps a `TableRowLayout` container so dragging any column resize grip or updating column
+/// width specs invalidates the row's layout reactively.
 struct ReactiveTableRow {
     specs: Rc<Vec<ColumnLayoutSpec>>,
-    fixed_height: Option<f32>,
-    cells: Vec<View>,
+    layout_version: State<u64>,
+    inner: View,
 }
 
 impl ViewNode for ReactiveTableRow {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let id = container(
-            TableRowLayout {
-                specs: self.specs.clone(),
-                fixed_height: self.fixed_height,
-            },
-            self.cells.clone(),
-        )
-        .lower(context);
+        let id = self.inner.lower(context);
 
         let tree = context.tree().clone();
         let specs = self.specs.clone();
-        let first = std::cell::Cell::new(true);
+        let layout_version = self.layout_version;
+        let first = Cell::new(true);
         effect(move || {
+            let _ = layout_version.get();
             for spec in specs.iter() {
                 let _ = spec.override_width.get();
             }
@@ -499,17 +503,48 @@ impl ViewNode for ReactiveTableRow {
 
         id
     }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> UpdateOutcome {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ReactiveTableRow>())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        if !Rc::ptr_eq(&self.specs, &old.specs) {
+            return UpdateOutcome::Failed;
+        }
+
+        self.inner
+            .update_outcome(&old.inner, id, depth + 1, context)
+    }
 }
 
 fn table_row(
     specs: Rc<Vec<ColumnLayoutSpec>>,
+    layout_version: State<u64>,
     fixed_height: Option<f32>,
     cells: Vec<View>,
 ) -> View {
+    let inner = container(
+        TableRowLayout {
+            specs: specs.clone(),
+            fixed_height,
+        },
+        cells,
+    );
+
     View::new(ReactiveTableRow {
         specs,
-        fixed_height,
-        cells,
+        layout_version,
+        inner,
     })
 }
 
@@ -574,34 +609,136 @@ struct TableNode<T: Clone + PartialEq + 'static> {
     show_separators: bool,
 }
 
-// TODO(update): update in place (`ViewNode::update`) by preserving column resize overrides and sort
-// state while rebinding rows.
+struct TableShared {
+    specs: Rc<Vec<ColumnLayoutSpec>>,
+    titles: Vec<State<String>>,
+    sort: Cell<Binding<Option<TableSort>>>,
+    sort_version: State<u64>,
+    layout_version: State<u64>,
+    rows_slot: ViewSlot,
+}
+
+impl TableShared {
+    fn sort_get(&self) -> Option<TableSort> {
+        self.sort_version.get();
+        self.sort.get().get()
+    }
+
+    fn sort_set(&self, next: Option<TableSort>) {
+        self.sort.get().set(next);
+    }
+}
+
+impl<T: Clone + PartialEq + 'static> TableNode<T> {
+    fn build_stack_view(&self, shared: &Rc<TableShared>) -> View {
+        let items = self.items.clone();
+        let columns = self.columns.clone();
+        let sort_shared = shared.clone();
+
+        // Sort items reactively when a sortable column is active.
+        let sorted_items = Prop::from_environment(move |env| {
+            let mut rows = items.get(env);
+            if let Some(TableSort { column, order }) = sort_shared.sort_get()
+                && let Some(col) = columns.get(column)
+                && let Some(compare) = &col.comparator
+            {
+                rows.sort_by(|a, b| {
+                    let ord = compare(a, b);
+                    match order {
+                        SortOrder::Ascending => ord,
+                        SortOrder::Descending => ord.reverse(),
+                    }
+                });
+            }
+            rows
+        });
+
+        let key = self.key.clone();
+        let columns = self.columns.clone();
+        let row_height = self.row_height;
+        let row_specs = shared.specs.clone();
+        let layout_version = shared.layout_version;
+
+        let list = ForEach::new(
+            sorted_items,
+            move |row| (key)(row),
+            move |row| {
+                let cells: Vec<View> = columns
+                    .iter()
+                    .map(|col| {
+                        (col.cell)(row)
+                            .padding_insets(EdgeInsets::symmetric(10.0, 6.0))
+                            .clipped()
+                    })
+                    .collect();
+
+                table_row(row_specs.clone(), layout_version, row_height, cells)
+            },
+        );
+
+        let mut stack = LazyVStack::new(list).spacing(0.0);
+        if self.show_separators {
+            stack = stack.separators(StackSeparators::new());
+        }
+
+        match &self.selection {
+            Some(apply) => apply(stack.into_view()),
+            None => stack.into_view(),
+        }
+    }
+}
+
 impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<TableStyleKey>());
         let sort = self.sort.unwrap_or_else(|| State::new(None).binding());
+        let sort_version = State::new(0_u64);
+        let layout_version = State::new(0_u64);
 
         let specs: Rc<Vec<ColumnLayoutSpec>> = Rc::new(
             self.columns
                 .iter()
                 .map(|col| ColumnLayoutSpec {
-                    width: col.width,
-                    min_width: col.min_width,
+                    width: Cell::new(col.width),
+                    min_width: Cell::new(col.min_width),
                     alignment: col.alignment,
                     override_width: State::new(None),
                 })
                 .collect(),
         );
+        let titles: Vec<State<String>> = self
+            .columns
+            .iter()
+            .map(|col| State::new(col.title.clone()))
+            .collect();
+
+        let rows_slot = ViewSlot::new(View::empty());
+        let shared = Rc::new(TableShared {
+            specs: specs.clone(),
+            titles: titles.clone(),
+            sort: Cell::new(sort),
+            sort_version,
+            layout_version,
+            rows_slot: rows_slot.clone(),
+        });
+
+        rows_slot.update(&self.build_stack_view(&shared));
 
         // Build sticky header cells with sort indicator and optional resize grip.
         let mut header_cells = Vec::with_capacity(self.columns.len());
         for (col_idx, (col, spec)) in self.columns.iter().zip(specs.iter()).enumerate() {
-            let title = Text::new(col.title.clone())
+            let title_state = titles[col_idx];
+            let title = Text::new(Prop::from_fn(move || title_state.get()))
                 .into_view()
                 .font(Font::platform(12.0, Weight::Semibold))
                 .foreground_style(ThemeColor::Secondary);
 
-            let indicator = Text::new(Prop::from_fn(move || match sort.get() {
+            let indicator_shared = shared.clone();
+            let indicator = Text::new(Prop::from_fn(move || match indicator_shared.sort_get() {
                 Some(TableSort { column, order }) if column == col_idx => match order {
                     SortOrder::Ascending => " ▲".to_string(),
                     SortOrder::Descending => " ▼".to_string(),
@@ -638,8 +775,9 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
             };
 
             let cell_body = if col.comparator.is_some() {
+                let sort_click = shared.clone();
                 Button::new(label_row, move || {
-                    let next = match untrack(|| sort.get()) {
+                    let next = match untrack(|| sort_click.sort_get()) {
                         Some(TableSort { column, order }) if column == col_idx => Some(TableSort {
                             column: col_idx,
                             order: order.toggled(),
@@ -649,7 +787,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                             order: SortOrder::Ascending,
                         }),
                     };
-                    sort.set(next);
+                    sort_click.sort_set(next);
                 })
                 .into_view()
                 .button_style(HeaderButtonStyle)
@@ -669,11 +807,7 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                 let start_w = State::new(100.0f32);
                 let mut touch = AxisDragTracker::default();
                 let override_w = spec.override_width;
-                let min_w = spec.min_width;
-                let default_w = match col.width {
-                    TableWidth::Fixed(w) | TableWidth::Min(w) if w.is_finite() => w.max(min_w),
-                    _ => 160.0_f32.max(min_w),
-                };
+                let specs_drag = specs.clone();
 
                 let grip = Rectangle
                     .fill(ThemeColor::Outline)
@@ -681,6 +815,14 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                     .padding_insets(EdgeInsets::symmetric(3.0, 0.0))
                     .pointer_style(PointerStyle::ResizeHorizontal)
                     .on_pointer(move |event| {
+                        let min_w = specs_drag[col_idx].min_width.get();
+                        let default_w = match specs_drag[col_idx].width.get() {
+                            TableWidth::Fixed(w) | TableWidth::Min(w) if w.is_finite() => {
+                                w.max(min_w)
+                            }
+                            _ => 160.0_f32.max(min_w),
+                        };
+
                         if event.kind == PointerKind::Cancel {
                             touch.cancel();
                             dragging.set(false);
@@ -745,63 +887,10 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
             header_cells.push(cell);
         }
 
-        let header = table_row(specs.clone(), Some(32.0), header_cells)
+        let header = table_row(specs, layout_version, Some(32.0), header_cells)
             .background(ThemeColor::SurfaceRaised);
 
-        // Sort items reactively when a sortable column is active.
-        let sorted_items = {
-            let items = self.items.clone();
-            let columns = self.columns.clone();
-            Prop::from_environment(move |env| {
-                let mut rows = items.get(env);
-                if let Some(TableSort { column, order }) = sort.get()
-                    && let Some(col) = columns.get(column)
-                    && let Some(compare) = &col.comparator
-                {
-                    rows.sort_by(|a, b| {
-                        let ord = compare(a, b);
-                        match order {
-                            SortOrder::Ascending => ord,
-                            SortOrder::Descending => ord.reverse(),
-                        }
-                    });
-                }
-                rows
-            })
-        };
-
-        let key = self.key.clone();
-        let columns = self.columns.clone();
-        let row_height = self.row_height;
-        let row_specs = specs;
-
-        let list = ForEach::new(
-            sorted_items,
-            move |row| (key)(row),
-            move |row| {
-                let cells: Vec<View> = columns
-                    .iter()
-                    .map(|col| {
-                        (col.cell)(row)
-                            .padding_insets(EdgeInsets::symmetric(10.0, 6.0))
-                            .clipped()
-                    })
-                    .collect();
-
-                table_row(row_specs.clone(), row_height, cells)
-            },
-        );
-
-        let mut stack = LazyVStack::new(list).spacing(0.0);
-        if self.show_separators {
-            stack = stack.separators(StackSeparators::new());
-        }
-        let stack_view = match &self.selection {
-            Some(apply) => apply(stack.into_view()),
-            None => stack.into_view(),
-        };
-
-        let body = ScrollView::new(stack_view)
+        let body = ScrollView::new(rows_slot.view())
             .into_view()
             .frame_flexible(FlexibleFrameOptions {
                 max_width: Some(f32::INFINITY),
@@ -810,10 +899,91 @@ impl<T: Clone + PartialEq + 'static> ViewNode for TableNode<T> {
                 ..FlexibleFrameOptions::default()
             });
 
-        style
+        let id = style
             .0
             .make_body(TableConfiguration { header, body })
-            .lower(context)
+            .lower(context);
+
+        context.tree().keep_binding(id, "table_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<TableNode<T>>())
+        else {
+            return false;
+        };
+
+        if self.columns.len() != old.columns.len()
+            || self.sort.is_some() != old.sort.is_some()
+            || self.show_separators != old.show_separators
+            || self.selection.is_some() != old.selection.is_some()
+        {
+            return false;
+        }
+
+        let columns_compatible = self
+            .columns
+            .iter()
+            .zip(old.columns.iter())
+            .all(|(next, prev)| {
+                next.resizable == prev.resizable
+                    && next.comparator.is_some() == prev.comparator.is_some()
+                    && next.alignment == prev.alignment
+            });
+
+        if !columns_compatible {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "table_shared")
+            .and_then(|entry| entry.downcast::<TableShared>().ok())
+        else {
+            return false;
+        };
+
+        let mut layout_changed = false;
+
+        for ((col, spec), title) in self
+            .columns
+            .iter()
+            .zip(shared.specs.iter())
+            .zip(shared.titles.iter())
+        {
+            if spec.width.replace(col.width) != col.width
+                || spec.min_width.replace(col.min_width) != col.min_width
+            {
+                layout_changed = true;
+            }
+
+            if untrack(|| title.get()) != col.title {
+                title.set(col.title.clone());
+            }
+        }
+
+        if layout_changed {
+            shared.layout_version.set(shared.layout_version.peek() + 1);
+        }
+
+        if let Some(binding) = self.sort {
+            shared.sort.set(binding);
+            shared.sort_version.set(shared.sort_version.peek() + 1);
+        }
+
+        shared.rows_slot.update(&self.build_stack_view(&shared));
+
+        true
     }
 }
 

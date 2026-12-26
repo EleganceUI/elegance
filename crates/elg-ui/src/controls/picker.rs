@@ -2,7 +2,7 @@
 //! option as a segment in a rounded track, the chosen one raised.
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
-use crate::controls::control::{IndexedSelection, IntoBinding, length_here};
+use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelection, length_here};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
@@ -116,14 +116,58 @@ struct PickerNode {
     configuration: PickerConfiguration,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding and the options, and keep the menu open where it
-// is. Until then it is made again where its view changes.
 impl ViewNode for PickerNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<PickerStyleKey>());
+        let live = LiveIndexedSelection::new(self.configuration.selection.clone());
+        let config = PickerConfiguration {
+            labels: self.configuration.labels.clone(),
+            selection: live.as_selection(),
+        };
 
         // A picker has no element of its own: its body is lowered in its place.
-        style.0.make_body(self.configuration.clone()).lower(context)
+        let id = style.0.make_body(config).lower(context);
+
+        context
+            .tree()
+            .keep_binding(id, "picker_selection", Rc::new(live));
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<PickerNode>())
+        else {
+            return false;
+        };
+
+        if self.configuration.labels != old.configuration.labels {
+            return false;
+        }
+
+        let Some(live) = context
+            .tree()
+            .binding(id, "picker_selection")
+            .and_then(|entry| entry.downcast::<LiveIndexedSelection>().ok())
+        else {
+            return false;
+        };
+
+        live.update(self.configuration.selection.clone());
+
+        true
     }
 }
 

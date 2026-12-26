@@ -1,6 +1,6 @@
 //! The push button: a control that owns the press, hover and focus, and a style that draws it.
 
-use crate::controls::control::{ControlState, lower_control};
+use crate::controls::control::{ControlOptions, ControlState, lower_control, update_control};
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::IntoProp;
 use crate::environment::prop::Prop;
@@ -15,6 +15,7 @@ use crate::styles::tokens::TokensKey;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, FontKey, Weight};
 use crate::tree::ElementId;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::EdgeInsets;
 use elg_paint::{Color, ShapeStyle};
@@ -187,18 +188,65 @@ struct ButtonNode {
     action: Rc<dyn Fn()>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the action and the label, and keep the pressed and hovered
-// state. Until then it is made again where its view changes.
 impl ViewNode for ButtonNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let label = self.label.clone();
+        let label_slot = ViewSlot::new(self.label.clone());
+        let label = label_slot.view();
         let style = untrack(|| context.environment().get::<ButtonStyleKey>());
 
         // The style is chosen when the button is made, and it draws where the environment of the
         // button is current.
-        lower_control(context, "Button", self.action.clone(), move |state| {
+        let id = lower_control(context, "Button", self.action.clone(), move |state| {
             style.0.make_body(ButtonConfiguration { label, state })
-        })
+        });
+
+        context
+            .tree()
+            .keep_binding(id, "button_label", Rc::new(label_slot));
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ButtonNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let Some(label_slot) = context
+            .tree()
+            .binding(id, "button_label")
+            .and_then(|entry| entry.downcast::<ViewSlot>().ok())
+        else {
+            return false;
+        };
+
+        if !update_control(
+            context,
+            id,
+            "Button",
+            self.action.clone(),
+            ControlOptions::default(),
+        ) {
+            return false;
+        }
+
+        label_slot.update(&self.label);
+
+        true
     }
 }
 

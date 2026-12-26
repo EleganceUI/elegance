@@ -18,28 +18,51 @@ use crate::styles::theme::ThemeColor;
 use crate::text::font::FontExt;
 use crate::tree::ElementId;
 use crate::view::branch::If;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animation;
 use elg_geometry::{EdgeInsets, Edges, HorizontalAlignment, Path, Point, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};
 use elg_reactive::{Binding, State, untrack};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+
+struct DisclosureShared {
+    is_expanded: Cell<Binding<bool>>,
+    environment: RefCell<EnvironmentValues>,
+    version: State<u64>,
+    label_slot: ViewSlot,
+    content_slot: ViewSlot,
+    animation: Option<Animation>,
+}
+
+impl DisclosureShared {
+    fn expanded_now(&self) -> bool {
+        self.version.get();
+        self.is_expanded.get().get()
+    }
+
+    fn enabled_now(&self) -> bool {
+        self.version.get();
+
+        let environment = self.environment.borrow().clone();
+
+        !environment.get::<DisabledKey>()
+    }
+}
 
 /// What a [`DisclosureGroupStyle`] draws a disclosure group from: its header label, lazily mounted
 /// content, expansion state, and toggle action. Reads are tracked; the style body is made once.
 #[derive(Clone)]
 pub struct DisclosureGroupConfiguration {
-    label: View,
+    shared: Rc<DisclosureShared>,
     content: View,
-    is_expanded: Binding<bool>,
-    enabled: Rc<dyn Fn() -> bool>,
-    animation: Option<Animation>,
 }
 
 impl DisclosureGroupConfiguration {
     /// The header label shown next to the disclosure chevron.
     pub fn label(&self) -> View {
-        self.label.clone()
+        self.shared.label_slot.view()
     }
 
     /// The expandable content view, mounted only while expanded.
@@ -49,24 +72,25 @@ impl DisclosureGroupConfiguration {
 
     /// Whether the group is currently expanded. A tracked read.
     pub fn is_expanded(&self) -> bool {
-        self.is_expanded.get()
+        self.shared.expanded_now()
     }
 
     /// Flips the expansion state inside the style's animation.
     pub fn toggle(&self) {
-        let next = !untrack(|| self.is_expanded.get());
+        let binding = self.shared.is_expanded.get();
+        let next = !untrack(|| binding.get());
 
-        match &self.animation {
+        match &self.shared.animation {
             Some(animation) => {
-                elg_animation::with_animation(animation.clone(), || self.is_expanded.set(next));
+                elg_animation::with_animation(animation.clone(), || binding.set(next));
             }
-            None => self.is_expanded.set(next),
+            None => binding.set(next),
         }
     }
 
     /// False inside `.disabled(true)`. A tracked read.
     pub fn is_enabled(&self) -> bool {
-        (self.enabled)()
+        self.shared.enabled_now()
     }
 }
 
@@ -174,9 +198,11 @@ struct DisclosureGroupNode {
     content: View,
 }
 
-// TODO(update): update in place (`ViewNode::update`) by rebinding the expansion state and updating
-// the label and content without resetting uncontrolled state.
 impl ViewNode for DisclosureGroupNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<DisclosureGroupStyleKey>());
         let environment = context.environment().clone();
@@ -184,22 +210,70 @@ impl ViewNode for DisclosureGroupNode {
             .is_expanded
             .unwrap_or_else(|| State::new(self.initially_expanded).binding());
 
-        let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || !environment.get::<DisabledKey>());
+        let shared = Rc::new(DisclosureShared {
+            is_expanded: Cell::new(is_expanded),
+            environment: RefCell::new(environment),
+            version: State::new(0),
+            label_slot: ViewSlot::new(self.label.clone()),
+            content_slot: ViewSlot::new(self.content.clone()),
+            animation: style.0.animation(),
+        });
+
+        let expanded_shared = shared.clone();
         let content = If::new(
-            Prop::from_fn(move || is_expanded.get()),
-            self.content.clone(),
+            Prop::from_fn(move || expanded_shared.expanded_now()),
+            shared.content_slot.view(),
         )
         .into_view();
 
         let config = DisclosureGroupConfiguration {
-            label: self.label.clone(),
+            shared: shared.clone(),
             content,
-            is_expanded,
-            enabled,
-            animation: style.0.animation(),
         };
 
-        style.0.make_body(config).lower(context)
+        let id = style.0.make_body(config).lower(context);
+
+        context.tree().keep_binding(id, "disclosure_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<DisclosureGroupNode>())
+        else {
+            return false;
+        };
+
+        if self.is_expanded.is_some() != old.is_expanded.is_some() {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "disclosure_shared")
+            .and_then(|entry| entry.downcast::<DisclosureShared>().ok())
+        else {
+            return false;
+        };
+
+        if let Some(binding) = self.is_expanded {
+            shared.is_expanded.set(binding);
+        }
+
+        *shared.environment.borrow_mut() = context.environment().clone();
+        shared.label_slot.update(&self.label);
+        shared.content_slot.update(&self.content);
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 
