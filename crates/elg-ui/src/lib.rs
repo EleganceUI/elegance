@@ -238,8 +238,9 @@ pub use text::sources::{
 };
 pub use text::styled_text::StyledText;
 pub use text::text_field::{
-    AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextField,
-    TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
+    AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextEdit,
+    TextField, TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
+    TextSelection,
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,

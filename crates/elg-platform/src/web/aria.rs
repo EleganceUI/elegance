@@ -72,6 +72,10 @@ pub fn aria_attributes(info: &AccessibilityInfo) -> Vec<(&'static str, String)> 
         add("aria-disabled", "true".to_owned());
     }
 
+    if info.read_only {
+        add("aria-readonly", "true".to_owned());
+    }
+
     if let Some(toggled) = info.toggled {
         let state = match toggled {
             ToggleState::Off => "false",
@@ -232,6 +236,13 @@ mod tests {
         assert!(slider.contains(&("aria-valuenow", "0.5".to_owned())));
         assert!(slider.contains(&("aria-valuemax", "0".to_owned())));
         assert!(slider.contains(&("aria-valuetext", "50 %".to_owned())));
+
+        let readonly = AccessibilityInfo {
+            read_only: true,
+            ..info(AccessRole::TextField, "Code")
+        };
+
+        assert!(aria_attributes(&readonly).contains(&("aria-readonly", "true".to_owned())));
     }
 
     #[test]

@@ -83,6 +83,10 @@ fn convert_node(node: &AccessNode, scale: f32, is_root: bool) -> Node {
         out.set_disabled();
     }
 
+    if info.read_only {
+        out.set_read_only();
+    }
+
     if let Some(state) = info.toggled {
         out.set_toggled(match state {
             ToggleState::Off => Toggled::False,
@@ -326,6 +330,23 @@ mod tests {
         );
 
         assert_eq!(field.value(), Some(""));
+        assert!(!field.is_read_only());
+
+        let readonly = convert_node(
+            &node(
+                4,
+                AccessibilityInfo {
+                    role: AccessRole::TextField,
+                    read_only: true,
+                    ..Default::default()
+                },
+                vec![],
+            ),
+            1.0,
+            false,
+        );
+
+        assert!(readonly.is_read_only());
     }
 
     #[test]

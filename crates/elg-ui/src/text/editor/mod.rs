@@ -7,10 +7,177 @@ use crate::events::{KeyEvent, KeyKind, TextInputEvent};
 use crate::text::wipe::{wipe, wipe_in_place};
 use elg_platform::{Key, Modifiers, primary_modifier, word_modifier};
 use elg_text::word_around;
+use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::ops::Range;
+use std::rc::Rc;
 
 #[cfg(test)]
 mod tests;
+
+/// The caret and selection of a [`TextField`](crate::TextField) or [`TextArea`](crate::TextArea),
+/// as UTF-8 byte offsets into the text.
+///
+/// `anchor` is where the selection started and `caret` is the moving end; when they are equal, the
+/// selection is empty and both name the caret position. Offsets past the end of the text or inside
+/// a multi-byte UTF-8 character are clamped and snapped to valid character boundaries when applied
+/// to an editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextSelection {
+    pub anchor: usize,
+    pub caret: usize,
+}
+
+impl TextSelection {
+    /// Selects all of a field's text when written to its selection binding (clamped to the text's
+    /// byte length on application).
+    pub const ALL: Self = Self {
+        anchor: 0,
+        caret: usize::MAX,
+    };
+
+    /// Places the caret at `byte` with an empty selection.
+    pub const fn caret(byte: usize) -> Self {
+        Self {
+            anchor: byte,
+            caret: byte,
+        }
+    }
+
+    /// Selects from `anchor` to `caret` (UTF-8 byte offsets). `anchor` may be greater than `caret`
+    /// for a backward selection.
+    pub const fn range(anchor: usize, caret: usize) -> Self {
+        Self { anchor, caret }
+    }
+
+    /// Selects all of `text`.
+    pub fn all(text: &str) -> Self {
+        Self {
+            anchor: 0,
+            caret: text.len(),
+        }
+    }
+
+    /// Converts Unicode scalar (character) offsets into UTF-8 byte offsets in `text`.
+    pub fn from_char_offsets(text: &str, anchor: usize, caret: usize) -> Self {
+        let to_byte = |chars: usize| {
+            text.char_indices()
+                .nth(chars)
+                .map_or(text.len(), |(byte, _)| byte)
+        };
+
+        Self {
+            anchor: to_byte(anchor),
+            caret: to_byte(caret),
+        }
+    }
+
+    /// The `(anchor, caret)` positions as Unicode scalar (character) offsets in `text`.
+    pub fn char_offsets(&self, text: &str) -> (usize, usize) {
+        let to_chars = |byte: usize| {
+            let end = clamp_char_boundary(text, byte);
+
+            text[..end].chars().count()
+        };
+
+        (to_chars(self.anchor), to_chars(self.caret))
+    }
+
+    /// The lower byte offset of the selection.
+    pub const fn start(self) -> usize {
+        if self.anchor <= self.caret {
+            self.anchor
+        } else {
+            self.caret
+        }
+    }
+
+    /// The upper byte offset of the selection.
+    pub const fn end(self) -> usize {
+        if self.anchor >= self.caret {
+            self.anchor
+        } else {
+            self.caret
+        }
+    }
+
+    /// Whether the selection is empty (caret only).
+    pub const fn is_empty(self) -> bool {
+        self.anchor == self.caret
+    }
+
+    /// The selected byte range `start..end`.
+    pub const fn byte_range(self) -> Range<usize> {
+        self.start()..self.end()
+    }
+
+    /// The selected slice of `text`, clamped to valid UTF-8 character boundaries.
+    pub fn slice<'a>(&self, text: &'a str) -> &'a str {
+        let start = clamp_char_boundary(text, self.start());
+        let end = clamp_char_boundary(text, self.end());
+
+        &text[start..end]
+    }
+}
+
+/// A proposed edit to a [`TextField`](crate::TextField) or [`TextArea`](crate::TextArea), given to
+/// an input filter before committing to the editor buffer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextEdit<'a> {
+    /// The current text before the edit.
+    pub current: &'a str,
+    /// The UTF-8 byte range in `current` being replaced (empty when inserting at the caret).
+    pub range: Range<usize>,
+    /// The cleaned text about to be inserted into `range`.
+    pub replacement: &'a str,
+}
+
+impl TextEdit<'_> {
+    /// The text that would result if `replacement` were spliced into `range`.
+    pub fn proposed(&self) -> String {
+        let mut out =
+            String::with_capacity(self.current.len() - self.range.len() + self.replacement.len());
+
+        out.push_str(&self.current[..self.range.start]);
+        out.push_str(self.replacement);
+        out.push_str(&self.current[self.range.end..]);
+
+        out
+    }
+}
+
+/// What validates or transforms inserted text before it is committed.
+pub(crate) type InputFilter = Rc<dyn Fn(&TextEdit<'_>) -> Option<String>>;
+
+/// Wraps a mutable input filter so reentrant calls reject without panicking.
+pub(crate) fn wrap_input_filter(
+    f: impl FnMut(&TextEdit<'_>) -> Option<String> + 'static,
+) -> InputFilter {
+    let f = RefCell::new(f);
+
+    Rc::new(move |edit: &TextEdit<'_>| match f.try_borrow_mut() {
+        Ok(mut f) => f(edit),
+        Err(_) => None,
+    })
+}
+
+/// Clamps `byte` to `text.len()` and walks back to the nearest UTF-8 character boundary.
+fn clamp_char_boundary(text: &str, byte: usize) -> usize {
+    let mut at = byte.min(text.len());
+
+    while !text.is_char_boundary(at) {
+        at -= 1;
+    }
+
+    at
+}
+
+/// Byte offset after at most `max_chars` Unicode scalar values in `text`.
+fn char_limit_byte(text: &str, max_chars: usize) -> usize {
+    text.char_indices()
+        .nth(max_chars)
+        .map_or(text.len(), |(byte, _)| byte)
+}
 
 /// How many texts the history keeps.
 const UNDO_LIMIT: usize = 200;
@@ -201,8 +368,11 @@ pub(crate) struct Editor {
     secure: bool,
     /// It was a secure field at some time, so what it held may have been a secret.
     was_secure: bool,
+    read_only: bool,
     area: bool,
     max_lines: usize,
+    max_length: Option<usize>,
+    input_filter: Option<InputFilter>,
     geometry: Geometry,
     undo: VecDeque<Snapshot>,
     undo_bytes: usize,
@@ -235,8 +405,11 @@ impl Editor {
             composition_cursor: 0,
             secure: false,
             was_secure: false,
+            read_only: false,
             area,
             max_lines: 1,
+            max_length: None,
+            input_filter: None,
             geometry: Geometry::plain(""),
             undo: VecDeque::new(),
             undo_bytes: 0,
@@ -257,6 +430,31 @@ impl Editor {
 
     pub fn is_secure(&self) -> bool {
         self.secure
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    pub fn set_read_only(&mut self, read_only: bool) {
+        if self.read_only == read_only {
+            return;
+        }
+
+        self.read_only = read_only;
+
+        if read_only {
+            self.composition.clear();
+            self.composition_cursor = 0;
+        }
+    }
+
+    pub fn set_max_length(&mut self, max_length: Option<usize>) {
+        self.max_length = max_length;
+    }
+
+    pub fn set_input_filter(&mut self, filter: Option<InputFilter>) {
+        self.input_filter = filter;
     }
 
     pub fn is_area(&self) -> bool {
@@ -295,6 +493,38 @@ impl Editor {
     /// The selected bytes, from the start to the end.
     pub fn selection(&self) -> (usize, usize) {
         (self.caret.min(self.anchor), self.caret.max(self.anchor))
+    }
+
+    /// The directed selection (`anchor` and `caret` UTF-8 byte offsets).
+    pub fn text_selection(&self) -> TextSelection {
+        TextSelection {
+            anchor: self.anchor,
+            caret: self.caret,
+        }
+    }
+
+    /// Sets `anchor` and `caret`, clamping to the text and snapping to valid character boundaries
+    /// and caret stops. Returns whether either offset changed.
+    pub fn set_selection(&mut self, anchor: usize, caret: usize) -> bool {
+        let anchor = self.snapped(clamp_char_boundary(&self.text, anchor));
+        let caret = self.snapped(clamp_char_boundary(&self.text, caret));
+        let was_composing = !self.composition.is_empty();
+
+        if was_composing {
+            self.composition.clear();
+            self.composition_cursor = 0;
+        }
+
+        self.typing = false;
+
+        if self.anchor == anchor && self.caret == caret {
+            return was_composing;
+        }
+
+        self.anchor = anchor;
+        self.caret = caret;
+
+        true
     }
 
     pub fn has_selection(&self) -> bool {
@@ -412,15 +642,82 @@ impl Editor {
         true
     }
 
+    /// Cleans, filters, and enforces `max_length` on `text` about to replace `begin..end`.
+    /// Returns `None` if the input filter rejects the edit (or panics).
+    fn prepare_replacement(&self, begin: usize, end: usize, text: &str) -> Option<String> {
+        let mut cleaned = self.cleaned(text);
+
+        if let Some(filter) = self.input_filter.clone() {
+            let edit = TextEdit {
+                current: &self.text,
+                range: begin..end,
+                replacement: &cleaned,
+            };
+            let mut outcome: Option<Option<String>> = None;
+
+            elg_core::run_app_code(elg_core::AppCode::Callback, || {
+                outcome = Some(filter(&edit));
+            });
+
+            match outcome.flatten() {
+                Some(accepted) => {
+                    let next = self.cleaned(&accepted);
+
+                    self.let_go(accepted);
+                    self.let_go(cleaned);
+                    cleaned = next;
+                }
+                None => {
+                    self.let_go(cleaned);
+
+                    return None;
+                }
+            }
+        }
+
+        if let Some(limit) = self.max_length {
+            let kept_chars = self.text[..begin].chars().count() + self.text[end..].chars().count();
+            let remaining = limit.saturating_sub(kept_chars);
+            let cut = char_limit_byte(&cleaned, remaining);
+
+            if cut < cleaned.len() {
+                if self.secure {
+                    let truncated = cleaned[..cut].to_owned();
+
+                    self.let_go(cleaned);
+                    cleaned = truncated;
+                } else {
+                    cleaned.truncate(cut);
+                }
+            }
+        }
+
+        Some(cleaned)
+    }
+
     /// The text is replaced as an assistive technology sets it.
-    pub fn replace_all(&mut self, value: &str) {
-        let cleaned = self.cleaned(value);
+    pub fn replace_all(&mut self, value: &str) -> bool {
+        if self.read_only {
+            return false;
+        }
+
+        let Some(cleaned) = self.prepare_replacement(0, self.text.len(), value) else {
+            return false;
+        };
+
+        if cleaned == self.text {
+            self.let_go(cleaned);
+
+            return false;
+        }
 
         self.install(cleaned);
 
         self.caret = self.text.len();
         self.anchor = self.caret;
         self.changed();
+
+        true
     }
 
     /// Makes the field one that hides its text, or not. A secure field keeps no history, and the
@@ -517,18 +814,19 @@ impl Editor {
         self.typing = typing;
     }
 
-    fn undo(&mut self) {
-        self.restore(true);
+    fn undo(&mut self) -> bool {
+        self.restore(true)
     }
 
-    fn redo(&mut self) {
-        self.restore(false);
+    fn redo(&mut self) -> bool {
+        self.restore(false)
     }
 
-    /// Goes back to the text before the last change, or forward again. A secure field has no history.
-    fn restore(&mut self, back: bool) {
-        if self.secure {
-            return;
+    /// Goes back to the text before the last change, or forward again. A secure or read-only field
+    /// cannot restore history.
+    fn restore(&mut self, back: bool) -> bool {
+        if self.secure || self.read_only {
+            return false;
         }
 
         let snapshot = if back {
@@ -541,7 +839,7 @@ impl Editor {
             self.redo.pop()
         };
         let Some(snapshot) = snapshot else {
-            return;
+            return false;
         };
 
         let now = Snapshot {
@@ -563,6 +861,8 @@ impl Editor {
         self.geometry = Geometry::plain(&self.text);
         self.typing = false;
         self.changed();
+
+        true
     }
 
     // --- Editing ---
@@ -577,15 +877,22 @@ impl Editor {
         self.typing = false;
     }
 
-    /// Replaces the selection with `text`, which is cleaned. Typing joins the typing before it.
-    fn replace_selection(&mut self, text: &str, typing: bool) {
-        let cleaned = self.cleaned(text);
+    /// Replaces the selection with `text`, which is cleaned, filtered, and length-limited.
+    /// Typing joins the typing before it.
+    fn replace_selection(&mut self, text: &str, typing: bool) -> bool {
+        if self.read_only {
+            return false;
+        }
+
         let (begin, end) = self.selection();
+        let Some(cleaned) = self.prepare_replacement(begin, end, text) else {
+            return false;
+        };
 
         if cleaned.is_empty() && begin == end {
             self.let_go(cleaned);
 
-            return;
+            return false;
         }
 
         self.remember(typing && begin == end);
@@ -595,11 +902,13 @@ impl Editor {
         self.anchor = self.caret;
         self.let_go(cleaned);
         self.changed();
+
+        true
     }
 
-    fn erase(&mut self, begin: usize, end: usize) {
-        if begin >= end {
-            return;
+    fn erase(&mut self, begin: usize, end: usize) -> bool {
+        if self.read_only || begin >= end {
+            return false;
         }
 
         self.remember(false);
@@ -608,6 +917,36 @@ impl Editor {
         self.caret = begin;
         self.anchor = begin;
         self.changed();
+
+        true
+    }
+
+    /// Copies the selected text to `clipboard`. Does nothing when secure or selection is empty.
+    pub fn copy(&self, clipboard: &ClipboardHandle) -> bool {
+        if self.secure {
+            return false;
+        }
+
+        let (begin, end) = self.selection();
+
+        if begin == end {
+            return false;
+        }
+
+        clipboard.set_text(&self.text[begin..end]);
+
+        true
+    }
+
+    /// Cuts the selected text to `clipboard`. Does nothing when secure, read-only, or empty.
+    pub fn cut(&mut self, clipboard: &ClipboardHandle) -> bool {
+        if self.read_only || !self.copy(clipboard) {
+            return false;
+        }
+
+        let (begin, end) = self.selection();
+
+        self.erase(begin, end)
     }
 
     /// Selects all the text.
@@ -700,7 +1039,7 @@ impl Editor {
         );
 
         KeyOutcome {
-            consumed: printable && !shortcut,
+            consumed: !self.read_only && printable && !shortcut,
             ..KeyOutcome::default()
         }
     }
@@ -764,6 +1103,14 @@ impl Editor {
             }
             Key::Up | Key::Down => self.move_vertically(event.key == Key::Up, shift),
             Key::Backspace => {
+                if self.read_only {
+                    return Some(KeyOutcome {
+                        consumed: true,
+                        redraw: false,
+                        submit: false,
+                    });
+                }
+
                 if selection {
                     self.erase(begin, end);
                 } else {
@@ -777,6 +1124,14 @@ impl Editor {
                 }
             }
             Key::Delete => {
+                if self.read_only {
+                    return Some(KeyOutcome {
+                        consumed: true,
+                        redraw: false,
+                        submit: false,
+                    });
+                }
+
                 if selection {
                     self.erase(begin, end);
                 } else {
@@ -795,6 +1150,14 @@ impl Editor {
                 let newline = self.multiline() && if self.area { !primary } else { shift };
 
                 if newline {
+                    if self.read_only {
+                        return Some(KeyOutcome {
+                            consumed: true,
+                            redraw: false,
+                            submit: false,
+                        });
+                    }
+
                     self.replace_selection("\n", false);
                 } else {
                     return Some(KeyOutcome {
@@ -804,25 +1167,51 @@ impl Editor {
                 }
             }
             Key::Letter('A') if primary => self.select_all(),
-            Key::Letter('C') | Key::Letter('X') if primary => {
-                // What is secret does not leave the field.
-                if selection && !self.secure {
-                    clipboard.set_text(&self.text[begin..end]);
+            Key::Letter('C') if primary => {
+                self.copy(clipboard);
 
-                    if event.key == Key::Letter('X') {
-                        self.erase(begin, end);
-                    }
-                }
+                return Some(KeyOutcome {
+                    consumed: true,
+                    redraw: false,
+                    submit: false,
+                });
             }
-            Key::Letter('V') if primary => self.paste(clipboard),
+            Key::Letter('X') if primary => {
+                let changed = self.cut(clipboard);
+
+                return Some(KeyOutcome {
+                    consumed: true,
+                    redraw: changed,
+                    submit: false,
+                });
+            }
+            Key::Letter('V') if primary => {
+                let changed = self.paste(clipboard);
+
+                return Some(KeyOutcome {
+                    consumed: true,
+                    redraw: changed,
+                    submit: false,
+                });
+            }
             Key::Letter('Z') if primary => {
-                if shift {
-                    self.redo();
-                } else {
-                    self.undo();
-                }
+                let changed = if shift { self.redo() } else { self.undo() };
+
+                return Some(KeyOutcome {
+                    consumed: true,
+                    redraw: changed,
+                    submit: false,
+                });
             }
-            Key::Letter('Y') if primary => self.redo(),
+            Key::Letter('Y') if primary => {
+                let changed = self.redo();
+
+                return Some(KeyOutcome {
+                    consumed: true,
+                    redraw: changed,
+                    submit: false,
+                });
+            }
             _ => return None,
         }
 
@@ -850,27 +1239,43 @@ impl Editor {
         self.move_caret(to, extend);
     }
 
-    fn paste(&mut self, clipboard: &ClipboardHandle) {
+    pub fn paste(&mut self, clipboard: &ClipboardHandle) -> bool {
+        if self.read_only {
+            return false;
+        }
+
         let Some(text) = clipboard.text() else {
-            return;
+            return false;
         };
 
-        self.replace_selection(&text, false);
+        let changed = self.replace_selection(&text, false);
+
         self.let_go(text);
+
+        changed
     }
 
     // --- Text from the input method ---
 
     /// Text that was typed or composed. Returns whether anything is to be drawn again.
     pub fn text_input(&mut self, event: &TextInputEvent) -> bool {
+        if self.read_only {
+            return false;
+        }
+
         match event {
             TextInputEvent::Commit(text) => {
+                let was_composing = !self.composition.is_empty();
+
                 self.composition.clear();
                 self.composition_cursor = 0;
-                self.replace_selection(text, true);
+
+                let changed = self.replace_selection(text, true);
+
+                return was_composing || changed;
             }
             // A secure field has no input method, but takes what is committed.
-            TextInputEvent::Composition { .. } if self.secure => {}
+            TextInputEvent::Composition { .. } if self.secure => return false,
             TextInputEvent::Composition { text, cursor } => {
                 // Starting one replaces the selection, as typing would.
                 if !self.composing() && !text.is_empty() && self.has_selection() {

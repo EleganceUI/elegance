@@ -5,14 +5,19 @@
 mod common;
 
 use common::{Clock, Window};
-use elg_geometry::Rect;
+use elg_animation::set_frame_time;
+use elg_geometry::{Alignment, Point, Rect, Size};
 use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, Modifiers, primary_modifier, word_modifier};
+use elg_platform::{Key, Modifiers, PointerButton, primary_modifier, word_modifier};
 use elg_reactive::State;
-use elg_render::display::{Clip, Command, GlyphRun, RectCommand};
+use elg_render::display::{Clip, Command, GlyphRun, RectCommand, Scroll};
 use elg_ui::{
-    EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, PointerStyle, TextArea, TextField,
-    TextFieldExt, TextInputEvent, ThemeColor, TintKey, ViewExt,
+    AccessRole, AccessTree, AccessibilityAction, AccessibilityActionKind, ContextMenuExt,
+    EffectsExt, ElementId, EnvironmentValues, EventExt, IntoView, KeyEvent, KeyKind, Menu,
+    MenuItem, PointerKind, PointerStyle, ScrollAxes, ScrollEvent, ScrollView, TextArea, TextField,
+    TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextInputEvent, TextSelection,
+    ThemeColor, TintKey, VStack, View, ViewExt, ZStack, build_accessibility_tree,
+    perform_access_request, window_layer,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -786,4 +791,715 @@ fn a_press_with_shift_extends_the_selection_from_the_caret() {
         "from the start: {selected:?}"
     );
     assert!(selected[0].rect.width > 30.0);
+}
+
+fn access_of(window: &Window, width: f32, height: f32) -> AccessTree {
+    build_accessibility_tree(
+        &window.tree,
+        window.root,
+        "Test",
+        Size::new(width, height),
+        window.focus.focused(),
+    )
+}
+
+fn menu_rows(window: &Window) -> Vec<(ElementId, Rect)> {
+    fn walk(window: &Window, id: ElementId, out: &mut Vec<(ElementId, Rect)>) {
+        if window.tree.name(id) == Some("MenuItem")
+            && let Some(frame) = window.tree.frame(id)
+        {
+            out.push((id, frame));
+        }
+
+        for child in window.tree.children(id) {
+            walk(window, child, out);
+        }
+    }
+
+    let mut out = Vec::new();
+
+    walk(window, window.root, &mut out);
+
+    out
+}
+
+fn menu_item_labels(window: &Window) -> Vec<(String, bool)> {
+    let access = access_of(window, 400.0, 300.0);
+
+    menu_rows(window)
+        .into_iter()
+        .map(|(id, _)| {
+            let aid = elg_ui::access_id(id);
+            let node = access
+                .nodes
+                .iter()
+                .find(|node| node.id == aid)
+                .expect("MenuItem accessibility node");
+            // Built-in menu items append the shortcut hint after the title; keep only the title.
+            let title = node
+                .info
+                .label
+                .split_once(" Ctrl+")
+                .or_else(|| node.info.label.split_once(" \u{2318}"))
+                .map_or(node.info.label.as_str(), |(title, _)| title)
+                .to_owned();
+
+            (title, node.info.disabled)
+        })
+        .collect()
+}
+
+fn right_click(window: &mut Window, x: f32, y: f32) {
+    window.move_to(x, y);
+    window.button(PointerKind::Down, x, y, PointerButton::Right, 1);
+    window.button(PointerKind::Up, x, y, PointerButton::Right, 1);
+    window.frame();
+    window.relayout();
+    window.changed();
+}
+
+fn click_menu_row(window: &mut Window, index: usize) {
+    let frame = menu_rows(window)[index].1;
+
+    window.click(frame.x + frame.width * 0.5, frame.y + frame.height * 0.5);
+    window.frame();
+    window.relayout();
+    window.changed();
+}
+
+fn scroll_offsets(window: &Window) -> Vec<Point> {
+    fn walk(commands: &[Command], out: &mut Vec<Point>) {
+        for command in commands {
+            if let Command::Scroll(Scroll {
+                offset, children, ..
+            }) = command
+            {
+                out.push(*offset);
+                walk(children, out);
+            }
+        }
+    }
+
+    let mut out = Vec::new();
+    let list = window.tree.paint(window.root, 1.0);
+
+    walk(&list.commands, &mut out);
+
+    out
+}
+
+#[test]
+fn read_only_field_and_area_allow_focus_selection_and_copy_and_expose_accessibility() {
+    let content = text("initial");
+    let read_only = State::new(true);
+    let style_saw_read_only = Rc::new(Cell::new(false));
+    let observed = style_saw_read_only.clone();
+
+    struct ProbeStyle(Rc<Cell<bool>>);
+    impl TextFieldStyle for ProbeStyle {
+        fn make_body(&self, field: TextFieldConfiguration) -> View {
+            let observed = self.0.clone();
+
+            field.field().opacity(move || {
+                observed.set(field.is_read_only());
+
+                1.0
+            })
+        }
+    }
+
+    let mut window = field_in(
+        TextField::new("Code", content)
+            .read_only(move || read_only.get())
+            .into_view()
+            .text_field_style(ProbeStyle(observed))
+            .frame(160.0, 32.0),
+    );
+    window.frame();
+    window.relayout();
+
+    assert!(style_saw_read_only.get());
+
+    // Focusable via Tab, but does not accept IME text input while read-only.
+    window.press(Key::Tab);
+    window.frame();
+    assert!(window.focus.focused().is_some());
+    assert!(!window.focus.accepts_text_input());
+
+    // Accessibility exposes read_only = true, disabled = false, can_focus = true, can_set_value = false.
+    let access = access_of(&window, 200.0, 60.0);
+    let node = access
+        .nodes
+        .iter()
+        .find(|n| n.info.role == AccessRole::TextField)
+        .expect("TextField accessibility node");
+    assert!(node.info.read_only);
+    assert!(!node.info.disabled);
+    assert!(node.info.can_focus);
+    assert!(!node.info.can_set_value);
+
+    // Screen reader SetValue is rejected while read-only.
+    let mut set_value = AccessibilityAction::new(AccessibilityActionKind::SetValue);
+    set_value.text = "hacked".to_owned();
+    assert!(!perform_access_request(
+        &window.tree,
+        window.root,
+        &window.focus,
+        &access,
+        node.id,
+        &set_value,
+    ));
+    assert_eq!(content.get(), "initial");
+
+    // Selection and Copy work, while edits, paste, cut, IME, and undo are blocked.
+    primary(&mut window, 'A');
+    primary(&mut window, 'C');
+    assert_eq!(window.pad.written.borrow().as_slice(), ["initial"]);
+
+    type_(&mut window, "typed");
+    window.events.text_input(&TextInputEvent::Composition {
+        text: "pre".to_owned(),
+        cursor: 1,
+    });
+    window.frame();
+    key(&mut window, Key::Backspace, none());
+    key(&mut window, Key::Delete, none());
+    primary(&mut window, 'X');
+    *window.pad.content.borrow_mut() = Some("paste".to_owned());
+    primary(&mut window, 'V');
+    primary(&mut window, 'Z');
+    assert_eq!(content.get(), "initial");
+
+    // External binding updates still reflect in the field.
+    content.set("from app".to_owned());
+    window.frame();
+    primary(&mut window, 'A');
+    primary(&mut window, 'C');
+    assert_eq!(
+        window.pad.written.borrow().last().map(String::as_str),
+        Some("from app")
+    );
+
+    // Reactively switching read_only to false restores editing and accessibility can_set_value.
+    read_only.set(false);
+    window.frame();
+    assert!(!style_saw_read_only.get());
+    assert!(window.focus.accepts_text_input());
+
+    let access_after = access_of(&window, 200.0, 60.0);
+    let node_after = access_after
+        .nodes
+        .iter()
+        .find(|n| n.info.role == AccessRole::TextField)
+        .expect("TextField accessibility node");
+    assert!(!node_after.info.read_only);
+    assert!(node_after.info.can_set_value);
+
+    assert!(perform_access_request(
+        &window.tree,
+        window.root,
+        &window.focus,
+        &access_after,
+        node_after.id,
+        &set_value,
+    ));
+    window.frame();
+    assert_eq!(content.get(), "hacked");
+
+    // TextArea supports read_only as well.
+    let area_text = text("line1\nline2");
+    let mut area_window = Window::sized(
+        TextArea::new("Log", area_text)
+            .read_only(true)
+            .into_view()
+            .frame(160.0, 80.0),
+        200.0,
+        100.0,
+    );
+    area_window.press(Key::Tab);
+    area_window.frame();
+    key(&mut area_window, Key::Enter, none());
+    type_(&mut area_window, "nope");
+    primary(&mut area_window, 'A');
+    primary(&mut area_window, 'C');
+    assert_eq!(area_text.get(), "line1\nline2");
+    assert_eq!(
+        area_window.pad.written.borrow().as_slice(),
+        ["line1\nline2"]
+    );
+
+    let area_access = access_of(&area_window, 200.0, 100.0);
+    let area_node = area_access
+        .nodes
+        .iter()
+        .find(|n| n.info.role == AccessRole::TextArea)
+        .expect("TextArea accessibility node");
+    assert!(area_node.info.read_only);
+    assert!(!area_node.info.can_set_value);
+}
+
+#[test]
+fn selection_binding_tracks_user_edits_and_supports_programmatic_caret_and_select_all() {
+    let content = text("hello world");
+    let selection = State::new(TextSelection::range(0, 5));
+    let mut window = field_in(
+        TextField::new("Search", content)
+            .selection(selection)
+            .into_view()
+            .frame(160.0, 32.0),
+    );
+    window.frame();
+
+    // Initial selection binding (0..5) is applied; typing replaces "hello".
+    window
+        .focus
+        .focus(window.focus.first_focusable(window.root), false, false);
+    window.frame();
+    assert_eq!(selection.get(), TextSelection::range(0, 5));
+
+    type_(&mut window, "hi");
+    assert_eq!(content.get(), "hi world");
+    assert_eq!(selection.get(), TextSelection::caret(2));
+
+    // Backward selection via Shift+Left updates anchor and caret direction.
+    key(&mut window, Key::Left, shift());
+    assert_eq!(selection.get(), TextSelection::range(2, 1));
+
+    // Programmatic TextSelection::ALL selects all and writes back the clamped byte range.
+    selection.set(TextSelection::ALL);
+    window.frame();
+    assert_eq!(selection.get(), TextSelection::range(0, "hi world".len()));
+    primary(&mut window, 'C');
+    assert_eq!(window.pad.written.borrow().as_slice(), ["hi world"]);
+
+    // Programmatic caret + text update in the same frame applies selection to the new text.
+    selection.set(TextSelection::range(3, 7));
+    content.set("012abcd89".to_owned());
+    window.frame();
+    assert_eq!(selection.get(), TextSelection::range(3, 7));
+    type_(&mut window, "XY");
+    assert_eq!(content.get(), "012XY89");
+    assert_eq!(selection.get(), TextSelection::caret(5));
+
+    // Undo updates selection binding too.
+    primary(&mut window, 'Z');
+    assert_eq!(content.get(), "012abcd89");
+    assert_eq!(selection.get(), TextSelection::range(3, 7));
+
+    // Programmatic selection change cancels active IME composition cleanly.
+    window.events.text_input(&TextInputEvent::Composition {
+        text: "ime".to_owned(),
+        cursor: 2,
+    });
+    window.frame();
+    selection.set(TextSelection::caret(0));
+    window.frame();
+    type_(&mut window, "!");
+    assert_eq!(content.get(), "!01289");
+    assert_eq!(selection.get(), TextSelection::caret(1));
+}
+
+#[test]
+fn max_length_and_input_filter_apply_to_typing_paste_ime_and_accessibility() {
+    let content = text("");
+    let limit = State::new(5usize);
+    let mut window = field_in(
+        TextField::new("PIN", content)
+            .max_length(move || limit.get())
+            .on_input_filter(|edit| {
+                let digits: String = edit
+                    .replacement
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .collect();
+
+                (!digits.is_empty() || edit.replacement.is_empty()).then_some(digits)
+            })
+            .into_view()
+            .frame(160.0, 32.0),
+    );
+
+    click_in(&mut window, 12.0, 14.0);
+
+    // Typing non-digits is rejected.
+    type_(&mut window, "abc");
+    assert_eq!(content.get(), "");
+
+    // Typing valid digits works.
+    type_(&mut window, "12");
+    assert_eq!(content.get(), "12");
+
+    // Pasting filters out non-digits and truncates to max_length 5.
+    *window.pad.content.borrow_mut() = Some("x3y4z567".to_owned());
+    primary(&mut window, 'V');
+    assert_eq!(content.get(), "12345");
+
+    // IME composition preedit does not get rejected, and commit is filtered + truncated.
+    key(&mut window, Key::Backspace, none());
+    key(&mut window, Key::Backspace, none());
+    assert_eq!(content.get(), "123");
+
+    window.events.text_input(&TextInputEvent::Composition {
+        text: "あ".to_owned(),
+        cursor: 3,
+    });
+    window.frame();
+    type_(&mut window, "a9b8c7");
+    assert_eq!(content.get(), "12398");
+
+    // Undo restores cleanly.
+    primary(&mut window, 'Z');
+    assert_eq!(content.get(), "123");
+
+    // Accessibility SetValue also respects filter and max_length.
+    limit.set(4);
+    window.frame();
+    let access = access_of(&window, 200.0, 60.0);
+    let node = access
+        .nodes
+        .iter()
+        .find(|n| n.info.role == AccessRole::TextField)
+        .expect("TextField accessibility node");
+    let mut set_value = AccessibilityAction::new(AccessibilityActionKind::SetValue);
+    set_value.text = "q9w8e7r6t5".to_owned();
+    assert!(perform_access_request(
+        &window.tree,
+        window.root,
+        &window.focus,
+        &access,
+        node.id,
+        &set_value,
+    ));
+    window.frame();
+    assert_eq!(content.get(), "9876");
+
+    // TextArea supports max_length and on_input_filter as well.
+    let area_content = text("");
+    let mut area_window = Window::sized(
+        TextArea::new("Code", area_content)
+            .max_length(6usize)
+            .on_input_filter(|edit| Some(edit.replacement.to_ascii_uppercase()))
+            .into_view()
+            .frame(160.0, 80.0),
+        200.0,
+        100.0,
+    );
+    click_in(&mut area_window, 12.0, 14.0);
+    type_(&mut area_window, "ab\ncdefg");
+    assert_eq!(area_content.get(), "AB\nCDE");
+}
+
+#[test]
+fn builtin_context_menu_supports_standard_edit_actions_and_respects_modes_and_custom_menu() {
+    // 1. Standard editable TextField: Cut, Copy, Paste, Select All.
+    let content = text("hello world");
+    let selection = State::new(TextSelection::default());
+    let mut window = Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(
+                    TextField::new("Name", content)
+                        .selection(selection)
+                        .into_view()
+                        .frame(200.0, 34.0),
+                ),
+        ),
+        400.0,
+        300.0,
+    );
+    window.frame();
+    window.relayout();
+
+    // Empty selection + empty clipboard: Cut, Copy, Paste disabled; Select All enabled.
+    right_click(&mut window, 40.0, 16.0);
+    assert_eq!(
+        menu_item_labels(&window),
+        vec![
+            ("Cut".to_owned(), true),
+            ("Copy".to_owned(), true),
+            ("Paste".to_owned(), true),
+            ("Select All".to_owned(), false),
+        ]
+    );
+
+    // Click "Select All" (row index 3).
+    click_menu_row(&mut window, 3);
+    assert!(menu_rows(&window).is_empty());
+    assert_eq!(selection.get(), TextSelection::range(0, 11));
+
+    // Reopen via Shift+F10: now Cut and Copy are enabled.
+    key(&mut window, Key::Function(10), shift());
+    window.relayout();
+    window.changed();
+    assert_eq!(
+        menu_item_labels(&window),
+        vec![
+            ("Cut".to_owned(), false),
+            ("Copy".to_owned(), false),
+            ("Paste".to_owned(), true),
+            ("Select All".to_owned(), false),
+        ]
+    );
+
+    // Click "Copy" (row index 1).
+    click_menu_row(&mut window, 1);
+    assert_eq!(window.pad.written.borrow().as_slice(), ["hello world"]);
+    assert_eq!(content.get(), "hello world");
+
+    // Reopen via right-click: now Cut, Copy, Paste, Select All are all enabled. Click "Cut" (0).
+    right_click(&mut window, 40.0, 16.0);
+    assert_eq!(
+        menu_item_labels(&window),
+        vec![
+            ("Cut".to_owned(), false),
+            ("Copy".to_owned(), false),
+            ("Paste".to_owned(), false),
+            ("Select All".to_owned(), false),
+        ]
+    );
+    click_menu_row(&mut window, 0);
+    assert_eq!(content.get(), "");
+    assert_eq!(selection.get(), TextSelection::caret(0));
+
+    // Reopen and click "Paste" (row index 2): Select All is disabled while empty.
+    right_click(&mut window, 40.0, 16.0);
+    assert_eq!(
+        menu_item_labels(&window),
+        vec![
+            ("Cut".to_owned(), true),
+            ("Copy".to_owned(), true),
+            ("Paste".to_owned(), false),
+            ("Select All".to_owned(), true),
+        ]
+    );
+    click_menu_row(&mut window, 2);
+    assert_eq!(content.get(), "hello world");
+
+    // 2. Secure TextField: no Cut or Copy items in context menu.
+    let secret = text("hunter2");
+    let mut secure_window = Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(
+                    TextField::new("Password", secret)
+                        .secure(true)
+                        .into_view()
+                        .frame(200.0, 34.0),
+                ),
+        ),
+        400.0,
+        300.0,
+    );
+    *secure_window.pad.content.borrow_mut() = Some("!".to_owned());
+    secure_window.frame();
+    secure_window.relayout();
+    right_click(&mut secure_window, 40.0, 16.0);
+    assert_eq!(
+        menu_item_labels(&secure_window),
+        vec![
+            ("Paste".to_owned(), false),
+            ("Select All".to_owned(), false)
+        ]
+    );
+    click_menu_row(&mut secure_window, 0);
+    assert_eq!(secret.get(), "hunter2!");
+
+    // 3. Read-only TextArea: no Cut or Paste items; Copy and Select All work.
+    let readonly_text = text("read me");
+    let mut readonly_window = Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(
+                    TextArea::new("Notes", readonly_text)
+                        .read_only(true)
+                        .into_view()
+                        .frame(200.0, 80.0),
+                ),
+        ),
+        400.0,
+        300.0,
+    );
+    readonly_window.frame();
+    readonly_window.relayout();
+    readonly_window.press(Key::Tab);
+    readonly_window.frame();
+    right_click(&mut readonly_window, 40.0, 20.0);
+    assert_eq!(
+        menu_item_labels(&readonly_window),
+        vec![("Copy".to_owned(), false), ("Select All".to_owned(), false)]
+    );
+    click_menu_row(&mut readonly_window, 0);
+    assert_eq!(readonly_window.pad.written.borrow().as_slice(), ["read me"]);
+
+    // 4. Explicit user `.context_menu(...)` outside TextField is NOT clobbered.
+    let custom_ran = Rc::new(Cell::new(false));
+    let flag = custom_ran.clone();
+    let custom_text = text("custom");
+    let mut custom_window = Window::sized(
+        window_layer(
+            ZStack::new()
+                .alignment(Alignment::TOP_LEADING)
+                .child(common::square().frame(400.0, 300.0))
+                .child(
+                    TextField::new("Name", custom_text)
+                        .into_view()
+                        .frame(200.0, 34.0)
+                        .context_menu(move || {
+                            let flag = flag.clone();
+
+                            Menu::new()
+                                .child(MenuItem::new("Custom Action", move || flag.set(true)))
+                                .into_view()
+                        }),
+                ),
+        ),
+        400.0,
+        300.0,
+    );
+    custom_window.frame();
+    custom_window.relayout();
+    right_click(&mut custom_window, 40.0, 16.0);
+    assert_eq!(
+        menu_item_labels(&custom_window),
+        vec![("Custom Action".to_owned(), false)]
+    );
+    click_menu_row(&mut custom_window, 0);
+    assert!(custom_ran.get());
+
+    // Shift+F10 also opens the user's custom context menu, not the built-in one.
+    custom_window.press(Key::Tab);
+    custom_window.frame();
+    key(&mut custom_window, Key::Function(10), shift());
+    custom_window.relayout();
+    custom_window.changed();
+    assert_eq!(
+        menu_item_labels(&custom_window),
+        vec![("Custom Action".to_owned(), false)]
+    );
+}
+
+#[test]
+fn scroll_to_caret_reveals_active_caret_inside_enclosing_scroll_views() {
+    set_frame_time(0.0);
+
+    // 1. Tall TextArea inside a vertical ScrollView: moving caret down and typing reveals caret.
+    let lines: String = (0..20)
+        .map(|i| format!("Line {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let area_text = text(&lines);
+    let area_sel = State::new(TextSelection::caret(0));
+    let mut window = Window::sized(
+        ScrollView::new(
+            TextArea::new("Notes", area_text)
+                .selection(area_sel)
+                .into_view()
+                .frame(200.0, 440.0),
+        ),
+        220.0,
+        100.0,
+    );
+
+    click_in(&mut window, 20.0, 14.0);
+    window.relayout();
+    assert_eq!(scroll_offsets(&window)[0].y, 0.0);
+
+    // Move caret down 15 lines (past the 100pt viewport).
+    for _ in 0..15 {
+        key(&mut window, Key::Down, none());
+    }
+    window.relayout();
+    set_frame_time(1.0);
+
+    let scrolled_down = scroll_offsets(&window)[0].y;
+    assert!(
+        scrolled_down > 200.0,
+        "expected ScrollView to scroll down to reveal caret on line 15, got {scrolled_down}"
+    );
+
+    // Move back to the top with Primary+Home and verify ScrollView scrolls back up.
+    key(&mut window, Key::Home, primary_modifier());
+    window.relayout();
+    set_frame_time(2.0);
+    assert!(
+        scroll_offsets(&window)[0].y < 5.0,
+        "expected ScrollView to scroll back to top, got {:?}",
+        scroll_offsets(&window)[0]
+    );
+
+    // Programmatic selection jump to the end reveals the caret at the bottom too.
+    area_sel.set(TextSelection::caret(area_text.get().len()));
+    window.frame();
+    window.relayout();
+    set_frame_time(3.0);
+    assert!(
+        scroll_offsets(&window)[0].y > 250.0,
+        "expected programmatic caret move to reveal bottom line, got {:?}",
+        scroll_offsets(&window)[0]
+    );
+
+    // 2. Single-line TextField scrolled out of sight by mouse wheel: typing reveals it again.
+    let field_text = text("hello");
+    let mut form = Window::sized(
+        ScrollView::new(
+            VStack::new()
+                .spacing(0.0)
+                .child(
+                    TextField::new("Top", field_text)
+                        .into_view()
+                        .frame(180.0, 34.0),
+                )
+                .child(common::square().frame(180.0, 300.0)),
+        ),
+        200.0,
+        100.0,
+    );
+    click_in(&mut form, 20.0, 14.0);
+    form.relayout();
+
+    // Scroll the outer ScrollView down so the focused TextField is off the top edge.
+    let mut wheel = ScrollEvent::new(Point::new(20.0, 20.0), 0.0, 200.0);
+    wheel.precise = true;
+    form.events.scroll(wheel);
+    form.frame();
+    assert!(scroll_offsets(&form)[0].y > 150.0);
+
+    // Typing a character brings the focused TextField's caret back into view.
+    type_(&mut form, "!");
+    form.relayout();
+    set_frame_time(4.0);
+    assert_eq!(field_text.get(), "!hello");
+    assert!(
+        scroll_offsets(&form)[0].y < 5.0,
+        "expected typing to reveal off-screen TextField caret, got {:?}",
+        scroll_offsets(&form)[0]
+    );
+
+    // 3. Wide unconstrained TextField inside a horizontal ScrollView reveals caret horizontally.
+    let wide_text = text("");
+    let mut horizontal = Window::sized(
+        ScrollView::new(TextField::new("", wide_text)).axes(ScrollAxes::Horizontal),
+        120.0,
+        50.0,
+    );
+    click_in(&mut horizontal, 15.0, 18.0);
+    type_(
+        &mut horizontal,
+        "a very long horizontal text that overflows the scroll viewport width",
+    );
+    horizontal.relayout();
+    set_frame_time(5.0);
+    assert!(
+        scroll_offsets(&horizontal)[0].x > 100.0,
+        "expected horizontal ScrollView to reveal caret, got {:?}",
+        scroll_offsets(&horizontal)[0]
+    );
+
+    set_frame_time(0.0);
 }

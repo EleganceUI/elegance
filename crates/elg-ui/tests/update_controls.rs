@@ -12,8 +12,8 @@ use elg_ui::{
     AccessRole, AccessTree, Button, Checkbox, ColorPicker, ComboBox, DisclosureGroup, ElementId,
     ForEach, IntoView, KeyEvent, KeyKind, Link, NumberInput, Picker, PointerKind, Progress, Prop,
     RangeSlider, Rectangle, SelectionExt, Separator, ShapeExt, Slider, Stepper, Tab, TabView,
-    Table, TableColumn, TableWidth, Text, TextArea, TextField, TextInputEvent, Toggle, VStack,
-    View, ViewExt, ZStack, build_accessibility_tree, window_layer,
+    Table, TableColumn, TableWidth, Text, TextArea, TextField, TextInputEvent, TextSelection,
+    Toggle, VStack, View, ViewExt, ZStack, build_accessibility_tree, window_layer,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -245,6 +245,127 @@ fn text_area_preserves_focus_and_multiline_editing_across_updates() {
     type_text(&mut window, "!");
     refresh(&mut window);
     assert_eq!(text.get(), "line1\nline2!");
+}
+
+#[test]
+fn text_field_and_text_area_update_read_only_selection_max_length_and_filter_in_place() {
+    let version = State::new(0_u32);
+    let text = State::new("ab".to_owned());
+    let sel_a = State::new(TextSelection::caret(2));
+    let sel_b = State::new(TextSelection::range(0, 2));
+
+    let mut window = updatable(version, 260.0, 80.0, move |v| {
+        let mut field = TextField::new("Code", text)
+            .read_only(v == 1)
+            .selection(if v < 2 { sel_a } else { sel_b })
+            .max_length(if v < 2 { 4usize } else { 6usize });
+
+        if v == 0 {
+            field = field.on_input_filter(|edit| {
+                let digits: String = edit
+                    .replacement
+                    .chars()
+                    .filter(char::is_ascii_digit)
+                    .collect();
+
+                (!digits.is_empty() || edit.replacement.is_empty()).then_some(digits)
+            });
+        } else if v >= 2 {
+            field = field.on_input_filter(|edit| Some(edit.replacement.to_ascii_uppercase()));
+        }
+
+        field.into_view()
+    });
+
+    let field_id = first_row(&window);
+    let editor_id = find_by_name(&window, field_id, "TextEditor").expect("TextEditor mounted");
+
+    window.click(100.0, 14.0);
+    refresh(&mut window);
+    assert_eq!(window.focus.focused(), Some(field_id));
+
+    // Version 0: digits-only filter + max_length 4.
+    type_text(&mut window, "x1y2z3");
+    refresh(&mut window);
+    assert_eq!(text.get(), "ab12");
+    assert_eq!(sel_a.get(), TextSelection::caret(4));
+
+    // Version 1: read_only = true in place; focus and element IDs preserved, typing blocked.
+    version.set(1);
+    refresh(&mut window);
+    assert_eq!(first_row(&window), field_id);
+    assert_eq!(
+        find_by_name(&window, field_id, "TextEditor"),
+        Some(editor_id)
+    );
+    assert_eq!(window.focus.focused(), Some(field_id));
+    assert!(!window.focus.accepts_text_input());
+
+    type_text(&mut window, "9");
+    refresh(&mut window);
+    assert_eq!(text.get(), "ab12");
+
+    // Version 2: read_only = false, selection switches to sel_b (0..2), max_length 6, uppercase filter.
+    version.set(2);
+    refresh(&mut window);
+    assert_eq!(first_row(&window), field_id);
+    assert_eq!(
+        find_by_name(&window, field_id, "TextEditor"),
+        Some(editor_id)
+    );
+    assert_eq!(window.focus.focused(), Some(field_id));
+    assert!(window.focus.accepts_text_input());
+
+    // Replaces 0..2 ("ab") with uppercase "cd" -> "CD12", and sel_b updates to caret(2).
+    type_text(&mut window, "cd");
+    refresh(&mut window);
+    assert_eq!(text.get(), "CD12");
+    assert_eq!(sel_b.get(), TextSelection::caret(2));
+
+    // TextArea updates read_only, max_length, and on_input_filter in place too.
+    let area_version = State::new(0_u32);
+    let area_text = State::new(String::new());
+    let mut area_window = updatable(area_version, 260.0, 120.0, move |v| {
+        TextArea::new("Notes", area_text)
+            .read_only(v == 1)
+            .max_length(if v == 0 { 3usize } else { 5usize })
+            .on_input_filter(move |edit| {
+                if v == 0 {
+                    Some(edit.replacement.to_ascii_lowercase())
+                } else {
+                    Some(edit.replacement.to_ascii_uppercase())
+                }
+            })
+            .into_view()
+            .frame(240.0, 90.0)
+    });
+
+    let area_id = find_by_name(&area_window, area_window.root, "TextField").expect("TextArea");
+    area_window.click(20.0, 16.0);
+    refresh(&mut area_window);
+    type_text(&mut area_window, "ABCD");
+    refresh(&mut area_window);
+    assert_eq!(area_text.get(), "abc");
+
+    area_version.set(1);
+    refresh(&mut area_window);
+    assert_eq!(
+        find_by_name(&area_window, area_window.root, "TextField"),
+        Some(area_id)
+    );
+    type_text(&mut area_window, "Z");
+    refresh(&mut area_window);
+    assert_eq!(area_text.get(), "abc");
+
+    area_version.set(2);
+    refresh(&mut area_window);
+    assert_eq!(
+        find_by_name(&area_window, area_window.root, "TextField"),
+        Some(area_id)
+    );
+    type_text(&mut area_window, "xyz");
+    refresh(&mut area_window);
+    assert_eq!(area_text.get(), "abcXY");
 }
 
 #[test]
