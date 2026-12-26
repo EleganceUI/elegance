@@ -1,119 +1,30 @@
 //! The slider: a value in a range picked by dragging a thumb along a track, or with the keys. A
 //! style draws its three parts, which the slider places itself.
 
-use crate::controls::control::{IntoBinding, length_here, shadow_here};
+use crate::controls::control::{IntoBinding, length_here};
+use crate::controls::slider_core::{
+    SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
+    track_span,
+};
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
-use crate::environment::prop::Number;
-use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
+use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, InControlKey};
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
-    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, contains,
 };
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
 use crate::graphics::paint::DisplayList;
-use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
-use crate::layout::modifiers::{FrameOptions, ViewExt};
-use crate::stacks::ZStack;
-use crate::styles::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, PointerButton, PointerSource};
+use elg_paint::Color;
 use elg_reactive::{Binding, State, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-/// The values a slider goes between, made usable: a minimum, a maximum above it, and a step that is
-/// zero for none.
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Range {
-    min: f32,
-    max: f32,
-    step: f32,
-}
-
-impl Range {
-    /// The range for what the app gave. What is not a number, or a maximum that is not above the
-    /// minimum, is replaced: the minimum by 0, the maximum by the minimum plus 1, a step by none.
-    fn new(min: f32, max: f32, step: f32) -> Self {
-        // Far enough in from the ends of what a float holds that the length of the range is a number.
-        let limit = f32::MAX / 4.0;
-        let min = if min.is_finite() {
-            min.clamp(-limit, limit)
-        } else {
-            0.0
-        };
-        let max = if max.is_finite() && max > min {
-            max.min(limit)
-        } else {
-            min + 1.0
-        };
-
-        // Where adding 1 changes nothing, the next number is the end.
-        let max = if max > min { max } else { next_above(min) };
-        let step = if step.is_finite() && step > 0.0 {
-            step
-        } else {
-            0.0
-        };
-
-        Self { min, max, step }
-    }
-
-    /// Where `value` is in the range, from 0 to 1.
-    fn fraction(&self, value: f32) -> f32 {
-        let fraction = (value - self.min) / (self.max - self.min);
-
-        if fraction.is_nan() {
-            0.0
-        } else {
-            fraction.clamp(0.0, 1.0)
-        }
-    }
-
-    /// `value` on a step, counted from the minimum, and inside the range.
-    fn settle(&self, value: f32) -> f32 {
-        if value.is_nan() {
-            return self.min;
-        }
-
-        let value = if self.step > 0.0 {
-            self.min + ((value - self.min) / self.step).round() * self.step
-        } else {
-            value
-        };
-
-        value.clamp(self.min, self.max)
-    }
-
-    /// What an arrow key moves: the step, or a twentieth of the range.
-    fn increment(&self) -> f32 {
-        if self.step > 0.0 {
-            self.step
-        } else {
-            (self.max - self.min) / 20.0
-        }
-    }
-
-    /// What Page Up and Page Down move: a tenth of the range, and not less than an increment.
-    fn page(&self) -> f32 {
-        self.increment().max((self.max - self.min) / 10.0)
-    }
-}
-
-/// The smallest number above `value`, which is a finite one.
-fn next_above(value: f32) -> f32 {
-    let bits = value.to_bits();
-
-    f32::from_bits(if value >= 0.0 { bits + 1 } else { bits - 1 })
-}
 
 /// What a [`SliderStyle`] draws its parts from: where the value is and the state of the slider. The
 /// reads are tracked, so use them in reactive arguments; the parts are made once.
@@ -171,27 +82,14 @@ pub trait SliderStyle: 'static {
     fn make_thumb(&self, slider: SliderConfiguration) -> View;
 }
 
-/// A style of sliders as the environment holds it.
-#[derive(Clone)]
-pub struct AnySliderStyle(Rc<dyn SliderStyle>);
-
-impl AnySliderStyle {
-    pub fn new(style: impl SliderStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the sliders below, which is read when a slider is made.
-pub struct SliderStyleKey;
-
-impl EnvironmentKey for SliderStyleKey {
-    type Value = AnySliderStyle;
-
-    const NAME: &'static str = "elg.slider_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnySliderStyle {
-        AnySliderStyle::new(KnobSliderStyle::new())
-    }
+crate::environment::define_style_key! {
+    any = AnySliderStyle,
+    key = SliderStyleKey,
+    trait = SliderStyle,
+    name = "elg.slider_style",
+    default = KnobSliderStyle::new(),
+    any_doc = "A style of sliders as the environment holds it.",
+    key_doc = "The style of the sliders below, which is read when a slider is made.",
 }
 
 /// The style of the sliders inside a view.
@@ -328,11 +226,11 @@ impl SliderNode {
     }
 
     /// The range the app gives now, as a prop.
-    fn range(&self) -> Prop<Range> {
+    fn range(&self) -> Prop<SliderRange> {
         let (min, max, step) = (self.min.clone(), self.max.clone(), self.step.clone());
 
         Prop::from_environment(move |environment| {
-            Range::new(
+            SliderRange::new(
                 min.get(environment),
                 max.get(environment),
                 step.get(environment),
@@ -382,15 +280,16 @@ impl ViewNode for SliderNode {
         let shared = Rc::new(Shared::default());
         let shared_for_access = shared.clone();
         let handler: HandlerRef = Rc::new(RefCell::new(SliderHandler {
-            value: self.value,
-            on_editing_changed: self.on_editing_changed.clone(),
-            environment: environment.clone(),
-            shared: shared.clone(),
-            pressed,
-            hovered,
-            focused,
-            dragging: false,
-            touch_pending: None,
+            state: SliderState {
+                value: self.value,
+                on_editing_changed: self.on_editing_changed.clone(),
+                environment: environment.clone(),
+                shared: shared.clone(),
+                pressed,
+                hovered,
+                focused,
+            },
+            drag: SliderDrag::default(),
         }));
         let focus = untrack(|| Ring::focus_of(&environment));
         let id = context.tree().insert(SliderElement {
@@ -434,7 +333,7 @@ impl SliderNode {
         &self,
         context: &LowerContext,
         id: ElementId,
-        range: Prop<Range>,
+        range: Prop<SliderRange>,
         fraction: Rc<dyn Fn() -> f32>,
     ) {
         // The range first, so that the first fraction is inside it.
@@ -503,7 +402,7 @@ impl SliderNode {
 
 /// What the element and its handler both need: the handler is given the frame and nothing else.
 struct Shared {
-    range: Cell<Range>,
+    range: Cell<SliderRange>,
     /// The width of the thumb, from the last arrangement.
     thumb_width: Cell<f32>,
 }
@@ -511,7 +410,7 @@ struct Shared {
 impl Default for Shared {
     fn default() -> Self {
         Self {
-            range: Cell::new(Range::new(0.0, 1.0, 0.0)),
+            range: Cell::new(SliderRange::new(0.0, 1.0, 0.0)),
             thumb_width: Cell::new(0.0),
         }
     }
@@ -597,8 +496,7 @@ impl ElementKind for SliderElement {
         self.shared.thumb_width.set(thumb_size.width);
 
         let center_y = bounds.y + bounds.height / 2.0;
-        let start = bounds.x + thumb_size.width / 2.0;
-        let length = (bounds.width - thumb_size.width).max(1.0);
+        let (start, length) = track_span(bounds, thumb_size.width);
 
         let along = ProposedSize {
             width: Some(length),
@@ -656,7 +554,7 @@ impl ElementKind for SliderElement {
     }
 }
 
-struct SliderHandler {
+struct SliderState {
     value: Binding<f32>,
     on_editing_changed: Option<Rc<dyn Fn(bool)>>,
     environment: EnvironmentValues,
@@ -664,170 +562,58 @@ struct SliderHandler {
     pressed: State<bool>,
     hovered: State<bool>,
     focused: State<bool>,
-    dragging: bool,
-    touch_pending: Option<Point>,
 }
 
-impl SliderHandler {
+impl SliderState {
     fn enabled(&self) -> bool {
         untrack(|| !self.environment.get::<DisabledKey>())
-    }
-
-    fn editing(&self, editing: bool) {
-        if let Some(action) = &self.on_editing_changed {
-            action(editing);
-        }
     }
 
     /// Writes `value`, on a step and inside the range.
     fn write(&self, value: f32) {
         self.value.set(self.shared.range.get().settle(value));
     }
+}
 
-    /// Writes the value for a pointer at `x`, in the window.
-    fn write_at(&self, x: f32, frame: Rect) {
-        let range = self.shared.range.get();
-        let thumb = self.shared.thumb_width.get();
-        let start = frame.x + thumb / 2.0;
-        let length = (frame.width - thumb).max(1.0);
-        let fraction = ((x - start) / length).clamp(0.0, 1.0);
-        let fraction = if fraction.is_nan() { 0.0 } else { fraction };
-
-        self.write(range.min + fraction * (range.max - range.min));
+impl SliderDragHooks<()> for SliderState {
+    fn enabled(&self) -> bool {
+        SliderState::enabled(self)
     }
 
-    fn end_drag(&mut self) {
-        self.pressed.set(false);
+    fn pick_target(&self, _: f32, _: Rect) {}
 
-        if std::mem::take(&mut self.dragging) {
-            self.editing(false);
+    fn on_activate(&self, _: ()) {}
+
+    fn on_pressed(&self, target: Option<()>) {
+        self.pressed.set(target.is_some());
+    }
+
+    fn on_editing(&self, editing: bool) {
+        if let Some(action) = &self.on_editing_changed {
+            action(editing);
         }
     }
+
+    fn write_at(&self, _: (), x: f32, frame: Rect) {
+        let range = self.shared.range.get();
+        let fraction = fraction_for_x(x, frame, self.shared.thumb_width.get());
+
+        self.write(range.value_at(fraction));
+    }
+}
+
+struct SliderHandler {
+    state: SliderState,
+    drag: SliderDrag<()>,
 }
 
 impl EventHandler for SliderHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
-        if event.kind == PointerKind::Cancel {
-            self.touch_pending = None;
-            self.end_drag();
-
-            return EventResult::consumed();
-        }
-
-        if event.button != PointerButton::Left {
-            return EventResult::NONE;
-        }
-
-        match event.kind {
-            PointerKind::Down => {
-                if !self.enabled() {
-                    return EventResult {
-                        consumed: true,
-                        cancellable: true,
-                        ..EventResult::NONE
-                    };
-                }
-
-                // On touch, defer mutation until horizontal drag locks or release (tap), so a
-                // vertical touch scroll starting over the slider does not jump its value.
-                if event.source == PointerSource::Touch {
-                    self.touch_pending = Some(event.window_location);
-
-                    return EventResult {
-                        consumed: true,
-                        redraw: false,
-                        cancellable: true,
-                    };
-                }
-
-                // A press while one is down, as when its release was lost, goes on the same drag.
-                if !std::mem::replace(&mut self.dragging, true) {
-                    self.editing(true);
-                }
-
-                self.pressed.set(true);
-                self.write_at(event.location.x, frame);
-
-                // It follows the pointer itself, so gestures around it cannot take the press.
-                EventResult {
-                    consumed: true,
-                    redraw: true,
-                    cancellable: false,
-                }
-            }
-            PointerKind::Move => {
-                if let Some(start) = self.touch_pending {
-                    if !self.enabled() {
-                        self.touch_pending = None;
-
-                        return EventResult::consumed();
-                    }
-
-                    let dx = event.window_location.x - start.x;
-                    let dy = event.window_location.y - start.y;
-
-                    if dx.abs() < 6.0 || dx.abs() < dy.abs() {
-                        return EventResult {
-                            consumed: true,
-                            redraw: false,
-                            cancellable: true,
-                        };
-                    }
-
-                    self.touch_pending = None;
-                    self.dragging = true;
-                    self.editing(true);
-                    self.pressed.set(true);
-                    self.write_at(event.location.x, frame);
-
-                    return EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
-                    };
-                }
-
-                if !self.dragging {
-                    return EventResult::NONE;
-                }
-
-                self.write_at(event.location.x, frame);
-
-                EventResult {
-                    consumed: true,
-                    redraw: true,
-                    cancellable: false,
-                }
-            }
-            PointerKind::Up => {
-                if self.touch_pending.take().is_some() {
-                    if self.enabled() && contains(frame, event.location) {
-                        self.editing(true);
-                        self.write_at(event.location.x, frame);
-                        self.editing(false);
-                    }
-
-                    return EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
-                    };
-                }
-
-                self.end_drag();
-
-                EventResult {
-                    consumed: true,
-                    redraw: true,
-                    cancellable: false,
-                }
-            }
-            _ => EventResult::NONE,
-        }
+        self.drag.handle_pointer(event, frame, &self.state)
     }
 
     fn hover(&mut self, inside: bool) -> EventResult {
-        self.hovered.set(inside);
+        self.state.hovered.set(inside);
 
         EventResult::NONE
     }
@@ -838,35 +624,27 @@ impl EventHandler for SliderHandler {
     }
 
     fn focus(&mut self, focused: bool) -> EventResult {
-        self.focused.set(focused);
+        self.state.focused.set(focused);
 
         EventResult::NONE
     }
 
     fn focusable(&self) -> bool {
-        self.enabled()
+        self.state.enabled()
     }
 
     fn key(&mut self, event: &KeyEvent) -> EventResult {
-        if event.kind != KeyKind::Down || !self.enabled() {
+        if event.kind != KeyKind::Down || !self.state.enabled() {
             return EventResult::NONE;
         }
 
-        let range = self.shared.range.get();
-        let now = untrack(|| self.value.get());
-        let now = if now.is_nan() { range.min } else { now };
-
-        let target = match event.key {
-            Key::Left | Key::Down => now - range.increment(),
-            Key::Right | Key::Up => now + range.increment(),
-            Key::PageDown => now - range.page(),
-            Key::PageUp => now + range.page(),
-            Key::Home => range.min,
-            Key::End => range.max,
-            _ => return EventResult::NONE,
+        let range = self.state.shared.range.get();
+        let now = untrack(|| self.state.value.get());
+        let Some(target) = range.key_target(now, event.key) else {
+            return EventResult::NONE;
         };
 
-        self.write(target);
+        self.state.write(target);
 
         EventResult {
             consumed: true,
@@ -927,110 +705,34 @@ impl KnobSliderStyle {
         self.track_thickness
             .unwrap_or_else(|| length_here("classic.size.slider.track_thickness"))
     }
-
-    /// A knob, with the shadow or without it.
-    fn knob(&self, slider: &SliderConfiguration, shadow: bool) -> View {
-        let size = self
-            .knob_size
-            .unwrap_or_else(|| length_here("classic.size.slider.knob"));
-        let state = slider.clone();
-        let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
-            let base = environment.token_colour("classic.color.slider.knob");
-
-            ShapeStyle::Color(if !state.is_enabled() {
-                environment.color(ThemeColor::SurfaceRaised)
-            } else if state.is_pressed() {
-                base.mix(
-                    Color::BLACK,
-                    environment.token_opacity("classic.opacity.pressed.slider.knob"),
-                )
-            } else if state.is_hovered() {
-                base.mix(
-                    environment.get::<TintKey>(),
-                    environment.token_opacity("classic.opacity.hover.slider.knob"),
-                )
-            } else {
-                base
-            })
-        });
-        let outline = Prop::from_environment(|environment: &EnvironmentValues| {
-            environment
-                .color(ThemeColor::Outline)
-                .with_opacity(environment.token_opacity("classic.opacity.border.slider_knob"))
-        });
-        let knob = Shape::circle()
-            .fill(fill)
-            .into_view()
-            .overlay(
-                Shape::circle().stroke_border(outline, length_here("classic.border.slider.knob")),
-            )
-            .frame(size, size);
-
-        if shadow {
-            knob.shadow(shadow_here("classic.shadow.slider.knob"))
-        } else {
-            knob
-        }
-    }
 }
 
 impl SliderStyle for KnobSliderStyle {
     fn make_track(&self, _: SliderConfiguration) -> View {
-        let color = self
-            .track
-            .clone()
-            .unwrap_or_else(|| ThemeColor::Outline.into_prop());
-
-        Shape::capsule()
-            .fill(Prop::from_environment(
-                move |environment: &EnvironmentValues| ShapeStyle::Color(color.get(environment)),
-            ))
-            .into_view()
-            .frame_with(|_| FrameOptions {
-                height: Some(self.thickness()),
-                ..FrameOptions::default()
-            })
+        knob_track(self.track.clone(), self.thickness())
     }
 
     fn make_fill(&self, slider: SliderConfiguration) -> View {
-        let color = self.fill.clone();
-
-        Shape::capsule()
-            .fill(Prop::from_environment(
-                move |environment: &EnvironmentValues| {
-                    let base = match &color {
-                        Some(color) => color.get(environment),
-                        None => environment.get::<TintKey>(),
-                    };
-
-                    ShapeStyle::Color(if slider.is_enabled() {
-                        base
-                    } else {
-                        base.with_opacity(
-                            environment.token_opacity("classic.opacity.disabled.slider.fill"),
-                        )
-                    })
-                },
-            ))
-            .into_view()
-            .frame_with(|_| FrameOptions {
-                height: Some(self.thickness()),
-                ..FrameOptions::default()
-            })
+        knob_fill(
+            self.fill.clone(),
+            self.thickness(),
+            Rc::new(move || slider.is_enabled()),
+        )
     }
 
     /// Two knobs on one another, of which the one with the shadow shows while enabled and the one
     /// without while disabled.
     fn make_thumb(&self, slider: SliderConfiguration) -> View {
-        let (enabled, disabled) = (slider.clone(), slider.clone());
+        let size = self
+            .knob_size
+            .unwrap_or_else(|| length_here("classic.size.slider.knob"));
+        let (enabled, pressed, hovered) = (slider.clone(), slider.clone(), slider);
 
-        ZStack::new()
-            .child(self.knob(&slider, true).opacity(Prop::from_fn(move || {
-                if enabled.is_enabled() { 1.0 } else { 0.0 }
-            })))
-            .child(self.knob(&slider, false).opacity(Prop::from_fn(move || {
-                if disabled.is_enabled() { 0.0 } else { 1.0 }
-            })))
-            .into_view()
+        knob_thumb(
+            size,
+            Rc::new(move || enabled.is_enabled()),
+            Rc::new(move || pressed.is_pressed()),
+            Rc::new(move || hovered.is_hovered()),
+        )
     }
 }

@@ -203,3 +203,42 @@ impl<K: EnvironmentKey> Clone for Environment<K> {
         }
     }
 }
+
+/// Defines a type-erased style wrapper (`Any*Style`) and its [`EnvironmentKey`] (`*StyleKey`).
+macro_rules! define_style_key {
+    (
+        any = $any:ident,
+        key = $key:ident,
+        trait = $trait:ident,
+        name = $name:literal,
+        default = $default:expr,
+        any_doc = $any_doc:literal,
+        key_doc = $key_doc:literal $(,)?
+    ) => {
+        #[doc = $any_doc]
+        #[derive(Clone)]
+        pub struct $any(pub(crate) ::std::rc::Rc<dyn $trait>);
+
+        #[crate::dot_helpers]
+        impl $any {
+            pub fn new(style: impl $trait) -> Self {
+                Self(::std::rc::Rc::new(style))
+            }
+        }
+
+        #[doc = $key_doc]
+        pub struct $key;
+
+        impl $crate::environment::EnvironmentKey for $key {
+            type Value = $any;
+
+            const NAME: &'static str = $name;
+
+            fn default_value(_: &$crate::environment::EnvironmentValues) -> $any {
+                $any::new($default)
+            }
+        }
+    };
+}
+
+pub(crate) use define_style_key;

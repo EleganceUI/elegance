@@ -543,27 +543,14 @@ pub trait RowStyle: 'static {
     fn make_body(&self, row: RowConfiguration) -> View;
 }
 
-/// A style of rows as the environment holds it.
-#[derive(Clone)]
-pub struct AnyRowStyle(Rc<dyn RowStyle>);
-
-impl AnyRowStyle {
-    pub fn new(style: impl RowStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the selectable rows below, which is read when a row is made.
-pub struct RowStyleKey;
-
-impl EnvironmentKey for RowStyleKey {
-    type Value = AnyRowStyle;
-
-    const NAME: &'static str = "elg.row_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyRowStyle {
-        AnyRowStyle::new(HighlightRowStyle::default())
-    }
+crate::environment::define_style_key! {
+    any = AnyRowStyle,
+    key = RowStyleKey,
+    trait = RowStyle,
+    name = "elg.row_style",
+    default = HighlightRowStyle::default(),
+    any_doc = "A style of rows as the environment holds it.",
+    key_doc = "The style of the selectable rows below, which is read when a row is made.",
 }
 
 /// Whether the row that a view is in is selected.

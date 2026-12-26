@@ -4,9 +4,9 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::IntoLabel;
 use crate::controls::control::{ControlState, lower_control};
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::PointerStyle;
 use crate::events::callback;
 use crate::events::handlers::EventExt;
@@ -62,27 +62,14 @@ pub trait LinkStyle: 'static {
     fn make_body(&self, link: LinkConfiguration) -> View;
 }
 
-/// A style of links as the environment holds it.
-#[derive(Clone)]
-pub struct AnyLinkStyle(Rc<dyn LinkStyle>);
-
-impl AnyLinkStyle {
-    pub fn new(style: impl LinkStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the links below, which is read when a link is made.
-pub struct LinkStyleKey;
-
-impl EnvironmentKey for LinkStyleKey {
-    type Value = AnyLinkStyle;
-
-    const NAME: &'static str = "elg.link_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyLinkStyle {
-        AnyLinkStyle::new(DefaultLinkStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyLinkStyle,
+    key = LinkStyleKey,
+    trait = LinkStyle,
+    name = "elg.link_style",
+    default = DefaultLinkStyle,
+    any_doc = "A style of links as the environment holds it.",
+    key_doc = "The style of the links below, which is read when a link is made.",
 }
 
 /// The style of the links inside a view.

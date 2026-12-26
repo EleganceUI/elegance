@@ -3,9 +3,9 @@
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::controls::control::{IntoBinding, length_here};
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
 use crate::events::target::{EventBinding, HandlerRef};
@@ -96,27 +96,14 @@ pub trait NumberInputStyle: 'static {
     fn make_body(&self, input: NumberInputConfiguration) -> View;
 }
 
-/// A style of number inputs as the environment holds it.
-#[derive(Clone)]
-pub struct AnyNumberInputStyle(Rc<dyn NumberInputStyle>);
-
-impl AnyNumberInputStyle {
-    pub fn new(style: impl NumberInputStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the number inputs below, which is read when one is made.
-pub struct NumberInputStyleKey;
-
-impl EnvironmentKey for NumberInputStyleKey {
-    type Value = AnyNumberInputStyle;
-
-    const NAME: &'static str = "elg.number_input_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyNumberInputStyle {
-        AnyNumberInputStyle::new(BoxNumberInputStyle::new())
-    }
+crate::environment::define_style_key! {
+    any = AnyNumberInputStyle,
+    key = NumberInputStyleKey,
+    trait = NumberInputStyle,
+    name = "elg.number_input_style",
+    default = BoxNumberInputStyle::new(),
+    any_doc = "A style of number inputs as the environment holds it.",
+    key_doc = "The style of the number inputs below, which is read when one is made.",
 }
 
 /// The style of the number inputs inside a view.

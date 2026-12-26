@@ -5,7 +5,6 @@ use crate::controls::button::{Button, ButtonExt, PlainButtonStyle};
 use crate::controls::separator::Separator;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::floating::tooltip::TooltipExt;
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::icon::{Icon, icon};
@@ -58,27 +57,14 @@ pub trait NavigationStackStyle: 'static {
     fn make_body(&self, stack: NavigationStackConfiguration) -> View;
 }
 
-/// A style of navigation stacks as the environment holds it.
-#[derive(Clone)]
-pub struct AnyNavigationStackStyle(pub(crate) Rc<dyn NavigationStackStyle>);
-
-impl AnyNavigationStackStyle {
-    pub fn new(style: impl NavigationStackStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the navigation stacks below.
-pub struct NavigationStackStyleKey;
-
-impl EnvironmentKey for NavigationStackStyleKey {
-    type Value = AnyNavigationStackStyle;
-
-    const NAME: &'static str = "elg.navigation_stack_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyNavigationStackStyle {
-        AnyNavigationStackStyle::new(PlainNavigationStackStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyNavigationStackStyle,
+    key = NavigationStackStyleKey,
+    trait = NavigationStackStyle,
+    name = "elg.navigation_stack_style",
+    default = PlainNavigationStackStyle,
+    any_doc = "A style of navigation stacks as the environment holds it.",
+    key_doc = "The style of the navigation stacks below.",
 }
 
 /// Just the pages.

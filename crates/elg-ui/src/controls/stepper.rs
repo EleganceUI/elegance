@@ -4,9 +4,9 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{Number, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
@@ -77,27 +77,14 @@ pub trait StepperStyle: 'static {
     fn make_body(&self, stepper: StepperConfiguration) -> View;
 }
 
-/// A style of steppers as the environment holds it.
-#[derive(Clone)]
-pub struct AnyStepperStyle(Rc<dyn StepperStyle>);
-
-impl AnyStepperStyle {
-    pub fn new(style: impl StepperStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the steppers below, which is read when a stepper is made.
-pub struct StepperStyleKey;
-
-impl EnvironmentKey for StepperStyleKey {
-    type Value = AnyStepperStyle;
-
-    const NAME: &'static str = "elg.stepper_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyStepperStyle {
-        AnyStepperStyle::new(DefaultStepperStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyStepperStyle,
+    key = StepperStyleKey,
+    trait = StepperStyle,
+    name = "elg.stepper_style",
+    default = DefaultStepperStyle,
+    any_doc = "A style of steppers as the environment holds it.",
+    key_doc = "The style of the steppers below, which is read when a stepper is made.",
 }
 
 /// The style of the steppers inside a view.

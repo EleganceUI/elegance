@@ -4,10 +4,10 @@ use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
     ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
 };
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
 use crate::graphics::shapes::Shape;
@@ -95,27 +95,14 @@ fn flip(is_on: Binding<bool>, animation: Option<&Animation>) {
     }
 }
 
-/// A style of toggles as the environment holds it.
-#[derive(Clone)]
-pub struct AnyToggleStyle(Rc<dyn ToggleStyle>);
-
-impl AnyToggleStyle {
-    pub fn new(style: impl ToggleStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the toggles below, which is read when a toggle is made.
-pub struct ToggleStyleKey;
-
-impl EnvironmentKey for ToggleStyleKey {
-    type Value = AnyToggleStyle;
-
-    const NAME: &'static str = "elg.toggle_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyToggleStyle {
-        AnyToggleStyle::new(SwitchToggleStyle::new())
-    }
+crate::environment::define_style_key! {
+    any = AnyToggleStyle,
+    key = ToggleStyleKey,
+    trait = ToggleStyle,
+    name = "elg.toggle_style",
+    default = SwitchToggleStyle::new(),
+    any_doc = "A style of toggles as the environment holds it.",
+    key_doc = "The style of the toggles below, which is read when a toggle is made.",
 }
 
 /// The style of the toggles inside a view.

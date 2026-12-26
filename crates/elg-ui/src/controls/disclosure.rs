@@ -4,9 +4,9 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, ToggleState, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::PointerStyle;
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
@@ -81,27 +81,14 @@ pub trait DisclosureGroupStyle: 'static {
     }
 }
 
-/// A style of disclosure groups as the environment holds it.
-#[derive(Clone)]
-pub struct AnyDisclosureGroupStyle(Rc<dyn DisclosureGroupStyle>);
-
-impl AnyDisclosureGroupStyle {
-    pub fn new(style: impl DisclosureGroupStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the disclosure groups below, which is read when one is made.
-pub struct DisclosureGroupStyleKey;
-
-impl EnvironmentKey for DisclosureGroupStyleKey {
-    type Value = AnyDisclosureGroupStyle;
-
-    const NAME: &'static str = "elg.disclosure_group_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyDisclosureGroupStyle {
-        AnyDisclosureGroupStyle::new(DefaultDisclosureGroupStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyDisclosureGroupStyle,
+    key = DisclosureGroupStyleKey,
+    trait = DisclosureGroupStyle,
+    name = "elg.disclosure_group_style",
+    default = DefaultDisclosureGroupStyle,
+    any_doc = "A style of disclosure groups as the environment holds it.",
+    key_doc = "The style of the disclosure groups below, which is read when one is made.",
 }
 
 /// The style of the disclosure groups inside a view.

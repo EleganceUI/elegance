@@ -3,9 +3,9 @@
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::controls::control::{IntoBinding, length_here};
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::{FlexibleFrameOptions, ViewExt};
@@ -55,27 +55,14 @@ pub trait PickerStyle: 'static {
     fn make_body(&self, picker: PickerConfiguration) -> View;
 }
 
-/// A style of pickers as the environment holds it.
-#[derive(Clone)]
-pub struct AnyPickerStyle(Rc<dyn PickerStyle>);
-
-impl AnyPickerStyle {
-    pub fn new(style: impl PickerStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the pickers below, which is read when a picker is made.
-pub struct PickerStyleKey;
-
-impl EnvironmentKey for PickerStyleKey {
-    type Value = AnyPickerStyle;
-
-    const NAME: &'static str = "elg.picker_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyPickerStyle {
-        AnyPickerStyle::new(SegmentedPickerStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyPickerStyle,
+    key = PickerStyleKey,
+    trait = PickerStyle,
+    name = "elg.picker_style",
+    default = SegmentedPickerStyle,
+    any_doc = "A style of pickers as the environment holds it.",
+    key_doc = "The style of the pickers below, which is read when a picker is made.",
 }
 
 /// The style of the pickers inside a view.

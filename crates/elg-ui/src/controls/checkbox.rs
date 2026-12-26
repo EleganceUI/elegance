@@ -4,10 +4,10 @@ use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
     ControlState, IntoBinding, label_color, length_here, lower_control,
 };
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
 use crate::graphics::shapes::Shape;
@@ -114,27 +114,14 @@ fn flip(
     }
 }
 
-/// A style of check boxes as the environment holds it.
-#[derive(Clone)]
-pub struct AnyCheckboxStyle(Rc<dyn CheckboxStyle>);
-
-impl AnyCheckboxStyle {
-    pub fn new(style: impl CheckboxStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the check boxes below, which is read when one is made.
-pub struct CheckboxStyleKey;
-
-impl EnvironmentKey for CheckboxStyleKey {
-    type Value = AnyCheckboxStyle;
-
-    const NAME: &'static str = "elg.checkbox_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyCheckboxStyle {
-        AnyCheckboxStyle::new(BoxCheckboxStyle::new())
-    }
+crate::environment::define_style_key! {
+    any = AnyCheckboxStyle,
+    key = CheckboxStyleKey,
+    trait = CheckboxStyle,
+    name = "elg.checkbox_style",
+    default = BoxCheckboxStyle::new(),
+    any_doc = "A style of check boxes as the environment holds it.",
+    key_doc = "The style of the check boxes below, which is read when one is made.",
 }
 
 /// The style of the check boxes inside a view.

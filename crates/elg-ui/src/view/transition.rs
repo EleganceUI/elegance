@@ -1,11 +1,12 @@
 //! Transitions: what a view does as it comes into a view that is changing or goes out of it.
 
-use crate::graphics::paint::{DisplayList, append_faded, scaled, translate};
+use crate::graphics::paint::{CompositeEffect, DisplayList, paint_composited};
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, ImplicitAnimation, Transition};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_paint::UnitPoint;
 use elg_reactive::{Binding, State, effect};
 use std::rc::Rc;
 
@@ -90,23 +91,22 @@ impl ElementKind for TransitionElement {
         let mut inside = list.scratch();
 
         layout.paint(content, &mut inside);
-        inside.draw_rings();
-        list.absorb(&inside);
 
-        let mut commands = inside.commands;
+        let scale = if (pose.scale - 1.0).abs() <= f32::EPSILON {
+            1.0
+        } else {
+            pose.scale
+        };
+        let effect = CompositeEffect {
+            offset: Point::new(pose.x, pose.y),
+            opacity: pose.opacity,
+            scale_x: scale,
+            scale_y: scale,
+            anchor: UnitPoint::new(pose.anchor_x, pose.anchor_y),
+            ..CompositeEffect::default()
+        };
 
-        // Scaled about its anchor, then moved.
-        let pivot = Point::new(
-            bounds.x + bounds.width * pose.anchor_x,
-            bounds.y + bounds.height * pose.anchor_y,
-        );
-
-        if (pose.scale - 1.0).abs() > f32::EPSILON {
-            scaled(&mut commands, pose.scale, pivot);
-        }
-
-        translate(&mut commands, pose.x, pose.y);
-        append_faded(list, commands, pose.opacity);
+        paint_composited(&effect, inside, bounds, list);
     }
 
     /// What is leaving takes no input.

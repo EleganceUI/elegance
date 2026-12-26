@@ -2,7 +2,7 @@
 
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
+use crate::environment::{Environment, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
 use crate::floating::floating_view::{FloatingKind, floating_view};
@@ -76,27 +76,14 @@ pub trait TooltipStyle: 'static {
     }
 }
 
-/// A style of tooltips as the environment holds it.
-#[derive(Clone)]
-pub struct AnyTooltipStyle(Rc<dyn TooltipStyle>);
-
-impl AnyTooltipStyle {
-    pub fn new(style: impl TooltipStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the tooltips below.
-pub struct TooltipStyleKey;
-
-impl EnvironmentKey for TooltipStyleKey {
-    type Value = AnyTooltipStyle;
-
-    const NAME: &'static str = "elg.tooltip_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyTooltipStyle {
-        AnyTooltipStyle::new(DefaultTooltipStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyTooltipStyle,
+    key = TooltipStyleKey,
+    trait = TooltipStyle,
+    name = "elg.tooltip_style",
+    default = DefaultTooltipStyle,
+    any_doc = "A style of tooltips as the environment holds it.",
+    key_doc = "The style of the tooltips below.",
 }
 
 /// Small text on a raised panel with rounded corners, an outline and a shadow.

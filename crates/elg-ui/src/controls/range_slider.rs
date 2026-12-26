@@ -1,30 +1,26 @@
 //! The range slider: a dual-thumb interval control bound to `(f32, f32)` or `RangeInclusive<f32>`.
 //! A style draws the track, active fill segment, and thumbs, which the range slider places itself.
 
-use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
-use crate::controls::control::{IntoBinding, length_here, shadow_here};
+use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
+use crate::controls::control::{IntoBinding, length_here};
+use crate::controls::slider_core::{
+    SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
+    track_span,
+};
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, InControlKey};
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
-use crate::events::{
-    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
-};
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
+use crate::events::{EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent};
 use crate::graphics::paint::DisplayList;
-use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
-use crate::layout::modifiers::{FrameOptions, ViewExt};
-use crate::styles::theme::{ThemeColor, TintKey};
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
-use elg_paint::{Color, ShapeStyle};
-use elg_platform::{Key, PointerButton, PointerSource};
+use elg_paint::Color;
 use elg_reactive::{Binding, State, untrack};
 use std::cell::{Cell, RefCell};
 use std::ops::RangeInclusive;
@@ -39,31 +35,14 @@ pub enum RangeThumb {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Bounds {
-    min: f32,
-    max: f32,
-    step: f32,
+    range: SliderRange,
     min_distance: f32,
 }
 
 impl Bounds {
     fn new(min: f32, max: f32, step: f32, min_distance: f32) -> Self {
-        let limit = f32::MAX / 4.0;
-        let min = if min.is_finite() {
-            min.clamp(-limit, limit)
-        } else {
-            0.0
-        };
-        let max = if max.is_finite() && max > min {
-            max.min(limit)
-        } else {
-            min + 1.0
-        };
-        let span = (max - min).max(f32::EPSILON);
-        let step = if step.is_finite() && step > 0.0 {
-            step
-        } else {
-            0.0
-        };
+        let range = SliderRange::new(min, max, step);
+        let span = (range.max - range.min).max(f32::EPSILON);
         let min_distance = if min_distance.is_finite() {
             min_distance.clamp(0.0, span)
         } else {
@@ -71,61 +50,38 @@ impl Bounds {
         };
 
         Self {
-            min,
-            max,
-            step,
+            range,
             min_distance,
         }
     }
 
     fn normalize(self, low: f32, high: f32) -> (f32, f32) {
         let a = if low.is_finite() {
-            low.clamp(self.min, self.max)
+            low.clamp(self.range.min, self.range.max)
         } else {
-            self.min
+            self.range.min
         };
         let b = if high.is_finite() {
-            high.clamp(self.min, self.max)
+            high.clamp(self.range.min, self.range.max)
         } else {
-            self.max
+            self.range.max
         };
         let (mut lo, mut hi) = if a <= b { (a, b) } else { (b, a) };
 
         if hi - lo < self.min_distance {
-            hi = (lo + self.min_distance).min(self.max);
-            lo = (hi - self.min_distance).max(self.min);
+            hi = (lo + self.min_distance).min(self.range.max);
+            lo = (hi - self.min_distance).max(self.range.min);
         }
 
         (lo, hi)
     }
 
     fn fraction(self, value: f32) -> f32 {
-        let f = (value - self.min) / (self.max - self.min);
-        if f.is_nan() { 0.0 } else { f.clamp(0.0, 1.0) }
+        self.range.fraction(value)
     }
 
     fn snap(self, value: f32) -> f32 {
-        if !value.is_finite() {
-            return self.min;
-        }
-        let snapped = if self.step > 0.0 {
-            self.min + ((value - self.min) / self.step).round() * self.step
-        } else {
-            value
-        };
-        snapped.clamp(self.min, self.max)
-    }
-
-    fn increment(self) -> f32 {
-        if self.step > 0.0 {
-            self.step
-        } else {
-            (self.max - self.min) / 20.0
-        }
-    }
-
-    fn page(self) -> f32 {
-        self.increment().max((self.max - self.min) / 10.0)
+        self.range.settle(value)
     }
 }
 
@@ -187,27 +143,14 @@ pub trait RangeSliderStyle: 'static {
     fn make_thumb(&self, slider: RangeSliderConfiguration, thumb: RangeThumb) -> View;
 }
 
-/// A style of range sliders as the environment holds it.
-#[derive(Clone)]
-pub struct AnyRangeSliderStyle(Rc<dyn RangeSliderStyle>);
-
-impl AnyRangeSliderStyle {
-    pub fn new(style: impl RangeSliderStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the range sliders below, which is read when a range slider is made.
-pub struct RangeSliderStyleKey;
-
-impl EnvironmentKey for RangeSliderStyleKey {
-    type Value = AnyRangeSliderStyle;
-
-    const NAME: &'static str = "elg.range_slider_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyRangeSliderStyle {
-        AnyRangeSliderStyle::new(KnobRangeSliderStyle::new())
-    }
+crate::environment::define_style_key! {
+    any = AnyRangeSliderStyle,
+    key = RangeSliderStyleKey,
+    trait = RangeSliderStyle,
+    name = "elg.range_slider_style",
+    default = KnobRangeSliderStyle::new(),
+    any_doc = "A style of range sliders as the environment holds it.",
+    key_doc = "The style of the range sliders below, which is read when a range slider is made.",
 }
 
 /// The style of the range sliders inside a view.
@@ -296,27 +239,14 @@ impl RangeSlider {
 
 impl IntoView for RangeSlider {
     fn into_view(self) -> View {
-        let value = self.value;
-        let control = View::new(RangeSliderNode {
-            value,
+        View::new(RangeSliderNode {
+            value: self.value,
             min: self.min,
             max: self.max,
             step: self.step,
             min_distance: self.min_distance,
             on_editing_changed: self.on_editing_changed,
-        });
-
-        with_accessibility(
-            control,
-            AccessibilitySpec {
-                role: Some(AccessRole::Slider),
-                value: Some(Prop::from_fn(move || {
-                    let (lo, hi) = value.get();
-                    format!("{lo:.2}..={hi:.2}")
-                })),
-                ..AccessibilitySpec::default()
-            },
-        )
+        })
     }
 }
 
@@ -351,23 +281,17 @@ impl Shared {
         self.bounds.get().normalize(lo, hi)
     }
 
-    fn fraction_for_x(&self, x: f32, frame: Rect) -> f32 {
-        let half = self.thumb_width.get() * 0.5;
-        let travel = (frame.width - self.thumb_width.get()).max(1.0);
-        ((x - frame.x - half) / travel).clamp(0.0, 1.0)
-    }
-
     fn set_thumb(&self, thumb: RangeThumb, raw: f32) {
         let b = self.bounds.get();
         let (lo, hi) = self.normalized();
         let snapped = b.snap(raw);
         let next = match thumb {
             RangeThumb::Low => {
-                let clamped = snapped.clamp(b.min, (hi - b.min_distance).max(b.min));
+                let clamped = snapped.clamp(b.range.min, (hi - b.min_distance).max(b.range.min));
                 (clamped, hi)
             }
             RangeThumb::High => {
-                let clamped = snapped.clamp((lo + b.min_distance).min(b.max), b.max);
+                let clamped = snapped.clamp((lo + b.min_distance).min(b.range.max), b.range.max);
                 (lo, clamped)
             }
         };
@@ -375,174 +299,116 @@ impl Shared {
             self.value.set(next);
         }
     }
+
+    fn accessibility(self: &Rc<Self>) -> AccessibilitySpec {
+        let describe_shared = self.clone();
+        let perform_shared = self.clone();
+
+        AccessibilitySpec {
+            describe: Some(Rc::new(move |info| {
+                let bounds = describe_shared.bounds.get();
+                let (lo, hi) = describe_shared.normalized();
+                let active = match untrack(|| describe_shared.active_thumb.get()) {
+                    RangeThumb::Low => lo,
+                    RangeThumb::High => hi,
+                };
+                let enabled = describe_shared.enabled();
+
+                info.role = AccessRole::Slider;
+                info.value = format!("{lo:.2}..={hi:.2}");
+                info.numeric = Some(f64::from(active));
+                info.minimum = Some(f64::from(bounds.range.min));
+                info.maximum = Some(f64::from(bounds.range.max));
+                info.step = Some(f64::from(bounds.range.increment()));
+                info.disabled = !enabled;
+                info.can_adjust = enabled;
+                info.can_set_value = enabled;
+                info.can_focus = enabled;
+            })),
+            perform: Some(Rc::new(move |action| {
+                if !perform_shared.enabled() {
+                    return None;
+                }
+
+                let bounds = perform_shared.bounds.get();
+                let (lo, hi) = perform_shared.normalized();
+                let thumb = untrack(|| perform_shared.active_thumb.get());
+                let current = match thumb {
+                    RangeThumb::Low => lo,
+                    RangeThumb::High => hi,
+                };
+                let target = match action.kind {
+                    AccessibilityActionKind::Increment => current + bounds.range.increment(),
+                    AccessibilityActionKind::Decrement => current - bounds.range.increment(),
+                    AccessibilityActionKind::SetNumeric => action.number as f32,
+                    _ => return None,
+                };
+                let shared = perform_shared.clone();
+
+                Some(Box::new(move || shared.set_thumb(thumb, target)) as Box<dyn FnOnce()>)
+            })),
+            ..AccessibilitySpec::default()
+        }
+    }
+}
+
+impl SliderDragHooks<RangeThumb> for Shared {
+    fn enabled(&self) -> bool {
+        Shared::enabled(self)
+    }
+
+    fn pick_target(&self, x: f32, frame: Rect) -> RangeThumb {
+        let b = self.bounds.get();
+        let (lo, hi) = self.normalized();
+        let frac = fraction_for_x(x, frame, self.thumb_width.get());
+        let lo_frac = b.fraction(lo);
+        let hi_frac = b.fraction(hi);
+        let dist_lo = (frac - lo_frac).abs();
+        let dist_hi = (frac - hi_frac).abs();
+
+        if (dist_lo - dist_hi).abs() < 1e-4 {
+            if frac > hi_frac {
+                RangeThumb::High
+            } else {
+                RangeThumb::Low
+            }
+        } else if dist_lo < dist_hi {
+            RangeThumb::Low
+        } else {
+            RangeThumb::High
+        }
+    }
+
+    fn on_activate(&self, target: RangeThumb) {
+        self.active_thumb.set(target);
+    }
+
+    fn on_pressed(&self, target: Option<RangeThumb>) {
+        self.pressed_thumb.set(target);
+    }
+
+    fn on_editing(&self, editing: bool) {
+        if let Some(cb) = &self.on_editing_changed {
+            cb(editing);
+        }
+    }
+
+    fn write_at(&self, target: RangeThumb, x: f32, frame: Rect) {
+        let b = self.bounds.get();
+        let frac = fraction_for_x(x, frame, self.thumb_width.get());
+
+        self.set_thumb(target, b.range.value_at(frac));
+    }
 }
 
 struct RangeSliderHandler {
     shared: Rc<Shared>,
-    dragging: Option<RangeThumb>,
-    touch_pending: Option<(Point, RangeThumb)>,
+    drag: SliderDrag<RangeThumb>,
 }
 
 impl EventHandler for RangeSliderHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
-        if event.kind == PointerKind::Cancel {
-            self.touch_pending = None;
-            if self.dragging.take().is_some() {
-                self.shared.pressed_thumb.set(None);
-                if let Some(cb) = &self.shared.on_editing_changed {
-                    cb(false);
-                }
-            }
-            return EventResult::NONE;
-        }
-
-        if event.button != PointerButton::Left {
-            return EventResult::NONE;
-        }
-
-        match event.kind {
-            PointerKind::Down => {
-                if !self.shared.enabled() {
-                    return EventResult {
-                        consumed: true,
-                        cancellable: true,
-                        ..EventResult::NONE
-                    };
-                }
-
-                let b = self.shared.bounds.get();
-                let (lo, hi) = self.shared.normalized();
-                let frac = self.shared.fraction_for_x(event.location.x, frame);
-                let lo_frac = b.fraction(lo);
-                let hi_frac = b.fraction(hi);
-                let dist_lo = (frac - lo_frac).abs();
-                let dist_hi = (frac - hi_frac).abs();
-
-                let thumb = if (dist_lo - dist_hi).abs() < 1e-4 {
-                    if frac > hi_frac {
-                        RangeThumb::High
-                    } else {
-                        RangeThumb::Low
-                    }
-                } else if dist_lo < dist_hi {
-                    RangeThumb::Low
-                } else {
-                    RangeThumb::High
-                };
-
-                // On touch, defer mutation until horizontal drag locks or release (tap), so a
-                // vertical touch scroll starting over the slider does not jump its value.
-                if event.source == PointerSource::Touch {
-                    self.touch_pending = Some((event.window_location, thumb));
-
-                    return EventResult {
-                        consumed: true,
-                        redraw: false,
-                        cancellable: true,
-                    };
-                }
-
-                self.dragging = Some(thumb);
-                self.shared.active_thumb.set(thumb);
-                self.shared.pressed_thumb.set(Some(thumb));
-                if let Some(cb) = &self.shared.on_editing_changed {
-                    cb(true);
-                }
-
-                let target = b.min + frac * (b.max - b.min);
-                self.shared.set_thumb(thumb, target);
-
-                EventResult {
-                    consumed: true,
-                    redraw: true,
-                    cancellable: false,
-                }
-            }
-            PointerKind::Move => {
-                if let Some((start, thumb)) = self.touch_pending {
-                    if !self.shared.enabled() {
-                        self.touch_pending = None;
-
-                        return EventResult::consumed();
-                    }
-
-                    let dx = event.window_location.x - start.x;
-                    let dy = event.window_location.y - start.y;
-
-                    if dx.abs() < 6.0 || dx.abs() < dy.abs() {
-                        return EventResult {
-                            consumed: true,
-                            redraw: false,
-                            cancellable: true,
-                        };
-                    }
-
-                    self.touch_pending = None;
-                    self.dragging = Some(thumb);
-                    self.shared.active_thumb.set(thumb);
-                    self.shared.pressed_thumb.set(Some(thumb));
-                    if let Some(cb) = &self.shared.on_editing_changed {
-                        cb(true);
-                    }
-                }
-
-                let Some(thumb) = self.dragging else {
-                    return EventResult::NONE;
-                };
-                if !self.shared.enabled() {
-                    return EventResult::consumed();
-                }
-
-                let b = self.shared.bounds.get();
-                let frac = self.shared.fraction_for_x(event.location.x, frame);
-                let target = b.min + frac * (b.max - b.min);
-                self.shared.set_thumb(thumb, target);
-
-                EventResult {
-                    consumed: true,
-                    redraw: true,
-                    cancellable: false,
-                }
-            }
-            PointerKind::Up => {
-                if let Some((_, thumb)) = self.touch_pending.take() {
-                    if self.shared.enabled() && contains(frame, event.location) {
-                        let b = self.shared.bounds.get();
-                        let frac = self.shared.fraction_for_x(event.location.x, frame);
-                        let target = b.min + frac * (b.max - b.min);
-
-                        self.shared.active_thumb.set(thumb);
-                        if let Some(cb) = &self.shared.on_editing_changed {
-                            cb(true);
-                        }
-                        self.shared.set_thumb(thumb, target);
-                        if let Some(cb) = &self.shared.on_editing_changed {
-                            cb(false);
-                        }
-                    }
-
-                    return EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
-                    };
-                }
-
-                if self.dragging.take().is_some() {
-                    self.shared.pressed_thumb.set(None);
-                    if let Some(cb) = &self.shared.on_editing_changed {
-                        cb(false);
-                    }
-                    return EventResult {
-                        consumed: true,
-                        redraw: true,
-                        cancellable: false,
-                    };
-                }
-                EventResult::NONE
-            }
-            PointerKind::Cancel | PointerKind::Hover => EventResult::NONE,
-        }
+        self.drag.handle_pointer(event, frame, self.shared.as_ref())
     }
 
     fn hover(&mut self, inside: bool) -> EventResult {
@@ -583,15 +449,8 @@ impl EventHandler for RangeSliderHandler {
             RangeThumb::Low => lo,
             RangeThumb::High => hi,
         };
-
-        let next = match event.key {
-            Key::Right | Key::Up => current + b.increment(),
-            Key::Left | Key::Down => current - b.increment(),
-            Key::PageUp => current + b.page(),
-            Key::PageDown => current - b.page(),
-            Key::Home => b.min,
-            Key::End => b.max,
-            _ => return EventResult::NONE,
+        let Some(next) = b.range.key_target(current, event.key) else {
+            return EventResult::NONE;
         };
 
         self.shared.active_thumb.set(thumb);
@@ -609,11 +468,33 @@ struct RangeSliderElement {
     shared: Rc<Shared>,
     binding: EventBinding,
     focus: Option<(crate::events::focus::FocusManager, Ring)>,
+    access: Option<AccessibilitySpec>,
+    default_width: f32,
 }
 
 impl ElementKind for RangeSliderElement {
     fn name(&self) -> &'static str {
         "RangeSlider"
+    }
+
+    fn accessibility(&self, info: &mut crate::accessibility::AccessibilityInfo) {
+        if let Some(describe) = self
+            .access
+            .as_ref()
+            .and_then(|access| access.describe.as_ref())
+        {
+            describe(info);
+        }
+    }
+
+    fn accessibility_action(
+        &mut self,
+        action: &crate::accessibility::AccessibilityAction,
+    ) -> Option<Box<dyn FnOnce()>> {
+        self.access
+            .as_ref()
+            .and_then(|access| access.perform.as_ref())
+            .and_then(|perform| perform(action))
     }
 
     fn event_binding(&self) -> Option<EventBinding> {
@@ -633,18 +514,18 @@ impl ElementKind for RangeSliderElement {
         let thumb_h = lo_size.height.max(hi_size.height);
         self.shared.thumb_width.set(thumb_w);
 
-        let track_size = layout.size_that_fits(
-            track,
-            ProposedSize {
-                width: proposal.width,
-                height: None,
-            },
-        );
         let width = proposal
             .width
             .filter(|w| w.is_finite())
-            .unwrap_or_else(|| (thumb_w * 4.0).max(120.0));
-        let height = thumb_h.max(track_size.height).max(20.0);
+            .unwrap_or(self.default_width);
+        let track_size = layout.size_that_fits(
+            track,
+            ProposedSize {
+                width: Some((width - thumb_w).max(0.0)),
+                height: None,
+            },
+        );
+        let height = thumb_h.max(track_size.height);
 
         Size::new(width.max(thumb_w), height)
     }
@@ -671,24 +552,21 @@ impl ElementKind for RangeSliderElement {
         let (lo, hi) = self.shared.normalized();
         let lo_frac = b.fraction(lo);
         let hi_frac = b.fraction(hi);
-        let half = thumb_w * 0.5;
-        let travel = (bounds.width - thumb_w).max(0.0);
-        let lo_cx = bounds.x + half + lo_frac * travel;
-        let hi_cx = bounds.x + half + hi_frac * travel;
+        let (start, travel) = track_span(bounds, thumb_w);
+        let lo_cx = start + lo_frac * travel;
+        let hi_cx = start + hi_frac * travel;
 
-        let track_size = layout.size_that_fits(
-            track,
-            ProposedSize {
-                width: Some(bounds.width),
-                height: None,
-            },
-        );
+        let along = ProposedSize {
+            width: Some(travel),
+            height: None,
+        };
+        let track_size = layout.size_that_fits(track, along);
         let track_y = bounds.y + (bounds.height - track_size.height) * 0.5;
         layout.place(
             track,
-            Point::new(bounds.x, track_y),
+            Point::new(start, track_y),
             ProposedSize {
-                width: Some(bounds.width),
+                width: Some(travel),
                 height: Some(track_size.height),
             },
         );
@@ -827,10 +705,10 @@ impl ViewNode for RangeSliderNode {
 
         let handler: HandlerRef = Rc::new(RefCell::new(RangeSliderHandler {
             shared: shared.clone(),
-            dragging: None,
-            touch_pending: None,
+            drag: SliderDrag::default(),
         }));
         let focus = untrack(|| Ring::focus_of(&environment));
+        let access = shared.accessibility();
         let id = context.tree().insert(RangeSliderElement {
             shared: shared.clone(),
             binding: EventBinding {
@@ -840,6 +718,8 @@ impl ViewNode for RangeSliderNode {
                 environment: environment.clone(),
             },
             focus: focus.map(|f| (f, untrack(|| Ring::of(&environment)))),
+            access: Some(access),
+            default_width: 0.0,
         });
 
         context.bind(
@@ -848,6 +728,33 @@ impl ViewNode for RangeSliderNode {
             |el: &mut RangeSliderElement, enabled| {
                 el.binding.enabled = enabled;
                 Change::None
+            },
+        );
+
+        context.bind(
+            id,
+            Prop::from_environment(|env| env.token_length("classic.size.slider.default_width")),
+            |el: &mut RangeSliderElement, width| {
+                if el.default_width == width {
+                    return Change::None;
+                }
+
+                el.default_width = width;
+
+                Change::Layout
+            },
+        );
+
+        context.bind(
+            id,
+            Ring::prop(),
+            |el: &mut RangeSliderElement, ring| match &mut el.focus {
+                Some((_, current)) if *current != ring => {
+                    *current = ring;
+
+                    Change::Paint
+                }
+                _ => Change::None,
             },
         );
 
@@ -956,84 +863,25 @@ impl KnobRangeSliderStyle {
 
 impl RangeSliderStyle for KnobRangeSliderStyle {
     fn make_track(&self, _: RangeSliderConfiguration) -> View {
-        let color = self
-            .track
-            .clone()
-            .unwrap_or_else(|| ThemeColor::Outline.into_prop());
-
-        Shape::capsule()
-            .fill(Prop::from_environment(
-                move |environment: &EnvironmentValues| ShapeStyle::Color(color.get(environment)),
-            ))
-            .into_view()
-            .frame_with(|_| FrameOptions {
-                height: Some(self.resolved_thickness()),
-                ..FrameOptions::default()
-            })
+        knob_track(self.track.clone(), self.resolved_thickness())
     }
 
     fn make_fill(&self, slider: RangeSliderConfiguration) -> View {
-        let color = self.fill.clone();
-
-        Shape::capsule()
-            .fill(Prop::from_environment(
-                move |environment: &EnvironmentValues| {
-                    let base = match &color {
-                        Some(color) => color.get(environment),
-                        None => environment.get::<TintKey>(),
-                    };
-
-                    ShapeStyle::Color(if slider.is_enabled() {
-                        base
-                    } else {
-                        base.with_opacity(
-                            environment.token_opacity("classic.opacity.disabled.slider.fill"),
-                        )
-                    })
-                },
-            ))
-            .into_view()
-            .frame_with(|_| FrameOptions {
-                height: Some(self.resolved_thickness()),
-                ..FrameOptions::default()
-            })
+        knob_fill(
+            self.fill.clone(),
+            self.resolved_thickness(),
+            Rc::new(move || slider.is_enabled()),
+        )
     }
 
     fn make_thumb(&self, slider: RangeSliderConfiguration, thumb: RangeThumb) -> View {
-        let size = self.resolved_thumb();
-        let state = slider.clone();
-        let fill = Prop::from_environment(move |environment: &EnvironmentValues| {
-            let base = environment.token_colour("classic.color.slider.knob");
+        let (enabled, pressed, hovered) = (slider.clone(), slider.clone(), slider);
 
-            ShapeStyle::Color(if !state.is_enabled() {
-                environment.color(ThemeColor::SurfaceRaised)
-            } else if state.is_thumb_pressed(thumb) {
-                base.mix(
-                    Color::BLACK,
-                    environment.token_opacity("classic.opacity.pressed.slider.knob"),
-                )
-            } else if state.is_hovered() {
-                base.mix(
-                    environment.get::<TintKey>(),
-                    environment.token_opacity("classic.opacity.hover.slider.knob"),
-                )
-            } else {
-                base
-            })
-        });
-        let outline = Prop::from_environment(|environment: &EnvironmentValues| {
-            environment
-                .color(ThemeColor::Outline)
-                .with_opacity(environment.token_opacity("classic.opacity.border.slider_knob"))
-        });
-
-        Shape::circle()
-            .fill(fill)
-            .into_view()
-            .overlay(
-                Shape::circle().stroke_border(outline, length_here("classic.border.slider.knob")),
-            )
-            .frame(size, size)
-            .shadow(shadow_here("classic.shadow.slider.knob"))
+        knob_thumb(
+            self.resolved_thumb(),
+            Rc::new(move || enabled.is_enabled()),
+            Rc::new(move || pressed.is_thumb_pressed(thumb)),
+            Rc::new(move || hovered.is_hovered()),
+        )
     }
 }

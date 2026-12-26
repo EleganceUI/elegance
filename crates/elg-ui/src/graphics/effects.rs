@@ -3,17 +3,15 @@
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::environment::{EnvironmentKey, EnvironmentValues};
-use crate::graphics::paint::{
-    DisplayList, contains_scroll, draw_bounds, filtered, is_clear, scaled, translate, with_opacity,
-};
+use crate::graphics::paint::{CompositeEffect, DisplayList, paint_composited};
 use crate::graphics::shapes::{AreaCache, IntoShape, MaskCache, Shape, ShapeKind, shape_outline};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Animated, Animation, Interpolate};
 use elg_geometry::{CornerRadii, Point, ProposedSize, Rect, Size, Transform2D};
-use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, UnitPoint};
-use elg_render::display::{BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer};
+use elg_paint::{BlendMode, Color, ColorMatrix, Shadow, UnitPoint};
+use elg_render::display::{Clip, Command, Layer};
 
 /// Whether the window is drawn with fewer effects, as on a CPU adapter: backdrop blurs are a flat tint,
 /// views are not blurred, and only the shadows of single shapes are drawn. A view can read it to choose
@@ -226,266 +224,31 @@ impl EffectElement {
         layout.children(id).first().copied()
     }
 
-    /// Pivot point in drawn coordinates, moving with `shown.offset`.
-    fn pivot(&self, shown: &Shown, frame: Rect) -> Point {
-        Point::new(
-            frame.x + shown.offset.x + self.anchor.x * frame.width,
-            frame.y + shown.offset.y + self.anchor.y * frame.height,
-        )
-    }
-
-    /// Combined 2D affine transform of scale, skew, rotation, and any explicit `Transform2D`;
-    /// none when all are identity.
-    fn combined_transform(&self, shown: &Shown) -> Option<Transform2D> {
-        if shown.rotation == 0.0
-            && shown.scale_x == 1.0
-            && shown.scale_y == 1.0
-            && shown.skew_x == 0.0
-            && shown.skew_y == 0.0
-            && shown.transform.is_identity()
-        {
-            return None;
-        }
-
-        let mut matrix = Transform2D::scale(shown.scale_x, shown.scale_y);
-
-        if shown.skew_x != 0.0 || shown.skew_y != 0.0 {
-            matrix = matrix.skewed(shown.skew_x, shown.skew_y);
-        }
-
-        if shown.rotation != 0.0 {
-            matrix = matrix.rotated(shown.rotation);
-        }
-
-        if !shown.transform.is_identity() {
-            matrix = matrix.then(shown.transform);
-        }
-
-        Some(matrix)
-    }
-
     fn color_matrix(&self, shown: &Shown) -> Option<ColorMatrix> {
         self.filter
             .map(|kind| kind.matrix(shown.filter_amount, shown.filter_color))
     }
 
-    /// Whether a focus ring around something inside looks the same with the effects: they only move it, and a shadow
-    /// is that of the view and not of the ring.
-    fn leaves_rings(&self, shown: &Shown) -> bool {
-        self.combined_transform(shown).is_none()
-            && shown.opacity >= 1.0
-            && shown.blur <= 0.0
-            && self.filter.is_none()
-            && self.blend == BlendMode::Normal
-            && !self.compositing_group
-    }
-
-    /// Adds what the content drew, with what the effects do to it: moved and scaled, filtered,
-    /// faded, shadowed, blurred and blended. A single filled shape takes the ones that change its
-    /// colours or give it shadows by itself; the rest is drawn in a layer of its own.
-    fn finish(
-        &self,
-        shown: &Shown,
-        mut commands: Vec<Command>,
-        frame: Rect,
-        list: &mut DisplayList,
-    ) {
-        let mut transform: Option<LayerTransform> = None;
-
-        if let Some(combined) = self.combined_transform(shown) {
-            if shown.scale_x == 0.0
-                || shown.scale_y == 0.0
-                || !combined.is_finite()
-                || combined.determinant().abs() <= 1e-12
-            {
-                return;
-            }
-
-            let pivot = self.pivot(shown, frame);
-
-            // A uniform scale stays sharp, and is made in the commands, when it can be.
-            let uniform_scale_only = shown.rotation == 0.0
-                && shown.skew_x == 0.0
-                && shown.skew_y == 0.0
-                && shown.transform.is_identity()
-                && shown.scale_x == shown.scale_y
-                && shown.scale_x > 0.0;
-
-            if uniform_scale_only && !contains_scroll(&commands) {
-                scaled(&mut commands, shown.scale_x, pivot);
-            } else {
-                if combined.tx != 0.0 || combined.ty != 0.0 {
-                    translate(&mut commands, combined.tx, combined.ty);
-                }
-
-                let pure_translation = combined.a == 1.0
-                    && combined.b == 0.0
-                    && combined.c == 0.0
-                    && combined.d == 1.0;
-
-                if !pure_translation {
-                    let shifted_pivot = Point::new(pivot.x + combined.tx, pivot.y + combined.ty);
-
-                    transform = Some(LayerTransform::from_transform(combined, shifted_pivot));
-                }
-            }
-        }
-
-        let opacity = if shown.opacity.is_nan() {
-            1.0
-        } else {
-            shown.opacity.clamp(0.0, 1.0)
-        };
-        let blur = shown.blur.max(0.0);
-        let matrix = self.color_matrix(shown);
-        let needs_layer = blur > 0.0
-            || self.blend != BlendMode::Normal
-            || self.compositing_group
-            || transform.is_some();
-
-        if opacity >= 1.0
-            && self.shadow.is_none()
-            && self.inner_shadow.is_none()
-            && matrix.is_none()
-            && !needs_layer
-        {
-            list.commands.extend(commands);
-
-            return;
-        }
-
-        if opacity <= 0.0 || commands.is_empty() {
-            return;
-        }
-
-        if !needs_layer && self.restyle_single_shape(&mut commands, matrix.as_ref(), opacity) {
-            list.commands.extend(commands);
-
-            return;
-        }
-
-        let Some(bounds) = draw_bounds(&commands) else {
-            return;
-        };
-
-        list.commands.push(Command::Layer(Box::new(Layer {
-            bounds,
-            opacity,
+    fn composite(&self, shown: &Shown) -> CompositeEffect {
+        CompositeEffect {
+            offset: shown.offset,
+            opacity: shown.opacity,
+            blur: shown.blur,
+            blur_opaque: self.blur_opaque,
+            rotation: shown.rotation,
+            scale_x: shown.scale_x,
+            scale_y: shown.scale_y,
+            skew_x: shown.skew_x,
+            skew_y: shown.skew_y,
+            transform: shown.transform,
+            anchor: self.anchor,
             shadow: self.shadow,
             inner_shadow: self.inner_shadow,
-            blur,
-            blur_opaque: self.blur_opaque,
-            color_matrix: matrix,
+            color_matrix: self.color_matrix(shown),
             blend: self.blend,
-            transform,
-            mask: None,
-            children: commands,
-        })));
-    }
-
-    /// A single filled shape, perhaps with shadows already, is filtered and faded by changing its
-    /// colours and gets its shadows analytically, with no layer. False when the commands are not
-    /// that, or the filter cannot be made on colours.
-    fn restyle_single_shape(
-        &self,
-        commands: &mut Vec<Command>,
-        matrix: Option<&ColorMatrix>,
-        opacity: f32,
-    ) -> bool {
-        let Some(at) = single_shape(commands) else {
-            return false;
-        };
-        let Command::Rect(shape) = &commands[at] else {
-            return false;
-        };
-        let (rect, radii) = (shape.rect, shape.radii);
-        let fill = match matrix {
-            Some(matrix) => filtered(&shape.fill, matrix),
-            None => Some(shape.fill.clone()),
-        };
-        let Some(fill) = fill else {
-            return false;
-        };
-        let adjust = |color: Color| {
-            matrix
-                .map_or(color, |matrix| matrix.apply(color))
-                .with_opacity(opacity)
-        };
-
-        for command in commands.iter_mut() {
-            match command {
-                Command::BoxShadow(c) => c.color = adjust(c.color),
-                Command::InnerShadow(c) => c.color = adjust(c.color),
-                Command::Rect(c) => {
-                    c.fill = with_opacity(&fill, opacity);
-                    c.border = adjust(c.border);
-                }
-                _ => {}
-            }
+            compositing_group: self.compositing_group,
         }
-
-        if let Some(inner) = &self.inner_shadow {
-            commands.push(Command::InnerShadow(InnerShadowCommand {
-                rect,
-                radii,
-                color: adjust(inner.color),
-                radius: inner.radius,
-                offset: Point::new(inner.x, inner.y),
-                spread: inner.spread,
-            }));
-        }
-
-        if let Some(shadow) = &self.shadow {
-            // Beneath the shape and any shadows it has already. A sharp corner stays sharp, as the
-            // line of a shape does.
-            let grow = |r: f32| {
-                if r > 0.0 {
-                    (r + shadow.spread).max(0.0)
-                } else {
-                    0.0
-                }
-            };
-
-            commands.insert(
-                0,
-                Command::BoxShadow(BoxShadowCommand {
-                    rect: rect.translated(shadow.x, shadow.y).inset(-shadow.spread),
-                    radii: CornerRadii {
-                        top_left: grow(radii.top_left),
-                        top_right: grow(radii.top_right),
-                        bottom_right: grow(radii.bottom_right),
-                        bottom_left: grow(radii.bottom_left),
-                    },
-                    color: adjust(shadow.color),
-                    radius: shadow.radius,
-                }),
-            );
-        }
-
-        true
     }
-}
-
-/// A single filled shape, perhaps with box shadows before it and inner shadows after: effects on
-/// it can be drawn without a layer. Gives where the shape is.
-fn single_shape(commands: &[Command]) -> Option<usize> {
-    let at = commands
-        .iter()
-        .take_while(|c| matches!(c, Command::BoxShadow(_)))
-        .count();
-
-    let Some(Command::Rect(shape)) = commands.get(at) else {
-        return None;
-    };
-
-    if is_clear(&shape.fill) {
-        return None;
-    }
-
-    commands[at + 1..]
-        .iter()
-        .all(|c| matches!(c, Command::InnerShadow(_)))
-        .then_some(at)
 }
 
 impl ElementKind for EffectElement {
@@ -704,20 +467,9 @@ impl ElementKind for EffectElement {
             }
         }
 
-        list.absorb(&inner);
-
         let shown = self.shown();
 
-        // What changes how the view as a whole looks changes the ring in it too.
-        if self.leaves_rings(&shown) {
-            list.pass_rings_of(&mut inner, shown.offset);
-        } else {
-            inner.draw_rings();
-        }
-
-        translate(&mut inner.commands, shown.offset.x, shown.offset.y);
-
-        self.finish(&shown, inner.commands, frame, list);
+        paint_composited(&self.composite(&shown), inner, frame, list);
 
         list.animating |= self.animating();
     }

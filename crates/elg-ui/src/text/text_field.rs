@@ -2,10 +2,10 @@
 //! A style draws the box around the text; the text and the editing are the field's own.
 
 use crate::controls::control::IntoBinding;
+use crate::environment::EnvironmentValues;
 use crate::environment::clipboard::ClipboardKey;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::event_element::DisabledKey;
 use crate::events::focus::{FocusKey, FocusManager};
@@ -78,27 +78,14 @@ pub trait TextFieldStyle: 'static {
     fn make_body(&self, field: TextFieldConfiguration) -> View;
 }
 
-/// A style of text fields as the environment holds it.
-#[derive(Clone)]
-pub struct AnyTextFieldStyle(Rc<dyn TextFieldStyle>);
-
-impl AnyTextFieldStyle {
-    pub fn new(style: impl TextFieldStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the text fields below, which is read when a field is made.
-pub struct TextFieldStyleKey;
-
-impl EnvironmentKey for TextFieldStyleKey {
-    type Value = AnyTextFieldStyle;
-
-    const NAME: &'static str = "elg.text_field_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyTextFieldStyle {
-        AnyTextFieldStyle::new(RoundedBorderTextFieldStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyTextFieldStyle,
+    key = TextFieldStyleKey,
+    trait = TextFieldStyle,
+    name = "elg.text_field_style",
+    default = RoundedBorderTextFieldStyle,
+    any_doc = "A style of text fields as the environment holds it.",
+    key_doc = "The style of the text fields below, which is read when a field is made.",
 }
 
 /// The style of the text fields inside a view.

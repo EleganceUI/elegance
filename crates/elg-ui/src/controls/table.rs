@@ -5,9 +5,9 @@ use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::controls::control::IntoBinding;
 use crate::controls::row_selection::{Selection, SelectionExt};
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::handlers::EventExt;
 use crate::events::{PointerKind, PointerStyle};
 use crate::graphics::decoration::DecorationExt;
@@ -191,27 +191,14 @@ pub trait TableStyle: 'static {
     fn make_body(&self, table: TableConfiguration) -> View;
 }
 
-/// A style of tables as the environment holds it.
-#[derive(Clone)]
-pub struct AnyTableStyle(Rc<dyn TableStyle>);
-
-impl AnyTableStyle {
-    pub fn new(style: impl TableStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the tables below, which is read when a table is made.
-pub struct TableStyleKey;
-
-impl EnvironmentKey for TableStyleKey {
-    type Value = AnyTableStyle;
-
-    const NAME: &'static str = "elg.table_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyTableStyle {
-        AnyTableStyle::new(DefaultTableStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyTableStyle,
+    key = TableStyleKey,
+    trait = TableStyle,
+    name = "elg.table_style",
+    default = DefaultTableStyle,
+    any_doc = "A style of tables as the environment holds it.",
+    key_doc = "The style of the tables below, which is read when a table is made.",
 }
 
 /// The style of the tables inside a view.
