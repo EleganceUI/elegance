@@ -650,7 +650,8 @@ impl HttpCache {
         match read_entry(&data, url) {
             Some(entry) => {
                 // It was used just now (touch disk outside the mutex, refusing symlinks).
-                let now = elg_core::disk_cache::touch_regular(&path).unwrap_or_else(SystemTime::now);
+                let now =
+                    elg_core::disk_cache::touch_regular(&path).unwrap_or_else(SystemTime::now);
 
                 let mut files = self.lock();
 
