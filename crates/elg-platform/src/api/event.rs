@@ -3,6 +3,7 @@
 use super::access::AccessibilityAction;
 use super::input::InputEvent;
 use super::window::WindowId;
+use std::path::PathBuf;
 
 /// Something that happened to a window, or to the program.
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +57,12 @@ pub enum Event {
     /// The person chose the item of the menus that has this id (`MenuEntry::id`), in this window: the one that had
     /// the keyboard, where the menus are the app's and not a window's.
     MenuChosen { window: WindowId, id: u32 },
+    /// The operating system asked the app to open one or more URLs (for example via a custom URL
+    /// scheme or deep link).
+    OpenUrls(Vec<String>),
+    /// The operating system asked the app to open one or more files (for example via file
+    /// association or dropping files onto the app icon).
+    OpenFiles(Vec<PathBuf>),
 }
 
 /// When a host that runs the turns of an app one at a time should run the next.

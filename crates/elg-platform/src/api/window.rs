@@ -3,7 +3,40 @@
 use super::controls;
 use super::edges::ResizeEdge;
 use elg_core::Error;
+use elg_geometry::{Point, Rect, Size};
 use raw_window_handle::{RawDisplayHandle, RawWindowHandle};
+
+/// Information about a physical or logical display monitor.
+///
+/// Positions and sizes are in logical points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonitorInfo {
+    /// Human-readable display name reported by the system, if available.
+    pub name: Option<String>,
+    /// Full bounds of the display in logical desktop coordinates.
+    pub bounds: Rect,
+    /// Usable work area in logical desktop coordinates (excluding taskbars, docks, and menu bars
+    /// where the system reports them; equals `bounds` otherwise).
+    pub work_area: Rect,
+    /// Pixels per logical point on this monitor.
+    pub scale_factor: f32,
+    /// Refresh rate in thousandths of a hertz (for example `60_000` for 60 Hz), if known.
+    pub refresh_rate_millihertz: Option<u32>,
+    /// Whether this is the system's primary display.
+    pub is_primary: bool,
+}
+
+impl MonitorInfo {
+    /// Top-left position of the monitor in logical desktop coordinates.
+    pub fn position(&self) -> Point {
+        Point::new(self.bounds.x, self.bounds.y)
+    }
+
+    /// Logical width and height of the monitor in points.
+    pub fn size(&self) -> Size {
+        self.bounds.size()
+    }
+}
 
 /// Names a window to the platform. Ids are made by the platform and not used again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -197,6 +230,11 @@ pub trait Window {
         None
     }
 
+    /// Information about the display this window is currently on, if known.
+    fn current_monitor(&self) -> Option<MonitorInfo> {
+        None
+    }
+
     fn set_title(&self, title: &str);
 
     /// Shows the window. Windows are made hidden, drawn in, and shown once their first frame is in what the window
@@ -374,4 +412,24 @@ pub trait Window {
 
     /// The handles of the window, for making a surface to draw in.
     fn handles(&self) -> Result<Handles, Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn monitor_info_exposes_logical_position_and_size() {
+        let info = MonitorInfo {
+            name: Some("Primary".to_owned()),
+            bounds: Rect::new(100.0, 20.0, 1920.0, 1080.0),
+            work_area: Rect::new(100.0, 20.0, 1920.0, 1040.0),
+            scale_factor: 2.0,
+            refresh_rate_millihertz: Some(60_000),
+            is_primary: true,
+        };
+
+        assert_eq!(info.position(), Point::new(100.0, 20.0));
+        assert_eq!(info.size(), Size::new(1920.0, 1080.0));
+    }
 }

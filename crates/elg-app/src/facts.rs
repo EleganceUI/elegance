@@ -2,7 +2,7 @@
 //! window that has the focus.
 
 use elg_geometry::Rect;
-use elg_platform::TitleBar;
+use elg_platform::{MonitorInfo, TitleBar};
 use elg_reactive::{State, without_scope};
 
 /// The facts of one window, which the platform reports. They belong to the UI thread, and are states
@@ -13,6 +13,8 @@ pub(crate) struct WindowFacts {
     /// Where the controls that the window system draws over the content are, in points from the top
     /// left corner of the content. Empty where there are none.
     controls: State<Rect>,
+    /// Display monitor the window is currently on, if known.
+    current_monitor: State<Option<MonitorInfo>>,
     title_bar: TitleBar,
 }
 
@@ -21,6 +23,7 @@ impl Drop for WindowFacts {
         self.maximized.dispose();
         self.active.dispose();
         self.controls.dispose();
+        self.current_monitor.dispose();
     }
 }
 
@@ -30,6 +33,7 @@ impl WindowFacts {
             maximized: without_scope(|| State::new(false)),
             active: without_scope(|| State::new(false)),
             controls: without_scope(|| State::new(Rect::default())),
+            current_monitor: without_scope(|| State::new(None)),
             title_bar,
         }
     }
@@ -59,11 +63,21 @@ impl WindowFacts {
         self.controls.set(frame);
     }
 
+    /// Information about the display monitor the window is currently on. A tracked read.
+    pub fn current_monitor(&self) -> Option<MonitorInfo> {
+        self.current_monitor.get()
+    }
+
+    pub fn set_current_monitor(&self, monitor: Option<MonitorInfo>) {
+        self.current_monitor.set(monitor);
+    }
+
     /// The window is gone: it is not maximized, and has no focus. Handles that outlive it read that.
     pub fn gone(&self) {
         self.maximized.set(false);
         self.active.set(false);
         self.controls.set(Rect::default());
+        self.current_monitor.set(None);
     }
 
     pub fn set_maximized(&self, maximized: bool) {

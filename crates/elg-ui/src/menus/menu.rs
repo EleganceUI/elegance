@@ -129,11 +129,11 @@ pub trait MenuStyle: 'static {
             .spacing(8.0)
             .children(parts)
             .padding_insets(EdgeInsets::symmetric(10.0, 6.0))
-            .frame_flexible(FlexibleFrameOptions {
-                max_width: Some(f32::INFINITY),
-                alignment: Alignment::LEADING,
-                ..FlexibleFrameOptions::default()
-            })
+            .frame_flexible(
+                FlexibleFrameOptions::default()
+                    .max_width(f32::INFINITY)
+                    .alignment(Alignment::LEADING),
+            )
             .foreground_style(Prop::from_environment(move |environment| {
                 if !colored.is_enabled() {
                     environment.color(ThemeColor::Tertiary)
@@ -177,10 +177,7 @@ impl MenuStyle for DefaultMenuStyle {
     fn make_body(&self, menu: MenuConfiguration) -> View {
         menu.items()
             .padding(5.0)
-            .frame_flexible(FlexibleFrameOptions {
-                min_width: Some(200.0),
-                ..FlexibleFrameOptions::default()
-            })
+            .frame_flexible(FlexibleFrameOptions::default().min_width(200.0))
             .background_in(ThemeColor::Surface, Shape::rounded_rectangle(9.0))
             .overlay(Shape::rounded_rectangle(9.0).stroke_border(ThemeColor::Outline, 1.0))
             .shadow(panel_shadow(12.0))
@@ -793,7 +790,7 @@ impl IntoView for Submenu {
 }
 
 /// How the menu style of the environment says menus come and go.
-fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion> {
+pub(crate) fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion> {
     environment.get::<MenuStyleKey>().0.motion()
 }
 
@@ -1185,6 +1182,13 @@ impl EventHandler for ContextMenuHandler {
 
         true
     }
+}
+
+/// Whether `handler` is a user-attached `.context_menu(...)` handler.
+pub(crate) fn is_context_menu_handler(handler: &dyn EventHandler) -> bool {
+    handler
+        .as_any_handler()
+        .is_some_and(|handler| handler.is::<ContextMenuHandler>())
 }
 
 /// How a context menu is shown.

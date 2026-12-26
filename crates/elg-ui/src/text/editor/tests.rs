@@ -918,3 +918,187 @@ fn nothing_is_snapped_where_the_stops_are_not_known() {
 
     assert_eq!(f.editor.caret(), 2);
 }
+
+#[test]
+fn read_only_allows_navigation_selection_and_copy_but_blocks_all_mutations() {
+    let mut f = Fixture::of(Editor::new(true));
+
+    f.type_("hello");
+    f.press(Key::Enter);
+    f.type_("world");
+    assert_eq!(f.text(), "hello\nworld");
+
+    // Start an active IME composition and verify becoming read-only clears it.
+    f.editor.text_input(&TextInputEvent::Composition {
+        text: "pre".to_owned(),
+        cursor: 3,
+    });
+    assert!(f.editor.composing());
+
+    f.editor.set_read_only(true);
+    assert!(!f.editor.composing());
+    f.editor.take_dirty();
+
+    // Navigation, selection, Select All, and Copy still work.
+    f.press(Key::Home);
+    assert_eq!(f.editor.caret(), 6);
+    f.press_with(Key::End, shift());
+    assert_eq!(f.editor.selection(), (6, 11));
+    f.primary('C');
+    assert_eq!(f.pad.written.borrow().as_slice(), ["world"]);
+
+    // Typing, IME composition/commit, Backspace, Delete, Enter, Cut, Paste, Undo, Redo, replace_all are blocked.
+    assert!(!f.editor.text_input(&TextInputEvent::Commit("!".to_owned())));
+    assert!(!f.editor.text_input(&TextInputEvent::Composition {
+        text: "ime".to_owned(),
+        cursor: 1,
+    }));
+    assert!(!f.editor.composing());
+    f.press(Key::Backspace);
+    f.press(Key::Delete);
+    f.press(Key::Enter);
+    f.primary('X');
+    *f.pad.content.borrow_mut() = Some("pasted".to_owned());
+    f.primary('V');
+    f.primary('Z');
+    f.primary('Y');
+    f.press_with(Key::Letter('Z'), with_shift(primary_modifier()));
+    assert!(!f.editor.replace_all("replaced"));
+
+    assert_eq!(f.text(), "hello\nworld");
+    assert!(!f.editor.take_dirty());
+    assert_eq!(f.pad.written.borrow().as_slice(), ["world"]);
+
+    // External set_text still updates the buffer when read-only.
+    assert!(f.editor.set_text("updated"));
+    assert_eq!(f.text(), "updated");
+
+    // Leaving read-only restores editing and undo.
+    f.editor.set_read_only(false);
+    f.type_("!");
+    assert_eq!(f.text(), "updated!");
+    f.primary('Z');
+    assert_eq!(f.text(), "updated");
+}
+
+#[test]
+fn selection_clamps_snaps_utf8_boundaries_and_converts_char_offsets() {
+    let mut f = Fixture::new();
+
+    f.type_("hé😀z");
+    assert_eq!(f.text().len(), 8);
+
+    // Mid-UTF-8 byte offsets snap back to valid boundaries.
+    assert!(f.editor.set_selection(2, 5));
+    assert_eq!(f.editor.text_selection(), TextSelection::range(1, 3));
+    assert_eq!(f.editor.text_selection().slice(f.text()), "é");
+
+    // Character offsets round-trip cleanly.
+    let by_chars = TextSelection::from_char_offsets(f.text(), 3, 1);
+    assert_eq!(by_chars, TextSelection::range(7, 1));
+    assert_eq!(by_chars.char_offsets(f.text()), (3, 1));
+    assert_eq!(by_chars.slice(f.text()), "é😀");
+
+    // Backward selection is preserved.
+    assert!(f.editor.set_selection(by_chars.anchor, by_chars.caret));
+    assert_eq!(f.editor.text_selection(), TextSelection::range(7, 1));
+
+    // TextSelection::ALL clamps to text.len() and clears active composition.
+    f.editor.text_input(&TextInputEvent::Composition {
+        text: "x".to_owned(),
+        cursor: 1,
+    });
+    assert!(f.editor.composing());
+    assert!(
+        f.editor
+            .set_selection(TextSelection::ALL.anchor, TextSelection::ALL.caret)
+    );
+    assert!(!f.editor.composing());
+    assert_eq!(
+        f.editor.text_selection(),
+        TextSelection::range(0, f.text().len())
+    );
+}
+
+#[test]
+fn max_length_and_input_filter_constrain_typing_paste_ime_and_undo() {
+    let mut f = Fixture::new();
+
+    // Digits-only transforming filter + max_length 4 (counts Unicode chars).
+    f.editor.set_max_length(Some(4));
+    f.editor.set_input_filter(Some(wrap_input_filter(|edit| {
+        let digits: String = edit
+            .replacement
+            .chars()
+            .filter(char::is_ascii_digit)
+            .collect();
+
+        (!digits.is_empty() || edit.replacement.is_empty()).then_some(digits)
+    })));
+
+    // Typing letters is rejected without mutating or pushing undo.
+    f.type_("abc");
+    assert_eq!(f.text(), "");
+    assert!(!f.editor.take_dirty());
+
+    // Pasting mixed text filters first ("12345"), then truncates to max_length 4 ("1234").
+    *f.pad.content.borrow_mut() = Some("a1b2c3d4e5".to_owned());
+    f.primary('V');
+    assert_eq!(f.text(), "1234");
+    assert!(f.editor.take_dirty());
+
+    // Typing while already full does nothing and does not pollute undo history.
+    f.type_("9");
+    assert_eq!(f.text(), "1234");
+    assert!(!f.editor.take_dirty());
+
+    // Replacing a selection succeeds when room opens up.
+    f.editor.set_selection(1, 3);
+    // Rejected input over a selection leaves the selection intact.
+    f.type_("xyz");
+    assert_eq!(f.text(), "1234");
+    assert_eq!(f.editor.selection(), (1, 3));
+
+    // IME composition preedit is allowed while composing; filter + max_length run on commit.
+    f.editor.set_selection(2, 4);
+    f.editor.text_input(&TextInputEvent::Composition {
+        text: "raw".to_owned(),
+        cursor: 3,
+    });
+    assert!(f.editor.composing());
+    f.editor
+        .text_input(&TextInputEvent::Commit("x8y9z0".to_owned()));
+    assert!(!f.editor.composing());
+    assert_eq!(f.text(), "1289");
+
+    // Undo restores cleanly across filtered edits.
+    f.primary('Z');
+    assert_eq!(f.text(), "12");
+    f.primary('Z');
+    assert_eq!(f.text(), "1234");
+
+    // Unicode character count for max_length (not bytes).
+    let mut unicode = Fixture::new();
+    unicode.editor.set_max_length(Some(3));
+    unicode.type_("hé😀!");
+    assert_eq!(unicode.text(), "hé😀");
+    assert!(unicode.editor.replace_all("日本語テスト"));
+    assert_eq!(unicode.text(), "日本語");
+
+    // A panicking filter is caught at the app-error boundary and rejects without mutating.
+    let mut safe = Fixture::new();
+    safe.type_("ok");
+    safe.editor.set_input_filter(Some(wrap_input_filter(|_| {
+        panic!("boom");
+    })));
+    elg_core::begin_app_errors();
+    safe.type_("x");
+    let mut caught = 0;
+    elg_core::handle_app_errors(&mut |_, _| {
+        caught += 1;
+        elg_core::ErrorAction::Resume
+    });
+    elg_core::end_app_errors();
+    assert_eq!(caught, 1);
+    assert_eq!(safe.text(), "ok");
+}

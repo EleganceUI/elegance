@@ -280,6 +280,7 @@ pub(super) static CLASSIC: &[(&str, Def)] = &[
     ("classic.size.text_field.min_width", Def::Both(Value::Length(40.0))),
     ("classic.stroke.text_field.composition_underline", Def::Both(Value::Length(1.0))),
     ("classic.offset.text_field.composition_underline", Def::Both(Value::Length(2.0))),
+    ("classic.focus_ring.color", Def::Schemes(Value::Colour(0x0A84FFFF), Value::Colour(0x0A84FFFF))),
     ("classic.focus_ring.gap", Def::Both(Value::Length(3.0))),
     ("classic.focus_ring.width", Def::Both(Value::Length(2.0))),
     ("classic.focus_ring.radius_base", Def::Both(Value::Length(8.0))),

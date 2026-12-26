@@ -1,16 +1,16 @@
 //! The desktop services against a backend that is made up: what it is asked, and that what it answers
 //! reaches the app on the UI thread.
 
-use elg_core::ErrorKind;
 use elg_core::ui_tasks::run_ui_tasks;
+use elg_core::{Error, ErrorKind};
 use elg_platform::desktop::{
-    ChooseFolderOptions, DesktopBackend, DialogKind, DialogRequest, Done, FileFilter, Notification,
-    NotificationOutcome, NotificationRequest, OpenFilesOptions, ProgressState, SaveFileOptions,
-    begin_session, choose_files, choose_folders, choose_save_file, end_session, notify, set_badge,
-    set_progress,
+    ChooseFolderOptions, DesktopBackend, DialogKind, DialogRequest, Done, FileFilter, NoDesktop,
+    Notification, NotificationOutcome, NotificationRequest, OpenFilesOptions, ProgressState,
+    SaveFileOptions, begin_session, choose_files, choose_folders, choose_save_file, end_session,
+    notify, open_path, open_url, reveal_in_file_manager, set_badge, set_progress,
 };
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
@@ -24,6 +24,9 @@ struct Fake {
     notifications: Mutex<Vec<NotificationRequest>>,
     badges: Mutex<Vec<Option<String>>>,
     progress: Mutex<Vec<(Option<f64>, ProgressState)>>,
+    opened_urls: Mutex<Vec<String>>,
+    opened_paths: Mutex<Vec<PathBuf>>,
+    revealed_paths: Mutex<Vec<PathBuf>>,
     /// What a dialog answers with; none: it drops the reply without answering.
     answer: Mutex<Option<Vec<PathBuf>>>,
     /// What a clickable notification is told.
@@ -67,6 +70,24 @@ impl DesktopBackend for Fake {
 
     fn set_progress(&self, fraction: Option<f64>, state: ProgressState) {
         self.progress.lock().unwrap().push((fraction, state));
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), Error> {
+        self.opened_urls.lock().unwrap().push(url.to_owned());
+
+        Ok(())
+    }
+
+    fn open_path(&self, path: &Path) -> Result<(), Error> {
+        self.opened_paths.lock().unwrap().push(path.to_path_buf());
+
+        Ok(())
+    }
+
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), Error> {
+        self.revealed_paths.lock().unwrap().push(path.to_path_buf());
+
+        Ok(())
     }
 
     fn end_session(&self) {
@@ -301,4 +322,87 @@ fn the_end_of_the_run_drops_what_waited_for_an_answer_and_tells_the_system() {
         !called.get(),
         "an answer that comes after the run is not for the app"
     );
+}
+
+#[test]
+fn external_launchers_validate_input_require_an_active_session_and_delegate_to_the_backend() {
+    {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+
+        assert_eq!(
+            open_url("https://example.com").unwrap_err().kind(),
+            ErrorKind::Usage
+        );
+        assert_eq!(
+            open_path("/tmp/doc.txt").unwrap_err().kind(),
+            ErrorKind::Usage
+        );
+        assert_eq!(
+            reveal_in_file_manager("/tmp/doc.txt").unwrap_err().kind(),
+            ErrorKind::Usage
+        );
+    }
+
+    let session = Session::begin();
+
+    assert_eq!(open_url("").unwrap_err().kind(), ErrorKind::Usage);
+    assert_eq!(
+        open_url("javascript:alert(1)").unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+    assert_eq!(
+        open_url("file:///etc/passwd").unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+    assert_eq!(open_path("").unwrap_err().kind(), ErrorKind::Usage);
+    assert_eq!(
+        reveal_in_file_manager("").unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+
+    open_url("https://eleganceui.dev/docs").unwrap();
+    open_url("mailto:team@example.com").unwrap();
+    open_path("/tmp/report.pdf").unwrap();
+    reveal_in_file_manager("/tmp/report.pdf").unwrap();
+
+    assert_eq!(
+        *session.fake.opened_urls.lock().unwrap(),
+        ["https://eleganceui.dev/docs", "mailto:team@example.com"]
+    );
+    assert_eq!(
+        *session.fake.opened_paths.lock().unwrap(),
+        [PathBuf::from("/tmp/report.pdf")]
+    );
+    assert_eq!(
+        *session.fake.revealed_paths.lock().unwrap(),
+        [PathBuf::from("/tmp/report.pdf")]
+    );
+
+    elg_core::set_ui_thread(Some(std::thread::current().id()));
+    let off_thread = std::thread::spawn(|| open_url("https://example.com"))
+        .join()
+        .unwrap();
+    elg_core::set_ui_thread(None);
+
+    assert_eq!(off_thread.unwrap_err().kind(), ErrorKind::Usage);
+
+    drop(session);
+
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    begin_session(Arc::new(NoDesktop));
+
+    assert_eq!(
+        open_url("https://example.com").unwrap_err().kind(),
+        ErrorKind::Platform
+    );
+    assert_eq!(
+        open_path("/tmp/doc.txt").unwrap_err().kind(),
+        ErrorKind::Platform
+    );
+    assert_eq!(
+        reveal_in_file_manager("/tmp/doc.txt").unwrap_err().kind(),
+        ErrorKind::Platform
+    );
+
+    end_session();
 }

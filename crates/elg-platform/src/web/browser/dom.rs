@@ -46,3 +46,49 @@ pub(super) fn tab_hidden() -> bool {
         .and_then(|window| window.document())
         .is_some_and(|document| document.hidden())
 }
+
+/// Information about the browser's current display screen, if available.
+pub(super) fn current_monitor() -> Option<crate::MonitorInfo> {
+    let window = web_sys::window()?;
+    let scale = device_pixel_ratio();
+
+    let (bounds, work_area) = match window.screen() {
+        Ok(screen) => {
+            let width = screen.width().unwrap_or(0).max(0) as f32;
+            let height = screen.height().unwrap_or(0).max(0) as f32;
+            let avail_width = screen.avail_width().unwrap_or(width as i32).max(0) as f32;
+            let avail_height = screen.avail_height().unwrap_or(height as i32).max(0) as f32;
+
+            (
+                elg_geometry::Rect::new(0.0, 0.0, width, height),
+                elg_geometry::Rect::new(0.0, 0.0, avail_width, avail_height),
+            )
+        }
+        Err(_) => {
+            let width = window
+                .inner_width()
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .max(0.0) as f32;
+            let height = window
+                .inner_height()
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0)
+                .max(0.0) as f32;
+            let rect = elg_geometry::Rect::new(0.0, 0.0, width, height);
+
+            (rect, rect)
+        }
+    };
+
+    Some(crate::MonitorInfo {
+        name: None,
+        bounds,
+        work_area,
+        scale_factor: scale,
+        refresh_rate_millihertz: None,
+        is_primary: true,
+    })
+}
