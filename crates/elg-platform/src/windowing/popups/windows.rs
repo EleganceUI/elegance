@@ -5,11 +5,13 @@
 
 use crate::windowing::handles::hwnd_of;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{MA_NOACTIVATE, WM_MOUSEACTIVATE, WM_NCDESTROY};
+use windows::core::BOOL;
 use winit::platform::windows::{CornerPreference, WindowAttributesExtWindows};
 use winit::window::{Window, WindowAttributes};
 
@@ -28,8 +30,22 @@ pub(super) fn attributes(attributes: WindowAttributes, parent: &Window) -> Windo
 
 pub(super) fn made(window: &Window) {
     if let Some(hwnd) = hwnd_of(window) {
-        // SAFETY: a window of this thread; the subclass is taken away as it ends.
-        let _ = unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, 0) };
+        // Disable DWM's top-level show/hide fade-and-scale animation so context menus, submenus,
+        // popovers, and tooltips appear and dismiss immediately (and Elegance's own motion takes
+        // over when configured).
+        let disabled = BOOL::from(true);
+
+        // SAFETY: `hwnd` is a live window of this thread; `disabled` is a valid 4-byte Win32 BOOL
+        // for `DWMWA_TRANSITIONS_FORCEDISABLED`, and the subclass is removed on `WM_NCDESTROY`.
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_TRANSITIONS_FORCEDISABLED,
+                std::ptr::from_ref(&disabled).cast(),
+                size_of::<BOOL>() as u32,
+            );
+            let _ = SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, 0);
+        }
     }
 }
 
