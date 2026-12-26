@@ -4,7 +4,7 @@ use crate::controls::control::{ControlState, lower_control};
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::IntoProp;
 use crate::environment::prop::Prop;
-use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
+use crate::environment::{Environment, EnvironmentValues};
 use crate::events::callback;
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::EffectsExt;
@@ -66,30 +66,19 @@ pub trait ButtonStyle: 'static {
     fn make_body(&self, button: ButtonConfiguration) -> View;
 }
 
-/// A style of buttons as the environment holds it.
-#[derive(Clone)]
-pub struct AnyButtonStyle(Rc<dyn ButtonStyle>);
-
-impl AnyButtonStyle {
-    pub fn new(style: impl ButtonStyle) -> Self {
-        Self(Rc::new(style))
-    }
-
-    pub(crate) fn make_body(&self, button: ButtonConfiguration) -> View {
-        self.0.make_body(button)
-    }
+crate::environment::define_style_key! {
+    any = AnyButtonStyle,
+    key = ButtonStyleKey,
+    trait = ButtonStyle,
+    name = "elg.button_style",
+    default = ProminentButtonStyle,
+    any_doc = "A style of buttons as the environment holds it.",
+    key_doc = "The style of the buttons below, which is read when a button is made.",
 }
 
-/// The style of the buttons below, which is read when a button is made.
-pub struct ButtonStyleKey;
-
-impl EnvironmentKey for ButtonStyleKey {
-    type Value = AnyButtonStyle;
-
-    const NAME: &'static str = "elg.button_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyButtonStyle {
-        AnyButtonStyle::new(ProminentButtonStyle)
+impl AnyButtonStyle {
+    pub(crate) fn make_body(&self, button: ButtonConfiguration) -> View {
+        self.0.make_body(button)
     }
 }
 

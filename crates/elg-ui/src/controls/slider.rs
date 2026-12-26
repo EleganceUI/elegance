@@ -6,9 +6,9 @@ use crate::controls::slider_core::{
     SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
     track_span,
 };
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, InControlKey};
 use crate::events::focus_ring::Ring;
@@ -82,27 +82,14 @@ pub trait SliderStyle: 'static {
     fn make_thumb(&self, slider: SliderConfiguration) -> View;
 }
 
-/// A style of sliders as the environment holds it.
-#[derive(Clone)]
-pub struct AnySliderStyle(Rc<dyn SliderStyle>);
-
-impl AnySliderStyle {
-    pub fn new(style: impl SliderStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the sliders below, which is read when a slider is made.
-pub struct SliderStyleKey;
-
-impl EnvironmentKey for SliderStyleKey {
-    type Value = AnySliderStyle;
-
-    const NAME: &'static str = "elg.slider_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnySliderStyle {
-        AnySliderStyle::new(KnobSliderStyle::new())
-    }
+crate::environment::define_style_key! {
+    any = AnySliderStyle,
+    key = SliderStyleKey,
+    trait = SliderStyle,
+    name = "elg.slider_style",
+    default = KnobSliderStyle::new(),
+    any_doc = "A style of sliders as the environment holds it.",
+    key_doc = "The style of the sliders below, which is read when a slider is made.",
 }
 
 /// The style of the sliders inside a view.

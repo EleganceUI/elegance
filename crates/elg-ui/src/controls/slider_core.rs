@@ -416,11 +416,7 @@ pub(crate) fn knob_thumb(
     let (enabled_a, enabled_b) = (is_enabled.clone(), is_enabled.clone());
 
     ZStack::new()
-        .child(make(true).opacity(Prop::from_fn(move || {
-            if enabled_a() { 1.0 } else { 0.0 }
-        })))
-        .child(make(false).opacity(Prop::from_fn(move || {
-            if enabled_b() { 0.0 } else { 1.0 }
-        })))
+        .child(make(true).opacity(Prop::from_fn(move || if enabled_a() { 1.0 } else { 0.0 })))
+        .child(make(false).opacity(Prop::from_fn(move || if enabled_b() { 0.0 } else { 1.0 })))
         .into_view()
 }

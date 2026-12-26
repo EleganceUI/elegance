@@ -5,7 +5,7 @@ use crate::controls::button::{BorderedButtonStyle, Button, ButtonExt, ProminentB
 use crate::controls::control::IntoBinding;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
+use crate::environment::{Environment, EnvironmentValues};
 use crate::events::callback;
 use crate::floating::floating_view::{FloatingKind, floating_view};
 use crate::floating::popover::panel_shadow;
@@ -219,27 +219,14 @@ pub trait AlertStyle: 'static {
     }
 }
 
-/// A style of alerts as the environment holds it.
-#[derive(Clone)]
-pub struct AnyAlertStyle(Rc<dyn AlertStyle>);
-
-impl AnyAlertStyle {
-    pub fn new(style: impl AlertStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the alerts below.
-pub struct AlertStyleKey;
-
-impl EnvironmentKey for AlertStyleKey {
-    type Value = AnyAlertStyle;
-
-    const NAME: &'static str = "elg.alert_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyAlertStyle {
-        AnyAlertStyle::new(DefaultAlertStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyAlertStyle,
+    key = AlertStyleKey,
+    trait = AlertStyle,
+    name = "elg.alert_style",
+    default = DefaultAlertStyle,
+    any_doc = "A style of alerts as the environment holds it.",
+    key_doc = "The style of the alerts below.",
 }
 
 /// The default alert look: a centered surface card with bold title, secondary message, and

@@ -4,9 +4,9 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::controls::control::IntoBinding;
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
@@ -70,27 +70,14 @@ pub trait ComboBoxStyle: 'static {
     fn make_body(&self, combo: ComboBoxConfiguration) -> View;
 }
 
-/// A style of combo boxes as the environment holds it.
-#[derive(Clone)]
-pub struct AnyComboBoxStyle(Rc<dyn ComboBoxStyle>);
-
-impl AnyComboBoxStyle {
-    pub fn new(style: impl ComboBoxStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the combo boxes below, which is read when a combo box is made.
-pub struct ComboBoxStyleKey;
-
-impl EnvironmentKey for ComboBoxStyleKey {
-    type Value = AnyComboBoxStyle;
-
-    const NAME: &'static str = "elg.combo_box_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyComboBoxStyle {
-        AnyComboBoxStyle::new(DefaultComboBoxStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyComboBoxStyle,
+    key = ComboBoxStyleKey,
+    trait = ComboBoxStyle,
+    name = "elg.combo_box_style",
+    default = DefaultComboBoxStyle,
+    any_doc = "A style of combo boxes as the environment holds it.",
+    key_doc = "The style of the combo boxes below, which is read when a combo box is made.",
 }
 
 /// The style of the combo boxes inside a view.

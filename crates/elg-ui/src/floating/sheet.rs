@@ -5,7 +5,7 @@ use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::control::IntoBinding;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
+use crate::environment::{Environment, EnvironmentValues};
 use crate::events::PointerKind;
 use crate::events::handlers::EventExt;
 use crate::floating::floating_view::{FloatingKind, floating_view};
@@ -142,27 +142,14 @@ pub trait SheetStyle: 'static {
     }
 }
 
-/// A style of sheets as the environment holds it.
-#[derive(Clone)]
-pub struct AnySheetStyle(Rc<dyn SheetStyle>);
-
-impl AnySheetStyle {
-    pub fn new(style: impl SheetStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the sheets below.
-pub struct SheetStyleKey;
-
-impl EnvironmentKey for SheetStyleKey {
-    type Value = AnySheetStyle;
-
-    const NAME: &'static str = "elg.sheet_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnySheetStyle {
-        AnySheetStyle::new(DefaultSheetStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnySheetStyle,
+    key = SheetStyleKey,
+    trait = SheetStyle,
+    name = "elg.sheet_style",
+    default = DefaultSheetStyle,
+    any_doc = "A style of sheets as the environment holds it.",
+    key_doc = "The style of the sheets below.",
 }
 
 /// Builds a full-window modal scrim + centered card layout.

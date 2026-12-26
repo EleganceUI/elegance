@@ -4,9 +4,9 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
 use crate::events::{PointerKind, PointerStyle};
@@ -231,27 +231,14 @@ pub trait ColorPickerStyle: 'static {
     fn make_body(&self, picker: ColorPickerConfiguration) -> View;
 }
 
-/// A style of color pickers as the environment holds it.
-#[derive(Clone)]
-pub struct AnyColorPickerStyle(Rc<dyn ColorPickerStyle>);
-
-impl AnyColorPickerStyle {
-    pub fn new(style: impl ColorPickerStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the color pickers below, which is read when a color picker is made.
-pub struct ColorPickerStyleKey;
-
-impl EnvironmentKey for ColorPickerStyleKey {
-    type Value = AnyColorPickerStyle;
-
-    const NAME: &'static str = "elg.color_picker_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyColorPickerStyle {
-        AnyColorPickerStyle::new(DefaultColorPickerStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyColorPickerStyle,
+    key = ColorPickerStyleKey,
+    trait = ColorPickerStyle,
+    name = "elg.color_picker_style",
+    default = DefaultColorPickerStyle,
+    any_doc = "A style of color pickers as the environment holds it.",
+    key_doc = "The style of the color pickers below, which is read when a color picker is made.",
 }
 
 /// The style of the color pickers inside a view.

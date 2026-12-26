@@ -7,10 +7,10 @@
 //! fraction on a track in the outline colour. The sizes are the tokens
 //! `classic.size.progress.*` and `classic.stroke.progress.ring_line`.
 
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Number;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::stroke_command;
 use crate::layout::Layout;
@@ -24,7 +24,6 @@ use elg_paint::{Color, ShapeStyle};
 use elg_reactive::untrack;
 use elg_render::display::{Clip, Command, RectCommand};
 use std::f32::consts::TAU;
-use std::rc::Rc;
 
 /// How long the ring that shows activity takes to turn once, in seconds.
 pub const RING_PERIOD: f64 = 1.0;
@@ -60,27 +59,14 @@ pub trait ProgressStyle: 'static {
     fn make_body(&self, progress: ProgressConfiguration) -> View;
 }
 
-/// A style of progress indicators as the environment holds it.
-#[derive(Clone)]
-pub struct AnyProgressStyle(Rc<dyn ProgressStyle>);
-
-impl AnyProgressStyle {
-    pub fn new(style: impl ProgressStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the progress indicators below, which is read when one is made.
-pub struct ProgressStyleKey;
-
-impl EnvironmentKey for ProgressStyleKey {
-    type Value = AnyProgressStyle;
-
-    const NAME: &'static str = "elg.progress_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyProgressStyle {
-        AnyProgressStyle::new(DefaultProgressStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyProgressStyle,
+    key = ProgressStyleKey,
+    trait = ProgressStyle,
+    name = "elg.progress_style",
+    default = DefaultProgressStyle,
+    any_doc = "A style of progress indicators as the environment holds it.",
+    key_doc = "The style of the progress indicators below, which is read when one is made.",
 }
 
 /// The style of the progress indicators inside a view.

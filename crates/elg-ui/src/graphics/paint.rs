@@ -730,10 +730,8 @@ pub(crate) fn paint_composited(
                 translate(&mut commands, combined.tx, combined.ty);
             }
 
-            let pure_translation = combined.a == 1.0
-                && combined.b == 0.0
-                && combined.c == 0.0
-                && combined.d == 1.0;
+            let pure_translation =
+                combined.a == 1.0 && combined.b == 0.0 && combined.c == 0.0 && combined.d == 1.0;
 
             if !pure_translation {
                 let shifted_pivot = Point::new(pivot.x + combined.tx, pivot.y + combined.ty);

@@ -3,7 +3,7 @@
 use crate::controls::control::IntoBinding;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{Environment, EnvironmentKey, EnvironmentValues};
+use crate::environment::{Environment, EnvironmentValues};
 use crate::floating::floating_view::{FloatingKind, floating_view};
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
@@ -79,27 +79,14 @@ pub trait PopoverStyle: 'static {
     }
 }
 
-/// A style of popovers as the environment holds it.
-#[derive(Clone)]
-pub struct AnyPopoverStyle(Rc<dyn PopoverStyle>);
-
-impl AnyPopoverStyle {
-    pub fn new(style: impl PopoverStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the popovers below.
-pub struct PopoverStyleKey;
-
-impl EnvironmentKey for PopoverStyleKey {
-    type Value = AnyPopoverStyle;
-
-    const NAME: &'static str = "elg.popover_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyPopoverStyle {
-        AnyPopoverStyle::new(DefaultPopoverStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyPopoverStyle,
+    key = PopoverStyleKey,
+    trait = PopoverStyle,
+    name = "elg.popover_style",
+    default = DefaultPopoverStyle,
+    any_doc = "A style of popovers as the environment holds it.",
+    key_doc = "The style of the popovers below.",
 }
 
 /// The shadow that floating panels have.

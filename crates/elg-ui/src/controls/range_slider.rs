@@ -7,9 +7,9 @@ use crate::controls::slider_core::{
     SliderDrag, SliderDragHooks, SliderRange, fraction_for_x, knob_fill, knob_thumb, knob_track,
     track_span,
 };
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, InControlKey};
 use crate::events::focus_ring::Ring;
@@ -143,27 +143,14 @@ pub trait RangeSliderStyle: 'static {
     fn make_thumb(&self, slider: RangeSliderConfiguration, thumb: RangeThumb) -> View;
 }
 
-/// A style of range sliders as the environment holds it.
-#[derive(Clone)]
-pub struct AnyRangeSliderStyle(Rc<dyn RangeSliderStyle>);
-
-impl AnyRangeSliderStyle {
-    pub fn new(style: impl RangeSliderStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the range sliders below, which is read when a range slider is made.
-pub struct RangeSliderStyleKey;
-
-impl EnvironmentKey for RangeSliderStyleKey {
-    type Value = AnyRangeSliderStyle;
-
-    const NAME: &'static str = "elg.range_slider_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyRangeSliderStyle {
-        AnyRangeSliderStyle::new(KnobRangeSliderStyle::new())
-    }
+crate::environment::define_style_key! {
+    any = AnyRangeSliderStyle,
+    key = RangeSliderStyleKey,
+    trait = RangeSliderStyle,
+    name = "elg.range_slider_style",
+    default = KnobRangeSliderStyle::new(),
+    any_doc = "A style of range sliders as the environment holds it.",
+    key_doc = "The style of the range sliders below, which is read when a range slider is made.",
 }
 
 /// The style of the range sliders inside a view.
@@ -421,8 +408,7 @@ struct RangeSliderHandler {
 
 impl EventHandler for RangeSliderHandler {
     fn pointer(&mut self, event: &PointerEvent, frame: Rect) -> EventResult {
-        self.drag
-            .handle_pointer(event, frame, self.shared.as_ref())
+        self.drag.handle_pointer(event, frame, self.shared.as_ref())
     }
 
     fn hover(&mut self, inside: bool) -> EventResult {

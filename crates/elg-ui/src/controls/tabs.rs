@@ -4,9 +4,9 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
-use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::handlers::EventExt;
 use crate::events::{KeyKind, PointerStyle};
 use crate::graphics::decoration::DecorationExt;
@@ -96,27 +96,14 @@ pub trait TabViewStyle: 'static {
     fn make_body(&self, tabs: TabViewConfiguration) -> View;
 }
 
-/// A style of tab views as the environment holds it.
-#[derive(Clone)]
-pub struct AnyTabViewStyle(Rc<dyn TabViewStyle>);
-
-impl AnyTabViewStyle {
-    pub fn new(style: impl TabViewStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the tab views below, which is read when a tab view is made.
-pub struct TabViewStyleKey;
-
-impl EnvironmentKey for TabViewStyleKey {
-    type Value = AnyTabViewStyle;
-
-    const NAME: &'static str = "elg.tab_view_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyTabViewStyle {
-        AnyTabViewStyle::new(UnderlineTabViewStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyTabViewStyle,
+    key = TabViewStyleKey,
+    trait = TabViewStyle,
+    name = "elg.tab_view_style",
+    default = UnderlineTabViewStyle,
+    any_doc = "A style of tab views as the environment holds it.",
+    key_doc = "The style of the tab views below, which is read when a tab view is made.",
 }
 
 /// The style of the tab views inside a view.

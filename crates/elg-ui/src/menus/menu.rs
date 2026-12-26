@@ -7,7 +7,7 @@ use crate::controls::button::{ButtonConfiguration, ButtonStyleKey};
 use crate::controls::control::{ControlOptions, lower_control_with};
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
-use crate::environment::{EnvironmentKey, EnvironmentScope, EnvironmentValues};
+use crate::environment::{EnvironmentScope, EnvironmentValues};
 use crate::events::callback;
 use crate::events::event_element::{DisabledKey, handled, handled_then, handler_ref};
 use crate::events::focus::FocusKey;
@@ -158,27 +158,14 @@ pub trait MenuStyle: 'static {
     }
 }
 
-/// A style of menus as the environment holds it.
-#[derive(Clone)]
-pub struct AnyMenuStyle(Rc<dyn MenuStyle>);
-
-impl AnyMenuStyle {
-    pub fn new(style: impl MenuStyle) -> Self {
-        Self(Rc::new(style))
-    }
-}
-
-/// The style of the menus below.
-pub struct MenuStyleKey;
-
-impl EnvironmentKey for MenuStyleKey {
-    type Value = AnyMenuStyle;
-
-    const NAME: &'static str = "elg.menu_style";
-
-    fn default_value(_: &EnvironmentValues) -> AnyMenuStyle {
-        AnyMenuStyle::new(DefaultMenuStyle)
-    }
+crate::environment::define_style_key! {
+    any = AnyMenuStyle,
+    key = MenuStyleKey,
+    trait = MenuStyle,
+    name = "elg.menu_style",
+    default = DefaultMenuStyle,
+    any_doc = "A style of menus as the environment holds it.",
+    key_doc = "The style of the menus below.",
 }
 
 /// A raised panel with rounded corners, an outline and a shadow, at least 200 points wide, the
