@@ -305,9 +305,11 @@ impl IntoView for NumberInput {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding, the range and the step, and keep the text being
-// typed. Until then it is made again where its view changes.
 impl ViewNode for NumberInput {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let logic = Rc::new(Logic::new(self, environment.clone()));
@@ -337,9 +339,9 @@ impl ViewNode for NumberInput {
         };
 
         let enabled: Rc<dyn Fn() -> bool> = {
-            let environment = environment.clone();
+            let logic = logic.clone();
 
-            Rc::new(move || !environment.get::<DisabledKey>())
+            Rc::new(move || !logic.disabled())
         };
         let configuration = NumberInputConfiguration {
             field,
@@ -356,23 +358,17 @@ impl ViewNode for NumberInput {
             can_increment: Rc::new({
                 let logic = logic.clone();
 
-                move || {
-                    !logic.environment.get::<DisabledKey>()
-                        && logic.value.get() < logic.effective_bounds().1
-                }
+                move || !logic.disabled() && logic.value_get() < logic.effective_bounds().1
             }),
             can_decrement: Rc::new({
                 let logic = logic.clone();
 
-                move || {
-                    !logic.environment.get::<DisabledKey>()
-                        && logic.value.get() > logic.effective_bounds().0
-                }
+                move || !logic.disabled() && logic.value_get() > logic.effective_bounds().0
             }),
             shows_buttons: Rc::new({
                 let logic = logic.clone();
 
-                move || logic.shows_buttons.get(&logic.environment)
+                move || logic.shows_buttons()
             }),
             focused,
             hovered,
@@ -387,8 +383,43 @@ impl ViewNode for NumberInput {
 
         let element = body.lower(context);
         let spec = logic.accessibility();
+        let id = crate::accessibility::wrap_element(context, element, spec);
 
-        crate::accessibility::wrap_element(context, element, spec)
+        context.tree().keep_binding(id, "number_input_logic", logic);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<NumberInput>())
+        else {
+            return false;
+        };
+
+        if self.integer != old.integer {
+            return false;
+        }
+
+        let Some(logic) = context
+            .tree()
+            .binding(id, "number_input_logic")
+            .and_then(|entry| entry.downcast::<Logic>().ok())
+        else {
+            return false;
+        };
+
+        *logic.config.borrow_mut() = LogicConfig::new(self, context.environment().clone());
+        logic.version.set(logic.version.peek() + 1);
+
+        true
     }
 }
 
@@ -400,11 +431,11 @@ impl Logic {
 
         stepper_accessibility(StepperAccessHooks {
             snapshot: Rc::new(move || StepperAccessSnapshot {
-                value: snap_logic.value.get(),
+                value: snap_logic.value_get(),
                 minimum: Some(snap_logic.min()),
                 maximum: Some(snap_logic.max()),
                 step: snap_logic.step(),
-                disabled: snap_logic.environment.get::<DisabledKey>(),
+                disabled: snap_logic.disabled(),
             }),
             on_increment: Rc::new(move || inc_logic.step_by(1.0)),
             on_decrement: Rc::new(move || dec_logic.step_by(-1.0)),
@@ -413,10 +444,10 @@ impl Logic {
     }
 }
 
-/// What a number input does, apart from how it looks.
-struct Logic {
-    value: Binding<f64>,
-    integer: bool,
+/// Updatable configuration held by [`Logic`] so parent re-renders can swap bindings, bounds, and
+/// formatting without remounting the inner text field or losing typed input.
+struct LogicConfig {
+    value: NumericValue,
     min: Prop<f64>,
     max: Prop<f64>,
     step: Prop<f64>,
@@ -427,17 +458,12 @@ struct Logic {
     shows_buttons: Prop<bool>,
     scrubs: Prop<bool>,
     environment: EnvironmentValues,
-    /// The text being edited; while the field is not, it follows the number.
-    text: State<String>,
-    /// Typed since the number was last shown.
-    dirty: Cell<bool>,
 }
 
-impl Logic {
+impl LogicConfig {
     fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
         Self {
-            value: input.value.into_f64_binding(),
-            integer: input.integer,
+            value: input.value,
             min: input.min.clone(),
             max: input.max.clone(),
             step: input.step.clone(),
@@ -448,19 +474,112 @@ impl Logic {
             shows_buttons: input.shows_buttons.clone(),
             scrubs: input.scrubs.clone(),
             environment,
+        }
+    }
+}
+
+/// What a number input does, apart from how it looks.
+struct Logic {
+    integer: bool,
+    config: RefCell<LogicConfig>,
+    version: State<u64>,
+    /// The text being edited; while the field is not, it follows the number.
+    text: State<String>,
+    /// Typed since the number was last shown.
+    dirty: Cell<bool>,
+}
+
+impl Logic {
+    fn new(input: &NumberInput, environment: EnvironmentValues) -> Self {
+        Self {
+            integer: input.integer,
+            config: RefCell::new(LogicConfig::new(input, environment)),
+            version: State::new(0),
             text: State::new(String::new()),
             dirty: Cell::new(false),
         }
     }
 
+    fn value_get(&self) -> f64 {
+        self.version.get();
+
+        let value = self.config.borrow().value;
+
+        value.get()
+    }
+
+    fn value_set(&self, number: f64) {
+        let value = self.config.borrow().value;
+
+        value.set(number);
+    }
+
+    fn disabled(&self) -> bool {
+        self.version.get();
+
+        let environment = self.config.borrow().environment.clone();
+
+        environment.get::<DisabledKey>()
+    }
+
+    fn shows_buttons(&self) -> bool {
+        self.version.get();
+
+        let (prop, environment) = {
+            let config = self.config.borrow();
+
+            (config.shows_buttons.clone(), config.environment.clone())
+        };
+
+        prop.get(&environment)
+    }
+
+    fn scrubs(&self) -> bool {
+        self.version.get();
+
+        let (prop, environment) = {
+            let config = self.config.borrow();
+
+            (config.scrubs.clone(), config.environment.clone())
+        };
+
+        prop.get(&environment)
+    }
+
+    fn live(&self) -> bool {
+        self.version.get();
+
+        let (prop, environment) = {
+            let config = self.config.borrow();
+
+            (config.live.clone(), config.environment.clone())
+        };
+
+        prop.get(&environment)
+    }
+
     fn min(&self) -> f64 {
-        let min = self.min.get(&self.environment);
+        self.version.get();
+
+        let (prop, environment) = {
+            let config = self.config.borrow();
+
+            (config.min.clone(), config.environment.clone())
+        };
+        let min = prop.get(&environment);
 
         if min.is_nan() { f64::NEG_INFINITY } else { min }
     }
 
     fn max(&self) -> f64 {
-        let max = self.max.get(&self.environment);
+        self.version.get();
+
+        let (prop, environment) = {
+            let config = self.config.borrow();
+
+            (config.max.clone(), config.environment.clone())
+        };
+        let max = prop.get(&environment);
 
         if max.is_nan() {
             f64::INFINITY
@@ -484,7 +603,14 @@ impl Logic {
 
     /// What a step is: strictly positive and finite, defaulting to 1 (and at least 1 in integer mode).
     fn step(&self) -> f64 {
-        let step = self.step.get(&self.environment);
+        self.version.get();
+
+        let (prop, environment) = {
+            let config = self.config.borrow();
+
+            (config.step.clone(), config.environment.clone())
+        };
+        let step = prop.get(&environment);
         let step = if step.is_finite() && step > 0.0 {
             step
         } else {
@@ -511,14 +637,26 @@ impl Logic {
     }
 
     fn format(&self, value: f64) -> String {
-        if let Some(format) = &self.format {
+        self.version.get();
+
+        let (format, decimals_prop, environment) = {
+            let config = self.config.borrow();
+
+            (
+                config.format.clone(),
+                config.decimals.clone(),
+                config.environment.clone(),
+            )
+        };
+
+        if let Some(format) = format {
             return format(value);
         }
 
         let decimals = if self.integer {
             Some(0)
         } else {
-            usize::try_from(self.decimals.get(&self.environment))
+            usize::try_from(decimals_prop.get(&environment))
                 .ok()
                 .map(|decimals| decimals.min(MOST_DIGITS))
         };
@@ -527,7 +665,8 @@ impl Logic {
     }
 
     fn parse(&self, text: &str) -> Option<f64> {
-        let parsed = match &self.parse {
+        let parse = self.config.borrow().parse.clone();
+        let parsed = match parse {
             Some(parse) => parse(text),
             None => default_parse(text),
         };
@@ -542,7 +681,7 @@ impl Logic {
         let focus = focused;
 
         effect(move || {
-            let shown = logic.format(logic.value.get());
+            let shown = logic.format(logic.value_get());
 
             if !untrack(|| focus.get()) {
                 logic.text.set(shown);
@@ -565,10 +704,10 @@ impl Logic {
             if self.dirty.replace(false)
                 && let Some(typed) = self.parse(&self.text.get())
             {
-                self.value.set(self.clamped(typed));
+                self.value_set(self.clamped(typed));
             }
 
-            self.text.set(self.format(self.value.get()));
+            self.text.set(self.format(self.value_get()));
         });
     }
 
@@ -581,18 +720,18 @@ impl Logic {
             let clamped = self.clamped(value);
 
             if clamped.is_finite() {
-                self.value.set(clamped);
+                self.value_set(clamped);
             }
 
             self.dirty.set(false);
-            self.text.set(self.format(self.value.get()));
+            self.text.set(self.format(self.value_get()));
         });
     }
 
     /// Steps from what is typed, if it is a number, and else from the number.
     fn step_by(&self, steps: f64) {
         untrack(|| {
-            let mut base = self.value.get();
+            let mut base = self.value_get();
 
             if self.dirty.get()
                 && let Some(typed) = self.parse(&self.text.get())
@@ -630,7 +769,7 @@ impl Logic {
             move |typed| {
                 write.dirty.set(true);
 
-                let live = untrack(|| write.live.get(&write.environment));
+                let live = untrack(|| write.live());
 
                 if live && let Some(number) = write.parse(&typed) {
                     let number = if write.integer {
@@ -640,7 +779,7 @@ impl Logic {
                     };
 
                     if number >= untrack(|| write.min()) && number <= untrack(|| write.max()) {
-                        write.value.set(number);
+                        write.value_set(number);
                     }
                 }
 
@@ -662,16 +801,18 @@ impl ScrubArea {
         let shown = {
             let (logic, focused) = (logic.clone(), focused);
 
-            Prop::from_fn(move || logic.scrubs.get(&logic.environment) && !focused.get())
+            Prop::from_fn(move || logic.scrubs() && !focused.get())
         };
 
         when(shown, View::new(Self { logic, focused }))
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding and the range, and keep a scrub that is going
-// on. Until then it is made again where its view changes.
 impl ViewNode for ScrubArea {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let handler: HandlerRef = Rc::new(RefCell::new(ScrubHandler {
             logic: self.logic.clone(),
@@ -692,8 +833,9 @@ impl ViewNode for ScrubArea {
             },
         });
 
-        context.bind(
+        context.bind_as(
             id,
+            "enabled",
             Prop::from_environment(|environment: &EnvironmentValues| {
                 !environment.get::<DisabledKey>()
             }),
@@ -705,6 +847,58 @@ impl ViewNode for ScrubArea {
         );
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ScrubArea>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let environment = context.environment().clone();
+        let mut handler: Option<HandlerRef> = None;
+
+        context.tree().update_kind::<ScrubElement>(id, |element| {
+            element.binding.environment = environment.clone();
+            handler = Some(element.binding.handler.clone());
+
+            crate::tree::Change::None
+        });
+
+        let Some(handler) = handler else {
+            return false;
+        };
+
+        let fresh = ScrubHandler {
+            logic: self.logic.clone(),
+            focused: self.focused,
+            pressed: false,
+            scrubbing: false,
+            start_x: 0.0,
+            start_y: 0.0,
+            start_value: 0.0,
+        };
+
+        if !handler.borrow_mut().update_from(&fresh) {
+            return false;
+        }
+
+        context.rebind::<ScrubElement, bool>(
+            id,
+            "enabled",
+            Prop::from_environment(|environment: &EnvironmentValues| {
+                !environment.get::<DisabledKey>()
+            }),
+        )
     }
 }
 
@@ -759,9 +953,7 @@ impl EventHandler for ScrubHandler {
         }
 
         // A number input that cannot be changed cannot be scrubbed, or edited by a click.
-        if event.kind != PointerKind::Cancel
-            && untrack(|| self.logic.environment.get::<DisabledKey>())
-        {
+        if event.kind != PointerKind::Cancel && untrack(|| self.logic.disabled()) {
             self.pressed = false;
             self.scrubbing = false;
 
@@ -801,7 +993,7 @@ impl EventHandler for ScrubHandler {
                 }
 
                 if !std::mem::replace(&mut self.scrubbing, true) {
-                    self.start_value = untrack(|| self.logic.value.get());
+                    self.start_value = untrack(|| self.logic.value_get());
                 }
 
                 let steps = f64::from((dx / POINTS_PER_STEP).round());
@@ -840,11 +1032,29 @@ impl EventHandler for ScrubHandler {
     }
 
     fn pointer_style(&self, _: Point) -> PointerStyle {
-        if untrack(|| self.logic.environment.get::<DisabledKey>()) {
+        if untrack(|| self.logic.disabled()) {
             PointerStyle::Automatic
         } else {
             PointerStyle::ResizeHorizontal
         }
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.logic = other.logic.clone();
+        self.focused = other.focused;
+
+        true
     }
 }
 

@@ -15,31 +15,33 @@ pub(crate) enum NumericValue {
 }
 
 impl NumericValue {
-    /// Adapts this numeric binding into a `Binding<f64>` with finite-checked, range-clamped writes.
-    pub(crate) fn into_f64_binding(self) -> Binding<f64> {
+    /// Reads the current numeric value as `f64` (tracked).
+    pub(crate) fn get(self) -> f64 {
         match self {
-            Self::F64(binding) => binding,
-            Self::F32(value) => Binding::new(
-                move || f64::from(value.get()),
-                move |number| {
-                    if number.is_finite() {
-                        value.set(number.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32);
-                    }
-                },
-            ),
-            Self::I32(value) => Binding::new(
-                move || f64::from(value.get()),
-                move |number| {
-                    if number.is_finite() {
-                        value.set(
-                            number
-                                .round()
-                                .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
-                                as i32,
-                        );
-                    }
-                },
-            ),
+            Self::F64(binding) => binding.get(),
+            Self::F32(binding) => f64::from(binding.get()),
+            Self::I32(binding) => f64::from(binding.get()),
+        }
+    }
+
+    /// Writes `number` to the underlying binding with finite-checked, range-clamped conversion.
+    pub(crate) fn set(self, number: f64) {
+        if !number.is_finite() {
+            return;
+        }
+
+        match self {
+            Self::F64(binding) => binding.set(number),
+            Self::F32(binding) => {
+                binding.set(number.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32);
+            }
+            Self::I32(binding) => {
+                binding.set(
+                    number
+                        .round()
+                        .clamp(f64::from(i32::MIN), f64::from(i32::MAX)) as i32,
+                );
+            }
         }
     }
 }

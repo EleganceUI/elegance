@@ -28,6 +28,7 @@ use crate::text::run_style::TextSpan;
 use crate::text::selection::selection_color;
 use crate::text::wipe::wipe;
 use crate::tree::{Change, ElementId, ElementKind};
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_geometry::{EdgeInsets, Point, ProposedSize, Rect, Size};
@@ -234,36 +235,53 @@ impl IntoView for TextField {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding and the prompt, and keep the text being edited,
-// the selection and what an input method composes. Until then it is made again where its view changes.
+/// Mutable callbacks and environment shared by a mounted field and its event handler so
+/// [`TextField::update`] can refresh them without replacing the field or losing editing state.
+struct FieldRuntime {
+    environment: RefCell<EnvironmentValues>,
+    env_version: State<u64>,
+    on_submit: RefCell<Option<Rc<dyn Fn()>>>,
+    on_key: RefCell<Option<KeyFilter>>,
+}
+
 impl ViewNode for TextField {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let clipboard = untrack(|| environment.get::<ClipboardKey>());
         let focus = untrack(|| environment.get::<FocusKey>());
         let mut state = FieldState::new(self.area, self.text, clipboard);
 
-        state.focus = focus.clone();
+        state.focus = focus;
         state.tree = Some(context.tree().downgrade());
         state.fonts = untrack(|| environment.get::<FontsKey>());
         state.styler = self.styler.clone();
 
         let state: Shared = Rc::new(RefCell::new(state));
         let (focused, hovered) = (State::new(false), State::new(false));
+        let runtime = Rc::new(FieldRuntime {
+            environment: RefCell::new(environment.clone()),
+            env_version: State::new(0),
+            on_submit: RefCell::new(self.on_submit.clone()),
+            on_key: RefCell::new(self.on_key.clone()),
+        });
         let enabled: Rc<dyn Fn() -> bool> = {
-            let environment = environment.clone();
+            let runtime = runtime.clone();
 
-            Rc::new(move || !environment.get::<DisabledKey>())
+            Rc::new(move || {
+                runtime.env_version.get();
+
+                let environment = runtime.environment.borrow().clone();
+
+                !environment.get::<DisabledKey>()
+            })
         };
+        let editor_slot = ViewSlot::new(self.editor_view(&state));
         let configuration = TextFieldConfiguration {
-            field: View::new(Editor {
-                state: state.clone(),
-                placeholder: self.placeholder.clone(),
-                text: self.text,
-                secure: self.secure.clone(),
-                line_limit: self.line_limit.clone(),
-                area: self.area,
-            }),
+            field: editor_slot.view(),
             focused,
             hovered,
             enabled,
@@ -274,9 +292,7 @@ impl ViewNode for TextField {
         let access_state = state.clone();
         let handler: HandlerRef = Rc::new(RefCell::new(FieldHandler {
             state,
-            environment: environment.clone(),
-            on_submit: self.on_submit.clone(),
-            on_key: self.on_key.clone(),
+            runtime: runtime.clone(),
             focused,
             hovered,
             touch: AxisDragTracker::default(),
@@ -285,16 +301,19 @@ impl ViewNode for TextField {
         }));
         let id = context.tree().insert(FieldElement {
             state: access_state,
+            runtime,
+            editor_slot,
             binding: EventBinding {
                 handler,
                 enabled: true,
                 filtered: true,
-                environment: environment.clone(),
+                environment,
             },
         });
 
-        context.bind(
+        context.bind_as(
             id,
+            "enabled",
             Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
             |element: &mut FieldElement, enabled| {
                 element.binding.enabled = enabled;
@@ -309,6 +328,95 @@ impl ViewNode for TextField {
 
         id
     }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<TextField>()) else {
+            return false;
+        };
+
+        if self.area != old.area {
+            return false;
+        }
+
+        let environment = context.environment().clone();
+        let mut parts: Option<(Shared, Rc<FieldRuntime>, ViewSlot)> = None;
+
+        context.tree().update_kind::<FieldElement>(id, |element| {
+            element.binding.environment = environment.clone();
+            parts = Some((
+                element.state.clone(),
+                element.runtime.clone(),
+                element.editor_slot.clone(),
+            ));
+
+            Change::None
+        });
+
+        let Some((state, runtime, editor_slot)) = parts else {
+            return false;
+        };
+
+        *runtime.environment.borrow_mut() = environment.clone();
+        *runtime.on_submit.borrow_mut() = self.on_submit.clone();
+        *runtime.on_key.borrow_mut() = self.on_key.clone();
+        runtime.env_version.set(runtime.env_version.peek() + 1);
+
+        if !context.rebind::<FieldElement, bool>(
+            id,
+            "enabled",
+            Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+        ) {
+            return false;
+        }
+
+        let (editor_id, restyle) = {
+            let mut state = state.borrow_mut();
+            let had_styler = state.styler.is_some();
+
+            state.binding = self.text;
+            state.clipboard = untrack(|| environment.get::<ClipboardKey>());
+            state.focus = untrack(|| environment.get::<FocusKey>());
+            state.fonts = untrack(|| environment.get::<FontsKey>());
+            state.metrics = metrics_of(&environment);
+            state.styler = self.styler.clone();
+
+            let restyle = had_styler || state.styler.is_some();
+
+            if restyle {
+                state.invalidate_styles();
+                state.refresh_geometry();
+            }
+
+            (state.editor_id, restyle)
+        };
+
+        if restyle && let Some(editor_id) = editor_id {
+            context.tree().invalidate_layout(editor_id);
+        }
+
+        editor_slot.update(&self.editor_view(&state));
+
+        true
+    }
+}
+
+impl TextField {
+    fn editor_view(&self, state: &Shared) -> View {
+        View::new(Editor {
+            state: state.clone(),
+            placeholder: self.placeholder.clone(),
+            text: self.text,
+            secure: self.secure.clone(),
+            line_limit: self.line_limit.clone(),
+            area: self.area,
+        })
+    }
 }
 
 /// The element of a field: it is hit in all of its frame, and lays out and paints what the style made.
@@ -316,6 +424,8 @@ struct FieldElement {
     binding: EventBinding,
     /// What a screen reader is told of the field, and what it sets in it.
     state: Shared,
+    runtime: Rc<FieldRuntime>,
+    editor_slot: ViewSlot,
 }
 
 impl FieldElement {
@@ -441,20 +551,26 @@ struct Editor {
     area: bool,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding, and keep the text being edited, the selection
-// and what an input method composes. Until then it is made again where its view changes.
 impl ViewNode for Editor {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(EditorElement {
             state: self.state.clone(),
         });
 
-        self.state.borrow_mut().editor_id = Some(id);
+        {
+            let mut state = self.state.borrow_mut();
 
-        self.state.borrow_mut().metrics = metrics_of(context.environment());
+            state.editor_id = Some(id);
+            state.metrics = metrics_of(context.environment());
+        }
 
-        context.bind(
+        context.bind_as(
             id,
+            "font",
             Prop::from_environment(|environment| environment.get::<FontKey>()),
             |element: &mut EditorElement, font| {
                 let mut state = element.state.borrow_mut();
@@ -469,8 +585,9 @@ impl ViewNode for Editor {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "colors",
             Prop::from_environment(colors_of),
             |element: &mut EditorElement, colors: FieldColors| {
                 let mut state = element.state.borrow_mut();
@@ -485,8 +602,9 @@ impl ViewNode for Editor {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "enabled",
             Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
             |element: &mut EditorElement, enabled| {
                 element.state.borrow_mut().enabled = enabled;
@@ -495,8 +613,9 @@ impl ViewNode for Editor {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "placeholder",
             self.placeholder.clone(),
             |element: &mut EditorElement, placeholder| {
                 let mut state = element.state.borrow_mut();
@@ -518,8 +637,9 @@ impl ViewNode for Editor {
         // The text follows the binding, and a secret wipes the copy that it was given.
         let binding = self.text;
 
-        context.bind(
+        context.bind_as(
             id,
+            "text",
             Prop::from_fn(move || binding.get()),
             |element: &mut EditorElement, value: String| {
                 let mut state = element.state.borrow_mut();
@@ -542,13 +662,63 @@ impl ViewNode for Editor {
 
         id
     }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Editor>()) else {
+            return false;
+        };
+
+        if self.area != old.area || !Rc::ptr_eq(&self.state, &old.state) {
+            return false;
+        }
+
+        self.state.borrow_mut().metrics = metrics_of(context.environment());
+
+        let mut ok = context.rebind::<EditorElement, crate::text::font::Font>(
+            id,
+            "font",
+            Prop::from_environment(|environment| environment.get::<FontKey>()),
+        );
+        ok &= context.rebind::<EditorElement, FieldColors>(
+            id,
+            "colors",
+            Prop::from_environment(colors_of),
+        );
+        ok &= context.rebind::<EditorElement, bool>(
+            id,
+            "enabled",
+            Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+        );
+        ok &= context.rebind::<EditorElement, String>(id, "placeholder", self.placeholder.clone());
+
+        if !self.area {
+            ok &= context.rebind::<EditorElement, bool>(id, "secure", self.secure.clone());
+            ok &= context.rebind::<EditorElement, usize>(id, "line_limit", self.line_limit.clone());
+        }
+
+        let binding = self.text;
+        ok &= context.rebind::<EditorElement, String>(
+            id,
+            "text",
+            Prop::from_fn(move || binding.get()),
+        );
+
+        ok
+    }
 }
 
 impl Editor {
     /// Whether it is a secret, and how many lines it can have, follow their props.
     fn bind_kind(&self, context: &LowerContext, id: ElementId) {
-        context.bind(
+        context.bind_as(
             id,
+            "secure",
             self.secure.clone(),
             |element: &mut EditorElement, secure| {
                 let (dirty, binding) = {
@@ -577,8 +747,9 @@ impl Editor {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "line_limit",
             self.line_limit.clone(),
             |element: &mut EditorElement, lines| {
                 let (dirty, binding) = {
@@ -656,9 +827,7 @@ impl ElementKind for EditorElement {
 /// What the pointer and the keys do to a field.
 struct FieldHandler {
     state: Shared,
-    environment: EnvironmentValues,
-    on_submit: Option<Rc<dyn Fn()>>,
-    on_key: Option<KeyFilter>,
+    runtime: Rc<FieldRuntime>,
     focused: State<bool>,
     hovered: State<bool>,
     touch: AxisDragTracker,
@@ -668,7 +837,9 @@ struct FieldHandler {
 
 impl FieldHandler {
     fn enabled(&self) -> bool {
-        untrack(|| !self.environment.get::<DisabledKey>())
+        let environment = self.runtime.environment.borrow().clone();
+
+        untrack(|| !environment.get::<DisabledKey>())
     }
 
     /// What follows from an edit or a move: the app is told of new text, and what is shown is made
@@ -914,7 +1085,9 @@ impl EventHandler for FieldHandler {
             return EventResult::NONE;
         }
 
-        if let Some(filter) = &self.on_key
+        let on_key = self.runtime.on_key.borrow().clone();
+
+        if let Some(filter) = on_key
             && filter(event)
         {
             return EventResult::consumed();
@@ -929,10 +1102,12 @@ impl EventHandler for FieldHandler {
 
         self.after();
 
-        if outcome.submit
-            && let Some(action) = &self.on_submit
-        {
-            action();
+        if outcome.submit {
+            let on_submit = self.runtime.on_submit.borrow().clone();
+
+            if let Some(action) = on_submit {
+                action();
+            }
         }
 
         EventResult {

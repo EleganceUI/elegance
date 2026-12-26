@@ -254,6 +254,16 @@ impl FieldState {
         }
     }
 
+    /// Clears cached styled spans so a new or removed styler takes effect on the next layout.
+    pub fn invalidate_styles(&mut self) {
+        if self.styler.is_none() && !self.spans.is_empty() {
+            self.spans.clear();
+            self.spans_generation += 1;
+        }
+
+        self.styled_text = None;
+    }
+
     // --- Styles ---
 
     /// Asks the styler for the spans of the text, when it is not the text they are for. What the

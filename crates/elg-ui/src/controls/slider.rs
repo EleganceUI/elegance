@@ -102,6 +102,8 @@ pub trait SliderExt: IntoView + Sized {
 
 impl<V: IntoView> SliderExt for V {}
 
+type EditingCallback = Rc<dyn Fn(bool)>;
+
 /// A value in a range, picked by dragging a thumb along a track, or with the arrow keys, Page Up and
 /// Page Down, Home and End while it has focus. It takes the width it is offered, and 160 points where
 /// that is open. The slider writes the value inside the range, and on a step counted from the
@@ -111,7 +113,7 @@ pub struct Slider {
     min: Prop<f32>,
     max: Prop<f32>,
     step: Prop<f32>,
-    on_editing_changed: Option<Rc<dyn Fn(bool)>>,
+    on_editing_changed: Option<EditingCallback>,
 }
 
 #[crate::dot_helpers]
@@ -174,42 +176,41 @@ struct SliderNode {
     min: Prop<f32>,
     max: Prop<f32>,
     step: Prop<f32>,
-    on_editing_changed: Option<Rc<dyn Fn(bool)>>,
+    on_editing_changed: Option<EditingCallback>,
 }
 
 impl SliderNode {
     /// What a screen reader is told of the slider, and what it can ask of it.
-    fn accessibility(
-        &self,
-        environment: &EnvironmentValues,
-        shared: Rc<Shared>,
-    ) -> crate::accessibility::AccessibilitySpec {
+    fn accessibility(shared: Rc<Shared>) -> crate::accessibility::AccessibilitySpec {
         use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
 
-        let (value, at) = (self.value, environment.clone());
-        let (shared_for_describe, value_for_describe, at_for_describe) =
-            (shared.clone(), value, at.clone());
+        let shared_for_describe = shared.clone();
 
         AccessibilitySpec {
             describe: Some(Rc::new(move |info| {
                 let range = shared_for_describe.range.get();
+                let value = shared_for_describe.value.get();
+                let environment = shared_for_describe.environment.borrow().clone();
 
                 info.role = AccessRole::Slider;
-                info.numeric = Some(f64::from(untrack(|| value_for_describe.get())));
+                info.numeric = Some(f64::from(untrack(|| value.get())));
                 info.minimum = Some(f64::from(range.min));
                 info.maximum = Some(f64::from(range.max));
                 info.step = Some(f64::from(range.increment()));
-                info.disabled = untrack(|| at_for_describe.get::<DisabledKey>());
+                info.disabled = untrack(|| environment.get::<DisabledKey>());
                 info.can_adjust = !info.disabled;
                 info.can_set_value = !info.disabled;
                 info.can_focus = !info.disabled;
             })),
             perform: Some(Rc::new(move |action| {
-                if untrack(|| at.get::<DisabledKey>()) {
+                let environment = shared.environment.borrow().clone();
+
+                if untrack(|| environment.get::<DisabledKey>()) {
                     return None;
                 }
 
                 let range = shared.range.get();
+                let value = shared.value.get();
                 let now = untrack(|| value.get());
                 let target = match action.kind {
                     AccessibilityActionKind::Increment => now + range.increment(),
@@ -217,7 +218,6 @@ impl SliderNode {
                     AccessibilityActionKind::SetNumeric => action.number as f32,
                     _ => return None,
                 };
-                let value = value;
 
                 Some(Box::new(move || value.set(range.settle(target))) as Box<dyn FnOnce()>)
             })),
@@ -239,23 +239,48 @@ impl SliderNode {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding and the range, and keep a drag that is going on.
-// Until then it is made again where its view changes.
 impl ViewNode for SliderNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let range = self.range();
         let (pressed, hovered, focused) = (State::new(false), State::new(false), State::new(false));
+        let shared = Rc::new(Shared {
+            value: Cell::new(self.value),
+            range: Cell::new(SliderRange::new(0.0, 1.0, 0.0)),
+            range_prop: RefCell::new(range.clone()),
+            thumb_width: Cell::new(0.0),
+            environment: RefCell::new(environment.clone()),
+            on_editing_changed: RefCell::new(self.on_editing_changed.clone()),
+            version: State::new(0),
+        });
 
         let fraction: Rc<dyn Fn() -> f32> = {
-            let (value, range, environment) = (self.value, range.clone(), environment.clone());
+            let shared = shared.clone();
 
-            Rc::new(move || range.get(&environment).fraction(value.get()))
+            Rc::new(move || {
+                shared.version.get();
+
+                let value = shared.value.get();
+                let range = shared.range_prop.borrow().clone();
+                let environment = shared.environment.borrow().clone();
+
+                range.get(&environment).fraction(value.get())
+            })
         };
         let enabled: Rc<dyn Fn() -> bool> = {
-            let environment = environment.clone();
+            let shared = shared.clone();
 
-            Rc::new(move || !environment.get::<DisabledKey>())
+            Rc::new(move || {
+                shared.version.get();
+
+                let environment = shared.environment.borrow().clone();
+
+                !environment.get::<DisabledKey>()
+            })
         };
         let configuration = SliderConfiguration {
             fraction: fraction.clone(),
@@ -277,13 +302,9 @@ impl ViewNode for SliderNode {
             style.0.make_thumb(configuration),
         ];
 
-        let shared = Rc::new(Shared::default());
         let shared_for_access = shared.clone();
         let handler: HandlerRef = Rc::new(RefCell::new(SliderHandler {
             state: SliderState {
-                value: self.value,
-                on_editing_changed: self.on_editing_changed.clone(),
-                environment: environment.clone(),
                 shared: shared.clone(),
                 pressed,
                 hovered,
@@ -297,9 +318,9 @@ impl ViewNode for SliderNode {
                 handler,
                 enabled: true,
                 filtered: false,
-                environment: environment.clone(),
+                environment,
             },
-            focus: focus.map(|focus| (focus, untrack(|| Ring::of(&environment)))),
+            focus: focus.map(|focus| (focus, untrack(|| Ring::of(context.environment())))),
             shared,
             access: None,
             fraction: 0.0,
@@ -316,7 +337,7 @@ impl ViewNode for SliderNode {
             context.tree().attach(id, part);
         }
 
-        let spec = self.accessibility(&environment, shared_for_access);
+        let spec = Self::accessibility(shared_for_access);
 
         context.tree().update_kind::<SliderElement>(id, |element| {
             element.access = Some(spec);
@@ -325,6 +346,66 @@ impl ViewNode for SliderNode {
         });
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<SliderNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let environment = context.environment().clone();
+        let focus = untrack(|| Ring::focus_of(&environment));
+        let mut shared: Option<Rc<Shared>> = None;
+
+        context.tree().update_kind::<SliderElement>(id, |element| {
+            element.binding.environment = environment.clone();
+            element.focus = focus
+                .clone()
+                .map(|focus| (focus, untrack(|| Ring::of(&environment))));
+            shared = Some(element.shared.clone());
+
+            Change::None
+        });
+
+        let Some(shared) = shared else {
+            return false;
+        };
+
+        let range = self.range();
+
+        shared.value.set(self.value);
+        *shared.range_prop.borrow_mut() = range.clone();
+        *shared.environment.borrow_mut() = environment;
+        *shared.on_editing_changed.borrow_mut() = self.on_editing_changed.clone();
+
+        let mut ok = context.rebind::<SliderElement, SliderRange>(id, "range", range);
+        ok &= context.rebind::<SliderElement, bool>(
+            id,
+            "enabled",
+            Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+        );
+        ok &= context.rebind::<SliderElement, f32>(
+            id,
+            "default_width",
+            Prop::from_environment(|environment| {
+                environment.token_length("classic.size.slider.default_width")
+            }),
+        );
+        ok &= context.rebind::<SliderElement, Ring>(id, "ring", Ring::prop());
+
+        shared.version.set(shared.version.peek() + 1);
+
+        ok
     }
 }
 
@@ -337,7 +418,7 @@ impl SliderNode {
         fraction: Rc<dyn Fn() -> f32>,
     ) {
         // The range first, so that the first fraction is inside it.
-        context.bind(id, range, |element: &mut SliderElement, range| {
+        context.bind_as(id, "range", range, |element: &mut SliderElement, range| {
             if element.shared.range.replace(range) == range {
                 return Change::None;
             }
@@ -359,8 +440,9 @@ impl SliderNode {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "enabled",
             Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
             |element: &mut SliderElement, enabled| {
                 element.binding.enabled = enabled;
@@ -369,8 +451,9 @@ impl SliderNode {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "default_width",
             Prop::from_environment(|environment| {
                 environment.token_length("classic.size.slider.default_width")
             }),
@@ -385,8 +468,9 @@ impl SliderNode {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "ring",
             Ring::prop(),
             |element: &mut SliderElement, ring| match &mut element.focus {
                 Some((_, current)) if *current != ring => {
@@ -402,18 +486,14 @@ impl SliderNode {
 
 /// What the element and its handler both need: the handler is given the frame and nothing else.
 struct Shared {
+    value: Cell<Binding<f32>>,
     range: Cell<SliderRange>,
+    range_prop: RefCell<Prop<SliderRange>>,
     /// The width of the thumb, from the last arrangement.
     thumb_width: Cell<f32>,
-}
-
-impl Default for Shared {
-    fn default() -> Self {
-        Self {
-            range: Cell::new(SliderRange::new(0.0, 1.0, 0.0)),
-            thumb_width: Cell::new(0.0),
-        }
-    }
+    environment: RefCell<EnvironmentValues>,
+    on_editing_changed: RefCell<Option<EditingCallback>>,
+    version: State<u64>,
 }
 
 struct SliderElement {
@@ -555,9 +635,6 @@ impl ElementKind for SliderElement {
 }
 
 struct SliderState {
-    value: Binding<f32>,
-    on_editing_changed: Option<Rc<dyn Fn(bool)>>,
-    environment: EnvironmentValues,
     shared: Rc<Shared>,
     pressed: State<bool>,
     hovered: State<bool>,
@@ -566,12 +643,17 @@ struct SliderState {
 
 impl SliderState {
     fn enabled(&self) -> bool {
-        untrack(|| !self.environment.get::<DisabledKey>())
+        let environment = self.shared.environment.borrow().clone();
+
+        untrack(|| !environment.get::<DisabledKey>())
     }
 
     /// Writes `value`, on a step and inside the range.
     fn write(&self, value: f32) {
-        self.value.set(self.shared.range.get().settle(value));
+        self.shared
+            .value
+            .get()
+            .set(self.shared.range.get().settle(value));
     }
 }
 
@@ -589,7 +671,9 @@ impl SliderDragHooks<()> for SliderState {
     }
 
     fn on_editing(&self, editing: bool) {
-        if let Some(action) = &self.on_editing_changed {
+        let action = self.shared.on_editing_changed.borrow().clone();
+
+        if let Some(action) = action {
             action(editing);
         }
     }
@@ -639,7 +723,7 @@ impl EventHandler for SliderHandler {
         }
 
         let range = self.state.shared.range.get();
-        let now = untrack(|| self.state.value.get());
+        let now = untrack(|| self.state.shared.value.get().get());
         let Some(target) = range.key_target(now, event.key) else {
             return EventResult::NONE;
         };
