@@ -2,7 +2,7 @@
 
 use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
-    ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
+    ControlMotion, ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
@@ -211,16 +211,7 @@ pub struct SwitchToggleStyle {
     fills_width: bool,
     /// How a flip by the user moves the knob and changes the colours: smooth, over 0.3 seconds,
     /// unless said otherwise.
-    motion: Motion,
-}
-
-/// How a switch changes: by an animation, or at once.
-#[derive(Clone, Default)]
-enum Motion {
-    #[default]
-    Smooth,
-    Animated(Animation),
-    Instant,
+    motion: ControlMotion,
 }
 
 #[crate::dot_helpers]
@@ -286,14 +277,14 @@ impl SwitchToggleStyle {
     pub fn animation(mut self, animation: impl Into<Animation>) -> Self {
         let animation = animation.into();
 
-        self.motion = Motion::Animated(animation);
+        self.motion = ControlMotion::Animated(animation);
 
         self
     }
 
     /// Flips the switch at once, with no motion.
     pub fn instant(mut self) -> Self {
-        self.motion = Motion::Instant;
+        self.motion = ControlMotion::Instant;
 
         self
     }
@@ -351,11 +342,7 @@ impl SwitchToggleStyle {
 
 impl ToggleStyle for SwitchToggleStyle {
     fn animation(&self) -> Option<Animation> {
-        match &self.motion {
-            Motion::Smooth => Some(Animation::smooth(0.3)),
-            Motion::Animated(animation) => Some(animation.clone()),
-            Motion::Instant => None,
-        }
+        self.motion.resolve(0.3)
     }
 
     fn make_body(&self, toggle: ToggleConfiguration) -> View {

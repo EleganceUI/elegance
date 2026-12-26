@@ -189,6 +189,27 @@ impl FloatingPlacement {
     }
 }
 
+/// Wraps `content` in the standard floating card chrome: rounded clip, `Surface` fill, `Outline`
+/// border, and theme-aware [`panel_shadow`].
+pub(crate) fn floating_card(
+    content: crate::view::View,
+    radius: f32,
+    shadow_radius: f32,
+) -> crate::view::View {
+    use crate::graphics::decoration::DecorationExt;
+    use crate::graphics::effects::EffectsExt;
+    use crate::graphics::shapes::Shape;
+    use crate::styles::theme::ThemeColor;
+
+    let shape = Shape::rounded_rectangle(radius);
+
+    content
+        .clip_shape(shape.clone())
+        .background_in(ThemeColor::Surface, shape.clone())
+        .overlay(shape.stroke_border(ThemeColor::Outline, 1.0))
+        .shadow(popover::panel_shadow(shadow_radius))
+}
+
 /// How floating content is shown.
 #[derive(Clone, Default)]
 pub struct FloatingOptions {

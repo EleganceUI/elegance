@@ -8,7 +8,89 @@ use elg_animation::{Animated, Animation, ImplicitAnimation, Transition};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::UnitPoint;
 use elg_reactive::{Binding, State, effect};
+use std::cell::{Ref, RefCell};
 use std::rc::Rc;
+
+/// Tracks exiting child elements whose out-transitions are still animating, plus optional
+/// per-element metadata, and handles post-layout removal via `register_sync`.
+pub(crate) struct ExitingChildren<M = ()> {
+    entries: Rc<RefCell<Vec<(ElementId, M)>>>,
+}
+
+impl<M> Clone for ExitingChildren<M> {
+    fn clone(&self) -> Self {
+        Self {
+            entries: self.entries.clone(),
+        }
+    }
+}
+
+impl<M> Default for ExitingChildren<M> {
+    fn default() -> Self {
+        Self {
+            entries: Rc::default(),
+        }
+    }
+}
+
+impl<M: 'static> ExitingChildren<M> {
+    /// Registers the post-layout sync on `holder` that removes finished exiting children.
+    pub(crate) fn register_sync(&self, tree: &TreeRef, holder: ElementId) {
+        let leaving = self.entries.clone();
+        let weak = tree.downgrade();
+
+        tree.register_sync(
+            holder,
+            Rc::new(move || {
+                let Some(tree) = weak.upgrade() else {
+                    return;
+                };
+                let gone: Vec<ElementId> = leaving
+                    .borrow()
+                    .iter()
+                    .map(|(id, _)| *id)
+                    .filter(|id| tree.exit_is_over(*id))
+                    .collect();
+
+                leaving.borrow_mut().retain(|(id, _)| !gone.contains(id));
+
+                for id in gone {
+                    tree.remove(id);
+                }
+
+                tree.invalidate_layout(holder);
+            }),
+        );
+    }
+
+    /// Starts `element`'s exit transition with `animation`, keeping `(element, meta)` while it
+    /// animates, or removes `element` immediately if nothing animates.
+    pub(crate) fn remove_or_exit(
+        &self,
+        tree: &TreeRef,
+        element: ElementId,
+        animation: Option<&Animation>,
+        meta: M,
+    ) {
+        if tree.transition_out(element, animation) {
+            self.entries.borrow_mut().push((element, meta));
+        } else {
+            tree.remove(element);
+        }
+    }
+
+    pub(crate) fn contains(&self, element: ElementId) -> bool {
+        self.entries.borrow().iter().any(|(id, _)| *id == element)
+    }
+
+    pub(crate) fn ids(&self) -> Vec<ElementId> {
+        self.entries.borrow().iter().map(|(id, _)| *id).collect()
+    }
+
+    pub(crate) fn borrow(&self) -> Ref<'_, Vec<(ElementId, M)>> {
+        self.entries.borrow()
+    }
+}
 
 /// The element of a view that has a transition. It lays out as what is inside it, and draws it as the
 /// transition says while it comes in or goes out.

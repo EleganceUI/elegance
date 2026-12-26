@@ -3,6 +3,9 @@
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
 use crate::controls::control::{IntoBinding, length_here};
+use crate::controls::numeric::{
+    NumericValue, StepperAccessHooks, StepperAccessSnapshot, stepper_accessibility,
+};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Number, Prop};
@@ -163,50 +166,13 @@ pub fn default_parse(text: &str) -> Option<f64> {
 type Format = Rc<dyn Fn(f64) -> String>;
 type Parse = Rc<dyn Fn(&str) -> Option<f64>>;
 
-/// Deferred value binding so `f32`/`i32` adapters are allocated inside the mounted scope on `lower`.
-#[derive(Clone, Copy)]
-enum NumberValue {
-    F64(Binding<f64>),
-    F32(Binding<f32>),
-    I32(Binding<i32>),
-}
-
-impl NumberValue {
-    fn into_f64_binding(self) -> Binding<f64> {
-        match self {
-            NumberValue::F64(binding) => binding,
-            NumberValue::F32(value) => Binding::new(
-                move || f64::from(value.get()),
-                move |number| {
-                    if number.is_finite() {
-                        value.set(number.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32);
-                    }
-                },
-            ),
-            NumberValue::I32(value) => Binding::new(
-                move || f64::from(value.get()),
-                move |number| {
-                    if number.is_finite() {
-                        value.set(
-                            number
-                                .round()
-                                .clamp(f64::from(i32::MIN), f64::from(i32::MAX))
-                                as i32,
-                        );
-                    }
-                },
-            ),
-        }
-    }
-}
-
 /// A number that is typed, stepped with the arrows or Up and Down (Shift for ten steps), or scrubbed by
 /// dragging sideways on it while it is not being edited. Text that is not a number goes back to the
 /// number when the field is left, and the number stays within its range. Typing applies on Enter and
 /// when the field is left, unless it is live. Its look is the style's, a box with arrows stacked at
 /// its end.
 pub struct NumberInput {
-    value: NumberValue,
+    value: NumericValue,
     integer: bool,
     min: Prop<f64>,
     max: Prop<f64>,
@@ -223,20 +189,20 @@ pub struct NumberInput {
 impl NumberInput {
     /// A number input of a number of floating point.
     pub fn new(value: impl IntoBinding<f64>) -> Self {
-        Self::with(NumberValue::F64(value.into_binding()), false)
+        Self::with(NumericValue::F64(value.into_binding()), false)
     }
 
     /// One of a number of `f32`.
     pub fn float(value: impl IntoBinding<f32>) -> Self {
-        Self::with(NumberValue::F32(value.into_binding()), false)
+        Self::with(NumericValue::F32(value.into_binding()), false)
     }
 
     /// One of a whole number: it is set to whole numbers only, and shows no decimals.
     pub fn integer(value: impl IntoBinding<i32>) -> Self {
-        Self::with(NumberValue::I32(value.into_binding()), true)
+        Self::with(NumericValue::I32(value.into_binding()), true)
     }
 
-    fn with(value: NumberValue, integer: bool) -> Self {
+    fn with(value: NumericValue, integer: bool) -> Self {
         Self {
             value,
             integer,
@@ -429,48 +395,21 @@ impl ViewNode for NumberInput {
 impl Logic {
     /// What a screen reader is told of the number input, and what it can ask of it.
     fn accessibility(self: &Rc<Self>) -> crate::accessibility::AccessibilitySpec {
-        use crate::accessibility::{AccessRole, AccessibilityActionKind, AccessibilitySpec};
+        let (snap_logic, inc_logic, dec_logic, set_logic) =
+            (self.clone(), self.clone(), self.clone(), self.clone());
 
-        let (described, acting) = (self.clone(), self.clone());
-
-        AccessibilitySpec {
-            describe: Some(Rc::new(move |info| {
-                untrack(|| {
-                    let logic = &described;
-
-                    info.role = AccessRole::Stepper;
-                    info.numeric = Some(logic.value.get());
-                    info.minimum = Some(logic.min()).filter(|min| min.is_finite());
-                    info.maximum = Some(logic.max()).filter(|max| max.is_finite());
-                    info.step = Some(logic.step());
-                    info.disabled = logic.environment.get::<DisabledKey>();
-                    info.can_adjust = !info.disabled;
-                    info.can_set_value = !info.disabled;
-                });
-            })),
-            perform: Some(Rc::new(move |action| {
-                if untrack(|| acting.environment.get::<DisabledKey>()) {
-                    return None;
-                }
-
-                let logic = acting.clone();
-                let number = action.number;
-
-                match action.kind {
-                    AccessibilityActionKind::Increment => {
-                        Some(Box::new(move || logic.step_by(1.0)) as Box<dyn FnOnce()>)
-                    }
-                    AccessibilityActionKind::Decrement => {
-                        Some(Box::new(move || logic.step_by(-1.0)) as Box<dyn FnOnce()>)
-                    }
-                    AccessibilityActionKind::SetNumeric => {
-                        Some(Box::new(move || logic.set(number)) as Box<dyn FnOnce()>)
-                    }
-                    _ => None,
-                }
-            })),
-            ..AccessibilitySpec::default()
-        }
+        stepper_accessibility(StepperAccessHooks {
+            snapshot: Rc::new(move || StepperAccessSnapshot {
+                value: snap_logic.value.get(),
+                minimum: Some(snap_logic.min()),
+                maximum: Some(snap_logic.max()),
+                step: snap_logic.step(),
+                disabled: snap_logic.environment.get::<DisabledKey>(),
+            }),
+            on_increment: Rc::new(move || inc_logic.step_by(1.0)),
+            on_decrement: Rc::new(move || dec_logic.step_by(-1.0)),
+            on_set_numeric: Rc::new(move |number| set_logic.set(number)),
+        })
     }
 }
 

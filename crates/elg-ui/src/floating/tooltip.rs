@@ -6,14 +6,10 @@ use crate::environment::{Environment, EnvironmentValues};
 use crate::events::event_element::handled;
 use crate::events::{EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind};
 use crate::floating::floating_view::{FloatingKind, floating_view};
-use crate::floating::popover::panel_shadow;
 use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
 };
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
-use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::ViewExt;
 use crate::styles::theme::ThemeColor;
 use crate::text::Text;
@@ -92,14 +88,13 @@ pub struct DefaultTooltipStyle;
 
 impl TooltipStyle for DefaultTooltipStyle {
     fn make_body(&self, tooltip: TooltipConfiguration) -> View {
-        tooltip
+        let body = tooltip
             .content()
             .font(Font::platform(12.0, Weight::Regular))
             .foreground_style(ThemeColor::Primary)
-            .padding_insets(EdgeInsets::symmetric(8.0, 5.0))
-            .background_in(ThemeColor::Surface, Shape::rounded_rectangle(5.0))
-            .overlay(Shape::rounded_rectangle(5.0).stroke_border(ThemeColor::Outline, 1.0))
-            .shadow(panel_shadow(6.0))
+            .padding_insets(EdgeInsets::symmetric(8.0, 5.0));
+
+        crate::floating::floating_card(body, 5.0, 6.0)
     }
 }
 

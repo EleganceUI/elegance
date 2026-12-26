@@ -9,11 +9,7 @@ use crate::floating::{
     FloatingAlignment, FloatingBoundary, FloatingDismiss, FloatingEdge, FloatingOptions,
     FloatingOverflow, FloatingPlacement, PopupMotion,
 };
-use crate::graphics::decoration::DecorationExt;
-use crate::graphics::effects::EffectsExt;
-use crate::graphics::shapes::Shape;
 use crate::layout::modifiers::ViewExt;
-use crate::styles::theme::ThemeColor;
 use crate::view::{IntoView, View};
 use elg_geometry::Point;
 use elg_paint::{Color, Shadow};
@@ -107,18 +103,14 @@ pub struct DefaultPopoverStyle;
 impl PopoverStyle for DefaultPopoverStyle {
     fn make_body(&self, popover: PopoverConfiguration) -> View {
         let padded = popover.clone();
-
-        popover
-            .content()
-            .padding(Prop::from_fn(
+        let body =
+            popover.content().padding(Prop::from_fn(
                 move || {
                     if padded.is_padded() { 12.0 } else { 0.0 }
                 },
-            ))
-            .clip_shape(Shape::rounded_rectangle(10.0))
-            .background_in(ThemeColor::Surface, Shape::rounded_rectangle(10.0))
-            .overlay(Shape::rounded_rectangle(10.0).stroke_border(ThemeColor::Outline, 1.0))
-            .shadow(panel_shadow(12.0))
+            ));
+
+        crate::floating::floating_card(body, 10.0, 12.0)
     }
 }
 

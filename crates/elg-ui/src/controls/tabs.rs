@@ -3,7 +3,7 @@
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
-use crate::controls::control::IntoBinding;
+use crate::controls::control::{IndexedSelection, IntoBinding};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
@@ -55,8 +55,7 @@ impl TabPlacement {
 pub struct TabViewConfiguration {
     labels: Vec<View>,
     placement: TabPlacement,
-    selected: Rc<dyn Fn() -> Option<usize>>,
-    select: Rc<dyn Fn(usize)>,
+    selection: IndexedSelection,
     content: View,
 }
 
@@ -74,14 +73,12 @@ impl TabViewConfiguration {
     /// The index of the currently selected tab, or none if the selection matches no tab. A tracked
     /// read.
     pub fn selected(&self) -> Option<usize> {
-        (self.selected)()
+        self.selection.selected()
     }
 
     /// Selects the tab at `index`. Out-of-bounds indices are ignored.
     pub fn select(&self, index: usize) {
-        if index < self.labels.len() {
-            (self.select)(index);
-        }
+        self.selection.select(index);
     }
 
     /// The active tab's content view, switching dynamically as the selection changes.
@@ -230,24 +227,9 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
             contents.push(content);
         }
 
-        let values = Rc::new(values);
-        let selected: Rc<dyn Fn() -> Option<usize>> = {
-            let (selection, values) = (self.selection, values.clone());
-            Rc::new(move || {
-                let current = selection.get();
-                values.iter().position(|v| *v == current)
-            })
-        };
-        let select: Rc<dyn Fn(usize)> = {
-            let selection = self.selection;
-            Rc::new(move |index| {
-                if let Some(value) = values.get(index) {
-                    selection.set(value.clone());
-                }
-            })
-        };
+        let selection = IndexedSelection::new(self.selection, values);
         let content = View::new(ActiveTabContent {
-            selected: selected.clone(),
+            selected: selection.selected_fn(),
             contents: Rc::new(contents),
         });
 
@@ -255,8 +237,7 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
             configuration: TabViewConfiguration {
                 labels,
                 placement: self.placement,
-                selected,
-                select,
+                selection,
                 content,
             },
         })

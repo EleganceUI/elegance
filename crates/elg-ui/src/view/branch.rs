@@ -5,6 +5,7 @@ use crate::environment::prop::{IntoProp, Prop};
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef};
+use crate::view::transition::ExitingChildren;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Transition, current_animation};
 use elg_geometry::{Point, ProposedSize, Rect, Size};
@@ -53,7 +54,7 @@ struct Shown {
     scope: Option<Scope>,
     element: Option<ElementId>,
     /// What went and is still on its way out, with what drew it.
-    exiting: Rc<RefCell<Vec<ElementId>>>,
+    exiting: ExitingChildren,
 }
 
 // TODO(update): update in place (`ViewNode::update`): rebind the condition, and update the branch that is shown where
@@ -61,35 +62,13 @@ struct Shown {
 impl ViewNode for If {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let shown: Rc<RefCell<Shown>> = Rc::default();
+        let exiting = shown.borrow().exiting.clone();
         let holder = context.tree().insert(BranchElement {
-            exiting: shown.borrow().exiting.clone(),
+            exiting: exiting.clone(),
         });
 
         // What finished leaving is removed after a layout, outside it.
-        let (leaving, finishing) = (shown.borrow().exiting.clone(), context.tree().downgrade());
-
-        context.tree().register_sync(
-            holder,
-            Rc::new(move || {
-                let Some(tree) = finishing.upgrade() else {
-                    return;
-                };
-                let gone: Vec<ElementId> = leaving
-                    .borrow()
-                    .iter()
-                    .copied()
-                    .filter(|id| tree.exit_is_over(*id))
-                    .collect();
-
-                leaving.borrow_mut().retain(|id| !gone.contains(id));
-
-                for id in gone {
-                    tree.remove(id);
-                }
-
-                tree.invalidate_layout(holder);
-            }),
-        );
+        exiting.register_sync(context.tree(), holder);
 
         let (condition, then, otherwise) = (
             self.condition.clone(),
@@ -162,11 +141,7 @@ fn switch(
         let exiting = shown.borrow().exiting.clone();
 
         // It stays as it was while it leaves; with nothing to animate it goes at once.
-        if tree.transition_out(old, animation.as_deref()) {
-            exiting.borrow_mut().push(old);
-        } else {
-            tree.remove(old);
-        }
+        exiting.remove_or_exit(tree, old, animation.as_deref(), ());
     }
 
     let scope = Scope::new();
@@ -186,18 +161,16 @@ fn switch(
 
 /// Where the branch that is shown is: it takes the place of it, and lays out as it does.
 struct BranchElement {
-    exiting: Rc<RefCell<Vec<ElementId>>>,
+    exiting: ExitingChildren,
 }
 
 impl BranchElement {
     /// What is shown now: the last of the children that are not leaving.
     fn content(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
-        let leaving = self.exiting.borrow();
-
         layout
             .children(id)
             .into_iter()
-            .rfind(|child| !leaving.contains(child))
+            .rfind(|child| !self.exiting.contains(*child))
     }
 }
 
@@ -211,7 +184,7 @@ impl ElementKind for BranchElement {
     }
 
     fn exiting_children(&self) -> Vec<ElementId> {
-        self.exiting.borrow().clone()
+        self.exiting.ids()
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -237,7 +210,7 @@ impl ElementKind for BranchElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        let leaving = self.exiting.borrow().clone();
+        let leaving = self.exiting.ids();
 
         // What is leaving is drawn where it was, behind what came.
         for old in &leaving {

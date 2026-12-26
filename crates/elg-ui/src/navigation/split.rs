@@ -5,6 +5,7 @@ use crate::controls::control::IntoBinding;
 use crate::environment::EnvironmentValues;
 use crate::environment::prop::{IntoProp, Number, Prop};
 use crate::events::event_element::handler_ref;
+use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
 use crate::events::target::EventBinding;
 use crate::events::{
     EventHandler, EventResult, HoverDelay, PointerEvent, PointerKind, PointerStyle, contains,
@@ -310,7 +311,7 @@ struct DividerHandler {
     index: usize,
     flags: Rc<DividerFlags>,
     start: f32,
-    touch_pending: Option<(Point, Point)>,
+    touch: AxisDragTracker<Point>,
 }
 
 impl DividerHandler {
@@ -339,7 +340,7 @@ impl EventHandler for DividerHandler {
                 // On touch, defer locking the divider drag until finger motion moves along the
                 // split axis, so perpendicular touch scrolling over a divider can still scroll.
                 if event.source == PointerSource::Touch {
-                    self.touch_pending = Some((event.window_location, event.location));
+                    self.touch.begin(event.window_location, event.location);
 
                     return EventResult {
                         consumed: true,
@@ -358,29 +359,28 @@ impl EventHandler for DividerHandler {
                 redraw
             }
             PointerKind::Move => {
-                if let Some((start_window, start_local)) = self.touch_pending {
-                    let dx = event.window_location.x - start_window.x;
-                    let dy = event.window_location.y - start_window.y;
-                    let (along_delta, cross_delta) = match self.shared.borrow().axis {
-                        Axis::Horizontal => (dx, dy),
-                        Axis::Vertical => (dy, dx),
-                    };
+                let drag_axis = match self.shared.borrow().axis {
+                    Axis::Horizontal => DragAxis::Horizontal,
+                    Axis::Vertical => DragAxis::Vertical,
+                };
 
-                    if along_delta.abs() < 6.0 || along_delta.abs() < cross_delta.abs() {
+                match self.touch.check_move(event.window_location, drag_axis) {
+                    AxisDragUpdate::Pending => {
                         return EventResult {
                             consumed: true,
                             redraw: false,
                             cancellable: true,
                         };
                     }
+                    AxisDragUpdate::Locked(_, start_local) => {
+                        self.flags.dragging.set(true);
+                        self.start = self.along(start_local);
 
-                    self.touch_pending = None;
-                    self.flags.dragging.set(true);
-                    self.start = self.along(start_local);
+                        let mut state = self.shared.borrow_mut();
 
-                    let mut state = self.shared.borrow_mut();
-
-                    state.drag_sizes = state.sizes.clone();
+                        state.drag_sizes = state.sizes.clone();
+                    }
+                    AxisDragUpdate::Idle => {}
                 }
 
                 if !self.flags.dragging.get() {
@@ -414,7 +414,7 @@ impl EventHandler for DividerHandler {
             }
             PointerKind::Up | PointerKind::Cancel => {
                 let was_dragging = self.flags.dragging.replace(false);
-                let was_pending = self.touch_pending.take().is_some();
+                let was_pending = self.touch.take_pending().is_some();
 
                 if was_dragging || was_pending {
                     redraw
@@ -876,7 +876,7 @@ fn fit_dividers(tree: &TreeRef, id: ElementId, shared: &Shared, environment: &En
                 index: have,
                 flags: flags.clone(),
                 start: 0.0,
-                touch_pending: None,
+                touch: AxisDragTracker::default(),
             }),
             enabled: true,
             filtered: false,

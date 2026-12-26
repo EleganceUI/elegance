@@ -129,6 +129,35 @@ impl Shared {
             .filter(PopupMotion::animates)
     }
 
+    /// Prepares the environment for content opened by this view, bumping `MenuLevelKey` for menus
+    /// and setting `OpenedFromKey` when opening in a popup window of its own.
+    fn prepare_popup_environment(&self, for_popup_window: bool) -> (EnvironmentValues, i32) {
+        let mut environment = if for_popup_window {
+            self.context.environment().for_popup()
+        } else {
+            self.context.environment().clone()
+        };
+        // One deeper than the menu this is opened from.
+        let level = untrack(|| self.context.environment().get::<MenuLevelKey>()) + 1;
+
+        if self.kind.menu {
+            environment.set::<MenuLevelKey>(level);
+        }
+
+        if for_popup_window && let Some(element) = self.element.get() {
+            let before = untrack(|| self.context.environment().get::<OpenedFromKey>());
+
+            environment.set::<OpenedFromKey>(Some(OpenedFrom::new(
+                self.context.tree(),
+                element,
+                before,
+                self.kind.menu,
+            )));
+        }
+
+        (environment, level)
+    }
+
     /// Shows the content in the layer. Does nothing where there is none, as in a view that is not
     /// in a window.
     fn open(self: &Rc<Self>) {
@@ -167,15 +196,8 @@ impl Shared {
 
         let before = layer.save_focus();
         let scope = Scope::new();
-        let mut environment = self.context.environment().clone();
-        let menu_level = self.kind.menu.then(|| {
-            // One deeper than the menu this is opened from.
-            let level = untrack(|| environment.get::<MenuLevelKey>()) + 1;
-
-            environment.set::<MenuLevelKey>(level);
-
-            level
-        });
+        let (environment, level) = self.prepare_popup_environment(false);
+        let menu_level = self.kind.menu.then_some(level);
         let context = self.context.with_environment(environment.clone());
         let element = scope.run(|| {
             untrack(|| {
@@ -220,26 +242,7 @@ impl Shared {
             return false;
         };
         let content = self.content.clone();
-        let mut environment = self.context.environment().for_popup();
-
-        // A menu knows how deep it is, from the menu it is opened from if there is one.
-        let level = untrack(|| self.context.environment().get::<MenuLevelKey>()) + 1;
-
-        if self.kind.menu {
-            environment.set::<MenuLevelKey>(level);
-        }
-
-        if let Some(element) = self.element.get() {
-            let before = untrack(|| self.context.environment().get::<OpenedFromKey>());
-
-            environment.set::<OpenedFromKey>(Some(OpenedFrom::new(
-                self.context.tree(),
-                element,
-                before,
-                self.kind.menu,
-            )));
-        }
-
+        let (environment, level) = self.prepare_popup_environment(true);
         let motion = self.resolve_motion(&environment);
         let layer = untrack(|| self.context.environment().get::<FloatingLayerKey>());
         let popup = host.open(PopupRequest {

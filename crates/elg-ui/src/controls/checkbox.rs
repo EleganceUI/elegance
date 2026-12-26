@@ -2,7 +2,7 @@
 
 use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
-    ControlState, IntoBinding, label_color, length_here, lower_control,
+    ControlMotion, ControlState, IntoBinding, label_color, length_here, lower_control,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
@@ -250,16 +250,7 @@ pub struct BoxCheckboxStyle {
     check: Option<View>,
     dash: Option<View>,
     /// How a flip by the user changes the box: smooth, over 0.3 seconds, unless said otherwise.
-    motion: Motion,
-}
-
-/// How a box changes when it is flipped: by an animation, or at once.
-#[derive(Clone, Default)]
-enum Motion {
-    #[default]
-    Smooth,
-    Animated(Animation),
-    Instant,
+    motion: ControlMotion,
 }
 
 #[crate::dot_helpers]
@@ -331,14 +322,14 @@ impl BoxCheckboxStyle {
     pub fn animation(mut self, animation: impl Into<Animation>) -> Self {
         let animation = animation.into();
 
-        self.motion = Motion::Animated(animation);
+        self.motion = ControlMotion::Animated(animation);
 
         self
     }
 
     /// Flips the box at once, with no motion.
     pub fn instant(mut self) -> Self {
-        self.motion = Motion::Instant;
+        self.motion = ControlMotion::Instant;
 
         self
     }
@@ -474,11 +465,7 @@ fn default_dash(size: f32, thickness: f32, mark: Prop<Color>) -> View {
 
 impl CheckboxStyle for BoxCheckboxStyle {
     fn animation(&self) -> Option<Animation> {
-        match &self.motion {
-            Motion::Smooth => Some(Animation::smooth(0.3)),
-            Motion::Animated(animation) => Some(animation.clone()),
-            Motion::Instant => None,
-        }
+        self.motion.resolve(0.3)
     }
 
     fn make_body(&self, checkbox: CheckboxConfiguration) -> View {

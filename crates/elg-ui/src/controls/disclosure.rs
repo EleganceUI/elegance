@@ -3,11 +3,10 @@
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, ToggleState, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
-use crate::controls::control::IntoBinding;
+use crate::controls::control::{IntoBinding, enabled_cursor};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
-use crate::events::PointerStyle;
 use crate::events::event_element::DisabledKey;
 use crate::events::handlers::EventExt;
 use crate::graphics::decoration::DecorationExt;
@@ -223,13 +222,7 @@ impl ButtonStyle for DisclosureHeaderStyle {
         });
 
         let state = button.clone();
-        let cursor = Prop::from_fn(move || {
-            if state.is_enabled() {
-                PointerStyle::Pointer
-            } else {
-                PointerStyle::Automatic
-            }
-        });
+        let cursor = enabled_cursor(Rc::new(move || state.is_enabled()));
 
         button
             .label()

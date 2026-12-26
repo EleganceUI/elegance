@@ -4,10 +4,10 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
-use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
+use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
 use crate::events::handlers::EventExt;
 use crate::events::{PointerKind, PointerStyle};
 use crate::floating::popover::PopoverExt;
@@ -534,14 +534,9 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
         }
     });
 
-    // Hue bar.
-    let hue_dragging = State::new(false);
-    let push_hue = push_hsv.clone();
-    let hue_bar = canvas(move |ctx| {
-        let h = hue.get();
-        let area = Rect::new(0.0, 0.0, SV_W, BAR_H);
+    let hue_bar = color_slider_bar(SV_W, BAR_H, hue, 0.9999, push_hsv.clone(), move |ctx| {
         ctx.draw_rect(
-            area,
+            Rect::new(0.0, 0.0, SV_W, BAR_H),
             CornerRadii::default(),
             ShapeStyle::Linear(LinearGradient {
                 stops: Stops::evenly(&[
@@ -559,38 +554,6 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
             Color::CLEAR,
             0.0,
         );
-        let cx = h * SV_W;
-        ctx.stroke_rounded_rect(
-            Rect::new((cx - 4.0).clamp(1.0, SV_W - 9.0), 1.0, 8.0, BAR_H - 2.0),
-            CornerRadii::all(4.0),
-            Color::WHITE,
-            2.0,
-        );
-    })
-    .frame(SV_W, BAR_H)
-    .clip_shape(Shape::capsule())
-    .on_pointer(move |event| {
-        if event.button != PointerButton::Left && event.kind != PointerKind::Move {
-            return false;
-        }
-        match event.kind {
-            PointerKind::Down => {
-                hue_dragging.set(true);
-                hue.set((event.location.x / SV_W).clamp(0.0, 0.9999));
-                push_hue();
-                true
-            }
-            PointerKind::Move if untrack(|| hue_dragging.get()) => {
-                hue.set((event.location.x / SV_W).clamp(0.0, 0.9999));
-                push_hue();
-                true
-            }
-            PointerKind::Up | PointerKind::Cancel if untrack(|| hue_dragging.get()) => {
-                hue_dragging.set(false);
-                true
-            }
-            _ => false,
-        }
     });
 
     let mut column = VStack::new()
@@ -600,11 +563,8 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
         .child(hue_bar);
 
     if picker.supports_opacity() {
-        let alpha_dragging = State::new(false);
-        let push_alpha = push_hsv;
-        let alpha_bar = canvas(move |ctx| {
+        let alpha_bar = color_slider_bar(SV_W, BAR_H, alpha, 1.0, push_hsv, move |ctx| {
             let (r, g, b) = hsv_to_rgb(hue.get(), sat.get(), val.get());
-            let a = alpha.get();
             draw_checkerboard(ctx, SV_W, BAR_H, 5.0);
             ctx.draw_rect(
                 Rect::new(0.0, 0.0, SV_W, BAR_H),
@@ -617,38 +577,6 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
                 Color::CLEAR,
                 0.0,
             );
-            let cx = a * SV_W;
-            ctx.stroke_rounded_rect(
-                Rect::new((cx - 4.0).clamp(1.0, SV_W - 9.0), 1.0, 8.0, BAR_H - 2.0),
-                CornerRadii::all(4.0),
-                Color::WHITE,
-                2.0,
-            );
-        })
-        .frame(SV_W, BAR_H)
-        .clip_shape(Shape::capsule())
-        .on_pointer(move |event| {
-            if event.button != PointerButton::Left && event.kind != PointerKind::Move {
-                return false;
-            }
-            match event.kind {
-                PointerKind::Down => {
-                    alpha_dragging.set(true);
-                    alpha.set((event.location.x / SV_W).clamp(0.0, 1.0));
-                    push_alpha();
-                    true
-                }
-                PointerKind::Move if untrack(|| alpha_dragging.get()) => {
-                    alpha.set((event.location.x / SV_W).clamp(0.0, 1.0));
-                    push_alpha();
-                    true
-                }
-                PointerKind::Up | PointerKind::Cancel if untrack(|| alpha_dragging.get()) => {
-                    alpha_dragging.set(false);
-                    true
-                }
-                _ => false,
-            }
         });
 
         column = column.child(alpha_bar);
@@ -699,6 +627,81 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
     column.child(hex_row).into_view()
 }
 
+/// Shared horizontal capsule slider bar for the color picker's hue and opacity channels.
+fn color_slider_bar(
+    width: f32,
+    height: f32,
+    value: State<f32>,
+    max_value: f32,
+    on_change: Rc<dyn Fn()>,
+    paint_track: impl Fn(&mut crate::graphics::canvas::GraphicsContext) + 'static,
+) -> View {
+    let dragging = State::new(false);
+    let mut touch = AxisDragTracker::default();
+
+    canvas(move |ctx| {
+        paint_track(ctx);
+        let cx = value.get() * width;
+        ctx.stroke_rounded_rect(
+            Rect::new((cx - 4.0).clamp(1.0, width - 9.0), 1.0, 8.0, height - 2.0),
+            CornerRadii::all(4.0),
+            Color::WHITE,
+            2.0,
+        );
+    })
+    .frame(width, height)
+    .clip_shape(Shape::capsule())
+    .on_pointer(move |event| {
+        if event.kind == PointerKind::Cancel {
+            touch.cancel();
+            dragging.set(false);
+            return true;
+        }
+        if event.button != PointerButton::Left && event.kind != PointerKind::Move {
+            return false;
+        }
+        match event.kind {
+            PointerKind::Down => {
+                if event.source == elg_platform::PointerSource::Touch {
+                    touch.begin(event.window_location, ());
+                    return true;
+                }
+                dragging.set(true);
+                value.set((event.location.x / width).clamp(0.0, max_value));
+                on_change();
+                true
+            }
+            PointerKind::Move => {
+                match touch.check_move(event.window_location, DragAxis::Horizontal) {
+                    AxisDragUpdate::Pending => return true,
+                    AxisDragUpdate::Locked(_, ()) => dragging.set(true),
+                    AxisDragUpdate::Idle => {}
+                }
+                if !untrack(|| dragging.get()) {
+                    return false;
+                }
+                value.set((event.location.x / width).clamp(0.0, max_value));
+                on_change();
+                true
+            }
+            PointerKind::Up => {
+                if touch.take_pending().is_some() {
+                    value.set((event.location.x / width).clamp(0.0, max_value));
+                    on_change();
+                    return true;
+                }
+                if untrack(|| dragging.get()) {
+                    dragging.set(false);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    })
+}
+
 /// The default color picker look: an optional label beside a rounded color swatch that opens a
 /// popover with SV square, hue/opacity sliders, and hex entry.
 #[derive(Debug, Clone, Copy, Default)]
@@ -738,13 +741,9 @@ impl ColorPickerStyle for DefaultColorPickerStyle {
         match picker.label() {
             Some(label) => {
                 let state = picker.clone();
-                let color = Prop::from_environment(move |environment: &EnvironmentValues| {
-                    environment.color(if state.is_enabled() {
-                        ThemeColor::Primary
-                    } else {
-                        ThemeColor::Tertiary
-                    })
-                });
+                let color = crate::controls::control::enabled_foreground(Rc::new(move || {
+                    state.is_enabled()
+                }));
 
                 HStack::new()
                     .alignment(VerticalAlignment::Center)

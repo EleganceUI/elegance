@@ -2,7 +2,7 @@
 //! option as a segment in a rounded track, the chosen one raised.
 
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle};
-use crate::controls::control::{IntoBinding, length_here};
+use crate::controls::control::{IndexedSelection, IntoBinding, length_here};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
@@ -25,8 +25,7 @@ use std::rc::Rc;
 #[derive(Clone)]
 pub struct PickerConfiguration {
     labels: Vec<String>,
-    selected: Rc<dyn Fn() -> Option<usize>>,
-    select: Rc<dyn Fn(usize)>,
+    selection: IndexedSelection,
 }
 
 impl PickerConfiguration {
@@ -37,14 +36,12 @@ impl PickerConfiguration {
 
     /// The index of the chosen option, or none while the value matches no option. A tracked read.
     pub fn selected(&self) -> Option<usize> {
-        (self.selected)()
+        self.selection.selected()
     }
 
     /// Chooses the option at `index`. An index past the last option chooses nothing.
     pub fn select(&self, index: usize) {
-        if index < self.labels.len() {
-            (self.select)(index);
-        }
+        self.selection.select(index);
     }
 }
 
@@ -99,38 +96,18 @@ impl<T: PartialEq + Clone + 'static> Picker<T> {
 
 impl<T: PartialEq + Clone + 'static> IntoView for Picker<T> {
     fn into_view(self) -> View {
-        let labels = self
-            .options
-            .iter()
-            .map(|(_, label)| label.clone())
-            .collect();
-        let options = Rc::new(self.options);
+        let mut values = Vec::with_capacity(self.options.len());
+        let mut labels = Vec::with_capacity(self.options.len());
 
-        let selected: Rc<dyn Fn() -> Option<usize>> = {
-            let (selection, options) = (self.selection, options.clone());
+        for (value, label) in self.options {
+            values.push(value);
+            labels.push(label);
+        }
 
-            Rc::new(move || {
-                let current = selection.get();
-
-                options.iter().position(|(value, _)| *value == current)
-            })
-        };
-        let select: Rc<dyn Fn(usize)> = {
-            let selection = self.selection;
-
-            Rc::new(move |index| {
-                if let Some((value, _)) = options.get(index) {
-                    selection.set(value.clone());
-                }
-            })
-        };
+        let selection = IndexedSelection::new(self.selection, values);
 
         View::new(PickerNode {
-            configuration: PickerConfiguration {
-                labels,
-                selected,
-                select,
-            },
+            configuration: PickerConfiguration { labels, selection },
         })
     }
 }

@@ -6,6 +6,7 @@ use crate::environment::prop::IntoProp;
 use crate::graphics::paint::DisplayList;
 use crate::layout::Layout;
 use crate::tree::{ElementId, ElementKind, TreeRef};
+use crate::view::transition::ExitingChildren;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::{Transition, current_animation};
 use elg_core::log_warning;
@@ -415,13 +416,13 @@ impl ViewNode for Fragment {
         };
         let context = &context;
 
-        let exiting: Rc<RefCell<Vec<ElementId>>> = Rc::default();
+        let exiting = ExitingChildren::default();
         let holder = context.tree().insert(FragmentElement {
             exiting: exiting.clone(),
         });
         let children: Rc<RefCell<Vec<Child>>> = Rc::default();
 
-        register_exits(context.tree(), holder, &exiting);
+        exiting.register_sync(context.tree(), holder);
 
         let list_state = ListState::default();
         let (tree, context) = (context.tree().clone(), context.clone());
@@ -471,7 +472,7 @@ fn set_items(
     context: &LowerContext,
     holder: ElementId,
     shown: &Rc<RefCell<Vec<Child>>>,
-    exiting: &Rc<RefCell<Vec<ElementId>>>,
+    exiting: &ExitingChildren,
     state: &ListState,
     items: Vec<ForEachItem>,
 ) {
@@ -533,11 +534,7 @@ fn set_items(
     for child in old.into_iter().flatten() {
         drop(child.body);
 
-        if tree.transition_out(child.element, animation.as_deref()) {
-            exiting.borrow_mut().push(child.element);
-        } else {
-            tree.remove(child.element);
-        }
+        exiting.remove_or_exit(tree, child.element, animation.as_deref(), ());
     }
 
     let order: Vec<ElementId> = next.iter().map(|child| child.element).collect();
@@ -577,49 +574,19 @@ fn mount(context: &LowerContext, item: &ForEachItem, body: RowBody, occurrence: 
     }
 }
 
-/// What finished leaving is removed after a layout, outside it.
-fn register_exits(tree: &TreeRef, holder: ElementId, exiting: &Rc<RefCell<Vec<ElementId>>>) {
-    let (leaving, finishing) = (exiting.clone(), tree.downgrade());
-
-    tree.register_sync(
-        holder,
-        Rc::new(move || {
-            let Some(tree) = finishing.upgrade() else {
-                return;
-            };
-            let gone: Vec<ElementId> = leaving
-                .borrow()
-                .iter()
-                .copied()
-                .filter(|id| tree.exit_is_over(*id))
-                .collect();
-
-            leaving.borrow_mut().retain(|id| !gone.contains(id));
-
-            for id in gone {
-                tree.remove(id);
-            }
-
-            tree.invalidate_layout(holder);
-        }),
-    );
-}
-
 /// The element of a list: its children are those that a layout around it lays out, and on its own it
 /// stacks them in a column.
 struct FragmentElement {
-    exiting: Rc<RefCell<Vec<ElementId>>>,
+    exiting: ExitingChildren,
 }
 
 impl FragmentElement {
     /// The children that are shown now: those that are not on their way out.
     fn shown(&self, layout: &Layout<'_>, id: ElementId) -> Vec<ElementId> {
-        let leaving = self.exiting.borrow();
-
         layout
             .layout_children(id)
             .into_iter()
-            .filter(|child| !leaving.contains(child))
+            .filter(|child| !self.exiting.contains(*child))
             .collect()
     }
 }
@@ -634,7 +601,7 @@ impl ElementKind for FragmentElement {
     }
 
     fn exiting_children(&self) -> Vec<ElementId> {
-        self.exiting.borrow().clone()
+        self.exiting.ids()
     }
 
     fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
@@ -668,7 +635,7 @@ impl ElementKind for FragmentElement {
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
-        let leaving = self.exiting.borrow().clone();
+        let leaving = self.exiting.ids();
 
         // What is leaving is drawn where it was, behind what is there.
         for old in &leaving {
@@ -696,7 +663,7 @@ impl ElementKind for FragmentElement {
         point: Point,
         path: &mut Vec<ElementId>,
     ) -> bool {
-        let leaving = self.exiting.borrow().clone();
+        let leaving = self.exiting.ids();
 
         layout
             .paint_order(id)

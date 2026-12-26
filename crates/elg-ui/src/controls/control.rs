@@ -8,7 +8,8 @@ use crate::events::event_element::{DisabledKey, InControlKey};
 use crate::events::focus_ring::Ring;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
-    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind, contains,
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
+    PointerStyle, contains,
 };
 use crate::graphics::paint::{DisplayList, corners_of};
 use crate::layout::Layout;
@@ -16,6 +17,7 @@ use crate::styles::theme::{ColorSchemeKey, ThemeColor};
 use crate::styles::tokens::TokensKey;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::{LowerContext, View};
+use elg_animation::Animation;
 use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_paint::{Color, Shadow};
 use elg_platform::{Key, PointerButton};
@@ -459,8 +461,11 @@ pub(crate) fn shadow_here(name: &str) -> Shadow {
 
 /// The colour of the label of a control: the primary one, and the tertiary while it is disabled.
 pub(crate) fn label_color(state: &ControlState) -> Prop<Color> {
-    let enabled = state.enabled.clone();
+    enabled_foreground(state.enabled.clone())
+}
 
+/// Primary theme foreground while `enabled()` is true, tertiary while disabled.
+pub(crate) fn enabled_foreground(enabled: Rc<dyn Fn() -> bool>) -> Prop<Color> {
     Prop::from_environment(move |environment| {
         environment.color(if enabled() {
             ThemeColor::Primary
@@ -468,4 +473,90 @@ pub(crate) fn label_color(state: &ControlState) -> Prop<Color> {
             ThemeColor::Tertiary
         })
     })
+}
+
+/// Pointing-hand cursor while `enabled()` is true, automatic cursor while disabled.
+pub(crate) fn enabled_cursor(enabled: Rc<dyn Fn() -> bool>) -> Prop<PointerStyle> {
+    Prop::from_fn(move || {
+        if enabled() {
+            PointerStyle::Pointer
+        } else {
+            PointerStyle::Automatic
+        }
+    })
+}
+
+/// Shared motion configuration for toggle/checkbox-style controls: default smooth spring, custom
+/// animation, or instant.
+#[derive(Clone, Default)]
+pub(crate) enum ControlMotion {
+    #[default]
+    Smooth,
+    Animated(Animation),
+    Instant,
+}
+
+impl ControlMotion {
+    /// Resolves this motion into an optional [`Animation`], using `Animation::smooth(default_secs)`
+    /// for [`Self::Smooth`].
+    pub(crate) fn resolve(&self, default_secs: f64) -> Option<Animation> {
+        match self {
+            Self::Smooth => Some(Animation::smooth(default_secs)),
+            Self::Animated(animation) => Some(animation.clone()),
+            Self::Instant => None,
+        }
+    }
+}
+
+/// Maps a typed selection `Binding<T>` and a list of values `Vec<T>` onto tracked index-based
+/// read/write closures shared by [`Picker`](crate::Picker) and [`TabView`](crate::TabView).
+#[derive(Clone)]
+pub(crate) struct IndexedSelection {
+    selected: Rc<dyn Fn() -> Option<usize>>,
+    select: Rc<dyn Fn(usize)>,
+    len: usize,
+}
+
+impl IndexedSelection {
+    pub(crate) fn new<T: PartialEq + Clone + 'static>(
+        selection: Binding<T>,
+        values: Vec<T>,
+    ) -> Self {
+        let len = values.len();
+        let values = Rc::new(values);
+        let selected: Rc<dyn Fn() -> Option<usize>> = {
+            let values = values.clone();
+
+            Rc::new(move || {
+                let current = selection.get();
+
+                values.iter().position(|value| *value == current)
+            })
+        };
+        let select: Rc<dyn Fn(usize)> = Rc::new(move |index| {
+            if let Some(value) = values.get(index) {
+                selection.set(value.clone());
+            }
+        });
+
+        Self {
+            selected,
+            select,
+            len,
+        }
+    }
+
+    pub(crate) fn selected(&self) -> Option<usize> {
+        (self.selected)()
+    }
+
+    pub(crate) fn select(&self, index: usize) {
+        if index < self.len {
+            (self.select)(index);
+        }
+    }
+
+    pub(crate) fn selected_fn(&self) -> Rc<dyn Fn() -> Option<usize>> {
+        self.selected.clone()
+    }
 }
