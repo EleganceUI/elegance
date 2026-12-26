@@ -3,6 +3,7 @@
 use crate::gpu::GpuContext;
 use crate::gpu::helpers::ViewBindGroupCache;
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 struct Shared {
     module: wgpu::ShaderModule,
@@ -10,30 +11,35 @@ struct Shared {
     layout: wgpu::PipelineLayout,
 }
 
-/// The pipelines that copy an image into a target, made for each format of target that is asked
-/// for.
 #[derive(Default)]
-pub struct Blit {
+struct SharedBlitState {
+    generation: u64,
     shared: Option<Shared>,
     pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
-    /// Cached bind group for the most recently blitted source texture view (steady-state frames
-    /// blit the same offscreen target until the window resizes).
-    cached_source: ViewBindGroupCache,
-    /// The device they were made for.
-    generation: u64,
 }
 
-/// Destination parameters for [`Blit::draw_into`].
-pub struct BlitTarget<'a> {
-    pub view: &'a wgpu::TextureView,
-    pub format: wgpu::TextureFormat,
-    pub area: (u32, u32),
-    pub margin: [f32; 4],
+/// Blit shader module, layouts, and per-format render pipelines shared across windows on one
+/// [`GpuContext`].
+#[derive(Default, Clone)]
+pub struct SharedBlit {
+    inner: Arc<Mutex<SharedBlitState>>,
 }
 
-impl Blit {
-    fn shared(&mut self, context: &GpuContext) -> &Shared {
-        self.shared.get_or_insert_with(|| {
+impl SharedBlit {
+    fn ensure_pipeline(
+        &self,
+        context: &GpuContext,
+        format: wgpu::TextureFormat,
+    ) -> (wgpu::RenderPipeline, wgpu::BindGroupLayout) {
+        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if state.generation != context.generation() {
+            state.shared = None;
+            state.pipelines.clear();
+            state.generation = context.generation();
+        }
+
+        let shared = state.shared.get_or_insert_with(|| {
             let device = &context.device;
 
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -66,27 +72,17 @@ impl Blit {
                 group_layout,
                 layout,
             }
-        })
-    }
+        });
 
-    /// Makes the pipeline that copies into `format`: its shaders are those of every format.
-    pub(crate) fn make_pipeline(&mut self, context: &GpuContext, format: wgpu::TextureFormat) {
-        self.pipeline(context, format);
-    }
+        let group_layout = shared.group_layout.clone();
 
-    fn pipeline(
-        &mut self,
-        context: &GpuContext,
-        format: wgpu::TextureFormat,
-    ) -> wgpu::RenderPipeline {
-        if let Some(found) = self.pipelines.get(&format) {
-            return found.clone();
+        if let Some(found) = state.pipelines.get(&format) {
+            return (found.clone(), group_layout);
         }
 
         elg_core::elg_zone!("pipeline blit");
 
-        let shared = self.shared(context);
-
+        let shared = state.shared.as_ref().expect("initialized above");
         let pipeline = context
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -116,9 +112,71 @@ impl Blit {
             });
 
         context.note_pipeline_made();
-        self.pipelines.insert(format, pipeline.clone());
+        state.pipelines.insert(format, pipeline.clone());
 
-        pipeline
+        (pipeline, group_layout)
+    }
+
+    /// Drops any cached shader module and pipelines (for example, on device recovery).
+    pub fn clear(&self) {
+        let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+
+        state.shared = None;
+        state.pipelines.clear();
+        state.generation = 0;
+    }
+
+    /// Number of target formats currently cached in this shared blit pool.
+    #[cfg(test)]
+    fn pipeline_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .pipelines
+            .len()
+    }
+}
+
+/// The pipelines that copy an image into a target, made for each format of target that is asked
+/// for. Multiple windows can share compiled pipelines via [`SharedBlit`].
+#[derive(Default)]
+pub struct Blit {
+    pipelines: SharedBlit,
+    /// Cached bind group for the most recently blitted source texture view (steady-state frames
+    /// blit the same offscreen target until the window resizes).
+    cached_source: ViewBindGroupCache,
+    /// The device `cached_source` was made for.
+    generation: u64,
+}
+
+/// Destination parameters for [`Blit::draw_into`].
+pub struct BlitTarget<'a> {
+    pub view: &'a wgpu::TextureView,
+    pub format: wgpu::TextureFormat,
+    pub area: (u32, u32),
+    pub margin: [f32; 4],
+}
+
+impl Blit {
+    /// Creates a [`Blit`] backed by a shared pipeline cache.
+    pub fn with_shared(pipelines: SharedBlit) -> Self {
+        Self {
+            pipelines,
+            cached_source: ViewBindGroupCache::default(),
+            generation: 0,
+        }
+    }
+
+    /// Replaces the pipeline cache with a shared one so this window reuses pipelines compiled for
+    /// other windows on the same device.
+    pub fn share_pipelines(&mut self, pipelines: &SharedBlit) {
+        self.pipelines = pipelines.clone();
+        self.cached_source.clear();
+    }
+
+    /// Makes the pipeline that copies into `format`: its shaders are those of every format.
+    pub(crate) fn make_pipeline(&mut self, context: &GpuContext, format: wgpu::TextureFormat) {
+        let _ = self.pipelines.ensure_pipeline(context, format);
     }
 
     /// Records a blit pass into `encoder`.
@@ -131,21 +189,18 @@ impl Blit {
     ) {
         // What was made for a device that has been replaced is of no use.
         if self.generation != context.generation() {
-            self.shared = None;
-            self.pipelines.clear();
             self.cached_source.clear();
             self.generation = context.generation();
         }
 
-        let pipeline = self.pipeline(context, target.format);
-        let shared = self.shared.as_ref().expect("made by pipeline");
+        let (pipeline, group_layout) = self.pipelines.ensure_pipeline(context, target.format);
 
         let group = self.cached_source.get_or_insert(source, 0, 1, || {
             context
                 .device
                 .create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("blit"),
-                    layout: &shared.group_layout,
+                    layout: &group_layout,
                     entries: &[wgpu::BindGroupEntry {
                         binding: 0,
                         resource: wgpu::BindingResource::TextureView(source),
@@ -224,5 +279,32 @@ impl Blit {
             context.submit([encoder.finish()]);
         }
         context.checkpoint(format_args!("a blit"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::gpu::{GpuOptions, TARGET_FORMAT};
+
+    #[test]
+    fn shared_blit_compiles_each_format_once_and_clears_on_reset() {
+        let Ok(context) = GpuContext::new(GpuOptions::from_env()) else {
+            return;
+        };
+        let shared = SharedBlit::default();
+        let mut first = Blit::with_shared(shared.clone());
+        let mut second = Blit::with_shared(shared.clone());
+
+        assert_eq!(shared.pipeline_count(), 0);
+
+        first.make_pipeline(&context, TARGET_FORMAT);
+        assert_eq!(shared.pipeline_count(), 1);
+
+        second.make_pipeline(&context, TARGET_FORMAT);
+        assert_eq!(shared.pipeline_count(), 1);
+
+        shared.clear();
+        assert_eq!(shared.pipeline_count(), 0);
     }
 }

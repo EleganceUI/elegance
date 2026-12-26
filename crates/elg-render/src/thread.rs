@@ -4,7 +4,7 @@
 use crate::display::PixelRect;
 use crate::gpu::{
     Effects, FrameOutcome as Drew, FrameRenderer, GlyphMode, GpuContext, GpuOptions, RawWindow,
-    SharedAtlas, Shown, SurfacePresenter,
+    SharedAtlas, SharedBlit, Shown, SurfacePresenter,
 };
 use crate::{
     FrameMailbox, FrameOutcome, FrameResult, Presenter, RenderBatch, WindowFrame, WindowId,
@@ -222,6 +222,8 @@ struct Worker {
     atlas: SharedAtlas,
     /// Shared quad pipeline reused across all windows on the current device generation.
     quads: Arc<crate::gpu::LazyQuadPipeline>,
+    /// Shared blit shader and per-format pipelines reused across all windows on the current device.
+    blit: SharedBlit,
     /// What a source of video calls when it has a new frame: it wakes this thread. The sources keep
     /// it weakly, so it is kept here.
     video_wake: Arc<dyn Fn() + Send + Sync>,
@@ -276,6 +278,7 @@ impl Worker {
             held,
             atlas,
             quads: Arc::new(crate::gpu::LazyQuadPipeline::default()),
+            blit: SharedBlit::default(),
             video_wake,
             fruitless: 0,
             turns,
@@ -288,11 +291,12 @@ impl Worker {
         }
     }
 
-    fn add_window(&mut self, id: WindowId, presenter: Box<dyn Presenter>) {
+    fn add_window(&mut self, id: WindowId, mut presenter: Box<dyn Presenter>) {
         let mut renderer = FrameRenderer::new();
 
         renderer.share_glyph_atlas(&self.atlas);
         renderer.share_quad_pipeline(&self.quads, self.context.generation());
+        presenter.share_blit(&self.blit);
 
         let surfaces = presenter.surfaces_made();
 
@@ -714,6 +718,7 @@ impl Worker {
 
         // Replace the shared quad pipeline for the new device generation and rebind live windows.
         self.quads = Arc::new(crate::gpu::LazyQuadPipeline::default());
+        self.blit.clear();
         let generation = self.context.generation();
         for window in self.windows.values_mut() {
             window.renderer.share_quad_pipeline(&self.quads, generation);

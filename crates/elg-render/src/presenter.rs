@@ -1,7 +1,7 @@
 //! How the render thread shows a window's image, and a stand-in that shows it nowhere.
 
 use crate::display::PixelRect;
-use crate::gpu::{GpuContext, HeldImage, Shown, SurfacePresenter, Target};
+use crate::gpu::{GpuContext, HeldImage, SharedBlit, Shown, SurfacePresenter, Target};
 use std::sync::{Arc, Mutex};
 
 /// Shows the image of one window. The render thread owns it, and so every GPU object it holds.
@@ -37,9 +37,15 @@ pub trait Presenter: Send {
     /// Notes that an image previously returned by [`hold`](Self::hold) was dropped without being
     /// presented, so a swapchain that cannot discard acquired images can reconfigure itself.
     fn discarded_held(&mut self) {}
+
+    /// Shares compiled blit pipelines across windows on the render thread.
+    fn share_blit(&mut self, _blit: &SharedBlit) {}
 }
 
 impl Presenter for SurfacePresenter {
+    fn share_blit(&mut self, blit: &SharedBlit) {
+        SurfacePresenter::share_blit(self, blit);
+    }
     fn set_margin(&mut self, background: elg_paint::Color) {
         SurfacePresenter::set_margin(self, background);
     }

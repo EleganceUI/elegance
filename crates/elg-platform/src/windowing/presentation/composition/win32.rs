@@ -160,6 +160,12 @@ struct State {
     swapchain: Option<(IDXGISwapChain1, (u32, u32))>,
 }
 
+impl Drop for State {
+    fn drop(&mut self) {
+        self.release_step_resources();
+    }
+}
+
 /// Shared DirectComposition device reused across all windows of the process while any window is
 /// alive, avoiding a fresh compositor device per popup or tool window.
 struct DCompDevice(IDCompositionDevice);
@@ -191,6 +197,8 @@ struct Visual {
     visual: IDCompositionVisual,
     /// Whether it is the root of the target, and so shown.
     shown: bool,
+    /// Set once `detach()` has cleared visual content and committed so `Drop` does not commit twice.
+    detached: bool,
 }
 
 impl Visual {
@@ -212,6 +220,7 @@ impl Visual {
             target,
             visual,
             shown: true,
+            detached: false,
         })
     }
 
@@ -236,18 +245,30 @@ impl Visual {
 
         Ok(())
     }
-}
 
-impl Drop for Visual {
-    fn drop(&mut self) {
-        // Detach any DXGI swapchain bound to this visual and commit so DirectComposition releases
-        // the swapchain buffers promptly when a tool or popup window closes.
+    /// Detaches any DXGI swapchain bound to this visual and waits for DirectComposition to commit,
+    /// so DWM drops its swapchain reference promptly on window teardown.
+    fn detach(&mut self) {
+        if self.detached {
+            return;
+        }
+
+        self.detached = true;
+        self.shown = false;
+
         // SAFETY: `self.visual`, `self.target`, and `self.device` belong together and are live.
         unsafe {
             let _ = self.visual.SetContent(None);
             let _ = self.target.SetRoot(None);
             let _ = self.device.0.Commit();
+            let _ = self.device.0.WaitForCommitCompletion();
         }
+    }
+}
+
+impl Drop for Visual {
+    fn drop(&mut self) {
+        self.detach();
     }
 }
 
@@ -343,6 +364,28 @@ impl Shared {
 }
 
 impl State {
+    /// Drops transient per-window D3D11 copy-model resources (copy swapchain, shared texture, and
+    /// completion query) and flushes the shared D3D11 immediate context so deferred destruction
+    /// completes immediately rather than waiting for another window to use the copier.
+    fn release_step_resources(&mut self) {
+        let released = self.swapchain.take().is_some()
+            | self.texture.take().is_some()
+            | self.copy_done.take().is_some();
+
+        if released && let Some(copier) = &self.copier {
+            let d3d_ctx = copier
+                .context
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+
+            // SAFETY: serialized under `copier.context`; flushing processes deferred COM releases.
+            unsafe {
+                d3d_ctx.ClearState();
+                d3d_ctx.Flush();
+            }
+        }
+    }
+
     /// The device of Direct3D 11 for the renderer's device of `context`, made anew for a device of another generation.
     fn copier(&mut self, context: &GpuContext) -> windows::core::Result<&Copier> {
         let current = self
@@ -605,12 +648,23 @@ impl StepTarget for Shared {
             });
 
             let mut state = self.lock();
-            if !state.visual.shown
-                && !self.stepping.load(Ordering::Relaxed)
-                && let Err(error) = state.visual.show(true)
-            {
-                drop(state);
-                self.fail("putting the visual back", &error);
+            if !state.visual.shown && !self.stepping.load(Ordering::Relaxed) {
+                match state.visual.show(true) {
+                    Ok(()) => {
+                        // Wait until DWM has switched back to the DirectComposition visual before
+                        // releasing the transient D3D11 copy swapchain and shared texture so steady-
+                        // state windows do not retain extra framebuffer copies while idle.
+                        // SAFETY: `state.visual.device` is live and `show(true)` just committed.
+                        unsafe {
+                            let _ = state.visual.device.0.WaitForCommitCompletion();
+                        }
+                        state.release_step_resources();
+                    }
+                    Err(error) => {
+                        drop(state);
+                        self.fail("putting the visual back", &error);
+                    }
+                }
             }
         } else if configured {
             let state = self.lock();
@@ -621,6 +675,13 @@ impl StepTarget for Shared {
                 self.fail("committing the visual", &error);
             }
         }
+    }
+
+    fn teardown(&self) {
+        let mut state = self.lock();
+
+        state.visual.detach();
+        state.release_step_resources();
     }
 }
 
