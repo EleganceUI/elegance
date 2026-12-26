@@ -3,9 +3,10 @@
 use super::access::AccessSnapshot;
 use super::event::Event;
 use super::menus::MenuEntry;
-use super::window::{Window, WindowDesc, WindowId};
+use super::window::{MonitorInfo, Window, WindowDesc, WindowId};
 use crate::AccentAnswer;
-use elg_core::Error;
+use elg_core::{Error, ErrorKind};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,13 +18,117 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 /// Says whether the program may end now, which the window system asks and waits for.
 pub type QuitQuery = Rc<dyn Fn() -> bool>;
 
-/// The system clipboard, as plain text. It belongs to the UI thread.
+/// Maximum byte size accepted for a clipboard image (256 MiB) so malformed or hostile payloads
+/// cannot exhaust memory.
+pub const MAX_CLIPBOARD_IMAGE_BYTES: usize = 256 * 1024 * 1024;
+
+/// Tightly packed 8-bit RGBA pixel data for the system clipboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardImage {
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed RGBA bytes (`width * height * 4` bytes).
+    pub pixels: Vec<u8>,
+}
+
+impl ClipboardImage {
+    /// Builds a validated clipboard image from `width`, `height`, and tightly packed RGBA `pixels`.
+    pub fn new(width: u32, height: u32, pixels: Vec<u8>) -> Result<Self, Error> {
+        let Some(expected) = expected_rgba_bytes(width, height) else {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                "clipboard image dimensions must be positive and within size limits",
+            ));
+        };
+
+        if pixels.len() != expected {
+            return Err(Error::new(
+                ErrorKind::Usage,
+                format!(
+                    "clipboard image expected {expected} RGBA bytes for {width}x{height}, got {}",
+                    pixels.len()
+                ),
+            ));
+        }
+
+        Ok(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    /// Whether `width`, `height`, and `pixels` form a valid, bounded RGBA image.
+    pub fn is_valid(&self) -> bool {
+        expected_rgba_bytes(self.width, self.height) == Some(self.pixels.len())
+    }
+}
+
+fn expected_rgba_bytes(width: u32, height: u32) -> Option<usize> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let bytes = (width as usize)
+        .checked_mul(height as usize)?
+        .checked_mul(4)?;
+
+    (bytes <= MAX_CLIPBOARD_IMAGE_BYTES).then_some(bytes)
+}
+
+/// The system clipboard. It belongs to the UI thread.
 pub trait Clipboard {
     /// The text on the clipboard; none where there is no text on it.
     fn text(&self) -> Result<Option<String>, Error>;
 
     /// Puts `text` on the clipboard.
     fn set_text(&self, text: &str) -> Result<(), Error>;
+
+    /// The HTML fragment on the clipboard; none where there is no HTML or the backend does not
+    /// support reading HTML.
+    fn html(&self) -> Result<Option<String>, Error> {
+        Ok(None)
+    }
+
+    /// Puts `html` on the clipboard, optionally alongside a plain-text fallback `alt_text`.
+    fn set_html(&self, _html: &str, _alt_text: Option<&str>) -> Result<(), Error> {
+        Err(Error::platform(
+            "HTML clipboard is not supported on this platform",
+        ))
+    }
+
+    /// The RGBA image on the clipboard; none where there is no image or the backend does not
+    /// support reading images.
+    fn image(&self) -> Result<Option<ClipboardImage>, Error> {
+        Ok(None)
+    }
+
+    /// Puts an RGBA `image` on the clipboard.
+    fn set_image(&self, _image: &ClipboardImage) -> Result<(), Error> {
+        Err(Error::platform(
+            "image clipboard is not supported on this platform",
+        ))
+    }
+
+    /// The list of file paths on the clipboard; none where there are no files or the backend does
+    /// not support file lists.
+    fn files(&self) -> Result<Option<Vec<PathBuf>>, Error> {
+        Ok(None)
+    }
+
+    /// Puts a list of file `paths` on the clipboard.
+    fn set_files(&self, _paths: &[PathBuf]) -> Result<(), Error> {
+        Err(Error::platform(
+            "file clipboard is not supported on this platform",
+        ))
+    }
+
+    /// Clears the contents of the clipboard.
+    fn clear(&self) -> Result<(), Error> {
+        Err(Error::platform(
+            "clearing the clipboard is not supported on this platform",
+        ))
+    }
 }
 
 /// The system's windows and the events that happen to them.
@@ -66,6 +171,11 @@ pub trait Platform {
     /// no clipboard.
     fn clipboard(&mut self) -> Option<Rc<dyn Clipboard>> {
         None
+    }
+
+    /// Information about all connected displays, in platform enumeration order.
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        Vec::new()
     }
 
     /// Asks for the accent colour of the system and gives it to `done` when it is known (on any
@@ -121,5 +231,77 @@ pub trait Platform {
     /// would stop the page.
     fn can_wait(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TextOnlyClipboard;
+
+    impl Clipboard for TextOnlyClipboard {
+        fn text(&self) -> Result<Option<String>, Error> {
+            Ok(Some("plain".to_owned()))
+        }
+
+        fn set_text(&self, _text: &str) -> Result<(), Error> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn clipboard_image_validates_dimensions_and_byte_length() {
+        let valid = ClipboardImage::new(2, 2, vec![255; 16]).unwrap();
+
+        assert!(valid.is_valid());
+        assert_eq!(valid.width, 2);
+        assert_eq!(valid.height, 2);
+
+        assert_eq!(
+            ClipboardImage::new(0, 2, Vec::new()).unwrap_err().kind(),
+            ErrorKind::Usage
+        );
+        assert_eq!(
+            ClipboardImage::new(2, 0, Vec::new()).unwrap_err().kind(),
+            ErrorKind::Usage
+        );
+        assert_eq!(
+            ClipboardImage::new(2, 2, vec![0; 15]).unwrap_err().kind(),
+            ErrorKind::Usage
+        );
+        assert_eq!(
+            ClipboardImage::new(u32::MAX, u32::MAX, Vec::new())
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Usage
+        );
+    }
+
+    #[test]
+    fn text_only_clipboard_gracefully_falls_back_for_rich_formats() {
+        let clip = TextOnlyClipboard;
+        let image = ClipboardImage::new(1, 1, vec![1, 2, 3, 4]).unwrap();
+
+        assert_eq!(clip.text().unwrap(), Some("plain".to_owned()));
+        assert_eq!(clip.html().unwrap(), None);
+        assert_eq!(clip.image().unwrap(), None);
+        assert_eq!(clip.files().unwrap(), None);
+
+        assert_eq!(
+            clip.set_html("<b>hi</b>", Some("hi")).unwrap_err().kind(),
+            ErrorKind::Platform
+        );
+        assert_eq!(
+            clip.set_image(&image).unwrap_err().kind(),
+            ErrorKind::Platform
+        );
+        assert_eq!(
+            clip.set_files(&[PathBuf::from("/tmp/a.txt")])
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Platform
+        );
+        assert_eq!(clip.clear().unwrap_err().kind(), ErrorKind::Platform);
     }
 }

@@ -57,7 +57,7 @@ pub use controls::disclosure::{
 };
 pub use controls::link::{
     AnyLinkStyle, DefaultLinkStyle, Link, LinkConfiguration, LinkExt, LinkStyle, LinkStyleKey,
-    PlainLinkStyle,
+    OpenUrlHandler, OpenUrlKey, PlainLinkStyle,
 };
 pub use controls::number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
@@ -103,14 +103,18 @@ pub use controls::toggle::{
 };
 pub use elg_media::{FeedSender, VideoFeed};
 pub use elg_platform::PointerSource;
-pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
+pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardImage, ClipboardKey};
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
-pub use environment::prop::{IntoProp, Number, Prop};
+pub use environment::prop::{IntoProp, IntoRadii, Number, Prop};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use events::dispatcher::{EventDispatcher, KeyTaken};
 pub use events::drop::{DropExt, DropOptions};
 pub use events::event_element::{DisabledKey, HoverDelayKey};
-pub use events::focus::{FocusKey, FocusManager, SavedFocus, TextInputState};
+pub use events::focus::{
+    FocusHandle, FocusKey, FocusManager, FocusScopeKey, FocusVisibleKey, SavedFocus, TextInputState,
+};
+pub use events::focus_ring::{FocusRingKey, FocusRingStyle, FocusRingTokens};
+pub use events::focus_scope::{FocusExt, FocusScopeOptions, FocusTrapOptions};
 pub use events::gestures::{
     DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
@@ -158,7 +162,8 @@ pub use graphics::decoration::{
     BackdropExt, BackdropOptions, DecorationExt, DecorationOptions, FillMask, IntoMask, ViewMask,
 };
 pub use graphics::effects::{
-    AnchorOptions, BlurOptions, ColorFilter, Effects, EffectsExt, FewerEffectsKey, ShadowOptions,
+    AnchorOptions, BlurOptions, ColorFilter, CornerRadiiOptions, Effects, EffectsExt,
+    FewerEffectsKey, ShadowOptions,
 };
 pub use graphics::icon::{Icon, icon};
 pub use graphics::icons::{
@@ -184,10 +189,13 @@ pub use graphics::timeline::{
 pub use graphics::video::{CameraView, GpuImageView, VideoControls, VideoFeedView, VideoView};
 pub use keymap::{KeyBinding, KeyContext, KeySequence, Keymap, KeymapError};
 pub use layout::container::{CachedLayout, ContainerLayout, cached_container, container};
+pub use layout::fits::ViewThatFits;
+pub use layout::geometry::{CoordinateSpace, GeometryExt, GeometryProxy, GeometryReader};
 pub use layout::layout_value::{LayoutKey, LayoutValueExt};
 pub use layout::modifiers::{
-    AspectRatioOptions, ContentMode, FlexibleFrameOptions, FrameOptions, LayoutChild,
-    LayoutModifier, PaddingOptions, ViewExt,
+    AspectRatioOptions, ContainerRelativeFrameOptions, ContentMode, FlexibleFrameOptions,
+    FrameOptions, LayoutAxes, LayoutChild, LayoutModifier, PaddingOptions, RelativeFrameOptions,
+    ViewExt,
 };
 pub use layout::size_observer::SizeObserverExt;
 pub use layout::{DEFAULT_STACK_SPACING, Layout, aligned_position};
@@ -237,8 +245,9 @@ pub use text::sources::{
 };
 pub use text::styled_text::StyledText;
 pub use text::text_field::{
-    AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextField,
-    TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
+    AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextEdit,
+    TextField, TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
+    TextSelection,
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,

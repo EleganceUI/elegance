@@ -8,7 +8,8 @@
 use crate::desktop::files::DialogFilter;
 use crate::desktop::launcher::ProgressState;
 use crate::desktop::tray::TrayEntry;
-use std::path::PathBuf;
+use elg_core::Error;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What a backend calls when it has the answer to a request, once, from any thread.
@@ -119,6 +120,34 @@ pub trait DesktopBackend: Send + Sync {
 
     fn remove_tray(&self, id: TrayId) {
         let _ = id;
+    }
+
+    /// Opens an external URL in the default browser or handler.
+    fn open_url(&self, url: &str) -> Result<(), Error> {
+        let _ = url;
+
+        Err(Error::platform(
+            "opening URLs is not supported on this platform",
+        ))
+    }
+
+    /// Opens a local file or directory with the system's default application.
+    fn open_path(&self, path: &Path) -> Result<(), Error> {
+        let _ = path;
+
+        Err(Error::platform(
+            "opening local paths is not supported on this platform",
+        ))
+    }
+
+    /// Reveals a local file or directory in the system file manager (Finder, Explorer, or the
+    /// desktop file manager on Linux).
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), Error> {
+        let _ = path;
+
+        Err(Error::platform(
+            "revealing paths in the file manager is not supported on this platform",
+        ))
     }
 
     /// The app is over: what was kept for it goes.

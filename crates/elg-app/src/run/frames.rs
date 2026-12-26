@@ -53,8 +53,8 @@ impl Run<'_> {
 
             let _tick_layout = tick_animation.map(|anim| LayoutAnimationScope::new(Some(anim)));
 
-            // Effects written to while a frame is built wait until it is built.
-            let _defer = DeferEffects::new();
+            // Layout and post-paint hooks defer their own effects so layout settling
+            // (`place_settled`) can flush responsive geometry effects before painting.
 
             run_app_code(AppCode::Body, || {
                 built = Some(live.content.build(&request));

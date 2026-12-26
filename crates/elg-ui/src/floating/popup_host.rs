@@ -72,6 +72,7 @@ impl EnvironmentValues {
         let mut environment = self.clone();
 
         environment.set::<crate::events::focus::FocusKey>(None);
+        environment.set::<crate::events::focus::FocusScopeKey>(None);
         environment.set::<crate::floating::floating_layer::FloatingLayerKey>(None);
         environment.set::<crate::floating::floating_layer::ContainerLayerKey>(None);
         environment.set::<crate::floating::floating_layer::MenuLevelKey>(-1);

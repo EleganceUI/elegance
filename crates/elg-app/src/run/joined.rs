@@ -279,8 +279,9 @@ impl Run<'_> {
                 tick_animation = take_flush_animation();
             });
 
-            // Effects written to while it is built wait until it is, and an animated change lays out what it changed.
-            let _defer = DeferEffects::new();
+            // Layout and post-paint hooks defer their own effects so layout settling can flush
+            // responsive geometry effects before painting, and an animated change lays out what
+            // it changed.
             let _animated =
                 LayoutAnimationScope::new(tick_animation.or_else(|| live.layout_animation.take()));
 

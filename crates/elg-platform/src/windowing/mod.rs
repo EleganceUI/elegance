@@ -21,6 +21,9 @@ mod hosted;
 mod key_map;
 mod main_thread;
 mod menus;
+mod monitors;
+#[cfg(target_os = "macos")]
+mod open_events;
 mod platform;
 mod popups;
 mod presentation;
@@ -79,4 +82,10 @@ enum Wake {
     /// The system's colour scheme changed, where winit does not say so (`chrome::color_scheme`): whether it is the
     /// dark one now.
     DarkMode(bool),
+    /// The operating system asked the app to open one or more URLs.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    OpenUrls(Vec<String>),
+    /// The operating system asked the app to open one or more files.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    OpenFiles(Vec<std::path::PathBuf>),
 }
