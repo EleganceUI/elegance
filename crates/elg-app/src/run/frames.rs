@@ -43,8 +43,8 @@ impl Run<'_> {
         {
             elg_core::elg_zone!("build frame");
 
-            // Effects written to while a frame is built wait until it is built.
-            let _defer = DeferEffects::new();
+            // Layout and post-paint hooks defer their own effects so layout settling
+            // (`place_settled`) can flush responsive geometry effects before painting.
             let live = &mut self.live[index];
 
             run_app_code(AppCode::Body, || {
