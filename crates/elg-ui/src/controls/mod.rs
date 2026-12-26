@@ -14,6 +14,7 @@ pub(crate) mod range_slider;
 pub(crate) mod row_selection;
 pub(crate) mod separator;
 pub(crate) mod slider;
+pub(crate) mod slider_core;
 pub(crate) mod stepper;
 pub(crate) mod table;
 pub(crate) mod tabs;
