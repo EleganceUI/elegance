@@ -801,6 +801,17 @@ impl ViewNode for ScrollView {
 
         state.borrow_mut().id = Some(id);
 
+        let weak_tree = context.tree().downgrade();
+
+        context.tree().register_sync(
+            id,
+            Rc::new(move || {
+                if let Some(tree) = weak_tree.upgrade() {
+                    tree.invalidate_layout(id);
+                }
+            }),
+        );
+
         context.bind_as(
             id,
             "shows_indicators",
@@ -1067,7 +1078,13 @@ impl ElementKind for ScrollElement {
         )
     }
 
-    fn arrange(&mut self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect, _: ProposedSize) {
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
         let Some(content) = Self::content(layout, id) else {
             return;
         };
@@ -1090,6 +1107,8 @@ impl ElementKind for ScrollElement {
 
         // Invalidate lazy lists (and any wrapper around them) before measuring `content` on a
         // viewport resize so wrappers that depend on the viewport size re-measure cleanly.
+        let had_resize_lists = !resize_lists.is_empty();
+
         for list in resize_lists {
             layout.invalidate_layout(list);
         }
@@ -1099,6 +1118,27 @@ impl ElementKind for ScrollElement {
             height: Some(bounds.height),
         });
         let size = layout.size_that_fits(content, inner);
+
+        if had_resize_lists {
+            let (scrolls_x, scrolls_y) = {
+                let state = self.state.borrow();
+
+                (
+                    state.scrolls(Axis::Horizontal),
+                    state.scrolls(Axis::Vertical),
+                )
+            };
+            let cross_mismatch = (!scrolls_x
+                && proposal.width.is_none_or(|w| !w.is_finite())
+                && (size.width - bounds.width).abs() > 0.5)
+                || (!scrolls_y
+                    && proposal.height.is_none_or(|h| !h.is_finite())
+                    && (size.height - bounds.height).abs() > 0.5);
+
+            if cross_mismatch {
+                layout.request_sync(id);
+            }
+        }
 
         {
             let mut state = self.state.borrow_mut();
