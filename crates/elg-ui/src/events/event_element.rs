@@ -74,9 +74,9 @@ impl EnvironmentKey for PointerStyleGivenKey {
 /// A view's element that hears events. Layout, painting and hit testing pass through to the
 /// content, which is its one child.
 pub(crate) struct EventElement {
-    binding: EventBinding,
+    pub(crate) binding: EventBinding,
     /// The window's focus, and how the ring is drawn when this element has it.
-    focus: Option<(FocusManager, Ring)>,
+    pub(crate) focus: Option<(FocusManager, Ring)>,
 }
 
 impl EventElement {
@@ -186,9 +186,11 @@ struct Handled {
     mark: Option<MarkContent>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the handlers, keeping what they track (a press, a drag, the
-// hover), and update the content. Until then it is made again where its view changes.
 impl ViewNode for Handled {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let handler = (self.make)(context);
         let focus = untrack(|| Ring::focus_of(context.environment()));
@@ -207,8 +209,9 @@ impl ViewNode for Handled {
         });
 
         if focus.is_some() {
-            context.bind(
+            context.bind_as(
                 id,
+                "ring",
                 Ring::prop(),
                 |element: &mut EventElement, ring| match &mut element.focus {
                     Some((_, current)) if *current != ring => {
@@ -223,8 +226,9 @@ impl ViewNode for Handled {
 
         // A window drag area moves the window even when it is disabled.
         if !drags_window {
-            context.bind(
+            context.bind_as(
                 id,
+                "enabled",
                 Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
                 |element: &mut EventElement, enabled| {
                     element.binding.enabled = enabled;
@@ -234,15 +238,18 @@ impl ViewNode for Handled {
             );
         }
 
+        crate::view::update::watch_owned_children(context, id);
+
         let content = match self.mark {
             Some(mark) => {
                 let mut environment = context.environment().clone();
 
                 mark(&mut environment);
 
-                self.content.lower(&context.with_environment(environment))
+                self.content
+                    .lower_owned(&context.with_environment(environment))
             }
-            None => self.content.lower(context),
+            None => self.content.lower_owned(context),
         };
 
         context.tree().attach(id, content);
@@ -252,6 +259,103 @@ impl ViewNode for Handled {
         }
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Handled>()) else {
+            return false;
+        };
+
+        if self.after.is_some() || old.after.is_some() {
+            return false;
+        }
+
+        match (self.mark, old.mark) {
+            (Some(new_mark), Some(old_mark)) if std::ptr::fn_addr_eq(new_mark, old_mark) => {}
+            (None, None) => {}
+            _ => return false,
+        }
+
+        let fresh = (self.make)(context);
+        let new_drags = fresh.borrow().drags_window();
+        let new_focus = untrack(|| Ring::focus_of(context.environment()));
+
+        let existing = context
+            .tree()
+            .with_kind_mut(id, |element: &mut EventElement| {
+                if element.focus.is_some() != new_focus.is_some() {
+                    return None;
+                }
+
+                let handler = element.binding.handler.clone();
+
+                element.binding.environment = context.environment().clone();
+                if let (Some((current_focus, _)), Some(next_focus)) =
+                    (&mut element.focus, new_focus.clone())
+                {
+                    *current_focus = next_focus;
+                }
+
+                Some(handler)
+            })
+            .flatten();
+
+        let Some(existing) = existing else {
+            return false;
+        };
+
+        let Ok(mut current) = existing.try_borrow_mut() else {
+            return false;
+        };
+        let fresh_borrowed = fresh.borrow();
+
+        if current.drags_window() != new_drags || !current.update_from(&*fresh_borrowed) {
+            return false;
+        }
+
+        drop(fresh_borrowed);
+        drop(current);
+
+        let mut ok = true;
+
+        if new_focus.is_some() {
+            ok &= context.rebind::<EventElement, Ring>(id, "ring", Ring::prop());
+        }
+        if !new_drags {
+            ok &= context.rebind::<EventElement, bool>(
+                id,
+                "enabled",
+                Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+            );
+        }
+
+        if !ok {
+            return false;
+        }
+
+        match self.mark {
+            Some(mark) => {
+                let mut environment = context.environment().clone();
+
+                mark(&mut environment);
+
+                crate::view::update::update_only_child(
+                    &self.content,
+                    &old.content,
+                    id,
+                    &context.with_environment(environment),
+                )
+            }
+            None => {
+                crate::view::update::update_only_child(&self.content, &old.content, id, context)
+            }
+        }
     }
 }
 

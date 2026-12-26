@@ -1,7 +1,6 @@
 //! A picture that is fetched from a URL: a view of the phase it is in, loading, shown or failed.
 
 use crate::controls::progress::Progress;
-use crate::environment::prop::Prop;
 use crate::floating::tooltip::TooltipExt;
 use crate::graphics::image::Image;
 use crate::graphics::raster::{ImageLimits, probe_image};
@@ -9,7 +8,6 @@ use crate::layout::modifiers::{ContentMode, ViewExt};
 use crate::styles::theme::ThemeColor;
 use crate::text::font::FontExt;
 use crate::tree::ElementId;
-use crate::view::branch::If;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::log_warning;
 use elg_core::ui_tasks::post_ui_task;
@@ -196,11 +194,14 @@ fn store_download(url: &str, data: Arc<[u8]>) {
 /// 0 while it loads, 1 once it shows, 2 when it failed.
 struct Loader {
     id: Cell<Option<u64>>,
-    url: String,
-    limits: ImageLimits,
-    disk_cache: bool,
-    generation: u64,
+    url: RefCell<String>,
+    limits: Cell<ImageLimits>,
+    scale: Cell<f32>,
+    disk_cache: Cell<bool>,
+    generation: Cell<u64>,
+    content: RefCell<Rc<dyn Fn(AsyncImagePhase) -> View>>,
     phase: State<i32>,
+    version: State<u64>,
     bytes: RefCell<Option<Arc<[u8]>>>,
     error: RefCell<String>,
     task: RefCell<Option<FetchTask>>,
@@ -208,21 +209,37 @@ struct Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
+        self.cancel();
+    }
+}
+
+impl Loader {
+    fn cancel(&self) {
         if let Some(id) = self.id.take() {
             let _ = LOADERS.try_with(|loaders| {
                 loaders.borrow_mut().remove(&id);
             });
         }
 
-        if let Some(task) = self.task.borrow().as_ref() {
+        if let Some(task) = self.task.borrow_mut().take() {
             task.cancel();
         }
     }
-}
 
-impl Loader {
+    fn reload(self: &Rc<Self>, url: String, limits: ImageLimits, disk_cache: bool) {
+        self.cancel();
+        *self.url.borrow_mut() = url;
+        self.limits.set(limits);
+        self.disk_cache.set(disk_cache);
+        self.generation
+            .set(DOWNLOADS.with(|downloads| downloads.borrow().generation));
+        self.start();
+    }
+
     fn start(self: &Rc<Self>) {
-        if let Some(cached) = find_download(&self.url) {
+        let url = self.url.borrow().clone();
+
+        if let Some(cached) = find_download(&url) {
             // Probed again, with the limits of this view.
             self.show(cached);
 
@@ -235,10 +252,10 @@ impl Loader {
         LOADERS.with(|loaders| loaders.borrow_mut().insert(id, Rc::downgrade(self)));
 
         let options = FetchOptions {
-            cache: self.disk_cache.then(disk_cache).flatten(),
+            cache: self.disk_cache.get().then(disk_cache).flatten(),
             ..FetchOptions::default()
         };
-        let task = fetch(&self.url, options, move |result| {
+        let task = fetch(&url, options, move |result| {
             post_ui_task(move || {
                 let loader = LOADERS
                     .with(|loaders| loaders.borrow_mut().remove(&id))
@@ -261,9 +278,12 @@ impl Loader {
                 let data: Arc<[u8]> = Arc::from(response.body);
 
                 if self.show(data.clone())
-                    && self.generation == DOWNLOADS.with(|downloads| downloads.borrow().generation)
+                    && self.generation.get()
+                        == DOWNLOADS.with(|downloads| downloads.borrow().generation)
                 {
-                    store_download(&self.url, data);
+                    let url = self.url.borrow().clone();
+
+                    store_download(&url, data);
                 }
             }
         }
@@ -271,7 +291,9 @@ impl Loader {
 
     /// What was fetched must be a picture: an error page is not.
     fn show(&self, data: Arc<[u8]>) -> bool {
-        if let Err(error) = probe_image(&data, &self.limits) {
+        let limits = self.limits.get();
+
+        if let Err(error) = probe_image(&data, &limits) {
             self.fail(&error.to_string());
 
             return false;
@@ -279,15 +301,39 @@ impl Loader {
 
         *self.bytes.borrow_mut() = Some(data);
         self.phase.set(1);
+        self.version.set(self.version.peek() + 1);
 
         true
     }
 
     fn fail(&self, why: &str) {
-        log_warning(&format!("AsyncImage: {}: {why}", self.url));
+        log_warning(&format!("AsyncImage: {}: {why}", self.url.borrow()));
 
         *self.error.borrow_mut() = why.to_owned();
         self.phase.set(2);
+        self.version.set(self.version.peek() + 1);
+    }
+
+    fn phase_view(&self) -> View {
+        let content = self.content.borrow().clone();
+
+        match self.phase.get() {
+            0 => content(AsyncImagePhase::Loading),
+            1 => match self.bytes.borrow().clone() {
+                Some(bytes) => {
+                    let limits = self.limits.get();
+
+                    content(AsyncImagePhase::Success(
+                        Image::data(bytes)
+                            .scale(self.scale.get())
+                            .max_pixels(limits.max_pixels)
+                            .max_side(limits.max_side),
+                    ))
+                }
+                None => View::empty(),
+            },
+            _ => content(AsyncImagePhase::Failure(self.error.borrow().clone())),
+        }
     }
 }
 
@@ -297,73 +343,104 @@ struct AsyncImageNode {
     options: AsyncImageOptions,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the address, and keep the image while the new one loads.
-// Until then it is made again where its view changes.
 impl ViewNode for AsyncImageNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let limits = ImageLimits::new(self.options.max_pixels, self.options.max_side);
         let loader = Rc::new(Loader {
             id: Cell::new(None),
-            url: self.url.clone(),
-            limits,
-            disk_cache: self.options.disk_cache,
-            generation: DOWNLOADS.with(|downloads| downloads.borrow().generation),
+            url: RefCell::new(self.url.clone()),
+            limits: Cell::new(limits),
+            scale: Cell::new(self.options.scale),
+            disk_cache: Cell::new(self.options.disk_cache),
+            generation: Cell::new(DOWNLOADS.with(|downloads| downloads.borrow().generation)),
+            content: RefCell::new(self.content.clone()),
             phase: State::new(0),
+            version: State::new(0),
             bytes: RefCell::new(None),
             error: RefCell::new(String::new()),
             task: RefCell::new(None),
         });
 
+        let initial_loading = (self.content)(AsyncImagePhase::Loading);
+
         loader.start();
 
-        let (content, scale) = (self.content.clone(), self.options.scale);
-        let showing = |kind: i32| {
-            let loader = loader.clone();
-
-            Prop::from_fn(move || loader.phase.get() == kind)
+        let initial = if loader.phase.peek() == 0 {
+            initial_loading
+        } else {
+            elg_reactive::untrack(|| loader.phase_view())
         };
-        let shown = {
-            let (loader, content) = (loader.clone(), content.clone());
+        let slot = crate::view::update::ViewSlot::new(initial);
+        let slot_view = slot.view();
+        let id = slot_view.lower(context);
 
-            move || -> View {
-                let bytes = loader.bytes.borrow().clone();
+        context
+            .tree()
+            .keep_binding(id, "async_loader", loader.clone());
 
-                match bytes {
-                    Some(bytes) => content(AsyncImagePhase::Success(
-                        Image::data(bytes)
-                            .scale(scale)
-                            .max_pixels(limits.max_pixels)
-                            .max_side(limits.max_side),
-                    )),
-                    None => View::empty(),
-                }
+        let started = Cell::new(false);
+
+        elg_reactive::effect(move || {
+            let _ = loader.phase.get();
+            let _ = loader.version.get();
+
+            if !started.replace(true) {
+                return;
             }
-        };
-        let failed = {
-            let (loader, content) = (loader.clone(), content.clone());
 
-            move || -> View { content(AsyncImagePhase::Failure(loader.error.borrow().clone())) }
-        };
-        let loading = content(AsyncImagePhase::Loading);
+            let next = elg_reactive::untrack(|| loader.phase_view());
 
-        // One of the three views is there for each phase, made when the phase is reached.
-        let view = crate::view::View::component({
-            let (shown, failed, loading) = (Rc::new(shown), Rc::new(failed), loading);
-            let (is_loading, is_shown) = (showing(0), showing(1));
-
-            move || {
-                let (shown, failed) = (shown.clone(), failed.clone());
-
-                If::new(is_loading.clone(), loading.clone())
-                    .otherwise(
-                        If::new(is_shown.clone(), View::component(move || shown()))
-                            .otherwise(View::component(move || failed())),
-                    )
-                    .into_view()
-            }
+            elg_reactive::untrack(|| slot.update(&next));
         });
 
-        view.lower(context)
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<AsyncImageNode>())
+        else {
+            return false;
+        };
+
+        let Some(loader) = context
+            .tree()
+            .binding(id, "async_loader")
+            .and_then(|loader| loader.downcast::<Loader>().ok())
+        else {
+            return false;
+        };
+
+        let limits = ImageLimits::new(self.options.max_pixels, self.options.max_side);
+        let old_limits = ImageLimits::new(old.options.max_pixels, old.options.max_side);
+        let refetch = self.url != old.url
+            || limits != old_limits
+            || self.options.disk_cache != old.options.disk_cache;
+
+        *loader.content.borrow_mut() = self.content.clone();
+        loader.scale.set(self.options.scale);
+
+        if refetch {
+            // Keep the previously loaded image visible until the new fetch finishes or fails.
+            loader.reload(self.url.clone(), limits, self.options.disk_cache);
+        } else if self.options.scale.to_bits() != old.options.scale.to_bits()
+            || !Rc::ptr_eq(&self.content, &old.content)
+        {
+            loader.version.set(loader.version.peek() + 1);
+        }
+
+        true
     }
 }
 

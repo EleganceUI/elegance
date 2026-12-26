@@ -220,24 +220,93 @@ struct Decorated {
     alignment: Alignment,
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the decoration, and update the content. Until then it is
-// made again where its view changes.
 impl ViewNode for Decorated {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<Decorated>())
+            .is_some_and(|other| {
+                self.placement == other.placement
+                    && self.alignment == other.alignment
+                    && self.content.same_as(&other.content)
+                    && self.decoration.same_as(&other.decoration)
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(DecorationElement {
             placement: self.placement,
             alignment: self.alignment,
         });
-        let content = self.content.lower(context);
+
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 
         // A spacer in the decoration is not a spacer of the stack the view is in.
-        let decoration = self.decoration.lower(&context.with_spacer_axis(None));
+        let decoration = self.decoration.lower_owned(&context.with_spacer_axis(None));
 
         context.tree().attach(id, decoration);
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Decorated>()) else {
+            return false;
+        };
+
+        let children = context.tree().children(id);
+        let [content_id, decoration_id] = children[..] else {
+            return false;
+        };
+
+        let placement = self.placement;
+        let alignment = self.alignment;
+        let updated = context
+            .tree()
+            .update_kind::<DecorationElement>(id, |element| {
+                let change = if element.alignment != alignment {
+                    crate::tree::Change::Layout
+                } else if element.placement != placement {
+                    crate::tree::Change::Paint
+                } else {
+                    crate::tree::Change::None
+                };
+
+                element.placement = placement;
+                element.alignment = alignment;
+
+                change
+            })
+            .is_some();
+
+        if !updated {
+            return false;
+        }
+
+        self.content
+            .update_child(&old.content, id, content_id, context);
+        self.decoration.update_child(
+            &old.decoration,
+            id,
+            decoration_id,
+            &context.with_spacer_axis(None),
+        );
+
+        true
     }
 }
 

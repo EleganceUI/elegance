@@ -94,6 +94,24 @@ impl EventHandler for DropHandler {
             targeted: self.options.targeted.clone(),
         })
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.options = other.options.clone();
+        self.environment = other.environment.clone();
+
+        true
+    }
 }
 
 /// The modifier that makes a view take drops.

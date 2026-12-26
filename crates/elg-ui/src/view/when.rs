@@ -22,14 +22,24 @@ struct When {
     content: View,
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the condition, and update the view that is shown where it
-// is the same. Until then it is made again where its view changes.
 impl ViewNode for When {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<When>())
+            .is_some_and(|other| self.shown == other.shown && self.content.same_as(&other.content))
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(WhenElement { shown: true });
 
-        context.bind(
+        context.bind_as(
             id,
+            "shown",
             self.shown.clone(),
             |element: &mut WhenElement, shown| {
                 if element.shown == shown {
@@ -42,11 +52,28 @@ impl ViewNode for When {
             },
         );
 
-        let content = self.content.lower(context);
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<When>()) else {
+            return false;
+        };
+
+        context.rebind::<WhenElement, bool>(id, "shown", self.shown.clone())
+            && crate::view::update::update_only_child(&self.content, &old.content, id, context)
     }
 }
 

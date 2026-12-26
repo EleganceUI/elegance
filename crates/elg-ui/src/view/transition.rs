@@ -339,22 +339,94 @@ pub trait TransitionExt: IntoView + Sized {
 
 impl<V: IntoView> TransitionExt for V {}
 
+struct LayoutAnimSlot {
+    innermost: bool,
+}
+
 struct LayoutAnimationNode {
     content: View,
     animates: bool,
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the animation and the value it watches, and update the
-// content. Until then it is made again where its view changes.
 impl ViewNode for LayoutAnimationNode {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<LayoutAnimationNode>())
+            .is_some_and(|other| {
+                self.animates == other.animates && self.content.same_as(&other.content)
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let content = self.content.lower(context);
+        let innermost = !context.tree().has_animates_layout(content);
 
         context
             .tree()
             .set_animates_layout(content, Some(self.animates));
+        context
+            .tree()
+            .add_component(content, Rc::new(LayoutAnimSlot { innermost }));
 
         content
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<LayoutAnimationNode>())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        let Some(slot) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<LayoutAnimSlot>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        match self
+            .content
+            .update_outcome(&old.content, id, depth + 1, context)
+        {
+            UpdateOutcome::Updated => {
+                if slot.innermost && self.animates != old.animates {
+                    context
+                        .tree()
+                        .replace_animates_layout(id, Some(self.animates));
+                }
+
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                let innermost = !context.tree().has_animates_layout(made);
+
+                context
+                    .tree()
+                    .set_animates_layout(made, Some(self.animates));
+                context
+                    .tree()
+                    .add_component(made, Rc::new(LayoutAnimSlot { innermost }));
+
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 
@@ -417,32 +489,113 @@ impl<T: PartialEq + 'static, F: Fn() -> T + 'static> AnimationValue for Watch<F>
     }
 }
 
+struct ImplicitSlot {
+    implicit: RefCell<Rc<ImplicitAnimation>>,
+    watcher: RefCell<Box<dyn FnMut() -> bool>>,
+    swapped: State<u64>,
+}
+
 struct ImplicitAnimationNode {
     content: View,
     animation: Animation,
     make: Rc<dyn Fn() -> Box<dyn FnMut() -> bool>>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the animation and the value it watches, and update the
-// content. Until then it is made again where its view changes.
 impl ViewNode for ImplicitAnimationNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let implicit = Rc::new(ImplicitAnimation::new(self.animation.clone()));
-        let fired = implicit.clone();
-        let mut watcher = (self.make)();
+        let swapped = State::new(0_u64);
+        let slot = Rc::new(ImplicitSlot {
+            implicit: RefCell::new(implicit.clone()),
+            watcher: RefCell::new((self.make)()),
+            swapped,
+        });
+
+        let running = slot.clone();
 
         // Read once now, so that the first change is a change from something.
         effect(move || {
-            if watcher() {
-                fired.fire();
+            running.swapped.get();
+
+            if (running.watcher.borrow_mut())() {
+                running.implicit.borrow().fire();
             }
         });
 
         let content = self.content.lower(context);
 
         context.tree().set_implicit_animation(content, implicit);
+        context.tree().add_component(content, slot);
 
         content
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ImplicitAnimationNode>())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        let Some(slot) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<ImplicitSlot>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        let outcome = self
+            .content
+            .update_outcome(&old.content, id, depth + 1, context);
+        let target = match outcome {
+            UpdateOutcome::Updated => id,
+            UpdateOutcome::Replaced(made) => made,
+            UpdateOutcome::Failed => return UpdateOutcome::Failed,
+        };
+
+        {
+            let previous = slot.implicit.borrow().clone();
+            let next = Rc::new(ImplicitAnimation::new(self.animation.clone()));
+
+            if previous.fired() {
+                next.fire();
+            }
+
+            if matches!(outcome, UpdateOutcome::Updated) {
+                context
+                    .tree()
+                    .replace_implicit_animation(id, &previous, next.clone());
+            }
+            *slot.implicit.borrow_mut() = next;
+        }
+
+        if !Rc::ptr_eq(&self.make, &old.make) {
+            *slot.watcher.borrow_mut() = (self.make)();
+            slot.swapped.set(slot.swapped.peek() + 1);
+        }
+
+        if matches!(outcome, UpdateOutcome::Replaced(_)) {
+            context
+                .tree()
+                .set_implicit_animation(target, slot.implicit.borrow().clone());
+            context.tree().add_component(target, slot);
+        }
+
+        outcome
     }
 }
 

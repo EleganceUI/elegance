@@ -509,11 +509,54 @@ impl ElementKind for StyledElement {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the runs of styled text. Until then it is made again where
-// its view changes.
+impl StyledText {
+    fn color_prop(&self) -> Prop<Color> {
+        let own_color = self.foreground.clone();
+
+        Prop::from_environment(move |environment: &EnvironmentValues| match &own_color {
+            Some(color) => color.get(environment),
+            None => environment.get::<ForegroundKey>(),
+        })
+    }
+}
+
+fn runs_layout_differs(old: &[TextRun], new: &[TextRun]) -> bool {
+    if old.len() != new.len() {
+        return true;
+    }
+
+    old.iter().zip(new).any(|(a, b)| {
+        a.text != b.text
+            || a.style.family != b.style.family
+            || a.style.weight != b.style.weight
+            || a.style.italic != b.style.italic
+            || a.style.features != b.style.features
+            || a.style.keeps_together() != b.style.keeps_together()
+            || a.attachment.is_some() != b.attachment.is_some()
+            || a.attachment_size != b.attachment_size
+    })
+}
+
+fn runs_paint_differs(old: &[TextRun], new: &[TextRun]) -> bool {
+    if old.len() != new.len() {
+        return true;
+    }
+
+    old.iter().zip(new).any(|(a, b)| {
+        a.style.color != b.style.color
+            || a.style.underline != b.style.underline
+            || a.style.strikethrough != b.style.strikethrough
+            || a.style.background != b.style.background
+    })
+}
+
 impl ViewNode for StyledText {
     fn is_text(&self) -> bool {
         true
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
@@ -532,11 +575,14 @@ impl ViewNode for StyledText {
             attachments: Vec::new(),
             shown: Vec::new(),
         });
+
+        crate::view::update::watch_owned_children(context, id);
+
         let mut attachments = Vec::new();
 
         for (run, own) in self.runs.iter().enumerate() {
             if let Some(view) = &own.attachment {
-                let child = view.lower(context);
+                let child = view.lower_owned(context);
 
                 context.tree().attach(id, child);
                 attachments.push((run, child));
@@ -549,8 +595,9 @@ impl ViewNode for StyledText {
                 element.attachments = attachments;
             });
 
-        context.bind(
+        context.bind_as(
             id,
+            "font",
             self.font.resolve_prop(),
             |element: &mut StyledElement, font| {
                 let mut data = element.data.borrow_mut();
@@ -566,8 +613,9 @@ impl ViewNode for StyledText {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "typography",
             self.style.resolve_prop(),
             |element: &mut StyledElement, style| {
                 let mut data = element.data.borrow_mut();
@@ -587,25 +635,173 @@ impl ViewNode for StyledText {
             },
         );
 
-        let own_color = self.foreground.clone();
-        let color =
-            Prop::from_environment(move |environment: &EnvironmentValues| match &own_color {
-                Some(color) => color.get(environment),
-                None => environment.get::<ForegroundKey>(),
-            });
+        context.bind_as(
+            id,
+            "color",
+            self.color_prop(),
+            |element: &mut StyledElement, color| {
+                let mut data = element.data.borrow_mut();
 
-        context.bind(id, color, |element: &mut StyledElement, color| {
-            let mut data = element.data.borrow_mut();
+                if data.color == color {
+                    Change::None
+                } else {
+                    data.color = color;
 
-            if data.color == color {
-                Change::None
-            } else {
-                data.color = color;
-
-                Change::Paint
-            }
-        });
+                    Change::Paint
+                }
+            },
+        );
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<StyledText>())
+        else {
+            return false;
+        };
+
+        let layout_changed = runs_layout_differs(&old.runs, &self.runs);
+        let paint_changed = !layout_changed && runs_paint_differs(&old.runs, &self.runs);
+        let new_fonts = untrack(|| context.environment().get::<FontsKey>());
+
+        let old_attachments = context
+            .tree()
+            .with_kind_mut(id, |element: &mut StyledElement| {
+                element.binding.environment = context.environment().clone();
+
+                let mut data = element.data.borrow_mut();
+                let mut text = String::new();
+                let mut ranges = Vec::with_capacity(self.runs.len());
+
+                for run in &self.runs {
+                    let start = text.len();
+
+                    text.push_str(&run.text);
+                    ranges.push(start..text.len());
+                }
+
+                data.runs = self.runs.clone();
+                data.text = text;
+                data.ranges = ranges;
+                data.fonts = new_fonts;
+
+                if layout_changed {
+                    data.layouts.clear();
+                    data.pressed = None;
+                } else if data.pressed.is_some_and(|index| index >= data.runs.len()) {
+                    data.pressed = None;
+                }
+
+                std::mem::take(&mut element.attachments)
+            });
+
+        let Some(old_attachments) = old_attachments else {
+            return false;
+        };
+
+        // Reconcile inline attachment children by run index.
+        let mut old_by_run: std::collections::HashMap<usize, (ElementId, &View)> =
+            std::collections::HashMap::new();
+
+        for (run, child) in old_attachments {
+            if let Some(view) = old.runs.get(run).and_then(|r| r.attachment.as_ref()) {
+                old_by_run.insert(run, (child, view));
+            } else {
+                context.tree().remove(child);
+            }
+        }
+
+        let mut next_attachments = Vec::new();
+        let mut removed = Vec::new();
+
+        for (run, own) in self.runs.iter().enumerate() {
+            let Some(view) = &own.attachment else {
+                continue;
+            };
+
+            if let Some((child, old_view)) = old_by_run.remove(&run) {
+                let slot = context
+                    .tree()
+                    .children(id)
+                    .iter()
+                    .position(|entry| *entry == child);
+
+                view.update_child(old_view, id, child, context);
+
+                if let Some(current) =
+                    slot.and_then(|idx| context.tree().children(id).get(idx).copied())
+                {
+                    if current != child {
+                        removed.push(child);
+                    }
+                    next_attachments.push((run, current));
+                } else {
+                    let rebuilt = view.lower_owned(context);
+
+                    context.tree().attach(id, rebuilt);
+                    next_attachments.push((run, rebuilt));
+                }
+            } else {
+                let child = view.lower_owned(context);
+
+                context.tree().attach(id, child);
+                next_attachments.push((run, child));
+            }
+        }
+
+        for (_, (stale, _)) in old_by_run {
+            removed.push(stale);
+            context.tree().remove(stale);
+        }
+
+        let updated = context
+            .tree()
+            .update_kind::<StyledElement>(id, |element| {
+                element.attachments = next_attachments;
+
+                if !removed.is_empty() {
+                    element.shown.retain(|child| !removed.contains(child));
+                }
+
+                if layout_changed {
+                    Change::Layout
+                } else if paint_changed {
+                    Change::Paint
+                } else {
+                    Change::None
+                }
+            })
+            .is_some();
+
+        if !updated {
+            return false;
+        }
+
+        let mut ok = true;
+
+        if self.font != old.font {
+            ok &= context.rebind::<StyledElement, Font>(id, "font", self.font.resolve_prop());
+        }
+        if self.style != old.style {
+            ok &= context.rebind::<StyledElement, TextStyle>(
+                id,
+                "typography",
+                self.style.resolve_prop(),
+            );
+        }
+        if self.foreground != old.foreground {
+            ok &= context.rebind::<StyledElement, Color>(id, "color", self.color_prop());
+        }
+
+        ok
     }
 }

@@ -541,9 +541,28 @@ struct Effected {
     effects: Effects,
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the effect, and update the content. Until then it is made
-// again where its view changes.
+impl Effects {
+    /// Whether `self` and `other` bind the exact same set of animated/reactive properties so
+    /// an existing `EffectElement` can be updated in place.
+    fn same_binding_shape(&self, other: &Effects) -> bool {
+        self.blur.is_some() == other.blur.is_some()
+            && self.color_filter.as_ref().map(ColorFilter::kind)
+                == other.color_filter.as_ref().map(ColorFilter::kind)
+            && self.rotation.is_some() == other.rotation.is_some()
+            && self.scale.is_some() == other.scale.is_some()
+            && self.skew.is_some() == other.skew.is_some()
+            && self.transform.is_some() == other.transform.is_some()
+            && self.offset.is_some() == other.offset.is_some()
+            && self.z_index.is_some() == other.z_index.is_some()
+            && self.opacity.is_some() == other.opacity.is_some()
+    }
+}
+
 impl ViewNode for Effected {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let effects = &self.effects;
         let id = context.tree().insert(EffectElement {
@@ -581,8 +600,9 @@ impl ViewNode for Effected {
         });
 
         if let Some((radius, _)) = &effects.blur {
-            context.bind_animated(
+            context.bind_animated_as(
                 id,
+                "blur",
                 radius.clone(),
                 |effect: &mut EffectElement, radius, animation| {
                     let radius = finite_or(radius, 0.0);
@@ -596,8 +616,9 @@ impl ViewNode for Effected {
             let kind = filter.kind();
 
             if let Some(amount) = filter.amount() {
-                context.bind_animated(
+                context.bind_animated_as(
                     id,
+                    "filter_amount",
                     amount,
                     move |effect: &mut EffectElement, amount, animation| {
                         let amount = finite_or(amount, kind.neutral());
@@ -608,8 +629,9 @@ impl ViewNode for Effected {
             }
 
             if let ColorFilter::Multiply(color) = filter {
-                context.bind_animated(
+                context.bind_animated_as(
                     id,
+                    "filter_color",
                     color.clone(),
                     |effect: &mut EffectElement, color, animation| {
                         let finite = [color.r, color.g, color.b, color.a]
@@ -624,8 +646,9 @@ impl ViewNode for Effected {
         }
 
         if let Some(degrees) = &effects.rotation {
-            context.bind_animated(
+            context.bind_animated_as(
                 id,
+                "rotation",
                 degrees.clone(),
                 |effect: &mut EffectElement, degrees, animation| {
                     glide(&mut effect.rotation, finite_or(degrees, 0.0), animation)
@@ -634,26 +657,47 @@ impl ViewNode for Effected {
         }
 
         if let Some((x, y)) = &effects.scale {
-            context.bind_animated(id, x.clone(), |effect: &mut EffectElement, x, animation| {
-                glide(&mut effect.scale_x, finite_or(x, 1.0), animation)
-            });
-            context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
-                glide(&mut effect.scale_y, finite_or(y, 1.0), animation)
-            });
+            context.bind_animated_as(
+                id,
+                "scale_x",
+                x.clone(),
+                |effect: &mut EffectElement, x, animation| {
+                    glide(&mut effect.scale_x, finite_or(x, 1.0), animation)
+                },
+            );
+            context.bind_animated_as(
+                id,
+                "scale_y",
+                y.clone(),
+                |effect: &mut EffectElement, y, animation| {
+                    glide(&mut effect.scale_y, finite_or(y, 1.0), animation)
+                },
+            );
         }
 
         if let Some((x, y)) = &effects.skew {
-            context.bind_animated(id, x.clone(), |effect: &mut EffectElement, x, animation| {
-                glide(&mut effect.skew_x, finite_or(x, 0.0), animation)
-            });
-            context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
-                glide(&mut effect.skew_y, finite_or(y, 0.0), animation)
-            });
+            context.bind_animated_as(
+                id,
+                "skew_x",
+                x.clone(),
+                |effect: &mut EffectElement, x, animation| {
+                    glide(&mut effect.skew_x, finite_or(x, 0.0), animation)
+                },
+            );
+            context.bind_animated_as(
+                id,
+                "skew_y",
+                y.clone(),
+                |effect: &mut EffectElement, y, animation| {
+                    glide(&mut effect.skew_y, finite_or(y, 0.0), animation)
+                },
+            );
         }
 
         if let Some(transform) = &effects.transform {
-            context.bind_animated(
+            context.bind_animated_as(
                 id,
+                "transform",
                 transform.clone(),
                 |effect: &mut EffectElement, transform, animation| {
                     let transform = if transform.is_finite() {
@@ -668,16 +712,26 @@ impl ViewNode for Effected {
         }
 
         if let Some((x, y)) = &effects.offset {
-            context.bind_animated(id, x.clone(), |effect: &mut EffectElement, x, animation| {
-                glide(&mut effect.offset_x, finite_or(x, 0.0), animation)
-            });
-            context.bind_animated(id, y.clone(), |effect: &mut EffectElement, y, animation| {
-                glide(&mut effect.offset_y, finite_or(y, 0.0), animation)
-            });
+            context.bind_animated_as(
+                id,
+                "offset_x",
+                x.clone(),
+                |effect: &mut EffectElement, x, animation| {
+                    glide(&mut effect.offset_x, finite_or(x, 0.0), animation)
+                },
+            );
+            context.bind_animated_as(
+                id,
+                "offset_y",
+                y.clone(),
+                |effect: &mut EffectElement, y, animation| {
+                    glide(&mut effect.offset_y, finite_or(y, 0.0), animation)
+                },
+            );
         }
 
         if let Some(z) = &effects.z_index {
-            context.bind(id, z.clone(), |effect: &mut EffectElement, z| {
+            context.bind_as(id, "z_index", z.clone(), |effect: &mut EffectElement, z| {
                 let z = finite_or(z, 0.0);
                 let same = effect.z_index == Some(z);
 
@@ -688,8 +742,9 @@ impl ViewNode for Effected {
         }
 
         if let Some(opacity) = &effects.opacity {
-            context.bind_animated(
+            context.bind_animated_as(
                 id,
+                "opacity",
                 opacity.clone(),
                 |effect: &mut EffectElement, opacity, animation| {
                     glide(
@@ -701,11 +756,129 @@ impl ViewNode for Effected {
             );
         }
 
-        let content = self.content.lower(context);
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Effected>()) else {
+            return false;
+        };
+
+        if !self.effects.same_binding_shape(&old.effects) {
+            return false;
+        }
+
+        let effects = &self.effects;
+        let clip_shape = effects.clip_shape.as_ref().map(|s| s.kind().clone());
+        let content_shape = effects.content_shape.as_ref().map(|s| s.kind().clone());
+        let allows_hit_testing = !effects.ignores_hits;
+        let shadow = effects.shadow;
+        let inner_shadow = effects.inner_shadow;
+        let blur_opaque = effects.blur.as_ref().is_some_and(|(_, opaque)| *opaque);
+        let blend = effects.blend_mode.unwrap_or_default();
+        let compositing_group = effects.compositing_group;
+        let anchor = effects.anchor;
+
+        let updated = context
+            .tree()
+            .update_kind::<EffectElement>(id, |element| {
+                let mut paint = false;
+
+                if element.clip_shape != clip_shape {
+                    element.clip_shape = clip_shape;
+                    element.clip_area = AreaCache::default();
+                    element.clip_mask = MaskCache::default();
+                    paint = true;
+                }
+                if element.content_shape != content_shape {
+                    element.content_shape = content_shape;
+                    element.content_area = AreaCache::default();
+                }
+                element.allows_hit_testing = allows_hit_testing;
+                if element.shadow != shadow {
+                    element.shadow = shadow;
+                    paint = true;
+                }
+                if element.inner_shadow != inner_shadow {
+                    element.inner_shadow = inner_shadow;
+                    paint = true;
+                }
+                if element.blur_opaque != blur_opaque {
+                    element.blur_opaque = blur_opaque;
+                    paint = true;
+                }
+                if element.blend != blend {
+                    element.blend = blend;
+                    paint = true;
+                }
+                if element.compositing_group != compositing_group {
+                    element.compositing_group = compositing_group;
+                    paint = true;
+                }
+                if element.anchor != anchor {
+                    element.anchor = anchor;
+                    paint = true;
+                }
+
+                if paint { Change::Paint } else { Change::None }
+            })
+            .is_some();
+
+        if !updated {
+            return false;
+        }
+
+        let mut ok = true;
+
+        if let Some((radius, _)) = &effects.blur {
+            ok &= context.rebind::<EffectElement, f32>(id, "blur", radius.clone());
+        }
+        if let Some(filter) = &effects.color_filter {
+            if let Some(amount) = filter.amount() {
+                ok &= context.rebind::<EffectElement, f32>(id, "filter_amount", amount);
+            }
+            if let ColorFilter::Multiply(color) = filter {
+                ok &= context.rebind::<EffectElement, Color>(id, "filter_color", color.clone());
+            }
+        }
+        if let Some(degrees) = &effects.rotation {
+            ok &= context.rebind::<EffectElement, f32>(id, "rotation", degrees.clone());
+        }
+        if let Some((x, y)) = &effects.scale {
+            ok &= context.rebind::<EffectElement, f32>(id, "scale_x", x.clone());
+            ok &= context.rebind::<EffectElement, f32>(id, "scale_y", y.clone());
+        }
+        if let Some((x, y)) = &effects.skew {
+            ok &= context.rebind::<EffectElement, f32>(id, "skew_x", x.clone());
+            ok &= context.rebind::<EffectElement, f32>(id, "skew_y", y.clone());
+        }
+        if let Some(transform) = &effects.transform {
+            ok &= context.rebind::<EffectElement, Transform2D>(id, "transform", transform.clone());
+        }
+        if let Some((x, y)) = &effects.offset {
+            ok &= context.rebind::<EffectElement, f32>(id, "offset_x", x.clone());
+            ok &= context.rebind::<EffectElement, f32>(id, "offset_y", y.clone());
+        }
+        if let Some(z) = &effects.z_index {
+            ok &= context.rebind::<EffectElement, f32>(id, "z_index", z.clone());
+        }
+        if let Some(opacity) = &effects.opacity {
+            ok &= context.rebind::<EffectElement, f32>(id, "opacity", opacity.clone());
+        }
+
+        ok && crate::view::update::update_only_child(&self.content, &old.content, id, context)
     }
 }
 

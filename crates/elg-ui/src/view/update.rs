@@ -3,9 +3,12 @@
 
 use crate::environment::prop::Prop;
 use crate::environment::{EnvironmentScope, EnvironmentValues};
+use crate::graphics::paint::DisplayList;
+use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind, WeakTreeRef};
-use crate::view::{Deferred, LowerContext, View};
+use crate::view::{LowerContext, View, ViewNode};
 use elg_animation::{Animation, current_animation};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
 use elg_reactive::{Scope, State, effect, has_scope, on_scope_end, untrack};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -13,7 +16,8 @@ use std::rc::Rc;
 type Apply<K, T> = dyn Fn(&mut K, T, Option<&Animation>) -> Change;
 
 /// Outcome of attempting to update an existing element in place.
-pub(crate) enum UpdateOutcome {
+#[doc(hidden)]
+pub enum UpdateOutcome {
     /// Updated `id` in place.
     Updated,
     /// Built a replacement element (preserving component state) that should replace `id`.
@@ -230,20 +234,7 @@ impl View {
         let _environment = EnvironmentScope::enter(&context.environment);
 
         match (&self.node, &old.node) {
-            (Some(node), Some(old)) => {
-                if let (Some(new_deferred), Some(old_deferred)) = (
-                    node.as_any().and_then(|n| n.downcast_ref::<Deferred>()),
-                    old.as_any().and_then(|n| n.downcast_ref::<Deferred>()),
-                ) {
-                    return new_deferred.update_outcome(old_deferred, id, depth, context);
-                }
-
-                if node.update(old.as_ref(), id, depth, context) {
-                    UpdateOutcome::Updated
-                } else {
-                    UpdateOutcome::Failed
-                }
-            }
+            (Some(node), Some(old)) => node.update_outcome(old.as_ref(), id, depth, context),
             _ => UpdateOutcome::Failed,
         }
     }
@@ -292,4 +283,134 @@ pub(crate) fn update_only_child(
     new.update_child(old, id, child, context);
 
     true
+}
+
+/// An updatable view slot for style-bodied controls: the control hands [`view`](Self::view) to
+/// `make_body` once, and later calls [`update`](Self::update) to reconcile the mounted child in
+/// place without re-running `make_body`.
+#[derive(Clone)]
+pub(crate) struct ViewSlot {
+    inner: Rc<ViewSlotInner>,
+}
+
+struct ViewSlotInner {
+    current: RefCell<View>,
+    mounted: RefCell<Vec<(ElementId, LowerContext)>>,
+}
+
+impl ViewSlot {
+    pub(crate) fn new(view: View) -> Self {
+        Self {
+            inner: Rc::new(ViewSlotInner {
+                current: RefCell::new(view),
+                mounted: RefCell::new(Vec::new()),
+            }),
+        }
+    }
+
+    pub(crate) fn view(&self) -> View {
+        View::new(ViewSlotNode {
+            inner: self.inner.clone(),
+        })
+    }
+
+    /// Replaces the stored view and updates any currently mounted slot elements in place.
+    pub(crate) fn update(&self, view: &View) {
+        let old = self.inner.current.replace(view.clone());
+        let mounted: Vec<(ElementId, LowerContext)> = self.inner.mounted.borrow().clone();
+
+        for (slot_id, slot_ctx) in mounted {
+            if slot_ctx.tree().contains(slot_id) {
+                update_only_child(view, &old, slot_id, &slot_ctx);
+            }
+        }
+    }
+}
+
+struct ViewSlotNode {
+    inner: Rc<ViewSlotInner>,
+}
+
+impl ViewNode for ViewSlotNode {
+    fn is_text(&self) -> bool {
+        self.inner.current.borrow().is_text()
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let id = context.tree().insert(ViewSlotElement);
+
+        watch_owned_children(context, id);
+
+        let child = self.inner.current.borrow().lower_owned(context);
+
+        context.tree().attach(id, child);
+        self.inner.mounted.borrow_mut().push((id, context.clone()));
+
+        if has_scope() {
+            let weak = Rc::downgrade(&self.inner);
+
+            on_scope_end(move || {
+                if let Some(inner) = weak.upgrade() {
+                    inner
+                        .mounted
+                        .borrow_mut()
+                        .retain(|(mounted, _)| *mounted != id);
+                }
+            });
+        }
+
+        id
+    }
+}
+
+struct ViewSlotElement;
+
+impl ElementKind for ViewSlotElement {
+    fn name(&self) -> &'static str {
+        "ViewSlot"
+    }
+
+    fn flattened_by_layouts(&self) -> bool {
+        true
+    }
+
+    fn measure(&mut self, layout: &mut Layout<'_>, id: ElementId, proposal: ProposedSize) -> Size {
+        self.wrapped_child(layout, id)
+            .map_or(Size::default(), |child| {
+                layout.size_that_fits(child, proposal)
+            })
+    }
+
+    fn arrange(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        bounds: Rect,
+        proposal: ProposedSize,
+    ) {
+        if let Some(child) = self.wrapped_child(layout, id) {
+            layout.place(child, Point::new(bounds.x, bounds.y), proposal);
+        }
+    }
+
+    fn wrapped_child(&self, layout: &Layout<'_>, id: ElementId) -> Option<ElementId> {
+        layout.children(id).first().copied()
+    }
+
+    fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
+        if let Some(child) = self.wrapped_child(layout, id) {
+            layout.paint(child, list);
+        }
+    }
+
+    fn hit(
+        &mut self,
+        layout: &mut Layout<'_>,
+        id: ElementId,
+        point: Point,
+        path: &mut Vec<ElementId>,
+    ) -> bool {
+        self.wrapped_child(layout, id)
+            .is_some_and(|child| layout.hit_test(child, point, path))
+    }
 }

@@ -614,4 +614,14 @@ impl EventHandler for FocusScopeHandler {
     fn focus_role(&self) -> FocusRole {
         FocusRole::Scope
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        other
+            .as_any_handler()
+            .is_some_and(|other| other.is::<Self>())
+    }
 }

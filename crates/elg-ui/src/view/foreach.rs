@@ -85,19 +85,37 @@ fn always(_: &dyn Any, _: &dyn Any) -> bool {
 /// What makes the items of a list, in the environment where the list is.
 pub(crate) type Items = Rc<dyn Fn(&EnvironmentValues) -> Vec<ForEachItem>>;
 
+/// Mounts a list's item producer, optionally reusing an existing `ItemStates<T>` container when
+/// updating a `ForEach::signals` list in place.
+type MakeItems = Rc<dyn Fn(Option<&Rc<dyn Any>>) -> (Items, Option<Rc<dyn Any>>)>;
+
 /// A list of views, one for each item of a list that can change. The views of the items that are
 /// kept are kept, and only those of new items are made. An item whose value changed is made again
-/// only where the view it makes now is not the same as the one it made (`View::same_as`): as in
-/// SwiftUI, a row is kept by its key, with its state, its focus and a screen reader's place in it.
+/// only where the view it makes now is not the same as the one it made (`View::same_as`).
 #[derive(Clone)]
 pub struct ForEach {
-    make_items: Rc<dyn Fn() -> Items>,
+    make_items: MakeItems,
+    signal_type: Option<std::any::TypeId>,
 }
 
 impl ForEach {
     /// Creates a per-mount item producer so signal states belong to each mount and end on unmount.
     pub(crate) fn mount_items(&self) -> Items {
-        (self.make_items)()
+        (self.make_items)(None).0
+    }
+
+    /// Creates a per-mount item producer, reusing `reused` (`ItemStates<T>`) when updating a
+    /// `ForEach::signals` list of the same item type so live rows keep their `Signal<T>` handles.
+    pub(crate) fn mount_items_with(
+        &self,
+        reused: Option<&Rc<dyn Any>>,
+    ) -> (Items, Option<Rc<dyn Any>>) {
+        (self.make_items)(reused)
+    }
+
+    /// The item `TypeId` when built with [`ForEach::signals`], or `None` for [`ForEach::new`].
+    pub(crate) fn signal_type(&self) -> Option<std::any::TypeId> {
+        self.signal_type
     }
 
     /// A view for each item, as `content` makes it. An item is kept while its key is in the list and
@@ -135,7 +153,8 @@ impl ForEach {
         });
 
         Self {
-            make_items: Rc::new(move || producer.clone()),
+            make_items: Rc::new(move |_| (producer.clone(), None)),
+            signal_type: None,
         }
     }
 
@@ -155,14 +174,17 @@ impl ForEach {
         let (key, content) = (Rc::new(key), Rc::new(content));
 
         Self {
-            make_items: Rc::new(move || {
+            make_items: Rc::new(move |reused| {
                 let items = items.clone();
                 let key = key.clone();
                 let content = content.clone();
-                // Owned by this mount's effect closure; dropped and disposed when the mount unmounts.
-                let states: Rc<ItemStates<T>> = Rc::default();
+                // Owned by this mount's effect closure; reused across in-place updates of the same `T`.
+                let states: Rc<ItemStates<T>> = reused
+                    .and_then(|kept| kept.clone().downcast::<ItemStates<T>>().ok())
+                    .unwrap_or_default();
+                let kept_states: Rc<dyn Any> = states.clone();
 
-                Rc::new(move |environment: &EnvironmentValues| {
+                let producer: Items = Rc::new(move |environment: &EnvironmentValues| {
                     let list = items.get(environment);
                     let mut seen: HashMap<ItemKey, usize> = HashMap::new();
                     let mut kept = HashSet::new();
@@ -225,8 +247,11 @@ impl ForEach {
                     }
 
                     made
-                })
+                });
+
+                (producer, Some(kept_states))
             }),
+            signal_type: Some(std::any::TypeId::of::<T>()),
         }
     }
 }
@@ -320,9 +345,21 @@ impl RowBody {
         item: &ForEachItem,
         context: &LowerContext,
     ) -> Option<Built> {
+        self.follow_with(value, item, context, false)
+    }
+
+    /// Like [`follow`](Self::follow), optionally bypassing the value equality short-circuit when
+    /// the parent `ForEach` itself was updated with a new row closure.
+    pub(crate) fn follow_with(
+        &mut self,
+        value: &Option<Rc<dyn Any>>,
+        item: &ForEachItem,
+        context: &LowerContext,
+        force: bool,
+    ) -> Option<Built> {
         use crate::view::update::UpdateOutcome;
 
-        if value_is_kept(value, item) {
+        if !force && value_is_kept(value, item) {
             return None;
         }
 
@@ -389,13 +426,25 @@ struct ListState {
     reported: Cell<bool>,
 }
 
+struct FragmentShared {
+    raw_items: RefCell<Items>,
+    states: RefCell<Option<Rc<dyn Any>>>,
+    signal_type: Option<std::any::TypeId>,
+    rows: Option<Rc<crate::controls::row_selection::RowSelection>>,
+    context: RefCell<LowerContext>,
+    force_update: Cell<bool>,
+    swapped: State<u64>,
+}
+
 struct Fragment {
     list: ForEach,
 }
 
-// TODO(update): update in place (`ViewNode::update`): take the new items; the rows that stay follow their items already
-// (`RowBody::follow`). Until then it is made again where its view changes.
 impl ViewNode for Fragment {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn is_for_each(&self) -> bool {
         true
     }
@@ -405,16 +454,12 @@ impl ViewNode for Fragment {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        let mounted = self.list.mount_items();
-        // The first list to take the selection of rows has them; what is inside its rows does not.
-        let (items, context) = match context.rows() {
-            Some(rows) => (
-                rows.claim(&mounted, context.spacer_axis()),
-                context.with_rows(None),
-            ),
-            None => (mounted, context.clone()),
+        let (mounted, states) = self.list.mount_items_with(None);
+        let claimed_rows = context.rows().cloned();
+        let row_context = match &claimed_rows {
+            Some(_) => context.with_rows(None),
+            None => context.clone(),
         };
-        let context = &context;
 
         let exiting = ExitingChildren::default();
         let holder = context.tree().insert(FragmentElement {
@@ -424,9 +469,37 @@ impl ViewNode for Fragment {
 
         exiting.register_sync(context.tree(), holder);
 
+        let shared = Rc::new(FragmentShared {
+            raw_items: RefCell::new(mounted),
+            states: RefCell::new(states),
+            signal_type: self.list.signal_type(),
+            rows: claimed_rows.clone(),
+            context: RefCell::new(row_context),
+            force_update: Cell::new(false),
+            swapped: State::new(0),
+        });
+
+        context
+            .tree()
+            .keep_binding(holder, "fragment", shared.clone());
+
+        // Indirection lets `update()` swap `raw_items` without double-claiming `RowSelection`.
+        let dynamic_items: Items = {
+            let shared = shared.clone();
+
+            Rc::new(move |environment: &EnvironmentValues| {
+                let producer = shared.raw_items.borrow().clone();
+
+                producer(environment)
+            })
+        };
+        let items = match &claimed_rows {
+            Some(rows) => rows.claim(&dynamic_items, context.spacer_axis()),
+            None => dynamic_items,
+        };
+
         let list_state = ListState::default();
-        let (tree, context) = (context.tree().clone(), context.clone());
-        let environment = context.environment().clone();
+        let tree = context.tree().clone();
         let ending = children.clone();
         let exiting = exiting.clone();
 
@@ -435,17 +508,22 @@ impl ViewNode for Fragment {
             let children = children.clone();
 
             move || {
-                let list = items(&environment);
+                shared.swapped.get();
+
+                let ctx = shared.context.borrow().clone();
+                let list = items(ctx.environment());
+                let force = shared.force_update.replace(false);
 
                 untrack(|| {
                     set_items(
                         &tree,
-                        &context,
+                        &ctx,
                         holder,
                         &children,
                         &exiting,
                         &list_state,
                         list,
+                        force,
                     )
                 });
             }
@@ -462,11 +540,66 @@ impl ViewNode for Fragment {
 
         holder
     }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<Fragment>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "fragment")
+            .and_then(|shared| shared.downcast::<FragmentShared>().ok())
+        else {
+            return false;
+        };
+
+        // Must match signal item type and row-selection identity to preserve live handles.
+        if shared.signal_type != self.list.signal_type() {
+            return false;
+        }
+
+        let same_rows = match (&shared.rows, context.rows()) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+
+        if !same_rows {
+            return false;
+        }
+
+        let reused = shared.states.borrow().clone();
+        let (next_items, next_states) = self.list.mount_items_with(reused.as_ref());
+        let row_context = match &shared.rows {
+            Some(_) => context.with_rows(None),
+            None => context.clone(),
+        };
+
+        *shared.raw_items.borrow_mut() = next_items;
+        *shared.states.borrow_mut() = next_states;
+        *shared.context.borrow_mut() = row_context;
+        shared.force_update.set(true);
+        shared.swapped.set(shared.swapped.peek() + 1);
+
+        true
+    }
 }
 
 /// Shows exactly `items`, in order. A child whose key and value are the same is kept, and one whose
 /// value changed is kept where its view is the same (`follow`); one that is not is made, and the
 /// children that are no longer there end.
+#[allow(clippy::too_many_arguments)]
 fn set_items(
     tree: &TreeRef,
     context: &LowerContext,
@@ -475,6 +608,7 @@ fn set_items(
     exiting: &ExitingChildren,
     state: &ListState,
     items: Vec<ForEachItem>,
+    force_update: bool,
 ) {
     // The change is animated if what made it was, and the first items are not.
     let animation = current_animation().filter(|_| state.started.get());
@@ -507,18 +641,28 @@ fn set_items(
         // The first item with a key can keep the child that had it.
         let had = first.then(|| by_key.remove(&item.key)).flatten();
         let made = match had.and_then(|index| old[index].as_mut().map(|child| (index, child))) {
-            Some((index, child)) => match child.body.follow(&child.value, item, context) {
-                Some(built) => Some(child.body.again(built, context)),
-                None => {
-                    // Kept, with the value it shows now.
-                    if let Some(mut child) = old[index].take() {
-                        child.value = item.value.clone();
-                        next.push(child);
-                    }
+            Some((index, child)) => {
+                let old_body_el = child.body.element;
 
-                    None
+                match child
+                    .body
+                    .follow_with(&child.value, item, context, force_update)
+                {
+                    Some(built) => Some(child.body.again(built, context)),
+                    None => {
+                        // Kept, with the value it shows now.
+                        if let Some(mut child) = old[index].take() {
+                            if child.element == old_body_el {
+                                child.element = child.body.element;
+                            }
+                            child.value = item.value.clone();
+                            next.push(child);
+                        }
+
+                        None
+                    }
                 }
-            },
+            }
             None => Some(RowBody::make(item, context)),
         };
 

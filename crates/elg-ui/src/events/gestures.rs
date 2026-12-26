@@ -372,6 +372,23 @@ impl EventHandler for MagnifyHandler {
     fn magnify(&mut self, event: &MagnifyEvent) -> EventResult {
         self.0.deliver(event, event.phase)
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.0 = other.0.clone();
+
+        true
+    }
 }
 
 struct RotateHandler(RotateGesture);
@@ -379,6 +396,23 @@ struct RotateHandler(RotateGesture);
 impl EventHandler for RotateHandler {
     fn rotate(&mut self, event: &RotateEvent) -> EventResult {
         self.0.deliver(event, event.phase)
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.0 = other.0.clone();
+
+        true
     }
 }
 
@@ -419,6 +453,23 @@ impl EventHandler for TwoFingerDoubleTapHandler {
             redraw: true,
             cancellable: false,
         }
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.0 = other.0.clone();
+
+        true
     }
 }
 
@@ -681,6 +732,24 @@ impl EventHandler for DragRecognizer {
     fn recognizer(&mut self) -> Option<&mut dyn GestureRecognizer> {
         Some(self)
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.gesture = other.gesture.clone();
+        self.gesture_options = other.gesture_options;
+
+        true
+    }
 }
 
 struct LongPressRecognizer {
@@ -780,5 +849,23 @@ impl EventHandler for LongPressRecognizer {
 
     fn recognizer(&mut self) -> Option<&mut dyn GestureRecognizer> {
         Some(self)
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.gesture = other.gesture.clone();
+        self.gesture_options = other.gesture_options;
+
+        true
     }
 }
