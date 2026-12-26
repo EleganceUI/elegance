@@ -629,6 +629,131 @@ fn picking_an_element_with_the_pointer_selects_it_in_the_inspector_and_the_press
     assert!(presses.borrow().is_empty(), "{:?}", presses.borrow());
 }
 
+#[cfg(feature = "inspector")]
+#[test]
+fn deeply_nested_views_keep_inspector_rows_and_breadcrumbs_single_line() {
+    if !have_gpu() {
+        return;
+    }
+
+    let _one = one_at_a_time();
+    let mut h = Harness::new();
+    let keys = Rc::new(RefCell::new(Vec::new()));
+    let frames = Rc::new(Cell::new(0));
+    let handle = h.app.handle();
+    let control = h.control.clone();
+    let snapshot = Rc::new(RefCell::new(None));
+    let saved = snapshot.clone();
+    let started = std::time::Instant::now();
+    let mut step = 0;
+
+    let mut deep = elg_ui::Button::new("Go", || {}).into_view();
+    for level in 0..24 {
+        deep = if level % 2 == 0 {
+            elg_ui::VStack::new().spacing(0).child(deep).into_view()
+        } else {
+            elg_ui::HStack::new().spacing(0).child(deep).into_view()
+        };
+    }
+
+    h.app.window(
+        desc("Deep"),
+        Spy::new(&keys, &frames, move |n| {
+            if n == 1 {
+                control.send(f12(1, true));
+            }
+
+            let tree = control
+                .access
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(window, _)| *window == WindowId(2))
+                .map(|(_, tree)| tree.clone());
+
+            match (step, &tree) {
+                (0, _) if control.created.borrow().len() == 2 => {
+                    step = 1;
+                    control.send(Event::AccessibilityRequested(WindowId(2)));
+                }
+                (1, Some(tree)) => {
+                    let pick = tree
+                        .nodes
+                        .iter()
+                        .find(|node| {
+                            node.info.label == "Pick"
+                                && node.info.role == elg_ui::AccessRole::Button
+                        })
+                        .map(|node| node.id);
+
+                    if let Some(target) = pick {
+                        step = 2;
+                        control.send(Event::AccessRequested {
+                            window: WindowId(2),
+                            target,
+                            action: elg_ui::AccessibilityAction::new(
+                                elg_ui::AccessibilityActionKind::Click,
+                            ),
+                        });
+                    }
+                }
+                (2, Some(tree)) if tree.nodes.iter().any(|node| node.info.label == "Picking…") => {
+                    step = 3;
+                    control.send(moved_in(1, (30.0, 20.0)));
+                    control.send(button(1, (30.0, 20.0), true));
+                    control.send(button(1, (30.0, 20.0), false));
+                }
+                _ => {}
+            }
+
+            let picked = step == 3
+                && tree.as_ref().is_some_and(|tree| {
+                    tree.nodes.iter().any(|node| node.info.label == "frame")
+                        && !tree
+                            .nodes
+                            .iter()
+                            .any(|node| node.info.label == "Select a view in the tree.")
+                });
+
+            if picked || started.elapsed() > std::time::Duration::from_secs(60) {
+                *saved.borrow_mut() = tree;
+                handle.quit();
+            }
+        })
+        .showing(deep),
+    );
+
+    assert!(h.run().is_ok());
+
+    let tree = snapshot
+        .borrow()
+        .clone()
+        .expect("inspector accessibility snapshot captured");
+
+    // Verify no label in the tree rows or breadcrumb bar wrapped vertically.
+    let wrapped: Vec<_> = tree
+        .nodes
+        .iter()
+        .filter(|node| node.info.role == elg_ui::AccessRole::Label && node.bounds.height >= 24.0)
+        .map(|node| (node.info.label.clone(), node.bounds))
+        .collect();
+
+    assert!(
+        wrapped.is_empty(),
+        "inspector labels wrapped vertically for deep tree: {wrapped:?}"
+    );
+    let separators = tree
+        .nodes
+        .iter()
+        .filter(|node| node.info.label == "›")
+        .count();
+
+    assert!(
+        separators >= 20,
+        "expected deep breadcrumb trail with >= 20 separators after picking a deep element, got {separators}"
+    );
+}
+
 #[cfg(not(feature = "inspector"))]
 #[test]
 fn a_build_without_the_inspector_gives_f12_to_the_app_as_any_key_and_no_window_is_made() {
