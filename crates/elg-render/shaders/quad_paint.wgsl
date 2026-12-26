@@ -141,6 +141,26 @@ fn stop_color(index: i32) -> vec4f {
     return vec4f(c.rgb * c.a, c.a);
 }
 
+fn ign(p: vec2f) -> f32 {
+    return fract(52.9829189 * fract(dot(floor(p), vec2f(0.06711056, 0.00583715))));
+}
+
+// Dithers interpolated gradient values in straight sRGB before linear conversion to break up
+// 8-bit quantization banding while leaving exact flat stop colors untouched.
+fn dither_srgb(premultiplied: vec4f, p: vec2f, dither_rgb: bool, dither_a: bool) -> vec4f {
+    let a = premultiplied.a;
+    if (a <= 0.0) {
+        return vec4f(0.0);
+    }
+    let d = (ign(p) - 0.5) * (0.99 / 255.0);
+    var straight = premultiplied.rgb / a;
+    if (dither_rgb) {
+        straight = clamp(straight + vec3f(d), vec3f(0.0), vec3f(1.0));
+    }
+    let out_a = select(a, clamp(a + d, 0.0, 1.0), dither_a);
+    return vec4f(srgb_to_linear(straight) * out_a, out_a);
+}
+
 fn gradient_color(in: Varyings, position: f32) -> vec4f {
     let first = i32(in.params.w);
     let count = i32(in.extra.x);
@@ -158,7 +178,10 @@ fn gradient_color(in: Varyings, position: f32) -> vec4f {
         let location = stops_at(2 * (first + i) + 1).x;
         if (t <= location) {
             let f = (t - previous_location) / max(location - previous_location, 1e-6);
-            return to_linear(mix(previous, color, f));
+            let mixed = mix(previous, color, f);
+            let dither_rgb = any(previous.rgb != color.rgb);
+            let dither_a = previous.a != color.a;
+            return dither_srgb(mixed, in.position.xy, dither_rgb, dither_a);
         }
         previous = color;
         previous_location = location;
