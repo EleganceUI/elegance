@@ -124,7 +124,14 @@ impl Blur {
             let device = &context.device;
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("blur"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/blur.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("../../shaders/common_erf.wgsl"),
+                        "\n",
+                        include_str!("../../shaders/blur.wgsl"),
+                    )
+                    .into(),
+                ),
             });
             let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("blur params"),

@@ -493,7 +493,11 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad basic"
                 },
-                include_str!("../../shaders/quad_basic.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_basic.wgsl"),
+                ),
                 masking,
             ),
             QuadVariant::Paint => self.paint.pipeline(
@@ -504,7 +508,15 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad paint"
                 },
-                include_str!("../../shaders/quad_paint.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/common_srgb.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_stops.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_paint.wgsl"),
+                ),
                 masking,
             ),
             QuadVariant::Blend => self.blend.pipeline(
@@ -515,7 +527,15 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad blend"
                 },
-                include_str!("../../shaders/quad_blend.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/common_srgb.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_stops.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_blend.wgsl"),
+                ),
                 masking,
             ),
             QuadVariant::Shadow => self.shadow.pipeline(
@@ -526,7 +546,13 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad shadow"
                 },
-                include_str!("../../shaders/quad_shadow.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/common_erf.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_shadow.wgsl"),
+                ),
                 masking,
             ),
         }

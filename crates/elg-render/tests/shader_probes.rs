@@ -33,7 +33,11 @@ fn vs_main(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4f {
 }
 "#;
 
-const BLUR: &str = include_str!("../shaders/blur.wgsl");
+const BLUR: &str = concat!(
+    include_str!("../shaders/common_erf.wgsl"),
+    "\n",
+    include_str!("../shaders/blur.wgsl"),
+);
 
 /// Parameters of a blur of sigma 2 over an 8 by 8 region, one direction.
 const PARAMS: [f32; 8] = [8.0, 8.0, 1.0, 0.0, 2.0, 2.0, 0.0, 2.0];

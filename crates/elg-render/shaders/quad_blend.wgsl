@@ -3,37 +3,10 @@
 // https://mozilla.org/MPL/2.0/.
 
 // Focused shader for composited layers that use color matrices or W3C non-normal blend modes.
-
-@group(0) @binding(0) var image: texture_2d<f32>;
-@group(0) @binding(1) var image_sampler: sampler;
-
-@group(1) @binding(0) var stops_table: texture_2d<f32>;
-const STOPS_WIDTH: i32 = 1024;
-
-fn stops_at(index: i32) -> vec4f {
-    return textureLoad(stops_table, vec2i(index % STOPS_WIDTH, index / STOPS_WIDTH), 0);
-}
+// Prepended with `quad_common.wgsl`, `common_srgb.wgsl`, and `quad_stops.wgsl`.
 
 @group(2) @binding(0) var second: texture_2d<f32>;
 @group(2) @binding(1) var second_sampler: sampler;
-
-struct Frame {
-    viewport: vec4f,
-}
-@group(1) @binding(1) var<uniform> frame: Frame;
-
-struct Instance {
-    @location(0) rect: vec4f,
-    @location(1) shape: vec4f,
-    @location(2) color: vec4f,
-    @location(3) border_color: vec4f,
-    @location(4) params: vec4f,
-    @location(5) gradient: vec4f,
-    @location(6) clip_rect: vec4f,
-    @location(7) clip_radii: vec4f,
-    @location(8) extra: vec4f,
-    @location(9) clip_scissor: vec4f,
-}
 
 struct Varyings {
     @builtin(position) position: vec4f,
@@ -52,14 +25,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, in: Instance) -> Varyings {
     let half_size = in.rect.zw * 0.5;
     let center = in.rect.xy + half_size;
     let local = (corner * 2.0 - 1.0) * half_size;
-    var position = center + local;
-
-    var m = in.gradient;
-    if (all(m == vec4f(0.0))) {
-        m = vec4f(1.0, 0.0, 0.0, 1.0);
-    }
-    let pivot = in.extra.zw;
-    position = pivot + mat2x2f(m.xy, m.zw) * (position - pivot);
+    let position = apply_layer_transform(center + local, in.gradient, in.extra.zw);
 
     let ndc = position / frame.viewport.xy * 2.0 - 1.0;
 
@@ -73,51 +39,6 @@ fn vs_main(@builtin(vertex_index) vertex: u32, in: Instance) -> Varyings {
     out.clip_radii = in.clip_radii;
     out.clip_scissor = in.clip_scissor;
     return out;
-}
-
-fn rounded_box_distance(p: vec2f, half_size: vec2f, radii: vec4f) -> f32 {
-    var r: f32;
-    if (p.x > 0.0) {
-        r = select(radii.y, radii.z, p.y > 0.0);
-    } else {
-        r = select(radii.x, radii.w, p.y > 0.0);
-    }
-    let q = abs(p) - half_size + r;
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2f(0.0))) - r;
-}
-
-fn srgb_to_linear(c: vec3f) -> vec3f {
-    return select(
-        c / 12.92,
-        pow(max((c + 0.055) / 1.055, vec3f(0.0)), vec3f(2.4)),
-        c >= vec3f(0.04045),
-    );
-}
-
-fn linear_to_srgb(c: vec3f) -> vec3f {
-    let v = max(c, vec3f(0.0));
-    return mix(v * 12.92, 1.055 * pow(v, vec3f(1.0 / 2.4)) - 0.055, step(vec3f(0.0031308), v));
-}
-
-fn to_straight_srgb(c: vec4f) -> vec4f {
-    let straight = select(vec3f(0.0), c.rgb / c.a, c.a > 0.0);
-    return vec4f(linear_to_srgb(straight), c.a);
-}
-
-fn from_straight_srgb(c: vec4f) -> vec4f {
-    let s = clamp(c, vec4f(0.0), vec4f(1.0));
-    return vec4f(srgb_to_linear(s.rgb) * s.a, s.a);
-}
-
-fn apply_matrix(c: vec4f, index: i32) -> vec4f {
-    let v = to_straight_srgb(c);
-    let out = vec4f(dot(stops_at(index), v), dot(stops_at(index + 1), v), dot(stops_at(index + 2), v),
-                    dot(stops_at(index + 3), v)) + stops_at(index + 4);
-    return from_straight_srgb(out);
-}
-
-fn sample_texels(texels: vec2f) -> vec4f {
-    return textureSampleLevel(image, image_sampler, texels / vec2f(textureDimensions(image)), 0.0);
 }
 
 fn multiply(b: vec3f, s: vec3f) -> vec3f { return b * s; }
@@ -209,17 +130,6 @@ fn blend(source: vec4f, in: Varyings) -> vec4f {
     return vec4f(srgb_to_linear(clamp(mixed, vec3f(0.0), vec3f(1.0))) * a_s, a_s);
 }
 
-fn clip_coverage(in: Varyings) -> f32 {
-    let p = in.position.xy;
-    let half_size = in.clip_rect.zw * 0.5;
-    let center = in.clip_rect.xy + half_size;
-    let shape = clamp(0.5 - rounded_box_distance(p - center, half_size, in.clip_radii), 0.0, 1.0);
-    let scissor_half = in.clip_scissor.zw * 0.5;
-    let scissor_center = in.clip_scissor.xy + scissor_half;
-    let scissor = clamp(0.5 - rounded_box_distance(p - scissor_center, scissor_half, vec4f(0.0)), 0.0, 1.0);
-    return shape * scissor;
-}
-
 @fragment
 fn fs_main(in: Varyings) -> @location(0) vec4f {
     var color: vec4f;
@@ -235,5 +145,5 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
     if (in.params.z > 0.0) {
         color = blend(color, in);
     }
-    return color * clip_coverage(in);
+    return color * clip_coverage_at(in.position.xy, in.clip_rect, in.clip_radii, in.clip_scissor);
 }

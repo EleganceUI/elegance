@@ -145,7 +145,12 @@ impl VideoTextures {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("video convert"),
                 source: wgpu::ShaderSource::Wgsl(
-                    include_str!("../../shaders/video_convert.wgsl").into(),
+                    concat!(
+                        include_str!("../../shaders/common_srgb.wgsl"),
+                        "\n",
+                        include_str!("../../shaders/video_convert.wgsl"),
+                    )
+                    .into(),
                 ),
             });
 

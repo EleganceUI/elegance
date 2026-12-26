@@ -10,6 +10,7 @@
 // texel inside it (backdrops, opaque blurs: edges shouldn't darken).
 // The blur takes neighbouring taps two at a time: one linearly filtered sample between them,
 // placed by their weights, gives their weighted sum (half the reads).
+// Prepended with `common_erf.wgsl`.
 
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var source_sampler: sampler; // linear
@@ -25,14 +26,6 @@ struct Params {
 @group(1) @binding(0) var<uniform> pc: Params;
 
 const kMaxRadius = 64;
-
-// erf, within 1.5e-7 (Abramowitz and Stegun 7.1.26).
-fn erf(x: f32) -> f32 {
-    let a = abs(x);
-    let t = 1.0 / (1.0 + 0.3275911 * a);
-    let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-    return sign(x) * (1.0 - poly * exp(-a * a));
-}
 
 // A single triangle covering the viewport.
 @vertex
