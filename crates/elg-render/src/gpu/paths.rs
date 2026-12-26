@@ -1,6 +1,7 @@
 //! Filled paths: coverage masks made by stencil-then-cover, then drawn through the quad pipeline.
 
-use crate::gpu::retention::{Idle, Retained, idle_of_map};
+use crate::gpu::helpers::StagingVertexBuffer;
+use crate::gpu::retention::{FrameBudgetCache, Idle, Retained, idle_of_map};
 use crate::gpu::{GpuContext, Limits, Stamp, evict};
 use bytemuck::{Pod, Zeroable};
 use elg_geometry::{FillRule, Point, Polyline};
@@ -161,8 +162,6 @@ struct MsaaScratch {
     samples_view: Option<wgpu::TextureView>,
     _stencil_texture: wgpu::Texture,
     stencil_view: wgpu::TextureView,
-    last_frame: u64,
-    bytes: u64,
 }
 
 /// An evicted `R8Unorm` mask texture + bind group kept ready for immediate reuse by future masks
@@ -188,13 +187,11 @@ pub struct PathMasks {
     pipelines: HashMap<Step, wgpu::RenderPipeline>,
     masks: HashMap<MaskKey, Mask>,
     /// Reusable transient MSAA scratch attachments keyed by `(alloc_w, alloc_h, samples)`.
-    msaa_scratch: HashMap<(u32, u32, u32), MsaaScratch>,
-    msaa_scratch_bytes: u64,
+    msaa_scratch: FrameBudgetCache<(u32, u32, u32), MsaaScratch>,
     /// Cached viewport uniform bind groups keyed by `(alloc_w, alloc_h)`.
     viewports: HashMap<(u32, u32), wgpu::BindGroup>,
     /// Growing per-submission vertex buffer for path fan triangles, reset in `end_submission`.
-    vertex_buf: Option<(wgpu::Buffer, u64)>,
-    vertex_cursor: u64,
+    vertices: StagingVertexBuffer,
     /// Recycled `R8Unorm` mask textures + bind groups keyed by `(alloc_w, alloc_h)`.
     free_masks: HashMap<(u32, u32), Vec<FreeMask>>,
     free_mask_bytes: u64,
@@ -385,7 +382,7 @@ impl PathMasks {
 
     /// Resets the per-submission vertex buffer write cursor after the encoder has been submitted.
     pub(crate) fn end_submission(&mut self) {
-        self.vertex_cursor = 0;
+        self.vertices.end_submission();
     }
 
     /// Uploads `triangles` into a disjoint slice of the reusable vertex buffer for the current
@@ -395,38 +392,12 @@ impl PathMasks {
         context: &GpuContext,
         triangles: &[[f32; 2]],
     ) -> (wgpu::Buffer, u64, u64) {
-        let bytes = bytemuck::cast_slice(triangles);
-        let len = bytes.len() as u64;
-        let aligned = len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
-
-        let needs_grow = match &self.vertex_buf {
-            Some((_, capacity)) => self.vertex_cursor.saturating_add(aligned) > *capacity,
-            None => true,
-        };
-
-        if needs_grow {
-            let current_cap = self.vertex_buf.as_ref().map_or(0, |(_, cap)| *cap);
-            let needed = self.vertex_cursor.saturating_add(aligned);
-            let new_cap = needed
-                .max(current_cap.saturating_mul(2))
-                .max(MIN_PATH_VERTEX_BYTES)
-                .next_power_of_two();
-            let buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("path fan"),
-                size: new_cap,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.vertex_buf = Some((buffer, new_cap));
-            self.vertex_cursor = 0;
-        }
-
-        let offset = self.vertex_cursor;
-        self.vertex_cursor = offset.saturating_add(aligned);
-        let buffer = self.vertex_buf.as_ref().expect("created above").0.clone();
-        context.queue.write_buffer(&buffer, offset, bytes);
-
-        (buffer, offset, len)
+        self.vertices.stage(
+            context,
+            "path fan",
+            MIN_PATH_VERTEX_BYTES,
+            bytemuck::cast_slice(triangles),
+        )
     }
 
     /// Returns a cached viewport uniform bind group for `(alloc_w, alloc_h)`.
@@ -467,8 +438,7 @@ impl PathMasks {
     ) -> (Option<wgpu::TextureView>, wgpu::TextureView) {
         let key = (alloc.0, alloc.1, samples);
         let frame = self.frame;
-        if let Some(entry) = self.msaa_scratch.get_mut(&key) {
-            entry.last_frame = frame;
+        if let Some(entry) = self.msaa_scratch.get_mut(&key, frame) {
             return (entry.samples_view.clone(), entry.stencil_view.clone());
         }
 
@@ -499,7 +469,6 @@ impl PathMasks {
         let stencil_view = stencil_texture.create_view(&Default::default());
         let texels = u64::from(alloc.0) * u64::from(alloc.1) * u64::from(samples);
         let bytes = texels * if samples > 1 { 2 } else { 1 };
-        self.msaa_scratch_bytes = self.msaa_scratch_bytes.saturating_add(bytes);
         self.msaa_scratch.insert(
             key,
             MsaaScratch {
@@ -507,9 +476,9 @@ impl PathMasks {
                 samples_view: samples_view.clone(),
                 _stencil_texture: stencil_texture,
                 stencil_view: stencil_view.clone(),
-                last_frame: frame,
-                bytes,
             },
+            frame,
+            bytes,
         );
         (samples_view, stencil_view)
     }
@@ -592,27 +561,8 @@ impl PathMasks {
     /// changing.
     pub(crate) fn end_frame_scratch(&mut self) {
         let current = self.frame;
-        self.msaa_scratch.retain(|_, entry| {
-            let keep = current.saturating_sub(entry.last_frame) <= SCRATCH_IDLE_FRAMES;
-            if !keep {
-                self.msaa_scratch_bytes = self.msaa_scratch_bytes.saturating_sub(entry.bytes);
-            }
-            keep
-        });
-        while self.msaa_scratch_bytes > MSAA_SCRATCH_BUDGET {
-            let Some(oldest) = self
-                .msaa_scratch
-                .iter()
-                .filter(|(_, e)| e.last_frame != current)
-                .min_by_key(|(_, e)| e.last_frame)
-                .map(|(k, _)| *k)
-            else {
-                break;
-            };
-            if let Some(removed) = self.msaa_scratch.remove(&oldest) {
-                self.msaa_scratch_bytes = self.msaa_scratch_bytes.saturating_sub(removed.bytes);
-            }
-        }
+        self.msaa_scratch
+            .evict(current, SCRATCH_IDLE_FRAMES, MSAA_SCRATCH_BUDGET, |_| {});
 
         self.free_masks.retain(|_, entries| {
             entries.retain(|entry| {

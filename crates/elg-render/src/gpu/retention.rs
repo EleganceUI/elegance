@@ -182,6 +182,112 @@ pub fn release_from_map<K: Hash, V>(map: &mut HashMap<K, V>, ids: &HashSet<u64>)
     map.retain(|key, _| !ids.contains(&key_id(key)));
 }
 
+struct FrameBudgetEntry<V> {
+    value: V,
+    last_frame: u64,
+    bytes: u64,
+}
+
+/// Frame-stamped GPU resource cache that expires entries idle for more than a frame threshold and
+/// evicts the oldest non-current-frame entries until total bytes fit within a budget.
+pub(crate) struct FrameBudgetCache<K, V> {
+    entries: HashMap<K, FrameBudgetEntry<V>>,
+    total_bytes: u64,
+}
+
+impl<K, V> Default for FrameBudgetCache<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+            total_bytes: 0,
+        }
+    }
+}
+
+impl<K: Eq + Hash + Copy, V> FrameBudgetCache<K, V> {
+    /// Looks up `key` and stamps it with `frame` when found.
+    pub(crate) fn get_mut(&mut self, key: &K, frame: u64) -> Option<&mut V> {
+        let entry = self.entries.get_mut(key)?;
+        entry.last_frame = frame;
+        Some(&mut entry.value)
+    }
+
+    /// Looks up `key`, verifies `matches`, and stamps it with `frame` only on a verified hit.
+    pub(crate) fn get_if(
+        &mut self,
+        key: &K,
+        frame: u64,
+        matches: impl FnOnce(&V) -> bool,
+    ) -> Option<&V> {
+        let entry = self.entries.get_mut(key)?;
+        if !matches(&entry.value) {
+            return None;
+        }
+        entry.last_frame = frame;
+        Some(&entry.value)
+    }
+
+    /// Inserts `value` stamped with `frame` and `bytes`, returning any previously stored value.
+    pub(crate) fn insert(&mut self, key: K, value: V, frame: u64, bytes: u64) -> Option<V> {
+        let prev = self.entries.insert(
+            key,
+            FrameBudgetEntry {
+                value,
+                last_frame: frame,
+                bytes,
+            },
+        );
+        if let Some(old) = &prev {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes);
+        }
+        self.total_bytes = self.total_bytes.saturating_add(bytes);
+        prev.map(|old| old.value)
+    }
+
+    /// Drops entries idle for more than `max_idle_frames`, then evicts the oldest entries not used
+    /// in `current_frame` until `total_bytes <= budget`, passing each evicted value to `on_evict`.
+    pub(crate) fn evict(
+        &mut self,
+        current_frame: u64,
+        max_idle_frames: u64,
+        budget: u64,
+        mut on_evict: impl FnMut(V),
+    ) {
+        let expired: Vec<K> = self
+            .entries
+            .iter()
+            .filter(|(_, entry)| current_frame.saturating_sub(entry.last_frame) > max_idle_frames)
+            .map(|(key, _)| *key)
+            .collect();
+        for key in expired {
+            if let Some(entry) = self.entries.remove(&key) {
+                self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+                on_evict(entry.value);
+            }
+        }
+        while self.total_bytes > budget {
+            let Some(oldest) = self
+                .entries
+                .iter()
+                .filter(|(_, entry)| entry.last_frame != current_frame)
+                .min_by_key(|(_, entry)| entry.last_frame)
+                .map(|(key, _)| *key)
+            else {
+                break;
+            };
+            if let Some(entry) = self.entries.remove(&oldest) {
+                self.total_bytes = self.total_bytes.saturating_sub(entry.bytes);
+                on_evict(entry.value);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn total_bytes(&self) -> u64 {
+        self.total_bytes
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +403,35 @@ mod tests {
             "the frame's own entry stays whatever its size"
         );
         assert!(tiles.0.contains_key(&1));
+    }
+
+    #[test]
+    fn frame_budget_cache_expires_idle_entries_and_evicts_oldest_over_budget() {
+        let mut cache: FrameBudgetCache<u32, &'static str> = FrameBudgetCache::default();
+        cache.insert(1, "expired", 1, 40);
+        cache.insert(2, "older", 8, 60);
+        cache.insert(3, "newer", 9, 60);
+        cache.insert(4, "current", 10, 500);
+
+        let mut evicted = Vec::new();
+        cache.evict(10, 5, 560, |value| evicted.push(value));
+
+        assert_eq!(evicted, vec!["expired", "older"]);
+        assert_eq!(cache.total_bytes(), 560);
+        assert!(cache.get_if(&3, 10, |v| *v == "newer").is_some());
+        assert!(cache.get_if(&4, 10, |v| *v == "current").is_some());
+    }
+
+    #[test]
+    fn frame_budget_cache_only_touches_when_predicate_matches() {
+        let mut cache: FrameBudgetCache<u32, &'static str> = FrameBudgetCache::default();
+        cache.insert(1, "expected", 1, 50);
+
+        assert!(cache.get_if(&1, 10, |v| *v == "mismatch").is_none());
+
+        let mut evicted = Vec::new();
+        cache.evict(10, 5, 100, |v| evicted.push(v));
+        assert_eq!(evicted, vec!["expected"]);
+        assert_eq!(cache.total_bytes(), 0);
     }
 }
