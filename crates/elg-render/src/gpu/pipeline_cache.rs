@@ -6,20 +6,15 @@
 //! to a temporary name and renamed, so a second run never reads half of one, and the directory
 //! is kept under a size limit by removing the least recently used.
 
-use elg_text::stable_hash;
+use elg_core::disk_cache::{self, ReadOutcome, STALE_TMP_AGE, fnv1a_64};
 use std::fs;
-use std::io::{Read as _, Write as _};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::SystemTime;
+use std::path::PathBuf;
 
 /// The default most the cache directory may hold: 32 MiB.
 pub const DEFAULT_CAP: u64 = 32 << 20;
 
 /// Hard upper bound on any single cache file read from disk (64 MiB).
 const MAX_FILE_BYTES: u64 = 64 << 20;
-
-static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
 const MAGIC: &[u8; 8] = b"ELGPLCCH";
 
@@ -92,7 +87,7 @@ impl PipelineCacheStore {
 
     /// The file this identity's data lives in.
     pub fn path(&self) -> PathBuf {
-        let name = format!("{:016x}.pipelines", stable_hash(self.identity.as_bytes()));
+        let name = format!("{:016x}.pipelines", fnv1a_64(self.identity.as_bytes()));
 
         self.dir.join(name)
     }
@@ -101,7 +96,7 @@ impl PipelineCacheStore {
         let mut header = Vec::new();
 
         header.extend_from_slice(MAGIC);
-        header.extend_from_slice(&stable_hash(self.identity.as_bytes()).to_le_bytes());
+        header.extend_from_slice(&fnv1a_64(self.identity.as_bytes()).to_le_bytes());
 
         header
     }
@@ -111,32 +106,22 @@ impl PipelineCacheStore {
     /// keeps it from being the next one removed.
     pub fn load(&self) -> Option<Vec<u8>> {
         let path = self.path();
-        let meta = fs::symlink_metadata(&path).ok()?;
-
-        // Refuse symlinks and non-regular files to prevent following untrusted links.
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            return None;
-        }
-
         let max_bytes = self.cap.clamp(1 << 20, MAX_FILE_BYTES);
-        if meta.len() > max_bytes {
-            let _ = fs::remove_file(&path);
-            return None;
-        }
-
-        let file = fs::File::open(&path).ok()?;
-        let mut bytes = Vec::with_capacity(meta.len() as usize);
-        if file.take(max_bytes + 1).read_to_end(&mut bytes).is_err()
-            || bytes.len() as u64 > max_bytes
-        {
-            let _ = fs::remove_file(&path);
-            return None;
-        }
+        let bytes = match disk_cache::read_bounded_regular(&path, max_bytes) {
+            ReadOutcome::Ok(bytes) => bytes,
+            ReadOutcome::TooLarge => {
+                let _ = fs::remove_file(&path);
+                return None;
+            }
+            ReadOutcome::Unusable => return None,
+        };
 
         let data = self.parse(&bytes);
 
         match &data {
-            Some(_) => touch(&path),
+            Some(_) => {
+                let _ = disk_cache::touch_regular(&path);
+            }
             None => {
                 let _ = fs::remove_file(&path);
             }
@@ -160,13 +145,13 @@ impl PipelineCacheStore {
         combined.extend_from_slice(self.identity.as_bytes());
         combined.push(0);
         combined.extend_from_slice(data);
-        stable_hash(&combined)
+        fnv1a_64(&combined)
     }
 
     /// Stores `data`, then removes the least recently used other files while the directory is over
     /// its limit. Returns whether it was stored; failing is not an error, the data is just not kept.
     pub fn store(&self, data: &[u8]) -> bool {
-        if data.is_empty() || fs::create_dir_all(&self.dir).is_err() {
+        if data.is_empty() {
             return false;
         }
 
@@ -176,95 +161,21 @@ impl PipelineCacheStore {
         bytes.extend_from_slice(&self.data_checksum(data).to_le_bytes());
 
         let target = self.path();
-        if fs::symlink_metadata(&target).is_ok_and(|meta| meta.file_type().is_symlink()) {
+
+        if !disk_cache::write_atomic(&target, &bytes) {
             return false;
         }
 
-        let seq = NEXT_TMP.fetch_add(1, Ordering::Relaxed);
-        let temporary = target.with_extension(format!("{}.{seq}.tmp", std::process::id()));
-
-        let written = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-            .and_then(|mut file| file.write_all(&bytes));
-
-        if written.is_err() || fs::rename(&temporary, &target).is_err() {
-            let _ = fs::remove_file(&temporary);
-
-            return false;
-        }
-
-        self.prune(&target);
+        disk_cache::prune_lru(
+            &self.dir,
+            "pipelines",
+            self.cap,
+            self.cap,
+            Some(&target),
+            STALE_TMP_AGE,
+        );
 
         true
-    }
-
-    /// Removes the least recently used cache files, but never `keep`, until the directory holds at
-    /// most `cap` bytes.
-    fn prune(&self, keep: &Path) {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
-        };
-
-        let mut files: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
-
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let extension = path.extension().and_then(|e| e.to_str());
-
-            let Ok(meta) = entry.metadata() else { continue };
-            let used = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-
-            // A temporary file left by a run that stopped while writing.
-            if extension == Some("tmp") && is_stale(used) {
-                let _ = fs::remove_file(&path);
-
-                continue;
-            }
-
-            if extension != Some("pipelines") {
-                continue;
-            }
-
-            files.push((used, meta.len(), path));
-        }
-
-        let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
-
-        files.sort_by_key(|(used, _, _)| *used);
-
-        for (_, size, path) in files {
-            if total <= self.cap {
-                break;
-            }
-
-            if path == keep {
-                continue;
-            }
-
-            if fs::remove_file(&path).is_ok() {
-                total -= size;
-            }
-        }
-    }
-}
-
-/// How long a temporary file may sit before it counts as left behind by a run that stopped.
-const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
-
-fn is_stale(modified: SystemTime) -> bool {
-    modified.elapsed().is_ok_and(|age| age > STALE_AFTER)
-}
-
-/// Marks a regular file as just used, by rewriting its modification time.
-fn touch(path: &Path) {
-    if fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink()) {
-        return;
-    }
-
-    if let Ok(file) = fs::File::options().write(true).open(path) {
-        let _ = file.set_modified(SystemTime::now());
     }
 }
 

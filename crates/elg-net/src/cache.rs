@@ -4,7 +4,6 @@
 use crate::sha256::sha256_hex;
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -632,27 +631,26 @@ impl HttpCache {
             self.index(&mut files);
         }
 
-        let path = self.path_for(url);
-        let meta = fs::metadata(&path).ok()?;
-
-        // Refuse oversized files before allocating to prevent OOM on corrupted/tampered entries.
-        if self.limit == 0 || meta.len() > self.limit {
-            let mut files = self.lock();
-            Self::discard(&mut files, &path);
-
+        if self.limit == 0 {
             return None;
         }
 
-        let data = fs::read(&path).ok()?;
+        let path = self.path_for(url);
+        let data = match elg_core::disk_cache::read_bounded_regular(&path, self.limit) {
+            elg_core::disk_cache::ReadOutcome::Ok(data) => data,
+            elg_core::disk_cache::ReadOutcome::TooLarge => {
+                let mut files = self.lock();
+                Self::discard(&mut files, &path);
+
+                return None;
+            }
+            elg_core::disk_cache::ReadOutcome::Unusable => return None,
+        };
 
         match read_entry(&data, url) {
             Some(entry) => {
-                // It was used just now (touch disk outside the mutex).
-                let now = SystemTime::now();
-
-                if let Ok(file) = fs::File::options().write(true).open(&path) {
-                    let _ = file.set_modified(now);
-                }
+                // It was used just now (touch disk outside the mutex, refusing symlinks).
+                let now = elg_core::disk_cache::touch_regular(&path).unwrap_or_else(SystemTime::now);
 
                 let mut files = self.lock();
 
@@ -679,8 +677,6 @@ impl HttpCache {
     /// Keeps the entry, if the cache was not cleared or replaced since `generation`, and it is not
     /// larger than an eighth of the limit.
     pub fn store(&self, entry: &CacheEntry, generation: u64) {
-        static TEMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
         if self.limit == 0
             || self.retired.load(Ordering::SeqCst)
             || generation != self.generation.load(Ordering::SeqCst)
@@ -701,32 +697,11 @@ impl HttpCache {
         }
 
         let path = self.path_for(&entry.url);
-        let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
-        let file_name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("entry");
-        let temporary = path.with_file_name(format!("{file_name}.{pid}.{seq}.tmp"));
 
         // Perform temp-file creation and serialization I/O outside `self.files` mutex.
-        let written = path
-            .parent()
-            .map(fs::create_dir_all)
-            .transpose()
-            .and_then(|_| {
-                fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&temporary)
-            })
-            .and_then(|mut file| file.write_all(&serialized));
-
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-
+        let Some(temporary) = elg_core::disk_cache::write_temp_file(&path, &serialized) else {
             return;
-        }
+        };
 
         let mut files = self.lock();
 
@@ -741,10 +716,7 @@ impl HttpCache {
 
         self.index(&mut files);
 
-        if fs::rename(&temporary, &path).is_err() {
-            drop(files);
-            let _ = fs::remove_file(&temporary);
-
+        if !elg_core::disk_cache::rename_temp(&temporary, &path) {
             return;
         }
 
