@@ -1,9 +1,11 @@
 //! What a frame is drawn from: the commands that elements add, in painter's order, and the helpers
 //! that move, measure and fade them.
 
-use elg_geometry::{CornerRadii, Point, Rect};
-use elg_paint::{Color, ColorMatrix, ShapeStyle};
-use elg_render::display::{Clip, Command, PathCommand};
+use elg_geometry::{CornerRadii, Point, Rect, Transform2D};
+use elg_paint::{BlendMode, Color, ColorMatrix, LayerTransform, Shadow, ShapeStyle, UnitPoint};
+use elg_render::display::{
+    BoxShadowCommand, Clip, Command, InnerShadowCommand, Layer, PathCommand,
+};
 
 /// The commands of one frame, in logical points, and what is known about them while they are made.
 #[derive(Debug, Clone, Default)]
@@ -576,6 +578,327 @@ pub(crate) fn scaled(commands: &mut [Command], scale: f32, pivot: Point) {
             }
         }
     }
+}
+
+/// Visual transform, opacity, blur, shadow, colour-filter, and blend parameters composited onto a
+/// painted subtree's display commands.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CompositeEffect {
+    pub(crate) offset: Point,
+    pub(crate) opacity: f32,
+    pub(crate) blur: f32,
+    pub(crate) blur_opaque: bool,
+    pub(crate) rotation: f32,
+    pub(crate) scale_x: f32,
+    pub(crate) scale_y: f32,
+    pub(crate) skew_x: f32,
+    pub(crate) skew_y: f32,
+    pub(crate) transform: Transform2D,
+    pub(crate) anchor: UnitPoint,
+    pub(crate) shadow: Option<Shadow>,
+    pub(crate) inner_shadow: Option<Shadow>,
+    pub(crate) color_matrix: Option<ColorMatrix>,
+    pub(crate) blend: BlendMode,
+    pub(crate) compositing_group: bool,
+}
+
+impl Default for CompositeEffect {
+    fn default() -> Self {
+        Self {
+            offset: Point::default(),
+            opacity: 1.0,
+            blur: 0.0,
+            blur_opaque: false,
+            rotation: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            skew_x: 0.0,
+            skew_y: 0.0,
+            transform: Transform2D::IDENTITY,
+            anchor: UnitPoint::CENTER,
+            shadow: None,
+            inner_shadow: None,
+            color_matrix: None,
+            blend: BlendMode::Normal,
+            compositing_group: false,
+        }
+    }
+}
+
+impl CompositeEffect {
+    /// Combined 2D affine transform of scale, skew, rotation, and any explicit `Transform2D`, or
+    /// `None` when all components are identity.
+    fn combined_transform(&self) -> Option<Transform2D> {
+        if self.rotation == 0.0
+            && self.scale_x == 1.0
+            && self.scale_y == 1.0
+            && self.skew_x == 0.0
+            && self.skew_y == 0.0
+            && self.transform.is_identity()
+        {
+            return None;
+        }
+
+        let mut matrix = Transform2D::scale(self.scale_x, self.scale_y);
+
+        if self.skew_x != 0.0 || self.skew_y != 0.0 {
+            matrix = matrix.skewed(self.skew_x, self.skew_y);
+        }
+
+        if self.rotation != 0.0 {
+            matrix = matrix.rotated(self.rotation);
+        }
+
+        if !self.transform.is_identity() {
+            matrix = matrix.then(self.transform);
+        }
+
+        Some(matrix)
+    }
+}
+
+/// Composites `inner` into `list` with `effect` applied relative to `frame`.
+///
+/// Propagates focus rings when only translation (or identity) applies, keeps uniform scaling sharp
+/// when no scroll command is inside, restyles a single filled shape analytically without an
+/// offscreen layer when possible, and wraps everything else in a [`Layer`].
+pub(crate) fn paint_composited(
+    effect: &CompositeEffect,
+    mut inner: DisplayList,
+    frame: Rect,
+    list: &mut DisplayList,
+) {
+    list.absorb(&inner);
+
+    let opacity = if effect.opacity.is_nan() {
+        1.0
+    } else {
+        effect.opacity.clamp(0.0, 1.0)
+    };
+    let blur = if effect.blur.is_finite() {
+        effect.blur.max(0.0)
+    } else {
+        0.0
+    };
+    let combined = effect.combined_transform();
+    let leaves_rings = combined.is_none()
+        && opacity >= 1.0
+        && blur <= 0.0
+        && effect.color_matrix.is_none()
+        && effect.blend == BlendMode::Normal
+        && !effect.compositing_group;
+
+    // What changes how the view as a whole looks changes the focus ring in it too.
+    if leaves_rings {
+        list.pass_rings_of(&mut inner, effect.offset);
+    } else {
+        inner.draw_rings();
+    }
+
+    let mut commands = inner.commands;
+
+    translate(&mut commands, effect.offset.x, effect.offset.y);
+
+    let mut transform: Option<LayerTransform> = None;
+
+    if let Some(combined) = combined {
+        if effect.scale_x == 0.0
+            || effect.scale_y == 0.0
+            || !combined.is_finite()
+            || combined.determinant().abs() <= 1e-12
+        {
+            return;
+        }
+
+        let pivot = Point::new(
+            frame.x + effect.offset.x + effect.anchor.x * frame.width,
+            frame.y + effect.offset.y + effect.anchor.y * frame.height,
+        );
+
+        // A uniform scale stays sharp, and is made in the commands, when it can be.
+        let uniform_scale_only = effect.rotation == 0.0
+            && effect.skew_x == 0.0
+            && effect.skew_y == 0.0
+            && effect.transform.is_identity()
+            && effect.scale_x == effect.scale_y
+            && effect.scale_x > 0.0;
+
+        if uniform_scale_only && !contains_scroll(&commands) {
+            scaled(&mut commands, effect.scale_x, pivot);
+        } else {
+            if combined.tx != 0.0 || combined.ty != 0.0 {
+                translate(&mut commands, combined.tx, combined.ty);
+            }
+
+            let pure_translation = combined.a == 1.0
+                && combined.b == 0.0
+                && combined.c == 0.0
+                && combined.d == 1.0;
+
+            if !pure_translation {
+                let shifted_pivot = Point::new(pivot.x + combined.tx, pivot.y + combined.ty);
+
+                transform = Some(LayerTransform::from_transform(combined, shifted_pivot));
+            }
+        }
+    }
+
+    let needs_layer = blur > 0.0
+        || effect.blend != BlendMode::Normal
+        || effect.compositing_group
+        || transform.is_some();
+
+    if opacity >= 1.0
+        && effect.shadow.is_none()
+        && effect.inner_shadow.is_none()
+        && effect.color_matrix.is_none()
+        && !needs_layer
+    {
+        list.commands.extend(commands);
+
+        return;
+    }
+
+    if opacity <= 0.0 || commands.is_empty() {
+        return;
+    }
+
+    if !needs_layer
+        && restyle_single_shape(
+            &mut commands,
+            effect.color_matrix.as_ref(),
+            opacity,
+            effect.shadow.as_ref(),
+            effect.inner_shadow.as_ref(),
+        )
+    {
+        list.commands.extend(commands);
+
+        return;
+    }
+
+    let Some(bounds) = draw_bounds(&commands) else {
+        return;
+    };
+
+    list.commands.push(Command::Layer(Box::new(Layer {
+        bounds,
+        opacity,
+        shadow: effect.shadow,
+        inner_shadow: effect.inner_shadow,
+        blur,
+        blur_opaque: effect.blur_opaque,
+        color_matrix: effect.color_matrix,
+        blend: effect.blend,
+        transform,
+        mask: None,
+        children: commands,
+    })));
+}
+
+/// A single filled shape, perhaps with shadows already, is filtered and faded by changing its
+/// colours and gets its shadows analytically, with no layer. Returns `false` when the commands are
+/// not a single filled shape, or the filter cannot be made on colours.
+fn restyle_single_shape(
+    commands: &mut Vec<Command>,
+    matrix: Option<&ColorMatrix>,
+    opacity: f32,
+    shadow: Option<&Shadow>,
+    inner_shadow: Option<&Shadow>,
+) -> bool {
+    let Some(at) = single_shape(commands) else {
+        return false;
+    };
+    let Command::Rect(shape) = &commands[at] else {
+        return false;
+    };
+    let (rect, radii) = (shape.rect, shape.radii);
+    let fill = match matrix {
+        Some(matrix) => filtered(&shape.fill, matrix),
+        None => Some(shape.fill.clone()),
+    };
+    let Some(fill) = fill else {
+        return false;
+    };
+    let adjust = |color: Color| {
+        matrix
+            .map_or(color, |matrix| matrix.apply(color))
+            .with_opacity(opacity)
+    };
+
+    for command in commands.iter_mut() {
+        match command {
+            Command::BoxShadow(c) => c.color = adjust(c.color),
+            Command::InnerShadow(c) => c.color = adjust(c.color),
+            Command::Rect(c) => {
+                c.fill = with_opacity(&fill, opacity);
+                c.border = adjust(c.border);
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(inner) = inner_shadow {
+        commands.push(Command::InnerShadow(InnerShadowCommand {
+            rect,
+            radii,
+            color: adjust(inner.color),
+            radius: inner.radius,
+            offset: Point::new(inner.x, inner.y),
+            spread: inner.spread,
+        }));
+    }
+
+    if let Some(shadow) = shadow {
+        // Beneath the shape and any shadows it has already. A sharp corner stays sharp, as the
+        // line of a shape does.
+        let grow = |r: f32| {
+            if r > 0.0 {
+                (r + shadow.spread).max(0.0)
+            } else {
+                0.0
+            }
+        };
+
+        commands.insert(
+            0,
+            Command::BoxShadow(BoxShadowCommand {
+                rect: rect.translated(shadow.x, shadow.y).inset(-shadow.spread),
+                radii: CornerRadii {
+                    top_left: grow(radii.top_left),
+                    top_right: grow(radii.top_right),
+                    bottom_right: grow(radii.bottom_right),
+                    bottom_left: grow(radii.bottom_left),
+                },
+                color: adjust(shadow.color),
+                radius: shadow.radius,
+            }),
+        );
+    }
+
+    true
+}
+
+/// A single filled shape, perhaps with box shadows before it and inner shadows after: effects on
+/// it can be drawn without a layer. Returns the index of the shape.
+fn single_shape(commands: &[Command]) -> Option<usize> {
+    let at = commands
+        .iter()
+        .take_while(|c| matches!(c, Command::BoxShadow(_)))
+        .count();
+
+    let Some(Command::Rect(shape)) = commands.get(at) else {
+        return None;
+    };
+
+    if is_clear(&shape.fill) {
+        return None;
+    }
+
+    commands[at + 1..]
+        .iter()
+        .all(|c| matches!(c, Command::InnerShadow(_)))
+        .then_some(at)
 }
 
 #[cfg(test)]

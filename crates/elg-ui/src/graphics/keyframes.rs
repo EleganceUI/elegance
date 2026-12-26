@@ -2,9 +2,7 @@
 //! [`CubicKeyframe`], [`SpringKeyframe`], [`MoveKeyframe`], and [`KeyframeAnimatorExt`].
 
 use crate::environment::prop::{IntoProp, Number, Prop};
-use crate::graphics::paint::{
-    DisplayList, append_faded, contains_scroll, draw_bounds, scaled, translate,
-};
+use crate::graphics::paint::{CompositeEffect, DisplayList, paint_composited};
 use crate::layout::Layout;
 use crate::tree::{Change, ElementId, ElementKind};
 use crate::view::transition::AnimationValue;
@@ -14,10 +12,9 @@ use elg_animation::{
     PropertyTrack, Spring, frame_time,
 };
 use elg_core::throw_usage;
-use elg_geometry::{Point, ProposedSize, Rect, Size, Transform2D};
-use elg_paint::{BlendMode, LayerTransform, UnitPoint};
+use elg_geometry::{Point, ProposedSize, Rect, Size};
+use elg_paint::UnitPoint;
 use elg_reactive::effect;
-use elg_render::display::{Command, Layer};
 use std::any::Any;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -372,100 +369,19 @@ impl KeyframeAnimatorElement {
         self.timeline.sample_playback(elapsed, self.playback)
     }
 
-    fn apply_values(
-        &self,
-        values: KeyframeValues,
-        mut commands: Vec<Command>,
-        frame: Rect,
-        list: &mut DisplayList,
-    ) {
-        if values.offset_x != 0.0 || values.offset_y != 0.0 {
-            translate(&mut commands, values.offset_x, values.offset_y);
+    fn composite(&self, values: KeyframeValues) -> CompositeEffect {
+        CompositeEffect {
+            offset: Point::new(values.offset_x, values.offset_y),
+            opacity: values.opacity,
+            blur: values.blur,
+            rotation: values.rotation,
+            scale_x: values.scale_x,
+            scale_y: values.scale_y,
+            skew_x: values.skew_x,
+            skew_y: values.skew_y,
+            anchor: self.anchor,
+            ..CompositeEffect::default()
         }
-
-        let opacity = if values.opacity.is_nan() {
-            1.0
-        } else {
-            values.opacity.clamp(0.0, 1.0)
-        };
-
-        if opacity <= 0.0 || commands.is_empty() {
-            return;
-        }
-
-        let blur = if values.blur.is_finite() {
-            values.blur.max(0.0)
-        } else {
-            0.0
-        };
-        let has_transform = values.rotation != 0.0
-            || values.scale_x != 1.0
-            || values.scale_y != 1.0
-            || values.skew_x != 0.0
-            || values.skew_y != 0.0;
-        let mut transform: Option<LayerTransform> = None;
-
-        if has_transform {
-            if values.scale_x == 0.0 || values.scale_y == 0.0 {
-                return;
-            }
-
-            let pivot = Point::new(
-                frame.x + values.offset_x + self.anchor.x * frame.width,
-                frame.y + values.offset_y + self.anchor.y * frame.height,
-            );
-            let uniform_scale_only = values.rotation == 0.0
-                && values.skew_x == 0.0
-                && values.skew_y == 0.0
-                && values.scale_x == values.scale_y
-                && values.scale_x > 0.0;
-
-            if uniform_scale_only && !contains_scroll(&commands) {
-                scaled(&mut commands, values.scale_x, pivot);
-            } else {
-                let mut matrix = Transform2D::scale(values.scale_x, values.scale_y);
-
-                if values.skew_x != 0.0 || values.skew_y != 0.0 {
-                    matrix = matrix.skewed(values.skew_x, values.skew_y);
-                }
-
-                if values.rotation != 0.0 {
-                    matrix = matrix.rotated(values.rotation);
-                }
-
-                if !matrix.is_finite() || matrix.determinant().abs() <= 1e-12 {
-                    return;
-                }
-
-                transform = Some(LayerTransform::from_transform(matrix, pivot));
-            }
-        }
-
-        let needs_layer = blur > 0.0 || transform.is_some();
-
-        if !needs_layer {
-            append_faded(list, commands, opacity);
-
-            return;
-        }
-
-        let Some(bounds) = draw_bounds(&commands) else {
-            return;
-        };
-
-        list.commands.push(Command::Layer(Box::new(Layer {
-            bounds,
-            opacity,
-            shadow: None,
-            inner_shadow: None,
-            blur,
-            blur_opaque: false,
-            color_matrix: None,
-            blend: BlendMode::Normal,
-            transform,
-            mask: None,
-            children: commands,
-        })));
     }
 }
 
@@ -548,12 +464,10 @@ impl ElementKind for KeyframeAnimatorElement {
         let mut inner = list.scratch();
 
         layout.paint(content, &mut inner);
-        inner.draw_rings();
-        list.absorb(&inner);
 
         let (values, animating) = self.current_sample();
 
-        self.apply_values(values, inner.commands, frame, list);
+        paint_composited(&self.composite(values), inner, frame, list);
         list.animating |= animating;
     }
 
