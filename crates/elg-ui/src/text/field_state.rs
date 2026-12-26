@@ -5,7 +5,7 @@
 use crate::environment::clipboard::ClipboardHandle;
 use crate::events::focus::FocusManager;
 use crate::graphics::paint::DisplayList;
-use crate::text::editor::{Editor, Geometry, Stop};
+use crate::text::editor::{Editor, Geometry, Stop, TextSelection};
 use crate::text::font::{Font, Fonts};
 use crate::text::run_style::{RunStyle, TextSpan};
 use crate::tree::{ElementId, WeakTreeRef};
@@ -82,6 +82,10 @@ impl Default for FieldColors {
 pub(crate) struct FieldState {
     pub editor: Editor,
     pub binding: Binding<String>,
+    pub selection_binding: Option<Binding<TextSelection>>,
+    /// Whether `last_synced_selection` has been initialized from or written to `selection_binding`.
+    pub has_synced_selection: bool,
+    pub last_synced_selection: TextSelection,
     pub placeholder: String,
     pub font: Font,
     pub fonts: Option<Fonts>,
@@ -91,7 +95,11 @@ pub(crate) struct FieldState {
     pub clipboard: ClipboardHandle,
     pub focus: Option<FocusManager>,
     pub tree: Option<WeakTreeRef>,
+    pub field_id: Option<ElementId>,
     pub editor_id: Option<ElementId>,
+    /// Set when the caret moved or text changed and enclosing scroll views should reveal the caret
+    /// after the next layout pass.
+    pub pending_reveal: bool,
     /// Says which stretches of the text are styled, if the app wants any.
     pub styler: Option<Styler>,
     /// The spans the styler gave for `styled_text`, cleaned: in text order, inside the text and
@@ -124,6 +132,9 @@ impl FieldState {
         Self {
             editor: Editor::new(area),
             binding,
+            selection_binding: None,
+            has_synced_selection: false,
+            last_synced_selection: TextSelection::default(),
             placeholder: String::new(),
             font: Font::default(),
             fonts: None,
@@ -133,7 +144,9 @@ impl FieldState {
             clipboard,
             focus: None,
             tree: None,
+            field_id: None,
             editor_id: None,
+            pending_reveal: false,
             styler: None,
             spans: Vec::new(),
             styled_text: None,
@@ -486,6 +499,32 @@ impl FieldState {
 
         let caret_stops = shaped.layout.caret_stops();
         let mut stops: Vec<Stop> = Vec::with_capacity(caret_stops.len());
+
+        if self.editor.is_secure() {
+            let bullet_len = crate::text::editor::BULLET.len_utf8();
+            let text = self.editor.text();
+            let mut char_bytes: Vec<usize> = text.char_indices().map(|(byte, _)| byte).collect();
+
+            char_bytes.push(text.len());
+
+            for stop in caret_stops {
+                let index = (stop.byte / bullet_len).min(char_bytes.len().saturating_sub(1));
+
+                stops.push(Stop {
+                    byte: char_bytes[index],
+                    x: stop.x,
+                    line: stop.line,
+                });
+            }
+
+            let lines = shaped.layout.lines().len().max(1);
+
+            self.editor.set_geometry(Geometry { stops, lines });
+            self.geometry_fresh = true;
+
+            return;
+        }
+
         let mut span_cursor = 0;
 
         for stop in caret_stops {
@@ -680,6 +719,23 @@ impl FieldState {
         );
 
         self.input_area = Some((area, caret_x - self.scroll.x));
+    }
+
+    /// The active caret rectangle in the coordinate space the editor was laid out in.
+    pub fn caret_rect(&self) -> Option<Rect> {
+        if self.frame.width <= 0.0 && self.frame.height <= 0.0 {
+            return None;
+        }
+
+        let (_, caret_x, caret_line) = self.caret_stop();
+        let line_height = self.line_height();
+
+        Some(Rect::new(
+            self.frame.x + caret_x - self.scroll.x,
+            self.frame.y + caret_line as f32 * line_height - self.scroll.y,
+            self.metrics.caret_width.max(1.0),
+            line_height,
+        ))
     }
 
     /// Scrolls through lines the wheel shows, if there are more than fit.

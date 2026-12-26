@@ -2,6 +2,7 @@
 //! A style draws the box around the text; the text and the editing are the field's own.
 
 use crate::controls::control::IntoBinding;
+use crate::controls::separator::Separator;
 use crate::environment::EnvironmentValues;
 use crate::environment::clipboard::ClipboardKey;
 use crate::environment::environment_ext::EnvironmentExt;
@@ -10,18 +11,25 @@ use crate::events::callback;
 use crate::events::event_element::DisabledKey;
 use crate::events::focus::{FocusKey, FocusManager};
 use crate::events::gestures::{AxisDragTracker, AxisDragUpdate, DragAxis};
+use crate::events::handlers::EventExt;
 use crate::events::target::{EventBinding, HandlerRef};
 use crate::events::{
-    EventHandler, EventResult, HoverDelay, KeyEvent, PointerEvent, PointerKind, PointerStyle,
-    ScrollEvent, TextInputEvent, contains,
+    EventHandler, EventResult, HoverDelay, KeyEvent, KeyKind, PointerEvent, PointerKind,
+    PointerStyle, ScrollEvent, TextInputEvent, contains,
 };
+use crate::floating::floating_view::{FloatingKind, floating_view};
+use crate::floating::opened_at::OpenedAt;
+use crate::floating::{FloatingBoundary, FloatingOptions};
 use crate::graphics::decoration::{DecorationExt, ringed};
 use crate::graphics::effects::EffectsExt;
 use crate::graphics::paint::DisplayList;
 use crate::graphics::shapes::Shape;
 use crate::layout::Layout;
 use crate::layout::modifiers::ViewExt;
+use crate::menus::menu::{Menu, MenuItem, menu_motion};
+use crate::menus::menu_bar::{MenuRole, shortcut_text, standard_shortcut};
 use crate::styles::theme::{ForegroundKey, ThemeColor, TintKey};
+use crate::text::editor::{InputFilter, wrap_input_filter};
 use crate::text::field_state::{FieldColors, FieldMetrics, FieldState, Shared, Styler};
 use crate::text::font::{FontKey, FontsKey};
 use crate::text::run_style::TextSpan;
@@ -33,10 +41,12 @@ use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_geometry::{EdgeInsets, Point, ProposedSize, Rect, Size};
 use elg_paint::ShapeStyle;
-use elg_platform::{PointerButton, PointerSource};
+use elg_platform::{Key, PointerButton, PointerSource};
 use elg_reactive::{Binding, State, untrack};
 use std::cell::RefCell;
 use std::rc::Rc;
+
+pub use crate::text::editor::{TextEdit, TextSelection};
 
 /// What sees the keys before the field does.
 type KeyFilter = Rc<dyn Fn(&KeyEvent) -> bool>;
@@ -49,6 +59,7 @@ pub struct TextFieldConfiguration {
     focused: State<bool>,
     hovered: State<bool>,
     enabled: Rc<dyn Fn() -> bool>,
+    read_only: State<bool>,
 }
 
 impl TextFieldConfiguration {
@@ -70,6 +81,11 @@ impl TextFieldConfiguration {
     /// False inside `.disabled(true)`.
     pub fn is_enabled(&self) -> bool {
         (self.enabled)()
+    }
+
+    /// True while `.read_only(true)` prevents edits.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only.get()
     }
 }
 
@@ -112,10 +128,14 @@ impl<V: IntoView> TextFieldExt for V {}
 pub struct TextField {
     placeholder: Prop<String>,
     text: Binding<String>,
+    selection: Option<Binding<TextSelection>>,
     secure: Prop<bool>,
+    read_only: Prop<bool>,
     line_limit: Prop<usize>,
+    max_length: Option<Prop<usize>>,
     on_submit: Option<Rc<dyn Fn()>>,
     on_key: Option<KeyFilter>,
+    on_input_filter: Option<InputFilter>,
     styler: Option<Styler>,
     area: bool,
 }
@@ -127,10 +147,14 @@ impl TextField {
         Self {
             placeholder: placeholder.into_prop(),
             text: text.into_binding(),
+            selection: None,
             secure: Prop::Value(false),
+            read_only: Prop::Value(false),
             line_limit: Prop::Value(1),
+            max_length: None,
             on_submit: None,
             on_key: None,
+            on_input_filter: None,
             styler: None,
             area: false,
         }
@@ -151,9 +175,41 @@ impl TextField {
         self
     }
 
+    /// Prevents editing while keeping the field focusable, selectable, and copyable.
+    pub fn read_only(mut self, read_only: impl IntoProp<bool>) -> Self {
+        self.read_only = read_only.into_prop();
+
+        self
+    }
+
+    /// Binds the caret and selection range (UTF-8 byte offsets) so code can read and control them.
+    pub fn selection(mut self, selection: impl IntoBinding<TextSelection>) -> Self {
+        self.selection = Some(selection.into_binding());
+
+        self
+    }
+
     /// More than 1: the field wraps and grows up to this many lines, and then scrolls.
     pub fn line_limit(mut self, lines: impl IntoProp<usize>) -> Self {
         self.line_limit = lines.into_prop();
+
+        self
+    }
+
+    /// Limits inserted text so the field holds at most `max_length` Unicode characters.
+    pub fn max_length(mut self, max_length: impl IntoProp<usize>) -> Self {
+        self.max_length = Some(max_length.into_prop());
+
+        self
+    }
+
+    /// Validates or transforms inserted text before committing it to the buffer (typing, paste,
+    /// and IME commits). Return `Some(text)` to accept (optionally transformed) or `None` to reject.
+    pub fn on_input_filter(
+        mut self,
+        filter: impl FnMut(&TextEdit<'_>) -> Option<String> + 'static,
+    ) -> Self {
+        self.on_input_filter = Some(wrap_input_filter(filter));
 
         self
     }
@@ -201,6 +257,38 @@ impl TextArea {
         self
     }
 
+    /// Prevents editing while keeping the area focusable, selectable, and copyable.
+    pub fn read_only(mut self, read_only: impl IntoProp<bool>) -> Self {
+        self.field = self.field.read_only(read_only);
+
+        self
+    }
+
+    /// Binds the caret and selection range (UTF-8 byte offsets) so code can read and control them.
+    pub fn selection(mut self, selection: impl IntoBinding<TextSelection>) -> Self {
+        self.field = self.field.selection(selection);
+
+        self
+    }
+
+    /// Limits inserted text so the area holds at most `max_length` Unicode characters.
+    pub fn max_length(mut self, max_length: impl IntoProp<usize>) -> Self {
+        self.field = self.field.max_length(max_length);
+
+        self
+    }
+
+    /// Validates or transforms inserted text before committing it to the buffer (typing, paste,
+    /// and IME commits). Return `Some(text)` to accept (optionally transformed) or `None` to reject.
+    pub fn on_input_filter(
+        mut self,
+        filter: impl FnMut(&TextEdit<'_>) -> Option<String> + 'static,
+    ) -> Self {
+        self.field = self.field.on_input_filter(filter);
+
+        self
+    }
+
     pub fn on_key(mut self, action: impl FnMut(&KeyEvent) -> bool + 'static) -> Self {
         self.field = self.field.on_key(action);
 
@@ -240,8 +328,29 @@ impl IntoView for TextField {
 struct FieldRuntime {
     environment: RefCell<EnvironmentValues>,
     env_version: State<u64>,
+    read_only: State<bool>,
     on_submit: RefCell<Option<Rc<dyn Fn()>>>,
     on_key: RefCell<Option<KeyFilter>>,
+}
+
+/// State of the field's built-in context menu (Cut / Copy / Paste / Select All).
+struct BuiltinMenu {
+    open: State<bool>,
+    reopen: State<u32>,
+    at: Rc<RefCell<Option<OpenedAt>>>,
+    anchor: Rc<RefCell<Option<ElementId>>>,
+}
+
+impl BuiltinMenu {
+    fn show_at(&self, at: OpenedAt) {
+        *self.at.borrow_mut() = Some(at);
+
+        if self.open.peek() {
+            self.reopen.set(self.reopen.peek().wrapping_add(1));
+        }
+
+        self.open.set(true);
+    }
 }
 
 impl ViewNode for TextField {
@@ -255,16 +364,20 @@ impl ViewNode for TextField {
         let focus = untrack(|| environment.get::<FocusKey>());
         let mut state = FieldState::new(self.area, self.text, clipboard);
 
+        state.selection_binding = self.selection;
         state.focus = focus;
         state.tree = Some(context.tree().downgrade());
         state.fonts = untrack(|| environment.get::<FontsKey>());
         state.styler = self.styler.clone();
+        state.editor.set_input_filter(self.on_input_filter.clone());
 
         let state: Shared = Rc::new(RefCell::new(state));
-        let (focused, hovered) = (State::new(false), State::new(false));
+        let (focused, hovered, read_only) =
+            (State::new(false), State::new(false), State::new(false));
         let runtime = Rc::new(FieldRuntime {
             environment: RefCell::new(environment.clone()),
             env_version: State::new(0),
+            read_only,
             on_submit: RefCell::new(self.on_submit.clone()),
             on_key: RefCell::new(self.on_key.clone()),
         });
@@ -279,20 +392,45 @@ impl ViewNode for TextField {
                 !environment.get::<DisabledKey>()
             })
         };
-        let editor_slot = ViewSlot::new(self.editor_view(&state));
+        let editor_slot = ViewSlot::new(self.editor_view(&state, read_only));
         let configuration = TextFieldConfiguration {
             field: editor_slot.view(),
             focused,
             hovered,
             enabled,
+            read_only,
         };
         let style = untrack(|| environment.get::<TextFieldStyleKey>());
         let body = style.0.make_body(configuration);
+        let menu = Rc::new(BuiltinMenu {
+            open: State::new(false),
+            reopen: State::new(0_u32),
+            at: Rc::default(),
+            anchor: Rc::default(),
+        });
+        let menu_state = state.clone();
+        let body = floating_view(
+            body,
+            menu.open.binding(),
+            Rc::new(move |_| builtin_context_menu(menu_state.clone())),
+            FloatingOptions {
+                boundary: FloatingBoundary::Screen,
+                ..FloatingOptions::default()
+            },
+            FloatingKind {
+                menu: true,
+                at: Some(menu.at.clone()),
+                reopen: Some(menu.reopen),
+                style_motion: Some(menu_motion),
+                ..FloatingKind::default()
+            },
+        );
 
         let access_state = state.clone();
         let handler: HandlerRef = Rc::new(RefCell::new(FieldHandler {
-            state,
+            state: state.clone(),
             runtime: runtime.clone(),
+            menu: menu.clone(),
             focused,
             hovered,
             touch: AxisDragTracker::default(),
@@ -311,6 +449,8 @@ impl ViewNode for TextField {
             },
         });
 
+        state.borrow_mut().field_id = Some(id);
+
         context.bind_as(
             id,
             "enabled",
@@ -322,9 +462,10 @@ impl ViewNode for TextField {
             },
         );
 
-        let body = body.lower(&context.with_spacer_axis(None));
+        let body_id = body.lower(&context.with_spacer_axis(None));
 
-        context.tree().attach(id, body);
+        *menu.anchor.borrow_mut() = Some(body_id);
+        context.tree().attach(id, body_id);
 
         id
     }
@@ -378,13 +519,21 @@ impl ViewNode for TextField {
         let (editor_id, restyle) = {
             let mut state = state.borrow_mut();
             let had_styler = state.styler.is_some();
+            let added_selection = state.selection_binding.is_none() && self.selection.is_some();
 
             state.binding = self.text;
+            state.selection_binding = self.selection;
+
+            if added_selection {
+                state.has_synced_selection = false;
+            }
+
             state.clipboard = untrack(|| environment.get::<ClipboardKey>());
             state.focus = untrack(|| environment.get::<FocusKey>());
             state.fonts = untrack(|| environment.get::<FontsKey>());
             state.metrics = metrics_of(&environment);
             state.styler = self.styler.clone();
+            state.editor.set_input_filter(self.on_input_filter.clone());
 
             let restyle = had_styler || state.styler.is_some();
 
@@ -400,20 +549,24 @@ impl ViewNode for TextField {
             context.tree().invalidate_layout(editor_id);
         }
 
-        editor_slot.update(&self.editor_view(&state));
+        editor_slot.update(&self.editor_view(&state, runtime.read_only));
 
         true
     }
 }
 
 impl TextField {
-    fn editor_view(&self, state: &Shared) -> View {
+    fn editor_view(&self, state: &Shared, read_only_state: State<bool>) -> View {
         View::new(Editor {
             state: state.clone(),
             placeholder: self.placeholder.clone(),
             text: self.text,
+            selection: self.selection,
             secure: self.secure.clone(),
+            read_only: self.read_only.clone(),
+            read_only_state,
             line_limit: self.line_limit.clone(),
+            max_length: self.max_length.clone(),
             area: self.area,
         })
     }
@@ -460,8 +613,9 @@ impl ElementKind for FieldElement {
         info.placeholder = state.placeholder.clone();
         info.label = state.placeholder.clone();
         info.disabled = !state.enabled;
+        info.read_only = state.editor.is_read_only();
         info.can_focus = state.enabled;
-        info.can_set_value = state.enabled;
+        info.can_set_value = state.enabled && !state.editor.is_read_only();
     }
 
     fn accessibility_action(
@@ -470,34 +624,23 @@ impl ElementKind for FieldElement {
     ) -> Option<Box<dyn FnOnce()>> {
         use crate::accessibility::AccessibilityActionKind;
 
-        if action.kind != AccessibilityActionKind::SetValue || !self.state.borrow().enabled {
+        let allowed = {
+            let state = self.state.borrow();
+
+            state.enabled && !state.editor.is_read_only()
+        };
+
+        if action.kind != AccessibilityActionKind::SetValue || !allowed {
             return None;
         }
 
         let (state, text) = (self.state.clone(), action.text.clone());
 
         Some(Box::new(move || {
-            let (changed, binding, tree, id) = {
-                let mut state = state.borrow_mut();
+            let changed = state.borrow_mut().editor.replace_all(&text);
 
-                state.editor.replace_all(&text);
-                state.restart_blink();
-                state.refresh_geometry();
-
-                let changed = state
-                    .editor
-                    .take_dirty()
-                    .then(|| state.editor.text().to_owned());
-
-                (changed, state.binding, state.tree(), state.editor_id)
-            };
-
-            if let Some(text) = changed {
-                binding.set(text);
-            }
-
-            if let (Some(tree), Some(id)) = (tree, id) {
-                tree.invalidate_layout(id);
+            if changed {
+                sync_after_edit(&state, true);
             }
         }))
     }
@@ -546,9 +689,34 @@ struct Editor {
     state: Shared,
     placeholder: Prop<String>,
     text: Binding<String>,
+    selection: Option<Binding<TextSelection>>,
     secure: Prop<bool>,
+    read_only: Prop<bool>,
+    read_only_state: State<bool>,
     line_limit: Prop<usize>,
+    max_length: Option<Prop<usize>>,
     area: bool,
+}
+
+fn max_length_prop(prop: &Option<Prop<usize>>) -> Prop<Option<usize>> {
+    match prop {
+        Some(prop) => match prop.static_value() {
+            Some(&limit) => Prop::Value(Some(limit)),
+            None => {
+                let prop = prop.clone();
+
+                Prop::from_environment(move |environment| Some(prop.get(environment)))
+            }
+        },
+        None => Prop::Value(None),
+    }
+}
+
+fn text_and_selection_prop(
+    text: Binding<String>,
+    selection: Option<Binding<TextSelection>>,
+) -> Prop<(String, Option<TextSelection>)> {
+    Prop::from_fn(move || (text.get(), selection.map(|binding| binding.get())))
 }
 
 impl ViewNode for Editor {
@@ -567,6 +735,27 @@ impl ViewNode for Editor {
             state.editor_id = Some(id);
             state.metrics = metrics_of(context.environment());
         }
+
+        let reveal_state = self.state.clone();
+
+        context.tree().register_sync(
+            id,
+            Rc::new(move || {
+                let (tree, editor_id, rect) = {
+                    let mut state = reveal_state.borrow_mut();
+
+                    if !std::mem::take(&mut state.pending_reveal) {
+                        return;
+                    }
+
+                    (state.tree(), state.editor_id, state.caret_rect())
+                };
+
+                if let (Some(tree), Some(editor_id), Some(rect)) = (tree, editor_id, rect) {
+                    tree.reveal_rect(editor_id, rect);
+                }
+            }),
+        );
 
         context.bind_as(
             id,
@@ -630,33 +819,120 @@ impl ViewNode for Editor {
             },
         );
 
+        let read_only_state = self.read_only_state;
+
+        context.bind_as(
+            id,
+            "read_only",
+            self.read_only.clone(),
+            move |element: &mut EditorElement, read_only| {
+                let changed = {
+                    let mut state = element.state.borrow_mut();
+                    let changed = state.editor.is_read_only() != read_only;
+
+                    if changed {
+                        state.editor.set_read_only(read_only);
+                    }
+
+                    changed
+                };
+
+                if read_only_state.peek() != read_only {
+                    read_only_state.set(read_only);
+                }
+
+                if changed { Change::Paint } else { Change::None }
+            },
+        );
+
+        context.bind_as(
+            id,
+            "max_length",
+            max_length_prop(&self.max_length),
+            |element: &mut EditorElement, max_length| {
+                element.state.borrow_mut().editor.set_max_length(max_length);
+
+                Change::None
+            },
+        );
+
         if !self.area {
             self.bind_kind(context, id);
         }
 
-        // The text follows the binding, and a secret wipes the copy that it was given.
-        let binding = self.text;
-
+        // The text and selection follow their bindings, and a secret wipes the copy that it was given.
         context.bind_as(
             id,
             "text",
-            Prop::from_fn(move || binding.get()),
-            |element: &mut EditorElement, value: String| {
-                let mut state = element.state.borrow_mut();
-                let changed = state.editor.set_text(&value);
+            text_and_selection_prop(self.text, self.selection),
+            |element: &mut EditorElement,
+             (value, requested_selection): (String, Option<TextSelection>)| {
+                let (change, write_selection) = {
+                    let mut state = element.state.borrow_mut();
+                    let text_changed = state.editor.set_text(&value);
 
-                if state.editor.is_secure() {
-                    wipe(value);
+                    if state.editor.is_secure() {
+                        wipe(value);
+                    }
+
+                    let mut sel_changed = false;
+                    let mut write_selection: Option<(Binding<TextSelection>, TextSelection)> = None;
+
+                    if let (Some(binding), Some(requested)) =
+                        (state.selection_binding, requested_selection)
+                    {
+                        let explicitly_requested =
+                            !state.has_synced_selection || requested != state.last_synced_selection;
+
+                        if explicitly_requested {
+                            let was_initialized = state.has_synced_selection;
+
+                            sel_changed = state
+                                .editor
+                                .set_selection(requested.anchor, requested.caret);
+
+                            let actual = state.editor.text_selection();
+
+                            state.last_synced_selection = actual;
+                            state.has_synced_selection = true;
+
+                            if actual != requested {
+                                write_selection = Some((binding, actual));
+                            }
+
+                            if was_initialized && sel_changed && state.focused {
+                                state.pending_reveal = true;
+                            }
+                        } else if text_changed {
+                            let actual = state.editor.text_selection();
+
+                            state.last_synced_selection = actual;
+
+                            if actual != requested {
+                                write_selection = Some((binding, actual));
+                            }
+                        }
+                    }
+
+                    if text_changed || sel_changed {
+                        state.restart_blink();
+                        state.refresh_geometry();
+                    }
+
+                    let change = if text_changed || sel_changed {
+                        Change::Layout
+                    } else {
+                        Change::None
+                    };
+
+                    (change, write_selection)
+                };
+
+                if let Some((binding, actual)) = write_selection {
+                    binding.set(actual);
                 }
 
-                if !changed {
-                    return Change::None;
-                }
-
-                state.restart_blink();
-                state.refresh_geometry();
-
-                Change::Layout
+                change
             },
         );
 
@@ -696,17 +972,22 @@ impl ViewNode for Editor {
             Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
         );
         ok &= context.rebind::<EditorElement, String>(id, "placeholder", self.placeholder.clone());
+        ok &= context.rebind::<EditorElement, bool>(id, "read_only", self.read_only.clone());
+        ok &= context.rebind::<EditorElement, Option<usize>>(
+            id,
+            "max_length",
+            max_length_prop(&self.max_length),
+        );
 
         if !self.area {
             ok &= context.rebind::<EditorElement, bool>(id, "secure", self.secure.clone());
             ok &= context.rebind::<EditorElement, usize>(id, "line_limit", self.line_limit.clone());
         }
 
-        let binding = self.text;
-        ok &= context.rebind::<EditorElement, String>(
+        ok &= context.rebind::<EditorElement, (String, Option<TextSelection>)>(
             id,
             "text",
-            Prop::from_fn(move || binding.get()),
+            text_and_selection_prop(self.text, self.selection),
         );
 
         ok
@@ -721,7 +1002,7 @@ impl Editor {
             "secure",
             self.secure.clone(),
             |element: &mut EditorElement, secure| {
-                let (dirty, binding) = {
+                let (dirty, binding, sel_update) = {
                     let mut state = element.state.borrow_mut();
 
                     if state.editor.is_secure() == secure {
@@ -735,12 +1016,20 @@ impl Editor {
                         .editor
                         .take_dirty()
                         .then(|| state.editor.text().to_owned());
+                    let sel_update = dirty
+                        .is_some()
+                        .then(|| take_selection_update(&mut state))
+                        .flatten();
 
-                    (dirty, state.binding)
+                    (dirty, state.binding, sel_update)
                 };
 
                 if let Some(text) = dirty {
                     binding.set(text);
+                }
+
+                if let Some((sel_binding, sel)) = sel_update {
+                    sel_binding.set(sel);
                 }
 
                 Change::Layout
@@ -752,7 +1041,7 @@ impl Editor {
             "line_limit",
             self.line_limit.clone(),
             |element: &mut EditorElement, lines| {
-                let (dirty, binding) = {
+                let (dirty, binding, sel_update) = {
                     let mut state = element.state.borrow_mut();
 
                     state.editor.set_max_lines(lines);
@@ -762,12 +1051,20 @@ impl Editor {
                         .editor
                         .take_dirty()
                         .then(|| state.editor.text().to_owned());
+                    let sel_update = dirty
+                        .is_some()
+                        .then(|| take_selection_update(&mut state))
+                        .flatten();
 
-                    (dirty, state.binding)
+                    (dirty, state.binding, sel_update)
                 };
 
                 if let Some(text) = dirty {
                     binding.set(text);
+                }
+
+                if let Some((sel_binding, sel)) = sel_update {
+                    sel_binding.set(sel);
                 }
 
                 Change::Layout
@@ -813,8 +1110,14 @@ impl ElementKind for EditorElement {
         self.state.borrow_mut().measure(proposal)
     }
 
-    fn arrange(&mut self, _: &mut Layout<'_>, _: ElementId, bounds: Rect, _: ProposedSize) {
-        self.state.borrow_mut().arranged(bounds);
+    fn arrange(&mut self, layout: &mut Layout<'_>, id: ElementId, bounds: Rect, _: ProposedSize) {
+        let mut state = self.state.borrow_mut();
+
+        state.arranged(bounds);
+
+        if state.pending_reveal {
+            layout.request_sync(id);
+        }
     }
 
     fn paint(&mut self, layout: &mut Layout<'_>, id: ElementId, list: &mut DisplayList) {
@@ -824,10 +1127,184 @@ impl ElementKind for EditorElement {
     }
 }
 
+/// Computes the selection binding write needed after an editor state change, if any.
+fn take_selection_update(
+    state: &mut FieldState,
+) -> Option<(Binding<TextSelection>, TextSelection)> {
+    let binding = state.selection_binding?;
+    let current = state.editor.text_selection();
+
+    if !state.has_synced_selection || state.last_synced_selection != current {
+        state.last_synced_selection = current;
+        state.has_synced_selection = true;
+
+        Some((binding, current))
+    } else {
+        None
+    }
+}
+
+/// Syncs text and selection bindings, refreshes layout, and optionally requests scroll-to-caret
+/// after an edit or caret movement.
+fn sync_after_edit(state: &Shared, reveal: bool) {
+    let (text, text_binding, sel_update, tree, id) = {
+        let mut state = state.borrow_mut();
+
+        state.restart_blink();
+        state.refresh_geometry();
+
+        if reveal {
+            state.pending_reveal = true;
+        }
+
+        let text = state
+            .editor
+            .take_dirty()
+            .then(|| state.editor.text().to_owned());
+        let sel_update = take_selection_update(&mut state);
+
+        (
+            text,
+            state.binding,
+            sel_update,
+            state.tree(),
+            state.editor_id,
+        )
+    };
+
+    if let Some(text) = text {
+        text_binding.set(text);
+    }
+
+    if let Some((sel_binding, sel)) = sel_update {
+        sel_binding.set(sel);
+    }
+
+    if let (Some(tree), Some(id)) = (tree, id) {
+        tree.invalidate_layout(id);
+    }
+}
+
+/// Builds the default right-click / Menu-key context menu for a text field or area.
+fn builtin_context_menu(state: Shared) -> View {
+    let (secure, read_only, has_selection, has_text, has_clipboard) = {
+        let state = state.borrow();
+        let secure = state.editor.is_secure();
+        let read_only = state.editor.is_read_only();
+        let has_selection = state.editor.has_selection();
+        let has_text = !state.editor.text().is_empty();
+        let has_clipboard = if read_only {
+            false
+        } else {
+            state.clipboard.text().is_some_and(|text| {
+                let non_empty = !text.is_empty();
+
+                if secure {
+                    wipe(text);
+                }
+
+                non_empty
+            })
+        };
+
+        (secure, read_only, has_selection, has_text, has_clipboard)
+    };
+    let shortcut_of = |role: MenuRole| {
+        standard_shortcut(role)
+            .map(|shortcut| shortcut_text(&shortcut))
+            .unwrap_or_default()
+    };
+
+    let mut menu = Menu::new();
+    let mut has_edit_items = false;
+
+    if !secure && !read_only {
+        let cut_state = state.clone();
+
+        menu = menu.child(
+            MenuItem::new("Cut", move || {
+                let changed = {
+                    let mut state = cut_state.borrow_mut();
+                    let clipboard = state.clipboard.clone();
+
+                    state.editor.cut(&clipboard)
+                };
+
+                if changed {
+                    sync_after_edit(&cut_state, true);
+                }
+            })
+            .shortcut(shortcut_of(MenuRole::Cut))
+            .into_view()
+            .disabled(!has_selection),
+        );
+        has_edit_items = true;
+    }
+
+    if !secure {
+        let copy_state = state.clone();
+
+        menu = menu.child(
+            MenuItem::new("Copy", move || {
+                let state = copy_state.borrow();
+                let clipboard = state.clipboard.clone();
+
+                state.editor.copy(&clipboard);
+            })
+            .shortcut(shortcut_of(MenuRole::Copy))
+            .into_view()
+            .disabled(!has_selection),
+        );
+        has_edit_items = true;
+    }
+
+    if !read_only {
+        let paste_state = state.clone();
+
+        menu = menu.child(
+            MenuItem::new("Paste", move || {
+                let changed = {
+                    let mut state = paste_state.borrow_mut();
+                    let clipboard = state.clipboard.clone();
+
+                    state.editor.paste(&clipboard)
+                };
+
+                if changed {
+                    sync_after_edit(&paste_state, true);
+                }
+            })
+            .shortcut(shortcut_of(MenuRole::Paste))
+            .into_view()
+            .disabled(!has_clipboard),
+        );
+        has_edit_items = true;
+    }
+
+    if has_edit_items {
+        menu = menu.child(Separator::horizontal());
+    }
+
+    let select_state = state;
+
+    menu = menu.child(
+        MenuItem::new("Select All", move || {
+            select_state.borrow_mut().editor.select_all();
+            sync_after_edit(&select_state, false);
+        })
+        .shortcut(shortcut_of(MenuRole::SelectAll))
+        .into_view()
+        .disabled(!has_text),
+    );
+
+    menu.into_view()
+}
+
 /// What the pointer and the keys do to a field.
 struct FieldHandler {
     state: Shared,
     runtime: Rc<FieldRuntime>,
+    menu: Rc<BuiltinMenu>,
     focused: State<bool>,
     hovered: State<bool>,
     touch: AxisDragTracker,
@@ -842,29 +1319,65 @@ impl FieldHandler {
         untrack(|| !environment.get::<DisabledKey>())
     }
 
-    /// What follows from an edit or a move: the app is told of new text, and what is shown is made
-    /// again, since the layout of the element does not know that the caret or the text moved.
-    fn after(&self) {
-        let (text, binding, tree, id) = {
-            let mut state = self.state.borrow_mut();
+    /// True if a user-supplied `.context_menu(...)` wraps this field, in which case the built-in
+    /// menu yields so right-clicks and Menu/Shift+F10 bubble to it.
+    fn has_outer_context_menu(&self) -> bool {
+        let (tree, field_id) = {
+            let state = self.state.borrow();
 
-            state.restart_blink();
-            state.refresh_geometry();
-
-            let text = state
-                .editor
-                .take_dirty()
-                .then(|| state.editor.text().to_owned());
-
-            (text, state.binding, state.tree(), state.editor_id)
+            (state.tree(), state.field_id)
         };
+        let (Some(tree), Some(field_id)) = (tree, field_id) else {
+            return false;
+        };
+        let mut above = tree.parent(field_id);
 
-        if let Some(text) = text {
-            binding.set(text);
+        while let Some(ancestor) = above {
+            if tree
+                .event_target(ancestor)
+                .is_some_and(|target| target.is_context_menu())
+            {
+                return true;
+            }
+
+            above = tree.parent(ancestor);
         }
 
-        if let (Some(tree), Some(id)) = (tree, id) {
-            tree.invalidate_layout(id);
+        false
+    }
+
+    fn context_menu_pointer(&self, event: &PointerEvent) -> EventResult {
+        if self.has_outer_context_menu() {
+            return EventResult::NONE;
+        }
+
+        if event.kind == PointerKind::Up {
+            let tree = self.state.borrow().tree();
+            let anchor = *self.menu.anchor.borrow();
+
+            if let (Some(tree), Some(anchor)) = (tree, anchor)
+                && let Some(at) = OpenedAt::pointer(&tree, anchor, event.location)
+            {
+                self.menu.show_at(at);
+            }
+        }
+
+        EventResult {
+            consumed: true,
+            cancellable: true,
+            ..EventResult::NONE
+        }
+    }
+
+    fn open_context_menu_below(&self) {
+        let tree = self.state.borrow().tree();
+        let anchor = *self.menu.anchor.borrow();
+
+        if let (Some(tree), Some(anchor)) = (tree, anchor)
+            && let Some(frame) = tree.frame(anchor)
+        {
+            self.menu
+                .show_at(OpenedAt::for_view(anchor, Point::new(0.0, frame.height)));
         }
     }
 }
@@ -881,6 +1394,10 @@ impl EventHandler for FieldHandler {
 
         if !self.enabled() {
             return EventResult::NONE;
+        }
+
+        if event.button == PointerButton::Right {
+            return self.context_menu_pointer(event);
         }
 
         if event.button != PointerButton::Left {
@@ -1019,7 +1536,7 @@ impl EventHandler for FieldHandler {
             }
         };
 
-        self.after();
+        sync_after_edit(&self.state, false);
 
         result
     }
@@ -1075,7 +1592,7 @@ impl EventHandler for FieldHandler {
         }
 
         self.focused.set(focused);
-        self.after();
+        sync_after_edit(&self.state, false);
 
         EventResult::NONE
     }
@@ -1093,6 +1610,18 @@ impl EventHandler for FieldHandler {
             return EventResult::consumed();
         }
 
+        let shift_f10 = event.key == Key::Function(10) && event.modifiers.shift;
+
+        if event.kind == KeyKind::Down && (event.key == Key::Menu || shift_f10) {
+            if self.has_outer_context_menu() {
+                return EventResult::NONE;
+            }
+
+            self.open_context_menu_below();
+
+            return EventResult::consumed();
+        }
+
         let outcome = {
             let mut state = self.state.borrow_mut();
             let clipboard = state.clipboard.clone();
@@ -1100,7 +1629,9 @@ impl EventHandler for FieldHandler {
             state.editor.key(event, &clipboard)
         };
 
-        self.after();
+        if outcome.redraw {
+            sync_after_edit(&self.state, true);
+        }
 
         if outcome.submit {
             let on_submit = self.runtime.on_submit.borrow().clone();
@@ -1118,7 +1649,7 @@ impl EventHandler for FieldHandler {
     }
 
     fn accepts_text_input(&self) -> bool {
-        true
+        !self.state.borrow().editor.is_read_only()
     }
 
     fn secure_text_input(&self) -> bool {
@@ -1130,16 +1661,19 @@ impl EventHandler for FieldHandler {
     }
 
     fn text_input(&mut self, event: &TextInputEvent) -> EventResult {
-        if !self.enabled() {
+        if !self.enabled() || self.state.borrow().editor.is_read_only() {
             return EventResult::NONE;
         }
 
-        self.state.borrow_mut().editor.text_input(event);
-        self.after();
+        let changed = self.state.borrow_mut().editor.text_input(event);
+
+        if changed {
+            sync_after_edit(&self.state, true);
+        }
 
         EventResult {
             consumed: true,
-            redraw: true,
+            redraw: changed,
             cancellable: false,
         }
     }
