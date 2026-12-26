@@ -34,10 +34,10 @@ use elg_media::PixelFormat;
 use elg_paint::{BlendMode, Color, ShapeStyle, UnitPoint};
 use elg_platform::{AccessRole, Key, PointerButton, TitleBar};
 use elg_ui::{
-    ColorScheme, ContentMode, DragAxis, FloatingAlignment, FloatingBoundary, FloatingEdge,
-    FloatingOverflow, Font, GesturePriority, IntoProp, PageTransition, PointerStyle, Prop,
-    ScrollAxes, ScrollSnapBehavior, TabPlacement, TextAlignment, ThemeBlur, ThemeColor,
-    TruncationMode, Weight, WindowControlsStyle,
+    ColorScheme, ContentMode, CoordinateSpace, DragAxis, FloatingAlignment, FloatingBoundary,
+    FloatingEdge, FloatingOverflow, Font, GesturePriority, LayoutAxes, PageTransition,
+    PointerStyle, Prop, ScrollAxes, ScrollSnapBehavior, TabPlacement, TextAlignment, ThemeBlur,
+    ThemeColor, TruncationMode, Weight, WindowControlsStyle,
 };
 
 /// `.name` in `elg!`: a value whose type is the name, spelled with [`chars`].
@@ -202,15 +202,20 @@ dots! {
         DragAxis => DragAxis::Horizontal,
         Edges => Edges::HORIZONTAL,
         ScrollAxes => ScrollAxes::Horizontal,
+        LayoutAxes => LayoutAxes::Horizontal,
     }
     vertical {
         Axis => Axis::Vertical,
         DragAxis => DragAxis::Vertical,
         Edges => Edges::VERTICAL,
         ScrollAxes => ScrollAxes::Vertical,
+        LayoutAxes => LayoutAxes::Vertical,
     }
     all { Edges => Edges::ALL }
-    both { ScrollAxes => ScrollAxes::Both }
+    both {
+        ScrollAxes => ScrollAxes::Both,
+        LayoutAxes => LayoutAxes::Both,
+    }
     paging { ScrollSnapBehavior => ScrollSnapBehavior::Paging }
     view_aligned { ScrollSnapBehavior => ScrollSnapBehavior::ViewAligned }
     // Also a number, so a length: `.frame(max_width: .infinity)`.
@@ -227,7 +232,12 @@ dots! {
     end { FloatingAlignment => FloatingAlignment::End, Key => Key::End }
     clamp { FloatingOverflow => FloatingOverflow::Clamp }
     flip { FloatingOverflow => FloatingOverflow::Flip }
-    window { FloatingBoundary => FloatingBoundary::Window, AccessRole => AccessRole::Window }
+    window {
+        FloatingBoundary => FloatingBoundary::Window,
+        AccessRole => AccessRole::Window,
+        CoordinateSpace => CoordinateSpace::Window,
+    }
+    local { CoordinateSpace => CoordinateSpace::Local }
     container { FloatingBoundary => FloatingBoundary::Container }
 
     // Navigation stacks.
@@ -475,6 +485,7 @@ dots! {
 
     // Existing blanket and reactive conversions, without new From implementations.
     namespaces {
+        Prop<f32> => [f32, ThemeBlur],
         Prop<Color> => [Color, ThemeColor],
         Prop<ShapeStyle> => [Color, ThemeColor],
         Prop<Font> => [Font],
@@ -491,16 +502,3 @@ impl elg_ui::Number for infinity {
         f32::INFINITY
     }
 }
-
-/// A blur radius of the theme as a number: `.backdrop_blur(.xl)`, where the radius is a length.
-macro_rules! blur_radii {
-    ($($name:ident),*) => {$(
-        impl IntoProp<f32> for $name {
-            fn into_prop(self) -> Prop<f32> {
-                ThemeBlur::from(self).into_prop()
-            }
-        }
-    )*};
-}
-
-blur_radii!(xs, sm, md, lg, xl, xxl, xxxl);
