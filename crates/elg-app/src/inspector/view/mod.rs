@@ -577,4 +577,250 @@ mod tests {
             "(step, height, rows made, rows a new window makes): rows are missing"
         );
     }
+
+    fn collect_scrolls(
+        commands: &[elg_render::display::Command],
+        out: &mut Vec<(elg_geometry::Rect, Point)>,
+    ) {
+        for command in commands {
+            match command {
+                elg_render::display::Command::Scroll(scroll) => {
+                    out.push((scroll.viewport, scroll.offset));
+                    collect_scrolls(&scroll.children, out);
+                }
+                elg_render::display::Command::Clip(clip) => collect_scrolls(&clip.children, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn deep_nested_view(depth: usize, leaf: &'static str) -> View {
+        let mut current = Text::new(leaf).into_view();
+
+        for level in 0..depth {
+            current = if level % 2 == 0 {
+                VStack::new().spacing(0).child(current).into_view()
+            } else {
+                HStack::new().spacing(0).child(current).into_view()
+            };
+        }
+
+        current
+    }
+
+    fn env_with_fonts() -> EnvironmentValues {
+        let mut env = EnvironmentValues::new();
+        env.set::<elg_ui::FontsKey>(Some(elg_ui::Fonts::bundled(
+            elg_text::FontLibrary::new(),
+            None,
+        )));
+
+        env
+    }
+
+    #[test]
+    fn deeply_nested_tree_rows_and_breadcrumbs_stay_single_line_and_scroll_horizontally() {
+        let env = env_with_fonts();
+        let target = TreeRef::new();
+        let shown = deep_nested_view(26, "DeepLeafTarget");
+        let target_mount = Mount::new(&target, &shown, env.clone());
+
+        lay_out(&target, target_mount.root());
+
+        let model = Model::new("Deep", InspectedTree::new(&target, target_mount.root()));
+        let rows = model.rows.get();
+        let leaf = rows
+            .iter()
+            .find(|row| row.info.detail == "DeepLeafTarget")
+            .expect("deep leaf row exists");
+
+        assert!(leaf.depth >= 25, "expected depth >= 25, got {}", leaf.depth);
+
+        let tool = TreeRef::new();
+        let content = view(&model);
+        let mount = Mount::new(&tool, &content, env);
+        let lay_out_at = |width: f32, height: f32| {
+            tool.place_settled(
+                mount.root(),
+                Point::default(),
+                ProposedSize {
+                    width: Some(width),
+                    height: Some(height),
+                },
+            );
+        };
+
+        lay_out_at(700.0, 520.0);
+
+        // Select the deepest leaf so the breadcrumb trail spans all 27 ancestors.
+        model.select(Some(leaf.id));
+        flush_effects();
+        lay_out_at(700.0, 520.0);
+
+        // Every visible label in the inspector (tree rows, badges, dimensions, breadcrumbs) must
+        // stay strictly single-line with no vertical wrapping.
+        let access = build_accessibility_tree(
+            &tool,
+            mount.root(),
+            "Inspector",
+            Size::new(700.0, 520.0),
+            None,
+        );
+        let wrapped: Vec<_> = access
+            .nodes
+            .iter()
+            .filter(|node| node.info.role == AccessRole::Label && node.bounds.height >= 24.0)
+            .map(|node| (node.info.label.clone(), node.bounds))
+            .collect();
+
+        assert!(
+            wrapped.is_empty(),
+            "labels wrapped vertically in deep tree / breadcrumbs: {wrapped:?}"
+        );
+
+        let mut scrolls = Vec::new();
+        collect_scrolls(&tool.paint(mount.root(), 1.0).commands, &mut scrolls);
+
+        // Tree list scroll view is tall; breadcrumb bar scroll view is compact and single-line.
+        let breadcrumb_scroll = scrolls
+            .iter()
+            .copied()
+            .find(|(viewport, _)| viewport.height < 40.0)
+            .expect("breadcrumb bar should be a horizontal scroll view");
+
+        assert!(
+            breadcrumb_scroll.0.height >= 20.0 && breadcrumb_scroll.0.height <= 34.0,
+            "breadcrumb bar height should stay single-line and bounded: {:?}",
+            breadcrumb_scroll.0
+        );
+        assert!(
+            model.breadcrumb_scroll.offset().x > 0.0,
+            "breadcrumb bar should auto-scroll horizontally to show the trailing selected element"
+        );
+        assert!(
+            (breadcrumb_scroll.1.x - model.breadcrumb_scroll.offset().x).abs() <= 1.0,
+            "painted breadcrumb offset {:?} should match position {:?}",
+            breadcrumb_scroll.1,
+            model.breadcrumb_scroll.offset()
+        );
+
+        // The selected trailing crumb ("Text") must be drawn inside the breadcrumb viewport.
+        let trailing_crumb = access
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.info.role == AccessRole::Label
+                    && node.info.label == "Text"
+                    && node.bounds.y >= breadcrumb_scroll.0.y - 1.0
+                    && node.bounds.max_y() <= breadcrumb_scroll.0.max_y() + 1.0
+            })
+            .max_by(|a, b| a.bounds.max_x().total_cmp(&b.bounds.max_x()))
+            .expect("trailing selected crumb should exist in breadcrumb bar");
+
+        assert!(
+            trailing_crumb.bounds.x >= breadcrumb_scroll.0.x - 1.0
+                && trailing_crumb.bounds.max_x() <= breadcrumb_scroll.0.max_x() + 1.0,
+            "trailing crumb {:?} should be visible inside breadcrumb viewport {:?}",
+            trailing_crumb.bounds,
+            breadcrumb_scroll.0
+        );
+
+        // The tree list itself scrolls horizontally to reveal deeply indented rows.
+        model
+            .scroll
+            .scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
+        lay_out_at(700.0, 520.0);
+
+        assert!(
+            model.scroll.offset().x > 0.0,
+            "deeply nested tree list should scroll horizontally, got {:?}",
+            model.scroll.offset()
+        );
+
+        // Selecting the root shrinks the breadcrumb trail back so its scroll offset resets to 0.
+        model.select(Some(rows[0].id));
+        flush_effects();
+        lay_out_at(700.0, 520.0);
+
+        assert_eq!(model.breadcrumb_scroll.offset().x, 0.0);
+    }
+
+    #[test]
+    fn shallow_tree_rows_fill_viewport_width_without_horizontal_scroll_and_follow_resizes() {
+        let env = env_with_fonts();
+        let target = TreeRef::new();
+        let shown = VStack::new()
+            .child(Text::new("Hello"))
+            .child(Text::new("World"))
+            .into_view();
+        let target_mount = Mount::new(&target, &shown, env.clone());
+
+        lay_out(&target, target_mount.root());
+
+        let model = Model::new("Shallow", InspectedTree::new(&target, target_mount.root()));
+        let rows = model.rows.get();
+        let tool = TreeRef::new();
+        let content = view(&model);
+        let mount = Mount::new(&tool, &content, env);
+
+        let lay_out_at = |width: f32| {
+            tool.place_settled(
+                mount.root(),
+                Point::default(),
+                ProposedSize {
+                    width: Some(width),
+                    height: Some(560.0),
+                },
+            );
+        };
+
+        model.select(Some(rows[1].id));
+        flush_effects();
+        lay_out_at(860.0);
+
+        // Shallow tree fits in the pane so horizontal scrolling stays at 0.
+        model
+            .scroll
+            .scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
+        lay_out_at(860.0);
+        assert_eq!(model.scroll.offset().x, 0.0);
+
+        // Widening the inspector stretches the row highlight with the pane without introducing
+        // horizontal overflow.
+        let widest_mark = |tree: &TreeRef| -> f32 {
+            fn collect(
+                commands: &[elg_render::display::Command],
+                out: &mut Vec<elg_geometry::Rect>,
+            ) {
+                for command in commands {
+                    match command {
+                        elg_render::display::Command::Rect(rect) => out.push(rect.rect),
+                        elg_render::display::Command::Scroll(scroll) => {
+                            collect(&scroll.children, out)
+                        }
+                        elg_render::display::Command::Clip(clip) => collect(&clip.children, out),
+                        _ => {}
+                    }
+                }
+            }
+
+            let mut rects = Vec::new();
+            collect(&tree.paint(mount.root(), 1.0).commands, &mut rects);
+            rects
+                .into_iter()
+                .filter(|r| r.height >= 14.0 && r.height < 40.0)
+                .map(|r| r.width)
+                .fold(0.0_f32, f32::max)
+        };
+
+        let at_860 = widest_mark(&tool);
+        lay_out_at(1120.0);
+        let at_1120 = widest_mark(&tool);
+
+        assert!(
+            at_1120 > at_860 + 100.0,
+            "row mark should expand with the viewport on resize ({at_860} -> {at_1120})"
+        );
+        assert_eq!(model.scroll.offset().x, 0.0);
+    }
 }

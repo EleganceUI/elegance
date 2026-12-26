@@ -2,15 +2,87 @@
 //! tree with inline badges and bidirectional hover highlights, and bottom breadcrumb bar.
 
 use super::super::model::{Model, TreeFilter, filtered_visible_rows};
-use elg_geometry::{Alignment, EdgeInsets};
+use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Point, ProposedSize, Rect, Size};
 use elg_paint::Color;
 use elg_reactive::Computed;
 use elg_ui::{
     DecorationExt, EffectsExt, EventExt, Font, ForEach, HStack, InspectBadges, InspectRow,
-    IntoView, LazyVStack, Rectangle, ScrollView, Shape, Spacer, Text, TextField, ThemeColor,
-    VStack, View, ViewExt, Weight,
+    IntoView, Layout, LayoutChild, LayoutModifier, LazyVStack, Rectangle, ScrollAxes, ScrollView,
+    Shape, Spacer, Text, TextField, ThemeColor, VStack, View, ViewExt, Weight,
 };
+use std::cell::Cell;
 use std::rc::Rc;
+
+/// Records the width of the tree scroll view so its inner content can stay at least as wide as the
+/// viewport for shallow trees while expanding horizontally for deeply nested rows.
+struct TrackViewportWidth(Rc<Cell<f32>>);
+
+impl LayoutModifier for TrackViewportWidth {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        other
+            .downcast_ref::<Self>()
+            .is_some_and(|other| Rc::ptr_eq(&self.0, &other.0))
+    }
+
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        content.size_that_fits(layout, proposal)
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        self.0.set(bounds.width);
+        content.place(layout, Point::new(bounds.x, bounds.y), proposal);
+    }
+}
+
+/// Keeps the scrollable tree list at least as wide as its viewport so row selection highlights and
+/// trailing dimensions align across the pane on shallow trees without constraining deep rows.
+struct MinViewportWidth(Rc<Cell<f32>>);
+
+impl LayoutModifier for MinViewportWidth {
+    fn same_as(&self, other: &dyn std::any::Any) -> bool {
+        other
+            .downcast_ref::<Self>()
+            .is_some_and(|other| Rc::ptr_eq(&self.0, &other.0))
+    }
+
+    fn size_that_fits(
+        &self,
+        layout: &mut Layout<'_>,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) -> Size {
+        let natural = content.size_that_fits(layout, proposal);
+        let min_width = self.0.get();
+
+        Size::new(natural.width.max(min_width), natural.height)
+    }
+
+    fn place(
+        &self,
+        layout: &mut Layout<'_>,
+        bounds: Rect,
+        proposal: ProposedSize,
+        content: LayoutChild,
+    ) {
+        let offer = ProposedSize {
+            width: Some(bounds.width),
+            height: proposal.height,
+        };
+
+        content.place(layout, Point::new(bounds.x, bounds.y), offer);
+    }
+}
 
 /// Builds the element tree pane: search + filter bar, virtualized tree list, and breadcrumb bar.
 pub(super) fn tree_pane(model: &Rc<Model>) -> View {
@@ -65,6 +137,7 @@ pub(super) fn tree_pane(model: &Rc<Model>) -> View {
     let list = {
         let scroll = model.scroll.clone();
         let model = model.clone();
+        let viewport_width = Rc::new(Cell::new(0.0_f32));
 
         ScrollView::new(
             LazyVStack::new(ForEach::new(
@@ -72,9 +145,15 @@ pub(super) fn tree_pane(model: &Rc<Model>) -> View {
                 |row: &InspectRow| row.key,
                 move |row: &InspectRow| tree_row(&model, row),
             ))
-            .spacing(0),
+            .spacing(0)
+            .alignment(HorizontalAlignment::Leading)
+            .into_view()
+            .layout_modifier(MinViewportWidth(viewport_width.clone())),
         )
+        .axes(ScrollAxes::Both)
         .position(scroll)
+        .into_view()
+        .layout_modifier(TrackViewportWidth(viewport_width))
     };
 
     VStack::new()
@@ -139,26 +218,32 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
                 "▾".to_owned()
             }
         })
+        .line_limit(1)
         .into_view()
         .on_click(move |_| model.toggle(id))
     } else {
-        Text::new(" ").into_view()
+        Text::new(" ").line_limit(1).into_view()
     };
 
     let size = row.frame.map_or_else(String::new, |frame| {
         format!("{:.0} × {:.0}", frame.width, frame.height)
     });
 
-    let mut line = HStack::new()
-        .spacing(5)
-        .child(fold.frame(12, 14))
-        .child(Text::new(row.info.name.clone()).font(Font::platform(12.0, Weight::Semibold)));
+    let mut line = HStack::new().spacing(5).child(fold.frame(12, 14)).child(
+        Text::new(row.info.name.clone())
+            .font(Font::platform(12.0, Weight::Semibold))
+            .line_limit(1)
+            .into_view()
+            .fixed_size_axes(true, false),
+    );
 
     if !row.info.detail.is_empty() {
         line = line.child(
             Text::new(row.info.detail.clone())
                 .line_limit(1)
-                .foreground_style(ThemeColor::Secondary),
+                .foreground_style(ThemeColor::Secondary)
+                .into_view()
+                .fixed_size_axes(true, false),
         );
     }
 
@@ -171,7 +256,10 @@ fn tree_row(model: &Rc<Model>, row: &InspectRow) -> View {
         .child(
             Text::new(size)
                 .font(Font::platform(11.0, Weight::Regular))
-                .foreground_style(ThemeColor::Tertiary),
+                .foreground_style(ThemeColor::Tertiary)
+                .line_limit(1)
+                .into_view()
+                .fixed_size_axes(true, false),
         )
         .into_view()
         .padding_insets(EdgeInsets {
@@ -252,7 +340,9 @@ fn badge_chip(label: &'static str, color: Color) -> View {
     Text::new(label)
         .font(Font::platform(10.0, Weight::Medium))
         .foreground_style(color)
+        .line_limit(1)
         .into_view()
+        .fixed_size_axes(true, false)
         .padding_with(|p| p.horizontal(4).vertical(1))
         .background_in(color.with_opacity(0.16), Shape::rounded_rectangle(3.0))
 }
@@ -266,47 +356,63 @@ fn breadcrumbs_bar(model: &Rc<Model>) -> View {
                 .breadcrumbs()
                 .into_iter()
                 .enumerate()
+                .map(|(idx, (id, name))| (id, idx > 0, name))
                 .collect::<Vec<_>>()
         })
     };
 
     let items = {
         let model = model.clone();
-        HStack::new()
-            .spacing(4)
-            .child(ForEach::new(
-                crumbs,
-                |(idx, _): &(usize, (elg_ui::ElementId, String))| *idx as i64,
-                move |(idx, (id, name)): &(usize, (elg_ui::ElementId, String))| {
-                    let id = *id;
-                    let click = {
-                        let model = model.clone();
-                        move |_: &elg_ui::ClickEvent| {
-                            model.reveal(id);
-                            model.select(Some(id));
-                        }
-                    };
-                    let mut row = HStack::new().spacing(4);
-                    if *idx > 0 {
-                        row = row.child(Text::new("›").foreground_style(ThemeColor::Tertiary));
+        HStack::new().spacing(4).child(ForEach::new(
+            crumbs,
+            |(id, _, _): &(elg_ui::ElementId, bool, String)| *id,
+            move |(id, has_sep, name): &(elg_ui::ElementId, bool, String)| {
+                let id = *id;
+                let click = {
+                    let model = model.clone();
+                    move |_: &elg_ui::ClickEvent| {
+                        model.reveal(id);
+                        model.select(Some(id));
                     }
-                    row.child(
-                        Text::new(name.clone())
-                            .font(Font::platform(11.0, Weight::Medium))
-                            .foreground_style(ThemeColor::Secondary)
+                };
+                let mut row = HStack::new().spacing(4);
+                if *has_sep {
+                    row = row.child(
+                        Text::new("›")
+                            .line_limit(1)
+                            .foreground_style(ThemeColor::Tertiary)
                             .into_view()
-                            .padding_with(|p| p.horizontal(3).vertical(1))
-                            .content_shape(Rectangle)
-                            .on_click(click),
-                    )
-                },
-            ))
-            .child(Spacer::new())
+                            .fixed_size_axes(true, false),
+                    );
+                }
+                row.child(
+                    Text::new(name.clone())
+                        .font(Font::platform(11.0, Weight::Medium))
+                        .foreground_style(ThemeColor::Secondary)
+                        .line_limit(1)
+                        .into_view()
+                        .fixed_size_axes(true, false)
+                        .padding_with(|p| p.horizontal(3).vertical(1))
+                        .content_shape(Rectangle)
+                        .on_click(click),
+                )
+            },
+        ))
     };
 
-    items
-        .into_view()
-        .padding_with(|p| p.horizontal(8).vertical(4))
-        .frame_with(|o| o.min_height(22).alignment(Alignment::LEADING))
-        .background_in(ThemeColor::Surface, Shape::rounded_rectangle(6.0))
+    ScrollView::new(
+        items
+            .into_view()
+            .padding_with(|p| p.horizontal(8).vertical(4)),
+    )
+    .axes(ScrollAxes::Horizontal)
+    .position(model.breadcrumb_scroll.clone())
+    .into_view()
+    .fixed_size_axes(false, true)
+    .frame_with(|o| {
+        o.min_height(24)
+            .max_width(f32::INFINITY)
+            .alignment(Alignment::LEADING)
+    })
+    .background_in(ThemeColor::Surface, Shape::rounded_rectangle(6.0))
 }
