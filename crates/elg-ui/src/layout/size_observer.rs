@@ -5,12 +5,12 @@ use crate::events::callback;
 use crate::tree::{ElementId, TreeRef};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::PixelSize;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// What one mount of an observed view remembers: what to tell, and what it last told.
 pub(crate) struct SizeObserver {
-    action: Rc<dyn Fn(PixelSize)>,
+    action: RefCell<Rc<dyn Fn(PixelSize)>>,
     last: Cell<Option<PixelSize>>,
 }
 
@@ -22,7 +22,7 @@ impl SizeObserver {
             return None;
         }
 
-        let action = self.action.clone();
+        let action = self.action.borrow().clone();
 
         Some(Box::new(move || action(size)))
     }
@@ -53,19 +53,63 @@ struct Observed {
     action: Rc<dyn Fn(PixelSize)>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the observer of the size, and update the content. Until then
-// it is made again where its view changes.
 impl ViewNode for Observed {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = self.content.lower(context);
         let observer = Rc::new(SizeObserver {
-            action: self.action.clone(),
+            action: RefCell::new(self.action.clone()),
             last: Cell::new(None),
         });
 
-        context.tree().register_size_observer(id, observer);
+        context.tree().register_size_observer(id, observer.clone());
+        context.tree().add_component(id, observer);
 
         id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Observed>()) else {
+            return UpdateOutcome::Failed;
+        };
+
+        let Some(observer) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<SizeObserver>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        match self
+            .content
+            .update_outcome(&old.content, id, depth + 1, context)
+        {
+            UpdateOutcome::Updated => {
+                *observer.action.borrow_mut() = self.action.clone();
+
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                *observer.action.borrow_mut() = self.action.clone();
+                context.tree().move_size_observer(id, made, &observer);
+                context.tree().add_component(made, observer);
+
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 

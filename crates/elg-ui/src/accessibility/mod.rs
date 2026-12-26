@@ -631,9 +631,11 @@ struct AccessibilityNode {
     spec: AccessibilitySpec,
 }
 
-// TODO(update): update in place (`ViewNode::update`): give the element the new accessibility settings, and update the
-// content. Until then it is made again where its view changes.
 impl ViewNode for AccessibilityNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(AccessibilityElement {
             spec: self
@@ -641,11 +643,44 @@ impl ViewNode for AccessibilityNode {
                 .clone()
                 .in_environment(context.environment().clone()),
         });
-        let content = self.content.lower(context);
+
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
 
         context.tree().attach(id, content);
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<AccessibilityNode>())
+        else {
+            return false;
+        };
+
+        let spec = self
+            .spec
+            .clone()
+            .in_environment(context.environment().clone());
+        let updated = context
+            .tree()
+            .update_kind::<AccessibilityElement>(id, |element| {
+                element.spec = spec;
+
+                crate::tree::Change::None
+            })
+            .is_some();
+
+        updated && crate::view::update::update_only_child(&self.content, &old.content, id, context)
     }
 }
 

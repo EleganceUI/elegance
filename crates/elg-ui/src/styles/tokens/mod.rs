@@ -567,23 +567,45 @@ impl EnvironmentValues {
     }
 }
 
+struct SharedTokensSlot {
+    set: Rc<std::cell::RefCell<Prop<TokenSet>>>,
+    outside: Rc<std::cell::RefCell<EnvironmentValues>>,
+    environment: EnvironmentValues,
+    tokens: Computed<Tokens>,
+    swapped: elg_reactive::State<u64>,
+}
+
 struct Replaced {
     content: View,
     set: Prop<TokenSet>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the view that the token stands for. Until then it is made
-// again where its view changes.
 impl ViewNode for Replaced {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let mut environment = context.environment().clone();
-        let outside = context.environment().clone();
-        let set = self.set.clone();
+        let set = Rc::new(std::cell::RefCell::new(self.set.clone()));
+        let outside = Rc::new(std::cell::RefCell::new(context.environment().clone()));
+        let swapped = elg_reactive::State::new(0_u64);
 
         // What the tokens are follows what is above and the set, which may follow state. It is
         // worked out when they change, and not at each read.
-        let tokens =
-            Computed::new(move || outside.get::<TokensKey>().replaced_by(&set.get(&outside)));
+        let tokens = {
+            let (set, outside) = (set.clone(), outside.clone());
+
+            Computed::new(move || {
+                swapped.get();
+
+                let outside = outside.borrow();
+
+                outside
+                    .get::<TokensKey>()
+                    .replaced_by(&set.borrow().get(&outside))
+            })
+        };
 
         // What is wrong with the tokens is said where the view is built, and not at the first
         // read. A set that follows state and is wrong later is said where it is read.
@@ -591,7 +613,58 @@ impl ViewNode for Replaced {
 
         environment.set::<TokensKey>(Prop::from_fn(move || tokens.get()));
 
-        self.content.lower(&context.with_environment(environment))
+        let id = self
+            .content
+            .lower(&context.with_environment(environment.clone()));
+        let shared = Rc::new(SharedTokensSlot {
+            set,
+            outside,
+            environment,
+            tokens,
+            swapped,
+        });
+
+        context.tree().add_component(id, shared);
+
+        id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Replaced>()) else {
+            return UpdateOutcome::Failed;
+        };
+
+        let Some(slot) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<SharedTokensSlot>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        *slot.set.borrow_mut() = self.set.clone();
+        *slot.outside.borrow_mut() = context.environment().clone();
+        slot.swapped.set(slot.swapped.peek() + 1);
+        untrack(|| slot.tokens.get());
+
+        let child_ctx = context.with_environment(slot.environment.clone());
+        let outcome = self
+            .content
+            .update_outcome(&old.content, id, depth + 1, &child_ctx);
+
+        if let UpdateOutcome::Replaced(made) = outcome {
+            context.tree().add_component(made, slot);
+        }
+
+        outcome
     }
 }
 

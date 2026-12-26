@@ -5,24 +5,27 @@ use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::{IntoProp, Prop};
 use crate::events::callback;
 use crate::events::event_element::{
-    DisabledKey, HoverDelayKey, InControlKey, PointerStyleGivenKey, handled, handled_marking,
-    handled_then, handler_ref,
+    DisabledKey, EventElement, HoverDelayKey, InControlKey, PointerStyleGivenKey, handled,
+    handled_marking, handler_ref,
 };
 use crate::events::focus::{FocusKey, FocusScopeHandler};
+use crate::events::focus_ring::Ring;
 use crate::events::gestures::{
     DragEvent, DragGesture, Gesture, LongPressGesture, MagnifyGesture, RotateGesture,
     TwoFingerDoubleTapGesture,
 };
+use crate::events::target::EventBinding;
 use crate::events::{
     ClickEvent, ClickOptions, EventHandler, EventPhase, EventResult, FocusRole, GestureOptions,
     HoverDelay, KeyEvent, KeyKind, MagnifyEvent, PointerEvent, PointerKind, PointerStyle,
     RotateEvent, ScrollEvent, TextInputEvent, contains,
 };
-use crate::tree::ElementId;
-use crate::view::{IntoView, LowerContext, View};
+use crate::tree::{Change, ElementId};
+use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Point, Rect};
 use elg_platform::{Key, Modifiers, PointerButton};
-use elg_reactive::{Binding, effect, untrack};
+use elg_reactive::{Binding, State, effect, untrack};
+use std::cell::Cell;
 use std::rc::Rc;
 
 fn mark_in_control(environment: &mut EnvironmentValues) {
@@ -95,6 +98,24 @@ impl EventHandler for ClickHandler {
             _ => EventResult::NONE,
         }
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+        self.options = other.options;
+
+        true
+    }
 }
 
 struct HoverHandler {
@@ -112,6 +133,24 @@ impl EventHandler for HoverHandler {
     fn hover_delay(&self) -> Option<HoverDelay> {
         self.delay
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+        self.delay = other.delay;
+
+        true
+    }
 }
 
 struct KeyHandler {
@@ -127,6 +166,24 @@ impl EventHandler for KeyHandler {
     fn phase(&self) -> EventPhase {
         self.phase
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+        self.phase = other.phase;
+
+        true
+    }
 }
 
 struct KeepsFocusHandler;
@@ -134,6 +191,16 @@ struct KeepsFocusHandler;
 impl EventHandler for KeepsFocusHandler {
     fn focus_role(&self) -> FocusRole {
         FocusRole::KeepsOnPress
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        other
+            .as_any_handler()
+            .is_some_and(|other| other.is::<Self>())
     }
 }
 
@@ -150,6 +217,23 @@ impl EventHandler for CommandHandler {
     fn command(&mut self, command: &str) -> EventResult {
         EventResult::consumed_if((self.action)(command))
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+
+        true
+    }
 }
 
 /// Says what contexts of the keymap know a view by.
@@ -162,6 +246,24 @@ impl EventHandler for KeyContextHandler {
     fn key_context(&self) -> Option<String> {
         Some(untrack(|| self.words.get(&self.environment)))
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.words = other.words.clone();
+        self.environment = other.environment.clone();
+
+        true
+    }
 }
 
 struct PlainShortcutsHandler {
@@ -172,6 +274,24 @@ struct PlainShortcutsHandler {
 impl EventHandler for PlainShortcutsHandler {
     fn plain_shortcuts(&self) -> Option<bool> {
         Some(untrack(|| self.on.get(&self.environment)))
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.on = other.on.clone();
+        self.environment = other.environment.clone();
+
+        true
     }
 }
 
@@ -193,6 +313,24 @@ impl EventHandler for PointerHandler {
     fn phase(&self) -> EventPhase {
         self.phase
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+        self.phase = other.phase;
+
+        true
+    }
 }
 
 struct ScrollHandler {
@@ -212,6 +350,24 @@ impl EventHandler for ScrollHandler {
 
     fn phase(&self) -> EventPhase {
         self.phase
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+        self.phase = other.phase;
+
+        true
     }
 }
 
@@ -237,6 +393,24 @@ impl EventHandler for TextInputHandler {
     fn text_input(&mut self, event: &TextInputEvent) -> EventResult {
         EventResult::consumed_if((self.action)(event))
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+        self.phase = other.phase;
+
+        true
+    }
 }
 
 struct PointerStyleHandler {
@@ -249,6 +423,24 @@ impl EventHandler for PointerStyleHandler {
     /// the next event.
     fn pointer_style(&self, _location: Point) -> PointerStyle {
         untrack(|| self.style.get(&self.environment))
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.style = other.style.clone();
+        self.environment = other.environment.clone();
+
+        true
     }
 }
 
@@ -268,6 +460,23 @@ impl EventHandler for FocusableHandler {
             FocusRole::Blocks
         }
     }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.focusable = other.focusable;
+
+        true
+    }
 }
 
 struct WindowDragHandler {
@@ -281,6 +490,23 @@ impl EventHandler for WindowDragHandler {
 
     fn drags_window(&self) -> bool {
         self.enabled
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.enabled = other.enabled;
+
+        true
     }
 }
 
@@ -352,6 +578,24 @@ impl EventHandler for ActivateHandler {
 
     fn focusable(&self) -> bool {
         self.enabled()
+    }
+
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn update_from(&mut self, other: &dyn EventHandler) -> bool {
+        let Some(other) = other
+            .as_any_handler()
+            .and_then(|other| other.downcast_ref::<Self>())
+        else {
+            return false;
+        };
+
+        self.action = other.action.clone();
+        self.environment = other.environment.clone();
+
+        true
     }
 }
 
@@ -558,11 +802,10 @@ pub trait EventExt: IntoView + Sized {
     /// is a stop of its own only when nothing inside it is. It does nothing where the window has
     /// no focus.
     fn focused(self, is_focused: Binding<bool>) -> View {
-        handled_then(
-            self,
-            |_| handler_ref(FocusScopeHandler),
-            move |context, id| follow_focus(context, id, is_focused),
-        )
+        View::new(FocusedNode {
+            content: self.into_view(),
+            is_focused,
+        })
     }
 
     /// A view with a handler of your own, made for each mount.
@@ -719,19 +962,162 @@ fn hovering(
     })
 }
 
-/// Ties `is_focused` to whether focus is inside the element, both ways.
-fn follow_focus(context: &LowerContext, id: ElementId, is_focused: Binding<bool>) {
+struct FocusedShared {
+    binding: Cell<Binding<bool>>,
+    swapped: State<u64>,
+}
+
+struct FocusedNode {
+    content: View,
+    is_focused: Binding<bool>,
+}
+
+impl ViewNode for FocusedNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let focus = untrack(|| Ring::focus_of(context.environment()));
+        let id = context.tree().insert(EventElement {
+            binding: EventBinding {
+                handler: handler_ref(FocusScopeHandler),
+                enabled: true,
+                filtered: true,
+                environment: context.environment().clone(),
+            },
+            focus: focus
+                .clone()
+                .map(|focus| (focus, untrack(|| Ring::of(context.environment())))),
+        });
+
+        if focus.is_some() {
+            context.bind_as(
+                id,
+                "ring",
+                Ring::prop(),
+                |element: &mut EventElement, ring| match &mut element.focus {
+                    Some((_, current)) if *current != ring => {
+                        *current = ring;
+
+                        Change::Paint
+                    }
+                    _ => Change::None,
+                },
+            );
+        }
+
+        context.bind_as(
+            id,
+            "enabled",
+            Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+            |element: &mut EventElement, enabled| {
+                element.binding.enabled = enabled;
+
+                Change::None
+            },
+        );
+
+        crate::view::update::watch_owned_children(context, id);
+
+        let content = self.content.lower_owned(context);
+
+        context.tree().attach(id, content);
+
+        let shared = Rc::new(FocusedShared {
+            binding: Cell::new(self.is_focused),
+            swapped: State::new(0),
+        });
+
+        context.tree().keep_binding(id, "focused", shared.clone());
+        follow_focus(context, id, shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<FocusedNode>())
+        else {
+            return false;
+        };
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "focused")
+            .and_then(|shared| shared.downcast::<FocusedShared>().ok())
+        else {
+            return false;
+        };
+
+        let new_focus = untrack(|| Ring::focus_of(context.environment()));
+        let matched = context
+            .tree()
+            .with_kind_mut(id, |element: &mut EventElement| {
+                if element.focus.is_some() != new_focus.is_some() {
+                    return false;
+                }
+
+                element.binding.environment = context.environment().clone();
+                if let (Some((current_focus, _)), Some(next_focus)) =
+                    (&mut element.focus, new_focus.clone())
+                {
+                    *current_focus = next_focus;
+                }
+
+                true
+            })
+            .unwrap_or(false);
+
+        if !matched {
+            return false;
+        }
+
+        let mut ok = true;
+
+        if new_focus.is_some() {
+            ok &= context.rebind::<EventElement, Ring>(id, "ring", Ring::prop());
+        }
+        ok &= context.rebind::<EventElement, bool>(
+            id,
+            "enabled",
+            Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+        );
+
+        if !ok {
+            return false;
+        }
+
+        shared.binding.set(self.is_focused);
+        shared.swapped.set(shared.swapped.peek() + 1);
+
+        crate::view::update::update_only_child(&self.content, &old.content, id, context)
+    }
+}
+
+/// Ties `shared.binding` to whether focus is inside the element, both ways.
+fn follow_focus(context: &LowerContext, id: ElementId, shared: Rc<FocusedShared>) {
     let Some(focus) = untrack(|| context.environment().get::<FocusKey>()) else {
         return;
     };
     let tree = context.tree().downgrade();
+    let watch_shared = shared.clone();
 
-    focus.watch(id, move |within| is_focused.set(within));
+    focus.watch(id, move |within| watch_shared.binding.get().set(within));
 
     // The focus manager has the new focus before it says so, so the write that a change of focus
     // makes finds nothing to do here.
     effect(move || {
-        let wanted = is_focused.get();
+        shared.swapped.get();
+
+        let wanted = shared.binding.get().get();
         let within = focus.contains_focus(id);
 
         if wanted == within {

@@ -29,6 +29,8 @@ impl LayoutChild {
     }
 }
 
+struct LayoutValueSlot;
+
 struct LayoutValueNode {
     content: View,
     name: &'static str,
@@ -36,17 +38,72 @@ struct LayoutValueNode {
     value: Rc<dyn Any>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the value told to the layout, and update the content.
-// Until then it is made again where its view changes.
 impl ViewNode for LayoutValueNode {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = self.content.lower(context);
 
         context
             .tree()
             .set_layout_value(id, self.name, (self.kind, self.value.clone()));
+        context.tree().add_component(id, Rc::new(LayoutValueSlot));
 
         id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<LayoutValueNode>())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        let Some(slot) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|slot| slot.downcast::<LayoutValueSlot>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        match self
+            .content
+            .update_outcome(&old.content, id, depth + 1, context)
+        {
+            UpdateOutcome::Updated => {
+                if old.name != self.name || old.kind != self.kind {
+                    context.tree().remove_layout_value(id, old.name, old.kind);
+                }
+                context
+                    .tree()
+                    .set_layout_value(id, self.name, (self.kind, self.value.clone()));
+                context.tree().invalidate_layout(id);
+
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                context
+                    .tree()
+                    .set_layout_value(made, self.name, (self.kind, self.value.clone()));
+                context.tree().add_component(made, slot);
+                context.tree().invalidate_layout(made);
+
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 

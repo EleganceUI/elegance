@@ -209,6 +209,23 @@ pub trait ViewNode {
     ) -> bool {
         false
     }
+
+    /// Like [`update`](Self::update), distinguishing a transparent or component view that rebuilt
+    /// its root element while preserving kept state from a full fallback.
+    #[doc(hidden)]
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        if self.update(old, id, depth, context) {
+            crate::view::update::UpdateOutcome::Updated
+        } else {
+            crate::view::update::UpdateOutcome::Failed
+        }
+    }
 }
 
 /// An immutable description of what to show. Cheap to copy and to mount any number of times.
@@ -403,7 +420,7 @@ pub(crate) struct Deferred {
 }
 
 /// What a mounted body keeps to run again: its fields end in their order, the effects of the elements first.
-struct BodyMount {
+pub(crate) struct BodyMount {
     /// Owns the effects of the elements that the body's view made.
     elements: RefCell<Scope>,
     /// Owns what the last run of the body made, which the view it made reads.
@@ -414,47 +431,62 @@ struct BodyMount {
     view: RefCell<View>,
 }
 
-impl Deferred {
-    /// Runs the body, in a scope of its own, with its states kept in `kept`: none where it throws.
-    fn run(&self, kept: &KeptStates) -> Option<(Scope, View)> {
+impl BodyMount {
+    /// Runs `body` in a fresh scope with `kept` states; returns `None` if it threw.
+    fn run(kept: &KeptStates, body: impl FnOnce() -> View) -> Option<(Scope, View)> {
         let scope = Scope::new();
         let mut built = None;
 
         // The states are kept inside what catches a throw, so that a body that throws forgets none.
         scope.run(|| {
             run_app_code(AppCode::Body, || {
-                built = Some(kept.run(|| (self.body)()));
+                built = Some(kept.run(body));
             })
         });
 
         built.map(|view| (scope, view))
     }
 
-    /// Whether `other` is a body of the same component, whose elements this body can update.
-    fn of_same_component(&self, other: &Deferred) -> bool {
-        match (&self.compared, &other.compared) {
-            (Some(one), Some(other)) => {
-                one.value.as_ref().type_id() == other.value.as_ref().type_id()
-            }
-            (None, None) => self.body_type.is_some() && self.body_type == other.body_type,
-            _ => false,
+    /// Lowers a component or view-modifier body, attaching a `BodyMount` to the resulting element.
+    pub(crate) fn lower_body(context: &LowerContext, body: impl FnOnce() -> View) -> ElementId {
+        if !has_scope() {
+            throw_usage("a view is mounted inside a scope that owns what it makes");
         }
+
+        // The body's own: what it makes ends with them, and they end with the scope above.
+        let kept = KeptStates::new();
+
+        let Some((run, view)) = Self::run(&kept, body) else {
+            // The body threw: what it made is gone with its scope, and a stand-in is shown.
+            return context.tree.insert(BodyFailed);
+        };
+
+        let elements = Scope::new();
+        let id = elements.run(|| view.lower(context));
+        let mount = Rc::new(BodyMount {
+            elements: RefCell::new(elements),
+            run: RefCell::new(run),
+            kept,
+            view: RefCell::new(view),
+        });
+
+        context
+            .tree
+            .add_component(id, Rc::new(Rc::downgrade(&mount)));
+        on_scope_end(move || drop(mount));
+
+        id
     }
 
-    /// Runs the body again with its kept states, updating in place or building a replacement root
-    /// element while preserving `KeptStates` and without re-running the body.
-    pub(crate) fn update_outcome(
-        &self,
-        old: &Deferred,
+    /// Runs `body` again with its kept states, updating `id` in place or returning a replacement
+    /// root element while preserving `KeptStates`.
+    pub(crate) fn update_body(
         id: ElementId,
         depth: usize,
         context: &LowerContext,
+        body: impl FnOnce() -> View,
     ) -> crate::view::update::UpdateOutcome {
         use crate::view::update::UpdateOutcome;
-
-        if !self.of_same_component(old) {
-            return UpdateOutcome::Failed;
-        }
 
         let Some(mount) = context
             .tree
@@ -465,7 +497,7 @@ impl Deferred {
             return UpdateOutcome::Failed;
         };
 
-        let Some((run, view)) = self.run(&mount.kept) else {
+        let Some((run, view)) = Self::run(&mount.kept, body) else {
             let made = context.tree.insert(BodyFailed);
             let old_elements = mount.elements.replace(Scope::new());
             let old_run = mount.run.replace(Scope::new());
@@ -528,6 +560,19 @@ impl Deferred {
     }
 }
 
+impl Deferred {
+    /// Whether `other` is a body of the same component, whose elements this body can update.
+    fn of_same_component(&self, other: &Deferred) -> bool {
+        match (&self.compared, &other.compared) {
+            (Some(one), Some(other)) => {
+                one.value.as_ref().type_id() == other.value.as_ref().type_id()
+            }
+            (None, None) => self.body_type.is_some() && self.body_type == other.body_type,
+            _ => false,
+        }
+    }
+}
+
 impl ViewNode for Deferred {
     fn same_as(&self, other: &dyn ViewNode) -> bool {
         let other = other
@@ -548,33 +593,7 @@ impl ViewNode for Deferred {
     }
 
     fn lower(&self, context: &LowerContext) -> ElementId {
-        if !has_scope() {
-            throw_usage("a view is mounted inside a scope that owns what it makes");
-        }
-
-        // The body's own: what it makes ends with them, and they end with the scope above.
-        let kept = KeptStates::new();
-
-        let Some((run, view)) = self.run(&kept) else {
-            // The body threw: what it made is gone with its scope, and a stand-in is shown.
-            return context.tree.insert(BodyFailed);
-        };
-
-        let elements = Scope::new();
-        let id = elements.run(|| view.lower(context));
-        let mount = Rc::new(BodyMount {
-            elements: RefCell::new(elements),
-            run: RefCell::new(run),
-            kept,
-            view: RefCell::new(view),
-        });
-
-        context
-            .tree
-            .add_component(id, Rc::new(Rc::downgrade(&mount)));
-        on_scope_end(move || drop(mount));
-
-        id
+        BodyMount::lower_body(context, || (self.body)())
     }
 
     /// Runs the body again, with the states it made, and updates the elements of the view it made last to show the
@@ -586,14 +605,28 @@ impl ViewNode for Deferred {
         depth: usize,
         context: &LowerContext,
     ) -> bool {
-        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Deferred>()) else {
-            return false;
-        };
-
         matches!(
             self.update_outcome(old, id, depth, context),
             crate::view::update::UpdateOutcome::Updated
         )
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Deferred>()) else {
+            return crate::view::update::UpdateOutcome::Failed;
+        };
+
+        if !self.of_same_component(old) {
+            return crate::view::update::UpdateOutcome::Failed;
+        }
+
+        BodyMount::update_body(id, depth, context, || (self.body)())
     }
 }
 

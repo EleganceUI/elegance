@@ -8,8 +8,11 @@ use crate::events::event_element::{handled, handler_ref};
 use crate::graphics::decoration::DecorationExt;
 use crate::graphics::effects::{Effects, effected};
 use crate::tree::ElementId;
-use crate::view::{IntoView, LowerContext, View, ViewNode};
+use crate::view::update::UpdateOutcome;
+use crate::view::{BodyMount, IntoView, LowerContext, View, ViewNode};
 use elg_geometry::Alignment;
+use std::any::{Any, TypeId};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// A modifier made of others, which the app names and reuses:
@@ -34,14 +37,58 @@ pub trait ViewModifier: 'static {
 struct Modified {
     content: View,
     modifier: Rc<dyn ViewModifier>,
+    modifier_type: TypeId,
 }
 
-// TODO(update): update in place (`ViewNode::update`): a view modifier's body is a component's: run it again with its
-// states (as `Deferred` does) and update the elements it made. Until then it is made again where its view changes.
 impl ViewNode for Modified {
-    fn lower(&self, context: &LowerContext) -> ElementId {
-        self.modifier.body(self.content.clone()).lower(context)
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
     }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        BodyMount::lower_body(context, || self.modifier.body(self.content.clone()))
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        matches!(
+            self.update_outcome(old, id, depth, context),
+            UpdateOutcome::Updated
+        )
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> UpdateOutcome {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Modified>()) else {
+            return UpdateOutcome::Failed;
+        };
+
+        if self.modifier_type != old.modifier_type {
+            return UpdateOutcome::Failed;
+        }
+
+        BodyMount::update_body(id, depth, context, || {
+            self.modifier.body(self.content.clone())
+        })
+    }
+}
+
+fn modifier_node<M: ViewModifier>(content: View, modifier: M) -> View {
+    View::new(Modified {
+        content,
+        modifier: Rc::new(modifier),
+        modifier_type: TypeId::of::<M>(),
+    })
 }
 
 /// Applying a modifier of the app's own.
@@ -49,10 +96,7 @@ impl ViewNode for Modified {
 pub trait ViewModifierExt: IntoView + Sized {
     /// Applies `modifier` to this view.
     fn modifier(self, modifier: impl ViewModifier) -> View {
-        View::new(Modified {
-            content: self.into_view(),
-            modifier: Rc::new(modifier),
-        })
+        modifier_node(self.into_view(), modifier)
     }
 }
 
@@ -107,22 +151,87 @@ pub trait EventModifier: 'static {
     fn make_handler(&self) -> Handler;
 }
 
+/// Cached built view for a modifier that delegates to a single inner view (`Decorated`, `EffectModified`).
+struct BuiltView {
+    view: RefCell<View>,
+}
+
 struct Decorated<M> {
     content: View,
     modifier: Rc<M>,
 }
 
-impl<M: DecorationModifier> ViewNode for Decorated<M> {
-    fn lower(&self, context: &LowerContext) -> ElementId {
+impl<M: DecorationModifier> Decorated<M> {
+    fn build(&self) -> View {
         let view = self.modifier.decoration();
         let alignment = self.modifier.alignment();
-        let decorated = match self.modifier.placement() {
+
+        match self.modifier.placement() {
             DecorationPlacement::Behind => self.content.clone().background_aligned(view, alignment),
             DecorationPlacement::InFront => self.content.clone().overlay_aligned(view, alignment),
             DecorationPlacement::Mask => self.content.clone().mask_aligned(view, alignment),
+        }
+    }
+}
+
+impl<M: DecorationModifier> ViewNode for Decorated<M> {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let built = self.build();
+        let id = built.lower(context);
+
+        context.tree().add_component(
+            id,
+            Rc::new(BuiltView {
+                view: RefCell::new(built),
+            }),
+        );
+
+        id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> UpdateOutcome {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<Self>())
+            .is_none()
+        {
+            return UpdateOutcome::Failed;
+        }
+
+        let Some(kept) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<BuiltView>().ok())
+        else {
+            return UpdateOutcome::Failed;
         };
 
-        decorated.lower(context)
+        let built = self.build();
+        let shown = kept.view.borrow().clone();
+        let outcome = built.update_outcome(&shown, id, depth + 1, context);
+
+        match outcome {
+            UpdateOutcome::Updated => {
+                kept.view.replace(built);
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                kept.view.replace(built);
+                context.tree().add_component(made, kept);
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 
@@ -131,13 +240,74 @@ struct EffectModified<M> {
     modifier: Rc<M>,
 }
 
-impl<M: EffectModifier> ViewNode for EffectModified<M> {
-    fn lower(&self, context: &LowerContext) -> ElementId {
+impl<M: EffectModifier> EffectModified<M> {
+    fn build(&self) -> View {
         let mut effects = Effects::default();
 
         self.modifier.apply(&mut effects);
 
-        effected(self.content.clone(), effects).lower(context)
+        effected(self.content.clone(), effects)
+    }
+}
+
+impl<M: EffectModifier> ViewNode for EffectModified<M> {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
+    fn lower(&self, context: &LowerContext) -> ElementId {
+        let built = self.build();
+        let id = built.lower(context);
+
+        context.tree().add_component(
+            id,
+            Rc::new(BuiltView {
+                view: RefCell::new(built),
+            }),
+        );
+
+        id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> UpdateOutcome {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<Self>())
+            .is_none()
+        {
+            return UpdateOutcome::Failed;
+        }
+
+        let Some(kept) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<BuiltView>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        let built = self.build();
+        let shown = kept.view.borrow().clone();
+        let outcome = built.update_outcome(&shown, id, depth + 1, context);
+
+        match outcome {
+            UpdateOutcome::Updated => {
+                kept.view.replace(built);
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                kept.view.replace(built);
+                context.tree().add_component(made, kept);
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 

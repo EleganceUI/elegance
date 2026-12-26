@@ -1,9 +1,10 @@
 //! Running an action when a view appears and when it is gone.
 
 use crate::tree::ElementId;
+use crate::view::update::UpdateOutcome;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_reactive::{current_scope_ref, on_scope_end, queue_lifecycle_action};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// What a view that appears and goes does, kept by the node.
@@ -19,18 +20,28 @@ struct Lifecycle {
 struct Life {
     appeared: Cell<bool>,
     gone: Cell<bool>,
+    appear: RefCell<Option<Rc<dyn Fn()>>>,
+    disappear: RefCell<Option<Rc<dyn Fn()>>>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the actions that run as the view appears and goes, without
-// running them again. Until then it is made again where its view changes.
 impl ViewNode for Lifecycle {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = self.content.lower(context);
-        let life = Rc::new(Life::default());
+        let life = Rc::new(Life {
+            appeared: Cell::new(false),
+            gone: Cell::new(false),
+            appear: RefCell::new(self.appear.clone()),
+            disappear: RefCell::new(self.disappear.clone()),
+        });
         let scope = current_scope_ref();
 
+        context.tree().add_component(id, life.clone());
+
         let appearing = life.clone();
-        let appear = self.appear.clone();
 
         // After the update that added the view, as its own: what the action starts, timers and
         // effects, ends with the view.
@@ -43,6 +54,8 @@ impl ViewNode for Lifecycle {
 
             appearing.appeared.set(true);
 
+            let appear = appearing.appear.borrow().clone();
+
             if let Some(appear) = appear {
                 match &scope {
                     Some(scope) => {
@@ -53,12 +66,12 @@ impl ViewNode for Lifecycle {
             }
         });
 
-        let disappear = self.disappear.clone();
-
         // The scope ends when the view is gone: the action waits for the end of the update, and is
         // not run while the scope is torn down.
         on_scope_end(move || {
             life.gone.set(true);
+
+            let disappear = life.disappear.borrow().clone();
 
             if life.appeared.get()
                 && let Some(disappear) = disappear
@@ -68,6 +81,46 @@ impl ViewNode for Lifecycle {
         });
 
         id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> UpdateOutcome {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<Lifecycle>()) else {
+            return UpdateOutcome::Failed;
+        };
+
+        let Some(life) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<Life>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        match self
+            .content
+            .update_outcome(&old.content, id, depth + 1, context)
+        {
+            UpdateOutcome::Updated => {
+                *life.appear.borrow_mut() = self.appear.clone();
+                *life.disappear.borrow_mut() = self.disappear.clone();
+
+                UpdateOutcome::Updated
+            }
+            UpdateOutcome::Replaced(made) => {
+                *life.appear.borrow_mut() = self.appear.clone();
+                *life.disappear.borrow_mut() = self.disappear.clone();
+                context.tree().add_component(made, life);
+
+                UpdateOutcome::Replaced(made)
+            }
+            UpdateOutcome::Failed => UpdateOutcome::Failed,
+        }
     }
 }
 

@@ -503,6 +503,19 @@ pub trait EventHandler {
     fn recognizer(&mut self) -> Option<&mut dyn GestureRecognizer> {
         None
     }
+
+    /// Exposes this handler for in-place configuration updates when its view is reconciled.
+    #[doc(hidden)]
+    fn as_any_handler(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
+    /// Updates this handler's callbacks and options from a freshly built handler of the same type
+    /// while preserving in-flight press, hover, or gesture state.
+    #[doc(hidden)]
+    fn update_from(&mut self, _other: &dyn EventHandler) -> bool {
+        false
+    }
 }
 
 /// Whether `point` is in `rect`, which holds its top and left edges and not the bottom and right.

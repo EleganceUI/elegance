@@ -139,9 +139,11 @@ pub(crate) struct VideoNode {
     pub owner: Option<Rc<dyn Any>>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the feed of frames. Until then it is made again where its
-// view changes.
 impl ViewNode for VideoNode {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(VideoElement {
             source: self.source.clone(),
@@ -153,13 +155,64 @@ impl ViewNode for VideoNode {
         });
 
         // The size of the picture is known once there is one, and the view is laid out again.
-        context.bind(id, self.size.clone(), |element: &mut VideoElement, size| {
-            element.natural = size;
+        context.bind_as(
+            id,
+            "size",
+            self.size.clone(),
+            |element: &mut VideoElement, size| {
+                element.natural = size;
 
-            Change::Layout
-        });
+                Change::Layout
+            },
+        );
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<VideoNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let source = self.source.clone();
+        let mode = self.mode;
+        let mirrored = self.mirrored;
+        let flipped = self.flipped;
+        let owner = self.owner.clone();
+        // Drop the replaced owner outside the tree borrow.
+        let mut old_owner = None;
+
+        let updated = context
+            .tree()
+            .update_kind::<VideoElement>(id, |element| {
+                let changed = !Arc::ptr_eq(&element.source, &source)
+                    || element.mode != mode
+                    || element.mirrored != mirrored
+                    || element.flipped != flipped;
+
+                element.source = source;
+                element.mode = mode;
+                element.mirrored = mirrored;
+                element.flipped = flipped;
+                old_owner = std::mem::replace(&mut element._owner, owner);
+
+                if changed { Change::Paint } else { Change::None }
+            })
+            .is_some();
+
+        drop(old_owner);
+
+        updated && context.rebind::<VideoElement, Size>(id, "size", self.size.clone())
     }
 }
 

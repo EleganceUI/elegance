@@ -1242,6 +1242,18 @@ impl TreeRef {
             .push((name.to_owned(), value.0, value.1));
     }
 
+    /// Removes the layout value previously set under `name` and `kind`.
+    pub(crate) fn remove_layout_value(&self, id: ElementId, name: &str, kind: std::any::TypeId) {
+        let mut tree = self.borrow_mut();
+        let Some(content) = tree.get_mut(id) else {
+            return;
+        };
+
+        content
+            .layout_values
+            .retain(|(key, value_kind, _)| !(key == name && *value_kind == kind));
+    }
+
     /// Scrolls the views that scroll what is around the element `id` far enough that it is in
     /// sight, where it is drawn now, and returns whether any scrolled.
     pub fn reveal(&self, id: ElementId) -> bool {
@@ -1444,6 +1456,13 @@ impl TreeRef {
         layout.placed.then(|| layout.shown.current())
     }
 
+    /// Whether the element already has an explicit layout animation setting.
+    pub(crate) fn has_animates_layout(&self, id: ElementId) -> bool {
+        self.borrow()
+            .get(id)
+            .is_some_and(|content| content.layout.animates.is_some())
+    }
+
     /// Whether the layouts of the element and of what is inside it glide when they are animated;
     /// `None` leaves it to what is around it.
     pub(crate) fn set_animates_layout(&self, id: ElementId, animates: Option<bool>) {
@@ -1451,6 +1470,13 @@ impl TreeRef {
         if let Some(content) = self.borrow_mut().get_mut(id)
             && content.layout.animates.is_none()
         {
+            content.layout.animates = animates;
+        }
+    }
+
+    /// Overwrites the element's layout animation setting in place.
+    pub(crate) fn replace_animates_layout(&self, id: ElementId, animates: Option<bool>) {
+        if let Some(content) = self.borrow_mut().get_mut(id) {
             content.layout.animates = animates;
         }
     }
@@ -1474,6 +1500,47 @@ impl TreeRef {
         if let Some(content) = self.borrow_mut().get_mut(id) {
             content.layout.implicit.push(implicit);
         }
+    }
+
+    /// Replaces `old` in `id`'s implicit animation list with `new`, preserving order.
+    pub(crate) fn replace_implicit_animation(
+        &self,
+        id: ElementId,
+        old: &Rc<elg_animation::ImplicitAnimation>,
+        new: Rc<elg_animation::ImplicitAnimation>,
+    ) {
+        if let Some(content) = self.borrow_mut().get_mut(id)
+            && let Some(slot) = content
+                .layout
+                .implicit
+                .iter_mut()
+                .find(|entry| Rc::ptr_eq(entry, old))
+        {
+            *slot = new;
+        }
+    }
+
+    /// Moves a registered size observer from `from` to `to` when an inner component replaces its element.
+    pub(crate) fn move_size_observer(
+        &self,
+        from: ElementId,
+        to: ElementId,
+        observer: &Rc<crate::layout::size_observer::SizeObserver>,
+    ) {
+        let mut tree = self.borrow_mut();
+
+        if let Some(list) = tree.size_observers.get_mut(&from) {
+            list.retain(|entry| !Rc::ptr_eq(entry, observer));
+
+            if list.is_empty() {
+                tree.size_observers.remove(&from);
+            }
+        }
+
+        tree.size_observers
+            .entry(to)
+            .or_default()
+            .push(observer.clone());
     }
 
     /// Where the element was last placed to be; `None` for one that is gone or was never placed.

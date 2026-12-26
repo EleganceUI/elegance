@@ -255,6 +255,19 @@ impl ElementKind for RasterElement {
     }
 }
 
+#[derive(Clone)]
+struct PixelsRef(Option<Arc<elg_render::display::Image>>);
+
+impl PartialEq for PixelsRef {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+}
+
 struct RasterNode {
     source: ImageSource,
     scale: f32,
@@ -262,9 +275,23 @@ struct RasterNode {
     resizable: bool,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the image, and its fit. Until then it is made again where
-// its view changes.
 impl ViewNode for RasterNode {
+    fn same_as(&self, other: &dyn ViewNode) -> bool {
+        other
+            .as_any()
+            .and_then(|other| other.downcast_ref::<RasterNode>())
+            .is_some_and(|other| {
+                self.source == other.source
+                    && self.scale.to_bits() == other.scale.to_bits()
+                    && self.limits == other.limits
+                    && self.resizable == other.resizable
+            })
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let asset = load_asset(&self.source, self.limits);
         let id = context.tree().insert(RasterElement {
@@ -275,17 +302,73 @@ impl ViewNode for RasterNode {
         });
 
         // The pixels arrive when they are decoded: the picture is drawn, and is shown then.
-        context.bind(
+        context.bind_as(
             id,
-            Prop::from_fn(move || asset.pixels.get()),
+            "pixels",
+            Prop::from_fn(move || PixelsRef(asset.pixels.get())),
             |element: &mut RasterElement, pixels| {
-                element.pixels = pixels;
+                element.pixels = pixels.0;
 
                 Change::Paint
             },
         );
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<RasterNode>())
+        else {
+            return false;
+        };
+
+        let source_changed = self.source != old.source || self.limits != old.limits;
+        let next_asset = source_changed.then(|| load_asset(&self.source, self.limits));
+        let scale = self.scale;
+        let resizable = self.resizable;
+
+        let updated = context
+            .tree()
+            .update_kind::<RasterElement>(id, |element| {
+                let layout_changed = element.scale.to_bits() != scale.to_bits()
+                    || element.resizable != resizable
+                    || next_asset.is_some();
+
+                element.scale = scale;
+                element.resizable = resizable;
+                if let Some(asset) = &next_asset {
+                    element.asset = asset.clone();
+                }
+
+                if layout_changed {
+                    Change::Layout
+                } else {
+                    Change::None
+                }
+            })
+            .is_some();
+
+        if !updated {
+            return false;
+        }
+
+        if let Some(asset) = next_asset {
+            return context.rebind::<RasterElement, PixelsRef>(
+                id,
+                "pixels",
+                Prop::from_fn(move || PixelsRef(asset.pixels.get())),
+            );
+        }
+
+        true
     }
 }
 

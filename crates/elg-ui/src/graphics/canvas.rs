@@ -363,9 +363,11 @@ struct CanvasNode {
     draw: Rc<dyn Fn(&mut GraphicsContext)>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the drawing closure and draw again. Until then it is made
-// again where its view changes.
 impl ViewNode for CanvasNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         // The drawing is run when the canvas is painted, and what it reads is tracked then: when
         // any of it changes the canvas asks for a frame, which runs the drawing again.
@@ -384,6 +386,37 @@ impl ViewNode for CanvasNode {
         element.set(Some(id));
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<CanvasNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let draw = self.draw.clone();
+
+        context
+            .tree()
+            .update_kind::<CanvasElement>(id, |element| {
+                if Rc::ptr_eq(&element.draw, &draw) {
+                    return crate::tree::Change::None;
+                }
+
+                element.draw = draw;
+
+                crate::tree::Change::Paint
+            })
+            .is_some()
     }
 }
 
