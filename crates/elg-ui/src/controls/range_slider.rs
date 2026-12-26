@@ -163,36 +163,60 @@ pub trait RangeSliderExt: IntoView + Sized {
 
 impl<V: IntoView> RangeSliderExt for V {}
 
+/// Deferred binding for a range slider so `RangeInclusive<f32>` does not allocate an adapter
+/// binding eagerly in view constructors or on repeated updates.
+#[derive(Clone, Copy)]
+enum RangeValue {
+    Tuple(Binding<(f32, f32)>),
+    Inclusive(Binding<RangeInclusive<f32>>),
+}
+
+impl RangeValue {
+    fn get(self) -> (f32, f32) {
+        match self {
+            Self::Tuple(binding) => binding.get(),
+            Self::Inclusive(binding) => {
+                let range = binding.get();
+                (*range.start(), *range.end())
+            }
+        }
+    }
+
+    fn set(self, (lo, hi): (f32, f32)) {
+        match self {
+            Self::Tuple(binding) => binding.set((lo, hi)),
+            Self::Inclusive(binding) => binding.set(lo..=hi),
+        }
+    }
+}
+
+type EditingCallback = Rc<dyn Fn(bool)>;
+
 /// A dual-thumb slider bound to an interval (`RangeInclusive<f32>` or `(f32, f32)`).
 pub struct RangeSlider {
-    value: Binding<(f32, f32)>,
+    value: RangeValue,
     min: Prop<f32>,
     max: Prop<f32>,
     step: Prop<f32>,
     min_distance: Prop<f32>,
-    on_editing_changed: Option<Rc<dyn Fn(bool)>>,
+    on_editing_changed: Option<EditingCallback>,
 }
 
 #[crate::dot_helpers]
 impl RangeSlider {
     /// Creates a range slider bound to a `RangeInclusive<f32>` state or binding.
     pub fn new(range: impl IntoBinding<RangeInclusive<f32>>) -> Self {
-        let binding = range.into_binding();
-        let mapped = Binding::new(
-            move || {
-                let r = binding.get();
-                (*r.start(), *r.end())
-            },
-            move |(lo, hi)| binding.set(lo..=hi),
-        );
-
-        Self::tuple(mapped)
+        Self::with_value(RangeValue::Inclusive(range.into_binding()))
     }
 
     /// Creates a range slider bound directly to a `(f32, f32)` state or binding.
     pub fn tuple(range: impl IntoBinding<(f32, f32)>) -> Self {
+        Self::with_value(RangeValue::Tuple(range.into_binding()))
+    }
+
+    fn with_value(value: RangeValue) -> Self {
         Self {
-            value: range.into_binding(),
+            value,
             min: 0.0_f32.into_prop(),
             max: 1.0_f32.into_prop(),
             step: 0.0_f32.into_prop(),
@@ -251,33 +275,70 @@ impl IntoView for RangeSlider {
 }
 
 struct RangeSliderNode {
-    value: Binding<(f32, f32)>,
+    value: RangeValue,
     min: Prop<f32>,
     max: Prop<f32>,
     step: Prop<f32>,
     min_distance: Prop<f32>,
-    on_editing_changed: Option<Rc<dyn Fn(bool)>>,
+    on_editing_changed: Option<EditingCallback>,
+}
+
+impl RangeSliderNode {
+    fn bounds_prop(&self) -> Prop<Bounds> {
+        let (min_p, max_p, step_p, dist_p) = (
+            self.min.clone(),
+            self.max.clone(),
+            self.step.clone(),
+            self.min_distance.clone(),
+        );
+
+        Prop::from_environment(move |env| {
+            Bounds::new(
+                min_p.get(env),
+                max_p.get(env),
+                step_p.get(env),
+                dist_p.get(env),
+            )
+        })
+    }
+
+    fn state_prop(&self, bounds_prop: Prop<Bounds>) -> Prop<(Bounds, f32, f32)> {
+        let value = self.value;
+
+        Prop::from_environment(move |env| {
+            let b = bounds_prop.get(env);
+            let (lo, hi) = value.get();
+            let (lo, hi) = b.normalize(lo, hi);
+            (b, lo, hi)
+        })
+    }
 }
 
 struct Shared {
-    value: Binding<(f32, f32)>,
+    value: Cell<RangeValue>,
     bounds: Cell<Bounds>,
+    bounds_prop: RefCell<Prop<Bounds>>,
     thumb_width: Cell<f32>,
     active_thumb: State<RangeThumb>,
     pressed_thumb: State<Option<RangeThumb>>,
     hovered: State<bool>,
     focused: State<bool>,
-    environment: EnvironmentValues,
-    on_editing_changed: Option<Rc<dyn Fn(bool)>>,
+    environment: RefCell<EnvironmentValues>,
+    on_editing_changed: RefCell<Option<EditingCallback>>,
+    version: State<u64>,
 }
 
 impl Shared {
     fn enabled(&self) -> bool {
-        untrack(|| !self.environment.get::<DisabledKey>())
+        let env = self.environment.borrow().clone();
+
+        untrack(|| !env.get::<DisabledKey>())
     }
 
     fn normalized(&self) -> (f32, f32) {
-        let (lo, hi) = untrack(|| self.value.get());
+        let value = self.value.get();
+        let (lo, hi) = untrack(|| value.get());
+
         self.bounds.get().normalize(lo, hi)
     }
 
@@ -296,7 +357,7 @@ impl Shared {
             }
         };
         if (next.0 - lo).abs() > 1e-6 || (next.1 - hi).abs() > 1e-6 {
-            self.value.set(next);
+            self.value.get().set(next);
         }
     }
 
@@ -388,7 +449,9 @@ impl SliderDragHooks<RangeThumb> for Shared {
     }
 
     fn on_editing(&self, editing: bool) {
-        if let Some(cb) = &self.on_editing_changed {
+        let cb = self.on_editing_changed.borrow().clone();
+
+        if let Some(cb) = cb {
             cb(editing);
         }
     }
@@ -648,38 +711,41 @@ impl ElementKind for RangeSliderElement {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`) by rebinding bounds and range value.
 impl ViewNode for RangeSliderNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let style = untrack(|| environment.get::<RangeSliderStyleKey>());
-        let initial_bounds = untrack(|| {
-            Bounds::new(
-                self.min.get(&environment),
-                self.max.get(&environment),
-                self.step.get(&environment),
-                self.min_distance.get(&environment),
-            )
-        });
+        let bounds_prop = self.bounds_prop();
+        let initial_bounds = untrack(|| bounds_prop.get(&environment));
 
         let shared = Rc::new(Shared {
-            value: self.value,
+            value: Cell::new(self.value),
             bounds: Cell::new(initial_bounds),
+            bounds_prop: RefCell::new(bounds_prop.clone()),
             thumb_width: Cell::new(18.0),
             active_thumb: State::new(RangeThumb::Low),
             pressed_thumb: State::new(None),
             hovered: State::new(false),
             focused: State::new(false),
-            environment: environment.clone(),
-            on_editing_changed: self.on_editing_changed.clone(),
+            environment: RefCell::new(environment.clone()),
+            on_editing_changed: RefCell::new(self.on_editing_changed.clone()),
+            version: State::new(0),
         });
 
         let config = RangeSliderConfiguration {
             low_fraction: {
                 let shared = shared.clone();
                 Rc::new(move || {
-                    let (lo, hi) = shared.value.get();
-                    let b = shared.bounds.get();
+                    shared.version.get();
+                    let value = shared.value.get();
+                    let bounds_prop = shared.bounds_prop.borrow().clone();
+                    let env = shared.environment.borrow().clone();
+                    let (lo, hi) = value.get();
+                    let b = bounds_prop.get(&env);
                     let (lo, _) = b.normalize(lo, hi);
                     b.fraction(lo)
                 })
@@ -687,8 +753,12 @@ impl ViewNode for RangeSliderNode {
             high_fraction: {
                 let shared = shared.clone();
                 Rc::new(move || {
-                    let (lo, hi) = shared.value.get();
-                    let b = shared.bounds.get();
+                    shared.version.get();
+                    let value = shared.value.get();
+                    let bounds_prop = shared.bounds_prop.borrow().clone();
+                    let env = shared.environment.borrow().clone();
+                    let (lo, hi) = value.get();
+                    let b = bounds_prop.get(&env);
                     let (_, hi) = b.normalize(lo, hi);
                     b.fraction(hi)
                 })
@@ -698,8 +768,12 @@ impl ViewNode for RangeSliderNode {
             hovered: shared.hovered,
             focused: shared.focused,
             enabled: {
-                let env = environment.clone();
-                Rc::new(move || !env.get::<DisabledKey>())
+                let shared = shared.clone();
+                Rc::new(move || {
+                    shared.version.get();
+                    let env = shared.environment.borrow().clone();
+                    !env.get::<DisabledKey>()
+                })
             },
         };
 
@@ -710,7 +784,7 @@ impl ViewNode for RangeSliderNode {
         let focus = untrack(|| Ring::focus_of(&environment));
         let access = shared.accessibility();
         let id = context.tree().insert(RangeSliderElement {
-            shared: shared.clone(),
+            shared,
             binding: EventBinding {
                 handler,
                 enabled: true,
@@ -722,8 +796,9 @@ impl ViewNode for RangeSliderNode {
             default_width: 0.0,
         });
 
-        context.bind(
+        context.bind_as(
             id,
+            "enabled",
             Prop::from_environment(|env| !env.get::<DisabledKey>()),
             |el: &mut RangeSliderElement, enabled| {
                 el.binding.enabled = enabled;
@@ -731,8 +806,9 @@ impl ViewNode for RangeSliderNode {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "default_width",
             Prop::from_environment(|env| env.token_length("classic.size.slider.default_width")),
             |el: &mut RangeSliderElement, width| {
                 if el.default_width == width {
@@ -745,8 +821,9 @@ impl ViewNode for RangeSliderNode {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "ring",
             Ring::prop(),
             |el: &mut RangeSliderElement, ring| match &mut el.focus {
                 Some((_, current)) if *current != ring => {
@@ -758,26 +835,10 @@ impl ViewNode for RangeSliderNode {
             },
         );
 
-        let (min_p, max_p, step_p, dist_p) = (
-            self.min.clone(),
-            self.max.clone(),
-            self.step.clone(),
-            self.min_distance.clone(),
-        );
-        let value = self.value;
-        context.bind(
+        context.bind_as(
             id,
-            Prop::from_environment(move |env| {
-                let b = Bounds::new(
-                    min_p.get(env),
-                    max_p.get(env),
-                    step_p.get(env),
-                    dist_p.get(env),
-                );
-                let (lo, hi) = value.get();
-                let (lo, hi) = b.normalize(lo, hi);
-                (b, lo, hi)
-            }),
+            "state",
+            self.state_prop(bounds_prop),
             move |el: &mut RangeSliderElement, (b, _, _)| {
                 el.shared.bounds.set(b);
                 Change::Layout
@@ -806,6 +867,67 @@ impl ViewNode for RangeSliderNode {
         tree.attach(id, high);
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<RangeSliderNode>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let environment = context.environment().clone();
+        let focus = untrack(|| Ring::focus_of(&environment));
+        let mut shared: Option<Rc<Shared>> = None;
+
+        context.tree().update_kind::<RangeSliderElement>(id, |el| {
+            el.binding.environment = environment.clone();
+            el.focus = focus
+                .clone()
+                .map(|f| (f, untrack(|| Ring::of(&environment))));
+            shared = Some(el.shared.clone());
+            Change::None
+        });
+
+        let Some(shared) = shared else {
+            return false;
+        };
+
+        let bounds_prop = self.bounds_prop();
+
+        shared.value.set(self.value);
+        *shared.bounds_prop.borrow_mut() = bounds_prop.clone();
+        *shared.environment.borrow_mut() = environment;
+        *shared.on_editing_changed.borrow_mut() = self.on_editing_changed.clone();
+
+        let mut ok = context.rebind::<RangeSliderElement, bool>(
+            id,
+            "enabled",
+            Prop::from_environment(|env| !env.get::<DisabledKey>()),
+        );
+        ok &= context.rebind::<RangeSliderElement, f32>(
+            id,
+            "default_width",
+            Prop::from_environment(|env| env.token_length("classic.size.slider.default_width")),
+        );
+        ok &= context.rebind::<RangeSliderElement, Ring>(id, "ring", Ring::prop());
+        ok &= context.rebind::<RangeSliderElement, (Bounds, f32, f32)>(
+            id,
+            "state",
+            self.state_prop(bounds_prop),
+        );
+
+        shared.version.set(shared.version.peek() + 1);
+
+        ok
     }
 }
 

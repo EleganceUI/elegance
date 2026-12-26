@@ -4,6 +4,7 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
 use crate::controls::control::IntoBinding;
+use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
 use crate::events::event_element::DisabledKey;
@@ -23,11 +24,13 @@ use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
 use crate::text::text_field::TextField;
 use crate::tree::ElementId;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{CornerRadii, HorizontalAlignment, Rect, VerticalAlignment};
 use elg_paint::{Color, LinearGradient, ShapeStyle, Stops, UnitPoint};
 use elg_platform::PointerButton;
 use elg_reactive::{Binding, State, effect, untrack};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Converts sRGB `(r, g, b)` in `0..=1` to `(hue_0_1, sat_0_1, val_0_1)`.
@@ -173,25 +176,31 @@ fn parse_hex(input: &str, supports_opacity: bool, fallback_alpha: f32) -> Option
     }
 }
 
+struct ColorPickerShared {
+    color: Cell<Binding<Color>>,
+    environment: RefCell<EnvironmentValues>,
+    version: State<u64>,
+    label_slot: Option<ViewSlot>,
+}
+
 /// What a [`ColorPickerStyle`] draws a color picker from.
 #[derive(Clone)]
 pub struct ColorPickerConfiguration {
-    label: Option<View>,
-    color: Binding<Color>,
+    shared: Rc<ColorPickerShared>,
     supports_opacity: bool,
     open: State<bool>,
-    enabled: Rc<dyn Fn() -> bool>,
 }
 
 impl ColorPickerConfiguration {
     /// The optional label beside the color swatch.
     pub fn label(&self) -> Option<View> {
-        self.label.clone()
+        self.shared.label_slot.as_ref().map(ViewSlot::view)
     }
 
     /// The current color. A tracked read.
     pub fn color(&self) -> Color {
-        self.color.get()
+        self.shared.version.get();
+        self.shared.color.get().get()
     }
 
     /// Writes a new color to the binding (clamping alpha to `1.0` when opacity is disabled).
@@ -199,7 +208,7 @@ impl ColorPickerConfiguration {
         if !self.supports_opacity {
             color.a = 1.0;
         }
-        self.color.set(color);
+        self.shared.color.get().set(color);
     }
 
     /// Whether the opacity channel is editable.
@@ -214,7 +223,7 @@ impl ColorPickerConfiguration {
 
     /// Opens or closes the color picker popover.
     pub fn toggle(&self) {
-        if untrack(|| (self.enabled)()) {
+        if untrack(|| self.is_enabled()) {
             let next = !untrack(|| self.open.get());
             self.open.set(next);
         }
@@ -222,7 +231,11 @@ impl ColorPickerConfiguration {
 
     /// False inside `.disabled(true)`. A tracked read.
     pub fn is_enabled(&self) -> bool {
-        (self.enabled)()
+        self.shared.version.get();
+
+        let environment = self.shared.environment.borrow().clone();
+
+        !environment.get::<DisabledKey>()
     }
 }
 
@@ -313,23 +326,78 @@ struct ColorPickerNode {
     supports_opacity: bool,
 }
 
-// TODO(update): update in place (`ViewNode::update`) by rebinding the color and label.
 impl ViewNode for ColorPickerNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let style = untrack(|| environment.get::<ColorPickerStyleKey>());
         let open = State::new(false);
-        let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || !environment.get::<DisabledKey>());
+        let shared = Rc::new(ColorPickerShared {
+            color: Cell::new(self.color),
+            environment: RefCell::new(environment),
+            version: State::new(0),
+            label_slot: self
+                .label
+                .as_ref()
+                .map(|label| ViewSlot::new(label.clone())),
+        });
 
         let config = ColorPickerConfiguration {
-            label: self.label.clone(),
-            color: self.color,
+            shared: shared.clone(),
             supports_opacity: self.supports_opacity,
             open,
-            enabled,
         };
 
-        style.0.make_body(config).lower(context)
+        let id = style.0.make_body(config).lower(context);
+
+        context
+            .tree()
+            .keep_binding(id, "color_picker_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ColorPickerNode>())
+        else {
+            return false;
+        };
+
+        if self.label.is_some() != old.label.is_some()
+            || self.supports_opacity != old.supports_opacity
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "color_picker_shared")
+            .and_then(|entry| entry.downcast::<ColorPickerShared>().ok())
+        else {
+            return false;
+        };
+
+        shared.color.set(self.color);
+        *shared.environment.borrow_mut() = context.environment().clone();
+
+        if let (Some(slot), Some(label)) = (&shared.label_slot, &self.label) {
+            slot.update(label);
+        }
+
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 
@@ -407,8 +475,13 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
     // Keep HSV + hex synchronized if the external Color binding changes.
     {
         let picker = picker.clone();
+        let last_color = Cell::new(initial);
         effect(move || {
             let c = picker.color();
+            let prev = last_color.replace(c);
+            if color_bits(prev) == color_bits(c) {
+                return;
+            }
             let (hr, hg, hb) = hsv_to_rgb(
                 untrack(|| hue.get()),
                 untrack(|| sat.get()),
@@ -625,6 +698,15 @@ fn color_popover_body(picker: ColorPickerConfiguration) -> View {
         .frame(SV_W, 28.0);
 
     column.child(hex_row).into_view()
+}
+
+fn color_bits(color: Color) -> (u32, u32, u32, u32) {
+    (
+        color.r.to_bits(),
+        color.g.to_bits(),
+        color.b.to_bits(),
+        color.a.to_bits(),
+    )
 }
 
 /// Shared horizontal capsule slider bar for the color picker's hue and opacity channels.

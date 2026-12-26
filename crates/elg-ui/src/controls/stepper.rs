@@ -21,11 +21,13 @@ use crate::styles::theme::ThemeColor;
 use crate::text::Text;
 use crate::text::font::{Font, FontExt, Weight};
 use crate::tree::ElementId;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::VerticalAlignment;
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
-use elg_reactive::untrack;
+use elg_reactive::{State, untrack};
+use std::cell::{Cell, RefCell};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
 
@@ -189,37 +191,81 @@ impl IntoView for Stepper {
     }
 }
 
+struct StepperShared {
+    value: Cell<NumericValue>,
+    bounds: Cell<NumericBounds>,
+    environment: RefCell<EnvironmentValues>,
+    version: State<u64>,
+    label_slot: Option<ViewSlot>,
+}
+
+impl StepperShared {
+    fn disabled(&self) -> bool {
+        self.version.get();
+
+        let env = self.environment.borrow().clone();
+
+        env.get::<DisabledKey>()
+    }
+
+    fn value_get(&self) -> f64 {
+        self.version.get();
+
+        self.value.get().get()
+    }
+
+    fn bounds(&self) -> NumericBounds {
+        self.version.get();
+
+        self.bounds.get()
+    }
+}
+
 struct StepperNode {
     label: Option<View>,
     value: NumericValue,
     bounds: NumericBounds,
 }
 
-// TODO(update): update in place (`ViewNode::update`) by swapping the binding, label, and bounds.
 impl ViewNode for StepperNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<StepperStyleKey>());
         let environment = context.environment().clone();
-        let value = self.value.into_f64_binding();
-        let bounds = self.bounds;
+        let shared = Rc::new(StepperShared {
+            value: Cell::new(self.value),
+            bounds: Cell::new(self.bounds),
+            environment: RefCell::new(environment),
+            version: State::new(0),
+            label_slot: self
+                .label
+                .as_ref()
+                .map(|label| ViewSlot::new(label.clone())),
+        });
 
         let enabled: Rc<dyn Fn() -> bool> = {
-            let env = environment.clone();
-            Rc::new(move || !env.get::<DisabledKey>())
+            let shared = shared.clone();
+            Rc::new(move || !shared.disabled())
         };
         let can_increment: Rc<dyn Fn() -> bool> = {
-            let enabled = enabled.clone();
-            Rc::new(move || enabled() && bounds.can_increment(value.get()))
+            let shared = shared.clone();
+            Rc::new(move || !shared.disabled() && shared.bounds().can_increment(shared.value_get()))
         };
         let can_decrement: Rc<dyn Fn() -> bool> = {
-            let enabled = enabled.clone();
-            Rc::new(move || enabled() && bounds.can_decrement(value.get()))
+            let shared = shared.clone();
+            Rc::new(move || !shared.disabled() && shared.bounds().can_decrement(shared.value_get()))
         };
         let increment: Rc<dyn Fn()> = {
-            let env = environment.clone();
+            let shared = shared.clone();
             Rc::new(move || {
-                if !untrack(|| env.get::<DisabledKey>()) {
+                if !untrack(|| shared.disabled()) {
+                    let bounds = shared.bounds.get();
+                    let value = shared.value.get();
                     let current = untrack(|| value.get());
+
                     if bounds.can_increment(current) {
                         value.set(bounds.step_up(current));
                     }
@@ -227,10 +273,13 @@ impl ViewNode for StepperNode {
             })
         };
         let decrement: Rc<dyn Fn()> = {
-            let env = environment.clone();
+            let shared = shared.clone();
             Rc::new(move || {
-                if !untrack(|| env.get::<DisabledKey>()) {
+                if !untrack(|| shared.disabled()) {
+                    let bounds = shared.bounds.get();
+                    let value = shared.value.get();
                     let current = untrack(|| value.get());
+
                     if bounds.can_decrement(current) {
                         value.set(bounds.step_down(current));
                     }
@@ -239,7 +288,7 @@ impl ViewNode for StepperNode {
         };
 
         let config = StepperConfiguration {
-            label: self.label.clone(),
+            label: shared.label_slot.as_ref().map(ViewSlot::view),
             increment: increment.clone(),
             decrement: decrement.clone(),
             can_increment,
@@ -247,10 +296,15 @@ impl ViewNode for StepperNode {
             enabled,
         };
 
+        let key_shared = shared.clone();
         let body = style.0.make_body(config).on_key(move |event| {
             if event.kind != KeyKind::Down {
                 return false;
             }
+
+            let bounds = key_shared.bounds.get();
+            let value = key_shared.value.get();
+
             match event.key {
                 Key::Up | Key::Right => {
                     let current = untrack(|| value.get());
@@ -287,25 +341,74 @@ impl ViewNode for StepperNode {
         });
 
         let element = body.lower(context);
-        let access_env = environment.clone();
+        let snap_shared = shared.clone();
+        let set_shared = shared.clone();
         let spec = stepper_accessibility(StepperAccessHooks {
-            snapshot: Rc::new(move || StepperAccessSnapshot {
-                value: value.get(),
-                minimum: bounds.min,
-                maximum: bounds.max,
-                step: bounds.step,
-                disabled: access_env.get::<DisabledKey>(),
+            snapshot: Rc::new(move || {
+                let bounds = snap_shared.bounds();
+
+                StepperAccessSnapshot {
+                    value: snap_shared.value_get(),
+                    minimum: bounds.min,
+                    maximum: bounds.max,
+                    step: bounds.step,
+                    disabled: snap_shared.disabled(),
+                }
             }),
             on_increment: increment,
             on_decrement: decrement,
             on_set_numeric: Rc::new(move |number| {
                 if number.is_finite() {
-                    value.set(bounds.clamp(number));
+                    let bounds = set_shared.bounds.get();
+                    set_shared.value.get().set(bounds.clamp(number));
                 }
             }),
         });
 
-        crate::accessibility::wrap_element(context, element, spec)
+        let id = crate::accessibility::wrap_element(context, element, spec);
+
+        context.tree().keep_binding(id, "stepper_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<StepperNode>())
+        else {
+            return false;
+        };
+
+        if self.label.is_some() != old.label.is_some() {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "stepper_shared")
+            .and_then(|entry| entry.downcast::<StepperShared>().ok())
+        else {
+            return false;
+        };
+
+        shared.value.set(self.value);
+        shared.bounds.set(self.bounds);
+        *shared.environment.borrow_mut() = context.environment().clone();
+
+        if let (Some(slot), Some(label)) = (&shared.label_slot, &self.label) {
+            slot.update(label);
+        }
+
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 
