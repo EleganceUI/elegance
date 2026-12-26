@@ -1191,7 +1191,7 @@ impl TextFieldStyle for RoundedBorderTextFieldStyle {
         let ring = Shape::rounded_rectangle(radius + 2.0)
             .stroke_border(
                 Prop::from_environment(|environment: &EnvironmentValues| {
-                    environment.get::<TintKey>()
+                    environment.focus_ring().color
                 }),
                 tokens("classic.border.text_field_focus_ring"),
             )

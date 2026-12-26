@@ -40,8 +40,8 @@ fn usage_error(work: impl FnOnce()) -> String {
 fn the_shipped_set_has_every_token_of_the_design_set_and_the_classic_ones_it_lacks() {
     let tokens = Tokens::shipped();
 
-    // 60 of the design set, 308 of the classic file, and 3 names that both have.
-    assert_eq!(tokens.names().len(), 60 + 308 - 3);
+    // 60 of the design set, 309 of the classic file, and 3 names that both have.
+    assert_eq!(tokens.names().len(), 60 + 309 - 3);
 
     // Of the three that both have, the design's values.
     assert!(colour_near(

@@ -415,6 +415,13 @@ impl Tokens {
             .or_else(|| self.layer.below.as_ref()?.get(name))
     }
 
+    /// The token of that name from explicit `.tokens(...)` overrides above the shipped set, if any.
+    pub(crate) fn overridden(&self, name: &str) -> Option<&Token> {
+        let below = self.layer.below.as_ref()?;
+
+        self.layer.set.get(name).or_else(|| below.overridden(name))
+    }
+
     /// These tokens with `set` over them: each token of the set has the value it gives, and the
     /// others keep theirs.
     ///
