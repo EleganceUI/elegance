@@ -27,6 +27,12 @@ pub(super) struct WinitWindow {
     /// its frames in step go to (Windows). Declared before `window` so COM targets/swapchains release
     /// before `DestroyWindow`.
     pub(super) composition: Option<composition::Composition>,
+    /// How the render thread makes the surface of the window, where only the thread of the window can reach what a
+    /// surface is made from. Made once, as the window is, on that thread: a layer is added to the view each time one
+    /// is asked for, and a view with several lies under the one that is drawn in. Declared before `window` because on
+    /// Windows this closure holds `Arc<composition::Shared>` and must drop before `DestroyWindow` so `Visual::drop`
+    /// detaches while the `HWND` is still live.
+    pub(super) surface: Option<elg_render::gpu::SurfaceSource>,
     /// The resizes by hand of the window, while which its frames are shown in step with its size.
     /// Declared before `window` so macOS notification observers unregister before `[NSWindow close]`.
     pub(super) live_resize: Option<live_resize::LiveResize>,
@@ -74,10 +80,6 @@ pub(super) struct WinitWindow {
     /// Where a size that is asked of the window is put, in a program that pumps the loop: see `Shared::size_requests`.
     /// None where the program is run by the loop, whose calls are all made in callbacks.
     pub(super) deferred_sizes: Option<SizeRequests>,
-    /// How the render thread makes the surface of the window, where only the thread of the window can reach what a
-    /// surface is made from. Made once, as the window is, on that thread: a layer is added to the view each time one
-    /// is asked for, and a view with several lies under the one that is drawn in.
-    pub(super) surface: Option<elg_render::gpu::SurfaceSource>,
 }
 
 impl WinitWindow {

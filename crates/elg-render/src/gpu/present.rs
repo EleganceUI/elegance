@@ -2,7 +2,7 @@
 //! the image, made again when it is lost.
 
 use crate::display::PixelRect;
-use crate::gpu::{Blit, GpuContext, Target};
+use crate::gpu::{Blit, GpuContext, SharedBlit, Target};
 use elg_core::{Error, log_error};
 use std::sync::Arc;
 use wgpu::rwh::{RawDisplayHandle, RawWindowHandle};
@@ -41,6 +41,11 @@ pub trait StepTarget: Send + Sync {
     /// An image was presented through the surface: what shows the surface shows it again. `configured` says that the
     /// surface was configured since the last one, which may have given it a new swapchain.
     fn surface_presented(&self, context: &GpuContext, configured: bool);
+
+    /// Called when the window's presenter is being torn down on the render thread, right before its
+    /// `wgpu::Surface` is dropped, so platform resources (such as a DirectComposition visual bound
+    /// to the swapchain and any shared copy-model textures) can detach before the device poll.
+    fn teardown(&self) {}
 }
 
 /// Result of drawing into a [`CustomSwapchain`].
@@ -367,6 +372,11 @@ impl SurfacePresenter {
             configured_unshown: false,
             last_hold_used_surface: false,
         })
+    }
+
+    /// Reuses compiled blit shader/pipelines shared across windows on the same device.
+    pub fn share_blit(&mut self, blit: &SharedBlit) {
+        self.blit.share_pipelines(blit);
     }
 
     /// Makes the surface blend with what is behind the window by the alpha of what is drawn, as a
@@ -746,6 +756,17 @@ impl SurfacePresenter {
         Some(HeldImage::new(move || {
             queue.present_with_damage(texture, &rects);
         }))
+    }
+}
+
+impl Drop for SurfacePresenter {
+    fn drop(&mut self) {
+        // Detach platform visual / step resources BEFORE `self.custom` and `self.surface` drop so
+        // DirectComposition releases its swapchain reference and any shared step textures enqueue
+        // their GPU drops before `RemoveWindow` polls the device.
+        if let Some(step) = &self.window.step {
+            step.teardown();
+        }
     }
 }
 

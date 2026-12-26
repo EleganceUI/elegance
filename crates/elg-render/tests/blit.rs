@@ -6,7 +6,7 @@ mod common;
 use common::*;
 use elg_geometry::{CornerRadii, Rect};
 use elg_paint::Color;
-use elg_render::gpu::{Blit, Renderer, TARGET_FORMAT, Target};
+use elg_render::gpu::{Blit, Renderer, SharedBlit, TARGET_FORMAT, Target};
 
 /// An image of the size of `like`, in `format`, as the target of a blit.
 fn target_in(
@@ -267,6 +267,66 @@ fn an_image_copied_into_a_larger_target_is_in_its_top_left_corner_unscaled_with_
         }
     }
 
+    assert_eq!(
+        context.errors().count(),
+        0,
+        "{:?}",
+        context.errors().first()
+    );
+}
+
+#[test]
+fn two_blits_sharing_a_pool_draw_identically_and_recover_after_device_loss() {
+    let Some(mut context) = context() else { return };
+    let shared = SharedBlit::default();
+    let mut first = Blit::with_shared(shared.clone());
+    let mut second = Blit::default();
+
+    second.share_pipelines(&shared);
+
+    let image = picture(&context);
+    let copy_a = target_in(&context, &image, TARGET_FORMAT);
+    let copy_b = target_in(&context, &image, TARGET_FORMAT);
+
+    first.draw(
+        &context,
+        &image.view,
+        &copy_a.view,
+        TARGET_FORMAT,
+        (image.width, image.height),
+        [0.0; 4],
+    );
+    second.draw(
+        &context,
+        &image.view,
+        &copy_b.view,
+        TARGET_FORMAT,
+        (image.width, image.height),
+        [0.0; 4],
+    );
+
+    let expected = image.read_pixels(&context);
+
+    assert_eq!(copy_a.read_pixels(&context), expected);
+    assert_eq!(copy_b.read_pixels(&context), expected);
+
+    context.lose_device();
+    assert!(context.recover().unwrap());
+    shared.clear();
+
+    let image = picture(&context);
+    let copy_c = target_in(&context, &image, TARGET_FORMAT);
+
+    second.draw(
+        &context,
+        &image.view,
+        &copy_c.view,
+        TARGET_FORMAT,
+        (image.width, image.height),
+        [0.0; 4],
+    );
+
+    assert_eq!(copy_c.read_pixels(&context), image.read_pixels(&context));
     assert_eq!(
         context.errors().count(),
         0,
