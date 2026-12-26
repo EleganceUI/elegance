@@ -14,8 +14,9 @@ use elg_reactive::{State, flush_effects};
 use elg_render::display::Command;
 use elg_ui::{
     Component, CoordinateSpace, EffectsExt, EnvironmentValues, GeometryExt, GeometryReader, HStack,
-    IntoView, LayoutAxes, Mount, Rectangle, ScrollAxes, ScrollPosition, ScrollView, ShapeExt, Text,
-    TreeRef, VStack, ViewExt, ViewThatFits, build_accessibility_tree,
+    If, ImplicitAnimationExt, IntoView, LayoutAxes, Mount, Rectangle, ScrollAxes, ScrollPosition,
+    ScrollView, ShapeExt, Text, TreeRef, VStack, ViewExt, ViewThatFits, build_accessibility_tree,
+    build_frame,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -540,4 +541,123 @@ fn view_that_fits_checks_vertical_and_both_axes() {
     window.relayout();
 
     assert_eq!(window.tree.frame(fits_id).unwrap().height, 30.0);
+}
+
+#[test]
+fn build_frame_recenters_root_on_first_frame_when_responsive_layout_changes_size() {
+    let is_wide = State::new(false);
+    let view = If::new(
+        is_wide,
+        Rectangle.fill(Color::hex(0x0000FF)).frame(300.0, 100.0),
+    )
+    .otherwise(Rectangle.fill(Color::hex(0xFF0000)).frame(100.0, 100.0))
+    .into_view()
+    .on_geometry_change_of(|geo| geo.size().width >= 100.0, move |w| is_wide.set(w));
+
+    let tree = TreeRef::new();
+    let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+    let frame = build_frame(
+        &tree,
+        mount.root(),
+        Size::new(500.0, 200.0),
+        1.0,
+        Color::BLACK,
+    );
+
+    let Command::Rect(rect) = &frame.scene.commands[0] else {
+        panic!(
+            "expected a painted rectangle, got {:?}",
+            frame.scene.commands
+        );
+    };
+
+    assert_eq!(
+        rect.fill,
+        elg_paint::ShapeStyle::Color(Color::hex(0x0000FF))
+    );
+    assert_eq!(rect.rect, Rect::new(100.0, 50.0, 300.0, 100.0));
+}
+
+#[test]
+fn geometry_reader_does_not_animate_from_zero_on_first_frame() {
+    set_frame_time(100.0);
+
+    let view = GeometryReader::new(|geo| {
+        Rectangle
+            .fill(Color::WHITE)
+            .frame_with(move |o| o.width(move || geo.size().width * 0.5).height(40.0))
+            .animation(
+                Animation::linear(1.0),
+                elg_ui::Watch(move || geo.size().width),
+            )
+    })
+    .into_view();
+
+    let tree = TreeRef::new();
+    let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+    let frame = build_frame(
+        &tree,
+        mount.root(),
+        Size::new(400.0, 100.0),
+        1.0,
+        Color::BLACK,
+    );
+
+    let Command::Rect(rect) = &frame.scene.commands[0] else {
+        panic!(
+            "expected a painted rectangle, got {:?}",
+            frame.scene.commands
+        );
+    };
+
+    assert_eq!(rect.rect.width, 200.0);
+    assert!(
+        !frame.animating,
+        "first frame must already be settled with no 0 -> 200 glide"
+    );
+
+    set_frame_time(0.0);
+}
+
+#[test]
+fn horizontal_scroll_view_with_container_relative_frame_settles_cross_axis_on_first_frame() {
+    // A carousel card whose height depends on its offered width, inside a vertical feed so the
+    // horizontal ScrollView receives an unconstrained height proposal (`None`).
+    let card = GeometryReader::new(|geo| {
+        Rectangle.fill(Color::WHITE).frame_with(move |o| {
+            o.width(move || geo.size().width).height(move || {
+                if geo.size().width <= 120.0 {
+                    90.0
+                } else {
+                    30.0
+                }
+            })
+        })
+    })
+    .into_view()
+    .container_relative_frame_with(LayoutAxes::Horizontal, |o| o.count(3).spacing(10.0));
+
+    let view = ScrollView::new(
+        ScrollView::new(HStack::new().spacing(10.0).child(card)).axes(ScrollAxes::Horizontal),
+    )
+    .into_view();
+
+    let tree = TreeRef::new();
+    let mount = Mount::new(&tree, &view, EnvironmentValues::new());
+    let frame = build_frame(
+        &tree,
+        mount.root(),
+        Size::new(320.0, 200.0),
+        1.0,
+        Color::BLACK,
+    );
+
+    let horizontal_scroll_id = tree.children(mount.root())[0];
+
+    // 320pt across 3 columns with 10pt gaps -> 100pt column width -> 90pt tall on frame 1.
+    assert_eq!(tree.frame(horizontal_scroll_id).unwrap().height, 90.0);
+    assert!(matches!(
+        frame.scene.commands.first(),
+        Some(Command::Scroll(_))
+    ));
 }

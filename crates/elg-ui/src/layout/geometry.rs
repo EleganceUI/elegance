@@ -633,6 +633,10 @@ impl ElementKind for GeometryReaderElement {
         if self.last_bounds != Some(bounds) {
             self.last_bounds = Some(bounds);
             layout.request_sync(id);
+
+            // Wait for the sync pass to update `GeometryProxy` and flush responsive effects before
+            // placing the child, so the child is never placed at stale or zero geometry.
+            return;
         }
 
         if let Some(child) = Self::child(layout, id) {
@@ -699,6 +703,10 @@ impl ViewNode for GeometryReader {
                         state.set(snapshot);
                     }
                 }
+
+                // `arrange` deferred child placement until `state` reflects the new bounds; mark
+                // this element so the follow-up settle pass places the child with updated geometry.
+                tree.invalidate_layout(id);
             }),
         );
 
@@ -839,6 +847,7 @@ impl TreeRef {
         }
 
         let fired = !told.is_empty();
+        let _defer = elg_reactive::DeferEffects::new();
 
         for tell in told {
             run_app_code(AppCode::Layout, tell);

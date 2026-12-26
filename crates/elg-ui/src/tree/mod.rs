@@ -1082,6 +1082,7 @@ impl TreeRef {
     pub fn run_syncs(&self) -> bool {
         elg_core::elg_zone!("syncs (elements made or ended in layout)");
 
+        let _defer = DeferEffects::new();
         let asked: Vec<ElementId> = std::mem::take(&mut self.borrow_mut().pending_syncs);
         let mut done = false;
 
@@ -1108,11 +1109,40 @@ impl TreeRef {
         done
     }
 
+    fn has_pending_syncs(&self) -> bool {
+        !self.borrow().pending_syncs.is_empty()
+    }
+
     /// Lays `root` out for `proposal` at `position`, and again while elements that make their children
     /// as they are laid out ask to, up to a few times.
     pub fn place_settled(&self, root: ElementId, position: Point, proposal: ProposedSize) {
+        self.place_settled_with(root, proposal, |_| position);
+    }
+
+    /// Lays `root` out for `proposal`, aligned inside `container`, re-aligning and laying out again
+    /// while syncs or geometry observers change the layout, up to a few times.
+    pub(crate) fn place_settled_in(
+        &self,
+        root: ElementId,
+        container: elg_geometry::Rect,
+        alignment: elg_geometry::Alignment,
+        proposal: ProposedSize,
+    ) {
+        self.place_settled_with(root, proposal, |fitted| {
+            crate::layout::aligned_position(container, fitted, alignment)
+        });
+    }
+
+    fn place_settled_with(
+        &self,
+        root: ElementId,
+        proposal: ProposedSize,
+        mut position_for: impl FnMut(Size) -> Point,
+    ) {
         for _ in 0..8 {
-            self.size_that_fits(root, proposal);
+            let fitted = self.size_that_fits(root, proposal);
+            let position = position_for(fitted);
+
             self.place(root, position, proposal);
 
             if self.run_syncs() {
@@ -1123,7 +1153,7 @@ impl TreeRef {
             if self.notify_geometry_changed() {
                 elg_reactive::flush_effects();
 
-                if self.needs_arrange(root) {
+                if self.needs_arrange(root) || self.has_pending_syncs() {
                     continue;
                 }
             }
@@ -1595,6 +1625,9 @@ impl TreeRef {
 
             list
         });
+        // Post-paint hooks observe what was just drawn; any reactive writes they make wait for
+        // the next turn rather than flushing mid-frame.
+        let _defer = DeferEffects::new();
         let after: Vec<Rc<dyn Fn()>> = self.borrow().after_paint.values().cloned().collect();
 
         for after in after {
