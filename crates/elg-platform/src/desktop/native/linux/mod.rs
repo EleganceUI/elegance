@@ -3,6 +3,7 @@
 mod app_id;
 mod launcher;
 mod notifications;
+mod open;
 mod tray;
 mod worker;
 
@@ -12,8 +13,10 @@ use crate::desktop::{
     TrayConfig, TrayEntry, TrayEvents, TrayId,
 };
 use app_id::app_id;
+use elg_core::Error;
 use launcher::Launcher;
 use notifications::Notifier;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use tray::Trays;
 use worker::Worker;
@@ -64,6 +67,18 @@ impl DesktopBackend for LinuxDesktop {
 
     fn remove_tray(&self, id: TrayId) {
         self.trays.remove(id);
+    }
+
+    fn open_url(&self, url: &str) -> Result<(), Error> {
+        open::open_url(url)
+    }
+
+    fn open_path(&self, path: &Path) -> Result<(), Error> {
+        open::open_path(path)
+    }
+
+    fn reveal_in_file_manager(&self, path: &Path) -> Result<(), Error> {
+        open::reveal_in_file_manager(path)
     }
 
     fn end_session(&self) {

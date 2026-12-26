@@ -412,6 +412,10 @@ impl Window for WebWindow {
         prefers_dark().map(|query| query.matches())
     }
 
+    fn current_monitor(&self) -> Option<crate::MonitorInfo> {
+        dom::current_monitor()
+    }
+
     // The title of the page is the title of its window: a page has one.
     fn set_title(&self, title: &str) {
         if let Ok(document) = dom::document() {

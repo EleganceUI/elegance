@@ -57,7 +57,7 @@ pub use controls::disclosure::{
 };
 pub use controls::link::{
     AnyLinkStyle, DefaultLinkStyle, Link, LinkConfiguration, LinkExt, LinkStyle, LinkStyleKey,
-    PlainLinkStyle,
+    OpenUrlHandler, OpenUrlKey, PlainLinkStyle,
 };
 pub use controls::number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
@@ -103,7 +103,7 @@ pub use controls::toggle::{
 };
 pub use elg_media::{FeedSender, VideoFeed};
 pub use elg_platform::PointerSource;
-pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
+pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardImage, ClipboardKey};
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
 pub use environment::prop::{IntoProp, Number, Prop};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};

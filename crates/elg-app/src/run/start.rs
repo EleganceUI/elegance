@@ -38,6 +38,13 @@ impl Run<'_> {
         state
             .popups
             .set_supported(self.platform().supports_popups());
+        state.facts.set_current_monitor(
+            self.platform()
+                .window(id)
+                .and_then(|window| window.current_monitor()),
+        );
+        let monitors = self.platform().monitors();
+        self.app.shared.set_monitors(monitors);
 
         let first_size = self.platform().window(id).map(|window| window.pixel_size());
 

@@ -119,6 +119,10 @@ impl Platform for WebPlatform {
         Some(self.shared.clipboard())
     }
 
+    fn monitors(&self) -> Vec<crate::MonitorInfo> {
+        super::dom::current_monitor().into_iter().collect()
+    }
+
     fn waker(&self) -> Waker {
         Arc::new(request_turn)
     }

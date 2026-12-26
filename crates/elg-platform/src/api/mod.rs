@@ -25,7 +25,9 @@ pub use input::{
     primary_modifier, word_modifier,
 };
 pub use menus::{MenuEntry, MenuShortcut, SystemMenuRole, app_item_title};
-pub use platform::{Clipboard, Platform, QuitQuery, Waker};
+pub use platform::{
+    Clipboard, ClipboardImage, MAX_CLIPBOARD_IMAGE_BYTES, Platform, QuitQuery, Waker,
+};
 pub use window::{
-    Cursor, Handles, PopupSpec, TitleBar, Window, WindowDesc, WindowId, WindowMaterial,
+    Cursor, Handles, MonitorInfo, PopupSpec, TitleBar, Window, WindowDesc, WindowId, WindowMaterial,
 };

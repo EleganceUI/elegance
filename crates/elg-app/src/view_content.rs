@@ -136,6 +136,34 @@ impl ClipboardBackend for WindowClipboard {
     fn set_text(&self, text: &str) {
         self.0.set_clipboard_text(text);
     }
+
+    fn html(&self) -> Option<String> {
+        self.0.clipboard_html()
+    }
+
+    fn set_html(&self, html: &str, alt_text: Option<&str>) {
+        self.0.set_clipboard_html(html, alt_text);
+    }
+
+    fn image(&self) -> Option<elg_platform::ClipboardImage> {
+        self.0.clipboard_image()
+    }
+
+    fn set_image(&self, image: &elg_platform::ClipboardImage) {
+        self.0.set_clipboard_image(image);
+    }
+
+    fn files(&self) -> Option<Vec<std::path::PathBuf>> {
+        self.0.clipboard_files()
+    }
+
+    fn set_files(&self, paths: &[std::path::PathBuf]) {
+        self.0.set_clipboard_files(paths);
+    }
+
+    fn clear(&self) {
+        self.0.clear_clipboard();
+    }
 }
 
 /// The state the views read belongs to no scope, so it ends with the content.
@@ -334,6 +362,8 @@ impl ViewContent {
         if let Some(mount) = &self.mount {
             return mount.root();
         }
+
+        self.connect_clipboard(window);
 
         let focus = FocusManager::new(&self.tree);
         let mut environment = self.environment.clone();
