@@ -857,10 +857,10 @@ impl ElementKind for LazyElement {
         let across = match cross.filter(|c| c.is_finite()) {
             Some(cross) => cross,
             None => lazy
-                .shown
-                .iter()
-                .map(|(_, element)| {
-                    lazy.cross_of(layout.size_that_fits(*element, lazy.item_proposal(None)))
+                .rows
+                .values()
+                .map(|row| {
+                    lazy.cross_of(layout.size_that_fits(row.body.element, lazy.item_proposal(None)))
                 })
                 .fold(0.0, f32::max),
         };

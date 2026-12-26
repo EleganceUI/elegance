@@ -790,7 +790,7 @@ impl IntoView for Submenu {
 }
 
 /// How the menu style of the environment says menus come and go.
-fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion> {
+pub(crate) fn menu_motion(environment: &EnvironmentValues) -> Option<PopupMotion> {
     environment.get::<MenuStyleKey>().0.motion()
 }
 
@@ -1182,6 +1182,13 @@ impl EventHandler for ContextMenuHandler {
 
         true
     }
+}
+
+/// Whether `handler` is a user-attached `.context_menu(...)` handler.
+pub(crate) fn is_context_menu_handler(handler: &dyn EventHandler) -> bool {
+    handler
+        .as_any_handler()
+        .is_some_and(|handler| handler.is::<ContextMenuHandler>())
 }
 
 /// How a context menu is shown.

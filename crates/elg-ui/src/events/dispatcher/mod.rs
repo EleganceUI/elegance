@@ -129,6 +129,8 @@ const WHEEL_MOVE_SLOP: f32 = 4.0;
 
 impl EventDispatcher {
     pub fn new(tree: &TreeRef, root: ElementId, focus: FocusManager) -> Self {
+        focus.set_root(root);
+
         Self {
             tree: tree.clone(),
             root,

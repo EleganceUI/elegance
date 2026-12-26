@@ -4,7 +4,7 @@
 use super::stats::FrameStats;
 use crate::perf_overlay::PerfSnapshot;
 use crate::window::WindowHandle;
-use elg_geometry::{Rect, Size};
+use elg_geometry::{Point, Rect, Size};
 use elg_reactive::{State, without_scope};
 use elg_ui::{AccessNode, ElementId, InspectRow, InspectedTree, ScrollPosition};
 use std::cell::{Cell, RefCell};
@@ -156,6 +156,8 @@ pub(crate) struct Model {
     pub collapsed: State<HashSet<ElementId>>,
     /// Where the list of rows is scrolled to.
     pub scroll: ScrollPosition,
+    /// Where the bottom breadcrumb bar is scrolled to.
+    pub breadcrumb_scroll: ScrollPosition,
     /// Where the accessibility list is scrolled to.
     pub access_scroll: ScrollPosition,
     /// What the last frame of the window cost.
@@ -244,6 +246,7 @@ impl Model {
             selected,
             collapsed,
             scroll: ScrollPosition::new(),
+            breadcrumb_scroll: ScrollPosition::new(),
             access_scroll: ScrollPosition::new(),
             stats,
             hovered,
@@ -567,6 +570,8 @@ impl Model {
 
     pub fn select(&self, id: Option<ElementId>) {
         self.selected.set(id);
+        self.breadcrumb_scroll
+            .scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
         self.redraw_target();
     }
 

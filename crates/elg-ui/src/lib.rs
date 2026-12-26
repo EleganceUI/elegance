@@ -57,7 +57,7 @@ pub use controls::disclosure::{
 };
 pub use controls::link::{
     AnyLinkStyle, DefaultLinkStyle, Link, LinkConfiguration, LinkExt, LinkStyle, LinkStyleKey,
-    PlainLinkStyle,
+    OpenUrlHandler, OpenUrlKey, PlainLinkStyle,
 };
 pub use controls::number_input::{
     AnyNumberInputStyle, BoxNumberInputStyle, NumberInput, NumberInputConfiguration,
@@ -103,14 +103,18 @@ pub use controls::toggle::{
 };
 pub use elg_media::{FeedSender, VideoFeed};
 pub use elg_platform::PointerSource;
-pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardKey};
+pub use environment::clipboard::{ClipboardBackend, ClipboardHandle, ClipboardImage, ClipboardKey};
 pub use environment::environment_ext::{EnvironmentExt, EnvironmentModifier};
 pub use environment::prop::{IntoProp, IntoRadii, Number, Prop};
 pub use environment::{Environment, EnvironmentKey, EnvironmentScope, EnvironmentValues};
 pub use events::dispatcher::{EventDispatcher, KeyTaken};
 pub use events::drop::{DropExt, DropOptions};
 pub use events::event_element::{DisabledKey, HoverDelayKey};
-pub use events::focus::{FocusKey, FocusManager, SavedFocus, TextInputState};
+pub use events::focus::{
+    FocusHandle, FocusKey, FocusManager, FocusScopeKey, FocusVisibleKey, SavedFocus, TextInputState,
+};
+pub use events::focus_ring::{FocusRingKey, FocusRingStyle, FocusRingTokens};
+pub use events::focus_scope::{FocusExt, FocusScopeOptions, FocusTrapOptions};
 pub use events::gestures::{
     DragEvent, DragGesture, DragOptions, Gesture, LongPressGesture, LongPressOptions,
     MagnifyGesture, PhasedGesture, RotateGesture, TwoFingerDoubleTapGesture,
@@ -238,8 +242,9 @@ pub use text::sources::{
 };
 pub use text::styled_text::StyledText;
 pub use text::text_field::{
-    AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextField,
-    TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
+    AnyTextFieldStyle, PlainTextFieldStyle, RoundedBorderTextFieldStyle, TextArea, TextEdit,
+    TextField, TextFieldConfiguration, TextFieldExt, TextFieldStyle, TextFieldStyleKey,
+    TextSelection,
 };
 pub use text::typography::{
     FontFeaturesKey, ItalicKey, LineHeight, LineHeightKey, LineLimitKey, LineSpacingKey,

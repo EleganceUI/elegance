@@ -1,6 +1,8 @@
 //! What an app imports: `use eleganceui::prelude::*;`.
 
-pub use crate::app::{App, AppHandle, AppKey, CloseAnswer, CloseRequest, WindowDesc, WindowHandle};
+pub use crate::app::{
+    App, AppHandle, AppKey, CloseAnswer, CloseRequest, MonitorInfo, WindowDesc, WindowHandle,
+};
 pub use crate::asset;
 // The elements as functions, for where one is an argument: they shadow the types of the same names
 // that the glob below brings in, in the namespace of values only.
@@ -29,7 +31,7 @@ pub use elg_core::{AppCode, Error, ErrorAction, ErrorKind};
 pub use elg_platform::desktop::{
     ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
     SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
-    choose_save_file, notify, set_badge, set_progress,
+    choose_save_file, notify, open_path, open_url, reveal_in_file_manager, set_badge, set_progress,
 };
 // Sound, microphones, cameras and feeds of frames. What `elg-platform` implements
 // (`MediaBackend` and its parts) is not for apps, and is not here.

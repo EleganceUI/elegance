@@ -238,21 +238,10 @@ impl EventDispatcher {
         }
     }
 
-    /// What Tab goes through, in tree order: all of the window, or the sheet that is in front of it with what opened from
-    /// that.
+    /// What Tab goes through, in tree order: all of the window, an active focus trap, or the sheet
+    /// that is in front of it with what opened from that.
     fn stops(&self) -> Vec<ElementId> {
-        let in_front = FloatingLayer::of_window(&self.tree, self.root)
-            .map(|layer| layer.in_front())
-            .unwrap_or_default();
-
-        if in_front.is_empty() {
-            return self.focus.order(self.root);
-        }
-
-        in_front
-            .into_iter()
-            .flat_map(|panel| self.focus.order(panel))
-            .collect()
+        self.focus.active_stops()
     }
 
     /// Moves focus to the next stop in tree order, or the previous one, from the one that has it or had it last, or to

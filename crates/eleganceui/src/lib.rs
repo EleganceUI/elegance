@@ -69,7 +69,8 @@ pub mod desktop {
     pub use elg_platform::desktop::{
         ChooseFolderOptions, FileFilter, Notification, OpenFilesOptions, ProgressState,
         SaveFileOptions, TrayIcon, TrayIconOptions, TrayMenuItem, choose_files, choose_folders,
-        choose_save_file, notify, read_file, set_badge, set_progress,
+        choose_save_file, notify, open_path, open_url, read_file, reveal_in_file_manager,
+        set_badge, set_progress,
     };
 }
 
@@ -107,7 +108,7 @@ pub mod __private {
             CheckboxExt as _, ColorPickerExt as _, ComboBoxExt as _, ContextMenuExt as _,
             DecorationExt as _, DisclosureGroupExt as _, DropExt as _, EffectsExt as _,
             EnvironmentExt as _, EventExt as _, FloatingContainerExt as _, FloatingExt as _,
-            FontExt as _, GeometryExt as _, GridExt as _, ImplicitAnimationExt as _,
+            FocusExt as _, FontExt as _, GeometryExt as _, GridExt as _, ImplicitAnimationExt as _,
             KeyframeAnimatorExt as _, LayoutAnimationExt as _, LayoutValueExt as _,
             LifecycleExt as _, LinkExt as _, MenuStyleExt as _, ModifierProtocolsExt as _,
             NavigationStackStyleExt as _, NumberInputExt as _, PaneExt as _, PickerExt as _,

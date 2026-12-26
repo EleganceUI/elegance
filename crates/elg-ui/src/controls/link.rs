@@ -4,9 +4,9 @@
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::IntoLabel;
 use crate::controls::control::{ControlOptions, ControlState, lower_control, update_control};
-use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
+use crate::environment::{EnvironmentKey, EnvironmentValues};
 use crate::events::PointerStyle;
 use crate::events::callback;
 use crate::events::handlers::EventExt;
@@ -73,21 +73,52 @@ crate::environment::define_style_key! {
     key_doc = "The style of the links below, which is read when a link is made.",
 }
 
-/// The style of the links inside a view.
+/// Custom URL opener installed via [`OpenUrlKey`] or [`LinkExt::open_url_handler`].
+pub type OpenUrlHandler = Rc<dyn Fn(&str)>;
+
+/// Environment key overriding how [`Link::url`] opens URLs in a view subtree.
+///
+/// When `None` (the default), URL links call [`elg_platform::desktop::open_url`].
+pub struct OpenUrlKey;
+
+impl EnvironmentKey for OpenUrlKey {
+    type Value = Option<OpenUrlHandler>;
+
+    const NAME: &'static str = "elg.open_url";
+
+    fn default_value(_: &EnvironmentValues) -> Option<OpenUrlHandler> {
+        None
+    }
+}
+
+/// The style and URL handling of the links inside a view.
 #[crate::dot_helpers]
 pub trait LinkExt: IntoView + Sized {
     fn link_style(self, style: impl LinkStyle) -> View {
         self.environment::<LinkStyleKey>(AnyLinkStyle::new(style))
     }
+
+    /// Overrides how [`Link::url`] opens URLs inside this view subtree.
+    fn open_url_handler(self, handler: impl Fn(&str) + 'static) -> View {
+        let handler: OpenUrlHandler = Rc::new(handler);
+
+        self.environment::<OpenUrlKey>(Some(handler))
+    }
 }
 
 impl<V: IntoView> LinkExt for V {}
 
-/// A clickable link control: runs an action on click or Space/Enter while focused, and reports
-/// [`AccessRole::Link`] to assistive technologies.
+#[derive(Clone)]
+enum LinkAction {
+    Callback(Rc<dyn Fn()>),
+    Url(String),
+}
+
+/// A clickable link control: runs an action or opens a URL on click or Space/Enter while focused,
+/// and reports [`AccessRole::Link`] to assistive technologies.
 pub struct Link {
     label: View,
-    action: Rc<dyn Fn()>,
+    action: LinkAction,
 }
 
 impl Default for Link {
@@ -101,7 +132,16 @@ impl Link {
     pub fn new(label: impl IntoLabel, action: impl FnMut() + 'static) -> Self {
         Self {
             label: label.into_label(),
-            action: callback::action(action),
+            action: LinkAction::Callback(callback::action(action)),
+        }
+    }
+
+    /// Creates a link that opens `url` via the environment's [`OpenUrlKey`] handler, or
+    /// [`elg_platform::desktop::open_url`] by default.
+    pub fn url(label: impl IntoLabel, url: impl Into<String>) -> Self {
+        Self {
+            label: label.into_label(),
+            action: LinkAction::Url(url.into()),
         }
     }
 
@@ -114,7 +154,14 @@ impl Link {
 
     /// Replaces the action run when the link is activated.
     pub fn action(mut self, action: impl FnMut() + 'static) -> Self {
-        self.action = callback::action(action);
+        self.action = LinkAction::Callback(callback::action(action));
+
+        self
+    }
+
+    /// Sets a destination URL to open when the link is activated, replacing any previous action.
+    pub fn destination(mut self, url: impl Into<String>) -> Self {
+        self.action = LinkAction::Url(url.into());
 
         self
     }
@@ -139,7 +186,27 @@ impl IntoView for Link {
 
 struct LinkNode {
     label: View,
-    action: Rc<dyn Fn()>,
+    action: LinkAction,
+}
+
+impl LinkNode {
+    fn resolved_action(&self, environment: &EnvironmentValues) -> Rc<dyn Fn()> {
+        match &self.action {
+            LinkAction::Callback(action) => action.clone(),
+            LinkAction::Url(url) => {
+                let url = url.clone();
+                let opener = untrack(|| environment.get::<OpenUrlKey>());
+
+                Rc::new(move || {
+                    if let Some(open) = opener.as_ref() {
+                        open(&url);
+                    } else if let Err(error) = elg_platform::desktop::open_url(&url) {
+                        elg_core::log_warning(&format!("could not open link URL: {error}"));
+                    }
+                })
+            }
+        }
+    }
 }
 
 impl ViewNode for LinkNode {
@@ -151,8 +218,9 @@ impl ViewNode for LinkNode {
         let style = untrack(|| context.environment().get::<LinkStyleKey>());
         let label_slot = ViewSlot::new(self.label.clone());
         let label = label_slot.view();
+        let action = self.resolved_action(context.environment());
 
-        let id = lower_control(context, "Link", self.action.clone(), |state| {
+        let id = lower_control(context, "Link", action, |state| {
             style.0.make_body(LinkConfiguration { label, state })
         });
 
@@ -186,13 +254,9 @@ impl ViewNode for LinkNode {
             return false;
         };
 
-        if !update_control(
-            context,
-            id,
-            "Link",
-            self.action.clone(),
-            ControlOptions::default(),
-        ) {
+        let action = self.resolved_action(context.environment());
+
+        if !update_control(context, id, "Link", action, ControlOptions::default()) {
             return false;
         }
 

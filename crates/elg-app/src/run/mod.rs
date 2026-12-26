@@ -388,6 +388,7 @@ fn begin<'a>(
     app.shared
         .multi_window
         .store(platform.supports_multiple_windows(), Ordering::SeqCst);
+    app.shared.set_monitors(platform.monitors());
     app.closing.begin_run();
 
     let pending = std::mem::take(&mut *app.windows.borrow_mut());
@@ -1031,6 +1032,7 @@ impl Run<'_> {
 
         // Also where the platform is not freed: an answer would be for a run that does not hear it.
         platform.ask_before_quitting(None);
+        self.app.shared.set_monitors(Vec::new());
 
         if !stopped || self.window_in_use {
             // The render thread (or an abandoned startup thread) may still use them: nothing of

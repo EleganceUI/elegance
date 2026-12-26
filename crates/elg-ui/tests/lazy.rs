@@ -535,6 +535,47 @@ fn the_press_goes_to_the_row_that_is_drawn_there() {
     assert_eq!(clicks.get(), 1);
 }
 
+#[test]
+fn a_lazy_vertical_stack_in_a_two_axis_scroll_view_widens_for_newly_materialized_rows() {
+    let position = ScrollPosition::new();
+    let items: Vec<i32> = (0..40).collect();
+    let mut window = Window::sized(
+        ScrollView::new(
+            LazyVStack::new(ForEach::new(
+                items,
+                |item| *item,
+                |item| {
+                    let width = if *item < 20 { 40.0 } else { 220.0 };
+
+                    square().frame(width, 20.0)
+                },
+            ))
+            .spacing(0.0),
+        )
+        .axes(elg_ui::ScrollAxes::Both)
+        .position(position.clone()),
+        100.0,
+        100.0,
+    );
+
+    // Initially only narrow rows (width 40) are materialized, so there is no horizontal scroll.
+    position.scroll_to_offset(Point::new(f32::INFINITY, 0.0), false);
+    refresh(&mut window);
+    assert_eq!(position.offset().x, 0.0);
+
+    // Scroll down into the wide rows (width 220), then verify horizontal scrolling expands to fit.
+    position.scroll_to_offset(Point::new(0.0, 500.0), false);
+    refresh(&mut window);
+    position.scroll_to_offset(Point::new(f32::INFINITY, 500.0), false);
+    refresh(&mut window);
+
+    assert!(
+        near(position.offset().x, 120.0),
+        "expected horizontal scroll to widen to 220 - 100 = 120, got {:?}",
+        position.offset()
+    );
+}
+
 trait ClickForTest {
     fn on_click_for_test(self, action: impl Fn() + 'static) -> elg_ui::View;
 }

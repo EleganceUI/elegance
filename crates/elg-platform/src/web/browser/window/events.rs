@@ -400,17 +400,22 @@ impl State {
 
             s.field.clear();
         });
-        // The text of a paste is the clipboard's; the app pastes it with its keys, and a paste from the browser's
-        // menu, which has none, is typed.
+        // The text (and optional HTML) of a paste is the clipboard's; the app pastes it with its keys, and a paste
+        // from the browser's menu, which has none, is typed.
         on!(field, "paste", false, |s, e: ClipboardEvent| {
             e.prevent_default();
 
-            let text = e
-                .clipboard_data()
+            let data = e.clipboard_data();
+            let text = data
+                .as_ref()
                 .and_then(|data| data.get_data("text/plain").ok())
                 .unwrap_or_default();
+            let html = data
+                .as_ref()
+                .and_then(|data| data.get_data("text/html").ok())
+                .filter(|value| !value.is_empty());
 
-            s.shared.clipboard().received(text.clone());
+            s.shared.clipboard().received(text.clone(), html);
 
             let by_keys = s
                 .field
@@ -428,6 +433,14 @@ impl State {
 
         on!(window, "resize", true, |_s, _e: web_sys::Event| {
             request_turn()
+        });
+        on!(window, "hashchange", true, |s, _e: web_sys::Event| {
+            if let Ok(win) = dom::window()
+                && let Ok(href) = win.location().href()
+                && !href.is_empty()
+            {
+                s.shared.push(Event::OpenUrls(vec![href]));
+            }
         });
         on!(page, "visibilitychange", true, |s, _e: web_sys::Event| {
             let visible = !dom::tab_hidden();

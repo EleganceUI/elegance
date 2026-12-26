@@ -8,10 +8,11 @@ use elg_geometry::Size;
 use elg_platform::Key;
 use elg_reactive::State;
 use elg_ui::{
-    AccessRole, AccessTree, DisclosureGroup, IntoView, KeyEvent, KeyKind, Link, Picker, PickerExt,
-    RadioPickerStyle, Stepper, Tab, TabPlacement, TabView, Text, ViewExt, build_accessibility_tree,
+    AccessRole, AccessTree, DisclosureGroup, IntoView, KeyEvent, KeyKind, Link, LinkExt, Picker,
+    PickerExt, RadioPickerStyle, Stepper, Tab, TabPlacement, TabView, Text, ViewExt,
+    build_accessibility_tree,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 fn access_of(window: &Window, width: f32, height: f32) -> AccessTree {
@@ -66,6 +67,21 @@ fn link_runs_its_action_when_clicked_and_reports_the_link_accessibility_role() {
         "expected Link accessibility role in {:?}",
         access.nodes
     );
+}
+
+#[test]
+fn url_link_uses_environment_open_url_handler_and_destination_builder() {
+    let opened = Rc::new(RefCell::new(Vec::<String>::new()));
+    let record = opened.clone();
+    let link = Link::url("Docs", "https://eleganceui.dev")
+        .destination("https://eleganceui.dev/guide")
+        .open_url_handler(move |url| record.borrow_mut().push(url.to_owned()));
+
+    let mut window = Window::sized(link, 200.0, 60.0);
+    let frame = window.tree.frame(window.root).expect("placed");
+    click_center(&mut window, frame.width * 0.5, frame.height * 0.5);
+
+    assert_eq!(*opened.borrow(), ["https://eleganceui.dev/guide"]);
 }
 
 #[test]

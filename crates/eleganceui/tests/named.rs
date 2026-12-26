@@ -72,6 +72,27 @@ fn tooltips_popovers_and_floating_content_take_their_options_by_name() {
 }
 
 #[test]
+fn focus_modifiers_take_their_options_by_name() {
+    let open = State::new(false);
+    let visible = State::new(false);
+    let handle = FocusHandle::new();
+    let view = elg! {
+        VStack {
+            Rectangle()
+                .fill(.accent)
+                .frame(width: 40, height: 20)
+                .focusable(true)
+                .focus_visible(visible)
+                .focus_ring(color: Color::rgb(1.0, 0.0, 0.0), width: 3.0, offset: 2.0, corner_radius: 6.0)
+        }
+        .focus_scope(trap: open, auto_focus: true, restore_focus: true, handle: handle.clone())
+        .focus_trap(open, auto_focus: false, restore_focus: true, handle: handle)
+    };
+
+    let _ = view.into_view();
+}
+
+#[test]
 fn a_frame_takes_ranges_by_name_and_fills_what_it_is_offered() {
     let view = elg! {
         Rectangle().fill(.accent).frame(max_width: .infinity, height: 20)

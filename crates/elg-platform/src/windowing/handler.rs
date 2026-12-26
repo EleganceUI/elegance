@@ -60,6 +60,9 @@ pub(super) struct Shared {
     /// The loop of the callback that is running, for as long as it runs (see `hosted::ActiveScope`): a
     /// program that is run by the loop makes its windows with it.
     pub(super) active: Cell<Option<NonNull<ActiveEventLoop>>>,
+    /// Last monitor snapshot seen from an `ActiveEventLoop`, used as a fallback if `monitors()` is
+    /// called outside an active callback before any window exists.
+    pub(super) monitors: RefCell<Vec<crate::MonitorInfo>>,
 }
 
 /// The clock of the display, whose ticks wake the loop through `proxy`; none where the system has no source of them,
@@ -398,6 +401,16 @@ impl Shared {
 
     /// Makes the windows that were asked for. It needs the active loop, which only callbacks have.
     fn serve(&self, event_loop: &ActiveEventLoop) {
+        if self.monitors.borrow().is_empty() {
+            let primary = event_loop.primary_monitor();
+            let snapshot: Vec<_> = event_loop
+                .available_monitors()
+                .map(|m| super::monitors::from_winit(&m, primary.as_ref()))
+                .collect();
+
+            *self.monitors.borrow_mut() = snapshot;
+        }
+
         // Taken first: a borrow in the head of a `for` lasts for the whole loop, across making each window.
         let asked = std::mem::take(&mut *self.requests.borrow_mut());
 
@@ -549,6 +562,19 @@ impl ApplicationHandler<Wake> for Handler {
             Wake::Access(event) => self.0.access_event(event),
             Wake::Menu { window, id } => self.0.menu_chosen(window, id),
             Wake::DarkMode(dark) => self.0.dark_mode_changed(dark),
+            Wake::OpenUrls(urls) => {
+                if !urls.is_empty() {
+                    self.0.events.borrow_mut().push_back(Event::OpenUrls(urls));
+                }
+            }
+            Wake::OpenFiles(paths) => {
+                if !paths.is_empty() {
+                    self.0
+                        .events
+                        .borrow_mut()
+                        .push_back(Event::OpenFiles(paths));
+                }
+            }
         }
 
         self.0.serve(event_loop);
