@@ -3,7 +3,7 @@
 
 use crate::accessibility::{AccessRole, AccessibilitySpec, with_accessibility};
 use crate::controls::button::{Button, ButtonConfiguration, ButtonExt, ButtonStyle, IntoLabel};
-use crate::controls::control::{IndexedSelection, IntoBinding};
+use crate::controls::control::{IndexedSelection, IntoBinding, LiveIndexedSelection};
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
 use crate::environment::prop::Prop;
@@ -20,6 +20,7 @@ use crate::stacks::{HStack, Spacer, VStack};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::font::{Font, FontExt, Weight};
 use crate::tree::{ElementId, ElementKind};
+use crate::view::update::{UpdateOutcome, ViewSlot};
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_core::throw_usage;
 use elg_geometry::{
@@ -29,7 +30,7 @@ use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
 use elg_reactive::{Binding, Scope, effect, on_scope_end, untrack};
 use std::any::Any;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// Which side of the content the tab bar is placed on.
@@ -228,46 +229,202 @@ impl<T: PartialEq + Clone + 'static> IntoView for TabView<T> {
         }
 
         let selection = IndexedSelection::new(self.selection, values);
-        let content = View::new(ActiveTabContent {
-            selected: selection.selected_fn(),
-            contents: Rc::new(contents),
-        });
 
         View::new(TabViewNode {
-            configuration: TabViewConfiguration {
-                labels,
-                placement: self.placement,
-                selection,
-                content,
-            },
+            labels,
+            contents,
+            placement: self.placement,
+            selection,
         })
     }
 }
 
-struct TabViewNode {
-    configuration: TabViewConfiguration,
+struct TabViewShared {
+    selection: LiveIndexedSelection,
+    label_slots: Vec<ViewSlot>,
+    active_tab: Rc<ActiveTabShared>,
 }
 
-// TODO(update): update in place (`ViewNode::update`) by swapping tab entries while preserving the
-// active tab's mounted state when its index and content are unchanged.
+struct TabViewNode {
+    labels: Vec<View>,
+    contents: Vec<View>,
+    placement: TabPlacement,
+    selection: IndexedSelection,
+}
+
 impl ViewNode for TabViewNode {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<TabViewStyleKey>());
+        let live_selection = LiveIndexedSelection::new(self.selection.clone());
+        let selection = live_selection.as_selection();
+        let label_slots: Vec<ViewSlot> = self.labels.iter().cloned().map(ViewSlot::new).collect();
+        let active_tab = Rc::new(ActiveTabShared {
+            selected: selection.selected_fn(),
+            contents: RefCell::new(self.contents.clone()),
+            slot: RefCell::default(),
+            host: Cell::new(None),
+            context: RefCell::new(None),
+        });
+        let config = TabViewConfiguration {
+            labels: label_slots.iter().map(ViewSlot::view).collect(),
+            placement: self.placement,
+            selection,
+            content: View::new(ActiveTabContent {
+                shared: active_tab.clone(),
+            }),
+        };
 
-        style.0.make_body(self.configuration.clone()).lower(context)
+        let id = style.0.make_body(config).lower(context);
+
+        context.tree().keep_binding(
+            id,
+            "tab_view_shared",
+            Rc::new(TabViewShared {
+                selection: live_selection,
+                label_slots,
+                active_tab,
+            }),
+        );
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<TabViewNode>())
+        else {
+            return false;
+        };
+
+        if self.placement != old.placement || self.labels.len() != old.labels.len() {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "tab_view_shared")
+            .and_then(|entry| entry.downcast::<TabViewShared>().ok())
+        else {
+            return false;
+        };
+
+        for (slot, label) in shared.label_slots.iter().zip(&self.labels) {
+            slot.update(label);
+        }
+
+        *shared.active_tab.contents.borrow_mut() = self.contents.clone();
+
+        let next_selected = untrack(|| self.selection.selected());
+
+        shared.active_tab.reconcile_if_same(next_selected);
+        shared.selection.update(self.selection.clone());
+
+        true
+    }
+}
+
+/// Shared state between [`TabViewNode`] and [`ActiveTabContent`] so parent updates can reconcile
+/// the currently active tab's content in place without losing its mounted state.
+struct ActiveTabShared {
+    selected: Rc<dyn Fn() -> Option<usize>>,
+    contents: RefCell<Vec<View>>,
+    slot: RefCell<ActiveSlot>,
+    host: Cell<Option<ElementId>>,
+    context: RefCell<Option<LowerContext>>,
+}
+
+impl ActiveTabShared {
+    fn reconcile_if_same(&self, next_selected: Option<usize>) {
+        let Some(host_id) = self.host.get() else {
+            return;
+        };
+        let Some(host_ctx) = self.context.borrow().clone() else {
+            return;
+        };
+
+        let Some((idx, child_id, prev_view, scope)) = ({
+            let mut active = self.slot.borrow_mut();
+
+            if active.index != next_selected {
+                None
+            } else if let (Some(idx), Some(child_id), Some(prev_view)) =
+                (active.index, active.element, active.view.clone())
+            {
+                Some((idx, child_id, prev_view, active.scope.take()))
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+
+        let Some(next_view) = self.contents.borrow().get(idx).cloned() else {
+            // Put scope back so the selection effect cleans up cleanly if needed.
+            self.slot.borrow_mut().scope = scope;
+            return;
+        };
+
+        let outcome = match &scope {
+            Some(scope) => scope
+                .run(|| untrack(|| next_view.update_outcome(&prev_view, child_id, 0, &host_ctx))),
+            None => UpdateOutcome::Failed,
+        };
+
+        match outcome {
+            UpdateOutcome::Updated => {
+                let mut active = self.slot.borrow_mut();
+                active.scope = scope;
+                active.view = Some(next_view);
+            }
+            UpdateOutcome::Replaced(made) => {
+                host_ctx
+                    .tree()
+                    .replace_child_and_keep_scope(host_id, child_id, made);
+
+                let mut active = self.slot.borrow_mut();
+                active.scope = scope;
+                active.element = Some(made);
+                active.view = Some(next_view);
+            }
+            UpdateOutcome::Failed => {
+                drop(scope);
+                host_ctx.tree().remove(child_id);
+
+                let fresh = Scope::new();
+                let child = fresh.run(|| untrack(|| next_view.lower(&host_ctx)));
+                host_ctx.tree().attach(host_id, child);
+                host_ctx.tree().invalidate_layout(host_id);
+
+                let mut active = self.slot.borrow_mut();
+                active.scope = Some(fresh);
+                active.element = Some(child);
+                active.view = Some(next_view);
+            }
+        }
     }
 }
 
 /// Mounts only the currently selected tab's content view, disposing the previous tab's scope when
 /// switching tabs.
 struct ActiveTabContent {
-    selected: Rc<dyn Fn() -> Option<usize>>,
-    contents: Rc<Vec<View>>,
+    shared: Rc<ActiveTabShared>,
 }
 
 #[derive(Default)]
 struct ActiveSlot {
     index: Option<usize>,
+    view: Option<View>,
     scope: Option<Scope>,
     element: Option<ElementId>,
 }
@@ -329,41 +486,55 @@ impl ElementKind for ActiveTabElement {
 impl ViewNode for ActiveTabContent {
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(ActiveTabElement);
-        let slot: Rc<RefCell<ActiveSlot>> = Rc::default();
-        let selected = self.selected.clone();
-        let contents = self.contents.clone();
+        let shared = self.shared.clone();
         let context = context.clone();
 
-        let cleanup = slot.clone();
+        shared.host.set(Some(id));
+        *shared.context.borrow_mut() = Some(context.clone());
+
+        let cleanup = shared.clone();
         on_scope_end(move || {
-            let mut slot = cleanup.borrow_mut();
+            let mut slot = cleanup.slot.borrow_mut();
             drop(slot.scope.take());
             slot.element = None;
+            slot.view = None;
         });
 
         effect(move || {
-            let next = selected();
-            let mut active = slot.borrow_mut();
+            let next = (shared.selected)();
+            let already_same = {
+                let active = shared.slot.borrow();
+                active.element.is_some() && active.index == next
+            };
 
-            if active.element.is_some() && active.index == next {
+            if already_same {
                 return;
             }
 
             // End the previous tab's scope before removing its element tree.
-            drop(active.scope.take());
-            if let Some(old) = active.element.take() {
+            let (old_scope, old_element) = {
+                let mut active = shared.slot.borrow_mut();
+                active.index = next;
+                active.view = None;
+                (active.scope.take(), active.element.take())
+            };
+
+            drop(old_scope);
+            if let Some(old) = old_element {
                 context.tree().remove(old);
             }
 
-            active.index = next;
-            if let Some(index) = next
-                && let Some(view) = contents.get(index)
-            {
+            let next_view = next.and_then(|index| shared.contents.borrow().get(index).cloned());
+
+            if let Some(view) = next_view {
                 let scope = Scope::new();
-                let child = scope.run(|| view.lower(&context));
+                let child = scope.run(|| untrack(|| view.lower(&context)));
                 context.tree().attach(id, child);
+
+                let mut active = shared.slot.borrow_mut();
                 active.scope = Some(scope);
                 active.element = Some(child);
+                active.view = Some(view);
             }
 
             context.tree().invalidate_layout(id);

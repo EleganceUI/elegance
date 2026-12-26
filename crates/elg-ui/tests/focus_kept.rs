@@ -343,6 +343,16 @@ fn tab_goes_on_from_where_what_had_focus_was() {
 
 #[test]
 fn a_view_that_is_made_again_keeps_focus() {
+    /// Forces a remount on update so this test exercises focus transfer across replaced elements
+    /// even though `Button` itself updates in place.
+    struct Remount(View);
+
+    impl elg_ui::ViewNode for Remount {
+        fn lower(&self, context: &elg_ui::LowerContext) -> elg_ui::ElementId {
+            self.0.lower(context)
+        }
+    }
+
     let said = text("");
     // The key stays, and the view is another one for each value.
     let rows = State::new(vec![(1, "one"), (2, "two"), (3, "three")]);
@@ -352,7 +362,7 @@ fn a_view_that_is_made_again_keeps_focus() {
         move |row| {
             VStack::new()
                 .child(Rectangle.fill(Color::WHITE).frame(20.0, 2.0))
-                .child(button(row.1, said))
+                .child(View::new(Remount(button(row.1, said))))
         },
     ));
     let mut window = layered(view);

@@ -2,7 +2,8 @@
 
 use crate::controls::button::{IntoLabel, over};
 use crate::controls::control::{
-    ControlMotion, ControlState, IntoBinding, label_color, length_here, lower_control, shadow_here,
+    ControlMotion, ControlOptions, ControlState, IntoBinding, label_color, length_here,
+    lower_control, shadow_here, update_control,
 };
 use crate::environment::EnvironmentValues;
 use crate::environment::environment_ext::EnvironmentExt;
@@ -16,39 +17,57 @@ use crate::stacks::{HStack, Spacer};
 use crate::styles::theme::{ThemeColor, TintKey};
 use crate::text::font::FontExt;
 use crate::view::branch::If;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_animation::Animation;
 use elg_geometry::Alignment;
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::{Binding, untrack};
+use elg_reactive::{Binding, State, untrack};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use crate::tree::ElementId;
+
+struct ToggleShared {
+    is_on: Cell<Binding<bool>>,
+    version: State<u64>,
+    label_slot: Option<ViewSlot>,
+    animation: Option<Animation>,
+    button_id: Cell<Option<ElementId>>,
+}
+
+impl ToggleShared {
+    fn on_now(&self) -> bool {
+        self.version.get();
+        self.is_on.get().get()
+    }
+
+    fn flip(&self) {
+        flip(self.is_on.get(), self.animation.as_ref());
+    }
+}
 
 /// What a [`ToggleStyle`] draws a toggle from: its label, whether it is on, and its state. The reads
 /// are tracked, so use them in reactive arguments; the body of a style is made once.
 #[derive(Clone)]
 pub struct ToggleConfiguration {
-    label: Option<View>,
-    is_on: Binding<bool>,
+    shared: Rc<ToggleShared>,
     state: ControlState,
-    /// The animation of the style, that a flip is made in.
-    animation: Option<Animation>,
 }
 
 impl ToggleConfiguration {
     /// What the toggle shows beside the switch; none for a toggle without a label.
     pub fn label(&self) -> Option<View> {
-        self.label.clone()
+        self.shared.label_slot.as_ref().map(ViewSlot::view)
     }
 
     pub fn is_on(&self) -> bool {
-        self.is_on.get()
+        self.shared.on_now()
     }
 
     /// Flips it, with the animation of the style.
     pub fn toggle(&self) {
-        flip(self.is_on, self.animation.as_ref());
+        self.shared.flip();
     }
 
     /// Pressed, with the pointer still over it.
@@ -154,37 +173,47 @@ struct ToggleNode {
     is_on: Binding<bool>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): swap the binding and the label, and keep the switch where it is
-// in its animation. Until then it is made again where its view changes.
 impl ViewNode for ToggleNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| context.environment().get::<ToggleStyleKey>());
-        let (label, is_on) = (self.label.clone(), self.is_on);
-        let animation = style.0.animation();
-        let flipping = animation.clone();
+        let shared = Rc::new(ToggleShared {
+            is_on: Cell::new(self.is_on),
+            version: State::new(0),
+            label_slot: self
+                .label
+                .as_ref()
+                .map(|label| ViewSlot::new(label.clone())),
+            animation: style.0.animation(),
+            button_id: Cell::new(None),
+        });
 
-        let on = is_on;
-        let button = lower_control(
-            context,
-            "Toggle",
-            Rc::new(move || flip(is_on, flipping.as_ref())),
-            move |state| {
-                style.0.make_body(ToggleConfiguration {
-                    label,
-                    is_on,
-                    state,
-                    animation: animation.clone(),
-                })
-            },
-        );
+        let action: Rc<dyn Fn()> = {
+            let shared = shared.clone();
 
-        crate::accessibility::wrap_element(
+            Rc::new(move || shared.flip())
+        };
+        let body_shared = shared.clone();
+        let button = lower_control(context, "Toggle", action, move |state| {
+            style.0.make_body(ToggleConfiguration {
+                shared: body_shared,
+                state,
+            })
+        });
+
+        shared.button_id.set(Some(button));
+
+        let access_shared = shared.clone();
+        let id = crate::accessibility::wrap_element(
             context,
             button,
             crate::accessibility::AccessibilitySpec {
                 role: Some(crate::accessibility::AccessRole::Toggle),
                 toggled: Some(Rc::new(move || {
-                    Some(if on.get() {
+                    Some(if access_shared.on_now() {
                         crate::accessibility::ToggleState::On
                     } else {
                         crate::accessibility::ToggleState::Off
@@ -192,7 +221,68 @@ impl ViewNode for ToggleNode {
                 })),
                 ..Default::default()
             },
-        )
+        );
+
+        context.tree().keep_binding(id, "toggle_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ToggleNode>())
+        else {
+            return false;
+        };
+
+        if self.label.is_some() != old.label.is_some() {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "toggle_shared")
+            .and_then(|entry| entry.downcast::<ToggleShared>().ok())
+        else {
+            return false;
+        };
+
+        let Some(button_id) = shared.button_id.get() else {
+            return false;
+        };
+
+        shared.is_on.set(self.is_on);
+
+        let action: Rc<dyn Fn()> = {
+            let shared = shared.clone();
+
+            Rc::new(move || shared.flip())
+        };
+
+        if !update_control(
+            context,
+            button_id,
+            "Toggle",
+            action,
+            ControlOptions::default(),
+        ) {
+            return false;
+        }
+
+        if let (Some(slot), Some(label)) = (&shared.label_slot, &self.label) {
+            slot.update(label);
+        }
+
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 

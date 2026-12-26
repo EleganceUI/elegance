@@ -24,11 +24,13 @@ use crate::text::font::{Font, FontExt, Weight};
 use crate::text::text_field::{PlainTextFieldStyle, TextField, TextFieldExt};
 use crate::tree::ElementId;
 use crate::view::foreach::ForEach;
+use crate::view::update::ViewSlot;
 use crate::view::{IntoView, LowerContext, View, ViewNode};
 use elg_geometry::{Alignment, EdgeInsets, HorizontalAlignment, Path, Point, VerticalAlignment};
 use elg_paint::{Color, ShapeStyle};
 use elg_platform::Key;
 use elg_reactive::{Binding, State, effect, untrack};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 /// What a [`ComboBoxStyle`] draws a combo box from: the editable field, dropdown state, and toggle
@@ -182,6 +184,138 @@ fn filter_options(options: &[String], query: &str, case_sensitive: bool) -> Vec<
     }
 }
 
+struct ComboBoxConfig {
+    placeholder: Prop<String>,
+    value: Binding<String>,
+    options: Rc<Vec<String>>,
+    allow_custom: bool,
+    case_sensitive: bool,
+    max_visible: usize,
+    environment: EnvironmentValues,
+}
+
+struct ComboBoxShared {
+    config: RefCell<ComboBoxConfig>,
+    version: State<u64>,
+    open: State<bool>,
+    highlighted: State<usize>,
+    last_valid: State<String>,
+    suppress_open: State<bool>,
+    field_slot: RefCell<Option<ViewSlot>>,
+}
+
+impl ComboBoxShared {
+    fn choose(&self, picked: String) {
+        let value = self.config.borrow().value;
+
+        self.suppress_open.set(true);
+        self.last_valid.set(picked.clone());
+        value.set(picked);
+        self.open.set(false);
+    }
+
+    fn build_field(self: &Rc<Self>) -> View {
+        let (placeholder, value) = {
+            let cfg = self.config.borrow();
+
+            (cfg.placeholder.clone(), cfg.value)
+        };
+        let key_shared = self.clone();
+        let submit_shared = self.clone();
+
+        TextField::new(placeholder, value)
+            .on_key(move |event| {
+                if event.kind != KeyKind::Down {
+                    return false;
+                }
+
+                let (binding, opts, case_sensitive) = {
+                    let cfg = key_shared.config.borrow();
+
+                    (cfg.value, cfg.options.clone(), cfg.case_sensitive)
+                };
+                let query = untrack(|| binding.get());
+                let matches = filter_options(&opts, &query, case_sensitive);
+
+                match event.key {
+                    Key::Down => {
+                        if !untrack(|| key_shared.open.get()) {
+                            key_shared.highlighted.set(0);
+                            key_shared.open.set(!matches.is_empty());
+                        } else if !matches.is_empty() {
+                            let next =
+                                (untrack(|| key_shared.highlighted.get()) + 1) % matches.len();
+                            key_shared.highlighted.set(next);
+                        }
+                        true
+                    }
+                    Key::Up => {
+                        if untrack(|| key_shared.open.get()) && !matches.is_empty() {
+                            let cur = untrack(|| key_shared.highlighted.get());
+                            let next = if cur == 0 { matches.len() - 1 } else { cur - 1 };
+                            key_shared.highlighted.set(next);
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key::Enter => {
+                        if untrack(|| key_shared.open.get()) && !matches.is_empty() {
+                            let idx =
+                                untrack(|| key_shared.highlighted.get()).min(matches.len() - 1);
+                            key_shared.choose(matches[idx].clone());
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    Key::Escape if untrack(|| key_shared.open.get()) => {
+                        key_shared.open.set(false);
+                        true
+                    }
+                    _ => false,
+                }
+            })
+            .on_submit(move || {
+                let (binding, opts, case_sensitive, allow_custom) = {
+                    let cfg = submit_shared.config.borrow();
+
+                    (
+                        cfg.value,
+                        cfg.options.clone(),
+                        cfg.case_sensitive,
+                        cfg.allow_custom,
+                    )
+                };
+                let current = untrack(|| binding.get());
+                let matches = filter_options(&opts, &current, case_sensitive);
+
+                if untrack(|| submit_shared.open.get()) && !matches.is_empty() {
+                    let idx = untrack(|| submit_shared.highlighted.get()).min(matches.len() - 1);
+                    submit_shared.choose(matches[idx].clone());
+                } else if !allow_custom {
+                    let exact = opts.iter().find(|opt| {
+                        if case_sensitive {
+                            *opt == &current
+                        } else {
+                            opt.eq_ignore_ascii_case(&current)
+                        }
+                    });
+                    if let Some(found) = exact {
+                        submit_shared.last_valid.set(found.clone());
+                    } else if let Some(first) = matches.first() {
+                        submit_shared.choose(first.clone());
+                    } else {
+                        submit_shared.suppress_open.set(true);
+                        binding.set(untrack(|| submit_shared.last_valid.get()));
+                    }
+                }
+            })
+            .into_view()
+            .text_field_style(PlainTextFieldStyle)
+    }
+}
+
 struct ComboBoxNode {
     placeholder: Prop<String>,
     value: Binding<String>,
@@ -191,144 +325,112 @@ struct ComboBoxNode {
     max_visible: usize,
 }
 
-// TODO(update): update in place (`ViewNode::update`) by swapping options and rebinding the value.
 impl ViewNode for ComboBoxNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let style = untrack(|| environment.get::<ComboBoxStyleKey>());
-        let value = self.value;
-        let options = self.options.clone();
-        let case_sensitive = self.case_sensitive;
-        let allow_custom = self.allow_custom;
-        let max_visible = self.max_visible;
+        let initial_value = untrack(|| self.value.get());
 
         let open = State::new(false);
         let highlighted = State::new(0usize);
         let field_width = State::new(200.0f32);
-        let last_valid = State::new(untrack(|| value.get()));
+        let last_valid = State::new(initial_value.clone());
         let suppress_open = State::new(false);
         let initialized = State::new(false);
 
+        let shared = Rc::new(ComboBoxShared {
+            config: RefCell::new(ComboBoxConfig {
+                placeholder: self.placeholder.clone(),
+                value: self.value,
+                options: self.options.clone(),
+                allow_custom: self.allow_custom,
+                case_sensitive: self.case_sensitive,
+                max_visible: self.max_visible,
+                environment,
+            }),
+            version: State::new(0),
+            open,
+            highlighted,
+            last_valid,
+            suppress_open,
+            field_slot: RefCell::new(None),
+        });
+
         // Open the popup automatically when the user edits the text (unless just chosen from list).
         {
-            let opts = options.clone();
+            let shared = shared.clone();
+            let last_text = RefCell::new(initial_value);
             effect(move || {
-                let current = value.get();
+                shared.version.get();
+
+                let binding = shared.config.borrow().value;
+                let current = binding.get();
+
                 if !untrack(|| initialized.get()) {
                     initialized.set(true);
+                    *last_text.borrow_mut() = current;
                     return;
                 }
-                if untrack(|| suppress_open.get()) {
-                    suppress_open.set(false);
+
+                let text_changed = {
+                    let mut prev = last_text.borrow_mut();
+
+                    if *prev == current {
+                        false
+                    } else {
+                        *prev = current.clone();
+                        true
+                    }
+                };
+
+                if !text_changed {
                     return;
                 }
+
+                if untrack(|| shared.suppress_open.get()) {
+                    shared.suppress_open.set(false);
+                    return;
+                }
+
+                let (opts, case_sensitive) = {
+                    let cfg = shared.config.borrow();
+
+                    (cfg.options.clone(), cfg.case_sensitive)
+                };
                 let matches = filter_options(&opts, &current, case_sensitive);
-                highlighted.set(0);
-                if !matches.is_empty() {
-                    open.set(true);
-                } else {
-                    open.set(false);
-                }
+
+                shared.highlighted.set(0);
+                shared.open.set(!matches.is_empty());
             });
         }
 
-        let choose = {
-            Rc::new(move |picked: String| {
-                suppress_open.set(true);
-                last_valid.set(picked.clone());
-                value.set(picked);
-                open.set(false);
+        let field_slot = ViewSlot::new(shared.build_field());
+        let field = field_slot.view();
+
+        *shared.field_slot.borrow_mut() = Some(field_slot);
+
+        let enabled: Rc<dyn Fn() -> bool> = {
+            let shared = shared.clone();
+
+            Rc::new(move || {
+                shared.version.get();
+
+                let environment = shared.config.borrow().environment.clone();
+
+                !environment.get::<DisabledKey>()
             })
         };
-
-        let opts_key = options.clone();
-        let choose_key = choose.clone();
-        let opts_submit = options.clone();
-        let choose_submit = choose.clone();
-
-        let field = TextField::new(self.placeholder.clone(), value)
-            .on_key(move |event| {
-                if event.kind != KeyKind::Down {
-                    return false;
-                }
-                let query = untrack(|| value.get());
-                let matches = filter_options(&opts_key, &query, case_sensitive);
-
-                match event.key {
-                    Key::Down => {
-                        if !untrack(|| open.get()) {
-                            highlighted.set(0);
-                            open.set(!matches.is_empty());
-                        } else if !matches.is_empty() {
-                            let next = (untrack(|| highlighted.get()) + 1) % matches.len();
-                            highlighted.set(next);
-                        }
-                        true
-                    }
-                    Key::Up => {
-                        if untrack(|| open.get()) && !matches.is_empty() {
-                            let cur = untrack(|| highlighted.get());
-                            let next = if cur == 0 { matches.len() - 1 } else { cur - 1 };
-                            highlighted.set(next);
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    Key::Enter => {
-                        if untrack(|| open.get()) && !matches.is_empty() {
-                            let idx = untrack(|| highlighted.get()).min(matches.len() - 1);
-                            choose_key(matches[idx].clone());
-                            true
-                        } else {
-                            false
-                        }
-                    }
-                    Key::Escape if untrack(|| open.get()) => {
-                        open.set(false);
-                        true
-                    }
-                    _ => false,
-                }
-            })
-            .on_submit(move || {
-                let current = untrack(|| value.get());
-                let matches = filter_options(&opts_submit, &current, case_sensitive);
-                if untrack(|| open.get()) && !matches.is_empty() {
-                    let idx = untrack(|| highlighted.get()).min(matches.len() - 1);
-                    choose_submit(matches[idx].clone());
-                } else if !allow_custom {
-                    let exact = opts_submit.iter().find(|opt| {
-                        if case_sensitive {
-                            *opt == &current
-                        } else {
-                            opt.eq_ignore_ascii_case(&current)
-                        }
-                    });
-                    if let Some(found) = exact {
-                        last_valid.set(found.clone());
-                    } else if let Some(first) = matches.first() {
-                        choose_submit(first.clone());
-                    } else {
-                        suppress_open.set(true);
-                        value.set(untrack(|| last_valid.get()));
-                    }
-                }
-            })
-            .into_view()
-            .text_field_style(PlainTextFieldStyle);
-
-        let enabled: Rc<dyn Fn() -> bool> = Rc::new(move || !environment.get::<DisabledKey>());
         let config = ComboBoxConfiguration {
             field,
             open,
             enabled,
         };
 
-        let opts_popup = options.clone();
-        let choose_popup = choose.clone();
-        let max_height = (max_visible as f32 * 30.0).min(260.0);
-
+        let popup_shared = shared.clone();
         let body = style
             .0
             .make_body(config)
@@ -340,10 +442,18 @@ impl ViewNode for ComboBoxNode {
             .popover_with(
                 open,
                 move || {
-                    let opts = opts_popup.clone();
-                    let choose = choose_popup.clone();
+                    let items_shared = popup_shared.clone();
+                    let choose_shared = popup_shared.clone();
                     let items = Prop::from_fn(move || {
-                        let q = value.get();
+                        items_shared.version.get();
+
+                        let (binding, opts, case_sensitive) = {
+                            let cfg = items_shared.config.borrow();
+
+                            (cfg.value, cfg.options.clone(), cfg.case_sensitive)
+                        };
+                        let q = binding.get();
+
                         filter_options(&opts, &q, case_sensitive)
                             .into_iter()
                             .enumerate()
@@ -354,12 +464,12 @@ impl ViewNode for ComboBoxNode {
                         |(idx, label)| format!("{idx}:{label}"),
                         move |(idx, label)| {
                             let label_click = label.clone();
-                            let choose = choose.clone();
+                            let choose = choose_shared.clone();
                             let idx = *idx;
                             let is_hi = Rc::new(move || highlighted.get() == idx);
 
                             Button::new(Text::new(label.clone()), move || {
-                                choose(label_click.clone())
+                                choose.choose(label_click.clone())
                             })
                             .into_view()
                             .button_style(ComboOptionStyle { highlighted: is_hi })
@@ -367,6 +477,9 @@ impl ViewNode for ComboBoxNode {
                     );
 
                     let w = untrack(|| field_width.get()).max(140.0);
+                    let max_visible = popup_shared.config.borrow().max_visible;
+                    let max_height = (max_visible as f32 * 30.0).min(260.0);
+
                     ScrollView::new(
                         VStack::new()
                             .alignment(HorizontalAlignment::Leading)
@@ -395,7 +508,58 @@ impl ViewNode for ComboBoxNode {
                 },
             );
 
-        body.lower(context)
+        let id = body.lower(context);
+
+        context.tree().keep_binding(id, "combo_box_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ComboBoxNode>())
+        else {
+            return false;
+        };
+
+        if self.max_visible != old.max_visible {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "combo_box_shared")
+            .and_then(|entry| entry.downcast::<ComboBoxShared>().ok())
+        else {
+            return false;
+        };
+
+        *shared.config.borrow_mut() = ComboBoxConfig {
+            placeholder: self.placeholder.clone(),
+            value: self.value,
+            options: self.options.clone(),
+            allow_custom: self.allow_custom,
+            case_sensitive: self.case_sensitive,
+            max_visible: self.max_visible,
+            environment: context.environment().clone(),
+        };
+
+        let field_slot = shared.field_slot.borrow().clone();
+
+        if let Some(slot) = field_slot {
+            slot.update(&shared.build_field());
+        }
+
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 

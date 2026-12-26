@@ -631,3 +631,49 @@ impl IndexedSelection {
         self.selected.clone()
     }
 }
+
+/// Reactive wrapper around [`IndexedSelection`] created inside `lower` so controls like
+/// [`Picker`](crate::Picker) and [`TabView`](crate::TabView) can swap selection bindings and
+/// option values in place without rebuilding their style bodies.
+#[derive(Clone)]
+pub(crate) struct LiveIndexedSelection {
+    inner: Rc<RefCell<IndexedSelection>>,
+    version: State<u64>,
+}
+
+impl LiveIndexedSelection {
+    pub(crate) fn new(initial: IndexedSelection) -> Self {
+        Self {
+            inner: Rc::new(RefCell::new(initial)),
+            version: State::new(0),
+        }
+    }
+
+    pub(crate) fn as_selection(&self) -> IndexedSelection {
+        let inner_read = self.inner.clone();
+        let inner_write = self.inner.clone();
+        let version = self.version;
+        let len = self.inner.borrow().len;
+
+        IndexedSelection {
+            selected: Rc::new(move || {
+                version.get();
+
+                let current = inner_read.borrow().clone();
+
+                current.selected()
+            }),
+            select: Rc::new(move |index| {
+                let current = inner_write.borrow().clone();
+
+                current.select(index);
+            }),
+            len,
+        }
+    }
+
+    pub(crate) fn update(&self, next: IndexedSelection) {
+        *self.inner.borrow_mut() = next;
+        self.version.set(self.version.peek() + 1);
+    }
+}

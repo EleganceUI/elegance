@@ -21,34 +21,53 @@ use elg_animation::Animated;
 use elg_core::seconds_now;
 use elg_geometry::{CornerRadii, LineCap, Path, Point, ProposedSize, Rect, Size, StrokeStyle};
 use elg_paint::{Color, ShapeStyle};
-use elg_reactive::untrack;
+use elg_reactive::{State, untrack};
 use elg_render::display::{Clip, Command, RectCommand};
+use std::cell::RefCell;
 use std::f32::consts::TAU;
+use std::rc::Rc;
 
 /// How long the ring that shows activity takes to turn once, in seconds.
 pub const RING_PERIOD: f64 = 1.0;
 /// How long a segment of the bar that shows activity takes to cross it, in seconds.
 const BAR_PERIOD: f64 = 1.4;
 
+struct ProgressShared {
+    fraction: RefCell<Prop<Option<f32>>>,
+    environment: RefCell<EnvironmentValues>,
+    version: State<u64>,
+}
+
+impl ProgressShared {
+    fn fraction_now(&self) -> Option<f32> {
+        self.version.get();
+
+        let (fraction, environment) = (
+            self.fraction.borrow().clone(),
+            self.environment.borrow().clone(),
+        );
+
+        fraction.get(&environment)
+    }
+}
+
 /// What a [`ProgressStyle`] draws from.
 #[derive(Clone)]
 pub struct ProgressConfiguration {
-    fraction: Prop<Option<f32>>,
-    environment: EnvironmentValues,
+    shared: Rc<ProgressShared>,
 }
 
 impl ProgressConfiguration {
     /// How far along it is, from 0 to 1; none while that is not known. A tracked read.
     pub fn fraction(&self) -> Option<f32> {
-        self.fraction.get(&self.environment)
+        self.shared.fraction_now()
     }
 
     /// The fraction as a prop, to give to what draws it.
     pub fn fraction_prop(&self) -> Prop<Option<f32>> {
-        let fraction = self.fraction.clone();
-        let environment = self.environment.clone();
+        let shared = self.shared.clone();
 
-        Prop::from_fn(move || fraction.get(&environment))
+        Prop::from_fn(move || shared.fraction_now())
     }
 }
 
@@ -120,18 +139,57 @@ impl IntoView for Progress {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind the value and the total. Until then it is made again where
-// its view changes.
 impl ViewNode for Progress {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let environment = context.environment().clone();
         let style = untrack(|| environment.get::<ProgressStyleKey>());
-        let body = style.0.make_body(ProgressConfiguration {
-            fraction: self.fraction.clone(),
-            environment,
+        let shared = Rc::new(ProgressShared {
+            fraction: RefCell::new(self.fraction.clone()),
+            environment: RefCell::new(environment),
+            version: State::new(0),
         });
+        let body = style.0.make_body(ProgressConfiguration {
+            shared: shared.clone(),
+        });
+        let id = body.lower(context);
 
-        body.lower(context)
+        context.tree().keep_binding(id, "progress_shared", shared);
+
+        id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<Progress>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "progress_shared")
+            .and_then(|entry| entry.downcast::<ProgressShared>().ok())
+        else {
+            return false;
+        };
+
+        *shared.fraction.borrow_mut() = self.fraction.clone();
+        *shared.environment.borrow_mut() = context.environment().clone();
+        shared.version.set(shared.version.peek() + 1);
+
+        true
     }
 }
 
@@ -196,9 +254,11 @@ impl Indicator {
     }
 }
 
-// TODO(update): update in place (`ViewNode::update`): rebind what it shows. Until then it is made again where its view
-// changes.
 impl ViewNode for Indicator {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let id = context.tree().insert(IndicatorElement {
             look: self.look,
@@ -214,8 +274,9 @@ impl ViewNode for Indicator {
             fill: Color::CLEAR,
         });
 
-        context.bind(
+        context.bind_as(
             id,
+            "metrics",
             self.metrics(),
             |element: &mut IndicatorElement, metrics| {
                 if element.metrics == metrics {
@@ -228,8 +289,9 @@ impl ViewNode for Indicator {
             },
         );
 
-        context.bind_animated(
+        context.bind_animated_as(
             id,
+            "fraction",
             self.fraction.clone(),
             |element: &mut IndicatorElement, fraction, animation| {
                 // Nothing is as far along as a fraction that is not a number.
@@ -266,8 +328,9 @@ impl ViewNode for Indicator {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "track",
             self.track.clone(),
             |element: &mut IndicatorElement, color| {
                 if element.track == color {
@@ -285,7 +348,7 @@ impl ViewNode for Indicator {
             .clone()
             .unwrap_or_else(|| Prop::from_environment(|environment| environment.get::<TintKey>()));
 
-        context.bind(id, fill, |element: &mut IndicatorElement, color| {
+        context.bind_as(id, "fill", fill, |element: &mut IndicatorElement, color| {
             if element.fill == color {
                 return Change::None;
             }
@@ -296,6 +359,55 @@ impl ViewNode for Indicator {
         });
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<Indicator>())
+            .is_none()
+        {
+            return false;
+        }
+
+        let mut matched = false;
+        let look = self.look;
+
+        context
+            .tree()
+            .update_kind::<IndicatorElement>(id, |element| {
+                matched = true;
+
+                if element.look == look {
+                    Change::None
+                } else {
+                    element.look = look;
+                    Change::Layout
+                }
+            });
+
+        if !matched {
+            return false;
+        }
+
+        let fill = self
+            .fill
+            .clone()
+            .unwrap_or_else(|| Prop::from_environment(|environment| environment.get::<TintKey>()));
+
+        let mut ok = context.rebind::<IndicatorElement, Metrics>(id, "metrics", self.metrics());
+        ok &=
+            context.rebind::<IndicatorElement, Option<f32>>(id, "fraction", self.fraction.clone());
+        ok &= context.rebind::<IndicatorElement, Color>(id, "track", self.track.clone());
+        ok &= context.rebind::<IndicatorElement, Color>(id, "fill", fill);
+
+        ok
     }
 }
 
