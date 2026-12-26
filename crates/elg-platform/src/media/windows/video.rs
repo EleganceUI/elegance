@@ -8,12 +8,12 @@
 
 use super::notify::{Events, notify};
 use super::{attributes, dxgi_manager, functions};
+use crate::media::video_worker::{VideoCommand, VideoShared, VideoWorker, drain_commands};
 use elg_core::log_warning;
 use elg_media::{EngineHost, VideoEngine, pack_frame};
 use elg_render::display::{FrameData, PixelFormat};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, mpsc};
-use std::thread::JoinHandle;
 use std::time::Duration;
 use windows::Win32::Foundation::{HMODULE, RECT};
 use windows::Win32::Graphics::Direct3D::{
@@ -41,134 +41,59 @@ const PLAYING_WAIT: Duration = Duration::from_millis(4);
 /// How often it looks while the video is paused, when a picture comes only after a seek.
 const PAUSED_WAIT: Duration = Duration::from_millis(30);
 
-/// What the app asks of the engine.
-enum Command {
-    Play,
-    Pause,
-    Seek(f64),
-    Volume(f64),
-    Muted(bool),
-    Looping(bool),
-}
-
-/// What the engine and its thread share.
-#[derive(Default)]
-struct Shared {
-    /// Where it is, in seconds, as the bits of an f64.
-    position: AtomicU64,
-    /// The length in seconds, as the bits of an f64, 0 until it is known.
-    duration: AtomicU64,
-    /// It played to its end and was not asked to start over.
-    ended: AtomicBool,
-    stop: AtomicBool,
-}
-
 /// A video as Media Foundation plays it.
-pub struct MfVideo {
-    url: String,
-    commands: mpsc::Sender<Command>,
-    shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
-}
+#[derive(Debug)]
+pub struct MfVideo(VideoWorker);
 
 impl MfVideo {
     /// Opens `url`, which is a full path or a URL, paused. What goes wrong afterwards is told to `host`.
     pub fn open(url: &str, host: EngineHost) -> Result<Self, String> {
         functions().map_err(|message| format!("can't play {url}: {message}"))?;
 
-        let shared = Arc::new(Shared::default());
-        let (commands, received) = mpsc::channel();
-        let player = PlayerThread {
-            url: url.to_owned(),
-            host,
-            shared: shared.clone(),
-            commands: received,
-        };
-        let thread = std::thread::Builder::new()
-            .name("Elegance video".to_owned())
-            .spawn(move || player.run())
-            .map_err(|error| format!("can't play {url}: {error}"))?;
+        let shared = Arc::new(VideoShared::new(0.0));
+        let worker_shared = shared.clone();
+        let url_owned = url.to_owned();
+        let worker = VideoWorker::spawn("MfVideo", url, shared, true, move |commands| {
+            PlayerThread {
+                url: url_owned,
+                host,
+                shared: worker_shared,
+                commands,
+            }
+            .run();
+        })?;
 
-        Ok(Self {
-            url: url.to_owned(),
-            commands,
-            shared,
-            thread: Some(thread),
-        })
-    }
-
-    fn send(&self, command: Command) {
-        let _ = self.commands.send(command);
-    }
-}
-
-impl Drop for MfVideo {
-    fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Release);
-
-        // The thread shuts the engine down and pushes nothing after it ends.
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        Ok(Self(worker))
     }
 }
 
 impl VideoEngine for MfVideo {
     fn play(&mut self) {
-        self.shared.ended.store(false, Ordering::Release);
-        self.send(Command::Play);
+        self.0.play();
     }
 
     fn pause(&mut self) {
-        self.send(Command::Pause);
+        self.0.pause();
     }
 
     fn seek(&mut self, seconds: f64) {
-        let seconds = if seconds.is_finite() {
-            seconds.max(0.0)
-        } else {
-            0.0
-        };
-
-        self.shared.ended.store(false, Ordering::Release);
-        self.shared
-            .position
-            .store(seconds.to_bits(), Ordering::Release);
-        self.send(Command::Seek(seconds));
+        self.0.seek(seconds);
     }
 
     fn set_volume(&mut self, volume: f32) {
-        let volume = if volume.is_finite() {
-            volume.clamp(0.0, 1.0)
-        } else {
-            1.0
-        };
-
-        self.send(Command::Volume(f64::from(volume)));
+        self.0.set_volume(volume);
     }
 
     fn set_muted(&mut self, muted: bool) {
-        self.send(Command::Muted(muted));
+        self.0.set_muted(muted);
     }
 
     fn set_looping(&mut self, looping: bool) {
-        self.send(Command::Looping(looping));
+        self.0.set_looping(looping);
     }
 
     fn position(&self) -> Option<f64> {
-        let key = if self.shared.ended.load(Ordering::Acquire) {
-            &self.shared.duration
-        } else {
-            &self.shared.position
-        };
-
-        Some(f64::from_bits(key.load(Ordering::Acquire)))
-    }
-}
-
-impl std::fmt::Debug for MfVideo {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("MfVideo").field("url", &self.url).finish()
+        self.0.position()
     }
 }
 
@@ -321,34 +246,37 @@ impl Player {
         }
     }
 
-    fn apply(&mut self, command: Command, playing: &mut bool, looping: &mut bool) {
+    fn apply(&mut self, command: VideoCommand, playing: &mut bool, looping: &mut bool) -> bool {
         // SAFETY: methods of the media engine; a failure leaves it as it was, which the next look shows.
         unsafe {
             let _ = match command {
-                Command::Play => {
+                VideoCommand::Play => {
                     *playing = true;
 
                     self.engine.Play()
                 }
-                Command::Pause => {
+                VideoCommand::Pause => {
                     *playing = false;
 
                     self.engine.Pause()
                 }
-                Command::Seek(seconds) => {
+                VideoCommand::Seek(seconds) => {
                     self.last = None;
 
                     self.engine.SetCurrentTime(seconds)
                 }
-                Command::Volume(volume) => self.engine.SetVolume(volume),
-                Command::Muted(muted) => self.engine.SetMuted(muted),
-                Command::Looping(on) => {
+                VideoCommand::Volume(volume) => self.engine.SetVolume(f64::from(volume)),
+                VideoCommand::Muted(muted) => self.engine.SetMuted(muted),
+                VideoCommand::Looping(on) => {
                     *looping = on;
 
                     self.engine.SetLoop(on)
                 }
+                VideoCommand::Stop => return false,
             };
         }
+
+        true
     }
 
     /// The picture that the engine has, when it is new: drawn, read back, and packed as BGRA.
@@ -530,8 +458,8 @@ fn source_url(source: &str) -> String {
 struct PlayerThread {
     url: String,
     host: EngineHost,
-    shared: Arc<Shared>,
-    commands: mpsc::Receiver<Command>,
+    shared: Arc<VideoShared>,
+    commands: mpsc::Receiver<VideoCommand>,
 }
 
 impl PlayerThread {
@@ -545,7 +473,7 @@ impl PlayerThread {
 
     fn run(self) {
         // COM and Media Foundation for this thread, uninitialized cleanly on thread exit.
-        let _com = super::ComGuard::enter();
+        let _com = crate::win32_util::ComGuard::enter();
         if let Err(message) = functions() {
             return self.fail(message);
         }
@@ -557,15 +485,11 @@ impl PlayerThread {
         };
         let (mut ready, mut playing, mut looping) = (false, false, false);
 
-        while !self.shared.stop.load(Ordering::Acquire) {
+        loop {
             if events.ended.swap(false, Ordering::AcqRel) && !looping {
                 playing = false;
-                self.shared.ended.store(true, Ordering::Release);
+                self.shared.set_ended(true);
                 self.host.set_playing(false);
-            }
-
-            for command in self.commands.try_iter() {
-                player.apply(command, &mut playing, &mut looping);
             }
 
             let code = events.error.swap(0, Ordering::AcqRel);
@@ -584,16 +508,20 @@ impl PlayerThread {
             let at = unsafe { player.engine.GetCurrentTime() };
 
             if at.is_finite() {
-                self.shared
-                    .position
-                    .store(at.max(0.0).to_bits(), Ordering::Release);
+                self.shared.set_position(at.max(0.0));
             }
 
             if ready && let Some(frame) = player.take_picture() {
                 self.host.frames().push_data(frame);
             }
 
-            std::thread::sleep(if playing { PLAYING_WAIT } else { PAUSED_WAIT });
+            let wait = if playing { PLAYING_WAIT } else { PAUSED_WAIT };
+
+            if !drain_commands(&self.commands, wait, |command| {
+                player.apply(command, &mut playing, &mut looping)
+            }) {
+                break;
+            }
         }
     }
 
@@ -606,9 +534,7 @@ impl PlayerThread {
             0.0
         };
 
-        self.shared
-            .duration
-            .store(duration.to_bits(), Ordering::Release);
+        self.shared.set_duration(duration);
         self.host.set_duration(duration);
         self.host.set_ready();
     }

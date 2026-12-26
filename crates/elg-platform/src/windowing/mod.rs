@@ -15,6 +15,8 @@ mod access;
 mod chrome;
 mod clipboard;
 mod handler;
+#[cfg(windows)]
+mod handles;
 mod hosted;
 mod key_map;
 mod main_thread;

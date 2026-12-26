@@ -88,7 +88,7 @@ impl Input {
     /// program makes counts as that, and the window is then asked for the foreground, where the platform's own
     /// request may have been refused.
     pub(super) fn focus(&self, window: raw_window_handle::RawWindowHandle) -> Result<(), Error> {
-        let raw_window_handle::RawWindowHandle::Win32(handle) = window else {
+        let Some(hwnd) = crate::windowing::handles::hwnd_from_raw(window) else {
             return Ok(());
         };
 
@@ -96,7 +96,7 @@ impl Input {
         self.virtual_key(VK_MENU, false)?;
 
         // SAFETY: the handle of a window of this program, that the platform gave.
-        let _ = unsafe { SetForegroundWindow(HWND(handle.hwnd.get() as *mut std::ffi::c_void)) };
+        let _ = unsafe { SetForegroundWindow(hwnd) };
 
         Ok(())
     }

@@ -5,6 +5,7 @@
 //! says when it is clicked (`Activated`) or dismissed (`Dismissed`), for as long as the app runs.
 
 use crate::desktop::{Done, NotificationOutcome, NotificationRequest};
+use crate::win32_util::ComGuard;
 use elg_core::log_warning;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +14,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use windows::Data::Xml::Dom::XmlDocument;
 use windows::Foundation::TypedEventHandler;
 use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
-use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
     RegCreateKeyExW, RegSetValueExW,
@@ -52,19 +52,7 @@ fn worker() -> Option<&'static Sender<Work>> {
             let started = std::thread::Builder::new()
                 .name("Elegance notifications".to_owned())
                 .spawn(move || {
-                    struct ComGuard(bool);
-                    impl Drop for ComGuard {
-                        fn drop(&mut self) {
-                            if self.0 {
-                                // SAFETY: paired with a successful `CoInitializeEx` on this thread.
-                                unsafe { CoUninitialize() };
-                            }
-                        }
-                    }
-
-                    // SAFETY: initialize MTA COM for WinRT calls on this background thread.
-                    let com_ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-                    let _com = ComGuard(com_ok);
+                    let _com = ComGuard::enter();
 
                     for work in rx {
                         if let Err(error) = try_show(&work.request, work.done) {

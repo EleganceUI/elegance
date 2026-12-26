@@ -13,13 +13,13 @@ use elg_ui::GpuImageView;
 use elg_ui::GraphicsContext;
 use elg_ui::{
     CameraView, Capsule, Checkbox, Circle, ColorPicker, ComboBox, CubicKeyframe, DisclosureGroup,
-    Grid, GridItem, GridRow, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel,
-    IntoProp, IntoView, KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link, Menu,
-    MenuBarView, MenuButton, MenuItem, MoveKeyframe, NavigationSplitView, NavigationStack, Number,
-    NumberInput, Picker, Progress, RangeSlider, ScrollView, Separator, Slider, SpringKeyframe,
-    StackSeparators, Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField,
-    Toggle, VGrid, VSplitView, VideoControls, VideoFeedView, VideoView, View, WindowControls,
-    canvas, keyframe_tracks_from_views,
+    GridItem, HGrid, HSplitView, Image, IntoBinding, IntoItemKey, IntoLabel, IntoProp, IntoView,
+    KeyframeTrack, Label, LazyHStack, LazyVStack, LinearKeyframe, Link, Menu, MenuBarView,
+    MenuButton, MenuItem, MoveKeyframe, NavigationSplitView, NavigationStack, Number, NumberInput,
+    Picker, Progress, RangeSlider, ScrollView, Separator, Slider, SpringKeyframe, StackSeparators,
+    Stepper, Submenu, Tab, TabView, Table, TableColumn, TextArea, TextField, Toggle, VGrid,
+    VSplitView, VideoControls, VideoFeedView, VideoView, View, WindowControls, canvas,
+    keyframe_tracks_from_views,
 };
 use std::ops::RangeInclusive;
 
@@ -352,29 +352,54 @@ impl ElgNew<()> for EmptyView {
     }
 }
 
-/// What a `NumberInput` of the DSL edits: a state or binding of a whole number or one of floating
-/// point.
-pub trait NumberSource {
-    fn into_number_input(self) -> NumberInput;
-}
-
-macro_rules! number_sources {
-    ($($ty:ty => $make:ident),*) => {$(
-        impl NumberSource for State<$ty> {
-            fn into_number_input(self) -> NumberInput {
-                NumberInput::$make(self)
-            }
+/// Declares a source trait (`State<T>` / `Binding<T>` for `f64`, `f32`, `i32`) that dispatches to
+/// a control's `new`, `float`, and `integer` constructors.
+macro_rules! define_numeric_source {
+    ($trait:ident, $method:ident, $control:ident, $doc:literal) => {
+        #[doc = $doc]
+        pub trait $trait {
+            fn $method(self) -> $control;
         }
 
-        impl NumberSource for Binding<$ty> {
-            fn into_number_input(self) -> NumberInput {
-                NumberInput::$make(self)
+        impl $trait for State<f64> {
+            fn $method(self) -> $control {
+                $control::new(self)
             }
         }
-    )*};
+        impl $trait for Binding<f64> {
+            fn $method(self) -> $control {
+                $control::new(self)
+            }
+        }
+        impl $trait for State<f32> {
+            fn $method(self) -> $control {
+                $control::float(self)
+            }
+        }
+        impl $trait for Binding<f32> {
+            fn $method(self) -> $control {
+                $control::float(self)
+            }
+        }
+        impl $trait for State<i32> {
+            fn $method(self) -> $control {
+                $control::integer(self)
+            }
+        }
+        impl $trait for Binding<i32> {
+            fn $method(self) -> $control {
+                $control::integer(self)
+            }
+        }
+    };
 }
 
-number_sources!(f64 => new, f32 => float, i32 => integer);
+define_numeric_source!(
+    NumberSource,
+    into_number_input,
+    NumberInput,
+    "What a `NumberInput` of the DSL edits: a state or binding of a whole number or one of floating point."
+);
 
 impl<S: NumberSource> ElgNew<(S,)> for NumberInput {
     type Out = NumberInput;
@@ -486,100 +511,33 @@ macro_rules! line_grids {
 
 line_grids!(VGrid, HGrid);
 
-macro_rules! tables {
-    ($($table:ident),*) => {$(
-        impl ElgNew<()> for $table {
-            type Out = $table;
+macro_rules! media_views {
+    ($($view:ident($source:ty)),* $(,)?) => {$(
+        impl ElgNew<(&$source,)> for $view {
+            type Out = $view;
 
-            fn elg_new((): ()) -> $table {
-                $table::new()
+            fn elg_new((source,): (&$source,)) -> $view {
+                $view::new(source)
             }
         }
 
-        /// The views of the block are the rows of a `Grid` and the cells of a `GridRow`.
-        impl ElgChildren for $table {
-            type Out = $table;
+        impl ElgNew<($source,)> for $view {
+            type Out = $view;
 
-            fn elg_children(self, children: Vec<View>) -> $table {
-                self.children(children)
+            fn elg_new((source,): ($source,)) -> $view {
+                $view::new(&source)
             }
         }
     )*};
 }
 
-tables!(Grid, GridRow);
-
-impl ElgNew<(&Camera,)> for CameraView {
-    type Out = CameraView;
-
-    fn elg_new((camera,): (&Camera,)) -> CameraView {
-        CameraView::new(camera)
-    }
-}
-
-impl ElgNew<(Camera,)> for CameraView {
-    type Out = CameraView;
-
-    fn elg_new((camera,): (Camera,)) -> CameraView {
-        CameraView::new(&camera)
-    }
-}
-
-impl ElgNew<(&elg_media::GpuImage,)> for GpuImageView {
-    type Out = GpuImageView;
-
-    fn elg_new((image,): (&elg_media::GpuImage,)) -> GpuImageView {
-        GpuImageView::new(image)
-    }
-}
-
-impl ElgNew<(&VideoFeed,)> for VideoFeedView {
-    type Out = VideoFeedView;
-
-    fn elg_new((feed,): (&VideoFeed,)) -> VideoFeedView {
-        VideoFeedView::new(feed)
-    }
-}
-
-impl ElgNew<(VideoFeed,)> for VideoFeedView {
-    type Out = VideoFeedView;
-
-    fn elg_new((feed,): (VideoFeed,)) -> VideoFeedView {
-        VideoFeedView::new(&feed)
-    }
-}
-
-impl ElgNew<(&VideoPlayer,)> for VideoView {
-    type Out = VideoView;
-
-    fn elg_new((player,): (&VideoPlayer,)) -> VideoView {
-        VideoView::new(player)
-    }
-}
-
-impl ElgNew<(VideoPlayer,)> for VideoView {
-    type Out = VideoView;
-
-    fn elg_new((player,): (VideoPlayer,)) -> VideoView {
-        VideoView::new(&player)
-    }
-}
-
-impl ElgNew<(&VideoPlayer,)> for VideoControls {
-    type Out = VideoControls;
-
-    fn elg_new((player,): (&VideoPlayer,)) -> VideoControls {
-        VideoControls::new(player)
-    }
-}
-
-impl ElgNew<(VideoPlayer,)> for VideoControls {
-    type Out = VideoControls;
-
-    fn elg_new((player,): (VideoPlayer,)) -> VideoControls {
-        VideoControls::new(&player)
-    }
-}
+media_views!(
+    CameraView(Camera),
+    GpuImageView(elg_media::GpuImage),
+    VideoFeedView(VideoFeed),
+    VideoView(VideoPlayer),
+    VideoControls(VideoPlayer),
+);
 
 /// `If(condition, then)` of the DSL: `then` while the condition is true, and nothing while it is not.
 impl<C: IntoProp<bool>, T: IntoView> ElgNew<(C, T)> for elg_ui::If {
@@ -626,28 +584,12 @@ impl ElgChildren for Link {
     }
 }
 
-/// What a `Stepper` of the DSL edits: a state or binding of `f64`, `f32`, or `i32`.
-pub trait StepperSource {
-    fn into_stepper(self) -> Stepper;
-}
-
-macro_rules! stepper_sources {
-    ($($ty:ty => $make:ident),*) => {$(
-        impl StepperSource for State<$ty> {
-            fn into_stepper(self) -> Stepper {
-                Stepper::$make(self)
-            }
-        }
-
-        impl StepperSource for Binding<$ty> {
-            fn into_stepper(self) -> Stepper {
-                Stepper::$make(self)
-            }
-        }
-    )*};
-}
-
-stepper_sources!(f64 => new, f32 => float, i32 => integer);
+define_numeric_source!(
+    StepperSource,
+    into_stepper,
+    Stepper,
+    "What a `Stepper` of the DSL edits: a state or binding of `f64`, `f32`, or `i32`."
+);
 
 impl<S: StepperSource> ElgNew<(S,)> for Stepper {
     type Out = Stepper;

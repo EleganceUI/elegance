@@ -17,9 +17,7 @@ use windows::Win32::Media::MediaFoundation::{
     IMFActivate, IMFAttributes, IMFDXGIDeviceManager, IMFMediaSource, IMFMediaType,
     IMFSourceReader, MF_VERSION, MFSTARTUP_FULL,
 };
-use windows::Win32::System::Com::{
-    COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree, CoUninitialize,
-};
+use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
@@ -91,26 +89,7 @@ fn load() -> Result<Functions, String> {
     }
 }
 
-/// RAII COM apartment guard for a thread using Media Foundation.
-struct ComGuard(bool);
-
-impl ComGuard {
-    fn enter() -> Self {
-        // SAFETY: initialize MTA COM if this thread has no apartment yet; if it already has one
-        // (`RPC_E_CHANGED_MODE`), `is_ok()` is false and `CoUninitialize` is not called.
-        let ok = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
-        Self(ok)
-    }
-}
-
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.0 {
-            // SAFETY: paired with a successful `CoInitializeEx` on this thread.
-            unsafe { CoUninitialize() };
-        }
-    }
-}
+use crate::win32_util::ComGuard;
 
 /// The functions of Media Foundation, which is started in the program. Callers must hold a
 /// [`ComGuard`] (or already have COM initialized on this thread).

@@ -7,7 +7,7 @@ use super::{
     AVMediaTypeVideo, CMFormatDescription, CMSampleBuffer, dimensions_of, frame_of_sample,
     nv12_settings,
 };
-use elg_core::{StackThread, log_warning};
+use crate::media::camera_worker::{CameraWorker, fail_camera as fail};
 use elg_media::{
     CameraDevice, CameraEngine, CameraFormat, CameraRequest, EngineHost, FrameSizes, choose_mode,
 };
@@ -16,12 +16,11 @@ use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol};
 use objc2::{AnyThread, DefinedClass, define_class, msg_send};
 use objc2_foundation::{NSArray, NSString};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Mutex, mpsc};
 use std::time::Duration;
 
 /// How long the thread waits before it looks again whether it is to stop.
 const WAIT: Duration = Duration::from_millis(50);
-const STACK_SIZE: usize = 1 << 20;
 /// `AVAuthorizationStatusNotDetermined` and `AVAuthorizationStatusAuthorized`.
 const NOT_ASKED: isize = 0;
 const ALLOWED: isize = 3;
@@ -113,58 +112,29 @@ impl Frames {
 
 /// One camera of the system.
 pub struct AvCamera {
-    request: CameraRequest,
-    host: EngineHost,
-    thread: Option<(StackThread, Arc<AtomicBool>)>,
+    worker: CameraWorker,
 }
 
 impl AvCamera {
     pub fn new(request: CameraRequest, host: EngineHost) -> Self {
         Self {
-            request,
-            host,
-            thread: None,
+            worker: CameraWorker::new(request, host),
         }
     }
 }
 
 impl CameraEngine for AvCamera {
     fn start(&mut self) {
-        self.stop();
-
-        let stop = Arc::new(AtomicBool::new(false));
-        let (request, host, flag) = (self.request.clone(), self.host.clone(), stop.clone());
-        let thread = StackThread::spawn(STACK_SIZE, move || {
-            autoreleasepool(|_| capture(&request, &host, &flag));
+        self.worker.start_with(|request, host, stop| {
+            (None, move || {
+                autoreleasepool(|_| capture(&request, &host, &stop));
+            })
         });
-
-        match thread {
-            Ok(thread) => self.thread = Some((thread, stop)),
-            Err(error) => fail(&self.host, format!("can't start the camera: {error}")),
-        }
     }
 
     fn stop(&mut self) {
-        if let Some((thread, stop)) = self.thread.take() {
-            stop.store(true, Ordering::Release);
-
-            // The thread stops the session and takes the host from the delegate before it ends.
-            let _ = thread.join();
-        }
+        self.worker.stop();
     }
-}
-
-impl Drop for AvCamera {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// Tells the app why capturing stopped, and that it has.
-fn fail(host: &EngineHost, message: String) {
-    log_warning(&format!("camera: {message}"));
-    host.set_error(message);
-    host.set_playing(false);
 }
 
 /// Whether the program may use the camera, asked of the person where it was not asked yet; false also when `stop`

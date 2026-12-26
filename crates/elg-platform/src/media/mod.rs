@@ -7,12 +7,16 @@
 use elg_media::MediaBackend;
 use std::sync::Arc;
 
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+mod camera_worker;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod nv12;
+#[cfg(any(target_os = "macos", windows))]
+mod video_worker;
 #[cfg(windows)]
 mod windows;
 

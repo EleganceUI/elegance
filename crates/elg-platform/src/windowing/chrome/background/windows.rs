@@ -4,6 +4,7 @@
 //! (`GCLP_HBRBACKGROUND`) across opaque windows in multi-window apps, and frees each brush on
 //! `WM_NCDESTROY`.
 
+use crate::windowing::handles::hwnd_from_raw;
 use raw_window_handle::RawWindowHandle;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -36,18 +37,10 @@ pub(in crate::windowing) fn see_through(attributes: WindowAttributes) -> WindowA
     attributes.with_class_name(SEE_THROUGH_CLASS)
 }
 
-fn hwnd(window: RawWindowHandle) -> Option<HWND> {
-    let RawWindowHandle::Win32(handle) = window else {
-        return None;
-    };
-
-    Some(HWND(handle.hwnd.get() as *mut c_void))
-}
-
 /// Sets a solid per-window background brush of `rgb`, used to erase the window background on
 /// `WM_ERASEBKGND` and deleted cleanly on replacement or `WM_NCDESTROY`, then paints now.
 pub(super) fn set(window: RawWindowHandle, [r, g, b]: [u8; 3]) {
-    let Some(hwnd) = hwnd(window) else {
+    let Some(hwnd) = hwnd_from_raw(window) else {
         return;
     };
 
@@ -86,7 +79,7 @@ pub(super) fn set(window: RawWindowHandle, [r, g, b]: [u8; 3]) {
 
 /// Paints what Windows shows behind the app's frame in the window with its brush, if set.
 pub(super) fn paint(window: RawWindowHandle) {
-    let Some(hwnd) = hwnd(window) else {
+    let Some(hwnd) = hwnd_from_raw(window) else {
         return;
     };
 

@@ -4,8 +4,8 @@
 use crate::dsl::{ElgChildren, ElgNew};
 use elg_reactive::{Binding, Computed, State};
 use elg_ui::{
-    Button, ForEach, HFlow, HStack, IntoItemKey, IntoLabel, IntoProp, IntoView, Prop, Rectangle,
-    RunStyle, Spacer, StyledText, Text, TextRun, VFlow, VStack, View, ZStack,
+    Button, ForEach, Grid, GridRow, HFlow, HStack, IntoItemKey, IntoLabel, IntoProp, IntoView,
+    Prop, Rectangle, RunStyle, Spacer, StyledText, Text, TextRun, VFlow, VStack, View, ZStack,
 };
 use std::rc::Rc;
 
@@ -89,27 +89,27 @@ impl ElgNew<()> for Rectangle {
     }
 }
 
-macro_rules! stacks {
-    ($($stack:ident),*) => {$(
-        impl ElgNew<()> for $stack {
-            type Out = $stack;
+macro_rules! container_views {
+    ($($container:ident),*) => {$(
+        impl ElgNew<()> for $container {
+            type Out = $container;
 
-            fn elg_new((): ()) -> $stack {
-                $stack::new()
+            fn elg_new((): ()) -> $container {
+                $container::new()
             }
         }
 
-        impl ElgChildren for $stack {
-            type Out = $stack;
+        impl ElgChildren for $container {
+            type Out = $container;
 
-            fn elg_children(self, children: Vec<View>) -> $stack {
+            fn elg_children(self, children: Vec<View>) -> $container {
                 self.children(children)
             }
         }
     )*};
 }
 
-stacks!(VStack, HStack, ZStack, HFlow, VFlow);
+container_views!(VStack, HStack, ZStack, HFlow, VFlow, Grid, GridRow);
 
 /// Makes a view of the children of a block that takes exactly one.
 #[allow(dead_code)]

@@ -5,27 +5,27 @@
 
 use super::super::flip;
 use crate::desktop::{TrayConfig, TrayEntry, TrayEntryKind, TrayEvent, TrayEvents, TrayId};
+use crate::win32_util::{
+    append_menu_action, append_menu_separator, append_menu_submenu, bgra_dib_info,
+    hicon_from_color_bitmap,
+};
 use elg_core::log_warning;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
-    DeleteObject, HGDIOBJ,
-};
+use windows::Win32::Graphics::Gdi::{CreateDIBSection, DIB_RGB_COLORS, DeleteObject, HGDIOBJ};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
     NIN_SELECT, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, Shell_NotifyIconW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon,
-    DestroyMenu, GetCursorPos, HICON, HMENU, ICONINFO, MF_CHECKED, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, PostMessageW, RegisterClassExW, RegisterWindowMessageW,
-    SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx,
-    WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_NULL, WNDCLASSEXW, WS_POPUP,
+    CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, GetCursorPos,
+    HICON, HMENU, PostMessageW, RegisterClassExW, RegisterWindowMessageW, SetForegroundWindow,
+    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WINDOW_EX_STYLE, WM_APP,
+    WM_CONTEXTMENU, WM_NULL, WNDCLASSEXW, WS_POPUP,
 };
-use windows::core::{BOOL, PCWSTR, w};
+use windows::core::w;
 
 /// What the icons send the hidden window.
 const ICON_MESSAGE: u32 = WM_APP + 1;
@@ -344,47 +344,22 @@ fn chosen(id: TrayId, entry: u32) {
 /// `menu` is a menu that this thread made and has not destroyed.
 unsafe fn append_all(menu: HMENU, entries: &[TrayEntry]) {
     for entry in entries {
-        let title: Vec<u16> = entry
-            .title
-            .replace('&', "&&")
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-        let mut flags = MF_STRING;
-
-        if !entry.enabled {
-            flags |= MF_GRAYED;
-        }
-
-        // SAFETY: as the caller says; the title ends with a zero and outlives each call, which copies it.
+        // SAFETY: as the caller says.
         unsafe {
-            let _ = match &entry.kind {
-                TrayEntryKind::Separator => AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()),
+            match &entry.kind {
+                TrayEntryKind::Separator => append_menu_separator(menu),
                 TrayEntryKind::Action => {
-                    AppendMenuW(menu, flags, entry.id as usize, PCWSTR(title.as_ptr()))
+                    append_menu_action(menu, entry.id, &entry.title, "", entry.enabled, false);
                 }
                 TrayEntryKind::Check { checked } => {
-                    if *checked {
-                        flags |= MF_CHECKED;
-                    }
-
-                    AppendMenuW(menu, flags, entry.id as usize, PCWSTR(title.as_ptr()))
+                    append_menu_action(menu, entry.id, &entry.title, "", entry.enabled, *checked);
                 }
                 TrayEntryKind::Submenu(inner) => {
-                    let Ok(popup) = CreatePopupMenu() else {
-                        continue;
-                    };
-
-                    append_all(popup, inner);
-
-                    AppendMenuW(
-                        menu,
-                        flags | MF_POPUP,
-                        popup.0 as usize,
-                        PCWSTR(title.as_ptr()),
-                    )
+                    append_menu_submenu(menu, &entry.title, "", entry.enabled, false, |popup| {
+                        append_all(popup, inner);
+                    });
                 }
-            };
+            }
         }
     }
 }
@@ -402,18 +377,7 @@ fn picture_of(picture: &elg_render::display::Image) -> Option<HICON> {
         return None;
     }
 
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let info = bgra_dib_info(width, height);
     let mut bits = std::ptr::null_mut();
 
     // SAFETY: GDI objects made and let go of here; the bitmap's bits are written within its size.
@@ -429,19 +393,6 @@ fn picture_of(picture: &elg_render::display::Image) -> Option<HICON> {
             to.copy_from_slice(&[from[2], from[1], from[0], from[3]]);
         }
 
-        let mask = CreateBitmap(width, height, 1, 1, None);
-        let icon = CreateIconIndirect(&ICONINFO {
-            fIcon: BOOL(1),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask,
-            hbmColor: color,
-        })
-        .ok();
-
-        let _ = DeleteObject(HGDIOBJ(mask.0));
-        let _ = DeleteObject(HGDIOBJ(color.0));
-
-        icon
+        hicon_from_color_bitmap(color, width, height)
     }
 }

@@ -3,34 +3,21 @@
 //! program's id of the window as what the subclass was given. The shortcut of an item is written after its title;
 //! the keys themselves come to the app as keys, which choose the item there.
 
+use crate::win32_util::{append_menu_action, append_menu_separator, append_menu_submenu};
+use crate::windowing::handles::hwnd_of;
 use crate::{MenuEntry, WindowId};
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreateMenu, CreatePopupMenu, DestroyMenu, DrawMenuBar, GetMenu, HMENU,
-    MENU_ITEM_FLAGS, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, SetMenu, WM_COMMAND,
-    WM_NCDESTROY,
+    CreateMenu, DestroyMenu, DrawMenuBar, GetMenu, HMENU, SetMenu, WM_COMMAND, WM_NCDESTROY,
 };
-use windows::core::PCWSTR;
 
 /// The subclass's id among those of the window.
 const SUBCLASS: usize = 0x454c_474d;
 
-/// The largest id that `WM_COMMAND` carries: an item past it is shown, not enabled.
-const LARGEST_COMMAND: u32 = 0xFFFF;
-
-fn hwnd(window: &winit::window::Window) -> Option<HWND> {
-    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
-        return None;
-    };
-
-    Some(HWND(handle.hwnd.get() as *mut std::ffi::c_void))
-}
-
 /// Makes `menus` the menu bar of `window`, which the program calls `id`.
 pub(super) fn set(window: &winit::window::Window, id: WindowId, menus: &[MenuEntry]) {
-    let Some(hwnd) = hwnd(window) else {
+    let Some(hwnd) = hwnd_of(window) else {
         return;
     };
     let inner = window.inner_size();
@@ -84,60 +71,38 @@ pub(super) fn set(window: &winit::window::Window, id: WindowId, menus: &[MenuEnt
 ///
 /// `menu` is a menu that this thread made and has not destroyed.
 unsafe fn append(menu: HMENU, entry: &MenuEntry) {
-    if entry.separator {
-        // SAFETY: as the caller says.
-        let _ = unsafe { AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()) };
-
-        return;
-    }
-
-    let mut flags = MF_STRING;
-
-    if !entry.enabled || (entry.submenu.is_empty() && (entry.id == 0 || entry.id > LARGEST_COMMAND))
-    {
-        flags |= MF_GRAYED;
-    }
-
-    if entry.checked == Some(true) {
-        flags |= MF_CHECKED;
-    }
-
-    let mut text = entry.title.replace('&', "&&");
-
-    if !entry.shortcut_text.is_empty() {
-        text.push('\t');
-        text.push_str(&entry.shortcut_text);
-    }
-
-    let wide: Vec<u16> = text.encode_utf16().chain(std::iter::once(0)).collect();
-
-    if entry.submenu.is_empty() {
-        let command = if entry.id > LARGEST_COMMAND {
-            0
-        } else {
-            entry.id
-        };
-
-        // SAFETY: as the caller says; the text ends with a zero and outlives the call, which copies it.
-        let _ = unsafe { AppendMenuW(menu, flags, command as usize, PCWSTR(wide.as_ptr())) };
-
-        return;
-    }
-
-    // SAFETY: as the caller says. A popup that is appended belongs to the menu, which destroys it with itself.
+    // SAFETY: as the caller says.
     unsafe {
-        let Ok(popup) = CreatePopupMenu() else {
-            return;
-        };
+        if entry.separator {
+            append_menu_separator(menu);
 
-        for child in &entry.submenu {
-            append(popup, child);
+            return;
         }
 
-        let flags: MENU_ITEM_FLAGS = flags | MF_POPUP;
+        let checked = entry.checked == Some(true);
 
-        if AppendMenuW(menu, flags, popup.0 as usize, PCWSTR(wide.as_ptr())).is_err() {
-            let _ = DestroyMenu(popup);
+        if entry.submenu.is_empty() {
+            append_menu_action(
+                menu,
+                entry.id,
+                &entry.title,
+                &entry.shortcut_text,
+                entry.enabled,
+                checked,
+            );
+        } else {
+            append_menu_submenu(
+                menu,
+                &entry.title,
+                &entry.shortcut_text,
+                entry.enabled,
+                checked,
+                |popup| {
+                    for child in &entry.submenu {
+                        append(popup, child);
+                    }
+                },
+            );
         }
     }
 }

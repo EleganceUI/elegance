@@ -3,7 +3,7 @@
 //! `MA_NOACTIVATE`), so the parent keeps the keyboard and the look of the active window. winit shows them without
 //! activating them, as their attributes say.
 
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use crate::windowing::handles::hwnd_of;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     ClientToScreen, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
@@ -16,26 +16,18 @@ use winit::window::{Window, WindowAttributes};
 /// The number of the subclass: "ELGP".
 const SUBCLASS: usize = 0x454c_4750;
 
-fn hwnd(window: &Window) -> Option<HWND> {
-    let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
-        return None;
-    };
-
-    Some(HWND(handle.hwnd.get() as *mut std::ffi::c_void))
-}
-
 pub(super) fn attributes(attributes: WindowAttributes, parent: &Window) -> WindowAttributes {
     let attributes = crate::windowing::chrome::background::see_through(attributes)
         .with_corner_preference(CornerPreference::DoNotRound);
 
-    match hwnd(parent) {
+    match hwnd_of(parent) {
         Some(parent) => attributes.with_owner_window(parent.0 as isize),
         None => attributes,
     }
 }
 
 pub(super) fn made(window: &Window) {
-    if let Some(hwnd) = hwnd(window) {
+    if let Some(hwnd) = hwnd_of(window) {
         // SAFETY: a window of this thread; the subclass is taken away as it ends.
         let _ = unsafe { SetWindowSubclass(hwnd, Some(subclass), SUBCLASS, 0) };
     }
@@ -50,21 +42,25 @@ unsafe extern "system" fn subclass(
     _subclass: usize,
     _data: usize,
 ) -> LRESULT {
-    if message == WM_MOUSEACTIVATE {
-        return LRESULT(MA_NOACTIVATE as isize);
-    }
+    // Never unwind across a Win32 subclass FFI boundary.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if message == WM_MOUSEACTIVATE {
+            return LRESULT(MA_NOACTIVATE as isize);
+        }
 
-    if message == WM_NCDESTROY {
-        // SAFETY: the subclass of this window, taken away as the window ends.
-        let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS) };
-    }
+        if message == WM_NCDESTROY {
+            // SAFETY: the subclass of this window, taken away as the window ends.
+            let _ = unsafe { RemoveWindowSubclass(hwnd, Some(subclass), SUBCLASS) };
+        }
 
-    // SAFETY: the message as it came, to the procedure that the subclass is in front of.
-    unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+        // SAFETY: the message as it came, to the procedure that the subclass is in front of.
+        unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }))
+    .unwrap_or(LRESULT(0))
 }
 
 pub(super) fn work_area(window: &Window) -> Option<(f32, f32, f32, f32)> {
-    let hwnd = hwnd(window)?;
+    let hwnd = hwnd_of(window)?;
     let mut origin = POINT::default();
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,

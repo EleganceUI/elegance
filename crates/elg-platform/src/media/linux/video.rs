@@ -1,7 +1,7 @@
 //! Video on Linux: GStreamer's playbin decodes, plays the sound and keeps it in time, and its
 //! pictures go to an appsink as NV12, which is packed and pushed to the player's feed.
 
-use crate::media::nv12::pack_nv12;
+use crate::media::nv12::pack_nv12_signed;
 use elg_core::log_warning;
 use elg_media::{EngineHost, VideoEngine};
 use elg_render::display::{FrameData, PixelFormat, YuvMatrix};
@@ -356,61 +356,6 @@ impl Watcher {
 
         self.host.set_ready();
     }
-}
-
-/// Packs NV12 planes while safely handling both positive (top-down) and negative (bottom-up)
-/// GStreamer row strides without wrapping `i32` into `usize`.
-fn pack_nv12_signed(
-    y: &[u8],
-    y_stride: i32,
-    uv: &[u8],
-    uv_stride: i32,
-    width: usize,
-    height: usize,
-) -> Option<Vec<u8>> {
-    if y_stride == 0 || uv_stride == 0 || width == 0 || height == 0 {
-        return None;
-    }
-
-    if y_stride > 0 && uv_stride > 0 {
-        return pack_nv12(y, y_stride as usize, uv, uv_stride as usize, width, height);
-    }
-
-    let y_abs = y_stride.unsigned_abs() as usize;
-    let uv_abs = uv_stride.unsigned_abs() as usize;
-    let uv_w = width.div_ceil(2).checked_mul(2)?;
-    let uv_h = height.div_ceil(2);
-
-    if y_abs < width || uv_abs < uv_w {
-        return None;
-    }
-
-    let y_need = (height - 1).checked_mul(y_abs)?.checked_add(width)?;
-    let uv_need = (uv_h - 1).checked_mul(uv_abs)?.checked_add(uv_w)?;
-
-    if y_need > y.len() || uv_need > uv.len() {
-        return None;
-    }
-
-    let mut out = Vec::with_capacity(
-        width
-            .checked_mul(height)?
-            .checked_add(uv_w.checked_mul(uv_h)?)?,
-    );
-
-    for row in 0..height {
-        let src_row = if y_stride < 0 { height - 1 - row } else { row };
-        let start = src_row * y_abs;
-        out.extend_from_slice(&y[start..start + width]);
-    }
-
-    for row in 0..uv_h {
-        let src_row = if uv_stride < 0 { uv_h - 1 - row } else { row };
-        let start = src_row * uv_abs;
-        out.extend_from_slice(&uv[start..start + uv_w]);
-    }
-
-    Some(out)
 }
 
 #[cfg(test)]

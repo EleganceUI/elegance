@@ -17,6 +17,8 @@ pub mod media;
 mod probe;
 mod system;
 pub mod web;
+#[cfg(all(feature = "system", windows))]
+pub(crate) mod win32_util;
 #[cfg(feature = "system")]
 pub mod windowing;
 

@@ -146,34 +146,6 @@ impl<T: DotEnum> DotValues for Prop<T> {
 
 pub use elg_core::dot::{DotTarget, NoDotValues};
 
-/// Resolves a type witness to its typed namespace, or to the global fallback.
-///
-/// Import this trait and call `(&target).resolve_dot_values()`: Rust selects the
-/// `&DotTarget<T>` implementation when `T: DotValues`, otherwise it autoref-borrows
-/// the witness for the `&&DotTarget<T>` fallback. Type aliases and imported names
-/// therefore work without the macro having to resolve their paths.
-pub trait ResolveDotValues {
-    type Values;
-
-    fn resolve_dot_values(self) -> Self::Values;
-}
-
-impl<T: DotValues + ?Sized> ResolveDotValues for &DotTarget<T> {
-    type Values = T::Values;
-
-    fn resolve_dot_values(self) -> Self::Values {
-        T::dot_values()
-    }
-}
-
-impl<T: ?Sized> ResolveDotValues for &&DotTarget<T> {
-    type Values = Values;
-
-    fn resolve_dot_values(self) -> Self::Values {
-        Values::default()
-    }
-}
-
 dots! {
     // Alignment and edges.
     leading {

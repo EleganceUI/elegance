@@ -1,14 +1,13 @@
 //! A camera captured with Video4Linux2: opened and streamed on a thread of its own.
 
 use super::devices::{device_capture_name, first_camera};
-use elg_core::{StackThread, log_warning};
+use crate::media::camera_worker::{CameraWorker, fail_camera as fail};
 use elg_media::{
     CameraEngine, CameraFormat, CameraRequest, EngineHost, FrameSizes, choose_mode, decode_jpeg,
     pack_frame,
 };
 use elg_render::display::{FrameData, PixelFormat, YuvMatrix};
 use std::io;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use v4l::format::FourCC;
 use v4l::framesize::FrameSizeEnum;
@@ -26,72 +25,28 @@ const POLLIN: i16 = 1;
 /// How many buffers the driver fills in turn.
 const BUFFERS: u32 = 4;
 
-const STACK_SIZE: usize = 8 << 20;
-
 /// One camera of the system.
 pub struct V4l2Camera {
-    request: CameraRequest,
-    host: EngineHost,
-    thread: Option<(StackThread, Arc<AtomicBool>)>,
+    worker: CameraWorker,
 }
 
 impl V4l2Camera {
     pub fn new(request: CameraRequest, host: EngineHost) -> Self {
         Self {
-            request,
-            host,
-            thread: None,
+            worker: CameraWorker::new(request, host),
         }
     }
 }
 
 impl CameraEngine for V4l2Camera {
     fn start(&mut self) {
-        // A thread that ended by itself, as when there was no camera, is still held: it is joined,
-        // so that a camera that is plugged in later can be started again.
-        self.stop();
-
-        let stop = Arc::new(AtomicBool::new(false));
-        let (request, host, flag) = (self.request.clone(), self.host.clone(), stop.clone());
-        let thread = StackThread::spawn(STACK_SIZE, move || {
-            // The library panics where it cannot go on, as when a camera is unplugged while its
-            // stream is closed; the app is told what happened, and does not go down with it.
-            let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                capture(&request, &host, &flag);
-            }));
-
-            if ran.is_err() {
-                fail(&host, "the camera stopped unexpectedly".to_owned());
-            }
-        });
-
-        match thread {
-            Ok(thread) => self.thread = Some((thread, stop)),
-            Err(error) => fail(&self.host, format!("can't start the camera: {error}")),
-        }
+        self.worker
+            .start_with(|request, host, stop| (None, move || capture(&request, &host, &stop)));
     }
 
     fn stop(&mut self) {
-        if let Some((thread, stop)) = self.thread.take() {
-            stop.store(true, Ordering::Release);
-
-            // The thread has at most one wait of 100 ms to finish, and catches its own panics.
-            let _ = thread.join();
-        }
+        self.worker.stop();
     }
-}
-
-impl Drop for V4l2Camera {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// Tells the app why capturing stopped, and that it has.
-fn fail(host: &EngineHost, message: String) {
-    log_warning(&format!("camera: {message}"));
-    host.set_error(message);
-    host.set_playing(false);
 }
 
 /// What a camera is set to: the format, the size and how long a row of the luma is.
@@ -367,7 +322,7 @@ mod tests {
     use elg_geometry::Size;
     use elg_media::{Camera, CameraOptions, MediaBackend};
     use std::collections::VecDeque;
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
 
     /// What a test is given when the camera asks the backend for an engine.
     struct Capture {
