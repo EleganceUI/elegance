@@ -88,6 +88,6 @@ impl Producer for MetalProducer {
     fn create(&self, config: &Config) -> Result<Box<dyn SharedImage>, Error> {
         let frame = MetalFrame::new(&self.0.device, &self.0.queue, config)?;
 
-        Ok(Box::new(frame))
+        Ok(frame.into_shared_image())
     }
 }

@@ -1,34 +1,17 @@
 //! One frame of the DX12 backend: its texture, its submission and its payload.
 
+use super::super::frame::{FrameOps, ManagedFrame, producer_texture_descriptor};
 use super::super::scopes::Scopes;
 use super::resource::{make_fence, make_texture, shared_handle};
 use super::{Hal, Shared};
-use crate::backend::{Encode, SharedImage};
 use crate::{Config, Error};
 use eleganceui::NativeFrame;
 use elg_platform::gpu_image::{DxgiSharedHandle, SharedFence};
 use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::sync::Arc;
-use std::time::Duration;
 use windows::Win32::Graphics::Direct3D12::{ID3D12Fence, ID3D12Resource};
 
-/// How long the GPU is waited for to finish the work of a frame.
-const WAIT: Duration = Duration::from_secs(5);
-
-pub(super) struct Dx12Frame {
-    shared: Arc<Shared>,
-    texture: wgpu::Texture,
-    /// A reference of our own to the resource, whatever wgpu does with its own.
-    resource: ID3D12Resource,
-    fence: ID3D12Fence,
-    texture_handle: OwnedHandle,
-    fence_handle: OwnedHandle,
-    size: (u32, u32),
-    format: wgpu::TextureFormat,
-    fence_value: u64,
-    submitted: Option<wgpu::SubmissionIndex>,
-    finished: bool,
-}
+pub(super) struct Dx12Frame(ManagedFrame<Dx12Ops>);
 
 impl Dx12Frame {
     pub fn new(shared: &Arc<Shared>, config: &Config) -> Result<Self, Error> {
@@ -51,19 +34,8 @@ impl Dx12Frame {
                 None,
             )
         };
-        let desc = wgpu::TextureDescriptor {
-            label: Some("eleganceui-wgpu image"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: config.format,
-            usage: wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            texture_binding_view_dimension: None,
-            view_formats: &[config.format.add_srgb_suffix()],
-        };
+        let view_formats = [config.format.add_srgb_suffix()];
+        let desc = producer_texture_descriptor(config, &view_formats);
         // SAFETY: the texture is of this device and was made as `desc` says. It is in the common
         // state (which wgpu calls the present one), and not initialized, which wgpu clears where the
         // drawing does not write.
@@ -77,7 +49,7 @@ impl Dx12Frame {
         };
         scopes.finish()?;
 
-        Ok(Self {
+        Ok(Self(ManagedFrame::new(Dx12Ops {
             shared: shared.clone(),
             texture,
             resource,
@@ -87,10 +59,25 @@ impl Dx12Frame {
             size: (config.width, config.height),
             format: config.format,
             fence_value: 0,
-            submitted: None,
-            finished: false,
-        })
+        })))
     }
+
+    pub fn into_shared_image(self) -> Box<dyn crate::backend::SharedImage> {
+        Box::new(self.0)
+    }
+}
+
+struct Dx12Ops {
+    shared: Arc<Shared>,
+    texture: wgpu::Texture,
+    /// A reference of our own to the resource, whatever wgpu does with its own.
+    resource: ID3D12Resource,
+    fence: ID3D12Fence,
+    texture_handle: OwnedHandle,
+    fence_handle: OwnedHandle,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    fence_value: u64,
 }
 
 /// The signal of the fence, staged on the queue for the next submission, taken back if it is not used.
@@ -116,32 +103,39 @@ impl Drop for Staged<'_> {
     }
 }
 
-impl SharedImage for Dx12Frame {
-    fn submit(&mut self, encode: &mut Encode<'_>) -> Result<bool, Error> {
-        let device = self.shared.device.clone();
-        let scopes = Scopes::push(&device);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("eleganceui-wgpu frame"),
-        });
+impl FrameOps for Dx12Ops {
+    type Staged<'a> = Staged<'a>;
 
-        encode(&device, &mut encoder, &self.texture);
+    fn device(&self) -> &wgpu::Device {
+        &self.shared.device
+    }
 
+    fn queue(&self) -> &wgpu::Queue {
+        &self.shared.queue
+    }
+
+    fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    fn handover_state(&self) -> Option<wgpu::TextureUses> {
         // The common state, which is the one that the renderer opens it in; wgpu names it presenting.
-        encoder.transition_resources(
-            std::iter::empty(),
-            std::iter::once(wgpu::TextureTransition {
-                texture: &self.texture,
-                selector: None,
-                state: wgpu::TextureUses::PRESENT,
-            }),
-        );
+        Some(wgpu::TextureUses::PRESENT)
+    }
 
-        let commands = encoder.finish();
+    fn stage_signal(&self) -> Result<(Self::Staged<'_>, bool), Error> {
         let staged = Staged {
             queue: &self.shared.queue,
             fence: &self.fence,
         };
-
         let next_value = self.fence_value.saturating_add(1);
 
         {
@@ -152,43 +146,21 @@ impl SharedImage for Dx12Frame {
             queue.add_signal_fence(self.fence.clone(), next_value);
         }
 
-        let index = self.shared.queue.submit([commands]);
-        let refused = index.is_none();
+        Ok((staged, true))
+    }
 
-        // From here the GPU may use the texture, so it is waited for before it is freed.
-        self.submitted = index;
-
+    fn finish_staged(staged: Self::Staged<'_>) -> bool {
         let signalled = !staged.remove();
 
         drop(staged);
-        scopes.finish()?;
 
-        if refused || !signalled {
-            return Err(Error::Device("the submission was refused".into()));
-        }
-
-        self.fence_value = next_value;
-
-        Ok(true)
+        signalled
     }
 
-    fn wait(&mut self) -> Result<(), Error> {
-        let Some(index) = self.submitted.clone() else {
-            return Ok(());
-        };
-        let wait = wgpu::PollType::Wait {
-            submission_index: Some(index),
-            timeout: Some(WAIT),
-        };
+    fn on_submitted(&mut self, _signalled: bool) -> Result<bool, Error> {
+        self.fence_value = self.fence_value.saturating_add(1);
 
-        self.shared
-            .device
-            .poll(wait)
-            .map_err(|error| Error::Device(format!("waiting for the GPU: {error}")))?;
-
-        self.finished = true;
-
-        Ok(())
+        Ok(true)
     }
 
     fn payload(&self, gpu_wait: bool) -> Box<dyn NativeFrame> {
@@ -203,25 +175,9 @@ impl SharedImage for Dx12Frame {
         })
     }
 
-    fn refresh(&mut self, config: &Config) -> bool {
-        if (config.width, config.height) != self.size || config.format != self.format {
-            return false;
-        }
-
-        // Reuse the shared D3D12 resource, fence, and handles with the next monotonic fence value.
-        self.submitted = None;
-        self.finished = false;
-
-        true
-    }
-}
-
-impl Drop for Dx12Frame {
-    fn drop(&mut self) {
-        if self.submitted.is_some() && !self.finished && self.wait().is_err() {
-            // The GPU may still use the texture and signal the fence: they are never released.
-            std::mem::forget(self.resource.clone());
-            std::mem::forget(self.fence.clone());
-        }
+    fn leak_in_flight(&mut self) {
+        // The GPU may still use the texture and signal the fence: they are never released.
+        std::mem::forget(self.resource.clone());
+        std::mem::forget(self.fence.clone());
     }
 }

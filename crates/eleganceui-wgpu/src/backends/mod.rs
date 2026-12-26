@@ -13,6 +13,8 @@ use crate::backend::Backend;
 
 #[cfg(target_os = "windows")]
 mod dx12;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod frame;
 #[cfg(target_os = "macos")]
 mod metal;
 #[cfg(any(target_os = "macos", target_os = "windows"))]

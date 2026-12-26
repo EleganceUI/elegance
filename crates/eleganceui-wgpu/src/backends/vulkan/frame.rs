@@ -1,32 +1,17 @@
 //! One frame of the Vulkan backend: its texture, its submission and its payload.
 
+use super::super::frame::{FrameOps, ManagedFrame, producer_texture_descriptor};
 use super::super::scopes::Scopes;
 use super::allocation::Allocation;
 use super::signal::Signal;
 use super::{HANDOVER, Hal, IMAGE_USAGE, release};
-use crate::backend::{Encode, SharedImage};
 use crate::{Config, Error};
 use ash::vk;
 use eleganceui::NativeFrame;
 use elg_platform::gpu_image::VulkanOpaqueFd;
 use std::sync::Arc;
-use std::time::Duration;
 
-/// How long the GPU is waited for to finish the work of a frame.
-const WAIT: Duration = Duration::from_secs(5);
-
-pub(super) struct VulkanFrame {
-    allocation: Arc<Allocation>,
-    /// The end of the work of this frame, where the device can say it to the renderer.
-    signal: Option<Signal>,
-    texture: wgpu::Texture,
-    submitted: Option<wgpu::SubmissionIndex>,
-    finished: bool,
-    /// The size and the format the image was made for: what it can be drawn into again at.
-    made_for: (u32, u32, wgpu::TextureFormat),
-    /// Whether the image comes back from the renderer, and has to be taken back from it.
-    taken_back: bool,
-}
+pub(super) struct VulkanFrame(ManagedFrame<VulkanOps>);
 
 impl VulkanFrame {
     /// A frame in the memory of `allocation`, with a texture of the device made of it.
@@ -35,17 +20,32 @@ impl VulkanFrame {
         let signal = Signal::new(&allocation.context)?;
         let texture = wrap(&allocation, config)?;
 
-        Ok(Self {
+        Ok(Self(ManagedFrame::new(VulkanOps {
             allocation,
             signal,
             texture,
-            submitted: None,
-            finished: false,
             made_for: (config.width, config.height, config.format),
             taken_back: false,
-        })
+        })))
     }
 
+    pub fn into_shared_image(self) -> Box<dyn crate::backend::SharedImage> {
+        Box::new(self.0)
+    }
+}
+
+struct VulkanOps {
+    allocation: Arc<Allocation>,
+    /// The end of the work of this frame, where the device can say it to the renderer.
+    signal: Option<Signal>,
+    texture: wgpu::Texture,
+    /// The size and the format the image was made for: what it can be drawn into again at.
+    made_for: (u32, u32, wgpu::TextureFormat),
+    /// Whether the image comes back from the renderer, and has to be taken back from it.
+    taken_back: bool,
+}
+
+impl VulkanOps {
     fn context(&self) -> &super::Context {
         &self.allocation.context
     }
@@ -72,19 +72,7 @@ fn wrap(allocation: &Arc<Allocation>, config: &Config) -> Result<wgpu::Texture, 
         texture_binding_view_dimension: None,
         view_formats: view_formats.to_vec(),
     };
-    let desc = wgpu::TextureDescriptor {
-        label: hal_desc.label,
-        size,
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: config.format,
-        usage: wgpu::TextureUsages::COPY_DST
-            | wgpu::TextureUsages::RENDER_ATTACHMENT
-            | wgpu::TextureUsages::TEXTURE_BINDING,
-        texture_binding_view_dimension: None,
-        view_formats: &view_formats,
-    };
+    let desc = producer_texture_descriptor(config, &view_formats);
 
     // SAFETY: the device is only read, while the guard is held.
     let hal = unsafe { context.device.as_hal::<Hal>() }
@@ -147,36 +135,51 @@ impl Drop for Staged<'_> {
     }
 }
 
-impl SharedImage for VulkanFrame {
-    fn submit(&mut self, encode: &mut Encode<'_>) -> Result<bool, Error> {
-        let context = self.allocation.context.clone();
-        let device = &context.device;
-        let scopes = Scopes::push(device);
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("eleganceui-wgpu frame"),
-        });
+impl FrameOps for VulkanOps {
+    type Staged<'a> = Option<Staged<'a>>;
 
-        encode(device, &mut encoder, &self.texture);
+    fn device(&self) -> &wgpu::Device {
+        &self.context().device
+    }
 
+    fn queue(&self) -> &wgpu::Queue {
+        &self.context().queue
+    }
+
+    fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    fn size(&self) -> (u32, u32) {
+        (self.made_for.0, self.made_for.1)
+    }
+
+    fn format(&self) -> wgpu::TextureFormat {
+        self.made_for.2
+    }
+
+    fn handover_state(&self) -> Option<wgpu::TextureUses> {
         // The image is in the layout that is handed over, as wgpu tracks it.
-        encoder.transition_resources(
-            std::iter::empty(),
-            std::iter::once(wgpu::TextureTransition {
-                texture: &self.texture,
-                selector: None,
-                state: wgpu::TextureUses::RESOURCE,
-            }),
-        );
+        Some(wgpu::TextureUses::RESOURCE)
+    }
 
-        let drawn = encoder.finish();
-        let handover =
-            release::encoder(device, &context.raw, context.family, self.allocation.image)
-                .ok_or_else(|| Error::Device("the handover could not be recorded".into()))?;
+    fn wrap_submission(
+        &self,
+        drawn: wgpu::CommandBuffer,
+    ) -> Result<Vec<wgpu::CommandBuffer>, Error> {
+        let context = self.context();
+        let handover = release::encoder(
+            &context.device,
+            &context.raw,
+            context.family,
+            self.allocation.image,
+        )
+        .ok_or_else(|| Error::Device("the handover could not be recorded".into()))?;
         // An image that came back from the renderer is taken back before it is drawn into.
         let take_back = match self.taken_back {
             true => Some(
                 release::acquire_encoder(
-                    device,
+                    &context.device,
                     &context.raw,
                     context.family,
                     self.allocation.image,
@@ -185,6 +188,12 @@ impl SharedImage for VulkanFrame {
             ),
             false => None,
         };
+
+        Ok(take_back.into_iter().chain([drawn, handover]).collect())
+    }
+
+    fn stage_signal(&self) -> Result<(Self::Staged<'_>, bool), Error> {
+        let context = self.context();
         let staged = self.signal.as_ref().map(|signal| Staged {
             queue: &context.queue,
             semaphore: signal.semaphore,
@@ -198,53 +207,40 @@ impl SharedImage for VulkanFrame {
             queue.add_signal_semaphore(staged.semaphore, None);
         }
 
-        let index = context
-            .queue
-            .submit(take_back.into_iter().chain([drawn, handover]));
+        let expected = staged.is_some();
 
-        // From here the GPU may use the image, so it is waited for before it is freed.
-        let refused = index.is_none();
+        Ok((staged, expected))
+    }
 
-        self.submitted = index;
-
+    fn finish_staged(staged: Self::Staged<'_>) -> bool {
         let signalled = match &staged {
             Some(staged) => !staged.remove(),
             None => false,
         };
 
         drop(staged);
-        scopes.finish()?;
 
-        if refused {
-            return Err(Error::Device("the submission was refused".into()));
-        }
+        signalled
+    }
 
+    fn on_submitted(&mut self, signalled: bool) -> Result<bool, Error> {
         Ok(signalled)
     }
 
-    fn wait(&mut self) -> Result<(), Error> {
-        let Some(index) = self.submitted.clone() else {
-            return Ok(());
-        };
-        let wait = wgpu::PollType::Wait {
-            submission_index: Some(index),
-            timeout: Some(WAIT),
-        };
-
-        self.context()
-            .device
-            .poll(wait)
-            .map_err(|error| Error::Device(format!("waiting for the GPU: {error}")))?;
-
-        self.finished = true;
-
-        Ok(())
+    fn wait_before_renew(&self) -> bool {
+        true
     }
 
-    fn refresh(&mut self, config: &Config) -> bool {
-        let fits = self.made_for == (config.width, config.height, config.format);
+    /// Draws into the image again: a new texture of the device for it, and a new signal.
+    fn renew(&mut self, config: &Config) -> Result<(), Error> {
+        let signal = Signal::new(&self.allocation.context)?;
+        let texture = wrap(&self.allocation, config)?;
 
-        fits && self.renew(config).is_ok()
+        self.signal = signal;
+        self.texture = texture;
+        self.taken_back = true;
+
+        Ok(())
     }
 
     fn payload(&self, gpu_wait: bool) -> Box<dyn NativeFrame> {
@@ -269,39 +265,12 @@ impl SharedImage for VulkanFrame {
             },
         })
     }
-}
 
-impl VulkanFrame {
-    /// Draws into the image again: a new texture of the device for it, and a new signal. What was
-    /// submitted for the frame before is finished (the renderer gave the frame back, which it does
-    /// when its own work is done, and that waited for ours), which is checked as it costs nothing
-    /// then.
-    fn renew(&mut self, config: &Config) -> Result<(), Error> {
-        if self.submitted.is_some() && !self.finished {
-            self.wait()?;
-        }
-
-        let signal = Signal::new(&self.allocation.context)?;
-        let texture = wrap(&self.allocation, config)?;
-
-        self.signal = signal;
-        self.texture = texture;
-        self.submitted = None;
-        self.finished = false;
-        self.taken_back = true;
-
-        Ok(())
-    }
-}
-
-impl Drop for VulkanFrame {
-    fn drop(&mut self) {
-        if self.submitted.is_some() && !self.finished && self.wait().is_err() {
-            // The GPU may still use the image and signal the semaphore: they are never destroyed.
-            std::mem::forget(self.allocation.clone());
-            if let Some(signal) = self.signal.take() {
-                std::mem::forget(signal);
-            }
+    fn leak_in_flight(&mut self) {
+        // The GPU may still use the image and signal the semaphore: they are never destroyed.
+        std::mem::forget(self.allocation.clone());
+        if let Some(signal) = self.signal.take() {
+            std::mem::forget(signal);
         }
     }
 }

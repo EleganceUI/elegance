@@ -1,9 +1,9 @@
 //! One frame of the Metal backend: its texture, its submission and its payload.
 
+use super::super::frame::{FrameOps, ManagedFrame, producer_texture_descriptor};
 use super::super::scopes::Scopes;
 use super::Hal;
 use super::surface::{make_surface, make_texture};
-use crate::backend::{Encode, SharedImage};
 use crate::{Config, Error};
 use eleganceui::NativeFrame;
 use elg_platform::gpu_image::{IoSurfaceFrame, SharedEvent};
@@ -12,12 +12,8 @@ use objc2::runtime::ProtocolObject;
 use objc2_core_foundation::CFRetained;
 use objc2_io_surface::IOSurfaceRef;
 use objc2_metal::{MTLDevice, MTLSharedEvent};
-use std::time::Duration;
 
 type Event = Retained<ProtocolObject<dyn MTLSharedEvent>>;
-
-/// How long the GPU is waited for to finish the work of a frame.
-const WAIT: Duration = Duration::from_secs(5);
 
 /// What a frame holds of Metal. A surface is safe to use from any thread, and so is a shared event
 /// (it is what the API is for); wgpu's own handles are `Send` already.
@@ -29,17 +25,7 @@ struct Native {
 // SAFETY: see above.
 unsafe impl Send for Native {}
 
-pub(super) struct MetalFrame {
-    native: Native,
-    texture: wgpu::Texture,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    size: (u32, u32),
-    format: wgpu::TextureFormat,
-    event_value: u64,
-    submitted: Option<wgpu::SubmissionIndex>,
-    finished: bool,
-}
+pub(super) struct MetalFrame(ManagedFrame<MetalOps>);
 
 impl MetalFrame {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, config: &Config) -> Result<Self, Error> {
@@ -71,19 +57,8 @@ impl MetalFrame {
                 None,
             )
         };
-        let desc = wgpu::TextureDescriptor {
-            label: Some("eleganceui-wgpu image"),
-            size,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: config.format,
-            usage: wgpu::TextureUsages::COPY_DST
-                | wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            texture_binding_view_dimension: None,
-            view_formats: &[config.format.add_srgb_suffix()],
-        };
+        let view_formats = [config.format.add_srgb_suffix()];
+        let desc = producer_texture_descriptor(config, &view_formats);
         // SAFETY: the texture is of this device and was made as `desc` says; it is not initialized,
         // which wgpu clears where the drawing does not write.
         let texture = unsafe {
@@ -96,7 +71,7 @@ impl MetalFrame {
         };
         scopes.finish()?;
 
-        Ok(Self {
+        Ok(Self(ManagedFrame::new(MetalOps {
             native: Native { surface, event },
             texture,
             device: device.clone(),
@@ -104,10 +79,22 @@ impl MetalFrame {
             size: (config.width, config.height),
             format: config.format,
             event_value: 0,
-            submitted: None,
-            finished: false,
-        })
+        })))
     }
+
+    pub fn into_shared_image(self) -> Box<dyn crate::backend::SharedImage> {
+        Box::new(self.0)
+    }
+}
+
+struct MetalOps {
+    native: Native,
+    texture: wgpu::Texture,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    size: (u32, u32),
+    format: wgpu::TextureFormat,
+    event_value: u64,
 }
 
 /// The signal of the event, staged on the queue for the next submission, taken back if it is not used.
@@ -133,23 +120,34 @@ impl Drop for Staged<'_> {
     }
 }
 
-impl SharedImage for MetalFrame {
-    fn submit(&mut self, encode: &mut Encode<'_>) -> Result<bool, Error> {
-        let scopes = Scopes::push(&self.device);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("eleganceui-wgpu frame"),
-            });
+impl FrameOps for MetalOps {
+    type Staged<'a> = Staged<'a>;
 
-        encode(&self.device, &mut encoder, &self.texture);
+    fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
 
-        let commands = encoder.finish();
+    fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    fn texture(&self) -> &wgpu::Texture {
+        &self.texture
+    }
+
+    fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    fn format(&self) -> wgpu::TextureFormat {
+        self.format
+    }
+
+    fn stage_signal(&self) -> Result<(Self::Staged<'_>, bool), Error> {
         let staged = Staged {
             queue: &self.queue,
             event: &self.native.event,
         };
-
         let next_value = self.event_value.saturating_add(1);
 
         {
@@ -160,42 +158,21 @@ impl SharedImage for MetalFrame {
             queue.add_signal_event(self.native.event.clone(), next_value);
         }
 
-        let index = self.queue.submit([commands]);
-        let refused = index.is_none();
+        Ok((staged, true))
+    }
 
-        // From here the GPU may use the surface, so it is waited for before it is freed.
-        self.submitted = index;
-
+    fn finish_staged(staged: Self::Staged<'_>) -> bool {
         let signalled = !staged.remove();
 
         drop(staged);
-        scopes.finish()?;
 
-        if refused || !signalled {
-            return Err(Error::Device("the submission was refused".into()));
-        }
-
-        self.event_value = next_value;
-
-        Ok(true)
+        signalled
     }
 
-    fn wait(&mut self) -> Result<(), Error> {
-        let Some(index) = self.submitted.clone() else {
-            return Ok(());
-        };
-        let wait = wgpu::PollType::Wait {
-            submission_index: Some(index),
-            timeout: Some(WAIT),
-        };
+    fn on_submitted(&mut self, _signalled: bool) -> Result<bool, Error> {
+        self.event_value = self.event_value.saturating_add(1);
 
-        self.device
-            .poll(wait)
-            .map_err(|error| Error::Device(format!("waiting for the GPU: {error}")))?;
-
-        self.finished = true;
-
-        Ok(())
+        Ok(true)
     }
 
     fn payload(&self, gpu_wait: bool) -> Box<dyn NativeFrame> {
@@ -211,24 +188,9 @@ impl SharedImage for MetalFrame {
         })
     }
 
-    fn refresh(&mut self, config: &Config) -> bool {
-        if (config.width, config.height) != self.size || config.format != self.format {
-            return false;
-        }
-
-        self.submitted = None;
-        self.finished = false;
-
-        true
-    }
-}
-
-impl Drop for MetalFrame {
-    fn drop(&mut self) {
-        if self.submitted.is_some() && !self.finished && self.wait().is_err() {
-            // The GPU may still use the surface and signal the event: they are never released.
-            std::mem::forget(self.native.surface.clone());
-            std::mem::forget(self.native.event.clone());
-        }
+    fn leak_in_flight(&mut self) {
+        // The GPU may still use the surface and signal the event: they are never released.
+        std::mem::forget(self.native.surface.clone());
+        std::mem::forget(self.native.event.clone());
     }
 }
