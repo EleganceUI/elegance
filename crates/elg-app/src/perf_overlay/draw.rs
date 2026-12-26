@@ -1,7 +1,7 @@
 //! The panel: a translucent plate in the top left corner of the window, a graph of the last frame
 //! times, and lines of numbers.
 
-use super::{GRAPH_BARS, PanelText, PerfOverlay, summarize};
+use super::{FrameSeverity, GRAPH_BARS, PanelText, PerfOverlay, classify_frame};
 use elg_geometry::{CornerRadii, Point, Rect};
 use elg_paint::{Color, ShapeStyle};
 use elg_render::display::{Command, GlyphRun, RectCommand};
@@ -114,12 +114,10 @@ impl PerfOverlay {
 
             for (index, ms) in history.intervals.iter().skip(first).enumerate() {
                 let height = (ms.min(GRAPH_TOP_MS) / GRAPH_TOP_MS * GRAPH_HEIGHT).max(1.0);
-                let color = if *ms <= interval * 1.2 {
-                    GOOD
-                } else if *ms <= interval * 2.2 {
-                    SLOW
-                } else {
-                    BAD
+                let color = match classify_frame(*ms, interval, interval * 1.5) {
+                    FrameSeverity::Good => GOOD,
+                    FrameSeverity::Warn => SLOW,
+                    FrameSeverity::Late => BAD,
                 };
                 let x = left + (GRAPH_BARS - shown + index) as f32 * bar;
 
@@ -144,116 +142,89 @@ impl PerfOverlay {
     }
 
     /// How busy the UI thread was in the last second, and how long it waited for the renderer.
+    #[cfg(test)]
     pub(super) fn ui_line(&self) -> String {
         let work: f64 = self.turns.iter().map(|turn| turn.work).sum();
         let waited: f64 = self.turns.iter().map(|turn| turn.waited).sum();
 
-        format!(
-            "ui thread busy {:.0}% · waiting for render {:.0}%",
-            work * 100.0,
-            waited * 100.0
-        )
+        format_ui_line((work * 100.0) as f32, (waited * 100.0) as f32)
     }
 
     /// The lines of numbers, each with its colour.
     pub(super) fn lines(&self, window: u32, refresh_hz: f32, now: f64) -> Vec<(String, Color)> {
-        let interval = 1000.0 / refresh_hz.max(1.0);
-        let empty = super::History::default();
-        let history = self.windows.get(&window).unwrap_or(&empty);
-        let times: Vec<f32> = history.intervals.iter().copied().collect();
-        let summary = summarize(&times, interval * 1.5);
-        let shown_now = history.shown.iter().filter(|t| now - **t <= 1.0).count();
-        let built_now = history.built.iter().filter(|t| now - **t <= 1.0).count();
-        let last = history.intervals.back().copied().unwrap_or(0.0);
-        let recent_fps = super::recent_active_fps(&history.intervals);
-        let active = history.last_interval_at.is_some_and(|t| now - t <= 1.0);
-        let (headline, head) = match (active, recent_fps) {
-            (true, Some(fps)) => {
-                let color = if fps >= refresh_hz * 0.9 {
-                    GOOD
-                } else if fps >= refresh_hz * 0.5 {
-                    SLOW
-                } else {
-                    BAD
-                };
-                (
-                    format!("{fps:.0} fps · last {last:.1} ms · screen {refresh_hz:.0} Hz"),
-                    color,
-                )
-            }
-            _ if shown_now > 0 => (
-                format!("idle ({shown_now} shown/s) · screen {refresh_hz:.0} Hz"),
+        let snap = self.snapshot_read_only(window, refresh_hz, now);
+        let (headline, head) = if snap.active && snap.active_fps > 0.0 {
+            let color = if snap.active_fps >= refresh_hz * 0.9 {
+                GOOD
+            } else if snap.active_fps >= refresh_hz * 0.5 {
+                SLOW
+            } else {
+                BAD
+            };
+            (
+                format!(
+                    "{:.0} fps · last {:.1} ms · screen {refresh_hz:.0} Hz",
+                    snap.active_fps, snap.last_ms
+                ),
+                color,
+            )
+        } else if snap.shown_fps > 0 {
+            (
+                format!(
+                    "idle ({} shown/s) · screen {refresh_hz:.0} Hz",
+                    snap.shown_fps
+                ),
                 DIM,
-            ),
-            _ => (format!("idle · screen {refresh_hz:.0} Hz"), DIM),
+            )
+        } else {
+            (format!("idle · screen {refresh_hz:.0} Hz"), DIM)
         };
-        let (avg_line, low_line, jitter_line) = if history.intervals.is_empty() {
+        let (avg_line, low_line, jitter_line) = if snap.sample_count == 0 {
             (
                 "avg n/a · med n/a · worst n/a".to_owned(),
                 "1% low n/a · 0.1% low n/a".to_owned(),
-                format!("jitter n/a · late 0 (>{:.0} ms)", interval * 1.5),
+                format!("jitter n/a · late 0 (>{:.0} ms)", snap.late_threshold_ms),
             )
         } else {
             (
                 format!(
                     "avg {:.1} · med {:.1} · worst {:.1} ms",
-                    summary.mean_ms, summary.median_ms, summary.worst_ms
+                    snap.mean_ms, snap.median_ms, snap.worst_ms
                 ),
                 format!(
                     "1% low {:.0} fps · 0.1% low {:.0} fps",
-                    summary.low_1_fps, summary.low_01_fps
+                    snap.low_1_fps, snap.low_01_fps
                 ),
                 format!(
                     "jitter {:.1} ms · late {} (>{:.0} ms)",
-                    summary.jitter_ms,
-                    summary.late,
-                    interval * 1.5
+                    snap.jitter_ms, snap.late_count, snap.late_threshold_ms
                 ),
             )
         };
-        let timings = history.last;
-        let latency = if history.latencies.is_empty() {
-            "event to present n/a".to_owned()
-        } else {
-            let all = &history.latencies;
-            let mean = all.iter().sum::<f32>() / all.len() as f32;
-            let worst = all.iter().copied().fold(0.0_f32, f32::max);
-
-            format!(
-                "event to present {:.0} ms (avg {mean:.0}, max {worst:.0})",
-                all.back().copied().unwrap_or(0.0)
-            )
+        let latency = match snap.latency_ms {
+            None => "event to present n/a".to_owned(),
+            Some((last, mean, worst)) => {
+                format!("event to present {last:.0} ms (avg {mean:.0}, max {worst:.0})")
+            }
         };
-        let held = if history.held.is_empty() {
-            "held before the build n/a".to_owned()
-        } else {
-            let all = &history.held;
-            let mean = all.iter().sum::<f32>() / all.len() as f32;
-            let worst = all.iter().copied().fold(0.0_f32, f32::max);
-
-            format!(
-                "held before the build {:.1} ms (avg {mean:.1}, max {worst:.1})",
-                all.back().copied().unwrap_or(0.0)
-            )
+        let held = match snap.held_ms {
+            None => "held before the build n/a".to_owned(),
+            Some((last, mean, worst)) => {
+                format!("held before the build {last:.1} ms (avg {mean:.1}, max {worst:.1})")
+            }
         };
-        let behind = if history.behind.is_empty() {
-            "frame size behind window n/a".to_owned()
-        } else {
-            let all = &history.behind;
-            let mean = all.iter().sum::<u32>() as f32 / all.len() as f32;
-            let worst = all.iter().copied().max().unwrap_or(0);
-
-            format!(
-                "frame size behind window {} px (avg {mean:.1}, max {worst})",
-                all.back().copied().unwrap_or(0)
-            )
+        let behind = match snap.behind_px {
+            None => "frame size behind window n/a".to_owned(),
+            Some((last, mean, worst)) => {
+                format!("frame size behind window {last} px (avg {mean:.1}, max {worst})")
+            }
         };
-        let gpu = match timings.gpu_micros {
+        let gpu = match snap.gpu_ms {
             // The device has no timestamps (WebGL, some drivers), or none has been read yet.
-            0 => "gpu draw n/a".to_owned(),
-            micros => format!("gpu draw {:.2} ms", micros as f32 / 1000.0),
+            None => "gpu draw n/a".to_owned(),
+            Some(ms) => format!("gpu draw {ms:.2} ms"),
         };
-        let usage = match (self.usage.cpu_percent, self.usage.resident_bytes) {
+        let usage = match (snap.cpu_pct, snap.resident_bytes) {
             (Some(cpu), Some(bytes)) => {
                 format!("cpu {cpu:.0}% · mem {:.0} MB", bytes as f64 / 1_048_576.0)
             }
@@ -266,17 +237,18 @@ impl PerfOverlay {
             (avg_line, TEXT),
             (low_line, TEXT),
             (jitter_line, TEXT),
-            (format!("built {built_now}/s · shown {shown_now}/s"), TEXT),
+            (
+                format!("built {}/s · shown {}/s", snap.built_fps, snap.shown_fps),
+                TEXT,
+            ),
             (
                 format!(
                     "ui build {:.2} ms · submit {:.2} · present {:.1}",
-                    history.build_ms,
-                    timings.submit_micros as f32 / 1000.0,
-                    timings.present_micros as f32 / 1000.0
+                    snap.build_ms, snap.submit_ms, snap.present_ms
                 ),
                 TEXT,
             ),
-            (self.ui_line(), TEXT),
+            (format_ui_line(snap.ui_busy_pct, snap.ui_wait_pct), TEXT),
             (held, TEXT),
             (latency, TEXT),
             (behind, TEXT),
@@ -284,12 +256,16 @@ impl PerfOverlay {
             (usage, TEXT),
         ];
 
-        if let Some(adapter) = &self.adapter {
-            lines.push((adapter.clone(), DIM));
+        if let Some(adapter) = snap.adapter {
+            lines.push((adapter, DIM));
         }
 
         lines
     }
+}
+
+fn format_ui_line(busy_pct: f32, wait_pct: f32) -> String {
+    format!("ui thread busy {busy_pct:.0}% · waiting for render {wait_pct:.0}%")
 }
 
 fn rect(rect: Rect, radii: CornerRadii, color: Color) -> Command {

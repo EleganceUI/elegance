@@ -195,12 +195,10 @@ fn frame_time_graph(model: &Rc<Model>) -> View {
             let h = ((ms / peak_ms).clamp(0.02, 1.0) * inner_h).max(2.0);
             let x = start_x + i as f32 * step;
             let y = size.height - 4.0 - h;
-            let color = if ms >= late_ms {
-                BAR_LATE
-            } else if ms > budget_ms * 1.15 {
-                BAR_WARN
-            } else {
-                BAR_OK
+            let color = match crate::perf_overlay::classify_frame(ms, budget_ms, late_ms) {
+                crate::perf_overlay::FrameSeverity::Late => BAR_LATE,
+                crate::perf_overlay::FrameSeverity::Warn => BAR_WARN,
+                crate::perf_overlay::FrameSeverity::Good => BAR_OK,
             };
             ctx.fill_rect(Rect::new(x, y, bar_w, h), color);
         }
