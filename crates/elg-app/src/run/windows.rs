@@ -177,9 +177,10 @@ impl Run<'_> {
         Ok(id)
     }
 
-    /// Stops any active IME, releases content and reactive state, notifies window state flags and
-    /// presentation callbacks, and (unless `defer_destroy`) removes the window from the render
-    /// thread and destroys the platform window.
+    /// Stops any active IME, notifies window state flags and presentation callbacks (flushing
+    /// effects while the window's view scope is still alive), and (unless `defer_destroy`, where
+    /// [`Run::finish`] releases content and destroys the window) drops content, removes the window
+    /// from the render thread, and destroys the platform window.
     pub(super) fn teardown_live_window(&mut self, index: usize, defer_destroy: bool) {
         let id = self.live[index].id;
 
@@ -190,12 +191,6 @@ impl Run<'_> {
 
             self.stop_text_input_in(target);
         }
-
-        // Release view mount, reactive state, and presentation callbacks unconditionally so a
-        // `take_down` timeout never leaks them.
-        self.live[index].content = Box::new(Gone);
-
-        flush_effects();
 
         self.live[index].closed = true;
         self.live[index].state.open.set(false);
@@ -208,9 +203,21 @@ impl Run<'_> {
             .close(&mut self.closed_calls);
         self.perf.remove_window(id.0);
 
+        // Let effects in the window's view scope observe that the window is gone before its
+        // content (and reactive scope) is dropped.
+        flush_effects();
+
         if defer_destroy {
             return;
         }
+
+        // Release view mount and reactive state unconditionally so a `take_down` timeout never
+        // leaks them.
+        if let Some(current) = self.live.iter().position(|w| w.id == id) {
+            self.live[current].content = Box::new(Gone);
+        }
+
+        flush_effects();
 
         if !self.take_down(id) {
             // The render thread may still draw in it: it is left hidden to the end of the run,
@@ -218,9 +225,11 @@ impl Run<'_> {
             return;
         }
 
-        let gone = self.live.remove(index);
+        if let Some(current) = self.live.iter().position(|w| w.id == id) {
+            let gone = self.live.remove(current);
 
-        drop(gone);
+            drop(gone);
+        }
 
         self.platform().destroy_window(id);
     }
