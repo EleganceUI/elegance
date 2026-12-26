@@ -15,7 +15,7 @@ struct Prop {
 }
 
 /// `Prop<T>` -> `T`: such a prop is reactive, set from anything `IntoProp<T>` takes.
-fn prop_inner(ty: &Type) -> Option<&Type> {
+pub(crate) fn prop_inner(ty: &Type) -> Option<&Type> {
     let Type::Path(path) = ty else { return None };
     let last = path.path.segments.last()?;
     let syn::PathArguments::AngleBracketed(args) = &last.arguments else {

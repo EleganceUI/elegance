@@ -3,7 +3,8 @@
 //! closest to the size asked for is chosen with `choose_mode`, as on the other systems.
 
 use super::{attributes, device_sources, functions, media_type, source_reader};
-use elg_core::{StackThread, log_warning};
+use crate::media::camera_worker::{CameraWorker, fail_camera as fail};
+use crate::media::nv12::pack_nv12_contiguous;
 use elg_media::{
     CameraDevice, CameraEngine, CameraFormat, CameraRequest, EngineHost, FrameSizes, choose_mode,
     pack_frame,
@@ -26,7 +27,6 @@ use windows::Win32::Media::MediaFoundation::{
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::core::{GUID, Interface, PWSTR};
 
-const STACK_SIZE: usize = 1 << 20;
 /// The most types of a camera that are looked at.
 const MOST_TYPES: u32 = 512;
 
@@ -126,81 +126,51 @@ impl Drop for SourceGuard {
 
 /// One camera of the system.
 pub struct MfCamera {
-    request: CameraRequest,
-    host: EngineHost,
-    thread: Option<(StackThread, Arc<AtomicBool>, Arc<Mutex<StopState>>)>,
+    worker: CameraWorker,
 }
 
 impl MfCamera {
     pub fn new(request: CameraRequest, host: EngineHost) -> Self {
         Self {
-            request,
-            host,
-            thread: None,
+            worker: CameraWorker::new(request, host),
         }
     }
 }
 
 impl CameraEngine for MfCamera {
     fn start(&mut self) {
-        self.stop();
+        self.worker.start_with(|request, host, stop| {
+            let state = Arc::new(Mutex::new(StopState {
+                stopped: false,
+                source: None,
+            }));
+            let state_for_stop = state.clone();
+            let on_stop: Box<dyn FnOnce()> = Box::new(move || {
+                // Shut down the active media source before joining so a stalled synchronous
+                // `ReadSample` unblocks immediately rather than deadlocking the UI thread.
+                let active_source = {
+                    let mut guard = state_for_stop.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.stopped = true;
+                    guard.source.take()
+                };
 
-        let stop = Arc::new(AtomicBool::new(false));
-        let state = Arc::new(Mutex::new(StopState {
-            stopped: false,
-            source: None,
-        }));
-        let (request, host, flag, handle) = (
-            self.request.clone(),
-            self.host.clone(),
-            stop.clone(),
-            state.clone(),
-        );
-        let thread = StackThread::spawn(STACK_SIZE, move || {
-            capture(&request, &host, &flag, &handle);
+                if let Some(source) = active_source {
+                    // SAFETY: `IMFMediaSource::Shutdown` is thread-safe and idempotent.
+                    unsafe {
+                        let _ = source.0.Shutdown();
+                    }
+                }
+            });
+
+            (Some(on_stop), move || {
+                capture(&request, &host, &stop, &state);
+            })
         });
-
-        match thread {
-            Ok(thread) => self.thread = Some((thread, stop, state)),
-            Err(error) => fail(&self.host, format!("can't start the camera: {error}")),
-        }
     }
 
     fn stop(&mut self) {
-        if let Some((thread, stop, state)) = self.thread.take() {
-            stop.store(true, Ordering::Release);
-
-            // Shut down the active media source before joining so a stalled synchronous
-            // `ReadSample` unblocks immediately rather than deadlocking the UI thread.
-            let active_source = {
-                let mut guard = state.lock().unwrap_or_else(|e| e.into_inner());
-                guard.stopped = true;
-                guard.source.take()
-            };
-
-            if let Some(source) = active_source {
-                // SAFETY: `IMFMediaSource::Shutdown` is thread-safe and idempotent.
-                unsafe {
-                    let _ = source.0.Shutdown();
-                }
-            }
-
-            let _ = thread.join();
-        }
+        self.worker.stop();
     }
-}
-
-impl Drop for MfCamera {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-/// Tells the app why capturing stopped, and that it has.
-fn fail(host: &EngineHost, message: String) {
-    log_warning(&format!("camera: {message}"));
-    host.set_error(message);
-    host.set_playing(false);
 }
 
 /// What the reader gives: the size of its pictures, how long a row of the luma is, and whether rows
@@ -444,57 +414,6 @@ impl Drop for UnlockGuard<'_> {
     }
 }
 
-/// Packs an NV12 buffer into tightly packed top-down layout, reversing rows if `bottom_up` is true.
-fn pack_nv12_oriented(
-    data: &[u8],
-    width: u32,
-    height: u32,
-    stride: u32,
-    bottom_up: bool,
-) -> Option<Vec<u8>> {
-    if !bottom_up {
-        return pack_frame(PixelFormat::Nv12, data, width, height, stride);
-    }
-
-    if width == 0 || height == 0 {
-        return None;
-    }
-
-    let (width, height, stride) = (width as usize, height as usize, stride as usize);
-    let chroma_w = width.div_ceil(2).checked_mul(2)?;
-    let chroma_h = height.div_ceil(2);
-
-    if stride < width || stride < chroma_w {
-        return None;
-    }
-
-    let y_plane_bytes = height.checked_mul(stride)?;
-    let uv_end = y_plane_bytes
-        .checked_add((chroma_h - 1).checked_mul(stride)?)?
-        .checked_add(chroma_w)?;
-
-    if uv_end > data.len() {
-        return None;
-    }
-
-    let total = height
-        .checked_mul(width)?
-        .checked_add(chroma_h.checked_mul(chroma_w)?)?;
-    let mut out = Vec::with_capacity(total);
-
-    for row in (0..height).rev() {
-        let from = row * stride;
-        out.extend_from_slice(&data[from..from + width]);
-    }
-
-    for row in (0..chroma_h).rev() {
-        let from = y_plane_bytes + row * stride;
-        out.extend_from_slice(&data[from..from + chroma_w]);
-    }
-
-    Some(out)
-}
-
 /// The picture of a sample, packed.
 fn frame_of(sample: &IMFSample, active: &Active) -> Option<FrameData> {
     // SAFETY: methods of the sample and of its buffer, which is locked while it is read.
@@ -554,11 +473,11 @@ fn frame_of(sample: &IMFSample, active: &Active) -> Option<FrameData> {
         } else {
             let bytes = std::slice::from_raw_parts(data, length as usize);
 
-            pack_nv12_oriented(
+            pack_nv12_contiguous(
                 bytes,
-                active.width,
-                active.height,
-                fallback_stride,
+                active.width as usize,
+                active.height as usize,
+                fallback_stride as usize,
                 fallback_bottom_up,
             )
         };

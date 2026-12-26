@@ -11,11 +11,28 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// How long a file with a hash in its name is kept, in seconds.
-const YEAR: u64 = 31_536_000;
+/// One cache-control rule for the web dist output, shared across `cache_control`, `_headers`, and
+/// `Caddyfile` so every host format stays in sync.
+struct CacheRule {
+    /// Directory prefixes (without leading `/`, with trailing `/`) matching this policy.
+    prefixes: &'static [&'static str],
+    header: &'static str,
+}
 
-/// How long the files that the program asks for by their plain names (fonts) are kept.
-const DAY: u64 = 86_400;
+const HASHED_HEADER: &str = "public, max-age=31536000, immutable";
+const ASSETS_HEADER: &str = "public, max-age=86400";
+const PAGE_HEADER: &str = "no-cache";
+
+const CACHE_RULES: &[CacheRule] = &[
+    CacheRule {
+        prefixes: &["gpu/", "webgl/", "fonts/"],
+        header: HASHED_HEADER,
+    },
+    CacheRule {
+        prefixes: &["assets/"],
+        header: ASSETS_HEADER,
+    },
+];
 
 /// A file of the folder.
 pub struct Entry {
@@ -32,13 +49,10 @@ pub struct Entry {
 pub fn cache_control(path: &str) -> &'static str {
     let path = path.trim_start_matches('/');
 
-    if path.starts_with("gpu/") || path.starts_with("webgl/") || path.starts_with("fonts/") {
-        "public, max-age=31536000, immutable"
-    } else if path.starts_with("assets/") {
-        "public, max-age=86400"
-    } else {
-        "no-cache"
-    }
+    CACHE_RULES
+        .iter()
+        .find(|rule| rule.prefixes.iter().any(|prefix| path.starts_with(prefix)))
+        .map_or(PAGE_HEADER, |rule| rule.header)
 }
 
 /// A file with a hash of its content in its name: the name is the stem, the hash and the rest.
@@ -187,18 +201,15 @@ pub fn manifest(entries: &[Entry]) -> String {
 /// for a year, the files that the program asks for by their plain names for a day.
 pub fn headers(builds: &[&str]) -> String {
     let mut text =
-        String::from("/\n  Cache-Control: no-cache\n/index.html\n  Cache-Control: no-cache\n");
+        format!("/\n  Cache-Control: {PAGE_HEADER}\n/index.html\n  Cache-Control: {PAGE_HEADER}\n");
 
     for build in builds {
-        let _ = write!(
-            text,
-            "/{build}/*\n  Cache-Control: public, max-age={YEAR}, immutable\n"
-        );
+        let _ = write!(text, "/{build}/*\n  Cache-Control: {HASHED_HEADER}\n");
     }
 
     let _ = write!(
         text,
-        "/assets/*\n  Cache-Control: public, max-age={DAY}\n/*.wasm\n  Content-Type: application/wasm\n"
+        "/assets/*\n  Cache-Control: {ASSETS_HEADER}\n/*.wasm\n  Content-Type: application/wasm\n"
     );
 
     text
@@ -220,11 +231,11 @@ pub fn caddyfile(builds: &[&str]) -> String {
          \troot * .\n\
          \tencode zstd gzip\n\
          \t@hashed path {hashed}\n\
-         \theader @hashed Cache-Control \"public, max-age={YEAR}, immutable\"\n\
+         \theader @hashed Cache-Control \"{HASHED_HEADER}\"\n\
          \t@assets path /assets/*\n\
-         \theader @assets Cache-Control \"public, max-age={DAY}\"\n\
+         \theader @assets Cache-Control \"{ASSETS_HEADER}\"\n\
          \t@page path / /index.html\n\
-         \theader @page Cache-Control \"no-cache\"\n\
+         \theader @page Cache-Control \"{PAGE_HEADER}\"\n\
          \tfile_server {{\n\
          \t\tprecompressed br gzip\n\
          \t}}\n\

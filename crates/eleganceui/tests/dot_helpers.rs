@@ -3,8 +3,9 @@
 //! has none, so these check the helper itself, which is what makes `.name` a field of the type
 //! the parameter has.
 
-use eleganceui::dot::{DotTarget, ResolveDotValues};
+use eleganceui::dot::{DotTarget, LocalDotValues as _, TypedDotValues as _};
 use eleganceui::prelude::*;
+use std::marker::PhantomData;
 
 fn target_is<T: ?Sized>(_: DotTarget<T>) {}
 
@@ -96,17 +97,21 @@ fn what_cannot_be_named_has_no_namespace_and_not_that_of_a_trait() {
 
 #[test]
 fn the_values_of_a_helper_are_those_of_its_type() {
+    #[derive(Default, PartialEq, Debug)]
+    struct FallbackMarker;
+
     let view = Rectangle().into_view();
-    let edges: Edges = view
-        .__elg_dot_padding_edges_0()
-        .resolve_dot_values()
+    let edges: Edges = (&view.__elg_dot_padding_edges_0())
+        .__elg_values(PhantomData::<FallbackMarker>)
         .horizontal;
-    let style: Prop<ShapeStyle> = view
-        .__elg_dot_background_0()
-        .resolve_dot_values()
+    let style: Prop<ShapeStyle> = (&view.__elg_dot_background_0())
+        .__elg_values(PhantomData::<FallbackMarker>)
         .accent
         .into_prop();
+    let fallback: FallbackMarker =
+        (&view.__elg_dot_on_click_0()).__elg_values(PhantomData::<FallbackMarker>);
 
     assert_eq!(edges, Edges::HORIZONTAL);
+    assert_eq!(fallback, FallbackMarker);
     let _ = style;
 }

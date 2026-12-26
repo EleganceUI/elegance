@@ -225,34 +225,7 @@ impl Parser {
             if self.is_punct(0, ':') && self.is_punct(1, ':') {
                 path.extend([self.next().unwrap(), self.next().unwrap()]);
                 if self.is_punct(0, '<') {
-                    let open_span = self.span();
-                    let mut depth = 0_usize;
-                    let mut prev_dash_joint = false;
-                    while let Some(token) = self.next() {
-                        let (c, joint) = if let TokenTree::Punct(p) = &token {
-                            (Some(p.as_char()), p.spacing() == Spacing::Joint)
-                        } else {
-                            (None, false)
-                        };
-                        path.extend([token]);
-                        match c {
-                            Some('<') => depth += 1,
-                            Some('>') if !prev_dash_joint => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    break;
-                                }
-                            }
-                            _ => {}
-                        }
-                        prev_dash_joint = c == Some('-') && joint;
-                    }
-                    if depth != 0 {
-                        self.errors.push(syn::Error::new(
-                            open_span,
-                            "unclosed `<` in generic arguments",
-                        ));
-                    }
+                    self.parse_angle_args(&mut path);
                     continue;
                 }
             }
@@ -265,6 +238,43 @@ impl Parser {
             }
         }
         path
+    }
+
+    /// Consumes a balanced `<...>` generic argument list into `out`, ignoring `->` return arrows.
+    fn parse_angle_args(&mut self, out: &mut TokenStream) {
+        let open_span = self.span();
+        let mut depth = 0_usize;
+        let mut prev_dash_joint = false;
+
+        while let Some(token) = self.next() {
+            let (c, joint) = if let TokenTree::Punct(p) = &token {
+                (Some(p.as_char()), p.spacing() == Spacing::Joint)
+            } else {
+                (None, false)
+            };
+
+            out.extend([token]);
+
+            match c {
+                Some('<') => depth += 1,
+                Some('>') if !prev_dash_joint => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+
+            prev_dash_joint = c == Some('-') && joint;
+        }
+
+        if depth != 0 {
+            self.errors.push(syn::Error::new(
+                open_span,
+                "unclosed `<` in generic arguments",
+            ));
+        }
     }
 
     fn element(&mut self) -> Result<Node> {
@@ -383,34 +393,8 @@ impl Parser {
             self.pos += 1;
             let mut generics = TokenStream::new();
             if self.is_punct(0, ':') && self.is_punct(1, ':') && self.is_punct(2, '<') {
-                let open_span = self.peek_at(2).map_or(self.end_span, TokenTree::span);
-                let mut depth = 0_usize;
-                let mut prev_dash_joint = false;
-                while let Some(token) = self.next() {
-                    let (c, joint) = if let TokenTree::Punct(p) = &token {
-                        (Some(p.as_char()), p.spacing() == Spacing::Joint)
-                    } else {
-                        (None, false)
-                    };
-                    generics.extend([token]);
-                    match c {
-                        Some('<') => depth += 1,
-                        Some('>') if !prev_dash_joint => {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
-                            }
-                        }
-                        _ => {}
-                    }
-                    prev_dash_joint = c == Some('-') && joint;
-                }
-                if depth != 0 {
-                    self.errors.push(syn::Error::new(
-                        open_span,
-                        "unclosed `<` in generic arguments",
-                    ));
-                }
+                generics.extend([self.next().unwrap(), self.next().unwrap()]);
+                self.parse_angle_args(&mut generics);
             }
             let args = match self.peek() {
                 Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Parenthesis => {

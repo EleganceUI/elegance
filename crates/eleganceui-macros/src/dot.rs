@@ -216,33 +216,14 @@ fn generate(dots: Dots) -> syn::Result<TokenStream> {
         }
     }
 
-    let fields = dots.entries.iter().map(|e| &e.name);
     Ok(quote! {
         #(#markers)*
         #(#prop_impls)*
-        /// All leading-dot markers, for receivers without typed completion helpers.
-        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-        pub struct Values { #(pub #fields: #fields),* }
         #(#namespaces)*
     })
 }
 
 /// `X` of `Prop<X>`.
 fn prop_inner(ty: &Type) -> Option<Type> {
-    let Type::Path(path) = ty else {
-        return None;
-    };
-    let last = path.path.segments.last()?;
-
-    if last.ident != "Prop" {
-        return None;
-    }
-
-    match &last.arguments {
-        syn::PathArguments::AngleBracketed(arguments) => match arguments.args.first()? {
-            syn::GenericArgument::Type(inner) => Some(inner.clone()),
-            _ => None,
-        },
-        _ => None,
-    }
+    crate::component::prop_inner(ty).cloned()
 }

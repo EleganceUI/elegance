@@ -9,10 +9,9 @@ use elg_core::log_warning;
 use std::cell::RefCell;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateCompatibleDC, CreateDIBSection,
-    CreateFontW, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC,
-    DeleteObject, DrawTextW, FW_BOLD, GdiFlush, GetDC, HDC, HGDIOBJ, ReleaseDC, SelectObject,
-    SetBkMode, SetTextColor, TRANSPARENT,
+    CreateCompatibleDC, CreateDIBSection, CreateFontW, DIB_RGB_COLORS, DT_CENTER, DT_NOPREFIX,
+    DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, DrawTextW, FW_BOLD, GdiFlush, GetDC, HDC,
+    HGDIOBJ, ReleaseDC, SelectObject, SetBkMode, SetTextColor, TRANSPARENT,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
 use windows::Win32::System::Threading::GetCurrentThreadId;
@@ -21,8 +20,8 @@ use windows::Win32::UI::Shell::{
     TaskbarList,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateIconIndirect, DestroyIcon, EnumThreadWindows, GW_OWNER, GetSystemMetrics, GetWindow,
-    HICON, ICONINFO, IsWindowVisible, SM_CXSMICON,
+    DestroyIcon, EnumThreadWindows, GW_OWNER, GetSystemMetrics, GetWindow, HICON, IsWindowVisible,
+    SM_CXSMICON,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -195,19 +194,7 @@ fn badge_icon(text: &str) -> Option<HICON> {
 ///
 /// `dc` is a memory device context of this thread.
 unsafe fn draw_badge(dc: HDC, size: i32, mut text: Vec<u16>) -> Option<HICON> {
-    let info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size,
-            // From the top down.
-            biHeight: -size,
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
+    let info = crate::win32_util::bgra_dib_info(size, size);
     let mut bits = std::ptr::null_mut();
 
     // SAFETY: as the caller says.
@@ -271,21 +258,7 @@ unsafe fn draw_badge(dc: HDC, size: i32, mut text: Vec<u16>) -> Option<HICON> {
         let _ = DeleteObject(HGDIOBJ(font.0));
         SelectObject(dc, before);
 
-        // The mask is not used where the colour has alpha, but an icon has to have one.
-        let mask = CreateBitmap(size, size, 1, 1, None);
-        let icon = CreateIconIndirect(&ICONINFO {
-            fIcon: BOOL(1),
-            xHotspot: 0,
-            yHotspot: 0,
-            hbmMask: mask,
-            hbmColor: color,
-        })
-        .ok();
-
-        let _ = DeleteObject(HGDIOBJ(mask.0));
-        let _ = DeleteObject(HGDIOBJ(color.0));
-
-        icon
+        crate::win32_util::hicon_from_color_bitmap(color, size, size)
     }
 }
 
