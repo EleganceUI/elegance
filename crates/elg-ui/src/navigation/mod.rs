@@ -102,8 +102,12 @@ struct Behavior {
 struct Page {
     value: Option<Rc<dyn Any>>,
     element: ElementId,
-    covered: Rc<Cell<bool>>,
+    /// The content element inside `element` (`PageElement`).
+    content: ElementId,
+    /// The view that made `content`.
+    view: View,
     scope: Option<Scope>,
+    covered: Rc<Cell<bool>>,
 }
 
 struct StackState {
@@ -241,7 +245,7 @@ impl ElementKind for PageElement {
 /// Gives a swipe of two fingers back.
 struct StackHandler {
     state: Shared,
-    pop: Rc<dyn Fn()>,
+    pop: Rc<RefCell<Rc<dyn Fn()>>>,
     tree: WeakTreeRef,
     id: Rc<Cell<Option<ElementId>>>,
 }
@@ -341,7 +345,8 @@ impl EventHandler for StackHandler {
                 state.swipe.set(0.0, Some(&Animation::smooth(0.3)));
 
                 drop(state);
-                (self.pop)();
+                let pop = self.pop.borrow().clone();
+                pop();
             } else {
                 state.swipe.set(0.0, Some(&Animation::smooth(0.3)));
 
@@ -644,21 +649,24 @@ impl ElementKind for StackElement {
 /// The place pages are made and ended in, and how the stack changes.
 struct StackContext {
     tree: TreeRef,
-    context: LowerContext,
+    context: RefCell<LowerContext>,
     stack: ElementId,
-    focus: Option<crate::events::focus::FocusManager>,
+    focus: RefCell<Option<crate::events::focus::FocusManager>>,
 }
 
 impl StackContext {
     /// Makes the page for a route.
     fn mount(&self, item: &PageItem) -> Page {
         let scope = Scope::new();
-        let environment = self.context.environment().clone();
-        let content = scope.run(|| {
+        let ctx = self.context.borrow().clone();
+        let environment = ctx.environment().clone();
+        let (view, content) = scope.run(|| {
             untrack(|| {
                 let _environment = EnvironmentScope::enter(&environment);
+                let view = (item.view)();
+                let content = view.lower(&ctx);
 
-                (item.view)().lower(&self.context)
+                (view, content)
             })
         });
         let covered = Rc::new(Cell::new(false));
@@ -680,8 +688,67 @@ impl StackContext {
         Page {
             value: Some(item.value.clone()),
             element,
+            content,
+            view,
             covered,
             scope: Some(scope),
+        }
+    }
+
+    /// Updates `page`'s content inside its existing `PageElement` in place.
+    fn update_page(&self, page: &mut Page, next_view: View) {
+        use crate::view::update::UpdateOutcome;
+
+        let ctx = self.context.borrow().clone();
+        let environment = ctx.environment().clone();
+
+        self.tree
+            .with_kind_mut(page.element, |el: &mut PageElement| {
+                el.binding.environment = environment.clone();
+            });
+
+        let Some(scope) = page.scope.take() else {
+            return;
+        };
+        let outcome = scope.run(|| {
+            untrack(|| {
+                let _environment = EnvironmentScope::enter(&environment);
+
+                next_view.update_outcome(&page.view, page.content, 0, &ctx)
+            })
+        });
+
+        match outcome {
+            UpdateOutcome::Updated => {
+                page.scope = Some(scope);
+                page.view = next_view;
+            }
+            UpdateOutcome::Replaced(made) => {
+                self.tree.replace_child(page.element, page.content, made);
+                page.scope = Some(scope);
+                page.content = made;
+                page.view = next_view;
+            }
+            UpdateOutcome::Failed => {
+                drop(scope);
+                self.tree.remove(page.content);
+
+                let next_scope = Scope::new();
+                let next_content = next_scope.run(|| {
+                    untrack(|| {
+                        let _environment = EnvironmentScope::enter(&environment);
+
+                        next_view.lower(&ctx)
+                    })
+                });
+
+                self.tree.attach(page.element, next_content);
+                self.tree.invalidate_layout(page.element);
+
+                page.scope = Some(next_scope);
+                page.content = next_content;
+                page.view = next_view;
+            }
         }
     }
 
@@ -695,7 +762,7 @@ impl StackContext {
 
     /// The path changed: the pages that are in it stay, the ones that are not go, and the new
     /// ones are made. A page that was on top and is no longer may stay a while, to slide away.
-    fn set_pages(&self, state: &Shared, items: &[PageItem]) {
+    fn set_pages(&self, state: &Shared, items: &[PageItem], force_update: bool) {
         // Restoring a path when the stack first mounts does not animate.
         let animation = {
             let state = state.borrow();
@@ -723,12 +790,38 @@ impl StackContext {
                 kept += 1;
             }
 
-            if kept == state.pages.len() && kept == items.len() {
+            if !force_update && kept == state.pages.len() && kept == items.len() {
                 return;
             }
 
             kept
         };
+
+        if force_update && kept > 0 {
+            let env = self.context.borrow().environment().clone();
+            let mut kept_pages: Vec<Page> = state.borrow_mut().pages.drain(..kept).collect();
+
+            for (page, item) in kept_pages.iter_mut().zip(&items[..kept]) {
+                let next_view = untrack(|| {
+                    let _env = EnvironmentScope::enter(&env);
+
+                    (item.view)()
+                });
+
+                self.update_page(page, next_view);
+                page.value = Some(item.value.clone());
+            }
+
+            let mut s = state.borrow_mut();
+            let rest = std::mem::take(&mut s.pages);
+
+            kept_pages.extend(rest);
+            s.pages = kept_pages;
+
+            if s.pages.len() == items.len() && kept == items.len() {
+                return;
+            }
+        }
 
         let old_top = state.borrow().top();
         let removed: Vec<Page> = state.borrow_mut().pages.drain(kept..).collect();
@@ -766,7 +859,9 @@ impl StackContext {
         }
 
         // Focus does not stay on a page that is out of sight: the window has none.
-        if let Some(focus) = &self.focus
+        let focus = self.focus.borrow().clone();
+
+        if let Some(focus) = &focus
             && old_top != new_top
             && focus.contains_focus(old_top)
         {
@@ -856,6 +951,14 @@ impl StackContext {
     }
 }
 
+struct StackShared {
+    pages_ctx: Rc<StackContext>,
+    pages_fn: RefCell<Rc<dyn Fn() -> Vec<PageItem>>>,
+    pop: Rc<RefCell<Rc<dyn Fn()>>>,
+    force_update: Cell<bool>,
+    swapped: elg_reactive::State<u64>,
+}
+
 struct StackNode {
     root: View,
     pages: Rc<dyn Fn() -> Vec<PageItem>>,
@@ -863,9 +966,11 @@ struct StackNode {
     behavior: Behavior,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the views of the path that stay, keeping their state and
-// the place they are scrolled to. Until then it is made again where its view changes.
 impl ViewNode for StackNode {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let tree = context.tree().clone();
         let environment = context.environment().clone();
@@ -893,6 +998,8 @@ impl ViewNode for StackNode {
             root: Page {
                 value: None,
                 element: root_element,
+                content: root_content,
+                view: self.root.clone(),
                 covered: root_covered,
                 scope: Some(root_scope),
             },
@@ -911,11 +1018,12 @@ impl ViewNode for StackNode {
             swipe_committed_at: 0.0,
             moves: Vec::new(),
         }));
+        let pop = Rc::new(RefCell::new(self.pop.clone()));
         let enabled = !untrack(|| environment.get::<crate::DisabledKey>());
         let binding = self.behavior.back_gestures.then(|| EventBinding {
             handler: handler_ref(StackHandler {
                 state: state.clone(),
-                pop: self.pop.clone(),
+                pop: pop.clone(),
                 tree: tree.downgrade(),
                 id: id_slot.clone(),
             }),
@@ -929,8 +1037,9 @@ impl ViewNode for StackNode {
         });
 
         if self.behavior.back_gestures {
-            context.bind(
+            context.bind_as(
                 id,
+                "enabled",
                 Prop::from_environment(|environment: &EnvironmentValues| {
                     !environment.get::<crate::DisabledKey>()
                 }),
@@ -947,8 +1056,9 @@ impl ViewNode for StackNode {
         id_slot.set(Some(id));
         tree.attach(id, root_element);
 
-        context.bind(
+        context.bind_as(
             id,
+            "background",
             Prop::from_environment(|environment| environment.color(ThemeColor::Background)),
             |element: &mut StackElement, color| {
                 element.state.borrow_mut().background = color;
@@ -959,10 +1069,20 @@ impl ViewNode for StackNode {
 
         let pages = Rc::new(StackContext {
             tree: tree.clone(),
-            context: context.clone(),
+            context: RefCell::new(context.clone()),
             stack: id,
-            focus: untrack(|| context.environment().get::<FocusKey>()),
+            focus: RefCell::new(untrack(|| context.environment().get::<FocusKey>())),
         });
+
+        let shared = Rc::new(StackShared {
+            pages_ctx: pages.clone(),
+            pages_fn: RefCell::new(self.pages.clone()),
+            pop,
+            force_update: Cell::new(false),
+            swapped: elg_reactive::State::new(0),
+        });
+
+        tree.keep_binding(id, "nav_stack", shared.clone());
 
         // What goes when a transition is over goes after a layout, outside it.
         let (finishing, finished_state) = (Rc::downgrade(&pages), state.clone());
@@ -977,13 +1097,15 @@ impl ViewNode for StackNode {
         );
 
         // The path is read here, so the stack follows it; mounting the pages is not.
-        let (items, follower) = (self.pages.clone(), pages.clone());
         let following = state.clone();
 
         effect(move || {
-            let items = items();
+            shared.swapped.get();
 
-            untrack(|| follower.set_pages(&following, &items));
+            let items = (shared.pages_fn.borrow())();
+            let force = shared.force_update.replace(false);
+
+            untrack(|| shared.pages_ctx.set_pages(&following, &items, force));
         });
 
         // Ends with the scope above: the pages first, then the elements.
@@ -1009,9 +1131,105 @@ impl ViewNode for StackNode {
 
         id
     }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old.as_any().and_then(|old| old.downcast_ref::<StackNode>()) else {
+            return false;
+        };
+
+        if self.behavior.back_gestures != old.behavior.back_gestures {
+            return false;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .binding(id, "nav_stack")
+            .and_then(|shared| shared.downcast::<StackShared>().ok())
+        else {
+            return false;
+        };
+
+        let Some(state) = context
+            .tree()
+            .with_kind_mut(id, |element: &mut StackElement| {
+                if let Some(binding) = &mut element.binding {
+                    binding.environment = context.environment().clone();
+                }
+
+                element.state.clone()
+            })
+        else {
+            return false;
+        };
+
+        state.borrow_mut().behavior = self.behavior.clone();
+        *shared.pop.borrow_mut() = self.pop.clone();
+        *shared.pages_ctx.context.borrow_mut() = context.clone();
+        *shared.pages_ctx.focus.borrow_mut() = untrack(|| context.environment().get::<FocusKey>());
+
+        let mut ok = context.rebind::<StackElement, Color>(
+            id,
+            "background",
+            Prop::from_environment(|environment| environment.color(ThemeColor::Background)),
+        );
+
+        if self.behavior.back_gestures {
+            ok &= context.rebind::<StackElement, bool>(
+                id,
+                "enabled",
+                Prop::from_environment(|environment: &EnvironmentValues| {
+                    !environment.get::<crate::DisabledKey>()
+                }),
+            );
+        }
+
+        if !ok {
+            return false;
+        }
+
+        // Update the root page in place without holding `state` borrowed across user views.
+        let mut root_page = {
+            let mut s = state.borrow_mut();
+            let placeholder = Page {
+                value: None,
+                element: s.root.element,
+                content: s.root.content,
+                view: View::empty(),
+                scope: None,
+                covered: s.root.covered.clone(),
+            };
+
+            std::mem::replace(&mut s.root, placeholder)
+        };
+
+        shared
+            .pages_ctx
+            .update_page(&mut root_page, self.root.clone());
+        state.borrow_mut().root = root_page;
+
+        *shared.pages_fn.borrow_mut() = self.pages.clone();
+        shared.force_update.set(true);
+        shared.swapped.set(shared.swapped.peek() + 1);
+
+        true
+    }
 }
 
 type TitlesBuilder = Rc<dyn Fn(&EnvironmentValues) -> Vec<String>>;
+
+struct StyledStackShared {
+    make_titles: RefCell<TitlesBuilder>,
+    environment: RefCell<EnvironmentValues>,
+    pop: RefCell<Rc<dyn Fn()>>,
+    pages: crate::view::update::ViewSlot,
+    swapped: elg_reactive::State<u64>,
+}
 
 /// A navigation stack as the environment's style puts it.
 struct StyledStack {
@@ -1020,23 +1238,88 @@ struct StyledStack {
     pop: Rc<dyn Fn()>,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the stack with the new style. Until then it is made again
-// where its view changes.
 impl ViewNode for StyledStack {
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let style = untrack(|| Environment::<NavigationStackStyleKey>::new().get());
-        let environment = context.environment().clone();
-        let make_titles = self.make_titles.clone();
-        let titles = Signal::new(move || make_titles(&environment));
+        let pages_slot = crate::view::update::ViewSlot::new(self.pages.clone());
+        let shared = Rc::new(StyledStackShared {
+            make_titles: RefCell::new(self.make_titles.clone()),
+            environment: RefCell::new(context.environment().clone()),
+            pop: RefCell::new(self.pop.clone()),
+            pages: pages_slot.clone(),
+            swapped: elg_reactive::State::new(0),
+        });
+        let titles = {
+            let shared = shared.clone();
+
+            Signal::new(move || {
+                shared.swapped.get();
+
+                let env = shared.environment.borrow().clone();
+                let make = shared.make_titles.borrow().clone();
+
+                make(&env)
+            })
+        };
+        let back: Rc<dyn Fn()> = {
+            let shared = shared.clone();
+
+            Rc::new(move || {
+                let pop = shared.pop.borrow().clone();
+
+                pop();
+            })
+        };
         let count = titles;
         let body = style.0.make_body(NavigationStackConfiguration {
-            pages: self.pages.clone(),
+            pages: pages_slot.view(),
             titles,
             can_go_back: Signal::new(move || count.get().len() > 1),
-            back: self.pop.clone(),
+            back,
         });
+        let id = body.lower(context);
 
-        body.lower(context)
+        context.tree().add_component(id, shared);
+
+        id
+    }
+
+    fn update_outcome(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        depth: usize,
+        context: &LowerContext,
+    ) -> crate::view::update::UpdateOutcome {
+        use crate::view::update::UpdateOutcome;
+
+        if old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<StyledStack>())
+            .is_none()
+        {
+            return UpdateOutcome::Failed;
+        }
+
+        let Some(shared) = context
+            .tree()
+            .component(id, depth)
+            .and_then(|entry| entry.downcast::<StyledStackShared>().ok())
+        else {
+            return UpdateOutcome::Failed;
+        };
+
+        *shared.make_titles.borrow_mut() = self.make_titles.clone();
+        *shared.environment.borrow_mut() = context.environment().clone();
+        *shared.pop.borrow_mut() = self.pop.clone();
+        shared.swapped.set(shared.swapped.peek() + 1);
+        shared.pages.update(&self.pages);
+
+        UpdateOutcome::Updated
     }
 }
 

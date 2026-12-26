@@ -56,23 +56,29 @@ struct Presence {
     generation: u32,
 }
 
+type FloatingContent = Rc<dyn Fn(&EnvironmentValues) -> View>;
+
 /// What the element and the effect of a floating view share.
 struct Shared {
     presence: RefCell<Presence>,
-    context: LowerContext,
+    context: RefCell<LowerContext>,
     /// Makes the content, where the environment of the view is current.
-    content: Rc<dyn Fn(&EnvironmentValues) -> View>,
-    options: FloatingOptions,
-    kind: FloatingKind,
-    is_presented: Binding<bool>,
+    content: RefCell<FloatingContent>,
+    options: RefCell<FloatingOptions>,
+    kind: RefCell<FloatingKind>,
+    is_presented: Cell<Binding<bool>>,
     /// Counts the closings by the user, so that the effect that follows the binding runs after one
     /// even if the binding ignored what was written to it.
     dismissals: State<i32>,
+    /// Bumped on in-place update when `is_presented` or `kind.reopen` may have changed.
+    swapped: State<u64>,
     element: Cell<Option<ElementId>>,
     /// Laid out once, which is when the view has a place to be near.
     arranged: Cell<bool>,
     token: Cell<Option<u64>>,
     layer: RefCell<Option<FloatingLayer>>,
+    /// Content element and view for an open in-window panel so parent updates reconcile live content in place.
+    panel_content: RefCell<Option<(ElementId, View)>>,
     /// The host and the name of the popup it was asked to show, where it is in a window of its own.
     popup: RefCell<Option<(Rc<dyn PopupHost>, u64)>>,
     /// Where what it is near was last said to be, to the host.
@@ -118,40 +124,39 @@ impl Shared {
 
     /// What the options say, even that there is none, and else what the style says.
     fn resolve_motion(&self, environment: &EnvironmentValues) -> Option<PopupMotion> {
-        self.options
-            .motion
-            .clone()
-            .or_else(|| {
-                self.kind
-                    .style_motion
-                    .and_then(|style| untrack(|| style(environment)))
-            })
+        let options_motion = self.options.borrow().motion.clone();
+        let style_motion = self.kind.borrow().style_motion;
+
+        options_motion
+            .or_else(|| style_motion.and_then(|style| untrack(|| style(environment))))
             .filter(PopupMotion::animates)
     }
 
     /// Prepares the environment for content opened by this view, bumping `MenuLevelKey` for menus
     /// and setting `OpenedFromKey` when opening in a popup window of its own.
     fn prepare_popup_environment(&self, for_popup_window: bool) -> (EnvironmentValues, i32) {
+        let context = self.context.borrow().clone();
+        let menu = self.kind.borrow().menu;
         let mut environment = if for_popup_window {
-            self.context.environment().for_popup()
+            context.environment().for_popup()
         } else {
-            self.context.environment().clone()
+            context.environment().clone()
         };
         // One deeper than the menu this is opened from.
-        let level = untrack(|| self.context.environment().get::<MenuLevelKey>()) + 1;
+        let level = untrack(|| context.environment().get::<MenuLevelKey>()) + 1;
 
-        if self.kind.menu {
+        if menu {
             environment.set::<MenuLevelKey>(level);
         }
 
         if for_popup_window && let Some(element) = self.element.get() {
-            let before = untrack(|| self.context.environment().get::<OpenedFromKey>());
+            let before = untrack(|| context.environment().get::<OpenedFromKey>());
 
             environment.set::<OpenedFromKey>(Some(OpenedFrom::new(
-                self.context.tree(),
+                context.tree(),
                 element,
                 before,
-                self.kind.menu,
+                menu,
             )));
         }
 
@@ -172,16 +177,26 @@ impl Shared {
             presence.generation += 1;
         }
 
-        *self.opened_at.borrow_mut() = self.kind.at.as_ref().and_then(|at| at.borrow().clone());
+        *self.opened_at.borrow_mut() = self
+            .kind
+            .borrow()
+            .at
+            .as_ref()
+            .and_then(|at| at.borrow().clone());
         self.was_in_sight.set(false);
 
         if self.open_in_window_of_its_own() {
             return;
         }
 
+        let context = self.context.borrow().clone();
+        let options = self.options.borrow().clone();
+        let kind = self.kind.borrow().clone();
+        let content_fn = self.content.borrow().clone();
+
         let layer = untrack(|| {
-            let environment = self.context.environment();
-            let container = match self.options.boundary {
+            let environment = context.environment();
+            let container = match options.boundary {
                 FloatingBoundary::Container => environment.get::<ContainerLayerKey>(),
                 _ => None,
             };
@@ -197,59 +212,66 @@ impl Shared {
         let before = layer.save_focus();
         let scope = Scope::new();
         let (environment, level) = self.prepare_popup_environment(false);
-        let menu_level = self.kind.menu.then_some(level);
-        let context = self.context.with_environment(environment.clone());
-        let element = scope.run(|| {
+        let menu_level = kind.menu.then_some(level);
+        let panel_context = context.with_environment(environment.clone());
+        let (element, built) = scope.run(|| {
             untrack(|| {
                 // The content is made, and mounted, in the environment of the view that opens it.
                 let _environment = EnvironmentScope::enter(&environment);
+                let built = content_fn(&environment);
+                let element = built.lower(&panel_context);
 
-                (self.content)(&environment).lower(&context)
+                (element, built)
             })
         });
 
         let opened_at = self.opened_at();
         let token = layer.add(NewPanel {
             anchor: opened_at.as_ref().map_or(anchor, |at| at.on),
-            placement: self.options.placement,
-            dismiss: self.options.dismiss,
+            placement: options.placement,
+            dismiss: options.dismiss,
             dismissed: Some(self.closed_by_user()),
-            interactive: !self.kind.look_only,
+            interactive: !kind.look_only,
             element,
             scope,
             menu_level,
             opened_at,
             motion: self.resolve_motion(&environment),
-            full_window: self.kind.full_window,
+            full_window: kind.full_window,
             before,
         });
 
         self.token.set(Some(token));
         *self.layer.borrow_mut() = Some(layer);
+        *self.panel_content.borrow_mut() = Some((element, built));
     }
 
     /// Asks the host of popup windows to show the content, if there is one and the content is for
     /// the screen. Returns whether it was asked.
     fn open_in_window_of_its_own(self: &Rc<Self>) -> bool {
-        if self.kind.full_window || self.options.boundary != FloatingBoundary::Screen {
+        let context = self.context.borrow().clone();
+        let options = self.options.borrow().clone();
+        let kind = self.kind.borrow().clone();
+
+        if kind.full_window || options.boundary != FloatingBoundary::Screen {
             return false;
         }
 
-        let Some(host) = untrack(|| self.context.environment().get::<PopupHostKey>()) else {
+        let Some(host) = untrack(|| context.environment().get::<PopupHostKey>()) else {
             return false;
         };
         let Some(anchor) = self.anchor_rect() else {
             return false;
         };
-        let content = self.content.clone();
+        let content = self.content.borrow().clone();
         let (environment, level) = self.prepare_popup_environment(true);
         let motion = self.resolve_motion(&environment);
-        let layer = untrack(|| self.context.environment().get::<FloatingLayerKey>());
+        let layer = untrack(|| context.environment().get::<FloatingLayerKey>());
         let popup = host.open(PopupRequest {
-            tooltip: self.kind.look_only,
-            menu: self.kind.menu,
+            tooltip: kind.look_only,
+            menu: kind.menu,
             level,
-            placement: self.options.placement,
+            placement: options.placement,
             anchor,
             // Made where the environment is the one the content is made in, as in the window.
             content: Rc::new(move |environment| {
@@ -258,7 +280,7 @@ impl Shared {
                 content(environment)
             }),
             environment,
-            dismiss: self.options.dismiss,
+            dismiss: options.dismiss,
             motion,
             since: layer.map_or(0, |layer| layer.next()),
             on_close: self.closed_by_user(),
@@ -278,7 +300,8 @@ impl Shared {
     /// Where the view the content is near is in the window, as it is drawn: or the place in it that the content is
     /// near instead, if that is not gone.
     fn anchor_rect(&self) -> Option<Rect> {
-        let tree = self.context.tree();
+        let context = self.context.borrow();
+        let tree = context.tree();
 
         if let Some(at) = self.opened_at() {
             let frame = tree.drawn_frame(at.on)?;
@@ -292,7 +315,8 @@ impl Shared {
 
     /// Whether any of the view that the content is near can be seen, or the place at `anchor` that it is near instead.
     fn is_in_sight(&self, anchor: Option<Rect>) -> bool {
-        let tree = self.context.tree();
+        let context = self.context.borrow();
+        let tree = context.tree();
 
         match self.opened_at() {
             Some(at) if !at.of_the_view => anchor.is_some_and(|place| {
@@ -313,7 +337,7 @@ impl Shared {
     /// for something that cannot be seen, as a menu from the keyboard, stays until that was seen. A place in the view is
     /// gone when it has no `anchor`: the view says so, or the scroll view that it was in is not there any more.
     fn close_out_of_sight(self: &Rc<Self>, anchor: Option<Rect>) {
-        if !self.options.dismiss.out_of_sight || !self.presence.borrow().open {
+        if !self.options.borrow().dismiss.out_of_sight || !self.presence.borrow().open {
             return;
         }
 
@@ -344,6 +368,8 @@ impl Shared {
             presence.generation += 1;
         }
 
+        *self.panel_content.borrow_mut() = None;
+
         if let Some((host, popup)) = self.popup.borrow_mut().take() {
             host.close(popup);
             self.told.set(None);
@@ -366,9 +392,11 @@ impl Shared {
         self.close();
 
         if was_open {
+            let is_presented = self.is_presented.get();
+
             untrack(|| {
-                if self.is_presented.get() {
-                    self.is_presented.set(false);
+                if is_presented.get() {
+                    is_presented.set(false);
                 }
             });
         }
@@ -396,7 +424,7 @@ impl Shared {
                 presence.dismissed = true;
             }
 
-            shared.is_presented.set(false);
+            shared.is_presented.get().set(false);
             shared.dismissals.set(shared.dismissals.peek() + 1);
         })
     }
@@ -503,23 +531,28 @@ struct FloatingNode {
     kind: FloatingKind,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the anchor and the floating content, keeping it open where
-// it is. Until then it is made again where its view changes.
 impl ViewNode for FloatingNode {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let dismissals = State::new(0);
+        let swapped = State::new(0_u64);
         let shared = Rc::new(Shared {
             presence: RefCell::default(),
-            context: context.clone(),
-            content: self.content.clone(),
-            options: self.options.clone(),
-            kind: self.kind.clone(),
-            is_presented: self.is_presented,
+            context: RefCell::new(context.clone()),
+            content: RefCell::new(self.content.clone()),
+            options: RefCell::new(self.options.clone()),
+            kind: RefCell::new(self.kind.clone()),
+            is_presented: Cell::new(self.is_presented),
             dismissals,
+            swapped,
             element: Cell::new(None),
             arranged: Cell::new(false),
             token: Cell::new(None),
             layer: RefCell::new(None),
+            panel_content: RefCell::new(None),
             popup: RefCell::new(None),
             told: Cell::new(None),
             opened_at: RefCell::new(None),
@@ -532,7 +565,9 @@ impl ViewNode for FloatingNode {
 
         shared.element.set(Some(id));
 
-        let anchor = self.anchor.lower(context);
+        crate::view::update::watch_owned_children(context, id);
+
+        let anchor = self.anchor.lower_owned(context);
 
         context.tree().attach(id, anchor);
 
@@ -570,14 +605,13 @@ impl ViewNode for FloatingNode {
         );
 
         let following = shared.clone();
-        let is_presented = self.is_presented;
-        let reopen_state = self.kind.reopen;
 
         effect(move || {
             dismissals.get();
+            following.swapped.get();
 
-            let reopen = reopen_state.map(|state| state.get());
-            let presented = is_presented.get();
+            let reopen = following.kind.borrow().reopen.map(|state| state.get());
+            let presented = following.is_presented.get().get();
 
             untrack(|| following.set_presented(presented, reopen));
         });
@@ -586,6 +620,90 @@ impl ViewNode for FloatingNode {
         on_scope_end(move || shared.end());
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<FloatingNode>())
+        else {
+            return false;
+        };
+
+        let Some(shared) = context
+            .tree()
+            .with_kind_mut(id, |element: &mut FloatingAnchor| element.shared.clone())
+        else {
+            return false;
+        };
+
+        // Changing presentation host mode while open requires a fresh mount.
+        let is_open = shared.presence.borrow().open;
+        if is_open
+            && (self.options.boundary != old.options.boundary
+                || self.kind.full_window != old.kind.full_window
+                || self.kind.menu != old.kind.menu)
+        {
+            return false;
+        }
+
+        let reopen_changed = match (self.kind.reopen, old.kind.reopen) {
+            (Some(a), Some(b)) => a != b,
+            (None, None) => false,
+            _ => true,
+        };
+
+        *shared.context.borrow_mut() = context.clone();
+        *shared.content.borrow_mut() = self.content.clone();
+        *shared.options.borrow_mut() = self.options.clone();
+        *shared.kind.borrow_mut() = self.kind.clone();
+        shared.is_presented.set(self.is_presented);
+
+        if reopen_changed {
+            shared
+                .last_reopen
+                .set(self.kind.reopen.map(|state| state.peek()));
+        }
+
+        let panel_content = shared.panel_content.borrow().clone();
+        let layer = shared.layer.borrow().clone();
+
+        if is_open
+            && let Some((content_el, old_panel_view)) = panel_content
+            && let (Some(layer), Some(token)) = (layer, shared.token.get())
+        {
+            let (panel_env, _) = shared.prepare_popup_environment(false);
+            let panel_context = context.with_environment(panel_env.clone());
+            let built = untrack(|| {
+                let _env = EnvironmentScope::enter(&panel_env);
+
+                (self.content)(&panel_env)
+            });
+
+            if let Some(next_el) = layer.update_panel(
+                token,
+                self.options.placement,
+                self.options.dismiss,
+                !self.kind.look_only,
+                shared.resolve_motion(&panel_env),
+                &old_panel_view,
+                &built,
+                content_el,
+                &panel_context,
+            ) {
+                *shared.panel_content.borrow_mut() = Some((next_el, built));
+            }
+        }
+
+        shared.swapped.set(shared.swapped.peek() + 1);
+
+        crate::view::update::update_only_child(&self.anchor, &old.anchor, id, context)
     }
 }
 

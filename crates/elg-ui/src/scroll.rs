@@ -739,9 +739,11 @@ impl ScrollState {
 
 type Shared = Rc<RefCell<ScrollState>>;
 
-// TODO(update): update in place (`ViewNode::update`): update the content, keeping where it is scrolled to. Until then
-// it is made again where its view changes.
 impl ViewNode for ScrollView {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let state: Shared = Rc::new(RefCell::new(ScrollState {
             axes: self.axes,
@@ -765,11 +767,13 @@ impl ViewNode for ScrollView {
             velocity: VelocityTracker::new(),
             motion_x: ScrollMotion::new(),
             motion_y: ScrollMotion::new(),
-            parent_scroll: context
-                .environment()
-                .get::<ScrollInfoKey>()
-                .as_ref()
-                .map(Rc::downgrade),
+            parent_scroll: elg_reactive::untrack(|| {
+                context
+                    .environment()
+                    .get::<ScrollInfoKey>()
+                    .as_ref()
+                    .map(Rc::downgrade)
+            }),
             id: None,
             tree: Some(context.tree().downgrade()),
             position: self.position.clone(),
@@ -797,8 +801,9 @@ impl ViewNode for ScrollView {
 
         state.borrow_mut().id = Some(id);
 
-        context.bind(
+        context.bind_as(
             id,
+            "shows_indicators",
             self.shows_indicators.clone(),
             |element: &mut ScrollElement, shows| {
                 element.state.borrow_mut().shows_indicators = shows;
@@ -807,8 +812,9 @@ impl ViewNode for ScrollView {
             },
         );
 
-        context.bind(
+        context.bind_as(
             id,
+            "sticks_to_end",
             self.sticks_to_end.clone(),
             |element: &mut ScrollElement, sticks| {
                 let mut state = element.state.borrow_mut();
@@ -823,6 +829,8 @@ impl ViewNode for ScrollView {
             },
         );
 
+        crate::view::update::watch_owned_children(context, id);
+
         // The lists inside that make their items as they scroll into sight ask this view what shows.
         let mut inside = context.environment().clone();
         let info: Rc<dyn ScrollInfo> = state;
@@ -831,11 +839,133 @@ impl ViewNode for ScrollView {
 
         let content = self
             .content
-            .lower(&context.with_environment(inside).with_spacer_axis(None));
+            .lower_owned(&context.with_environment(inside).with_spacer_axis(None));
 
         context.tree().attach(id, content);
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ScrollView>())
+        else {
+            return false;
+        };
+
+        let Some(state) = context
+            .tree()
+            .with_kind_mut(id, |element: &mut ScrollElement| {
+                element.binding.environment = context.environment().clone();
+                element.state.clone()
+            })
+        else {
+            return false;
+        };
+
+        let mut invalidate_layout = false;
+        let mut notify_lists = Vec::new();
+        let parent_scroll = elg_reactive::untrack(|| {
+            context
+                .environment()
+                .get::<ScrollInfoKey>()
+                .as_ref()
+                .map(Rc::downgrade)
+        });
+
+        {
+            let mut s = state.borrow_mut();
+            s.environment = context.environment().clone();
+            s.parent_scroll = parent_scroll;
+
+            if s.axes != self.axes {
+                s.axes = self.axes;
+                if !matches!(self.axes, ScrollAxes::Horizontal | ScrollAxes::Both) {
+                    s.target.x = 0.0;
+                    s.offset_x.set(0.0, None);
+                    s.motion_x.stop();
+                }
+                if !matches!(self.axes, ScrollAxes::Vertical | ScrollAxes::Both) {
+                    s.target.y = 0.0;
+                    s.offset_y.set(0.0, None);
+                    s.motion_y.stop();
+                }
+                s.overscroll = None;
+                invalidate_layout = true;
+                notify_lists = s.lists.clone();
+            }
+
+            let same_position = match (&s.position, &self.position) {
+                (Some(a), Some(b)) => Rc::ptr_eq(&a.target, &b.target),
+                (None, None) => true,
+                _ => false,
+            };
+
+            if !same_position {
+                if let Some(old_pos) = s.position.take() {
+                    let mut target = old_pos.target.borrow_mut();
+
+                    if target
+                        .state
+                        .as_ref()
+                        .is_some_and(|weak| Weak::ptr_eq(weak, &Rc::downgrade(&state)))
+                    {
+                        target.state = None;
+                    }
+                }
+
+                s.position = self.position.clone();
+
+                if let Some(new_pos) = &self.position {
+                    let mut target = new_pos.target.borrow_mut();
+                    target.state = Some(Rc::downgrade(&state));
+
+                    if target.request.is_some() {
+                        invalidate_layout = true;
+                    }
+                }
+
+                s.tell_offset();
+            }
+        }
+
+        if invalidate_layout {
+            context.tree().invalidate_layout(id);
+            for list in notify_lists {
+                context.tree().invalidate_layout(list);
+            }
+        }
+
+        let mut ok = context.rebind::<ScrollElement, bool>(
+            id,
+            "shows_indicators",
+            self.shows_indicators.clone(),
+        );
+        ok &=
+            context.rebind::<ScrollElement, bool>(id, "sticks_to_end", self.sticks_to_end.clone());
+
+        if !ok {
+            return false;
+        }
+
+        let mut inside = context.environment().clone();
+        let info: Rc<dyn ScrollInfo> = state;
+
+        inside.set::<ScrollInfoKey>(Some(info));
+
+        crate::view::update::update_only_child(
+            &self.content,
+            &old.content,
+            id,
+            &context.with_environment(inside).with_spacer_axis(None),
+        )
     }
 }
 

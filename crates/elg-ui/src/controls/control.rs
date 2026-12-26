@@ -48,12 +48,17 @@ impl ControlState {
     }
 }
 
+struct ControlRuntime {
+    action: Rc<dyn Fn()>,
+    environment: EnvironmentValues,
+    options: ControlOptions,
+}
+
 /// The behaviour of a control that runs an action when it is clicked or activated with the keyboard:
 /// the state its style looks at, and what presses and keys do. A disabled control still takes a
 /// press, so that it blocks what is behind it.
 pub(crate) struct ControlHandler {
-    action: Rc<dyn Fn()>,
-    environment: EnvironmentValues,
+    runtime: Rc<RefCell<ControlRuntime>>,
     pressed: State<bool>,
     hovered: State<bool>,
     focused: State<bool>,
@@ -61,8 +66,6 @@ pub(crate) struct ControlHandler {
     down: bool,
     /// Space went down while it had focus: the action runs when it comes up.
     space_down: bool,
-    /// What else the control does.
-    options: ControlOptions,
     /// Where the control is, once it is made.
     id: Rc<Cell<Option<ElementId>>>,
 }
@@ -80,7 +83,15 @@ pub(crate) struct ControlOptions {
 
 impl ControlHandler {
     fn enabled(&self) -> bool {
-        untrack(|| !self.environment.get::<DisabledKey>())
+        let env = self.runtime.borrow().environment.clone();
+
+        untrack(|| !env.get::<DisabledKey>())
+    }
+
+    fn run_action(&self) {
+        let action = self.runtime.borrow().action.clone();
+
+        action();
     }
 }
 
@@ -138,7 +149,7 @@ impl EventHandler for ControlHandler {
                 self.pressed.set(false);
 
                 if fire {
-                    (self.action)();
+                    self.run_action();
                 }
 
                 EventResult::consumed()
@@ -150,7 +161,9 @@ impl EventHandler for ControlHandler {
     fn hover(&mut self, inside: bool) -> EventResult {
         self.hovered.set(inside);
 
-        if let (Some(on_hover), Some(id)) = (self.options.on_hover.clone(), self.id.get()) {
+        let on_hover = self.runtime.borrow().options.on_hover.clone();
+
+        if let (Some(on_hover), Some(id)) = (on_hover, self.id.get()) {
             on_hover(inside, id);
         }
 
@@ -160,9 +173,11 @@ impl EventHandler for ControlHandler {
     /// Like native buttons: Enter activates on press, and Space looks pressed while held and
     /// activates on release.
     fn key(&mut self, event: &KeyEvent) -> EventResult {
-        if self.options.extra_key == Some(event.key) {
+        let extra_key = self.runtime.borrow().options.extra_key;
+
+        if extra_key == Some(event.key) {
             if event.kind == KeyKind::Down && !event.repeat && self.enabled() {
-                (self.action)();
+                self.run_action();
             }
 
             return EventResult::consumed();
@@ -176,7 +191,7 @@ impl EventHandler for ControlHandler {
 
         if event.key == Key::Enter {
             if down && !event.repeat {
-                (self.action)();
+                self.run_action();
             }
 
             return EventResult::consumed();
@@ -189,7 +204,7 @@ impl EventHandler for ControlHandler {
             }
         } else if std::mem::take(&mut self.space_down) {
             self.pressed.set(false);
-            (self.action)();
+            self.run_action();
         }
 
         EventResult::consumed()
@@ -219,7 +234,7 @@ impl EventHandler for ControlHandler {
 /// its frame, so what is inside never sees the press.
 pub(crate) struct ControlElement {
     name: &'static str,
-    action: Rc<dyn Fn()>,
+    runtime: Rc<RefCell<ControlRuntime>>,
     binding: EventBinding,
     focus: Option<(crate::events::focus::FocusManager, Ring)>,
 }
@@ -265,7 +280,7 @@ impl ElementKind for ControlElement {
             return None;
         }
 
-        let action = self.action.clone();
+        let action = self.runtime.borrow().action.clone();
 
         Some(Box::new(move || action()))
     }
@@ -346,22 +361,24 @@ pub(crate) fn lower_control_with(
 
     let slot = Rc::new(Cell::new(None));
     let no_ring = options.no_ring;
-    let access_action = action.clone();
-    let handler: HandlerRef = Rc::new(RefCell::new(ControlHandler {
+    let runtime = Rc::new(RefCell::new(ControlRuntime {
         action,
         environment: environment.clone(),
+        options,
+    }));
+    let handler: HandlerRef = Rc::new(RefCell::new(ControlHandler {
+        runtime: runtime.clone(),
         pressed: state.pressed,
         hovered: state.hovered,
         focused: state.focused,
         down: false,
         space_down: false,
-        options,
         id: slot.clone(),
     }));
     let focus = untrack(|| Ring::focus_of(&environment)).filter(|_| !no_ring);
     let id = context.tree().insert(ControlElement {
         name,
-        action: access_action,
+        runtime,
         binding: EventBinding {
             handler,
             enabled: true,
@@ -373,8 +390,9 @@ pub(crate) fn lower_control_with(
 
     slot.set(Some(id));
 
-    context.bind(
+    context.bind_as(
         id,
+        "enabled",
         Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
         |element: &mut ControlElement, enabled| {
             element.binding.enabled = enabled;
@@ -383,8 +401,9 @@ pub(crate) fn lower_control_with(
         },
     );
 
-    context.bind(
+    context.bind_as(
         id,
+        "ring",
         Ring::prop(),
         |element: &mut ControlElement, ring| match &mut element.focus {
             Some((_, current)) if *current != ring => {
@@ -396,15 +415,67 @@ pub(crate) fn lower_control_with(
         },
     );
 
+    crate::view::update::watch_owned_children(context, id);
+
     let mut inside = environment;
 
     inside.set::<InControlKey>(true);
 
-    let body = body.lower(&context.with_environment(inside).with_spacer_axis(None));
+    let body = body.lower_owned(&context.with_environment(inside).with_spacer_axis(None));
 
     context.tree().attach(id, body);
 
     id
+}
+
+/// Updates an existing `ControlElement` in place: swaps its `action`, `options`, and environment
+/// while preserving `ControlState` (`pressed`, `hovered`, `focused`) and active press tracking.
+pub(crate) fn update_control(
+    context: &LowerContext,
+    id: ElementId,
+    name: &'static str,
+    action: Rc<dyn Fn()>,
+    options: ControlOptions,
+) -> bool {
+    let environment = context.environment().clone();
+    let new_focus = untrack(|| Ring::focus_of(&environment)).filter(|_| !options.no_ring);
+
+    let updated = context
+        .tree()
+        .with_kind_mut(id, |element: &mut ControlElement| {
+            if element.name != name || element.focus.is_some() != new_focus.is_some() {
+                return false;
+            }
+
+            {
+                let mut runtime = element.runtime.borrow_mut();
+
+                runtime.action = action;
+                runtime.environment = environment.clone();
+                runtime.options = options;
+            }
+
+            element.binding.environment = environment;
+            if let (Some((current_focus, _)), Some(next_focus)) = (&mut element.focus, new_focus) {
+                *current_focus = next_focus;
+            }
+
+            true
+        })
+        .unwrap_or(false);
+
+    if !updated {
+        return false;
+    }
+
+    let mut ok = context.rebind::<ControlElement, bool>(
+        id,
+        "enabled",
+        Prop::from_environment(|environment| !environment.get::<DisabledKey>()),
+    );
+    ok &= context.rebind::<ControlElement, Ring>(id, "ring", Ring::prop());
+
+    ok
 }
 
 /// What can stand for the value that a toggle or a check box changes: a binding, or a state.

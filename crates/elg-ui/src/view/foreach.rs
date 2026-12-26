@@ -99,11 +99,6 @@ pub struct ForEach {
 }
 
 impl ForEach {
-    /// Creates a per-mount item producer so signal states belong to each mount and end on unmount.
-    pub(crate) fn mount_items(&self) -> Items {
-        (self.make_items)(None).0
-    }
-
     /// Creates a per-mount item producer, reusing `reused` (`ItemStates<T>`) when updating a
     /// `ForEach::signals` list of the same item type so live rows keep their `Signal<T>` handles.
     pub(crate) fn mount_items_with(
@@ -339,17 +334,8 @@ impl RowBody {
     /// Brings the row from `value`, what its item was, to `item`: none where it shows it now, as the value or the
     /// view it makes of it are the same, or the view updates its elements in place (`View::update`); else the view,
     /// which the row is to be made again from ([`again`](Self::again)).
-    pub(crate) fn follow(
-        &mut self,
-        value: &Option<Rc<dyn Any>>,
-        item: &ForEachItem,
-        context: &LowerContext,
-    ) -> Option<Built> {
-        self.follow_with(value, item, context, false)
-    }
-
-    /// Like [`follow`](Self::follow), optionally bypassing the value equality short-circuit when
-    /// the parent `ForEach` itself was updated with a new row closure.
+    /// Follows a new item value: skips work when `force` is false and the value is unchanged,
+    /// updates in place when possible, or returns the new built view when it must be remade.
     pub(crate) fn follow_with(
         &mut self,
         value: &Option<Rc<dyn Any>>,

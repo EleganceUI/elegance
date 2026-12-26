@@ -340,6 +340,119 @@ impl FloatingLayer {
         token
     }
 
+    /// Updates an open in-layer panel's metadata and reconciles its content view in place inside
+    /// its own `Scope`, preserving `TransitionElement` wrapping and panel identity.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn update_panel(
+        &self,
+        token: u64,
+        placement: FloatingPlacement,
+        dismiss: FloatingDismiss,
+        interactive: bool,
+        motion: Option<PopupMotion>,
+        old_view: &View,
+        new_view: &View,
+        content_el: ElementId,
+        panel_context: &LowerContext,
+    ) -> Option<ElementId> {
+        use crate::view::update::UpdateOutcome;
+
+        let scope = {
+            let mut entries = self.0.entries.borrow_mut();
+            let entry = entries
+                .iter_mut()
+                .find(|entry| !entry.is_hosted() && entry.token == token)?;
+
+            entry.dismiss = dismiss;
+            entry.interactive = interactive;
+
+            let panel = entry.own_mut()?;
+
+            panel.placement = placement;
+            panel.motion = motion;
+            panel.scope.take()
+        };
+
+        let scope = scope?;
+
+        let next_el = match scope
+            .run(|| untrack(|| new_view.update_outcome(old_view, content_el, 0, panel_context)))
+        {
+            UpdateOutcome::Updated => content_el,
+            UpdateOutcome::Replaced(made) => {
+                if let Some(tree) = self.0.tree.upgrade()
+                    && let Some(parent) = tree.parent(content_el)
+                {
+                    tree.replace_child(parent, content_el, made);
+                    if let Some(entry) = self
+                        .0
+                        .entries
+                        .borrow_mut()
+                        .iter_mut()
+                        .find(|entry| !entry.is_hosted() && entry.token == token)
+                        && entry.element == content_el
+                    {
+                        entry.element = made;
+                    }
+                    made
+                } else {
+                    content_el
+                }
+            }
+            UpdateOutcome::Failed => {
+                if let Some(tree) = self.0.tree.upgrade()
+                    && let Some(parent) = tree.parent(content_el)
+                {
+                    drop(scope);
+
+                    let next_scope = Scope::new();
+                    let made = next_scope.run(|| untrack(|| new_view.lower(panel_context)));
+
+                    tree.replace_child(parent, content_el, made);
+
+                    let mut entries = self.0.entries.borrow_mut();
+
+                    if let Some(entry) = entries
+                        .iter_mut()
+                        .find(|entry| !entry.is_hosted() && entry.token == token)
+                    {
+                        if entry.element == content_el {
+                            entry.element = made;
+                        }
+                        if let Some(panel) = entry.own_mut() {
+                            panel.scope = Some(next_scope);
+                        }
+                    }
+
+                    if let Some(id) = self.0.id.get() {
+                        tree.invalidate_layout(id);
+                    }
+
+                    return Some(made);
+                }
+                content_el
+            }
+        };
+
+        {
+            let mut entries = self.0.entries.borrow_mut();
+
+            if let Some(entry) = entries
+                .iter_mut()
+                .find(|entry| !entry.is_hosted() && entry.token == token)
+                && let Some(panel) = entry.own_mut()
+            {
+                panel.scope = Some(scope);
+            }
+        }
+
+        if let (Some(tree), Some(id)) = (self.0.tree.upgrade(), self.0.id.get()) {
+            tree.invalidate_layout(id);
+        }
+
+        Some(next_el)
+    }
+
     fn remove_stub(&self, token: u64) {
         self.0
             .entries
@@ -816,6 +929,8 @@ impl EventHandler for LayerHandler {
 struct FloatingLayerElement {
     layer: FloatingLayer,
     binding: Option<EventBinding>,
+    /// The non-floating content child (index 0); tracked explicitly so open/exiting panels never interfere.
+    content: Cell<Option<ElementId>>,
 }
 
 impl FloatingLayerElement {
@@ -1100,9 +1215,11 @@ struct WindowLayer {
     content: View,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the content, keeping what floats over it. Until then it is
-// made again where its view changes.
 impl ViewNode for WindowLayer {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let layer = FloatingLayer::new(context.tree(), false);
         let binding = Some(EventBinding {
@@ -1116,21 +1233,84 @@ impl ViewNode for WindowLayer {
         let id = context.tree().insert(FloatingLayerElement {
             layer: layer.clone(),
             binding,
+            content: Cell::new(None),
         });
 
         layer.0.id.set(Some(id));
         layer.finish_exits_after_layout(context.tree(), id);
         layer.follow_focus(context.environment().get::<FocusKey>());
 
+        crate::view::update::watch_owned_children(context, id);
+
         let mut environment = context.environment().clone();
 
         environment.set::<FloatingLayerKey>(Some(layer));
 
-        let content = self.content.lower(&context.with_environment(environment));
+        let content = self
+            .content
+            .lower_owned(&context.with_environment(environment));
 
         context.tree().attach(id, content);
+        context
+            .tree()
+            .with_kind_mut(id, |element: &mut FloatingLayerElement| {
+                element.content.set(Some(content));
+            });
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<WindowLayer>())
+        else {
+            return false;
+        };
+
+        let Some((layer, content_id)) = context
+            .tree()
+            .with_kind_mut(id, |element: &mut FloatingLayerElement| {
+                if let Some(binding) = &mut element.binding {
+                    binding.environment = context.environment().clone();
+                }
+
+                element
+                    .content
+                    .get()
+                    .map(|content_id| (element.layer.clone(), content_id))
+            })
+            .flatten()
+        else {
+            return false;
+        };
+
+        layer.follow_focus(untrack(|| context.environment().get::<FocusKey>()));
+
+        let mut environment = context.environment().clone();
+
+        environment.set::<FloatingLayerKey>(Some(layer));
+
+        let child_ctx = context.with_environment(environment);
+
+        self.content
+            .update_child(&old.content, id, content_id, &child_ctx);
+
+        if let Some(next_content) = context.tree().children(id).first().copied() {
+            context
+                .tree()
+                .with_kind_mut(id, |element: &mut FloatingLayerElement| {
+                    element.content.set(Some(next_content));
+                });
+        }
+
+        true
     }
 }
 
@@ -1160,29 +1340,102 @@ struct ContainerLayer {
     content: View,
 }
 
-// TODO(update): update in place (`ViewNode::update`): update the content, keeping what floats over it. Until then it is
-// made again where its view changes.
 impl ViewNode for ContainerLayer {
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
     fn lower(&self, context: &LowerContext) -> ElementId {
         let layer = FloatingLayer::new(context.tree(), true);
         let id = context.tree().insert(FloatingLayerElement {
             layer: layer.clone(),
             binding: None,
+            content: Cell::new(None),
         });
 
         layer.0.id.set(Some(id));
         layer.finish_exits_after_layout(context.tree(), id);
         *layer.0.window.borrow_mut() = untrack(|| context.environment().get::<FloatingLayerKey>());
 
+        crate::view::update::watch_owned_children(context, id);
+
         let mut environment = context.environment().clone();
 
         environment.set::<ContainerLayerKey>(Some(layer));
 
-        let content = self.content.lower(&context.with_environment(environment));
+        let content = self
+            .content
+            .lower_owned(&context.with_environment(environment));
 
         context.tree().attach(id, content);
+        context
+            .tree()
+            .with_kind_mut(id, |element: &mut FloatingLayerElement| {
+                element.content.set(Some(content));
+            });
 
         id
+    }
+
+    fn update(
+        &self,
+        old: &dyn ViewNode,
+        id: ElementId,
+        _depth: usize,
+        context: &LowerContext,
+    ) -> bool {
+        let Some(old) = old
+            .as_any()
+            .and_then(|old| old.downcast_ref::<ContainerLayer>())
+        else {
+            return false;
+        };
+
+        let Some((layer, content_id)) = context
+            .tree()
+            .with_kind_mut(id, |element: &mut FloatingLayerElement| {
+                element
+                    .content
+                    .get()
+                    .map(|content_id| (element.layer.clone(), content_id))
+            })
+            .flatten()
+        else {
+            return false;
+        };
+
+        let next_window = untrack(|| context.environment().get::<FloatingLayerKey>());
+        let same_window = match (layer.0.window.borrow().as_ref(), next_window.as_ref()) {
+            (Some(a), Some(b)) => Rc::ptr_eq(&a.0, &b.0),
+            (None, None) => true,
+            _ => false,
+        };
+
+        if !same_window {
+            if !layer.0.entries.borrow().is_empty() {
+                return false;
+            }
+            *layer.0.window.borrow_mut() = next_window;
+        }
+
+        let mut environment = context.environment().clone();
+
+        environment.set::<ContainerLayerKey>(Some(layer));
+
+        let child_ctx = context.with_environment(environment);
+
+        self.content
+            .update_child(&old.content, id, content_id, &child_ctx);
+
+        if let Some(next_content) = context.tree().children(id).first().copied() {
+            context
+                .tree()
+                .with_kind_mut(id, |element: &mut FloatingLayerElement| {
+                    element.content.set(Some(next_content));
+                });
+        }
+
+        true
     }
 }
 
