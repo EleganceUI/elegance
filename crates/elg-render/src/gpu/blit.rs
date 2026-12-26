@@ -1,6 +1,7 @@
 //! Copying an image into another of the same size, in any format that can be drawn into.
 
 use crate::gpu::GpuContext;
+use crate::gpu::helpers::ViewBindGroupCache;
 use std::collections::HashMap;
 
 struct Shared {
@@ -17,7 +18,7 @@ pub struct Blit {
     pipelines: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     /// Cached bind group for the most recently blitted source texture view (steady-state frames
     /// blit the same offscreen target until the window resizes).
-    cached_source: Option<(wgpu::TextureView, wgpu::BindGroup)>,
+    cached_source: ViewBindGroupCache,
     /// The device they were made for.
     generation: u64,
 }
@@ -132,19 +133,15 @@ impl Blit {
         if self.generation != context.generation() {
             self.shared = None;
             self.pipelines.clear();
-            self.cached_source = None;
+            self.cached_source.clear();
             self.generation = context.generation();
         }
 
         let pipeline = self.pipeline(context, target.format);
         let shared = self.shared.as_ref().expect("made by pipeline");
 
-        let group = if let Some((cached_view, cached_group)) = &self.cached_source
-            && cached_view == source
-        {
-            cached_group.clone()
-        } else {
-            let group = context
+        let group = self.cached_source.get_or_insert(source, 0, 1, || {
+            context
                 .device
                 .create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("blit"),
@@ -153,10 +150,8 @@ impl Blit {
                         binding: 0,
                         resource: wgpu::BindingResource::TextureView(source),
                     }],
-                });
-            self.cached_source = Some((source.clone(), group.clone()));
-            group
-        };
+                })
+        });
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("blit"),

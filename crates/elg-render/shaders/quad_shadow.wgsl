@@ -5,30 +5,10 @@
 // Focused shader for analytic box shadows, analytic inner shadows, and layer inner shadows.
 // Keeping the 16-sample Gaussian erf shadow loop isolated from gradients and W3C blend modes
 // drastically reduces FXC compilation time on Windows DX12.
-
-@group(0) @binding(0) var image: texture_2d<f32>;
-@group(0) @binding(1) var image_sampler: sampler;
+// Prepended with `quad_common.wgsl` and `common_erf.wgsl`.
 
 @group(2) @binding(0) var second: texture_2d<f32>;
 @group(2) @binding(1) var second_sampler: sampler;
-
-struct Frame {
-    viewport: vec4f,
-}
-@group(1) @binding(1) var<uniform> frame: Frame;
-
-struct Instance {
-    @location(0) rect: vec4f,
-    @location(1) shape: vec4f,
-    @location(2) color: vec4f,
-    @location(3) border_color: vec4f,
-    @location(4) params: vec4f,
-    @location(5) gradient: vec4f,
-    @location(6) clip_rect: vec4f,
-    @location(7) clip_radii: vec4f,
-    @location(8) extra: vec4f,
-    @location(9) clip_scissor: vec4f,
-}
 
 struct Varyings {
     @builtin(position) position: vec4f,
@@ -66,12 +46,7 @@ fn vs_main(@builtin(vertex_index) vertex: u32, in: Instance) -> Varyings {
     var position = center + local;
 
     if (in.params.y == kLayerInnerShadow) {
-        var m = in.gradient;
-        if (all(m == vec4f(0.0))) {
-            m = vec4f(1.0, 0.0, 0.0, 1.0);
-        }
-        let pivot = in.extra.zw;
-        position = pivot + mat2x2f(m.xy, m.zw) * (position - pivot);
+        position = apply_layer_transform(position, in.gradient, in.extra.zw);
     }
 
     let ndc = position / frame.viewport.xy * 2.0 - 1.0;
@@ -90,29 +65,6 @@ fn vs_main(@builtin(vertex_index) vertex: u32, in: Instance) -> Varyings {
     out.extra = in.extra;
     out.clip_scissor = in.clip_scissor;
     return out;
-}
-
-fn rounded_box_distance(p: vec2f, half_size: vec2f, radii: vec4f) -> f32 {
-    var r: f32;
-    if (p.x > 0.0) {
-        r = select(radii.y, radii.z, p.y > 0.0);
-    } else {
-        r = select(radii.x, radii.w, p.y > 0.0);
-    }
-    let q = abs(p) - half_size + r;
-    return min(max(q.x, q.y), 0.0) + length(max(q, vec2f(0.0))) - r;
-}
-
-fn sample_texels(texels: vec2f) -> vec4f {
-    return textureSampleLevel(image, image_sampler, texels / vec2f(textureDimensions(image)), 0.0);
-}
-
-fn erf2(v: vec2f) -> vec2f {
-    let s = sign(v);
-    let a = abs(v);
-    let t = 1.0 / (1.0 + 0.3275911 * a);
-    let poly = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429))));
-    return s * (1.0 - poly * exp(-a * a));
 }
 
 fn gaussian_between(c: f32, lo: f32, hi: f32, sigma: f32) -> f32 {
@@ -178,17 +130,6 @@ fn shade_layer_inner_shadow(in: Varyings) -> vec4f {
     return in.color * shadow * content;
 }
 
-fn clip_coverage(in: Varyings) -> f32 {
-    let p = in.position.xy;
-    let half_size = in.clip_rect.zw * 0.5;
-    let center = in.clip_rect.xy + half_size;
-    let shape = clamp(0.5 - rounded_box_distance(p - center, half_size, in.clip_radii), 0.0, 1.0);
-    let scissor_half = in.clip_scissor.zw * 0.5;
-    let scissor_center = in.clip_scissor.xy + scissor_half;
-    let scissor = clamp(0.5 - rounded_box_distance(p - scissor_center, scissor_half, vec4f(0.0)), 0.0, 1.0);
-    return shape * scissor;
-}
-
 @fragment
 fn fs_main(in: Varyings) -> @location(0) vec4f {
     let kind = in.params.y;
@@ -219,5 +160,5 @@ fn fs_main(in: Varyings) -> @location(0) vec4f {
             color = in.color * lit;
         }
     }
-    return color * clip_coverage(in);
+    return color * clip_coverage_at(in.position.xy, in.clip_rect, in.clip_radii, in.clip_scissor);
 }

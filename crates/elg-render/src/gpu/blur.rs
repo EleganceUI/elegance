@@ -1,5 +1,6 @@
 //! Gaussian blur: a separable pass in each direction, run at lower resolution for wide blurs.
 
+use crate::gpu::helpers::ViewBindGroupCache;
 use crate::gpu::{GpuContext, TexturePool};
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
@@ -70,7 +71,7 @@ pub struct Blur {
     params_slots: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
     params_cursor: usize,
     /// Cached bind groups for pooled source texture views, stamped with the last frame used.
-    source_groups: Vec<(wgpu::TextureView, wgpu::BindGroup, u64)>,
+    source_groups: ViewBindGroupCache,
     frame: u64,
     generation: u64,
 }
@@ -103,8 +104,7 @@ impl Blur {
     /// textures are released promptly.
     pub(crate) fn end_frame(&mut self, frame: u64) {
         self.frame = frame;
-        self.source_groups
-            .retain(|(_, _, used)| frame.saturating_sub(*used) <= 4);
+        self.source_groups.retain_recent(frame, 4);
     }
 
     fn follow_device(&mut self, context: &GpuContext) {
@@ -124,7 +124,14 @@ impl Blur {
             let device = &context.device;
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("blur"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("../../shaders/blur.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(
+                        include_str!("../../shaders/common_erf.wgsl"),
+                        "\n",
+                        include_str!("../../shaders/blur.wgsl"),
+                    )
+                    .into(),
+                ),
             });
             let params_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("blur params"),
@@ -246,35 +253,24 @@ impl Blur {
         let device = &context.device;
         let frame = self.frame;
 
-        let source_group = if let Some(pos) = self
-            .source_groups
-            .iter()
-            .position(|(view, _, _)| view == source)
-        {
-            self.source_groups[pos].2 = frame;
-            self.source_groups[pos].1.clone()
-        } else {
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("blur source"),
-                layout: image_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(source),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&shared.sampler),
-                    },
-                ],
-            });
-            if self.source_groups.len() >= CACHED_BLUR_SOURCES {
-                self.source_groups.remove(0);
-            }
+        let source_group =
             self.source_groups
-                .push((source.clone(), group.clone(), frame));
-            group
-        };
+                .get_or_insert(source, frame, CACHED_BLUR_SOURCES, || {
+                    device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("blur source"),
+                        layout: image_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(source),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&shared.sampler),
+                            },
+                        ],
+                    })
+                });
 
         let slot = self.params_cursor;
         self.params_cursor += 1;

@@ -1,6 +1,7 @@
 //! The quad pipeline: one instanced, shader-drawn primitive for rectangles, shadows, glyphs,
 //! images and layers, in painter's order.
 
+use crate::gpu::helpers::StagingVertexBuffer;
 use crate::gpu::{GpuContext, TARGET_FORMAT};
 use bytemuck::{Pod, Zeroable};
 use std::sync::{Mutex, OnceLock};
@@ -168,8 +169,7 @@ struct QuadScratch {
     generation: u64,
     /// Growing `VERTEX | COPY_DST` buffer written at disjoint offsets across passes in one
     /// submission and reset to offset 0 once submitted.
-    instance_buf: Option<(wgpu::Buffer, u64)>,
-    instance_cursor: u64,
+    instances: StagingVertexBuffer,
     /// Cached `(size, uniform buffer, blank-stops bind group)` entries by pass target dimensions.
     frames: Vec<((u32, u32), wgpu::Buffer, wgpu::BindGroup)>,
 }
@@ -493,7 +493,11 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad basic"
                 },
-                include_str!("../../shaders/quad_basic.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_basic.wgsl"),
+                ),
                 masking,
             ),
             QuadVariant::Paint => self.paint.pipeline(
@@ -504,7 +508,15 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad paint"
                 },
-                include_str!("../../shaders/quad_paint.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/common_srgb.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_stops.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_paint.wgsl"),
+                ),
                 masking,
             ),
             QuadVariant::Blend => self.blend.pipeline(
@@ -515,7 +527,15 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad blend"
                 },
-                include_str!("../../shaders/quad_blend.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/common_srgb.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_stops.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_blend.wgsl"),
+                ),
                 masking,
             ),
             QuadVariant::Shadow => self.shadow.pipeline(
@@ -526,7 +546,13 @@ impl QuadPipeline {
                 } else {
                     "pipeline quad shadow"
                 },
-                include_str!("../../shaders/quad_shadow.wgsl"),
+                concat!(
+                    include_str!("../../shaders/quad_common.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/common_erf.wgsl"),
+                    "\n",
+                    include_str!("../../shaders/quad_shadow.wgsl"),
+                ),
                 masking,
             ),
         }
@@ -549,7 +575,7 @@ impl QuadPipeline {
     /// been submitted so the next frame reuses the same GPU buffer from offset 0.
     pub(crate) fn end_submission(&self) {
         let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
-        scratch.instance_cursor = 0;
+        scratch.instances.end_submission();
     }
 
     /// Uploads `instances` into a disjoint slice of the reusable vertex buffer for the current
@@ -561,7 +587,6 @@ impl QuadPipeline {
     ) -> (wgpu::Buffer, u64, u64) {
         let bytes = bytemuck::cast_slice(instances);
         let len = bytes.len() as u64;
-        let aligned = len.next_multiple_of(wgpu::COPY_BUFFER_ALIGNMENT);
 
         let mut scratch = self.scratch.lock().unwrap_or_else(|e| e.into_inner());
         if scratch.generation != context.generation() {
@@ -571,36 +596,10 @@ impl QuadPipeline {
             };
         }
 
-        let needs_grow = match &scratch.instance_buf {
-            Some((_, capacity)) => scratch.instance_cursor.saturating_add(aligned) > *capacity,
-            None => true,
-        };
-
-        if needs_grow {
-            let current_cap = scratch.instance_buf.as_ref().map_or(0, |(_, cap)| *cap);
-            let needed = scratch.instance_cursor.saturating_add(aligned);
-            let new_cap = needed
-                .max(current_cap.saturating_mul(2))
-                .max(MIN_INSTANCE_BUFFER_BYTES)
-                .next_power_of_two();
-            let buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("quads"),
-                size: new_cap,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            scratch.instance_buf = Some((buffer, new_cap));
-            scratch.instance_cursor = 0;
-        }
-
-        let offset = scratch.instance_cursor;
-        scratch.instance_cursor = offset.saturating_add(aligned);
-        let buffer = scratch
-            .instance_buf
-            .as_ref()
-            .expect("created above")
-            .0
-            .clone();
+        let (buffer, offset) =
+            scratch
+                .instances
+                .reserve(context, "quads", MIN_INSTANCE_BUFFER_BYTES, len);
         drop(scratch);
 
         context.queue.write_buffer(&buffer, offset, bytes);

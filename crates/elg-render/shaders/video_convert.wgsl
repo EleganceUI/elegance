@@ -3,6 +3,7 @@
 // The planes of the frame are textures that are read texel for texel: chroma is repeated over the
 // pixels it covers, without interpolation. The colour the matrix gives is the display value; it is
 // written as linear light, so the sRGB target stores exactly it.
+// Prepended with `common_srgb.wgsl`.
 
 struct Params {
     // 0: BGRA, 1: NV12, 2: YUY2, 3: I420.
@@ -33,13 +34,6 @@ fn vs_main(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
     let x = f32((index << 1u) & 2u);
     let y = f32(index & 2u);
     return vec4<f32>(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
-}
-
-fn to_linear(c: f32) -> f32 {
-    if (c <= 0.04045) {
-        return c / 12.92;
-    }
-    return pow((c + 0.055) / 1.055, 2.4);
 }
 
 // `luma`, `blue` and `red` are the bytes of the frame as fractions of 255.
@@ -94,5 +88,5 @@ fn fs_main(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
 
     let shown = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
 
-    return vec4<f32>(to_linear(shown.r), to_linear(shown.g), to_linear(shown.b), 1.0);
+    return vec4<f32>(srgb_to_linear(shown), 1.0);
 }

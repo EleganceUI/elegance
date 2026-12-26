@@ -58,23 +58,12 @@ pub fn app_folder_name(executable: &Path) -> String {
         .filter(|stem| !stem.is_empty())
         .unwrap_or("app");
 
-    let hash = fnv1a(executable.to_string_lossy().as_bytes());
+    let hash = crate::disk_cache::fnv1a_64(executable.to_string_lossy().as_bytes());
 
     // The 64-bit hash is folded to 32 bits so the name stays short.
     let folded = (hash ^ (hash >> 32)) as u32;
 
     format!("{stem}-{folded:08x}")
-}
-
-fn fnv1a(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-
-    for byte in bytes {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-
-    hash
 }
 
 /// A size such as `64M`, `512K`, `2G` or a plain number of bytes. `None` for anything else and

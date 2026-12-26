@@ -10,6 +10,7 @@ compile_error!(
 
 pub mod app_errors;
 pub mod cache_folder;
+pub mod disk_cache;
 pub mod dot;
 pub mod error;
 pub mod log;

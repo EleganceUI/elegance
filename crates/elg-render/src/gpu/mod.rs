@@ -7,6 +7,7 @@ mod every_pipeline;
 mod external;
 mod frame;
 mod glyphs;
+mod helpers;
 mod images;
 mod paths;
 mod pipeline_cache;

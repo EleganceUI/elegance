@@ -10,9 +10,9 @@
 
 use crate::{FIELD_EM_PIXELS, FIELD_RANGE, FieldKind, GlyphField};
 use elg_core::cache_folder::{self, Lookup, Os, Switch};
+use elg_core::disk_cache::{self, ReadOutcome, STALE_TMP_AGE};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -63,14 +63,7 @@ fn default_folder(os: Os, lookup: Lookup) -> Option<PathBuf> {
 
 /// FNV-1a over bytes: a hash that is the same on every machine and run.
 pub fn stable_hash(bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-
-    for &byte in bytes {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-
-    hash
+    disk_cache::fnv1a_64(bytes)
 }
 
 /// The variable that moves the cache, or ends it with `off` (or nothing).
@@ -164,21 +157,19 @@ impl GlyphCache {
         match &self.memory {
             Some(memory) => memory.lock().ok()?.files.get(name).cloned(),
             None => {
-                use std::io::Read;
-
                 let path = self.dir.join(name);
                 let max_bytes =
                     (crate::field::MAX_FIELD_SIDE as u64 * crate::field::MAX_FIELD_SIDE as u64 * 4)
                         + 128;
-                let file = fs::File::open(path).ok()?;
-                let mut bytes = Vec::new();
-                let read = file.take(max_bytes + 1).read_to_end(&mut bytes).ok()?;
 
-                if read as u64 > max_bytes {
-                    return None;
+                match disk_cache::read_bounded_regular(&path, max_bytes) {
+                    ReadOutcome::Ok(bytes) => Some(bytes),
+                    ReadOutcome::TooLarge => {
+                        let _ = fs::remove_file(&path);
+                        None
+                    }
+                    ReadOutcome::Unusable => None,
                 }
-
-                Some(bytes)
             }
         }
     }
@@ -243,9 +234,15 @@ impl GlyphCache {
 
         let field = Self::parse(key, &bytes);
 
-        if field.is_none() {
-            // Whatever it is, it is no use to anyone.
-            self.remove(&name);
+        match &field {
+            Some(_) if self.memory.is_none() => {
+                let _ = disk_cache::touch_regular(&self.dir.join(&name));
+            }
+            Some(_) => {}
+            None => {
+                // Whatever it is, it is no use to anyone.
+                self.remove(&name);
+            }
         }
 
         field
@@ -295,10 +292,6 @@ impl GlyphCache {
     /// Stores `field` for `key`. Written to a temporary file and renamed, so another run reading at
     /// the same time sees all of it or none. Failing is not an error: the field is just not kept.
     pub fn store(&self, key: CacheKey, field: &GlyphField) -> bool {
-        if self.memory.is_none() && fs::create_dir_all(&self.dir).is_err() {
-            return false;
-        }
-
         let mut bytes = Self::header(key);
         let header_len = bytes.len();
 
@@ -318,20 +311,8 @@ impl GlyphCache {
         }
 
         let target = self.dir.join(key.file_name());
-        // Another run may store the same field at the same moment, from a thread of the same number.
-        let unique = format!(
-            "{}.{}.{:?}.tmp",
-            key.file_name(),
-            std::process::id(),
-            std::thread::current().id()
-        );
-        let temporary = self.dir.join(unique);
 
-        let written = fs::File::create(&temporary).and_then(|mut file| file.write_all(&bytes));
-
-        if written.is_err() || fs::rename(&temporary, &target).is_err() {
-            let _ = fs::remove_file(&temporary);
-
+        if !disk_cache::write_atomic(&target, &bytes) {
             return false;
         }
 
@@ -339,48 +320,17 @@ impl GlyphCache {
             .writes
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if count.is_multiple_of(DISK_PRUNE_INTERVAL) {
-            self.prune_disk();
+            disk_cache::prune_lru(
+                &self.dir,
+                "glyph",
+                DISK_BYTES,
+                DISK_BYTES * 3 / 4,
+                Some(&target),
+                STALE_TMP_AGE,
+            );
         }
 
         true
-    }
-
-    /// Evicts oldest `.glyph` files when the on-disk directory exceeds [`DISK_BYTES`].
-    fn prune_disk(&self) {
-        let Ok(read_dir) = fs::read_dir(&self.dir) else {
-            return;
-        };
-        let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = Vec::new();
-        let mut total = 0_u64;
-        for entry in read_dir.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("glyph") {
-                continue;
-            }
-            let Ok(meta) = entry.metadata() else {
-                continue;
-            };
-            if !meta.is_file() {
-                continue;
-            }
-            let len = meta.len();
-            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            total = total.saturating_add(len);
-            entries.push((path, len, modified));
-        }
-        if total <= DISK_BYTES {
-            return;
-        }
-        entries.sort_by_key(|(_, _, modified)| *modified);
-        let target = DISK_BYTES * 3 / 4;
-        for (path, len, _) in entries {
-            if total <= target {
-                break;
-            }
-            if fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(len);
-            }
-        }
     }
 }
 

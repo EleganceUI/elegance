@@ -68,8 +68,6 @@ struct CachedBlurLayer {
     texture: wgpu::Texture,
     view: wgpu::TextureView,
     group: wgpu::BindGroup,
-    last_frame: u64,
-    bytes: u64,
 }
 
 fn hash_blur_layer(
@@ -111,11 +109,10 @@ pub struct Renderer {
     /// Pool of transient layer, blur, and snapshot textures reused across frames.
     pool: TexturePool,
     /// Cached static blurred offscreen layers keyed by content hash.
-    blurred_layers: HashMap<u64, CachedBlurLayer>,
-    blurred_layer_bytes: u64,
+    blurred_layers: crate::gpu::retention::FrameBudgetCache<u64, CachedBlurLayer>,
     /// Cached bind groups for the glyph atlas and pooled transient texture views, stamped with
     /// the last frame used so evicted views are dropped promptly.
-    view_groups: Vec<(wgpu::TextureView, wgpu::BindGroup, u64)>,
+    view_groups: crate::gpu::helpers::ViewBindGroupCache,
     /// The glyph atlas this renderer draws text from, which the renderers of other windows can draw from too.
     glyphs: Member,
     frame: u64,
@@ -363,33 +360,28 @@ impl Renderer {
     /// so steady-state frames do not recreate DX12/Vulkan bind groups every pass.
     fn bind(&mut self, context: &GpuContext, view: &wgpu::TextureView) -> wgpu::BindGroup {
         let frame = self.frame;
-        if let Some(pos) = self.view_groups.iter().position(|(v, _, _)| v == view) {
-            self.view_groups[pos].2 = frame;
-            return self.view_groups[pos].1.clone();
-        }
+        let quads = &self.quads;
 
-        let quad = self.quads.get(context);
-        let group = context
-            .device
-            .create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("image"),
-                layout: &quad.image_layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&quad.sampler),
-                    },
-                ],
-            });
-        if self.view_groups.len() >= CACHED_VIEW_GROUPS {
-            self.view_groups.remove(0);
-        }
-        self.view_groups.push((view.clone(), group.clone(), frame));
-        group
+        self.view_groups
+            .get_or_insert(view, frame, CACHED_VIEW_GROUPS, || {
+                let quad = quads.get(context);
+                context
+                    .device
+                    .create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("image"),
+                        layout: &quad.image_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&quad.sampler),
+                            },
+                        ],
+                    })
+            })
     }
 
     /// Copies `region` of `texture` into a pooled texture and, for a backdrop, blurs it inside
@@ -903,8 +895,7 @@ impl Renderer {
         self.blur.end_frame(self.frame);
         // Drop cached bind groups whose texture views were not used recently so evicted pooled
         // textures and resized targets are released promptly.
-        self.view_groups
-            .retain(|(_, _, used)| self.frame.saturating_sub(*used) <= 4);
+        self.view_groups.retain_recent(self.frame, 4);
 
         // Path masks and tiles are the window's intermediate images kept for reuse, and share one
         // budget.
@@ -1031,33 +1022,13 @@ impl Renderer {
 
     fn evict_blurred_layers(&mut self) {
         let current = self.frame;
-        let expired: Vec<u64> = self
-            .blurred_layers
-            .iter()
-            .filter(|(_, e)| current.saturating_sub(e.last_frame) > BLUR_LAYER_IDLE_FRAMES)
-            .map(|(k, _)| *k)
-            .collect();
-        for key in expired {
-            if let Some(entry) = self.blurred_layers.remove(&key) {
-                self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_sub(entry.bytes);
-                self.pool.release(entry.texture, entry.view, current);
-            }
-        }
-        while self.blurred_layer_bytes > BLUR_LAYER_CACHE_BUDGET {
-            let Some(oldest) = self
-                .blurred_layers
-                .iter()
-                .filter(|(_, e)| e.last_frame != current)
-                .min_by_key(|(_, e)| e.last_frame)
-                .map(|(k, _)| *k)
-            else {
-                break;
-            };
-            if let Some(entry) = self.blurred_layers.remove(&oldest) {
-                self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_sub(entry.bytes);
-                self.pool.release(entry.texture, entry.view, current);
-            }
-        }
+        let pool = &mut self.pool;
+        self.blurred_layers.evict(
+            current,
+            BLUR_LAYER_IDLE_FRAMES,
+            BLUR_LAYER_CACHE_BUDGET,
+            |entry| pool.release(entry.texture, entry.view, current),
+        );
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1135,13 +1106,13 @@ impl Renderer {
                 });
 
             if let Some((blur, key)) = blur_cache_key
-                && let Some(cached) = self.blurred_layers.get_mut(&key)
-                && cached.size == pass.size
-                && cached.blur == blur
-                && cached.instances == pass.batch.instances
-                && cached.stops == pass.batch.stops
+                && let Some(cached) = self.blurred_layers.get_if(&key, self.frame, |cached| {
+                    cached.size == pass.size
+                        && cached.blur == blur
+                        && cached.instances == pass.batch.instances
+                        && cached.stops == pass.batch.stops
+                })
             {
-                cached.last_frame = self.frame;
                 done.layers.insert(id, cached.group.clone());
                 continue;
             }
@@ -1223,14 +1194,12 @@ impl Renderer {
                         texture: blur_tex,
                         view: blur_view,
                         group: group.clone(),
-                        last_frame: self.frame,
-                        bytes,
                     },
+                    self.frame,
+                    bytes,
                 ) {
-                    self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_sub(prev.bytes);
                     keep.push((prev.texture, prev.view));
                 }
-                self.blurred_layer_bytes = self.blurred_layer_bytes.saturating_add(bytes);
                 done.layers.insert(id, group);
                 keep.push((layer_texture, layer_view));
                 continue;
