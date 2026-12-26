@@ -1,7 +1,7 @@
 //! Frames of video: what a renderer is given to draw, and the snapshot it takes of each source for
 //! one frame.
 
-use crate::display::{Command, Scene};
+use crate::display::{Command, Scene, visit_commands};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -22,6 +22,23 @@ pub enum PixelFormat {
     I420,
 }
 
+/// Canonical Y'CbCr-to-R'G'B' matrix weights derived from `(Kr, Kb)`:
+/// `R = Y + r_v * V`, `G = Y - g_u * U - g_v * V`, `B = Y + b_u * U`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct YuvCoefficients {
+    pub r_v: f32,
+    pub g_u: f32,
+    pub g_v: f32,
+    pub b_u: f32,
+}
+
+impl YuvCoefficients {
+    /// Packs the four coefficients as `[r_v, g_u, g_v, b_u]` for GPU uniforms.
+    pub const fn to_array(self) -> [f32; 4] {
+        [self.r_v, self.g_u, self.g_v, self.b_u]
+    }
+}
+
 /// The coefficients that turn luma and chroma into red, green and blue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum YuvMatrix {
@@ -37,6 +54,47 @@ impl YuvMatrix {
         } else {
             Self::Bt601
         }
+    }
+
+    /// Canonical matrix coefficients shared between CPU conversion and the GPU conversion shader.
+    pub fn coefficients(self) -> YuvCoefficients {
+        let (kr, kb): (f32, f32) = match self {
+            Self::Bt709 => (0.2126, 0.0722),
+            Self::Bt601 => (0.299, 0.114),
+        };
+        let kg = 1.0 - kr - kb;
+
+        YuvCoefficients {
+            r_v: 2.0 * (1.0 - kr),
+            g_u: 2.0 * kb * (1.0 - kb) / kg,
+            g_v: 2.0 * kr * (1.0 - kr) / kg,
+            b_u: 2.0 * (1.0 - kb),
+        }
+    }
+
+    /// Returns `(y_offset, y_scale, c_scale)` for turning 8-bit luma/chroma samples into
+    /// normalized `Y` (`0..=1`) and `U`/`V` (`-0.5..=0.5`).
+    pub const fn range_params(full_range: bool) -> (f32, f32, f32) {
+        if full_range {
+            (0.0, 1.0 / 255.0, 1.0 / 255.0)
+        } else {
+            (16.0, 1.0 / 219.0, 1.0 / 224.0)
+        }
+    }
+
+    /// Converts 8-bit `(y, cb, cr)` into unclamped display `[r, g, b]` in `0.0..=1.0`.
+    pub fn to_rgb(self, y: u8, cb: u8, cr: u8, full_range: bool) -> [f32; 3] {
+        let (y_offset, y_scale, c_scale) = Self::range_params(full_range);
+        let c = self.coefficients();
+        let luma = (f32::from(y) - y_offset) * y_scale;
+        let u = (f32::from(cb) - 128.0) * c_scale;
+        let v = (f32::from(cr) - 128.0) * c_scale;
+
+        [
+            luma + c.r_v * v,
+            luma - c.g_u * u - c.g_v * v,
+            luma + c.b_u * u,
+        ]
     }
 }
 
@@ -289,31 +347,15 @@ impl crate::display::FrameSource for FrameSlot {
 
 /// The sources a scene draws, each once, wherever they are in it.
 pub fn sources_of(scene: &Scene) -> Vec<Arc<dyn crate::display::FrameSource>> {
-    fn walk(commands: &[Command], found: &mut Vec<Arc<dyn crate::display::FrameSource>>) {
-        for command in commands {
-            match command {
-                Command::Video(video) => {
-                    if !found.iter().any(|source| source.id() == video.source.id()) {
-                        found.push(video.source.clone());
-                    }
-                }
-                Command::Clip(clip) => walk(&clip.children, found),
-                Command::Scroll(scroll) => walk(&scroll.children, found),
-                Command::Layer(layer) => {
-                    walk(&layer.children, found);
+    let mut found: Vec<Arc<dyn crate::display::FrameSource>> = Vec::new();
 
-                    if let Some(mask) = &layer.mask {
-                        walk(mask, found);
-                    }
-                }
-                _ => {}
-            }
+    visit_commands(&scene.commands, &mut |command| {
+        if let Command::Video(video) = command
+            && !found.iter().any(|source| source.id() == video.source.id())
+        {
+            found.push(video.source.clone());
         }
-    }
-
-    let mut found = Vec::new();
-
-    walk(&scene.commands, &mut found);
+    });
 
     found
 }
@@ -330,33 +372,18 @@ impl VideoFrames {
     pub fn of(scene: &Scene) -> Self {
         let mut frames = Self::default();
 
-        frames.take(&scene.commands);
+        visit_commands(&scene.commands, &mut |command| {
+            if let Command::Video(video) = command {
+                let source = &video.source;
+
+                frames
+                    .frames
+                    .entry(source.id())
+                    .or_insert_with(|| source.frame());
+            }
+        });
 
         frames
-    }
-
-    fn take(&mut self, commands: &[Command]) {
-        for command in commands {
-            match command {
-                Command::Video(video) => {
-                    let source = &video.source;
-
-                    self.frames
-                        .entry(source.id())
-                        .or_insert_with(|| source.frame());
-                }
-                Command::Clip(clip) => self.take(&clip.children),
-                Command::Scroll(scroll) => self.take(&scroll.children),
-                Command::Layer(layer) => {
-                    self.take(&layer.children);
-
-                    if let Some(mask) = &layer.mask {
-                        self.take(mask);
-                    }
-                }
-                _ => {}
-            }
-        }
     }
 
     /// The frame taken for `source`, if it had one.
@@ -417,6 +444,20 @@ mod tests {
     fn the_matrix_follows_the_height() {
         assert_eq!(YuvMatrix::for_height(576), YuvMatrix::Bt601);
         assert_eq!(YuvMatrix::for_height(720), YuvMatrix::Bt709);
+    }
+
+    #[test]
+    fn yuv_coefficients_convert_neutral_luma_and_studio_red_consistently() {
+        let white = YuvMatrix::Bt709.to_rgb(235, 128, 128, false);
+        assert!(white.iter().all(|c| (*c - 1.0).abs() < 1e-4), "{white:?}");
+
+        let black = YuvMatrix::Bt601.to_rgb(16, 128, 128, false);
+        assert!(black.iter().all(|c| c.abs() < 1e-4), "{black:?}");
+
+        let bt601 = YuvMatrix::Bt601.coefficients();
+        let bt709 = YuvMatrix::Bt709.coefficients();
+        assert!((bt601.r_v - 1.402).abs() < 1e-4);
+        assert!((bt709.r_v - 1.5748).abs() < 1e-4);
     }
 
     #[test]

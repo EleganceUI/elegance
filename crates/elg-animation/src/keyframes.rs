@@ -1,119 +1,10 @@
-//! Keyframe animations: SwiftUI-style parallel property tracks made of sequential duration-based
-//! keyframes (`Linear`, `Cubic`, `Spring`, and `Move`).
+//! Keyframe animations: parallel property tracks made of sequential duration-based keyframes
+//! (`Linear`, `Cubic`, `Spring`, and `Move`).
 
 use crate::Interpolate;
-use std::f64::consts::PI;
+use crate::spring::{PlaybackPosition, PlaybackSchedule, finite_duration};
 
-/// Physical parameters of a damped spring for [`KeyframeSegment::Spring`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Spring {
-    /// Undamped natural period in seconds (smaller is stiffer/faster).
-    pub response: f64,
-    /// Damping ratio (`1.0` settles without overshoot, `< 1.0` bounces, `> 1.0` is overdamped).
-    pub damping: f64,
-}
-
-impl Default for Spring {
-    fn default() -> Self {
-        Self::smooth()
-    }
-}
-
-impl Spring {
-    /// A damped spring with the given `response` (seconds) and `damping` ratio. Non-finite inputs
-    /// fall back to sensible defaults and values are clamped to safe ranges.
-    pub fn new(response: f64, damping: f64) -> Self {
-        let response = if response.is_finite() {
-            response.clamp(0.01, 1e6)
-        } else {
-            0.5
-        };
-        let damping = if damping.is_finite() {
-            damping.clamp(0.01, 1e4)
-        } else {
-            0.825
-        };
-
-        Self { response, damping }
-    }
-
-    /// Smooth spring with no overshoot (`response = 0.5`, `damping = 1.0`).
-    pub const fn smooth() -> Self {
-        Self {
-            response: 0.5,
-            damping: 1.0,
-        }
-    }
-
-    /// Quick, crisp spring with subtle overshoot (`response = 0.35`, `damping = 0.85`).
-    pub const fn snappy() -> Self {
-        Self {
-            response: 0.35,
-            damping: 0.85,
-        }
-    }
-
-    /// Playful, bouncy spring (`response = 0.5`, `damping = 0.7`).
-    pub const fn bouncy() -> Self {
-        Self {
-            response: 0.5,
-            damping: 0.7,
-        }
-    }
-
-    /// Advances a 1D spring from `(pos, vel)` toward `target` by `dt` seconds, returning
-    /// `(new_pos, new_vel)`.
-    pub fn step(self, pos: f64, vel: f64, target: f64, dt: f64) -> (f64, f64) {
-        if !dt.is_finite() || dt <= 0.0 {
-            return (pos, vel);
-        }
-
-        let spring = Self::new(self.response, self.damping);
-        let omega = 2.0 * PI / spring.response;
-        let zeta = spring.damping;
-        let y0 = pos - target;
-        let v0 = vel;
-
-        let (y, v) = if zeta < 1.0 - 1e-6 {
-            let wd = omega * (1.0 - zeta * zeta).sqrt();
-            let decay = (-zeta * omega * dt).exp();
-            let a = y0;
-            let b = (v0 + zeta * omega * y0) / wd;
-            let (sin, cos) = (wd * dt).sin_cos();
-            let y = decay * (a * cos + b * sin);
-            let v = decay * ((b * wd - a * zeta * omega) * cos - (a * wd + b * zeta * omega) * sin);
-
-            (y, v)
-        } else if zeta <= 1.0 + 1e-6 {
-            let decay = (-omega * dt).exp();
-            let a = y0;
-            let b = v0 + omega * y0;
-            let y = decay * (a + b * dt);
-            let v = decay * (b - omega * (a + b * dt));
-
-            (y, v)
-        } else {
-            // Cancellation-free root computation for large damping ratios.
-            let sum = zeta + (zeta * zeta - 1.0).sqrt();
-            let (r1, r2) = (-omega / sum, -omega * sum);
-            let c1 = (v0 - r2 * y0) / (r1 - r2);
-            let c2 = (r1 * y0 - v0) / (r1 - r2);
-            let (e1, e2) = ((r1 * dt).exp(), (r2 * dt).exp());
-            let y = c1 * e1 + c2 * e2;
-            let v = c1 * r1 * e1 + c2 * r2 * e2;
-
-            (y, v)
-        };
-
-        let next_pos = target + y;
-
-        if next_pos.is_finite() && v.is_finite() {
-            (next_pos, v)
-        } else {
-            (target, 0.0)
-        }
-    }
-}
+pub use crate::spring::Spring;
 
 /// One sequential segment inside a keyframe track.
 #[derive(Debug, Clone, PartialEq)]
@@ -389,48 +280,34 @@ impl KeyframeTimeline {
             return (self.values(0.0), false);
         }
 
-        let delay = finite_duration(playback.delay);
-        let t = elapsed - delay;
-
-        if t < 0.0 {
-            return (self.values(0.0), true);
-        }
-
-        if length <= 0.0 {
-            let animating = playback.plays < 0;
-
-            return (self.values(0.0), animating);
-        }
-
-        if playback.plays == 1 {
-            let finished = t >= length;
-
-            return (self.values(t.min(length)), !finished);
-        }
-
-        if playback.plays > 0 {
-            let total = length * f64::from(playback.plays);
-
-            if t >= total {
-                let end_time = if playback.autoreverses && playback.plays % 2 == 0 {
-                    0.0
-                } else {
-                    length
-                };
-
-                return (self.values(end_time), false);
-            }
-        }
-
-        let play = (t / length).floor();
-        let local = t - play * length;
-        let sample_time = if playback.autoreverses && play % 2.0 == 1.0 {
-            (length - local).max(0.0)
-        } else {
-            local
+        let schedule = PlaybackSchedule {
+            delay: finite_duration(playback.delay),
+            plays: playback.plays,
+            autoreverses: playback.autoreverses,
         };
 
-        (self.values(sample_time), true)
+        if length <= 0.0 && elapsed >= schedule.delay {
+            return (self.values(0.0), playback.plays < 0);
+        }
+
+        match schedule.position(elapsed, length) {
+            PlaybackPosition::BeforeStart => (self.values(0.0), true),
+            PlaybackPosition::SinglePlay { t, finished } => (self.values(t.min(length)), !finished),
+            PlaybackPosition::Cycle { local, reversed } => {
+                let sample_time = if reversed {
+                    (length - local).max(0.0)
+                } else {
+                    local
+                };
+
+                (self.values(sample_time), true)
+            }
+            PlaybackPosition::Finished { at_start } => {
+                let end_time = if at_start { 0.0 } else { length };
+
+                (self.values(end_time), false)
+            }
+        }
     }
 }
 
@@ -495,17 +372,19 @@ impl<T: Interpolate> ValueTimeline<T> {
 
     /// Evaluates the timeline at `time` seconds.
     pub fn value(&self, time: f64) -> T {
-        if self.segments.is_empty() || !time.is_finite() || time <= 0.0 {
+        if self.segments.is_empty() || !time.is_finite() {
             return self.initial.clone();
         }
 
-        let mut remaining = time;
+        let mut remaining = time.max(0.0);
         let mut from = self.initial.clone();
 
         for segment in &self.segments {
             let duration = segment.duration();
 
             if duration <= 0.0 {
+                // Instant Move (or zero-duration segment) takes effect at or after its timestamp,
+                // matching `PropertyTrack::sample`.
                 from = segment.target().clone();
                 continue;
             }
@@ -515,11 +394,7 @@ impl<T: Interpolate> ValueTimeline<T> {
                 let progress = match segment {
                     KeyframeSegment::Linear { .. } => u,
                     KeyframeSegment::Cubic { .. } => u * u * (3.0 - 2.0 * u),
-                    KeyframeSegment::Spring { spring, .. } => {
-                        let (pos, _) = spring.step(0.0, 0.0, 1.0, remaining);
-
-                        pos
-                    }
+                    KeyframeSegment::Spring { spring, .. } => spring.progress(remaining),
                     KeyframeSegment::Move { .. } => 1.0,
                 };
 
@@ -529,23 +404,13 @@ impl<T: Interpolate> ValueTimeline<T> {
             remaining -= duration;
             from = match segment {
                 KeyframeSegment::Spring { spring, target, .. } => {
-                    let (pos, _) = spring.step(0.0, 0.0, 1.0, duration);
-
-                    from.interpolate(target, pos)
+                    from.interpolate(target, spring.progress(duration))
                 }
                 _ => segment.target().clone(),
             };
         }
 
         from
-    }
-}
-
-fn finite_duration(duration: f64) -> f64 {
-    if duration.is_finite() {
-        duration.max(0.0)
-    } else {
-        0.0
     }
 }
 
@@ -863,5 +728,10 @@ mod tests {
 
         let p2 = path.value(1.5);
         assert!(near(p2.x, 100.0) && near(p2.y, 25.0));
+
+        // A leading Move takes effect at t = 0, matching PropertyTrack::sample.
+        let jumped = ValueTimeline::new(0.0_f32).jump(42.0).linear(100.0, 1.0);
+        assert!(near(jumped.value(0.0), 42.0));
+        assert!(near(jumped.value(0.5), 71.0));
     }
 }

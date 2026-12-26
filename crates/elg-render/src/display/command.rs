@@ -299,6 +299,62 @@ pub enum Command {
     Layer(Box<Layer>),
 }
 
+/// Visits every command in `commands` in painter's order, recursing into container children and
+/// layer masks.
+pub fn visit_commands<'a>(commands: &'a [Command], visit: &mut impl FnMut(&'a Command)) {
+    for command in commands {
+        visit(command);
+
+        match command {
+            Command::Clip(clip) => visit_commands(&clip.children, visit),
+            Command::Scroll(scroll) => visit_commands(&scroll.children, visit),
+            Command::Layer(layer) => {
+                visit_commands(&layer.children, visit);
+
+                if let Some(mask) = &layer.mask {
+                    visit_commands(mask, visit);
+                }
+            }
+            Command::Rect(_)
+            | Command::Glyphs(_)
+            | Command::BoxShadow(_)
+            | Command::InnerShadow(_)
+            | Command::Path(_)
+            | Command::Image(_)
+            | Command::Video(_) => {}
+        }
+    }
+}
+
+/// Returns whether `predicate` holds for any command in `commands`, recursing into container
+/// children and layer masks.
+pub fn any_command(commands: &[Command], predicate: &mut impl FnMut(&Command) -> bool) -> bool {
+    commands.iter().any(|command| {
+        if predicate(command) {
+            return true;
+        }
+
+        match command {
+            Command::Clip(clip) => any_command(&clip.children, predicate),
+            Command::Scroll(scroll) => any_command(&scroll.children, predicate),
+            Command::Layer(layer) => {
+                any_command(&layer.children, predicate)
+                    || layer
+                        .mask
+                        .as_deref()
+                        .is_some_and(|mask| any_command(mask, predicate))
+            }
+            Command::Rect(_)
+            | Command::Glyphs(_)
+            | Command::BoxShadow(_)
+            | Command::InnerShadow(_)
+            | Command::Path(_)
+            | Command::Image(_)
+            | Command::Video(_) => false,
+        }
+    })
+}
+
 /// Everything one frame draws.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scene {

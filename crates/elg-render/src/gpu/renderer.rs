@@ -1354,16 +1354,8 @@ fn order_for_readers_flat(
 
 /// Whether any command in the tree draws glyphs.
 fn has_glyphs(commands: &[crate::display::Command]) -> bool {
-    use crate::display::Command;
-
-    commands.iter().any(|command| match command {
-        Command::Glyphs(_) => true,
-        Command::Clip(clip) => has_glyphs(&clip.children),
-        Command::Scroll(scroll) => has_glyphs(&scroll.children),
-        Command::Layer(layer) => {
-            has_glyphs(&layer.children) || layer.mask.as_deref().is_some_and(has_glyphs)
-        }
-        _ => false,
+    crate::display::any_command(commands, &mut |command| {
+        matches!(command, crate::display::Command::Glyphs(_))
     })
 }
 

@@ -1,11 +1,11 @@
 //! Recording sound from a microphone.
 
 use crate::decode::{Resampler, remix_into};
-use crate::devices::input_device;
-use crate::remote::{Remote, RemoteSetter};
+use crate::devices::{input_device, pick_f32_input_config};
+use crate::remote::{CallbackSlot, Remote, RemoteSetter};
 use crate::wav::encode_wav;
 use cpal::traits::{DeviceTrait, StreamTrait};
-use elg_core::{Error, log_warning, ui_tasks::deliver_foreign_exception};
+use elg_core::{Error, log_warning};
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -59,8 +59,7 @@ struct Shared {
     samples: Mutex<Vec<f32>>,
     /// The loudest sample since the last look, as the bits of an f32.
     peak: AtomicU32,
-    on_samples: Mutex<Option<SamplesFn>>,
-    failed: AtomicBool,
+    on_samples: CallbackSlot<SamplesFn>,
     recording: AtomicBool,
     /// Incremented on every `start` and `stop` so stale updates from an older session are ignored.
     generation: AtomicU64,
@@ -105,8 +104,7 @@ impl AudioRecorder {
             max_samples: options.max_samples,
             samples: Mutex::new(Vec::new()),
             peak: AtomicU32::new(0),
-            on_samples: Mutex::new(options.on_samples),
-            failed: AtomicBool::new(false),
+            on_samples: CallbackSlot::new(options.on_samples),
             recording: AtomicBool::new(false),
             generation: AtomicU64::new(0),
         });
@@ -392,14 +390,7 @@ fn run_input(
 }
 
 fn build(device: &cpal::Device, shared: Arc<Shared>) -> Option<cpal::Stream> {
-    let config = device
-        .supported_input_configs()
-        .ok()?
-        .find(|config| config.sample_format() == cpal::SampleFormat::F32)?;
-    let wanted = device.default_input_config().ok()?;
-    let config = config
-        .try_with_sample_rate(wanted.sample_rate())
-        .unwrap_or_else(|| config.with_max_sample_rate());
+    let config = pick_f32_input_config(device)?;
     let device_channels = usize::from(config.channels());
     let mut resampler = Resampler::new(config.sample_rate().0, shared.rate, shared.channels as u16);
     let mut mixed = Vec::with_capacity(4096 * shared.channels);
@@ -460,20 +451,7 @@ fn take(shared: &Shared, block: &[f32]) {
         }
     }
 
-    if shared.failed.load(Ordering::Acquire) {
-        return;
-    }
-
-    if let Ok(mut guard) = shared.on_samples.try_lock()
-        && let Some(function) = guard.as_mut()
-    {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| function(block)));
-
-        if let Err(payload) = result {
-            shared.failed.store(true, Ordering::Release);
-            deliver_foreign_exception(payload);
-        }
-    }
+    let _ = shared.on_samples.try_invoke(|function| function(block));
 }
 
 #[cfg(test)]
@@ -551,10 +529,9 @@ mod tests {
             max_samples: Some(DEFAULT_MAX_SAMPLES),
             samples: Mutex::new(Vec::new()),
             peak: AtomicU32::new(0),
-            on_samples: Mutex::new(Some(Box::new(move |block: &[f32]| {
+            on_samples: CallbackSlot::new(Some(Box::new(move |block: &[f32]| {
                 copy.lock().unwrap().extend_from_slice(block)
             }))),
-            failed: AtomicBool::new(false),
             recording: AtomicBool::new(true),
             generation: AtomicU64::new(0),
         };
@@ -576,8 +553,7 @@ mod tests {
                 max_samples: Some(DEFAULT_MAX_SAMPLES),
                 samples: Mutex::new(Vec::new()),
                 peak: AtomicU32::new(0),
-                on_samples: Mutex::new(None),
-                failed: AtomicBool::new(false),
+                on_samples: CallbackSlot::new(None),
                 recording: AtomicBool::new(true),
                 generation: AtomicU64::new(0),
             }

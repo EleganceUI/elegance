@@ -1,8 +1,8 @@
 //! The drawn parts of a scene, flattened, with where each one lands in the window.
 
 use crate::display::{Clip, Command, Layer, Scene, Scroll};
-use elg_geometry::{Point, Rect};
-use elg_paint::{BlendMode, LayerTransform, ShapeStyle};
+use elg_geometry::Rect;
+use elg_paint::{BlendMode, ShapeStyle};
 
 /// The settings of a container that a leaf is drawn inside. Two leaves with equal contexts are
 /// drawn under the same clips, scroll offsets and layer effects.
@@ -147,25 +147,6 @@ fn widen(drawn: Rect, layer: &Layer) -> Rect {
     out
 }
 
-/// The smallest rectangle holding `rect` after the layer's transform.
-fn transform_rect(rect: Rect, transform: &LayerTransform) -> Rect {
-    let corners = [
-        Point::new(rect.min_x(), rect.min_y()),
-        Point::new(rect.max_x(), rect.min_y()),
-        Point::new(rect.max_x(), rect.max_y()),
-        Point::new(rect.min_x(), rect.max_y()),
-    ];
-    let moved = corners.map(|p| transform.apply(p));
-    let (mut x0, mut y0, mut x1, mut y1) = (moved[0].x, moved[0].y, moved[0].x, moved[0].y);
-    for p in &moved[1..] {
-        x0 = x0.min(p.x);
-        y0 = y0.min(p.y);
-        x1 = x1.max(p.x);
-        y1 = y1.max(p.y);
-    }
-    Rect::new(x0, y0, x1 - x0, y1 - y0)
-}
-
 /// One flattened leaf command whose container context lives in a parent-indexed table on
 /// [`FlatScene`], avoiding a per-leaf `Vec` allocation.
 #[derive(Debug, Clone, Copy)]
@@ -274,7 +255,7 @@ impl<'a> FlatScene<'a> {
                         let place = |r: Rect| {
                             let r = widen(r, layer);
                             match &layer.transform {
-                                Some(t) => transform_rect(r, t),
+                                Some(t) => t.apply_rect(r),
                                 None => r,
                             }
                         };
@@ -344,8 +325,8 @@ pub fn items(scene: &Scene) -> Vec<Item<'_>> {
 mod tests {
     use super::*;
     use crate::display::{BoxShadowCommand, RectCommand};
-    use elg_geometry::{CornerRadii, Size};
-    use elg_paint::{BackdropFill, Color, Shadow};
+    use elg_geometry::{CornerRadii, Point, Size};
+    use elg_paint::{BackdropFill, Color, LayerTransform, Shadow};
 
     fn rect(x: f32, y: f32, w: f32, h: f32) -> Command {
         Command::Rect(RectCommand {

@@ -113,48 +113,27 @@ impl ColourGlyph {
     }
 }
 
-/// A transform of the plane as `[a, b, c, d, e, f]`: `x' = a x + c y + e`, `y' = b x + d y + f`.
-type Affine = [f32; 6];
-
-const IDENTITY: Affine = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
-
-fn apply(t: &Affine, (x, y): (f32, f32)) -> (f32, f32) {
-    (t[0] * x + t[2] * y + t[4], t[1] * x + t[3] * y + t[5])
-}
-
-/// The transform that does `inner` and then `outer`.
-fn compose(outer: &Affine, inner: &Affine) -> Affine {
-    [
-        outer[0] * inner[0] + outer[2] * inner[1],
-        outer[1] * inner[0] + outer[3] * inner[1],
-        outer[0] * inner[2] + outer[2] * inner[3],
-        outer[1] * inner[2] + outer[3] * inner[3],
-        outer[0] * inner[4] + outer[2] * inner[5] + outer[4],
-        outer[1] * inner[4] + outer[3] * inner[5] + outer[5],
-    ]
-}
-
 /// How much a transform scales lengths on average.
-fn mean_scale(t: &Affine) -> f32 {
-    (t[0] * t[3] - t[1] * t[2]).abs().sqrt()
+fn mean_scale(t: elg_geometry::Transform2D) -> f32 {
+    t.determinant().abs().sqrt()
 }
 
 /// Draws an outline into a path moved by a transform, in ems with y down.
-struct Outline<'t> {
+struct Outline {
     path: Path,
-    transform: &'t Affine,
+    transform: elg_geometry::Transform2D,
     units: f32,
 }
 
-impl Outline<'_> {
+impl Outline {
     fn point(&self, x: f32, y: f32) -> Point {
-        let (x, y) = apply(self.transform, (x, y));
+        let p = self.transform.apply_point(Point::new(x, y));
 
-        Point::new(x / self.units, -y / self.units)
+        Point::new(p.x / self.units, -p.y / self.units)
     }
 }
 
-impl OutlineBuilder for Outline<'_> {
+impl OutlineBuilder for Outline {
     fn move_to(&mut self, x: f32, y: f32) {
         let to = self.point(x, y);
 
@@ -193,9 +172,9 @@ struct Collector<'f> {
     outline: Option<GlyphId>,
     /// The clips that are in force: the outline and the transform it was clipped with; `None` for a
     /// clip box, which does not change what is filled.
-    clips: Vec<Option<(GlyphId, Affine)>>,
-    transforms: Vec<Affine>,
-    current: Affine,
+    clips: Vec<Option<(GlyphId, elg_geometry::Transform2D)>>,
+    transforms: Vec<elg_geometry::Transform2D>,
+    current: elg_geometry::Transform2D,
     /// Whether something was painted that cannot be drawn: with no outline to fill.
     unsupported: bool,
 }
@@ -222,9 +201,9 @@ impl Collector<'_> {
 
     /// A place of the glyph's coordinates, moved by the transform now in force, in ems with y down.
     fn place(&self, x: f32, y: f32) -> (f32, f32) {
-        let (x, y) = apply(&self.current, (x, y));
+        let p = self.current.apply_point(Point::new(x, y));
 
-        (x / self.units, -y / self.units)
+        (p.x / self.units, -p.y / self.units)
     }
 
     /// The paint as ems with y down, with the transform now in force applied to what it places.
@@ -245,7 +224,7 @@ impl Collector<'_> {
             }
             Paint::RadialGradient(gradient) => {
                 let stops = self.stops(gradient.stops(0, &[]));
-                let scale = mean_scale(&self.current) / self.units;
+                let scale = mean_scale(self.current) / self.units;
 
                 // Two circles are drawn as rings around the end one.
                 ColourPaint::Radial {
@@ -264,7 +243,11 @@ impl Collector<'_> {
     }
 
     /// The outline of `glyph` moved by `transform`, flattened.
-    fn polygons(&self, glyph: GlyphId, transform: &Affine) -> Option<(Arc<Vec<Polyline>>, Rect)> {
+    fn polygons(
+        &self,
+        glyph: GlyphId,
+        transform: elg_geometry::Transform2D,
+    ) -> Option<(Arc<Vec<Polyline>>, Rect)> {
         let mut outline = Outline {
             path: Path::new(),
             transform,
@@ -353,7 +336,7 @@ impl<'a> Painter<'a> for Collector<'_> {
         let paint = self.paint_of(&paint);
 
         if let ColourPaint::Solid(color) = paint
-            && transform == IDENTITY
+            && transform.is_identity()
         {
             self.fills.push(ColourFill::Layer {
                 glyph: u32::from(glyph.0),
@@ -363,7 +346,7 @@ impl<'a> Painter<'a> for Collector<'_> {
             return;
         }
 
-        let Some((polygons, bounds)) = self.polygons(glyph, &transform) else {
+        let Some((polygons, bounds)) = self.polygons(glyph, transform) else {
             return;
         };
 
@@ -404,17 +387,17 @@ impl<'a> Painter<'a> for Collector<'_> {
             return;
         }
 
-        let inner = [
+        let inner = elg_geometry::Transform2D::from_matrix(
             transform.a,
             transform.b,
             transform.c,
             transform.d,
             transform.e,
             transform.f,
-        ];
+        );
 
         self.transforms.push(self.current);
-        self.current = compose(&self.current, &inner);
+        self.current = inner.then(self.current);
     }
 
     fn pop_transform(&mut self) {
@@ -469,7 +452,7 @@ impl FontLibrary {
             outline: None,
             clips: Vec::new(),
             transforms: Vec::new(),
-            current: IDENTITY,
+            current: elg_geometry::Transform2D::IDENTITY,
             unsupported: false,
         };
 

@@ -2,12 +2,12 @@
 //! output calls.
 
 use crate::decode::{Resampler, remix_into};
-use crate::devices::output_device;
-use crate::remote::Remote;
+use crate::devices::{output_device, pick_f32_output_config};
+use crate::remote::{CallbackOutcome, CallbackSlot, Remote};
 use cpal::traits::{DeviceTrait, StreamTrait};
-use elg_core::{log_warning, ui_tasks::deliver_foreign_exception};
+use elg_core::log_warning;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -47,9 +47,7 @@ struct Shared {
     /// About a second of samples written and not yet played: the oldest go when there are more.
     queue: Mutex<VecDeque<f32>>,
     volume: AtomicU32,
-    render: Mutex<Option<RenderFn>>,
-    /// The function of the app panicked: nothing is played from it again.
-    failed: AtomicBool,
+    render: CallbackSlot<RenderFn>,
 }
 
 impl Shared {
@@ -92,13 +90,7 @@ impl StreamWriter {
     /// Queues interleaved samples to play. A stream with a function to render does not play them.
     /// The queue holds a second: when it is full the oldest samples go.
     pub fn write(&self, samples: &[f32]) {
-        if self
-            .shared
-            .render
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
-        {
+        if self.shared.render.is_set() {
             return;
         }
 
@@ -126,8 +118,7 @@ impl AudioStream {
             channels,
             queue: Mutex::new(VecDeque::new()),
             volume: AtomicU32::new(1.0_f32.to_bits()),
-            render: Mutex::new(options.on_render),
-            failed: AtomicBool::new(false),
+            render: CallbackSlot::new(options.on_render),
         });
         let error = Remote::new(String::new());
         let (control, commands) = channel();
@@ -278,14 +269,7 @@ fn wait_for_close(commands: &std::sync::mpsc::Receiver<Control>) {
 
 /// The output stream of `device`, which gets what `shared` makes, brought to what the device wants.
 fn build(device: &cpal::Device, shared: Arc<Shared>) -> Option<cpal::Stream> {
-    let config = device
-        .supported_output_configs()
-        .ok()?
-        .find(|config| config.sample_format() == cpal::SampleFormat::F32)?;
-    let wanted = device.default_output_config().ok()?;
-    let config = config
-        .try_with_sample_rate(wanted.sample_rate())
-        .unwrap_or_else(|| config.with_max_sample_rate());
+    let config = pick_f32_output_config(device)?;
     let device_channels = usize::from(config.channels());
     let device_rate = config.sample_rate().0;
     let mut pipe = Pipe::new(shared, device_rate, device_channels);
@@ -372,26 +356,18 @@ impl Pipe {
     fn fill_next_block(&mut self) {
         self.block.fill(0.0);
 
-        if self.shared.failed.load(Ordering::Acquire) {
-            return;
-        }
-
-        if let Ok(mut render) = self.shared.render.try_lock() {
-            if let Some(function) = render.as_mut() {
-                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    function(&mut self.block)
-                }));
-
-                if let Err(payload) = result {
-                    self.shared.failed.store(true, Ordering::Release);
-                    deliver_foreign_exception(payload);
-                    self.block.fill(0.0);
-                }
+        match self
+            .shared
+            .render
+            .try_invoke(|function| function(&mut self.block))
+        {
+            CallbackOutcome::Ran(()) | CallbackOutcome::Busy => return,
+            CallbackOutcome::Failed => {
+                self.block.fill(0.0);
 
                 return;
             }
-        } else {
-            return;
+            CallbackOutcome::Empty => {}
         }
 
         if let Ok(mut queue) = self.shared.queue.try_lock() {
@@ -509,8 +485,7 @@ mod tests {
             channels: 1,
             queue: Mutex::new(VecDeque::from(vec![0.5; 4])),
             volume: AtomicU32::new(0.5_f32.to_bits()),
-            render: Mutex::new(None),
-            failed: AtomicBool::new(false),
+            render: CallbackSlot::new(None),
         });
         let mut pipe = Pipe::new(shared, 8000, 2);
         let mut out = [9.0_f32; 12];
@@ -539,8 +514,7 @@ mod tests {
             channels: 1,
             queue: Mutex::new(VecDeque::new()),
             volume: AtomicU32::new(1.0_f32.to_bits()),
-            render: Mutex::new(Some(Box::new(|_| panic!("a bug of the app")))),
-            failed: AtomicBool::new(false),
+            render: CallbackSlot::new(Some(Box::new(|_| panic!("a bug of the app")))),
         });
         let mut pipe = Pipe::new(shared.clone(), 8000, 1);
         let mut out = [1.0_f32; 64];
@@ -548,7 +522,7 @@ mod tests {
         pipe.fill(&mut out);
 
         assert!(out.iter().all(|sample| *sample == 0.0));
-        assert!(shared.failed.load(Ordering::Acquire));
+        assert!(shared.render.is_failed());
 
         // The panic goes to the UI thread's tasks, where it is reported or raised.
         let _ = std::panic::catch_unwind(elg_core::ui_tasks::run_ui_tasks);
@@ -563,8 +537,7 @@ mod tests {
                 0.5, -0.5, 0.5, -0.5, 0.5, -0.5, 0.5, -0.5,
             ])),
             volume: AtomicU32::new(1.0_f32.to_bits()),
-            render: Mutex::new(None),
-            failed: AtomicBool::new(false),
+            render: CallbackSlot::new(None),
         });
         // 6-channel (5.1) device at the same sample rate.
         let mut pipe = Pipe::new(shared, 8000, 6);

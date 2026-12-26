@@ -5,6 +5,7 @@ mod animation;
 mod clock;
 mod keyframes;
 mod scroll_physics;
+mod spring;
 mod transition;
 
 use elg_reactive::{
@@ -17,11 +18,12 @@ pub use animation::Animation;
 pub use clock::{LayoutAnimationScope, frame_time, layout_animation, set_frame_time};
 pub use keyframes::{
     KeyframePlayback, KeyframeProperty, KeyframeSegment, KeyframeTimeline, KeyframeValues,
-    PropertyTrack, Spring, ValueTimeline,
+    PropertyTrack, ValueTimeline,
 };
 pub use scroll_physics::{
     DEFAULT_DECAY_RATE, ScrollMotion, VelocityTracker, rubber_band, unrubber_band,
 };
+pub use spring::Spring;
 pub use transition::{Pose, Transition};
 
 /// Runs `changes`, so that the effects its writes schedule run with `animation`. Calls nest: the

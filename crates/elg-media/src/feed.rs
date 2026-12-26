@@ -1,6 +1,6 @@
 //! Frames that an app, a camera or a player pushes, and the handle that the UI thread reads.
 
-use crate::remote::{Remote, RemoteSetter};
+use crate::remote::{CoalescedRemote, Remote};
 use elg_geometry::Size;
 use elg_reactive::State;
 use elg_render::display::{FrameData, FrameSlot, FrameSource, PixelFormat};
@@ -29,9 +29,9 @@ impl VideoFeed {
         let has_frame = Remote::new(false);
         let sender = FeedSender {
             slot: slot.clone(),
-            told: Arc::new(Mutex::new((Size::default(), false))),
-            size: size.setter(),
-            has_frame: has_frame.setter(),
+            publish_lock: Arc::new(Mutex::new(())),
+            size: CoalescedRemote::new(Size::default(), size.setter()),
+            has_frame: CoalescedRemote::new(false, has_frame.setter()),
         };
 
         Self {
@@ -112,11 +112,11 @@ impl std::fmt::Debug for VideoFeed {
 #[derive(Clone, Debug)]
 pub struct FeedSender {
     slot: Arc<FrameSlot>,
-    /// What the UI thread was last told, so that frames of one size tell it once. The tasks are
-    /// posted while this is held, so that they arrive in the order the changes were made.
-    told: Arc<Mutex<(Size, bool)>>,
-    size: RemoteSetter<Size>,
-    has_frame: RemoteSetter<bool>,
+    /// Serializes slot publication with UI metadata updates so concurrent senders never leave
+    /// mismatched size and frame state.
+    publish_lock: Arc<Mutex<()>>,
+    size: CoalescedRemote<Size>,
+    has_frame: CoalescedRemote<bool>,
 }
 
 impl FeedSender {
@@ -145,32 +145,21 @@ impl FeedSender {
     /// Shows a frame that says what its matrix is, and whose bytes may be shared with others.
     pub fn push_data(&self, data: FrameData) {
         let size = Size::new(data.width as f32, data.height as f32);
-        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
 
         if self.slot.push(data) {
-            self.tell_ui_locked(&mut told, size, true);
+            self.size.set(size);
+            self.has_frame.set(true);
         }
     }
 
     /// Shows nothing but black until the next frame.
     pub fn clear(&self) {
-        let mut told = self.told.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self.publish_lock.lock().unwrap_or_else(|e| e.into_inner());
 
         self.slot.clear();
-        self.tell_ui_locked(&mut told, Size::default(), false);
-    }
-
-    /// Updates the states that the UI thread reads, when they are not what it was told last.
-    fn tell_ui_locked(&self, told: &mut (Size, bool), size: Size, has_frame: bool) {
-        if told.0 != size {
-            self.size.set(size);
-        }
-
-        if told.1 != has_frame {
-            self.has_frame.set(has_frame);
-        }
-
-        *told = (size, has_frame);
+        self.size.set(Size::default());
+        self.has_frame.set(false);
     }
 }
 
@@ -215,6 +204,16 @@ mod tests {
         assert!(run_ui_tasks());
         assert_eq!(feed.size(), Size::default());
         assert!(!feed.has_frame());
+
+        // Rapid size changes before the UI thread drains coalesce into the latest size.
+        sender.push(PixelFormat::Bgra, 2, 2, bgra(2, 2), false);
+        sender.push(PixelFormat::Bgra, 6, 4, bgra(6, 4), false);
+        sender.push(PixelFormat::Bgra, 10, 8, bgra(10, 8), false);
+
+        assert!(run_ui_tasks());
+        assert_eq!(feed.size(), Size::new(10.0, 8.0));
+        assert!(feed.has_frame());
+        assert!(!run_ui_tasks());
     }
 
     #[test]

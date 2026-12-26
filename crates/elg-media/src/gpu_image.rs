@@ -5,7 +5,7 @@
 //! [`GpuImageSender`], which goes to any thread. Each frame carries a release, which the producer
 //! hears exactly once after the frame was accepted, when nothing shows or keeps the frame any more.
 
-use crate::remote::{Remote, RemoteSetter};
+use crate::remote::{CoalescedRemote, Remote};
 use elg_geometry::Size;
 use elg_reactive::State;
 use elg_render::display::{
@@ -54,18 +54,11 @@ struct ImageUi {
     sender: GpuImageSender,
 }
 
-/// The size that the UI thread is to be told, and whether a task to tell it is on its way.
-struct Latest {
-    size: Size,
-    posted: bool,
-}
-
 struct Shared {
     slot: Arc<FrameSlot>,
-    latest: Arc<Mutex<Latest>>,
-    /// What the task that tells the UI thread reads when it runs; it holds only a weak reference.
-    reader: Arc<dyn Fn() -> Size + Send + Sync>,
-    size: RemoteSetter<Size>,
+    /// Serializes slot publication with UI size updates so concurrent producers stay ordered.
+    publish_lock: Mutex<()>,
+    size: CoalescedRemote<Size>,
 }
 
 impl GpuImage {
@@ -79,24 +72,11 @@ impl GpuImage {
         let first = Size::new(width as f32, height as f32);
         let slot = FrameSlot::new();
         let size = Remote::new(first);
-        let latest = Arc::new(Mutex::new(Latest {
-            size: first,
-            posted: false,
-        }));
-        let reading = latest.clone();
-        let reader: Arc<dyn Fn() -> Size + Send + Sync> = Arc::new(move || {
-            let mut latest = reading.lock().unwrap_or_else(|e| e.into_inner());
-
-            latest.posted = false;
-
-            latest.size
-        });
         let sender = GpuImageSender {
             shared: Arc::new(Shared {
                 slot: slot.clone(),
-                latest,
-                reader,
-                size: size.setter(),
+                publish_lock: Mutex::new(()),
+                size: CoalescedRemote::new(first, size.setter()),
             }),
         };
 
@@ -207,10 +187,14 @@ impl GpuImageSender {
         // The size is said in the order the frames were shown in, so that two threads cannot leave
         // the size of the one before beside the frame of the one after.
         let before = {
-            let mut latest = self.shared.latest.lock().unwrap_or_else(|e| e.into_inner());
+            let _guard = self
+                .shared
+                .publish_lock
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             let before = self.shared.slot.push_external(armed, width, height);
 
-            self.tell_ui(&mut latest, Size::new(width as f32, height as f32));
+            self.shared.size.set(Size::new(width as f32, height as f32));
 
             before
         };
@@ -225,29 +209,6 @@ impl GpuImageSender {
     /// size stays what it was.
     pub fn clear(&self) {
         self.shared.slot.clear();
-    }
-
-    /// Says the size to the UI thread: one task, to read the last of what was said, however many
-    /// frames came before it ran.
-    fn tell_ui(&self, latest: &mut Latest, size: Size) {
-        if latest.size == size {
-            return;
-        }
-
-        latest.size = size;
-
-        if !latest.posted {
-            latest.posted = true;
-
-            // A task that is dropped unrun, as at the end of a run, leaves room for another.
-            let waiting = self.shared.latest.clone();
-
-            self.shared
-                .size
-                .set_latest(Arc::downgrade(&self.shared.reader), move || {
-                    waiting.lock().unwrap_or_else(|e| e.into_inner()).posted = false;
-                });
-        }
     }
 }
 
